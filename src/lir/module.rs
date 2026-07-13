@@ -1,0 +1,41 @@
+use crate::compiler::lowering_plan::{PassingMode, RepresentationId};
+use crate::lir::function::LirFunction;
+use crate::lir::ids::{ConstantId, LirFunctionId};
+use crate::lir::types::LirType;
+use cranelift_entity::PrimaryMap;
+use smallvec::SmallVec;
+
+pub struct LirModule {
+    pub representations: RepresentationTable,
+    pub constants: PrimaryMap<ConstantId, ConstantData>,
+    pub functions: PrimaryMap<LirFunctionId, LirFunction>,
+    pub entry_point: Option<LirFunctionId>,
+}
+
+impl LirModule {
+    pub fn new() -> Self {
+        Self {
+            representations: RepresentationTable {
+                entries: PrimaryMap::new(),
+            },
+            constants: PrimaryMap::new(),
+            functions: PrimaryMap::new(),
+            entry_point: None,
+        }
+    }
+}
+
+pub struct RepresentationTable {
+    pub entries: PrimaryMap<RepresentationId, Representation>,
+}
+
+pub struct Representation {
+    pub components: SmallVec<[LirType; 4]>,
+    pub layout: Option<u32>, // LayoutId placeholder
+    pub passing: PassingMode,
+}
+
+pub enum ConstantData {
+    Integer(i64),
+    String(String),
+}

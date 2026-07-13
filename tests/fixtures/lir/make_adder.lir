@@ -1,0 +1,127 @@
+; LIR Module
+
+def: def0
+function: lir_func0
+linkage: internal
+semantic: struct0 -> struct1
+abi: () -> (I64)
+function %main() -> (I64) {
+block0():
+    %val0 = function_ref 7
+    %val1 = make_environment layout(0) captures(%val0)
+    return %val1
+
+}
+
+def: def1
+function: lir_func1
+linkage: internal
+semantic: struct0 -> struct1
+abi: () -> (I64)
+function %apply() -> (I64) {
+block0():
+    %val0 = function_ref 5
+    %val1 = make_environment layout(0) captures(%val0)
+    return %val1
+
+}
+
+def: def2
+function: lir_func2
+linkage: internal
+semantic: struct0 -> struct1
+abi: () -> (I64)
+function %make_adder() -> (I64) {
+block0():
+    %val0 = function_ref 3
+    %val1 = make_environment layout(0) captures(%val0)
+    return %val1
+
+}
+
+def: def3
+function: lir_func3
+linkage: internal
+semantic: struct2 -> struct1
+abi: (AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64)
+function %closure_31(AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64) {
+block0(%val0, %val1):
+    %val2 = function_ref 4
+    %val3 = make_environment layout(0) captures(%val2, %val0, %val1)
+    return %val3
+
+}
+
+def: def4
+function: lir_func4
+linkage: internal
+semantic: struct2 -> struct1
+abi: (AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64)
+function %closure_30(AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64) {
+block0(%val0, %val1):
+    %val2 = load_capture %val0, 2
+    %val3 = iadd %val2, %val1
+    return %val3
+
+}
+
+def: def5
+function: lir_func5
+linkage: internal
+semantic: struct2 -> struct1
+abi: (AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64)
+function %closure_22(AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64) {
+block0(%val0, %val1):
+    %val2 = function_ref 6
+    %val3 = make_environment layout(0) captures(%val2, %val0, %val1)
+    return %val3
+
+}
+
+def: def6
+function: lir_func6
+linkage: internal
+semantic: struct2 -> struct1
+abi: (AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64)
+function %closure_21(AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64) {
+block0(%val0, %val1):
+    %val2 = load_capture %val0, 2
+    %val3 = load_capture %val2, 0
+    %val4 = call_indirect %val3 sig(0) args(%val2, %val1)
+    return %val4
+
+}
+
+def: def7
+function: lir_func7
+linkage: internal
+semantic: struct2 -> struct1
+abi: (AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64)
+function %closure_13(AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64) {
+block0(%val0, %val1):
+    %val2 = function_ref 8
+    %val3 = make_environment layout(0) captures(%val2, %val0, %val1)
+    return %val3
+
+}
+
+def: def8
+function: lir_func8
+linkage: internal
+semantic: struct2 -> struct1
+abi: (AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64)
+function %closure_12(AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64) {
+block0(%val0, %val1):
+    %val2 = call %func1()
+    %val3 = call %func2()
+    %val4 = load_capture %val0, 2
+    %val5 = load_capture %val3, 0
+    %val6 = call_indirect %val5 sig(0) args(%val3, %val4)
+    %val7 = load_capture %val2, 0
+    %val8 = call_indirect %val7 sig(0) args(%val2, %val6)
+    %val9 = load_capture %val8, 0
+    %val10 = call_indirect %val9 sig(0) args(%val8, %val1)
+    return %val10
+
+}
+

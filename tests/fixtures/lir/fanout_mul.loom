@@ -1,0 +1,1 @@
+fn{fanout_mul, {x}, mul{x, x}}

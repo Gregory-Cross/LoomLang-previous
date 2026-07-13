@@ -1,0 +1,433 @@
+use crate::pcg::arena::{BoundGraph, SurfaceGraph};
+use crate::pcg::bound_node::BoundNode;
+use crate::pcg::ids::{BoundId, SurfaceId};
+use crate::pcg::surface_node::SurfaceNode;
+use crate::pcg::types::{DelimiterPair, EscapeAnalysis, Intrinsic};
+use anyhow::{Result, anyhow};
+use smallvec::SmallVec;
+use std::collections::HashMap;
+
+pub struct BindingResolver {}
+
+struct Env {
+    // Maps a name to a stack of (Binder BoundId, scope_depth)
+    map: HashMap<String, Vec<(BoundId, usize)>>,
+}
+
+impl Env {
+    fn new() -> Self {
+        Self {
+            map: HashMap::new(),
+        }
+    }
+
+    fn push(&mut self, name: String, id: BoundId, depth: usize) {
+        self.map.entry(name).or_default().push((id, depth));
+    }
+
+    fn pop(&mut self, name: &str) {
+        if let Some(stack) = self.map.get_mut(name) {
+            stack.pop();
+        }
+    }
+
+    fn get(&self, name: &str) -> Option<(BoundId, usize)> {
+        self.map.get(name).and_then(|stack| stack.last().copied())
+    }
+}
+
+// Global built-ins mapping to Intrinsic
+fn resolve_intrinsic(name: &str) -> Option<Intrinsic> {
+    match name {
+        "print" => Some(Intrinsic::Print),
+        "intrinsic_is_variant" => Some(Intrinsic::IsVariant),
+        "intrinsic_get_field" => Some(Intrinsic::GetField),
+        "loom_panic" => Some(Intrinsic::Panic),
+        "+" | "add" => Some(Intrinsic::Add),
+        "-" | "sub" => Some(Intrinsic::Sub),
+        "*" | "mul" => Some(Intrinsic::Mul),
+        "/" | "div" => Some(Intrinsic::Div),
+        "%" | "mod" => Some(Intrinsic::Mod),
+        "==" | "eq" => Some(Intrinsic::Eq),
+        "!=" => Some(Intrinsic::Neq),
+        "<" => Some(Intrinsic::Lt),
+        "<=" => Some(Intrinsic::Lte),
+        ">" => Some(Intrinsic::Gt),
+        ">=" => Some(Intrinsic::Gte),
+        "and" => Some(Intrinsic::And),
+        "or" => Some(Intrinsic::Or),
+        "not" => Some(Intrinsic::Not),
+        "tuple_new" => Some(Intrinsic::TupleNew),
+        "tuple_get" => Some(Intrinsic::TupleGet),
+        "tuple_set" => Some(Intrinsic::TupleSet),
+        "inl" => Some(Intrinsic::Inl),
+        "inr" => Some(Intrinsic::Inr),
+        _ => None,
+    }
+}
+
+impl BindingResolver {
+    pub fn resolve(surface_graph: &SurfaceGraph) -> Result<BoundGraph> {
+        let mut poly_graph = BoundGraph::new_with_capacity(surface_graph.nodes.len());
+        let mut env = Env::new();
+        let mut node_map = HashMap::new();
+
+        let mut lambda_captures = HashMap::new();
+
+        for &root in &surface_graph.roots {
+            let new_root = Self::visit(
+                surface_graph,
+                &mut poly_graph,
+                root,
+                &mut env,
+                &mut node_map,
+                0,
+                None,
+                &mut lambda_captures,
+            )?;
+            poly_graph.mark_as_root(new_root);
+        }
+
+        // Resolve captures for Lambda nodes
+        for (lam_id, captures) in lambda_captures {
+            if let Some(BoundNode::Lambda { captures: c, .. }) = poly_graph.nodes.get_mut(lam_id) {
+                *c = captures.into();
+            }
+        }
+
+        Ok(poly_graph)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn visit(
+        surface: &SurfaceGraph,
+        poly: &mut BoundGraph,
+        node_id: SurfaceId,
+        env: &mut Env,
+        node_map: &mut HashMap<SurfaceId, BoundId>,
+        depth: usize,
+        current_lambda: Option<BoundId>,
+        lambda_captures: &mut HashMap<BoundId, Vec<BoundId>>,
+    ) -> Result<BoundId> {
+        // Since lexical scope dictates that a node evaluates differently based on the environment,
+        // we can't memoize AST nodes globally if they contain variables.
+        // For simplicity and correctness in this pure compiler, we'll recreate nodes unless they are truly stateless.
+        // To be safe, we will just construct new nodes. (A true DAG memoization would require an Env-aware key).
+        // If we hit an issue with code size, we can implement alpha-equivalence hashing.
+
+        let node = surface
+            .get_node(node_id)
+            .ok_or_else(|| anyhow!("Node not found"))?;
+        let anchor = surface.provenance[node_id].clone();
+
+        match node {
+            SurfaceNode::Atom(name) => {
+                if name.is_empty() {
+                    return Ok(poly.add_node(BoundNode::Literal("".to_string()), anchor));
+                }
+
+                if let Some(intrinsic) = resolve_intrinsic(name) {
+                    return Ok(poly.add_node(BoundNode::HIR(intrinsic), anchor));
+                }
+
+                if let Some((def_id, def_depth)) = env.get(name) {
+                    // Check for lexical capture
+                    if def_depth < depth {
+                        if let Some(lam_id) = current_lambda {
+                            let captures = lambda_captures.entry(lam_id).or_insert_with(Vec::new);
+                            if !captures.contains(&def_id) {
+                                captures.push(def_id);
+                            }
+                        }
+                    }
+                    return Ok(poly.add_node(BoundNode::Variable(def_id), anchor));
+                }
+
+                // Unresolved symbol? Treat it as a literal (e.g. constructor tag, string constant, unquoted string in legacy syntax)
+                Ok(poly.add_node(BoundNode::Literal(name.clone()), anchor))
+            }
+
+            SurfaceNode::Structure {
+                head,
+                delim,
+                body,
+                type_params,
+            } => {
+                let head_node = surface.get_node(*head);
+                if let Some(SurfaceNode::Atom(head_name)) = head_node {
+                    if head_name == "let" && body.len() == 3 {
+                        let name_node_id = body[0];
+                        let value_node_id = body[1];
+                        let body_node_id = body[2];
+
+                        let name_node = surface.get_node(name_node_id);
+                        if let Some(SurfaceNode::Atom(var_name)) = name_node {
+                            // 1. Evaluate value
+                            let value_poly_id = Self::visit(
+                                surface,
+                                poly,
+                                value_node_id,
+                                env,
+                                node_map,
+                                depth,
+                                current_lambda,
+                                lambda_captures,
+                            )?;
+
+                            // 2. Create Binder node
+                            let binder_anchor = surface.provenance[name_node_id].clone();
+                            let binder_id =
+                                poly.add_node(BoundNode::Binder(var_name.clone()), binder_anchor);
+
+                            // 3. Bind in env
+                            env.push(var_name.clone(), binder_id, depth);
+
+                            // 4. Evaluate body
+                            let body_poly_id = Self::visit(
+                                surface,
+                                poly,
+                                body_node_id,
+                                env,
+                                node_map,
+                                depth,
+                                current_lambda,
+                                lambda_captures,
+                            )?;
+
+                            // 5. Unbind
+                            env.pop(var_name);
+
+                            return Ok(poly.add_node(
+                                BoundNode::Let {
+                                    pattern: binder_id,
+                                    value: value_poly_id,
+                                    body: body_poly_id,
+                                },
+                                anchor,
+                            ));
+                        }
+                    } else if head_name == "fn" && body.len() == 3 {
+                        let name_node_id = body[0];
+                        let params_node_id = body[1];
+                        let body_node_id = body[2];
+
+                        let name_node = surface.get_node(name_node_id);
+                        if let Some(SurfaceNode::Atom(func_name)) = name_node {
+                            let mut param_names = Vec::new();
+                            let mut param_spans = Vec::new();
+
+                            if let Some(SurfaceNode::Structure {
+                                body: param_body, ..
+                            }) = surface.get_node(params_node_id)
+                            {
+                                for &pid in param_body {
+                                    if let Some(SurfaceNode::Atom(pname)) = surface.get_node(pid) {
+                                        param_names.push(pname.clone());
+                                        param_spans.push(surface.provenance[pid].clone());
+                                    }
+                                }
+                            }
+
+                            // We need an ID for the Lambda node itself for recursive bindings
+                            // But we haven't built the body yet!
+                            // Fortunately `EntityRef` allows us to reserve or just build a dummy node, then replace it.
+                            let lambda_id = poly.add_node(
+                                BoundNode::Literal("placeholder".to_string()),
+                                anchor.clone(),
+                            );
+
+                            let new_depth = depth + 1;
+
+                            if func_name != "_" {
+                                // A recursive function binds its own name directly to its lambda_id
+                                env.push(func_name.clone(), lambda_id, depth);
+                            }
+
+                            let mut param_binder_ids = SmallVec::new();
+                            for (pname, pspan) in param_names.iter().zip(param_spans.into_iter()) {
+                                if pname != "_" {
+                                    let pb_id =
+                                        poly.add_node(BoundNode::Binder(pname.clone()), pspan);
+                                    param_binder_ids.push(pb_id);
+                                    env.push(pname.clone(), pb_id, new_depth);
+                                } else {
+                                    let pb_id =
+                                        poly.add_node(BoundNode::Binder("_".to_string()), pspan);
+                                    param_binder_ids.push(pb_id);
+                                }
+                            }
+
+                            let body_poly_id = Self::visit(
+                                surface,
+                                poly,
+                                body_node_id,
+                                env,
+                                node_map,
+                                new_depth,
+                                Some(lambda_id),
+                                lambda_captures,
+                            )?;
+
+                            // Unbind
+                            for pname in &param_names {
+                                if pname != "_" {
+                                    env.pop(pname);
+                                }
+                            }
+                            if func_name != "_" {
+                                env.pop(func_name);
+                            }
+
+                            // Replace placeholder with actual Lambda
+                            poly.nodes[lambda_id] = BoundNode::Lambda {
+                                name: if func_name == "_" {
+                                    None
+                                } else {
+                                    Some(func_name.clone())
+                                },
+                                params: param_binder_ids,
+                                body: body_poly_id,
+                                captures: SmallVec::new(), // Populated in final pass
+                                escape_info: EscapeAnalysis::NotAnalyzed,
+                                is_recursive: func_name != "_",
+                                is_tail_recursive: false,
+                                is_pure: true, // We assume true for now, Phase 4 will refine
+                            };
+
+                            return Ok(lambda_id);
+                        }
+                    } else if head_name == "if" && body.len() == 3 {
+                        // The desugarer generated purely syntactic `if`. We translate it directly here.
+                        let cond_id = Self::visit(
+                            surface,
+                            poly,
+                            body[0],
+                            env,
+                            node_map,
+                            depth,
+                            current_lambda,
+                            lambda_captures,
+                        )?;
+                        let then_id = Self::visit(
+                            surface,
+                            poly,
+                            body[1],
+                            env,
+                            node_map,
+                            depth,
+                            current_lambda,
+                            lambda_captures,
+                        )?;
+                        let else_id = Self::visit(
+                            surface,
+                            poly,
+                            body[2],
+                            env,
+                            node_map,
+                            depth,
+                            current_lambda,
+                            lambda_captures,
+                        )?;
+
+                        return Ok(poly.add_node(
+                            BoundNode::If {
+                                condition: cond_id,
+                                then_branch: then_id,
+                                else_branch: else_id,
+                            },
+                            anchor,
+                        ));
+                    }
+                }
+
+                // Generic structure mapping
+                let head_poly = Self::visit(
+                    surface,
+                    poly,
+                    *head,
+                    env,
+                    node_map,
+                    depth,
+                    current_lambda,
+                    lambda_captures,
+                )?;
+                let mut body_poly = SmallVec::new();
+                for &child_id in body {
+                    body_poly.push(Self::visit(
+                        surface,
+                        poly,
+                        child_id,
+                        env,
+                        node_map,
+                        depth,
+                        current_lambda,
+                        lambda_captures,
+                    )?);
+                }
+
+                Ok(poly.add_node(
+                    BoundNode::Structure {
+                        head: head_poly,
+                        delim: *delim,
+                        body: body_poly,
+                        type_params: type_params.clone(),
+                    },
+                    anchor,
+                ))
+            }
+
+            // For other SurfaceNode variants that might still exist, we map them directly if they occur.
+            // Since we completely removed them from standard parsers, they are unlikely, but if present, we map.
+            SurfaceNode::Let { pattern, value } => {
+                // If we encounter a desugared `Let`
+                let val_poly = Self::visit(
+                    surface,
+                    poly,
+                    *value,
+                    env,
+                    node_map,
+                    depth,
+                    current_lambda,
+                    lambda_captures,
+                )?;
+
+                // Bind pattern
+                if let Some(SurfaceNode::Atom(name)) = surface.get_node(*pattern) {
+                    let pb = poly.add_node(
+                        BoundNode::Binder(name.clone()),
+                        surface.provenance[*pattern].clone(),
+                    );
+                    env.push(name.clone(), pb, depth);
+                    let invalid_body_id = poly.add_node(
+                        BoundNode::Literal("missing_body".to_string()),
+                        anchor.clone(),
+                    );
+                    let let_node = poly.add_node(
+                        BoundNode::Let {
+                            pattern: pb,
+                            value: val_poly,
+                            body: invalid_body_id, // Invalid surface structure!
+                        },
+                        anchor,
+                    );
+                    env.pop(name);
+                    Ok(let_node)
+                } else {
+                    Err(anyhow!("SurfaceNode::Let has invalid pattern"))
+                }
+            }
+
+            SurfaceNode::HIR(intrinsic) => {
+                Ok(poly.add_node(BoundNode::HIR(intrinsic.clone()), anchor))
+            }
+
+            _ => {
+                // Fallback for Metadata, Constructor, etc.
+                Ok(poly.add_node(
+                    BoundNode::Literal(format!("Unimplemented SurfaceNode: {:?}", node)),
+                    anchor,
+                ))
+            }
+        }
+    }
+}

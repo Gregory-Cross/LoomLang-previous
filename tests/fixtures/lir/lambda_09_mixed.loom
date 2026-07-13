@@ -1,0 +1,1 @@
+fn{test_lambda_09_mixed, {x, a, b}, add{x, mul{a, b}}}

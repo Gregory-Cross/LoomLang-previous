@@ -1,0 +1,34 @@
+; LIR Module
+
+def: def0
+function: lir_func0
+linkage: internal
+semantic: struct1 -> struct1
+abi: (I64) -> (I64)
+function %fn_17(I64) -> (I64) {
+block0(%val0):
+    jump block1(%val0)
+
+block1(%val1):
+    %val3 = iconst 0
+    %val4 = icmp Eq %val1, %val3
+    branch %val4, block3(), block4()
+
+block2(%val2):
+    return %val2
+
+block3():
+    %val5 = iconst 0
+    jump block5(%val5, %val1)
+
+block4():
+    %val6 = iconst 1
+    %val7 = isub %val1, %val6
+    %val8 = iconst 1
+    jump block5(%val8, %val7)
+
+block5(%val9, %val10):
+    branch %val9, block1(%val10), block2(%val10)
+
+}
+

@@ -1,0 +1,23 @@
+pub mod layout_translator;
+pub mod lifetime;
+
+pub mod categorical_elaboration;
+pub mod hir_transform;
+pub mod introspection;
+pub mod lifetime_verifier;
+pub mod linker;
+pub mod module_resolver;
+pub mod monomorphization;
+pub mod value;
+
+// New Modules
+pub mod callable_materialization;
+pub mod effect_audit;
+pub mod errors;
+pub mod lowering_plan;
+pub mod representation_classifier;
+pub mod ssa_lowerer;
+
+pub use lifetime_verifier::{AllocationPlan, AllocationStrategy};
+pub use linker::SemanticNavigator;
+pub use module_resolver::ModuleResolver;

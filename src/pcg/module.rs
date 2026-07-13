@@ -1,0 +1,40 @@
+use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+use crate::pcg::ids::{DefId, MonoCatId};
+use cranelift_entity::PrimaryMap;
+
+/// Represents a fully resolved, point-free module of definitions.
+#[derive(Debug)]
+pub struct MonoCatModule {
+    /// The global pool of categorical nodes composing the definitions
+    pub graph: MonoCatGraph,
+
+    /// Top-level materialized morphisms (functions)
+    pub definitions: PrimaryMap<DefId, MonoCatDefinition>,
+
+    /// Module exports
+    pub exports: Vec<DefId>,
+
+    /// Optional entry point (e.g. `main`)
+    pub entry_point: Option<DefId>,
+}
+
+impl MonoCatModule {
+    pub fn new(graph: MonoCatGraph) -> Self {
+        Self {
+            graph,
+            definitions: PrimaryMap::new(),
+            exports: Vec::new(),
+            entry_point: None,
+        }
+    }
+}
+
+use crate::lir::types::ConcreteMorphismSignature;
+
+#[derive(Debug, Clone)]
+pub struct MonoCatDefinition {
+    pub name: String,
+    pub root: MonoCatId,
+    pub signature: Option<ConcreteMorphismSignature>,
+    pub provenance: SourceAnchor,
+}

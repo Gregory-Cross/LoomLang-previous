@@ -1,0 +1,38 @@
+use cranelift_entity::entity_impl;
+use std::marker::PhantomData;
+
+/// Identifiers for the Surface AST (Post-Parse, Post-Desugar)
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SurfaceId(u32);
+entity_impl!(SurfaceId, "surface");
+
+/// Identifiers for the Bound Graph (Resolved variables, lexical scope)
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BoundId(u32);
+entity_impl!(BoundId, "bound");
+
+/// Identifiers for the Categorical Graph (Point-free morphisms)
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CatId(u32);
+entity_impl!(CatId, "cat");
+
+/// Identifiers for the Monomorphic Categorical Graph (Post-Monomorphization, Tier 2 E-Graph)
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MonoCatId(u32);
+entity_impl!(MonoCatId, "monocat");
+
+/// Identifiers for the Low-Level IR (Ready for Cranelift)
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LirId(u32);
+entity_impl!(LirId, "lir");
+
+/// Globally unique DefId for inter-function linking and cross-arena jumps
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DefId(u32);
+entity_impl!(DefId, "def");
+
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub struct StructureId(u32);
+entity_impl!(StructureId, "struct");

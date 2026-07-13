@@ -1,0 +1,72 @@
+use crate::compiler::lowering_plan::RepresentationId;
+use crate::lir::ids::{BlockId, InstId, LirFunctionId, ValueId};
+use crate::lir::inst::{InstructionData, TerminatorData};
+use crate::lir::types::{AbiSignature, ConcreteMorphismSignature};
+use crate::pcg::arena::SourceAnchor;
+use crate::pcg::ids::DefId;
+use cranelift_entity::PrimaryMap;
+use smallvec::SmallVec;
+
+pub struct LirFunction {
+    pub def_id: DefId,
+    pub name: String,
+    pub semantic_signature: ConcreteMorphismSignature,
+    pub abi_signature: AbiSignature,
+    pub provenance: SourceAnchor,
+
+    pub blocks: PrimaryMap<BlockId, LirBlock>,
+    pub instructions: PrimaryMap<InstId, InstructionData>,
+    pub values: PrimaryMap<ValueId, ValueData>,
+
+    pub entry_block: Option<BlockId>,
+}
+
+impl LirFunction {
+    pub fn new_declared(
+        def_id: DefId,
+        name: String,
+        semantic_signature: ConcreteMorphismSignature,
+        abi_signature: AbiSignature,
+        provenance: SourceAnchor,
+    ) -> Self {
+        Self {
+            def_id,
+            name,
+            semantic_signature,
+            abi_signature,
+            provenance,
+            blocks: PrimaryMap::new(),
+            instructions: PrimaryMap::new(),
+            values: PrimaryMap::new(),
+            entry_block: None,
+        }
+    }
+}
+
+pub struct LirBlock {
+    pub params: SmallVec<[ValueId; 4]>,
+    pub instructions: Vec<InstId>,
+    pub terminator: Option<TerminatorData>,
+}
+
+impl LirBlock {
+    pub fn new() -> Self {
+        Self {
+            params: SmallVec::new(),
+            instructions: Vec::new(),
+            terminator: None,
+        }
+    }
+}
+
+pub struct ValueData {
+    pub representation: RepresentationId,
+    pub definition: ValueDefinition,
+    pub provenance: SourceAnchor,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ValueDefinition {
+    BlockParameter { block: BlockId, index: u16 },
+    InstructionResult { instruction: InstId, index: u16 },
+}

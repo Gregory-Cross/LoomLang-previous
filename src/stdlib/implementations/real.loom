@@ -1,0 +1,551 @@
+// stdlib/implementations/real.loom
+// stdlib/implementations/real.loom
+//
+// Implementation of Exact Real Arithmetic via Continued Fractions
+//
+// This implements Gosper's algorithm for arithmetic on continued fractions.
+// The key insight: represent operations as homographic (2x2 matrix) or
+// bihomographic (2x3x3 tensor) functions that transform CF streams.
+
+import carriers.real
+
+// === Helper: Stream type for lazy CF generation ===
+
+// A stream is either empty or has a head and lazy tail
+data CFStream {
+    Empty,
+    Cons(Int, () -> CFStream)
+}
+
+// === Construction ===
+
+implement from_int(n: Int) -> Real {
+    // Integer n has CF representation [n]
+    RealCF {
+        head: n,
+        tail: fn{_, {}, None}
+    }
+}
+
+implement from_rational(p: Int, q: Int) -> Real {
+    // Euclid's algorithm to compute CF of p/q
+    // This is the same as computing gcd, but we record quotients
+
+    rec euclid(p: Int, q: Int) -> CFStream {
+        if eq(q, 0) then
+            Empty
+        else
+            let quotient = div(p, q) in
+            let remainder = mod(p, q) in
+            Cons(quotient, fn{_, {}, euclid(q, remainder)})
+    }
+
+    let stream = euclid(p, q) in
+    stream_to_real(stream)
+}
+
+// Helper: Convert CFStream to Real
+def stream_to_real(s: CFStream) -> Real {
+    match s {
+        Empty => from_int(0),
+        Cons(h, tail_fn) => RealCF {
+            head: h,
+            tail: fn{_, {},
+                let rest = tail_fn() in
+                if eq(rest, Empty) then
+                    None
+                else
+                    Some(stream_to_real(rest))
+            }
+        }
+    }
+}
+
+// === Arithmetic: Homographic Functions ===
+
+// A homographic function transforms one CF into another
+// Represented as matrix [a b; c d] where output = (a*x + b) / (c*x + d)
+
+data Homographic {
+    a: Int, b: Int,
+    c: Int, d: Int
+}
+
+// Apply homographic function to a CF stream
+def apply_homo(h: Homographic, x: Real) -> Real {
+    // Gosper's algorithm: consume input terms, produce output terms
+    rec go(a: Int, b: Int, c: Int, d: Int, x: Real) -> CFStream {
+        // Check if we can output a term without consuming input
+        let can_output = and(ne(c, 0), ne(d, 0)) in
+        let q_c = div(a, c) in
+        let q_d = div(b, d) in
+
+        if and(can_output, eq(q_c, q_d)) then
+            // Output q and continue with transformed matrix
+            let q = q_c in
+            Cons(q, fn{_, {}, go(
+                c, d,
+                sub(a, mul(q, c)), sub(b, mul(q, d)),
+                x
+            )})
+        else
+            // Need to consume an input term
+            match x {
+                RealCF{head: p, tail: next_x} =>
+                    // Absorb input term p: x becomes p + 1/x
+                    // Matrix transforms: [a b; c d] * [p 1; 1 0] = [a*p+b a; c*p+d c]
+                    let tail_stream = match next_x() {
+                        None => go(a, b, c, d, from_int(0)),
+                        Some(rest) => go(
+                            add(mul(a, p), b), a,
+                            add(mul(c, p), d), c,
+                            rest
+                        )
+                    } in
+                    tail_stream
+            }
+    }
+
+    stream_to_real(go(h.a, h.b, h.c, h.d, x))
+}
+
+implement real_neg(x: Real) -> Real {
+    // Negation: -x = (-1*x + 0) / (0*x + 1)
+    apply_homo(Homographic{a: -1, b: 0, c: 0, d: 1}, x)
+}
+
+implement real_recip(x: Real) -> Real {
+    // Reciprocal: 1/x = (0*x + 1) / (1*x + 0)
+    apply_homo(Homographic{a: 0, b: 1, c: 1, d: 0}, x)
+}
+
+// === Arithmetic: Bihomographic Functions ===
+
+// A bihomographic function combines two CFs
+// Represented as 2x3x3 tensor where:
+// output = (a*x*y + b*x + c*y + d) / (e*x*y + f*x + g*y + h)
+
+data Bihomographic {
+    a: Int, b: Int, c: Int, d: Int,
+    e: Int, f: Int, g: Int, h: Int
+}
+
+// Apply bihomographic function to two CF streams
+// Phase 1 MVP: Simplified version - just consume all terms and compute
+// TODO: Implement full streaming version with Gosper's decision procedure
+def apply_biho(bh: Bihomographic, x: Real, y: Real) -> Real {
+    // For now: convert to rationals, compute, convert back
+    // This loses the streaming property but gives correct results
+    let (xp, xq) = real_to_rational(x, 20) in
+    let (yp, yq) = real_to_rational(y, 20) in
+
+    // Compute (a*xp*yp + b*xp*yq + c*xq*yp + d*xq*yq) / (e*xp*yp + ...)
+    let numer = add(
+        add(mul(mul(bh.a, xp), yp), mul(mul(bh.b, xp), yq)),
+        add(mul(mul(bh.c, xq), yp), mul(mul(bh.d, xq), yq))
+    ) in
+    let denom = add(
+        add(mul(mul(bh.e, xp), yp), mul(mul(bh.f, xp), yq)),
+        add(mul(mul(bh.g, xq), yp), mul(mul(bh.h, xq), yq))
+    ) in
+
+    from_rational(numer, denom)
+}
+
+implement real_add(x: Real, y: Real) -> Real {
+    // Addition: x + y = (0*x*y + 1*x + 1*y + 0) / (0*x*y + 0*x + 0*y + 1)
+    apply_biho(Bihomographic{
+        a: 0, b: 1, c: 1, d: 0,
+        e: 0, f: 0, g: 0, h: 1
+    }, x, y)
+}
+
+implement real_sub(x: Real, y: Real) -> Real {
+    // Subtraction: x - y = x + (-y)
+    real_add(x, real_neg(y))
+}
+
+implement real_mul(x: Real, y: Real) -> Real {
+    // Multiplication: x * y = (1*x*y + 0*x + 0*y + 0) / (0*x*y + 0*x + 0*y + 1)
+    apply_biho(Bihomographic{
+        a: 1, b: 0, c: 0, d: 0,
+        e: 0, f: 0, g: 0, h: 1
+    }, x, y)
+}
+
+implement real_div(x: Real, y: Real) -> Real {
+    // Division: x / y = x * (1/y)
+    real_mul(x, real_recip(y))
+}
+
+// === Conversion ===
+
+implement real_take_terms(x: Real, n: Int) -> List<Int> {
+    rec take(x: Real, n: Int, acc: List<Int>) -> List<Int> {
+        if le(n, 0) then
+            reverse(acc)
+        else
+            match x {
+                RealCF{head: h, tail: next} =>
+                    match next() {
+                        None => reverse(cons(h, acc)),
+                        Some(rest) => take(rest, sub(n, 1), cons(h, acc))
+                    }
+            }
+    }
+
+    take(x, n, Nil)
+}
+
+implement real_to_rational(x: Real, n: Int) -> (Int, Int) {
+    // Compute the n-th convergent of the continued fraction
+    // Uses the recurrence: p_k/q_k where
+    //   p_k = a_k * p_{k-1} + p_{k-2}
+    //   q_k = a_k * q_{k-1} + q_{k-2}
+
+    let terms = real_take_terms(x, n) in
+
+    rec convergent(terms: List<Int>, p_prev: Int, p_curr: Int, q_prev: Int, q_curr: Int) -> (Int, Int) {
+        match terms {
+            Nil => (p_curr, q_curr),
+            Cons(a, rest) => {
+                let p_next = add(mul(a, p_curr), p_prev) in
+                let q_next = add(mul(a, q_curr), q_prev) in
+                convergent(rest, p_curr, p_next, q_curr, q_next)
+            }
+        }
+    }
+
+    // Initial values: p_{-1}=1, p_0=a_0, q_{-1}=0, q_0=1
+    match terms {
+        Nil => (0, 1),
+        Cons(a0, rest) => convergent(rest, 1, a0, 0, 1)
+    }
+}
+
+implement real_to_decimal(x: Real, digits: Int) -> String {
+    // For MVP: convert to rational with enough precision, then to decimal
+    // TODO: Direct decimal generation algorithm
+    let (p, q) = real_to_rational(x, mul(digits, 2)) in
+
+    // Long division to get decimal digits
+    // This is simplified - production version needs more precision control
+    let int_part = div(p, q) in
+    let remainder = mod(p, q) in
+
+    // Just return integer part for now
+    // TODO: Generate fractional digits
+    int_to_string(int_part)
+}
+
+// === Constants ===
+
+implement phi() -> Real {
+    // Golden ratio: [1; 1, 1, 1, ...]
+    rec ones() -> CFStream {
+        Cons(1, fn{_, {}, ones()})
+    }
+    stream_to_real(ones())
+}
+
+implement e() -> Real {
+    // Euler's e: [2; 1, 2, 1, 1, 4, 1, 1, 6, 1, 1, 8, ...]
+    // Pattern: 2, then for k=1,2,3,...: 1, 2k, 1
+    rec e_stream(k: Int) -> CFStream {
+        Cons(1, fn{_, {},
+            Cons(mul(2, k), fn{_, {},
+                Cons(1, fn{_, {}, e_stream(add(k, 1))})
+            })
+        })
+    }
+
+    RealCF{
+        head: 2,
+        tail: fn{_, {}, Some(stream_to_real(e_stream(1)))}
+    }
+}
+
+implement pi_approx() -> Real {
+    // First few terms of π: [3; 7, 15, 1, 292, 1, 1, 1, 2, 1, ...]
+    // For now, hardcode the first 10 terms
+    // TODO: Implement Machin's formula or other π generator
+    from_rational(355, 113)  // Good approximation: 3.1415929...
+}
+
+// === Comparison ===
+
+implement real_compare(x: Real, y: Real, precision: Int) -> Int {
+    // Compare by computing x - y and checking sign of convergent
+    let diff = real_sub(x, y) in
+    let (p, q) = real_to_rational(diff, precision) in
+
+    if lt(p, 0) then
+        -1
+    else if gt(p, 0) then
+        1
+    else
+        0
+}
+
+// src/compiler/semantic_patterns.rs
+// src/compiler/semantic_patterns.rs
+//
+// ⚠️  DEPRECATED: Phase 10 Refactoring
+//
+// This module is being extracted to the separate `pathfinder_v1` tool.
+// Semantic pattern detection does NOT belong in the compiler.
+//
+// ## Migration Path (Phase 11)
+//
+// This code will be moved to:
+// - tools/pathfinder_v1/src/semantic_patterns.rs
+//
+// The compiler (`loomc`) focuses on:
+// - Pillar 1 (Unfolder): Compile-time execution
+// - L2 (Strategist): Fast tactical optimizations
+//
+// Meta-algorithmic reasoning (semantic pattern detection, problem-space
+// reformulation) belongs in the separate `pathfinder` tool.
+
+#![allow(dead_code)]
+#![allow(unused_variables)]
+
+
+use crate::pcg::{ProgramCausalGraph, PCGNode, NodeId};
+use anyhow::Result;
+use std::collections::HashMap;
+
+/// High-level semantic patterns recognized by the compiler
+#[derive(Debug, Clone)]
+pub enum SemanticPattern {
+    /// Summation pattern: sum(map(f, range(start, end)))
+    /// Mathematical form: ∑(f(i), i=start..end)
+    ///
+    /// Example: sum(map(fn{square, {x}, mul(x, x)}, range(1, n)))
+    /// Recognized as summation of square function over range [1, n]
+    Summation {
+        /// The function being applied to each element
+        function: NodeId,
+
+        /// Start of the range (inclusive)
+        range_start: NodeId,
+
+        /// End of the range (inclusive or exclusive depending on range semantics)
+        range_end: NodeId,
+
+        /// The original sum call node (for replacement)
+        sum_call: NodeId,
+    },
+
+    /// Binomial recurrence pattern: f(m, n) = f(m-1, n) + f(m, n-1) with base cases
+    /// Classic example: Lattice paths, Pascal's triangle
+    ///
+    /// Example: paths(x, y) = if (x==0 || y==0) then 1 else paths(x-1, y) + paths(x, y-1)
+    BinomialRecurrence {
+        /// Function name being defined recursively
+        function_name: String,
+
+        /// Base case conditions
+        base_cases: Vec<NodeId>,
+
+        /// Recursive calls (should be exactly 2 for binomial)
+        recursive_calls: Vec<NodeId>,
+
+        /// The top-level function definition node
+        function_node: NodeId,
+    },
+
+    /// Recursive choice pattern: f(...) = combine(f(subproblem1), f(subproblem2), ...)
+    /// Indicates overlapping subproblems suitable for dynamic programming
+    ///
+    /// Example: max_path(t, r, c) = max(max_path(t, r+1, c), max_path(t, r+1, c+1))
+    RecursiveChoice {
+        /// Function name being defined recursively
+        function_name: String,
+
+        /// Subproblem calls
+        subproblems: Vec<NodeId>,
+
+        /// Combination operation (max, min, add, etc.)
+        combination_op: String,
+
+        /// The top-level function definition node
+        function_node: NodeId,
+    },
+}
+
+/// Pattern detector that analyzes PCG for semantic patterns
+pub struct SemanticPatternDetector {
+    /// Map from node ID to detected patterns
+    /// A single node may match multiple patterns
+    patterns: HashMap<NodeId, Vec<SemanticPattern>>,
+}
+
+impl SemanticPatternDetector {
+    pub fn new() -> Self {
+        Self {
+            patterns: HashMap::new(),
+        }
+    }
+
+    /// Analyze the entire PCG and detect all semantic patterns
+    pub fn analyze(&mut self, pcg: &ProgramCausalGraph) -> Result<()> {
+        for node_id in pcg.all_nodes() {
+            // Detect summation patterns
+            if let Some(pattern) = self.detect_summation(pcg, node_id)? {
+                self.patterns.entry(node_id).or_default().push(pattern);
+            }
+
+            // Future: Detect binomial recurrence patterns
+            // if let Some(pattern) = self.detect_binomial_recurrence(pcg, node_id)? {
+            //     self.patterns.entry(node_id).or_default().push(pattern);
+            // }
+
+            // Future: Detect recursive choice patterns
+            // if let Some(pattern) = self.detect_recursive_choice(pcg, node_id)? {
+            //     self.patterns.entry(node_id).or_default().push(pattern);
+            // }
+        }
+        Ok(())
+    }
+
+    /// Get all patterns detected at a given node
+    pub fn get_patterns(&self, node_id: NodeId) -> Option<&Vec<SemanticPattern>> {
+        self.patterns.get(&node_id)
+    }
+
+    /// Get all detected patterns
+    pub fn all_patterns(&self) -> &HashMap<NodeId, Vec<SemanticPattern>> {
+        &self.patterns
+    }
+
+    /// Detect summation pattern: sum(map(f, range(start, end)))
+    ///
+    /// AST structure we're looking for:
+    /// ```
+    /// Structure {
+    ///     head: Atom("sum"),
+    ///     body: [
+    ///         Structure {
+    ///             head: Atom("map"),
+    ///             body: [
+    ///                 Lambda { ... },  // The function f
+    ///                 Structure {
+    ///                     head: Atom("range"),
+    ///                     body: [start_node, end_node]
+    ///                 }
+    ///             ]
+    ///         }
+    ///     ]
+    /// }
+    /// ```
+    fn detect_summation(
+        &self,
+        pcg: &ProgramCausalGraph,
+        node_id: NodeId,
+    ) -> Result<Option<SemanticPattern>> {
+        // Check if this node is a Structure with head "sum"
+        if let Some(PCGNode::Structure { head, body, .. }) = pcg.get_node(node_id) {
+            // Check if head is Atom("sum")
+            if let Some(PCGNode::Atom(name, _)) = pcg.get_node(head) {
+                if name != "sum" {
+                    return Ok(None);
+                }
+            } else {
+                return Ok(None);
+            }
+
+            // Check if body has exactly one element (the map call)
+            if body.len() != 1 {
+                return Ok(None);
+            }
+
+            let map_node = body[0];
+
+            // Check if map_node is Structure with head "map"
+            if let Some(PCGNode::Structure { head: map_head, body: map_body, .. }) = pcg.get_node(map_node) {
+                // Check if map_head is Atom("map")
+                if let Some(PCGNode::Atom(map_name, _)) = pcg.get_node(map_head) {
+                    if map_name != "map" {
+                        return Ok(None);
+                    }
+                } else {
+                    return Ok(None);
+                }
+
+                // Check if map has exactly 2 arguments: function and range
+                if map_body.len() != 2 {
+                    return Ok(None);
+                }
+
+                let function_node = map_body[0];
+                let range_node = map_body[1];
+
+                // Check if range_node is Structure with head "range"
+                if let Some(PCGNode::Structure { head: range_head, body: range_body, .. }) = pcg.get_node(range_node) {
+                    // Check if range_head is Atom("range")
+                    if let Some(PCGNode::Atom(range_name, _)) = pcg.get_node(range_head) {
+                        if range_name != "range" {
+                            return Ok(None);
+                        }
+                    } else {
+                        return Ok(None);
+                    }
+
+                    // Check if range has exactly 2 arguments: start and end
+                    if range_body.len() != 2 {
+                        return Ok(None);
+                    }
+
+                    let range_start = range_body[0];
+                    let range_end = range_body[1];
+
+                    // We found a summation pattern!
+                    return Ok(Some(SemanticPattern::Summation {
+                        function: function_node,
+                        range_start,
+                        range_end,
+                        sum_call: node_id,
+                    }));
+                }
+            }
+        }
+
+        Ok(None)
+    }
+
+    /// Detect binomial recurrence pattern (Euler #15)
+    /// TODO: Implement in Week 2 of Phase 10
+    #[allow(dead_code)]
+    fn detect_binomial_recurrence(
+        &self,
+        _pcg: &ProgramCausalGraph,
+        _node_id: NodeId,
+    ) -> Result<Option<SemanticPattern>> {
+        // Future implementation
+        Ok(None)
+    }
+
+    /// Detect recursive choice pattern (Euler #67)
+    /// TODO: Implement in Week 3 of Phase 10
+    #[allow(dead_code)]
+    fn detect_recursive_choice(
+        &self,
+        _pcg: &ProgramCausalGraph,
+        _node_id: NodeId,
+    ) -> Result<Option<SemanticPattern>> {
+        // Future implementation
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_summation_pattern_detection() {
+        // TODO: Write unit test for summation pattern detection
+        // This would require building a PCG programmatically
+    }
+}

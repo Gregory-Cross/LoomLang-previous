@@ -1,0 +1,3 @@
+fn{main, {x, y}, apply{make_adder{x}, y}}
+fn{apply, {f, arg}, f{arg}}
+fn{make_adder, {x}, fn{inner, {y}, add{x, y}}}

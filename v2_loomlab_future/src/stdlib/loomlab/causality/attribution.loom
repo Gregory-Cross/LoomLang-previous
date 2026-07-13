@@ -1,0 +1,83 @@
+-- stdlib/loomlab/causality/attribution.loom
+-- Phase 33: Causal Attribution Engine
+-- Computes the structural credit of optimization decisions based on the DecisionGraph topology.
+
+import stdlib.primitives
+
+-- Core Types for the Decision Graph
+data{NodeType,
+  Decision(predicate_id, true_branch, false_branch),
+  Predicate(name, inputs, logic),
+  Metric(id, value),
+  Action(name)
+}
+
+data{Node,
+  id: Nat,
+  kind: NodeType
+}
+
+data{DecisionGraph,
+  nodes: Array(Node)
+}
+
+-- | Computes the Counterfactual Impact of a single tactic.
+-- Impact = Score(Strategy) - Score(Strategy_without_Tactic)
+fn{counterfactual_impact, {original_score: Float, counterfactual_score: Float}, Float,
+  sub(original_score, counterfactual_score)
+}
+
+-- | Assigns credit backwards through the DecisionGraph to attribute success structurally.
+-- This operates by back-propagating the score from Actions up to the Predicates and Metrics.
+fn{assign_credit, {graph: DecisionGraph, score: Float}, Map(MetricID, Float),
+  let node_scores = replicate(length(graph.nodes), 0.0) in
+  
+  -- Backpropagate score from Actions to Metrics
+  fold_backward(graph.nodes, node_scores, {i, scores},
+    let node = graph.nodes[i] in
+    let current_credit = if{is_action(node), score, scores[i]} in
+    
+    match{node.kind,
+      case{Decision(predicate, _, _),
+        -- All credit flows directly to the predicate
+        update(scores, predicate, add(scores[predicate], current_credit))
+      },
+      
+      case{Predicate(_, inputs, _),
+        -- Split credit evenly among inputs
+        let share = div(current_credit, length(inputs)) in
+        fold(inputs, scores, {inp, s} update(s, inp, add(s[inp], share)))
+      },
+      
+      case{Metric(id, _),
+        -- Accumulate credit to the metric
+        accumulate_metric_credit(id, current_credit)
+      },
+      
+      case{_, scores}
+    }
+  )
+}
+
+-- | Monte Carlo approximation of marginal contribution for highly entangled causal graphs (Shapley).
+fn{shapley_approximate, {graph: DecisionGraph, node_id: Nat, samples: Nat}, Float,
+  mean(map(range(samples), {_}
+    let coalition = random_subset(parents(graph, node_id)) in
+    marginal_contribution(graph, node_id, coalition)
+  ))
+}
+
+-- | Helper to accumulate credit to a metric (stubbed out for specific runtime bindings).
+fn{accumulate_metric_credit, {id: Nat, credit: Float}, Map(MetricID, Float),
+  -- In a full implementation, this updates the global or strategy-scoped map.
+  -- Returns the map for chaining in fold.
+  update(empty_map(), id, credit)
+}
+
+-- | Checks if a node is an Action.
+fn{is_action, {node: Node}, Bool,
+  match{node.kind,
+    case{Action(_), true},
+    case{_, false}
+  }
+}

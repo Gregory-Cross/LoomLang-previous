@@ -1,0 +1,2 @@
+fn{double_plus_one, {x},
+    add{mul{x, 2}, 1}}

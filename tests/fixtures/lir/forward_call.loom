@@ -1,0 +1,5 @@
+fn{main, {x},
+    forward_target{x, 2}}
+
+fn{forward_target, {a, b},
+    add{a, b}}

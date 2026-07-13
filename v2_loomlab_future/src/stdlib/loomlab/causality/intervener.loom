@@ -1,0 +1,31 @@
+-- stdlib/loomlab/causality/intervener.loom
+-- Phase 33: Intervener
+-- Executes counterfactual fork experiments when credit is ambiguous to isolate causal significance.
+
+import stdlib.primitives
+
+data{ForkResult,
+  SameDecision,       -- Perturbation was ignored by the decision logic
+  DifferentDecision   -- Perturbation changed the decision outcome
+}
+
+-- | Executes a fork experiment by perturbing a specific metric and measuring the decision outcome.
+-- Used to resolve ambiguous credit assignment between highly correlated metrics.
+fn{fork_experiment, {state: State, metric_to_test: MetricID, perturbation: Float}, ForkResult,
+  -- 1. Fork the current state
+  let forked_state = fork(state) in
+  
+  -- 2. Apply the perturbation to the target metric
+  let current_val = get_metric(forked_state, metric_to_test) in
+  let _ = set_metric(forked_state, metric_to_test, add(current_val, perturbation)) in
+  
+  -- 3. Execute the decision logic on the original and forked states
+  let original_decision = evaluate_decision(state) in
+  let forked_decision = evaluate_decision(forked_state) in
+  
+  -- 4. Compare the outcomes
+  if{eq(original_decision, forked_decision),
+    SameDecision{},
+    DifferentDecision{}
+  }
+}

@@ -1,0 +1,1 @@
+fn{test_lambda_05_reorder, {a, b}, mul{b, a}}

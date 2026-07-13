@@ -1,0 +1,6 @@
+fn{countdown, {x},
+    if{eq{x, 0},
+       x,
+       countdown{sub{x, 1}}
+    }
+}

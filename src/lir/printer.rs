@@ -1,0 +1,255 @@
+use crate::lir::inst::{Instruction, Terminator};
+use crate::lir::module::LirModule;
+
+pub struct LirPrinter;
+
+impl LirPrinter {
+    pub fn print(module: &LirModule) -> String {
+        let mut out = String::new();
+        out.push_str("; LIR Module\n\n");
+
+        for (func_id, func) in module.functions.iter() {
+            out.push_str(&format!("def: def{}\n", func.def_id.as_u32()));
+            out.push_str(&format!("function: lir_func{}\n", func_id.as_u32()));
+            out.push_str("linkage: internal\n"); // Hardcoded for now
+            out.push_str(&format!(
+                "semantic: {:?} -> {:?}\n",
+                func.semantic_signature.source, func.semantic_signature.target
+            ));
+
+            let params_abi = func
+                .abi_signature
+                .params
+                .iter()
+                .map(|t| format!("{:?}", t))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let returns_abi = func
+                .abi_signature
+                .returns
+                .iter()
+                .map(|t| format!("{:?}", t))
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push_str(&format!("abi: ({}) -> ({})\n", params_abi, returns_abi));
+
+            out.push_str(&format!(
+                "function %{}({}) -> ({}) {{\n",
+                func.name, params_abi, returns_abi
+            ));
+
+            for (block_id, block) in func.blocks.iter() {
+                let params_str = block
+                    .params
+                    .iter()
+                    .map(|v| format!("%val{}", v.as_u32())) // TODO: Lookup representation/type for printing
+                    .collect::<Vec<_>>()
+                    .join(", ");
+
+                out.push_str(&format!("block{}({}):\n", block_id.as_u32(), params_str));
+
+                for inst_id in &block.instructions {
+                    if let Some(inst_data) = func.instructions.get(*inst_id) {
+                        let res_str = inst_data
+                            .results
+                            .iter()
+                            .map(|v| format!("%val{}", v.as_u32()))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+
+                        let assign = if res_str.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{} = ", res_str)
+                        };
+
+                        let op_str = match &inst_data.operation {
+                            Instruction::Poison { ty, reason } => match reason {
+                                crate::lir::inst::PoisonReason::InactiveSumPayload { variant, slot } => {
+                                    format!("poison.{:?} inactive_sum_payload(v={}, s={})", ty, variant, slot)
+                                }
+                            },
+                            Instruction::IConst { value } => format!("iconst {}", value),
+                            Instruction::IAdd { lhs, rhs } => {
+                                format!("iadd %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
+                            }
+                            Instruction::ISub { lhs, rhs } => {
+                                format!("isub %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
+                            }
+                            Instruction::IMul { lhs, rhs } => {
+                                format!("imul %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
+                            }
+                            Instruction::IDiv { lhs, rhs } => {
+                                format!("idiv %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
+                            }
+                            Instruction::IMod { lhs, rhs } => {
+                                format!("imod %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
+                            }
+
+                            Instruction::ICmp { cond, lhs, rhs } => format!(
+                                "icmp {:?} %val{}, %val{}",
+                                cond,
+                                lhs.as_u32(),
+                                rhs.as_u32()
+                            ),
+                            Instruction::Load {
+                                address, offset, ..
+                            } => format!("load %val{} + {}", address.as_u32(), offset),
+                            Instruction::Store {
+                                address,
+                                offset,
+                                value,
+                            } => format!(
+                                "store %val{} into %val{} + {}",
+                                value.as_u32(),
+                                address.as_u32(),
+                                offset
+                            ),
+                            Instruction::CallStatic { function, args } => {
+                                let args_str = args
+                                    .iter()
+                                    .map(|a| format!("%val{}", a.as_u32()))
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                format!("call %func{}({})", function.as_u32(), args_str)
+                            }
+                            Instruction::Retain { value } => {
+                                format!("retain %val{}", value.as_u32())
+                            }
+                            Instruction::CallIndirect { callee, signature, arguments } => {
+                                let mut arg_strs = Vec::new();
+                                for arg in arguments {
+                                    arg_strs.push(format!("%val{}", arg.as_u32()));
+                                }
+                                format!(
+                                    "call_indirect %val{} sig({}) args({})",
+                                    callee.as_u32(),
+                                    signature.as_u32(),
+                                    arg_strs.join(", ")
+                                )
+                            }
+                            Instruction::FunctionRef { function } => {
+                                format!("function_ref {}", function.as_u32())
+                            }
+                            Instruction::MakeEnvironment { layout, captures } => {
+                                let mut cap_strs = Vec::new();
+                                for cap in captures {
+                                    cap_strs.push(format!("%val{}", cap.as_u32()));
+                                }
+                                format!(
+                                    "make_environment layout({}) captures({})",
+                                    layout.as_u32(),
+                                    cap_strs.join(", ")
+                                )
+                            }
+                            Instruction::LoadCapture { environment, capture } => {
+                                format!("load_capture %val{}, {}", environment.as_u32(), capture)
+                            }
+                            Instruction::Release { value } => {
+                                format!("release %val{}", value.as_u32())
+                            }
+                        };
+
+                        out.push_str(&format!("    {}{}\n", assign, op_str));
+                    }
+                }
+
+                if let Some(term_data) = &block.terminator {
+                    match &term_data.operation {
+                        Terminator::Return { values } => {
+                            let vals = values
+                                .iter()
+                                .map(|v| format!("%val{}", v.as_u32()))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            out.push_str(&format!("    return {}\n", vals));
+                        }
+                        Terminator::Jump { target, args } => {
+                            let args_str = args
+                                .iter()
+                                .map(|v| format!("%val{}", v.as_u32()))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            out.push_str(&format!(
+                                "    jump block{}({})\n",
+                                target.as_u32(),
+                                args_str
+                            ));
+                        }
+                        Terminator::Branch {
+                            condition,
+                            then_target,
+                            then_args,
+                            else_target,
+                            else_args,
+                        } => {
+                            let then_args_str = then_args
+                                .iter()
+                                .map(|v| format!("%val{}", v.as_u32()))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let else_args_str = else_args
+                                .iter()
+                                .map(|v| format!("%val{}", v.as_u32()))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            out.push_str(&format!(
+                                "    branch %val{}, block{}({}), block{}({})\n",
+                                condition.as_u32(),
+                                then_target.as_u32(),
+                                then_args_str,
+                                else_target.as_u32(),
+                                else_args_str
+                            ));
+                        }
+                        Terminator::Switch {
+                            discriminant,
+                            arms,
+                            default_target,
+                            default_args,
+                        } => {
+                            out.push_str(&format!("    switch %val{} {{\n", discriminant.as_u32()));
+                            for arm in arms {
+                                let args_str = arm
+                                    .args
+                                    .iter()
+                                    .map(|v| format!("%val{}", v.as_u32()))
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                out.push_str(&format!(
+                                    "        {} => block{}({})\n",
+                                    arm.value,
+                                    arm.target.as_u32(),
+                                    args_str
+                                ));
+                            }
+                            let dargs_str = default_args
+                                .iter()
+                                .map(|v| format!("%val{}", v.as_u32()))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            out.push_str(&format!(
+                                "        _ => block{}({})\n    }}\n",
+                                default_target.as_u32(),
+                                dargs_str
+                            ));
+                        }
+                        Terminator::Trap { code } => {
+                            out.push_str(&format!("    trap {}\n", code));
+                        }
+                        Terminator::Unreachable => {
+                            out.push_str("    unreachable\n");
+                        }
+                    }
+                } else {
+                    out.push_str("    <missing terminator>\n");
+                }
+
+                out.push_str("\n");
+            }
+            out.push_str("}\n\n");
+        }
+
+        out
+    }
+}

@@ -1,0 +1,6 @@
+fn{factorial, {x, acc},
+    if{eq{x, 0},
+       acc,
+       factorial{{sub{x, 1}, mul{acc, x}}}
+    }
+}

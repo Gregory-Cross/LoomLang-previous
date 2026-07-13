@@ -1,0 +1,86 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OperationId(pub usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct RelationId(pub usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct StructureId(pub usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Sort(pub usize);
+
+pub type Graph = ();
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AlgorithmId(pub usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CategoricalEquivalenceId(pub usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CategoryId(pub usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ComplexityId(pub usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FunctorId(pub usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct NaturalTransformationId(pub usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PatternId(pub usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PropertyId(pub usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PropertyRelaxationId(pub usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ProofId(pub usize);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ConstructorRegistration {
+    pub name: String,
+    pub field_types: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ConstructorInfo {
+    pub tag: usize,
+    pub arity: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LawMetadata {}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum StructureRole {
+    Carrier,
+    Structure,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum MasterGraphNode {
+    Dummy,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum MasterGraphEdge {
+    ContractHasOperation { operation: OperationId },
+    ContractHasRelation { relation: RelationId },
+    ImplementationOf { implementation: StructureId, contract: StructureId },
+    ImplementationMapsOp { contract_op: OperationId, impl_op: OperationId },
+    Dummy,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FunctorNode {
+    pub source: CategoryId,
+    pub target: CategoryId,
+    pub deduction_requires: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Functor {
+    pub source_category: CategoryId,
+    pub target_category: CategoryId,
+    pub transformation_pattern: String,
+    pub deduction_requires: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Algorithm {}

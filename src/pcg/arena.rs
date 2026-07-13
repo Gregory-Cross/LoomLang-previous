@@ -1,0 +1,275 @@
+use crate::pcg::ids::*;
+use crate::pcg::surface_node::SurfaceNode;
+use crate::pcg::types::Span;
+use cranelift_entity::{EntityRef, PrimaryMap, SecondaryMap};
+
+/// SourceAnchor tracks provenance back to original source code or synthetic rule combinations.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum SourceAnchor {
+    /// Unknown provenance
+    #[default]
+    Unknown,
+    /// Maps directly to a byte span in the original source code.
+    Exact(Span),
+    /// Tracks the lineage of an optimized node back to its pre-rewrite state.
+    Derived { old_id: u32, rule: &'static str },
+    /// A node synthesized purely out of thin air.
+    Synthetic,
+}
+
+/// The Surface Graph (Phases 1-5).
+pub struct SurfaceGraph {
+    pub nodes: PrimaryMap<SurfaceId, SurfaceNode>,
+    pub provenance: SecondaryMap<SurfaceId, SourceAnchor>,
+    pub roots: Vec<SurfaceId>,
+}
+
+impl SurfaceGraph {
+    pub fn new() -> Self {
+        Self {
+            nodes: PrimaryMap::new(),
+            provenance: SecondaryMap::new(),
+            roots: Vec::new(),
+        }
+    }
+
+    pub fn new_with_capacity(capacity: usize) -> Self {
+        Self {
+            nodes: PrimaryMap::with_capacity(capacity),
+            provenance: SecondaryMap::with_capacity(capacity),
+            roots: Vec::with_capacity(capacity),
+        }
+    }
+
+    pub fn add_node(&mut self, node: SurfaceNode, anchor: SourceAnchor) -> SurfaceId {
+        let id = self.nodes.push(node);
+        self.provenance[id] = anchor;
+        id
+    }
+
+    pub fn mark_as_root(&mut self, id: SurfaceId) {
+        self.roots.push(id);
+    }
+
+    pub fn get_node(&self, id: SurfaceId) -> Option<&SurfaceNode> {
+        self.nodes.get(id)
+    }
+
+    pub fn get_node_ref(&self, id: SurfaceId) -> Option<&SurfaceNode> {
+        self.nodes.get(id)
+    }
+
+    pub fn next_id(&self) -> SurfaceId {
+        self.nodes.next_key()
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn get_span(&self, id: SurfaceId) -> Option<Span> {
+        match self.provenance.get(id) {
+            Some(SourceAnchor::Exact(span)) => Some(span.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// The Bound Graph (Phase 2-5). Contains lexical bindings but resolved variables.
+#[derive(Clone)]
+pub struct BoundGraph {
+    pub nodes: PrimaryMap<BoundId, crate::pcg::bound_node::BoundNode>,
+    pub provenance: SecondaryMap<BoundId, SourceAnchor>,
+    pub roots: Vec<BoundId>,
+}
+
+impl BoundGraph {
+    pub fn new() -> Self {
+        Self {
+            nodes: PrimaryMap::new(),
+            provenance: SecondaryMap::new(),
+            roots: Vec::new(),
+        }
+    }
+
+    pub fn new_with_capacity(capacity: usize) -> Self {
+        Self {
+            nodes: PrimaryMap::with_capacity(capacity),
+            provenance: SecondaryMap::with_capacity(capacity),
+            roots: Vec::with_capacity(capacity),
+        }
+    }
+
+    pub fn add_node(
+        &mut self,
+        node: crate::pcg::bound_node::BoundNode,
+        anchor: SourceAnchor,
+    ) -> BoundId {
+        let id = self.nodes.push(node);
+        self.provenance[id] = anchor;
+        id
+    }
+
+    pub fn mark_as_root(&mut self, id: BoundId) {
+        self.roots.push(id);
+    }
+
+    pub fn get_node(&self, id: BoundId) -> Option<&crate::pcg::bound_node::BoundNode> {
+        self.nodes.get(id)
+    }
+
+    pub fn get_node_mut(&mut self, id: BoundId) -> Option<&mut crate::pcg::bound_node::BoundNode> {
+        self.nodes.get_mut(id)
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+}
+
+/// The Categorical Graph (Phase 6). Point-free morphisms with explicit categorical typing.
+#[derive(Clone)]
+pub struct CatGraph {
+    pub nodes: PrimaryMap<CatId, crate::pcg::cat_node::CatNode>,
+    pub signatures: SecondaryMap<CatId, crate::pcg::cat_node::MorphismSignature>, // Strict categorical typing
+    pub provenance: SecondaryMap<CatId, SourceAnchor>,
+    pub names: SecondaryMap<CatId, String>,
+    pub roots: Vec<CatId>,
+}
+
+impl CatGraph {
+    pub fn new() -> Self {
+        Self {
+            nodes: PrimaryMap::new(),
+            signatures: SecondaryMap::new(),
+            provenance: SecondaryMap::new(),
+            names: SecondaryMap::new(),
+            roots: Vec::new(),
+        }
+    }
+
+    pub fn new_with_capacity(capacity: usize) -> Self {
+        Self {
+            nodes: PrimaryMap::with_capacity(capacity),
+            signatures: SecondaryMap::with_capacity(capacity),
+            provenance: SecondaryMap::with_capacity(capacity),
+            names: SecondaryMap::with_capacity(capacity),
+            roots: Vec::with_capacity(capacity),
+        }
+    }
+
+    pub fn add_node(
+        &mut self,
+        node: crate::pcg::cat_node::CatNode,
+        signature: crate::pcg::cat_node::MorphismSignature,
+        anchor: SourceAnchor,
+    ) -> CatId {
+        let id = self.nodes.push(node);
+        self.signatures[id] = signature;
+        self.provenance[id] = anchor;
+        id
+    }
+
+    pub fn mark_as_root(&mut self, id: CatId) {
+        self.roots.push(id);
+    }
+
+    pub fn get_node(&self, id: CatId) -> Option<&crate::pcg::cat_node::CatNode> {
+        self.nodes.get(id)
+    }
+
+    pub fn get_signature(&self, id: CatId) -> Option<&crate::pcg::cat_node::MorphismSignature> {
+        self.signatures.get(id)
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+}
+
+/// The Monomorphic Categorical Graph (Phase 7.5 output)
+#[derive(Clone, Debug)]
+pub struct MonoCatGraph {
+    pub nodes: PrimaryMap<MonoCatId, crate::pcg::mono_cat_node::MonoCatNode>,
+    pub provenance: SecondaryMap<MonoCatId, SourceAnchor>,
+    pub roots: Vec<MonoCatId>,
+}
+
+impl MonoCatGraph {
+    pub fn new() -> Self {
+        Self {
+            nodes: PrimaryMap::new(),
+            provenance: SecondaryMap::new(),
+            roots: Vec::new(),
+        }
+    }
+
+    pub fn new_with_capacity(capacity: usize) -> Self {
+        Self {
+            nodes: PrimaryMap::with_capacity(capacity),
+            provenance: SecondaryMap::with_capacity(capacity),
+            roots: Vec::with_capacity(capacity),
+        }
+    }
+
+    pub fn add_node(
+        &mut self,
+        node: crate::pcg::mono_cat_node::MonoCatNode,
+        anchor: SourceAnchor,
+    ) -> MonoCatId {
+        let id = self.nodes.push(node);
+        self.provenance[id] = anchor;
+        id
+    }
+
+    pub fn mark_as_root(&mut self, id: MonoCatId) {
+        self.roots.push(id);
+    }
+
+    pub fn get_node(&self, id: MonoCatId) -> Option<&crate::pcg::mono_cat_node::MonoCatNode> {
+        self.nodes.get(id)
+    }
+
+    pub fn get_node_mut(
+        &mut self,
+        id: MonoCatId,
+    ) -> Option<&mut crate::pcg::mono_cat_node::MonoCatNode> {
+        self.nodes.get_mut(id)
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+}
+
+/// The Low-Level IR Graph (Phase 9 output)
+#[derive(Clone)]
+
+/// A generic, function-scoped arena for a specific phase in the compiler.
+pub struct FunctionBody<PhaseId, NodePayload>
+where
+    PhaseId: EntityRef,
+{
+    pub def_id: DefId,
+    pub nodes: PrimaryMap<PhaseId, NodePayload>,
+    pub provenance: SecondaryMap<PhaseId, SourceAnchor>,
+}
+
+impl<PhaseId, NodePayload> FunctionBody<PhaseId, NodePayload>
+where
+    PhaseId: EntityRef,
+{
+    pub fn new(def_id: DefId) -> Self {
+        Self {
+            def_id,
+            nodes: PrimaryMap::new(),
+            provenance: SecondaryMap::new(),
+        }
+    }
+
+    pub fn push_node(&mut self, node: NodePayload, anchor: SourceAnchor) -> PhaseId {
+        let id = self.nodes.push(node);
+        self.provenance[id] = anchor;
+        id
+    }
+}
