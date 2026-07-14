@@ -11,6 +11,7 @@ use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 /// discover declarations during translation.
 pub(crate) struct NativeDeclarations {
     pub(crate) functions: SecondaryMap<LirFunctionId, Option<FuncId>>,
+    pub(crate) abis: SecondaryMap<LirFunctionId, Option<abi::NativeFunctionAbi>>,
     #[allow(dead_code)] // Declared in 8A; populated with JIT data symbols in 8C.
     pub(crate) descriptors: SecondaryMap<RcAllocationDescriptorId, Option<DataId>>,
     pub(crate) static_environments: SecondaryMap<StaticEnvironmentId, Option<DataId>>,
@@ -35,20 +36,22 @@ impl NativeDeclarations {
 
         let mut declarations = Self {
             functions: SecondaryMap::new(),
+            abis: SecondaryMap::new(),
             descriptors: SecondaryMap::new(),
             static_environments: SecondaryMap::new(),
             exports: SecondaryMap::new(),
         };
 
         for (function_id, function) in source.functions.iter() {
-            let signature = abi::signature(module, &function.physical_abi)?;
+            let native_abi = abi::function_abi(module, function_id, &function.physical_abi)?;
             let name = format!(
                 "loom_internal_{}_{}",
                 function_id.as_u32(),
                 sanitize(&function.name)
             );
             declarations.functions[function_id] =
-                Some(module.declare_function(&name, Linkage::Local, &signature)?);
+                Some(module.declare_function(&name, Linkage::Local, &native_abi.signature)?);
+            declarations.abis[function_id] = Some(native_abi);
 
             if exportable(function.origin) {
                 let export_name = format!(

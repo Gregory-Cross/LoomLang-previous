@@ -24,9 +24,6 @@ pub enum NativeTrapCode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExecutionOutcome {
     Returned(Vec<NativeScalar>),
-    /// Reserved for the later status-propagating native ABI. Sprint 8A emits
-    /// explicit Cranelift traps but does not attempt to catch them at Rust's
-    /// FFI boundary.
     Trapped(NativeTrapCode),
 }
 
@@ -126,13 +123,37 @@ impl JitArtifact {
     /// Invoke a generated host wrapper. The wrapper has one stable C ABI for
     /// every Loom signature: `(out_ptr, args_ptr) -> status`.
     ///
-    /// Sprint 8A supports successful inputs only. A generated Cranelift trap
-    /// does not unwind back through this call; portable status propagation is
-    /// a separate milestone and must precede negative native trap tests.
     pub fn invoke(
         &self,
         function: LirFunctionId,
         arguments: &[NativeScalar],
+    ) -> NativeJitResult<ExecutionOutcome> {
+        let export = self
+            .inner
+            .exports
+            .get(function)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| {
+                NativeJitError::InvalidInvocation(format!(
+                    "function {function:?} has no host export wrapper"
+                ))
+            })?;
+        let mut output = export
+            .results
+            .components
+            .iter()
+            .map(|component| zero_scalar(component.ty))
+            .collect::<NativeJitResult<Vec<_>>>()?;
+        self.invoke_into(function, arguments, &mut output)
+    }
+
+    /// Invoke while preserving the caller's output buffer exactly when the
+    /// generated function reports a trap status.
+    pub fn invoke_into(
+        &self,
+        function: LirFunctionId,
+        arguments: &[NativeScalar],
+        output_values: &mut [NativeScalar],
     ) -> NativeJitResult<ExecutionOutcome> {
         let _call_lifetime = Arc::clone(&self.inner);
         let export = self
@@ -154,6 +175,13 @@ impl JitArtifact {
                 arguments.len()
             )));
         }
+        if output_values.len() != export.results.components.len() {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "function {function:?} produces {} scalar components, output has {}",
+                export.results.components.len(),
+                output_values.len()
+            )));
+        }
 
         let mut input = AlignedBuffer::new(&export.parameters)?;
         for (argument, component) in arguments.iter().zip(&export.parameters.components) {
@@ -164,9 +192,7 @@ impl JitArtifact {
         let callable: ExportFunction = unsafe { std::mem::transmute(export.address) };
         let status = unsafe { callable(output.as_mut_ptr(), input.as_ptr()) };
         if status != 0 {
-            return Err(NativeJitError::InvalidInvocation(format!(
-                "native wrapper returned status {status} before status propagation was enabled"
-            )));
+            return Ok(ExecutionOutcome::Trapped(decode_status(status)));
         }
         let values = export
             .results
@@ -174,7 +200,31 @@ impl JitArtifact {
             .iter()
             .map(|component| output.read(component.ty, component.offset))
             .collect::<NativeJitResult<Vec<_>>>()?;
+        for (destination, value) in output_values.iter_mut().zip(&values) {
+            *destination = *value;
+        }
         Ok(ExecutionOutcome::Returned(values))
+    }
+}
+
+fn zero_scalar(ty: LirType) -> NativeJitResult<NativeScalar> {
+    match ty {
+        LirType::I64 => Ok(NativeScalar::I64(0)),
+        LirType::Bool => Ok(NativeScalar::Bool(false)),
+        _ => Err(NativeJitError::InvalidInvocation(format!(
+            "safe Sprint 8A invocation does not expose {ty:?}"
+        ))),
+    }
+}
+
+fn decode_status(status: i32) -> NativeTrapCode {
+    match status {
+        super::abi::STATUS_INTEGER_DIVISION_BY_ZERO => NativeTrapCode::IntegerDivisionByZero,
+        super::abi::STATUS_SIGNED_DIVISION_OVERFLOW => NativeTrapCode::SignedDivisionOverflow,
+        status if status >= super::abi::STATUS_USER_BASE => {
+            NativeTrapCode::User((status - super::abi::STATUS_USER_BASE) as u32)
+        }
+        status => NativeTrapCode::User(status as u32),
     }
 }
 

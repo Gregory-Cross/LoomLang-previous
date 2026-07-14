@@ -13,7 +13,8 @@ use crate::lir::inst::IntCondition;
 use crate::lir::types::{AbiParameterRole, LirType};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
-    Block, BlockArg, Function, InstBuilder, MemFlagsData, TrapCode, UserFuncName, Value, types,
+    Block, BlockArg, FuncRef, Function, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind,
+    UserFuncName, Value, types,
 };
 use cranelift_entity::SecondaryMap;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
@@ -172,10 +173,15 @@ fn emit_function(
     let declared = declarations.functions[function_id].ok_or_else(|| {
         NativeJitError::MissingDeclaration(format!("function {}", function_id.as_u32()))
     })?;
-    let signature = abi::signature(module, &function.physical_abi)?;
+    let native_abi = declarations.abis[function_id].as_ref().ok_or_else(|| {
+        NativeJitError::MissingDeclaration(format!("ABI for function {}", function_id.as_u32()))
+    })?;
+    debug_assert_eq!(native_abi.function, function_id);
     let mut context = module.make_context();
-    context.func =
-        Function::with_name_signature(UserFuncName::user(0, declared.as_u32()), signature);
+    context.func = Function::with_name_signature(
+        UserFuncName::user(0, declared.as_u32()),
+        native_abi.signature.clone(),
+    );
     let mut builder_context = FunctionBuilderContext::new();
     let mut audit = NativeFunctionAudit {
         block_count: function.blocks.len(),
@@ -203,6 +209,9 @@ fn emit_function(
                 function.name
             ))
         })?;
+        let result_pointer = builder.block_params(block_for(&blocks, entry)?)[0];
+        let trap_exit = builder.create_block();
+        builder.append_block_param(trap_exit, types::I32);
         let mut emission_order = Vec::with_capacity(function.blocks.len());
         emission_order.push(entry);
         emission_order.extend(function.blocks.keys().filter(|block| *block != entry));
@@ -221,6 +230,7 @@ fn emit_function(
                     &mut builder,
                     &mut values,
                     &mut audit,
+                    trap_exit,
                 )?;
             }
             let terminator = block.terminator.as_ref().ok_or_else(|| {
@@ -230,8 +240,34 @@ fn emit_function(
                     old_block.as_u32()
                 ))
             })?;
-            emit_terminator(terminator, &blocks, &values, &mut builder, &mut audit)?;
+            emit_terminator(
+                terminator,
+                &blocks,
+                &values,
+                &mut builder,
+                &mut audit,
+                trap_exit,
+                result_pointer,
+                native_abi,
+            )?;
         }
+        builder.switch_to_block(trap_exit);
+        let status = builder.block_params(trap_exit)[0];
+        let trusted = MemFlagsData::trusted();
+        builder.ins().store(
+            trusted,
+            status,
+            result_pointer,
+            native_abi.result_slots[native_abi.status_result].offset,
+        );
+        debug_assert_eq!(native_abi.status_result, 0);
+        for slot in &native_abi.result_slots[native_abi.logical_results.clone()] {
+            let zero = zero_value(&mut builder, slot.ty)?;
+            builder
+                .ins()
+                .store(trusted, zero, result_pointer, slot.offset);
+        }
+        builder.ins().return_(&[]);
         builder.seal_all_blocks();
         builder.finalize();
     }
@@ -289,7 +325,7 @@ fn declare_blocks(
     for (block_id, block) in function.blocks.iter() {
         let native = block_for(&blocks, block_id)?;
         let native_parameters = builder.block_params(native).to_vec();
-        let mut cursor = 0;
+        let mut cursor = usize::from(block_id == entry);
         for (index, value) in block.params.iter().copied().enumerate() {
             let count = if block_id == entry {
                 function.physical_abi.params[index].components.len()
@@ -325,6 +361,7 @@ fn emit_instruction(
     builder: &mut FunctionBuilder<'_>,
     values: &mut NativeValueState,
     audit: &mut NativeFunctionAudit,
+    trap_exit: Block,
 ) -> NativeJitResult<()> {
     let produced: SmallVec<[Value; 4]> = match &instruction.operation {
         BackendInstruction::IConst { value } => {
@@ -354,16 +391,17 @@ fn emit_instruction(
         BackendInstruction::IDiv { lhs, rhs } => {
             let lhs = scalar(values, *lhs)?;
             let rhs = scalar(values, *rhs)?;
-            emit_division_guards(builder, lhs, rhs);
+            emit_zero_guard(builder, rhs, trap_exit);
+            emit_overflow_guard(builder, lhs, rhs, trap_exit);
             audit.guarded_divisions += 1;
             smallvec::smallvec![builder.ins().sdiv(lhs, rhs)]
         }
         BackendInstruction::IMod { lhs, rhs } => {
             let lhs = scalar(values, *lhs)?;
             let rhs = scalar(values, *rhs)?;
-            emit_division_guards(builder, lhs, rhs);
+            emit_zero_guard(builder, rhs, trap_exit);
             audit.guarded_remainders += 1;
-            smallvec::smallvec![builder.ins().srem(lhs, rhs)]
+            smallvec::smallvec![emit_remainder(builder, lhs, rhs)]
         }
         BackendInstruction::ICmp { cond, lhs, rhs } => {
             let condition = match cond {
@@ -385,10 +423,15 @@ fn emit_instruction(
                 NativeJitError::MissingDeclaration(format!("static callee {}", function.as_u32()))
             })?;
             let callee = module.declare_func_in_func(callee, builder.func);
+            let callee_abi = declarations.abis[*function].as_ref().ok_or_else(|| {
+                NativeJitError::MissingDeclaration(format!(
+                    "ABI for static callee {}",
+                    function.as_u32()
+                ))
+            })?;
             let arguments = flatten(values, args)?;
-            let call = builder.ins().call(callee, &arguments);
             audit.static_calls += 1;
-            builder.inst_results(call).iter().copied().collect()
+            emit_status_call(builder, callee, callee_abi, &arguments, trap_exit)?
         }
         BackendInstruction::FunctionRef { function } => {
             let target = declarations.functions[*function].ok_or_else(|| {
@@ -466,15 +509,109 @@ fn emit_instruction(
     assign_results(source, function, &instruction.results, &produced, values)
 }
 
-fn emit_division_guards(builder: &mut FunctionBuilder<'_>, lhs: Value, rhs: Value) {
+fn emit_zero_guard(builder: &mut FunctionBuilder<'_>, rhs: Value, trap_exit: Block) {
     let zero = builder.ins().icmp_imm(IntCC::Equal, rhs, 0);
-    builder
-        .ins()
-        .trapnz(zero, TrapCode::INTEGER_DIVISION_BY_ZERO);
+    branch_to_status(
+        builder,
+        zero,
+        abi::STATUS_INTEGER_DIVISION_BY_ZERO,
+        trap_exit,
+    );
+}
+
+fn emit_overflow_guard(
+    builder: &mut FunctionBuilder<'_>,
+    lhs: Value,
+    rhs: Value,
+    trap_exit: Block,
+) {
     let minimum = builder.ins().icmp_imm(IntCC::Equal, lhs, i64::MIN);
     let negative_one = builder.ins().icmp_imm(IntCC::Equal, rhs, -1);
     let overflow = builder.ins().band(minimum, negative_one);
-    builder.ins().trapnz(overflow, TrapCode::INTEGER_OVERFLOW);
+    branch_to_status(
+        builder,
+        overflow,
+        abi::STATUS_SIGNED_DIVISION_OVERFLOW,
+        trap_exit,
+    );
+}
+
+fn branch_to_status(
+    builder: &mut FunctionBuilder<'_>,
+    condition: Value,
+    status: i32,
+    trap_exit: Block,
+) {
+    let continuation = builder.create_block();
+    let status = builder.ins().iconst(types::I32, i64::from(status));
+    builder.ins().brif(
+        condition,
+        trap_exit,
+        &[BlockArg::Value(status)],
+        continuation,
+        &[],
+    );
+    builder.switch_to_block(continuation);
+}
+
+fn emit_remainder(builder: &mut FunctionBuilder<'_>, lhs: Value, rhs: Value) -> Value {
+    let minimum = builder.ins().icmp_imm(IntCC::Equal, lhs, i64::MIN);
+    let negative_one = builder.ins().icmp_imm(IntCC::Equal, rhs, -1);
+    let overflow = builder.ins().band(minimum, negative_one);
+    let exceptional = builder.create_block();
+    let normal = builder.create_block();
+    let merge = builder.create_block();
+    builder.append_block_param(merge, types::I64);
+    builder.ins().brif(overflow, exceptional, &[], normal, &[]);
+    builder.switch_to_block(exceptional);
+    let zero = builder.ins().iconst(types::I64, 0);
+    builder.ins().jump(merge, &[BlockArg::Value(zero)]);
+    builder.switch_to_block(normal);
+    let remainder = builder.ins().srem(lhs, rhs);
+    builder.ins().jump(merge, &[BlockArg::Value(remainder)]);
+    builder.switch_to_block(merge);
+    builder.block_params(merge)[0]
+}
+
+fn emit_status_call(
+    builder: &mut FunctionBuilder<'_>,
+    callee: FuncRef,
+    callee_abi: &abi::NativeFunctionAbi,
+    arguments: &[Value],
+    trap_exit: Block,
+) -> NativeJitResult<SmallVec<[Value; 4]>> {
+    let result_area = builder.create_sized_stack_slot(StackSlotData::new(
+        StackSlotKind::ExplicitSlot,
+        callee_abi.result_area_size,
+        0,
+    ));
+    let result_pointer =
+        builder
+            .ins()
+            .stack_addr(callee_abi.signature.params[0].value_type, result_area, 0);
+    let mut physical_arguments = Vec::with_capacity(arguments.len() + 1);
+    physical_arguments.push(result_pointer);
+    physical_arguments.extend_from_slice(arguments);
+    builder.ins().call(callee, &physical_arguments);
+    let trusted = MemFlagsData::trusted();
+    let status_slot = callee_abi.result_slots[callee_abi.status_result];
+    let status = builder
+        .ins()
+        .load(status_slot.ty, trusted, result_pointer, status_slot.offset);
+    let failed = builder.ins().icmp_imm(IntCC::NotEqual, status, 0);
+    let success = builder.create_block();
+    builder
+        .ins()
+        .brif(failed, trap_exit, &[BlockArg::Value(status)], success, &[]);
+    builder.switch_to_block(success);
+    Ok(callee_abi.result_slots[callee_abi.logical_results.clone()]
+        .iter()
+        .map(|slot| {
+            builder
+                .ins()
+                .load(slot.ty, trusted, result_pointer, slot.offset)
+        })
+        .collect())
 }
 
 fn assign_results(
@@ -511,10 +648,35 @@ fn emit_terminator(
     values: &NativeValueState,
     builder: &mut FunctionBuilder<'_>,
     audit: &mut NativeFunctionAudit,
+    trap_exit: Block,
+    result_pointer: Value,
+    native_abi: &abi::NativeFunctionAbi,
 ) -> NativeJitResult<()> {
     match terminator {
         BackendTerminator::Return { values: returned } => {
-            builder.ins().return_(&flatten(values, returned)?);
+            let logical_results = flatten(values, returned)?;
+            if logical_results.len() != native_abi.logical_results.len() {
+                return Err(NativeJitError::UnsupportedValueShape(
+                    "native return scalarization mismatch".into(),
+                ));
+            }
+            let trusted = MemFlagsData::trusted();
+            let status = builder.ins().iconst(types::I32, i64::from(abi::STATUS_OK));
+            builder.ins().store(
+                trusted,
+                status,
+                result_pointer,
+                native_abi.result_slots[native_abi.status_result].offset,
+            );
+            for (value, slot) in logical_results
+                .iter()
+                .zip(&native_abi.result_slots[native_abi.logical_results.clone()])
+            {
+                builder
+                    .ins()
+                    .store(trusted, *value, result_pointer, slot.offset);
+            }
+            builder.ins().return_(&[]);
         }
         BackendTerminator::Jump { target, args } => {
             let flattened = flatten(values, args)?;
@@ -549,14 +711,18 @@ fn emit_terminator(
             audit.branch_edges += 2;
         }
         BackendTerminator::Trap { code } => {
-            let code = u8::try_from(*code)
+            let status = i32::try_from(*code)
                 .ok()
-                .and_then(TrapCode::user)
+                .and_then(|code| abi::STATUS_USER_BASE.checked_add(code))
                 .ok_or_else(|| NativeJitError::InvalidControlFlow("invalid trap code".into()))?;
-            builder.ins().trap(code);
+            let status = builder.ins().iconst(types::I32, i64::from(status));
+            builder.ins().jump(trap_exit, &[BlockArg::Value(status)]);
         }
         BackendTerminator::Unreachable => {
-            builder.ins().trap(TrapCode::unwrap_user(1));
+            let status = builder
+                .ins()
+                .iconst(types::I32, i64::from(abi::STATUS_USER_BASE + 1));
+            builder.ins().jump(trap_exit, &[BlockArg::Value(status)]);
         }
         BackendTerminator::Switch { .. } => {
             return Err(NativeJitError::UnsupportedInstruction(
@@ -565,6 +731,18 @@ fn emit_terminator(
         }
     }
     Ok(())
+}
+
+fn zero_value(
+    builder: &mut FunctionBuilder<'_>,
+    ty: cranelift_codegen::ir::Type,
+) -> NativeJitResult<Value> {
+    if ty.is_int() {
+        return Ok(builder.ins().iconst(ty, 0));
+    }
+    Err(NativeJitError::UnsupportedValueShape(format!(
+        "cannot synthesize a trap placeholder for {ty}"
+    )))
 }
 
 fn count_cfg_back_edges(function: &BackendLegalFunction) -> usize {
@@ -628,6 +806,9 @@ fn emit_export_wrapper(
     let callee = declarations.functions[function_id].ok_or_else(|| {
         NativeJitError::MissingDeclaration(format!("function {}", function_id.as_u32()))
     })?;
+    let callee_abi = declarations.abis[function_id].as_ref().ok_or_else(|| {
+        NativeJitError::MissingDeclaration(format!("ABI for function {}", function_id.as_u32()))
+    })?;
     let parameters = abi::memory_layout(
         &abi::user_parameter_components(&function.physical_abi),
         &source.selected_target,
@@ -690,20 +871,47 @@ fn emit_export_wrapper(
             }
         }
         let callee = module.declare_func_in_func(callee, builder.func);
-        let call = builder.ins().call(callee, &call_arguments);
-        let call_results = builder.inst_results(call).to_vec();
-        if call_results.len() != results.components.len() {
+        if callee_abi.logical_results.len() != results.components.len() {
             return Err(NativeJitError::UnsupportedValueShape(
                 "export result scalarization mismatch".into(),
             ));
         }
-        for (value, layout) in call_results.iter().zip(&results.components) {
+        let result_area = builder.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            callee_abi.result_area_size,
+            0,
+        ));
+        let result_pointer =
             builder
                 .ins()
-                .store(trusted, *value, out_pointer, layout.offset as i32);
+                .stack_addr(callee_abi.signature.params[0].value_type, result_area, 0);
+        call_arguments.insert(0, result_pointer);
+        builder.ins().call(callee, &call_arguments);
+        let status_slot = callee_abi.result_slots[callee_abi.status_result];
+        let status =
+            builder
+                .ins()
+                .load(status_slot.ty, trusted, result_pointer, status_slot.offset);
+        let failed = builder.ins().icmp_imm(IntCC::NotEqual, status, 0);
+        let failure = builder.create_block();
+        let success = builder.create_block();
+        builder.ins().brif(failed, failure, &[], success, &[]);
+        builder.switch_to_block(failure);
+        builder.ins().return_(&[status]);
+        builder.switch_to_block(success);
+        for (slot, layout) in callee_abi.result_slots[callee_abi.logical_results.clone()]
+            .iter()
+            .zip(&results.components)
+        {
+            let value = builder
+                .ins()
+                .load(slot.ty, trusted, result_pointer, slot.offset);
+            builder
+                .ins()
+                .store(trusted, value, out_pointer, layout.offset as i32);
         }
-        let success = builder.ins().iconst(types::I32, 0);
-        builder.ins().return_(&[success]);
+        let success_status = builder.ins().iconst(types::I32, i64::from(abi::STATUS_OK));
+        builder.ins().return_(&[success_status]);
         builder.seal_all_blocks();
         builder.finalize();
     }

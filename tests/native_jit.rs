@@ -1,13 +1,14 @@
-use Loom::codegen::native_jit::{self, ExecutionOutcome, NativeScalar};
+use Loom::codegen::native_jit::{self, ExecutionOutcome, NativeScalar, NativeTrapCode};
 use Loom::compiler::linker::Linker;
 use Loom::compiler::representation_classifier::RepresentationClassifier;
 use Loom::compiler::ssa_lowerer::SSALowerer;
 use Loom::compiler::storage_legalizer::legalize_storage;
 use Loom::lir::backend_legal::{
-    BackendInstruction, BackendInstructionData, BackendTerminator, BackendValueData,
-    BackendValueDefinition,
+    BackendBlock, BackendInstruction, BackendInstructionData, BackendLegalFunction,
+    BackendTerminator, BackendValueData, BackendValueDefinition,
 };
 use Loom::lir::function::FunctionOrigin;
+use Loom::lir::inst::IntCondition;
 use Loom::lir::interpreter::{Interpreter, RuntimeValue};
 use Loom::lir::types::ConcreteMorphismSignature;
 use Loom::lir::validated::OwnershipValidatedLirModule;
@@ -111,6 +112,29 @@ fn scalar_entry(
     module: &Loom::lir::LirModule,
     cases: &[Vec<i64>],
 ) -> (Loom::lir::ids::LirFunctionId, Vec<i64>) {
+    let (entry, environment) = callable_entry(module);
+    let mut interpreter = Interpreter::new(module);
+    let results = cases
+        .iter()
+        .map(|arguments| {
+            let mut call = vec![RuntimeValue::Environment(environment)];
+            call.extend(arguments.iter().copied().map(RuntimeValue::I64));
+            let result = interpreter.call(entry, &call).unwrap();
+            let RuntimeValue::I64(value) = result[0] else {
+                panic!("fixture did not return i64")
+            };
+            value
+        })
+        .collect();
+    (entry, results)
+}
+
+fn callable_entry(
+    module: &Loom::lir::LirModule,
+) -> (
+    Loom::lir::ids::LirFunctionId,
+    Loom::lir::interpreter::EnvironmentHandle,
+) {
     let initializer = module
         .functions
         .iter()
@@ -129,19 +153,47 @@ fn scalar_entry(
     else {
         panic!("fixture callable has no function reference")
     };
-    let results = cases
-        .iter()
-        .map(|arguments| {
-            let mut call = vec![RuntimeValue::Environment(environment)];
-            call.extend(arguments.iter().copied().map(RuntimeValue::I64));
-            let result = interpreter.call(entry, &call).unwrap();
-            let RuntimeValue::I64(value) = result[0] else {
-                panic!("fixture did not return i64")
-            };
-            value
-        })
-        .collect();
-    (entry, results)
+    (entry, environment)
+}
+
+fn compile_case(case: &str) -> (native_jit::JitArtifact, Loom::lir::ids::LirFunctionId) {
+    let module = lower(case);
+    let (entry, _) = callable_entry(&module);
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    (native_jit::compile(legal).unwrap(), entry)
+}
+
+fn append_backend_instruction(
+    function: &mut BackendLegalFunction,
+    operation: BackendInstruction,
+    prototype: Loom::lir::ids::BackendValueId,
+) -> (
+    Loom::lir::ids::BackendInstId,
+    Loom::lir::ids::BackendValueId,
+) {
+    let instruction = Loom::lir::ids::BackendInstId::from_u32(function.instructions.len() as u32);
+    let prototype = &function.values[prototype];
+    let result = function.values.push(BackendValueData {
+        representation: prototype.representation,
+        kind: prototype.kind,
+        definition: BackendValueDefinition::InstructionResult {
+            instruction,
+            index: 0,
+        },
+        provenance: prototype.provenance.clone(),
+    });
+    let actual = function.instructions.push(BackendInstructionData {
+        operation,
+        results: smallvec::smallvec![result],
+        provenance: function.provenance.clone(),
+    });
+    assert_eq!(instruction, actual);
+    (instruction, result)
 }
 
 fn differential(
@@ -226,8 +278,12 @@ fn jit_gcd_matches_interpreter_with_guarded_remainder() {
     assert_eq!(audit.max_edge_argument_components, 3);
     let clif = artifact.clif(entry).unwrap();
     let remainder = clif.find("srem").unwrap();
-    assert!(clif.find("int_divz").unwrap() < remainder);
-    assert!(clif.find("int_ovf").unwrap() < remainder);
+    assert!(clif[..remainder].contains("brif"));
+    assert!(
+        !clif
+            .lines()
+            .any(|line| line.trim_start().starts_with("trap"))
+    );
 }
 
 #[test]
@@ -237,8 +293,57 @@ fn jit_division_matches_interpreter_with_explicit_guards() {
     assert_eq!(audit.guarded_divisions, 1);
     let clif = artifact.clif(entry).unwrap();
     let division = clif.find("sdiv").unwrap();
-    assert!(clif.find("int_divz").unwrap() < division);
-    assert!(clif.find("int_ovf").unwrap() < division);
+    assert!(clif[..division].matches("brif").count() >= 2);
+    assert!(
+        !clif
+            .lines()
+            .any(|line| line.trim_start().starts_with("trap"))
+    );
+}
+
+#[test]
+fn jit_reports_division_by_zero_without_crossing_ffi_with_a_hardware_trap() {
+    let (artifact, entry) = compile_case("native_division_by_zero");
+    assert_eq!(
+        artifact.invoke(entry, &[NativeScalar::I64(7)]).unwrap(),
+        ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero)
+    );
+}
+
+#[test]
+fn jit_reports_signed_division_overflow() {
+    let (artifact, entry) = compile_case("native_division_overflow");
+    assert_eq!(
+        artifact
+            .invoke(entry, &[NativeScalar::I64(i64::MIN)])
+            .unwrap(),
+        ExecutionOutcome::Trapped(NativeTrapCode::SignedDivisionOverflow)
+    );
+}
+
+#[test]
+fn host_output_is_untouched_when_native_execution_fails() {
+    let (artifact, entry) = compile_case("native_division_by_zero");
+    let sentinel = NativeScalar::I64(0x5a5a_1234_4321_5a5a);
+    let mut output = [sentinel];
+    assert_eq!(
+        artifact
+            .invoke_into(entry, &[NativeScalar::I64(7)], &mut output)
+            .unwrap(),
+        ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero)
+    );
+    assert_eq!(output, [sentinel]);
+}
+
+#[test]
+fn signed_remainder_overflow_case_returns_zero() {
+    let (artifact, entry) = compile_case("native_remainder_overflow");
+    assert_eq!(
+        artifact
+            .invoke(entry, &[NativeScalar::I64(i64::MIN)])
+            .unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(0)])
+    );
 }
 
 #[test]
@@ -302,6 +407,161 @@ fn jit_call_static_uses_the_declaration_signature() {
     assert_eq!(
         artifact.invoke(entry, &[NativeScalar::I64(4)]).unwrap(),
         ExecutionOutcome::Returned(vec![NativeScalar::I64(9)])
+    );
+}
+
+#[test]
+fn jit_propagates_trap_status_through_call_static() {
+    let module = lower("native_static_trap");
+    let (entry, _) = callable_entry(&module);
+    let target = module.selected_target.clone();
+    let mut legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let trap_callee = legal
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            function.instructions.iter().any(|(_, instruction)| {
+                matches!(instruction.operation, BackendInstruction::IDiv { .. })
+            })
+        })
+        .map(|(function, _)| function)
+        .unwrap();
+    assert_ne!(entry, trap_callee);
+
+    let provenance = legal.functions[entry].provenance.clone();
+    let block = legal.functions[entry].entry_block.unwrap();
+    let args = legal.functions[entry].blocks[block].params.clone();
+    let scalar_parameter = args[1];
+    let representation = legal.functions[entry].values[scalar_parameter].representation;
+    let kind = legal.functions[entry].values[scalar_parameter].kind;
+    let function = &mut legal.functions[entry];
+    let instruction = Loom::lir::ids::BackendInstId::from_u32(function.instructions.len() as u32);
+    let result = function.values.push(BackendValueData {
+        representation,
+        kind,
+        definition: BackendValueDefinition::InstructionResult {
+            instruction,
+            index: 0,
+        },
+        provenance: provenance.clone(),
+    });
+    let actual = function.instructions.push(BackendInstructionData {
+        operation: BackendInstruction::CallStatic {
+            function: trap_callee,
+            args,
+        },
+        results: smallvec::smallvec![result],
+        provenance,
+    });
+    assert_eq!(instruction, actual);
+    function.blocks[block].instructions.insert(0, instruction);
+
+    let artifact = native_jit::compile(legal).unwrap();
+    assert_eq!(artifact.audit(entry).unwrap().static_calls, 1);
+    assert_eq!(
+        artifact.invoke(entry, &[NativeScalar::I64(9)]).unwrap(),
+        ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero)
+    );
+}
+
+#[test]
+fn jit_propagates_trap_status_through_recursive_call_static() {
+    let module = lower("native_sum_case");
+    let (entry, _) = callable_entry(&module);
+    let target = module.selected_target.clone();
+    let mut legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let function = &mut legal.functions[entry];
+    let entry_block = function.entry_block.unwrap();
+    let mut entry_instructions = function.blocks[entry_block].instructions.clone();
+    let environment = function.blocks[entry_block].params[0];
+    let counter = function.blocks[entry_block].params[1];
+    let boolean = function
+        .instructions
+        .iter()
+        .find_map(|(_, instruction)| {
+            matches!(instruction.operation, BackendInstruction::ICmp { .. })
+                .then_some(instruction.results[0])
+        })
+        .unwrap();
+
+    let (entry_zero_inst, entry_zero) =
+        append_backend_instruction(function, BackendInstruction::IConst { value: 0 }, counter);
+    let (comparison_inst, is_base) = append_backend_instruction(
+        function,
+        BackendInstruction::ICmp {
+            cond: IntCondition::Eq,
+            lhs: counter,
+            rhs: entry_zero,
+        },
+        boolean,
+    );
+    let (base_one_inst, base_one) =
+        append_backend_instruction(function, BackendInstruction::IConst { value: 1 }, counter);
+    let (base_zero_inst, base_zero) =
+        append_backend_instruction(function, BackendInstruction::IConst { value: 0 }, counter);
+    let (divide_inst, divided) = append_backend_instruction(
+        function,
+        BackendInstruction::IDiv {
+            lhs: base_one,
+            rhs: base_zero,
+        },
+        counter,
+    );
+    let (step_one_inst, step_one) =
+        append_backend_instruction(function, BackendInstruction::IConst { value: 1 }, counter);
+    let (decrement_inst, decremented) = append_backend_instruction(
+        function,
+        BackendInstruction::ISub {
+            lhs: counter,
+            rhs: step_one,
+        },
+        counter,
+    );
+    let (recursive_call_inst, recursive_result) = append_backend_instruction(
+        function,
+        BackendInstruction::CallStatic {
+            function: entry,
+            args: smallvec::smallvec![environment, decremented],
+        },
+        counter,
+    );
+
+    let base_block = function.blocks.push(BackendBlock {
+        params: smallvec::smallvec![],
+        instructions: vec![base_one_inst, base_zero_inst, divide_inst],
+        terminator: Some(BackendTerminator::Return {
+            values: smallvec::smallvec![divided],
+        }),
+    });
+    let recursive_block = function.blocks.push(BackendBlock {
+        params: smallvec::smallvec![],
+        instructions: vec![step_one_inst, decrement_inst, recursive_call_inst],
+        terminator: Some(BackendTerminator::Return {
+            values: smallvec::smallvec![recursive_result],
+        }),
+    });
+    entry_instructions.extend([entry_zero_inst, comparison_inst]);
+    function.blocks[entry_block].instructions = entry_instructions;
+    function.blocks[entry_block].terminator = Some(BackendTerminator::Branch {
+        condition: is_base,
+        then_target: base_block,
+        then_args: smallvec::smallvec![],
+        else_target: recursive_block,
+        else_args: smallvec::smallvec![],
+    });
+    let artifact = native_jit::compile(legal).unwrap();
+    assert_eq!(artifact.audit(entry).unwrap().static_calls, 1);
+    assert_eq!(
+        artifact.invoke(entry, &[NativeScalar::I64(4)]).unwrap(),
+        ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero)
     );
 }
 

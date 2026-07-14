@@ -580,7 +580,8 @@ impl<'a> Interpreter<'a> {
                     return Err("Modulo by zero".to_string());
                 }
                 if left == i64::MIN && right == -1 {
-                    return Err("Signed division overflow".to_string());
+                    frame.values[inst_data.results[0]] = Some(RuntimeValue::I64(0));
+                    return Ok(());
                 }
                 frame.values[inst_data.results[0]] = Some(RuntimeValue::I64(left % right));
             }
@@ -1439,11 +1440,11 @@ mod tests {
         assert_eq!(rets[0], RuntimeValue::I64(60));
     }
 
-    fn integer_exception(
+    fn integer_operation(
         operation: fn(ValueId, ValueId) -> Instruction,
         lhs: i64,
         rhs: i64,
-    ) -> String {
+    ) -> Result<SmallVec<[RuntimeValue; 4]>, String> {
         use crate::lir::builder::LirFunctionBuilder;
         use crate::lir::types::{AbiResult, ResultOwnership};
 
@@ -1501,7 +1502,7 @@ mod tests {
             .unwrap();
         builder.finish().unwrap();
         let function = module.functions.push(function);
-        Interpreter::new(&module).call(function, &[]).unwrap_err()
+        Interpreter::new(&module).call(function, &[])
     }
 
     #[test]
@@ -1509,15 +1510,23 @@ mod tests {
         let divide = |lhs, rhs| Instruction::IDiv { lhs, rhs };
         let remainder = |lhs, rhs| Instruction::IMod { lhs, rhs };
 
-        assert_eq!(integer_exception(divide, 1, 0), "Division by zero");
-        assert_eq!(integer_exception(remainder, 1, 0), "Modulo by zero");
         assert_eq!(
-            integer_exception(divide, i64::MIN, -1),
+            integer_operation(divide, 1, 0).unwrap_err(),
+            "Division by zero"
+        );
+        assert_eq!(
+            integer_operation(remainder, 1, 0).unwrap_err(),
+            "Modulo by zero"
+        );
+        assert_eq!(
+            integer_operation(divide, i64::MIN, -1).unwrap_err(),
             "Signed division overflow"
         );
         assert_eq!(
-            integer_exception(remainder, i64::MIN, -1),
-            "Signed division overflow"
+            integer_operation(remainder, i64::MIN, -1)
+                .unwrap()
+                .as_slice(),
+            &[RuntimeValue::I64(0)]
         );
     }
 }

@@ -1,0 +1,1 @@
+fn{divide_by_negative_one,{value},div{value,sub{0,1}}}
