@@ -37,8 +37,13 @@ pub struct AbiSignature {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CaptureLocation {
     Elided,
-    DirectComponent { index: u16 },
-    EnvironmentField { field: u16, offset: u32 },
+    DirectComponent {
+        index: u16,
+    },
+    EnvironmentField {
+        field: crate::lir::ids::CaptureFieldId,
+        offset: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

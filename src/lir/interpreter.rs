@@ -1,5 +1,8 @@
+use crate::compiler::closure_plan::EnvironmentStorageClass;
 use crate::lir::function::LirFunction;
-use crate::lir::ids::{BlockId, InstId, LirFunctionId, ValueId};
+use crate::lir::ids::{
+    BlockId, ClosurePlanId, ClosureSiteId, InstId, LirFunctionId, StackEnvironmentSlot, ValueId,
+};
 use crate::lir::inst::{Instruction, IntCondition, PoisonReason, Terminator};
 use crate::lir::module::LirModule;
 use cranelift_entity::SecondaryMap;
@@ -11,10 +14,47 @@ use cranelift_entity::entity_impl;
 pub struct EnvironmentHandle(u32);
 entity_impl!(EnvironmentHandle, "env");
 
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FrameId(u32);
+entity_impl!(FrameId, "frame");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnvironmentStorage {
+    Static,
+    Stack {
+        frame: FrameId,
+        slot: StackEnvironmentSlot,
+    },
+    RcHeap,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnvironmentObject {
     pub layout: crate::lir::ids::ClosureLayoutId,
+    pub storage: EnvironmentStorage,
     pub captures: Vec<RuntimeValue>,
+    pub strong_count: u32,
+    pub alive: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OwnershipEvent {
+    StackEnvironmentInitialized {
+        site: ClosureSiteId,
+    },
+    HeapEnvironmentAllocated {
+        site: ClosureSiteId,
+        object: EnvironmentHandle,
+    },
+    Retained {
+        object: EnvironmentHandle,
+    },
+    Released {
+        object: EnvironmentHandle,
+    },
+    Destroyed {
+        object: EnvironmentHandle,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,15 +95,19 @@ impl InterpreterHeap {
 }
 
 pub struct InterpreterFrame {
+    pub id: FrameId,
     pub function: LirFunctionId,
     pub values: SecondaryMap<ValueId, Option<RuntimeValue>>,
+    pub stack_environments: SecondaryMap<StackEnvironmentSlot, Option<EnvironmentHandle>>,
 }
 
 impl InterpreterFrame {
-    pub fn new(function: LirFunctionId) -> Self {
+    pub fn new(id: FrameId, function: LirFunctionId) -> Self {
         Self {
+            id,
             function,
             values: SecondaryMap::new(),
+            stack_environments: SecondaryMap::new(),
         }
     }
 }
@@ -71,6 +115,9 @@ impl InterpreterFrame {
 pub struct Interpreter<'a> {
     module: &'a LirModule,
     pub heap: InterpreterHeap,
+    pub ownership_events: Vec<OwnershipEvent>,
+    static_environments: SecondaryMap<ClosurePlanId, Option<EnvironmentHandle>>,
+    next_frame: u32,
 }
 
 impl<'a> Interpreter<'a> {
@@ -78,6 +125,9 @@ impl<'a> Interpreter<'a> {
         Self {
             module,
             heap: InterpreterHeap::new(),
+            ownership_events: Vec::new(),
+            static_environments: SecondaryMap::new(),
+            next_frame: 0,
         }
     }
 
@@ -101,7 +151,9 @@ impl<'a> Interpreter<'a> {
             ));
         }
 
-        let mut frame = InterpreterFrame::new(func_id);
+        let frame_id = FrameId::from_u32(self.next_frame);
+        self.next_frame += 1;
+        let mut frame = InterpreterFrame::new(frame_id, func_id);
 
         let entry_block = function
             .entry_block
@@ -113,7 +165,21 @@ impl<'a> Interpreter<'a> {
             frame.values[*param] = Some(arg.clone());
         }
 
-        self.execute_block(function, entry_block, &mut frame)
+        let result = self.execute_block(function, entry_block, &mut frame);
+        for (_, handle) in frame.stack_environments.iter() {
+            if let Some(handle) = handle {
+                self.expire_stack_environment(*handle);
+            }
+        }
+        result
+    }
+
+    fn expire_stack_environment(&mut self, handle: EnvironmentHandle) {
+        if let Some(environment) = self.heap.environments.get_mut(handle)
+            && matches!(environment.storage, EnvironmentStorage::Stack { .. })
+        {
+            environment.alive = false;
+        }
     }
 
     fn execute_block(
@@ -361,10 +427,7 @@ impl<'a> Interpreter<'a> {
             } => {
                 frame.values[inst_data.results[0]] = Some(RuntimeValue::Function(*target_fn));
             }
-            Instruction::MakeEnvironment {
-                layout: _,
-                captures,
-            } => {
+            Instruction::MakeEnvironment { plan, captures } => {
                 let mut env = Vec::new();
                 for vid in captures {
                     env.push(
@@ -374,13 +437,109 @@ impl<'a> Interpreter<'a> {
                     );
                 }
 
-                // We use a dummy ClosureLayoutId (0) since the interpreter doesn't strictly need it right now.
-                let layout = crate::lir::ids::ClosureLayoutId::from_u32(0);
-                let env_obj = EnvironmentObject {
-                    layout,
-                    captures: env,
+                let closure_plan = self
+                    .module
+                    .closure_planning
+                    .plans
+                    .get(*plan)
+                    .cloned()
+                    .ok_or_else(|| format!("Missing closure plan {}", plan.as_u32()))?;
+                let handle = match closure_plan.storage {
+                    EnvironmentStorageClass::Static | EnvironmentStorageClass::None => {
+                        if let Some(handle) = self
+                            .static_environments
+                            .get(*plan)
+                            .and_then(|handle| *handle)
+                        {
+                            if self.heap.environments[handle].captures != env {
+                                return Err(format!(
+                                    "Static closure plan {} was initialized with different captures",
+                                    plan.as_u32()
+                                ));
+                            }
+                            handle
+                        } else {
+                            let handle = self.heap.environments.push(EnvironmentObject {
+                                layout: closure_plan.layout,
+                                storage: EnvironmentStorage::Static,
+                                captures: env,
+                                strong_count: u32::MAX,
+                                alive: true,
+                            });
+                            self.static_environments[*plan] = Some(handle);
+                            handle
+                        }
+                    }
+                    EnvironmentStorageClass::StackCandidate => {
+                        let slot = self
+                            .module
+                            .closure_planning
+                            .stack_slot(function.def_id, closure_plan.site)
+                            .ok_or_else(|| {
+                                format!(
+                                    "Stack candidate {} has no fixed frame slot in {:?}",
+                                    closure_plan.site.as_u32(),
+                                    function.def_id
+                                )
+                            })?;
+                        let existing = frame
+                            .stack_environments
+                            .get(slot)
+                            .and_then(|handle| *handle);
+                        let handle = if let Some(handle) = existing {
+                            if self.heap.environments[handle].alive {
+                                return Err(format!(
+                                    "Fixed stack environment slot {} reused while live",
+                                    slot.as_u32()
+                                ));
+                            }
+                            self.heap.environments[handle] = EnvironmentObject {
+                                layout: closure_plan.layout,
+                                storage: EnvironmentStorage::Stack {
+                                    frame: frame.id,
+                                    slot,
+                                },
+                                captures: env,
+                                strong_count: 0,
+                                alive: true,
+                            };
+                            handle
+                        } else {
+                            let handle = self.heap.environments.push(EnvironmentObject {
+                                layout: closure_plan.layout,
+                                storage: EnvironmentStorage::Stack {
+                                    frame: frame.id,
+                                    slot,
+                                },
+                                captures: env,
+                                strong_count: 0,
+                                alive: true,
+                            });
+                            frame.stack_environments[slot] = Some(handle);
+                            handle
+                        };
+                        self.ownership_events
+                            .push(OwnershipEvent::StackEnvironmentInitialized {
+                                site: closure_plan.site,
+                            });
+                        handle
+                    }
+                    EnvironmentStorageClass::RcHeap => {
+                        let handle = self.heap.environments.push(EnvironmentObject {
+                            layout: closure_plan.layout,
+                            storage: EnvironmentStorage::RcHeap,
+                            captures: env,
+                            strong_count: 1,
+                            alive: true,
+                        });
+                        self.ownership_events
+                            .push(OwnershipEvent::HeapEnvironmentAllocated {
+                                site: closure_plan.site,
+                                object: handle,
+                            });
+                        handle
+                    }
                 };
-                let handle = self.heap.environments.push(env_obj);
 
                 frame.values[inst_data.results[0]] = Some(RuntimeValue::Environment(handle));
             }
@@ -397,6 +556,9 @@ impl<'a> Interpreter<'a> {
                         .environments
                         .get(handle)
                         .ok_or_else(|| "Invalid EnvironmentHandle".to_string())?;
+                    if !env_obj.alive {
+                        return Err("Environment reference outlived its stack frame".to_string());
+                    }
                     frame.values[inst_data.results[0]] =
                         Some(env_obj.captures[*capture as usize].clone());
                 } else {
@@ -405,7 +567,7 @@ impl<'a> Interpreter<'a> {
             }
             Instruction::CallIndirect {
                 callee,
-                signature: _,
+                signature,
                 arguments,
             } => {
                 let callee_val = frame.values[*callee]
@@ -429,7 +591,24 @@ impl<'a> Interpreter<'a> {
                     );
                 }
 
+                let borrowed_stack_environment = self
+                    .module
+                    .abi_signatures
+                    .get(*signature)
+                    .and_then(|abi| abi.params.first())
+                    .filter(|parameter| {
+                        parameter.role == crate::lir::types::AbiParameterRole::HiddenEnvironment
+                    })
+                    .and_then(|_| resolved_args.first())
+                    .and_then(|value| match value {
+                        RuntimeValue::Environment(handle) => Some(*handle),
+                        _ => None,
+                    });
+
                 let rets = self.call(function_id, &resolved_args)?;
+                if let Some(handle) = borrowed_stack_environment {
+                    self.expire_stack_environment(handle);
+                }
 
                 if rets.len() != inst_data.results.len() {
                     return Err("Call return count mismatch".to_string());
@@ -437,6 +616,53 @@ impl<'a> Interpreter<'a> {
 
                 for (res_vid, ret_val) in inst_data.results.iter().zip(rets.into_iter()) {
                     frame.values[*res_vid] = Some(ret_val);
+                }
+            }
+            Instruction::Retain { value } => {
+                let RuntimeValue::Environment(handle) = frame.values[*value]
+                    .clone()
+                    .ok_or_else(|| "Uninitialized retain value".to_string())?
+                else {
+                    return Err("Retain requires an environment".to_string());
+                };
+                let environment = self
+                    .heap
+                    .environments
+                    .get_mut(handle)
+                    .ok_or_else(|| "Invalid EnvironmentHandle".to_string())?;
+                if environment.storage == EnvironmentStorage::RcHeap {
+                    environment.strong_count = environment
+                        .strong_count
+                        .checked_add(1)
+                        .ok_or_else(|| "Environment retain count overflow".to_string())?;
+                    self.ownership_events
+                        .push(OwnershipEvent::Retained { object: handle });
+                }
+            }
+            Instruction::Release { value } => {
+                let RuntimeValue::Environment(handle) = frame.values[*value]
+                    .clone()
+                    .ok_or_else(|| "Uninitialized release value".to_string())?
+                else {
+                    return Err("Release requires an environment".to_string());
+                };
+                let environment = self
+                    .heap
+                    .environments
+                    .get_mut(handle)
+                    .ok_or_else(|| "Invalid EnvironmentHandle".to_string())?;
+                if environment.storage == EnvironmentStorage::RcHeap {
+                    if environment.strong_count == 0 {
+                        return Err("Environment released after destruction".to_string());
+                    }
+                    environment.strong_count -= 1;
+                    self.ownership_events
+                        .push(OwnershipEvent::Released { object: handle });
+                    if environment.strong_count == 0 {
+                        environment.alive = false;
+                        self.ownership_events
+                            .push(OwnershipEvent::Destroyed { object: handle });
+                    }
                 }
             }
             _ => return Err(format!("Unsupported instruction {:?}", inst_data.operation)),

@@ -12,6 +12,7 @@ pub mod value;
 
 // New Modules
 pub mod callable_materialization;
+pub mod closure_plan;
 pub mod effect_audit;
 pub mod errors;
 pub mod lowering_plan;

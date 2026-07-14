@@ -157,14 +157,39 @@ impl<'a> ElabCtx<'a> {
                         },
                         anchor.clone(),
                     );
-                    return Ok(self.add_cat(CatNode::Curry { func: iterate }, anchor));
+                    return Ok(self.add_cat(
+                        CatNode::Curry {
+                            func: iterate,
+                            captures: env.order.iter().copied().collect(),
+                        },
+                        anchor,
+                    ));
                 }
 
-                let mut result = self.add_cat(CatNode::Curry { func: abs_body }, anchor.clone());
+                // Currying proceeds from the final parameter outward. The
+                // inner helper captures the outer lexical context plus every
+                // already-applied parameter; each wrapping curry removes one
+                // more parameter. This preserves deterministic lexical order.
+                let mut curry_captures = current_env.order.clone();
+                curry_captures.pop();
+                let mut result = self.add_cat(
+                    CatNode::Curry {
+                        func: abs_body,
+                        captures: curry_captures.iter().copied().collect(),
+                    },
+                    anchor.clone(),
+                );
 
                 if params.len() > 1 {
                     for _ in 1..params.len() {
-                        result = self.add_cat(CatNode::Curry { func: result }, anchor.clone());
+                        curry_captures.pop();
+                        result = self.add_cat(
+                            CatNode::Curry {
+                                func: result,
+                                captures: curry_captures.iter().copied().collect(),
+                            },
+                            anchor.clone(),
+                        );
                     }
                 }
 
@@ -436,7 +461,13 @@ impl<'a> ElabCtx<'a> {
             BoundNode::Let { value, body, .. } => {
                 let abs_value = self.abstract_node(value, env)?;
                 let abs_body = self.abstract_node_with_tail(body, env, tail_context)?;
-                let curried_body = self.add_cat(CatNode::Curry { func: abs_body }, anchor.clone());
+                let curried_body = self.add_cat(
+                    CatNode::Curry {
+                        func: abs_body,
+                        captures: env.order.iter().copied().collect(),
+                    },
+                    anchor.clone(),
+                );
 
                 Ok(self.add_cat(
                     CatNode::Eval {

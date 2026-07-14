@@ -6,6 +6,7 @@ use cranelift_entity::PrimaryMap;
 use smallvec::SmallVec;
 
 pub struct LirModule {
+    pub closure_planning: crate::compiler::closure_plan::ClosurePlanning,
     pub representations: RepresentationTable,
     pub constants: PrimaryMap<ConstantId, ConstantData>,
     pub abi_signatures: PrimaryMap<AbiSignatureId, AbiSignature>,
@@ -16,6 +17,7 @@ pub struct LirModule {
 impl LirModule {
     pub fn new() -> Self {
         Self {
+            closure_planning: crate::compiler::closure_plan::ClosurePlanning::new(),
             representations: RepresentationTable {
                 entries: PrimaryMap::new(),
             },

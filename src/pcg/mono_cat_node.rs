@@ -1,4 +1,4 @@
-use crate::pcg::ids::{DefId, MonoCatId};
+use crate::pcg::ids::{BoundId, DefId, MonoCatId};
 use smallvec::SmallVec;
 
 /// A node in the Monomorphic Categorical Graph Phase.
@@ -57,7 +57,11 @@ pub enum MonoCatNode {
     CatConstant(String),
 
     /// Curry (curry f: (A×B → C) → (A → B → C))
-    CatCurry { func: DefId },
+    CatCurry {
+        func: DefId,
+        /// Lexical binders captured at this construction site, in source order.
+        captures: SmallVec<[BoundId; 4]>,
+    },
 
     /// Uncurry (uncurry g: (A → B → C) → (A×B → C))
     CatUncurry { func: DefId },

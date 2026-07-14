@@ -162,7 +162,7 @@ impl Monomorphizer {
                 else_branch: self.resolve_id(mono_graph, cat_graph, *else_branch, definitions),
             },
 
-            CatNode::Curry { func } => {
+            CatNode::Curry { func, captures } => {
                 let f = self.resolve_id(mono_graph, cat_graph, *func, definitions);
                 let sig = cat_graph.get_signature(*func).unwrap();
                 let user_parameter_count = match cat_graph.get_node(*func) {
@@ -182,7 +182,10 @@ impl Monomorphizer {
                     }),
                     provenance: crate::pcg::arena::SourceAnchor::Synthetic,
                 });
-                MonoCatNode::CatCurry { func: def_id }
+                MonoCatNode::CatCurry {
+                    func: def_id,
+                    captures: captures.clone(),
+                }
             }
 
             CatNode::Uncurry { func } => {

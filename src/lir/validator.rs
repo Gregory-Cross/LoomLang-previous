@@ -45,6 +45,68 @@ impl LirValidator {
 
     pub fn validate(module: &LirModule) -> Result<()> {
         for (_func_id, func) in module.functions.iter() {
+            for (_, instruction) in func.instructions.iter() {
+                if let crate::lir::inst::Instruction::MakeEnvironment { plan, .. } =
+                    &instruction.operation
+                {
+                    let closure_plan =
+                        module.closure_planning.plans.get(*plan).ok_or_else(|| {
+                            anyhow!("MakeEnvironment references missing plan {plan:?}")
+                        })?;
+                    if let crate::compiler::closure_plan::CallableKind::Closure {
+                        helper,
+                        entry_signature,
+                    } = &closure_plan.callable_kind
+                    {
+                        let signature_id = (*entry_signature).ok_or_else(|| {
+                            anyhow!("closure plan {plan:?} has no interned entry signature")
+                        })?;
+                        let signature = module.abi_signatures.get(signature_id).ok_or_else(|| {
+                            anyhow!(
+                                "closure plan {plan:?} references missing ABI signature {signature_id:?}"
+                            )
+                        })?;
+                        let helper_function = module
+                            .functions
+                            .iter()
+                            .find(|(_, function)| function.def_id == *helper)
+                            .map(|(_, function)| function)
+                            .ok_or_else(|| {
+                                anyhow!(
+                                    "closure plan {plan:?} references missing helper {helper:?}"
+                                )
+                            })?;
+                        if &helper_function.abi_signature != signature {
+                            return Err(anyhow!(
+                                "closure plan {plan:?} entry signature does not match helper {helper:?}"
+                            ));
+                        }
+                    }
+                    if module
+                        .closure_planning
+                        .layouts
+                        .get(closure_plan.layout)
+                        .is_none()
+                    {
+                        return Err(anyhow!(
+                            "closure plan {plan:?} references missing layout {:?}",
+                            closure_plan.layout
+                        ));
+                    }
+                    if closure_plan.storage
+                        == crate::compiler::closure_plan::EnvironmentStorageClass::StackCandidate
+                        && module
+                            .closure_planning
+                            .stack_slot(func.def_id, closure_plan.site)
+                            .is_none()
+                    {
+                        return Err(anyhow!(
+                            "stack closure plan {plan:?} has no fixed slot in function {:?}",
+                            func.def_id
+                        ));
+                    }
+                }
+            }
             Self::validate_function(func).map_err(|e| anyhow!("Function %{}: {}", func.name, e))?;
         }
         Ok(())

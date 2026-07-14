@@ -8,7 +8,7 @@ abi: () -> (EnvironmentRef)
 function %test_lambda_05_reorder() -> (EnvironmentRef) {
 block0():
     %val0 = function_ref 1
-    %val1 = make_environment layout(0) captures(%val0)
+    %val1 = make_environment plan(0) layout(0) storage(Static) captures(%val0)
     return %val1
 
 }
@@ -21,7 +21,7 @@ abi: (AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvi
 function %closure_7(AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (EnvironmentRef) {
 block0(%val0, %val1):
     %val2 = function_ref 2
-    %val3 = make_environment layout(0) captures(%val2, %val0, %val1)
+    %val3 = make_environment plan(1) layout(1) storage(RcHeap) captures(%val2, %val0, %val1)
     return %val3
 
 }

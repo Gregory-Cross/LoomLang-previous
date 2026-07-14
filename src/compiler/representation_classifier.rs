@@ -1,3 +1,4 @@
+use crate::compiler::closure_plan::{ClosurePlanner, ClosurePlanning};
 use crate::compiler::errors::ClassificationError;
 use crate::compiler::lowering_plan::RepresentationId;
 use crate::lir::types::{AbiSignature, LirType};
@@ -28,6 +29,7 @@ pub struct UnclassifiedMonoCatModule {
 pub struct SignedMonoCatModule {
     module: MonoCatModule,
     structures: StructureGraph,
+    closure_planning: ClosurePlanning,
 }
 
 impl UnclassifiedMonoCatModule {
@@ -52,16 +54,22 @@ impl SignedMonoCatModule {
                 }
             }
         }
-        Ok(Self { module, structures })
+        let closure_planning = ClosurePlanner::analyze(&module);
+        Ok(Self {
+            module,
+            structures,
+            closure_planning,
+        })
     }
 
-    fn into_parts(self) -> (MonoCatModule, StructureGraph) {
-        (self.module, self.structures)
+    fn into_parts(self) -> (MonoCatModule, StructureGraph, ClosurePlanning) {
+        (self.module, self.structures, self.closure_planning)
     }
 }
 
 pub struct LowerableMonoCatModule {
     pub module: MonoCatModule,
+    pub closure_planning: ClosurePlanning,
     pub representations: RepresentationTable,
     pub function_abis: SecondaryMap<DefId, Option<AbiSignature>>,
     pub structure_representations: SecondaryMap<StructureId, Option<RepresentationId>>,
@@ -96,7 +104,7 @@ impl RepresentationClassifier {
 
         let mut sums = SecondaryMap::new();
 
-        let (module, structures) = input.into_parts();
+        let (module, structures, closure_planning) = input.into_parts();
 
         for (def_id, def) in module.definitions.iter() {
             let signature = def
@@ -128,6 +136,7 @@ impl RepresentationClassifier {
 
         Ok(LowerableMonoCatModule {
             module,
+            closure_planning,
             representations,
             function_abis,
             structure_representations,

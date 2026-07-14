@@ -83,7 +83,7 @@ pub enum Instruction {
         function: LirFunctionId,
     },
     MakeEnvironment {
-        layout: crate::lir::ids::ClosureLayoutId,
+        plan: crate::lir::ids::ClosurePlanId,
         captures: SmallVec<[ValueId; 4]>,
     },
     LoadCapture {

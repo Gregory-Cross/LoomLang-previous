@@ -8,7 +8,7 @@ abi: () -> (EnvironmentRef)
 function %main() -> (EnvironmentRef) {
 block0():
     %val0 = function_ref 7
-    %val1 = make_environment layout(0) captures(%val0)
+    %val1 = make_environment plan(0) layout(0) storage(Static) captures(%val0)
     return %val1
 
 }
@@ -21,7 +21,7 @@ abi: () -> (EnvironmentRef)
 function %apply() -> (EnvironmentRef) {
 block0():
     %val0 = function_ref 5
-    %val1 = make_environment layout(0) captures(%val0)
+    %val1 = make_environment plan(1) layout(1) storage(Static) captures(%val0)
     return %val1
 
 }
@@ -34,7 +34,7 @@ abi: () -> (EnvironmentRef)
 function %make_adder() -> (EnvironmentRef) {
 block0():
     %val0 = function_ref 3
-    %val1 = make_environment layout(0) captures(%val0)
+    %val1 = make_environment plan(2) layout(2) storage(Static) captures(%val0)
     return %val1
 
 }
@@ -47,7 +47,7 @@ abi: (AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvi
 function %closure_31(AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (EnvironmentRef) {
 block0(%val0, %val1):
     %val2 = function_ref 4
-    %val3 = make_environment layout(0) captures(%val2, %val0, %val1)
+    %val3 = make_environment plan(3) layout(3) storage(RcHeap) captures(%val2, %val0, %val1)
     return %val3
 
 }
@@ -73,7 +73,7 @@ abi: (AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvi
 function %closure_22(AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: EnvironmentRef, representation: repr1, role: User }) -> (EnvironmentRef) {
 block0(%val0, %val1):
     %val2 = function_ref 6
-    %val3 = make_environment layout(0) captures(%val2, %val0, %val1)
+    %val3 = make_environment plan(4) layout(4) storage(RcHeap) captures(%val2, %val0, %val1)
     return %val3
 
 }
@@ -100,7 +100,7 @@ abi: (AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvi
 function %closure_15(AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: EnvironmentRef, representation: repr1, role: User }) -> (EnvironmentRef) {
 block0(%val0, %val1):
     %val2 = function_ref 8
-    %val3 = make_environment layout(0) captures(%val2, %val0, %val1)
+    %val3 = make_environment plan(5) layout(5) storage(RcHeap) captures(%val2, %val0, %val1)
     return %val3
 
 }

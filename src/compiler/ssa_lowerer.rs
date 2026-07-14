@@ -50,6 +50,7 @@ impl SSALowerer {
     pub fn lower(source: LowerableMonoCatModule) -> Result<LirModule, LoweringError> {
         let mut lowerer = Self::new(source);
         let mut module = LirModule::new();
+        module.closure_planning = lowerer.source.closure_planning.clone();
         lowerer.lower_module(&mut module)?;
         Ok(module)
     }
@@ -95,6 +96,16 @@ impl SSALowerer {
             let lir_id = output.functions.push(function);
             self.declarations.by_def[def_id] = Some(lir_id);
             self.declarations.abi_by_def[def_id] = Some(abi_id);
+        }
+
+        for (_, plan) in output.closure_planning.plans.iter_mut() {
+            if let crate::compiler::closure_plan::CallableKind::Closure {
+                helper,
+                entry_signature,
+            } = &mut plan.callable_kind
+            {
+                *entry_signature = self.declarations.abi_by_def[*helper];
+            }
         }
 
         Ok(())
@@ -244,14 +255,14 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
     fn callable_return_target(&self, definition: DefId) -> Option<DefId> {
         let root = self.mono.module.definitions.get(definition)?.root;
         match self.mono.module.graph.get_node(root)? {
-            MonoCatNode::CatCurry { func } | MonoCatNode::CatFix { func } => Some(*func),
+            MonoCatNode::CatCurry { func, .. } | MonoCatNode::CatFix { func } => Some(*func),
             _ => None,
         }
     }
 
     fn resolve_callable_definition(&self, morphism: MonoCatId) -> Option<DefId> {
         match self.mono.module.graph.get_node(morphism)? {
-            MonoCatNode::CatCurry { func } | MonoCatNode::CatFix { func } => Some(*func),
+            MonoCatNode::CatCurry { func, .. } | MonoCatNode::CatFix { func } => Some(*func),
             MonoCatNode::CatConstant(name) => self
                 .mono
                 .module
@@ -291,7 +302,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         let provenance = SourceAnchor::default();
 
         match node {
-            MonoCatNode::CatFix { func } | MonoCatNode::CatCurry { func } => {
+            MonoCatNode::CatFix { func } | MonoCatNode::CatCurry { func, .. } => {
                 let f_id = self.declarations.by_def[*func].unwrap();
                 let func_repr = RepresentationId::from_u32(1);
 
@@ -307,12 +318,11 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 captures.extend(input.values.iter().copied());
 
                 let rep_id = RepresentationId::from_u32(1);
+                let plan = self.mono.closure_planning.plan_by_node[morphism]
+                    .ok_or(LoweringError::MissingClosurePlan(morphism))?;
                 let res_env = self.builder.append_instruction(
                     block,
-                    Instruction::MakeEnvironment {
-                        layout: crate::lir::ids::ClosureLayoutId::from_u32(0),
-                        captures,
-                    },
+                    Instruction::MakeEnvironment { plan, captures },
                     &[rep_id],
                     &[LirType::EnvironmentRef],
                     provenance.clone(),
@@ -1609,8 +1619,9 @@ mod tests {
     use crate::compiler::representation_classifier::{
         RepresentationClassifier, UnclassifiedMonoCatModule,
     };
-    use crate::lir::interpreter::{Interpreter, RuntimeValue};
+    use crate::lir::interpreter::{Interpreter, OwnershipEvent, RuntimeValue};
     use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+    use crate::pcg::ids::BoundId;
     use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
     use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
 
@@ -2002,6 +2013,7 @@ mod tests {
         let closure = module.graph.add_node(
             MonoCatNode::CatCurry {
                 func: closure_definition,
+                captures: smallvec::SmallVec::new(),
             },
             SourceAnchor::default(),
         );
@@ -2074,6 +2086,7 @@ mod tests {
         let closure = module.graph.add_node(
             MonoCatNode::CatCurry {
                 func: closure_definition,
+                captures: smallvec::SmallVec::new(),
             },
             SourceAnchor::default(),
         );
@@ -2141,5 +2154,126 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn apply_immediately_uses_one_fixed_stack_environment() {
+        let mut structures = StructureGraph::new();
+        let i64_structure = structures
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
+        let closure_source = structures.nodes.push(ConcreteStructure::Product {
+            fields: smallvec::smallvec![closure_structure, i64_structure],
+        });
+
+        let mut graph = MonoCatGraph::new();
+        let first_projection = graph.add_node(MonoCatNode::CatFst, SourceAnchor::default());
+        let captured_x = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: first_projection,
+                inner: first_projection,
+            },
+            SourceAnchor::default(),
+        );
+        let argument_z = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::default());
+        let add_arguments = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: captured_x,
+                right: argument_z,
+            },
+            SourceAnchor::default(),
+        );
+        let add = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                name: "add".into(),
+                arity: 2,
+            },
+            SourceAnchor::default(),
+        );
+        let helper_root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: add,
+                inner: add_arguments,
+            },
+            SourceAnchor::default(),
+        );
+
+        let mut module = MonoCatModule::new(graph);
+        let helper = module.definitions.push(MonoCatDefinition {
+            name: "apply_immediately.helper".into(),
+            kind: DefinitionKind::Closure,
+            user_parameter_count: 1,
+            root: helper_root,
+            signature: Some(crate::lir::types::ConcreteMorphismSignature {
+                source: closure_source,
+                target: i64_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+        let closure_site = module.graph.add_node(
+            MonoCatNode::CatCurry {
+                func: helper,
+                captures: smallvec::smallvec![BoundId::from_u32(0)],
+            },
+            SourceAnchor::default(),
+        );
+        let three = module.graph.add_node(
+            MonoCatNode::CatConstant("3".into()),
+            SourceAnchor::default(),
+        );
+        let caller_root = module.graph.add_node(
+            MonoCatNode::CatEval {
+                closure: closure_site,
+                arguments: smallvec::smallvec![three],
+            },
+            SourceAnchor::default(),
+        );
+        module.definitions.push(MonoCatDefinition {
+            name: "apply_immediately".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 1,
+            root: caller_root,
+            signature: Some(crate::lir::types::ConcreteMorphismSignature {
+                source: i64_structure,
+                target: i64_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+
+        let signed = UnclassifiedMonoCatModule { module, structures }
+            .into_signed()
+            .unwrap();
+        let lowerable = RepresentationClassifier::classify(signed).unwrap();
+        let lir = SSALowerer::lower(lowerable).unwrap();
+        crate::lir::validator::LirValidator::validate(&lir).unwrap();
+
+        let plan = &lir.closure_planning.plans
+            [lir.closure_planning.plan_by_node[closure_site].expect("closure site plan")];
+        assert_eq!(
+            plan.storage,
+            crate::compiler::closure_plan::EnvironmentStorageClass::StackCandidate
+        );
+        assert!(matches!(
+            plan.callable_kind,
+            crate::compiler::closure_plan::CallableKind::Closure {
+                entry_signature: Some(_),
+                ..
+            }
+        ));
+
+        let caller = lir
+            .functions
+            .iter()
+            .find(|(_, function)| function.name == "apply_immediately")
+            .map(|(id, _)| id)
+            .unwrap();
+        let mut interpreter = Interpreter::new(&lir);
+        let result = interpreter.call(caller, &[RuntimeValue::I64(5)]).unwrap();
+        assert_eq!(result.as_slice(), [RuntimeValue::I64(8)]);
+        assert_eq!(
+            interpreter.ownership_events.as_slice(),
+            [OwnershipEvent::StackEnvironmentInitialized { site: plan.site }]
+        );
     }
 }

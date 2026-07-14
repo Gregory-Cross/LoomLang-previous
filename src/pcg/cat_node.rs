@@ -1,5 +1,4 @@
-use crate::pcg::ids::CatId;
-use crate::pcg::ids::StructureId;
+use crate::pcg::ids::{BoundId, CatId, StructureId};
 use smallvec::SmallVec;
 
 /// Explicit categorical typing for each morphism
@@ -50,7 +49,11 @@ pub enum CatNode {
     Case { left: CatId, right: CatId },
 
     /// Curry (curry f: (A × B → C) → (A → (B → C)))
-    Curry { func: CatId },
+    Curry {
+        func: CatId,
+        /// Lexical binders captured at this construction site, in source order.
+        captures: SmallVec<[BoundId; 4]>,
+    },
 
     /// Uncurry (uncurry g: (A → (B → C)) → (A × B → C))
     Uncurry { func: CatId },

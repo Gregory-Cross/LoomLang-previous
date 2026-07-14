@@ -348,7 +348,7 @@ impl<'a> Derivation<'a> {
                     bail!("unsupported non-numeric constant '{value}'")
                 }
             }
-            MonoCatNode::CatCurry { func } | MonoCatNode::CatFix { func } => {
+            MonoCatNode::CatCurry { func, .. } | MonoCatNode::CatFix { func } => {
                 let capture_type = self.closure_capture_type(func)?;
                 self.solver.unify(capture_type, input.clone())?;
                 self.infer_definition(func)?;
@@ -559,14 +559,14 @@ fn callable_return_target(module: &MonoCatModule, definition: DefId) -> Option<D
         .graph
         .get_node(module.definitions.get(definition)?.root)?
     {
-        MonoCatNode::CatCurry { func } | MonoCatNode::CatFix { func } => Some(*func),
+        MonoCatNode::CatCurry { func, .. } | MonoCatNode::CatFix { func } => Some(*func),
         _ => None,
     }
 }
 
 fn resolve_callable_definition(module: &MonoCatModule, morphism: MonoCatId) -> Option<DefId> {
     match module.graph.get_node(morphism)? {
-        MonoCatNode::CatCurry { func } | MonoCatNode::CatFix { func } => Some(*func),
+        MonoCatNode::CatCurry { func, .. } | MonoCatNode::CatFix { func } => Some(*func),
         MonoCatNode::CatConstant(name) => module
             .definitions
             .iter()

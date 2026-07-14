@@ -74,6 +74,9 @@ pub enum LoweringError {
     #[error("missing categorical node {0:?}")]
     MissingMorphism(MonoCatId),
 
+    #[error("closure construction site {0:?} has no storage plan")]
+    MissingClosurePlan(MonoCatId),
+
     #[error("unsupported lowering for categorical node {0:?}")]
     UnsupportedMorphism(MonoCatId),
 

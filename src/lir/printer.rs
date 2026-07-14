@@ -141,14 +141,17 @@ impl LirPrinter {
                             Instruction::FunctionRef { function } => {
                                 format!("function_ref {}", function.as_u32())
                             }
-                            Instruction::MakeEnvironment { layout, captures } => {
+                            Instruction::MakeEnvironment { plan, captures } => {
                                 let mut cap_strs = Vec::new();
                                 for cap in captures {
                                     cap_strs.push(format!("%val{}", cap.as_u32()));
                                 }
+                                let closure_plan = &module.closure_planning.plans[*plan];
                                 format!(
-                                    "make_environment layout({}) captures({})",
-                                    layout.as_u32(),
+                                    "make_environment plan({}) layout({}) storage({:?}) captures({})",
+                                    plan.as_u32(),
+                                    closure_plan.layout.as_u32(),
+                                    closure_plan.storage,
                                     cap_strs.join(", ")
                                 )
                             }

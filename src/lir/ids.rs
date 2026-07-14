@@ -29,5 +29,21 @@ pub struct ClosureLayoutId(u32);
 entity_impl!(ClosureLayoutId, "closure_layout");
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ClosureSiteId(u32);
+entity_impl!(ClosureSiteId, "closure_site");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ClosurePlanId(u32);
+entity_impl!(ClosurePlanId, "closure_plan");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CaptureFieldId(u32);
+entity_impl!(CaptureFieldId, "capture_field");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct StackEnvironmentSlot(u32);
+entity_impl!(StackEnvironmentSlot, "stack_env_slot");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AbiSignatureId(u32);
 entity_impl!(AbiSignatureId, "abi_sig");

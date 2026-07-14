@@ -7,7 +7,7 @@ use std::path::Path;
 
 use Loom::compiler::representation_classifier::RepresentationClassifier;
 use Loom::compiler::ssa_lowerer::SSALowerer;
-use Loom::lir::interpreter::{Interpreter, RuntimeValue};
+use Loom::lir::interpreter::{EnvironmentHandle, Interpreter, OwnershipEvent, RuntimeValue};
 use Loom::lir::types::ConcreteMorphismSignature;
 use Loom::pcg::ids::StructureId;
 use Loom::pcg::module::DefinitionKind;
@@ -106,6 +106,27 @@ fn check_or_update_golden(path: &Path, actual: &str, update: bool) -> Result<(),
     }
 }
 
+fn call_unary_closure(
+    interpreter: &mut Interpreter<'_>,
+    environment: EnvironmentHandle,
+    argument: i64,
+) -> Vec<RuntimeValue> {
+    let function = match interpreter.heap.environments[environment].captures[0] {
+        RuntimeValue::Function(function) => function,
+        ref value => panic!("closure environment has no code reference: {value:?}"),
+    };
+    interpreter
+        .call(
+            function,
+            &[
+                RuntimeValue::Environment(environment),
+                RuntimeValue::I64(argument),
+            ],
+        )
+        .expect("closure call failed")
+        .into_vec()
+}
+
 impl TestStructureFixture {
     pub fn new() -> Self {
         let mut graph = StructureGraph::new();
@@ -178,7 +199,7 @@ fn assert_lir_golden(case: &str) {
             Some(MonoCatNode::CatCurry { .. } | MonoCatNode::CatFix { .. })
         );
         let accepts_callable = match unclassified.module.graph.get_node(def.root) {
-            Some(MonoCatNode::CatCurry { func }) => matches!(
+            Some(MonoCatNode::CatCurry { func, .. }) => matches!(
                 unclassified
                     .module
                     .graph
@@ -374,6 +395,52 @@ fn assert_lir_golden(case: &str) {
             "Interpreter execution mismatch for {}",
             case
         );
+
+        if case == "make_adder" {
+            assert!(
+                interpreter.ownership_events.iter().any(|event| matches!(
+                    event,
+                    OwnershipEvent::HeapEnvironmentAllocated { site, .. }
+                        if module.closure_planning.plans.iter().any(|(_, plan)|
+                            plan.site == *site
+                                && plan.storage
+                                    == Loom::compiler::closure_plan::EnvironmentStorageClass::RcHeap)
+                )),
+                "make_adder must allocate its escaping captured closure on the abstract RC heap"
+            );
+
+            let initializer = module
+                .functions
+                .iter()
+                .find(|(_, function)| function.name == "make_adder")
+                .map(|(id, _)| id)
+                .expect("make_adder initializer");
+            let outer = interpreter.call(initializer, &[]).unwrap();
+            let RuntimeValue::Environment(outer_environment) = outer[0] else {
+                panic!("make_adder initializer did not return a closure")
+            };
+            let first = call_unary_closure(&mut interpreter, outer_environment, 2);
+            let second = call_unary_closure(&mut interpreter, outer_environment, 7);
+            let RuntimeValue::Environment(first_environment) = first[0] else {
+                panic!("make_adder(2) did not return a closure")
+            };
+            let RuntimeValue::Environment(second_environment) = second[0] else {
+                panic!("make_adder(7) did not return a closure")
+            };
+            assert_ne!(first_environment, second_environment);
+            assert_eq!(
+                call_unary_closure(&mut interpreter, first_environment, 10),
+                [RuntimeValue::I64(12)]
+            );
+            assert_eq!(
+                call_unary_closure(&mut interpreter, first_environment, 20),
+                [RuntimeValue::I64(22)]
+            );
+            assert_eq!(
+                call_unary_closure(&mut interpreter, second_environment, 10),
+                [RuntimeValue::I64(17)]
+            );
+        }
     }
 }
 
