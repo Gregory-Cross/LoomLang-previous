@@ -89,6 +89,12 @@ pub enum LoweringError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClassificationError {
+    #[error(transparent)]
+    ClosurePlan(#[from] crate::compiler::closure_plan::ClosurePlanError),
+
+    #[error(transparent)]
+    Layout(#[from] crate::compiler::target_layout::LayoutError),
+
     #[error("recursive structure detected at {0:?}")]
     RecursiveStructure(StructureId),
 

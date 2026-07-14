@@ -1,11 +1,13 @@
 ; LIR Module
 
+; target: pointer(size=8, align=8), endian=Little
+
 def: def0
 function: lir_func0
 linkage: internal
 semantic: struct0 -> struct1
-abi: () -> (I64)
-function %main() -> (I64) {
+abi: () -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial })
+function %main() -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial }) {
 block0():
     %val0 = iconst 1
     %val1 = iconst 1

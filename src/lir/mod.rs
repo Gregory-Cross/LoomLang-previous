@@ -4,6 +4,7 @@ pub mod ids;
 pub mod inst;
 pub mod interpreter;
 pub mod module;
+pub mod ownership_validator;
 pub mod printer;
 pub mod types;
 pub mod validator;

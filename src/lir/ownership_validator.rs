@@ -1,0 +1,1104 @@
+use crate::lir::function::{EnvironmentOrigin, LirFunction, ValueOwnership};
+use crate::lir::ids::ValueId;
+use crate::lir::inst::{Instruction, Terminator};
+use crate::lir::module::{LirModule, OwnershipClass};
+use crate::lir::types::{AbiParameterRole, FieldOwnership, ResultOwnership};
+use anyhow::{Result, anyhow};
+use std::collections::{HashSet, VecDeque};
+
+pub struct OwnershipValidator;
+
+impl OwnershipValidator {
+    pub fn validate(module: &LirModule) -> Result<()> {
+        for (_, function) in module.functions.iter() {
+            Self::validate_function(module, function)
+                .map_err(|error| anyhow!("Function %{} ownership: {error}", function.name))?;
+        }
+        Ok(())
+    }
+
+    fn validate_function(module: &LirModule, function: &LirFunction) -> Result<()> {
+        let straight_line = function.blocks.len() == 1;
+        let mut function_sinks = HashSet::new();
+
+        for (_, block) in function.blocks.iter() {
+            let mut consumed = HashSet::new();
+            let mut block_sinks = HashSet::new();
+            for instruction_id in &block.instructions {
+                let instruction = &function.instructions[*instruction_id];
+                for operand in instruction_operands(&instruction.operation) {
+                    if consumed.contains(&operand) {
+                        return Err(anyhow!(
+                            "value {} is used after its ownership token was consumed",
+                            operand.as_u32()
+                        ));
+                    }
+                    Self::validate_stack_use(module, function, operand, &instruction.operation)?;
+                }
+
+                match &instruction.operation {
+                    Instruction::Retain { value } => {
+                        if instruction.results.len() != 1 {
+                            return Err(anyhow!("Retain must produce exactly one ownership alias"));
+                        }
+                        let source = &function.values[*value];
+                        let capability = module
+                            .representations
+                            .get(source.representation)
+                            .ok_or_else(|| anyhow!("Retain source has missing representation"))?
+                            .ownership;
+                        if !matches!(
+                            capability,
+                            OwnershipClass::Managed | OwnershipClass::BorrowableReference
+                        ) || matches!(
+                            source.ownership,
+                            ValueOwnership::Trivial
+                                | ValueOwnership::Static
+                                | ValueOwnership::Consumed
+                        ) {
+                            return Err(anyhow!(
+                                "Retain requires a live managed or borrowed managed reference"
+                            ));
+                        }
+                        if source.environment_origin == Some(EnvironmentOrigin::Static)
+                            || matches!(
+                                source.environment_origin,
+                                Some(EnvironmentOrigin::Stack { .. })
+                            )
+                        {
+                            return Err(anyhow!(
+                                "static and stack environments cannot be retained"
+                            ));
+                        }
+                        let result = &function.values[instruction.results[0]];
+                        if !matches!(result.ownership, ValueOwnership::Owned { .. }) {
+                            return Err(anyhow!("Retain result is not an owned token"));
+                        }
+                    }
+                    Instruction::Release { value } => {
+                        require_owned(function, *value)?;
+                        consume(*value, &mut consumed, &mut block_sinks)?;
+                    }
+                    Instruction::MakeEnvironment { plan, captures } => {
+                        let closure_plan = &module.closure_planning.plans[*plan];
+                        let layout = &module.closure_planning.layouts[closure_plan.layout];
+                        for (index, field) in layout.fields.iter().enumerate() {
+                            let value = captures[index + 1];
+                            if matches!(
+                                function.values[value].environment_origin,
+                                Some(EnvironmentOrigin::Stack { .. })
+                            ) {
+                                return Err(anyhow!(
+                                    "stack environment {} is captured by another environment",
+                                    value.as_u32()
+                                ));
+                            }
+                            if field.ownership == FieldOwnership::Owned {
+                                require_owned(function, value)?;
+                                consume(value, &mut consumed, &mut block_sinks)?;
+                            }
+                        }
+                    }
+                    Instruction::CallStatic {
+                        function: callee,
+                        args,
+                    } => {
+                        let abi = &module.functions[*callee].abi_signature;
+                        consume_call_arguments(
+                            function,
+                            args,
+                            &abi.params,
+                            &mut consumed,
+                            &mut block_sinks,
+                        )?;
+                    }
+                    Instruction::CallIndirect {
+                        signature,
+                        arguments,
+                        ..
+                    } => {
+                        let abi = &module.abi_signatures[*signature];
+                        consume_call_arguments(
+                            function,
+                            arguments,
+                            &abi.params,
+                            &mut consumed,
+                            &mut block_sinks,
+                        )?;
+                    }
+                    _ => {}
+                }
+            }
+
+            if let Some(terminator) = &block.terminator
+                && let Terminator::Return { values } = &terminator.operation
+            {
+                for (&value, result) in values.iter().zip(&function.abi_signature.returns) {
+                    if matches!(
+                        function.values[value].environment_origin,
+                        Some(EnvironmentOrigin::Stack { .. })
+                    ) {
+                        return Err(anyhow!("stack environments cannot be returned"));
+                    }
+                    match result.ownership {
+                        ResultOwnership::Produced => {
+                            require_owned(function, value)?;
+                            consume(value, &mut consumed, &mut block_sinks)?;
+                        }
+                        ResultOwnership::Trivial => {
+                            if matches!(
+                                function.values[value].ownership,
+                                ValueOwnership::Owned { .. }
+                            ) {
+                                return Err(anyhow!(
+                                    "owned value {} returned through a trivial ABI result",
+                                    value.as_u32()
+                                ));
+                            }
+                        }
+                        ResultOwnership::BorrowedFrom(_) => {
+                            if !matches!(
+                                function.values[value].ownership,
+                                ValueOwnership::Borrowed { .. } | ValueOwnership::Static
+                            ) {
+                                return Err(anyhow!(
+                                    "borrowed ABI result {} has no borrow source",
+                                    value.as_u32()
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            if straight_line {
+                function_sinks.extend(block_sinks);
+            }
+        }
+
+        if straight_line {
+            for (value, data) in function.values.iter() {
+                if matches!(data.ownership, ValueOwnership::Owned { .. })
+                    && !function_sinks.contains(&value)
+                {
+                    return Err(anyhow!(
+                        "owned token {} has no ownership sink",
+                        value.as_u32()
+                    ));
+                }
+            }
+        }
+        Self::validate_cfg_ownership(module, function)?;
+        Ok(())
+    }
+
+    fn validate_cfg_ownership(module: &LirModule, function: &LirFunction) -> Result<()> {
+        let entry = function
+            .entry_block
+            .ok_or_else(|| anyhow!("function has no entry block"))?;
+        let mut entries = cranelift_entity::SecondaryMap::new();
+        let entry_owned = function.blocks[entry]
+            .params
+            .iter()
+            .copied()
+            .filter(|value| {
+                matches!(
+                    function.values[*value].ownership,
+                    ValueOwnership::Owned { .. }
+                )
+            })
+            .collect::<HashSet<_>>();
+        entries[entry] = Some(entry_owned);
+        let mut worklist = VecDeque::from([entry]);
+
+        while let Some(block_id) = worklist.pop_front() {
+            let mut live = entries[block_id]
+                .clone()
+                .ok_or_else(|| anyhow!("ownership dataflow reached an unavailable block"))?;
+            let block = &function.blocks[block_id];
+            for instruction_id in &block.instructions {
+                let instruction = &function.instructions[*instruction_id];
+                for operand in instruction_operands(&instruction.operation) {
+                    if matches!(
+                        function.values[operand].ownership,
+                        ValueOwnership::Owned { .. }
+                    ) && !live.contains(&operand)
+                    {
+                        return Err(anyhow!(
+                            "owned token {} is unavailable at instruction {}",
+                            operand.as_u32(),
+                            instruction_id.as_u32()
+                        ));
+                    }
+                }
+                match &instruction.operation {
+                    Instruction::Release { value } => remove_live(&mut live, *value)?,
+                    Instruction::MakeEnvironment { plan, captures } => {
+                        let closure_plan = &module.closure_planning.plans[*plan];
+                        let layout = &module.closure_planning.layouts[closure_plan.layout];
+                        for (index, field) in layout.fields.iter().enumerate() {
+                            if field.ownership == FieldOwnership::Owned {
+                                remove_live(&mut live, captures[index + 1])?;
+                            }
+                        }
+                    }
+                    Instruction::CallStatic {
+                        function: callee,
+                        args,
+                    } => {
+                        remove_consumed_call_arguments(
+                            &mut live,
+                            args,
+                            &module.functions[*callee].abi_signature.params,
+                        )?;
+                    }
+                    Instruction::CallIndirect {
+                        signature,
+                        arguments,
+                        ..
+                    } => {
+                        remove_consumed_call_arguments(
+                            &mut live,
+                            arguments,
+                            &module.abi_signatures[*signature].params,
+                        )?;
+                    }
+                    _ => {}
+                }
+                for result in &instruction.results {
+                    if matches!(
+                        function.values[*result].ownership,
+                        ValueOwnership::Owned { .. }
+                    ) {
+                        live.insert(*result);
+                    }
+                }
+            }
+
+            let terminator = block
+                .terminator
+                .as_ref()
+                .ok_or_else(|| anyhow!("block has no terminator"))?;
+            match &terminator.operation {
+                Terminator::Return { values } => {
+                    for (&value, result) in values.iter().zip(&function.abi_signature.returns) {
+                        if result.ownership == ResultOwnership::Produced {
+                            remove_live(&mut live, value)?;
+                        }
+                    }
+                    if !live.is_empty() {
+                        return Err(anyhow!(
+                            "return leaves owned tokens live: {:?}",
+                            sorted_values(&live)
+                        ));
+                    }
+                }
+                Terminator::Jump { target, args } => {
+                    let outgoing = transfer_edge(function, &live, *target, args)?;
+                    merge_entry(*target, outgoing, &mut entries, &mut worklist)?;
+                }
+                Terminator::Branch {
+                    then_target,
+                    then_args,
+                    else_target,
+                    else_args,
+                    ..
+                } => {
+                    let then_state = transfer_edge(function, &live, *then_target, then_args)?;
+                    let else_state = transfer_edge(function, &live, *else_target, else_args)?;
+                    merge_entry(*then_target, then_state, &mut entries, &mut worklist)?;
+                    merge_entry(*else_target, else_state, &mut entries, &mut worklist)?;
+                }
+                Terminator::Switch {
+                    arms,
+                    default_target,
+                    default_args,
+                    ..
+                } => {
+                    for arm in arms {
+                        let state = transfer_edge(function, &live, arm.target, &arm.args)?;
+                        merge_entry(arm.target, state, &mut entries, &mut worklist)?;
+                    }
+                    let state = transfer_edge(function, &live, *default_target, default_args)?;
+                    merge_entry(*default_target, state, &mut entries, &mut worklist)?;
+                }
+                Terminator::Trap { .. } | Terminator::Unreachable => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_stack_use(
+        module: &LirModule,
+        function: &LirFunction,
+        value: ValueId,
+        operation: &Instruction,
+    ) -> Result<()> {
+        if !matches!(
+            function.values[value].environment_origin,
+            Some(EnvironmentOrigin::Stack { .. })
+        ) {
+            return Ok(());
+        }
+        let permitted = match operation {
+            Instruction::LoadCapture { environment, .. } => *environment == value,
+            Instruction::CallIndirect {
+                signature,
+                arguments,
+                ..
+            } => {
+                arguments.first() == Some(&value)
+                    && module.abi_signatures[*signature]
+                        .params
+                        .first()
+                        .is_some_and(|parameter| {
+                            parameter.role == AbiParameterRole::HiddenEnvironment
+                        })
+            }
+            Instruction::CallStatic {
+                function: callee,
+                args,
+            } => {
+                args.first() == Some(&value)
+                    && module.functions[*callee]
+                        .abi_signature
+                        .params
+                        .first()
+                        .is_some_and(|parameter| {
+                            parameter.role == AbiParameterRole::HiddenEnvironment
+                        })
+            }
+            _ => false,
+        };
+        if permitted {
+            Ok(())
+        } else {
+            Err(anyhow!(
+                "stack environment {} has an escaping or ownership-bearing use",
+                value.as_u32()
+            ))
+        }
+    }
+}
+
+fn remove_live(live: &mut HashSet<ValueId>, value: ValueId) -> Result<()> {
+    if live.remove(&value) {
+        Ok(())
+    } else {
+        Err(anyhow!(
+            "owned token {} is consumed while unavailable",
+            value.as_u32()
+        ))
+    }
+}
+
+fn remove_consumed_call_arguments(
+    live: &mut HashSet<ValueId>,
+    arguments: &[ValueId],
+    parameters: &[crate::lir::types::AbiParameter],
+) -> Result<()> {
+    for (&argument, parameter) in arguments.iter().zip(parameters) {
+        if parameter.ownership == crate::lir::types::ParameterOwnership::Consumed {
+            remove_live(live, argument)?;
+        }
+    }
+    Ok(())
+}
+
+fn transfer_edge(
+    function: &LirFunction,
+    live: &HashSet<ValueId>,
+    target: crate::lir::ids::BlockId,
+    arguments: &[ValueId],
+) -> Result<HashSet<ValueId>> {
+    let mut remaining = live.clone();
+    let mut outgoing = HashSet::new();
+    for (&argument, &parameter) in arguments.iter().zip(&function.blocks[target].params) {
+        let argument_owned = matches!(
+            function.values[argument].ownership,
+            ValueOwnership::Owned { .. }
+        );
+        let parameter_owned = matches!(
+            function.values[parameter].ownership,
+            ValueOwnership::Owned { .. }
+        );
+        if argument_owned != parameter_owned {
+            return Err(anyhow!(
+                "ownership convention mismatch on edge to block {} parameter {}",
+                target.as_u32(),
+                parameter.as_u32()
+            ));
+        }
+        if argument_owned {
+            remove_live(&mut remaining, argument)?;
+            outgoing.insert(parameter);
+        }
+    }
+    if !remaining.is_empty() {
+        return Err(anyhow!(
+            "edge to block {} fails to transfer live owned tokens {:?}",
+            target.as_u32(),
+            sorted_values(&remaining)
+        ));
+    }
+    Ok(outgoing)
+}
+
+fn merge_entry(
+    block: crate::lir::ids::BlockId,
+    incoming: HashSet<ValueId>,
+    entries: &mut cranelift_entity::SecondaryMap<
+        crate::lir::ids::BlockId,
+        Option<HashSet<ValueId>>,
+    >,
+    worklist: &mut VecDeque<crate::lir::ids::BlockId>,
+) -> Result<()> {
+    match entries.get(block).and_then(|state| state.as_ref()) {
+        Some(existing) if existing != &incoming => Err(anyhow!(
+            "ownership state conflict at block {}: {:?} versus {:?}",
+            block.as_u32(),
+            sorted_values(existing),
+            sorted_values(&incoming)
+        )),
+        Some(_) => Ok(()),
+        None => {
+            entries[block] = Some(incoming);
+            worklist.push_back(block);
+            Ok(())
+        }
+    }
+}
+
+fn sorted_values(values: &HashSet<ValueId>) -> Vec<u32> {
+    let mut values = values
+        .iter()
+        .map(|value| value.as_u32())
+        .collect::<Vec<_>>();
+    values.sort_unstable();
+    values
+}
+
+fn require_owned(function: &LirFunction, value: ValueId) -> Result<()> {
+    if matches!(
+        function.values[value].ownership,
+        ValueOwnership::Owned { .. }
+    ) {
+        Ok(())
+    } else {
+        Err(anyhow!("value {} is not an owned token", value.as_u32()))
+    }
+}
+
+fn consume(
+    value: ValueId,
+    consumed: &mut HashSet<ValueId>,
+    function_sinks: &mut HashSet<ValueId>,
+) -> Result<()> {
+    if !consumed.insert(value) || !function_sinks.insert(value) {
+        return Err(anyhow!(
+            "owned token {} is consumed more than once",
+            value.as_u32()
+        ));
+    }
+    Ok(())
+}
+
+fn consume_call_arguments(
+    function: &LirFunction,
+    arguments: &[ValueId],
+    parameters: &[crate::lir::types::AbiParameter],
+    consumed: &mut HashSet<ValueId>,
+    function_sinks: &mut HashSet<ValueId>,
+) -> Result<()> {
+    for (&argument, parameter) in arguments.iter().zip(parameters) {
+        if parameter.ownership == crate::lir::types::ParameterOwnership::Consumed {
+            require_owned(function, argument)?;
+            consume(argument, consumed, function_sinks)?;
+        }
+    }
+    Ok(())
+}
+
+fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
+    match instruction {
+        Instruction::Poison { .. }
+        | Instruction::IConst { .. }
+        | Instruction::FunctionRef { .. } => Vec::new(),
+        Instruction::IAdd { lhs, rhs }
+        | Instruction::ISub { lhs, rhs }
+        | Instruction::IMul { lhs, rhs }
+        | Instruction::IDiv { lhs, rhs }
+        | Instruction::IMod { lhs, rhs }
+        | Instruction::ICmp { lhs, rhs, .. } => vec![*lhs, *rhs],
+        Instruction::Load { address, .. } => vec![*address],
+        Instruction::Store { address, value, .. } => vec![*address, *value],
+        Instruction::CallStatic { args, .. } => args.to_vec(),
+        Instruction::CallIndirect {
+            callee, arguments, ..
+        } => std::iter::once(*callee)
+            .chain(arguments.iter().copied())
+            .collect(),
+        Instruction::MakeEnvironment { captures, .. } => captures.to_vec(),
+        Instruction::LoadCapture { environment, .. } => vec![*environment],
+        Instruction::Retain { value } | Instruction::Release { value } => vec![*value],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compiler::closure_plan::{CallableKind, ClosurePlan, EnvironmentStorageClass};
+    use crate::lir::builder::LirFunctionBuilder;
+    use crate::lir::function::{EnvironmentOrigin, LirFunction, OwnedOrigin, ValueOwnership};
+    use crate::lir::ids::{CaptureFieldId, ClosurePlanId, LirFunctionId, StackEnvironmentSlot};
+    use crate::lir::inst::Instruction;
+    use crate::lir::module::LirModule;
+    use crate::lir::types::{
+        AbiParameter, AbiParameterRole, AbiResult, AbiSignature, BorrowSource, ClosureField,
+        ConcreteMorphismSignature, FieldOwnership, LirType, ParameterOwnership,
+        PhysicalClosureLayout, ResultOwnership,
+    };
+    use crate::pcg::arena::SourceAnchor;
+    use crate::pcg::ids::{DefId, MonoCatId, StructureId};
+
+    fn single_field_plan(
+        module: &mut LirModule,
+        owner: DefId,
+        representation: crate::compiler::lowering_plan::RepresentationId,
+        ownership: FieldOwnership,
+    ) -> ClosurePlanId {
+        let layout = module.closure_planning.layouts.push(PhysicalClosureLayout {
+            code_offset: 0,
+            fields: vec![ClosureField {
+                capture: CaptureFieldId::from_u32(0),
+                offset: 8,
+                representation,
+                ownership,
+            }],
+            payload_size: 16,
+            payload_alignment: 8,
+        });
+        let site = module.closure_planning.sites.push(MonoCatId::from_u32(0));
+        module.closure_planning.plans.push(ClosurePlan {
+            site,
+            owner,
+            helper: owner,
+            callable_kind: CallableKind::Closure {
+                helper: owner,
+                entry_signature: None,
+            },
+            storage: EnvironmentStorageClass::RcHeap,
+            environment_representation: module.representations.builtins.managed_environment,
+            layout,
+            captures: Vec::new(),
+        })
+    }
+
+    fn empty_signature(params: smallvec::SmallVec<[AbiParameter; 4]>) -> AbiSignature {
+        AbiSignature {
+            params,
+            returns: smallvec::smallvec![],
+        }
+    }
+
+    fn owned_parameter(
+        builder: &mut LirFunctionBuilder<'_>,
+        block: crate::lir::ids::BlockId,
+        representation: crate::compiler::lowering_plan::RepresentationId,
+    ) -> ValueId {
+        let value = builder.append_block_parameter(
+            block,
+            representation,
+            LirType::EnvironmentRef,
+            SourceAnchor::default(),
+        );
+        builder.set_value_ownership(
+            value,
+            ValueOwnership::Owned {
+                origin: OwnedOrigin::Parameter(0),
+            },
+        );
+        builder.set_environment_origin(value, Some(EnvironmentOrigin::RcHeap));
+        value
+    }
+
+    fn branch_module(release_else: bool) -> LirModule {
+        let mut module = LirModule::new();
+        let managed = module.representations.builtins.managed_environment;
+        let boolean = module.representations.builtins.boolean;
+        let abi = AbiSignature {
+            params: smallvec::smallvec![
+                AbiParameter {
+                    ty: LirType::EnvironmentRef,
+                    representation: managed,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Consumed,
+                },
+                AbiParameter {
+                    ty: LirType::Bool,
+                    representation: boolean,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Trivial,
+                }
+            ],
+            returns: smallvec::smallvec![],
+        };
+        let mut function = LirFunction::new_declared(
+            DefId::from_u32(0),
+            "branch_ownership".into(),
+            ConcreteMorphismSignature {
+                source: StructureId::from_u32(0),
+                target: StructureId::from_u32(0),
+            },
+            abi,
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let entry = builder.create_block();
+        let then_block = builder.create_block();
+        let else_block = builder.create_block();
+        let merge = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let environment = owned_parameter(&mut builder, entry, managed);
+        let condition =
+            builder.append_block_parameter(entry, boolean, LirType::Bool, SourceAnchor::default());
+        let then_environment = owned_parameter(&mut builder, then_block, managed);
+        let else_environment = owned_parameter(&mut builder, else_block, managed);
+        builder
+            .terminate(
+                entry,
+                Terminator::Branch {
+                    condition,
+                    then_target: then_block,
+                    then_args: smallvec::smallvec![environment],
+                    else_target: else_block,
+                    else_args: smallvec::smallvec![environment],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.append_instruction(
+            then_block,
+            Instruction::Release {
+                value: then_environment,
+            },
+            &[],
+            &[],
+            SourceAnchor::default(),
+        );
+        builder
+            .terminate(
+                then_block,
+                Terminator::Jump {
+                    target: merge,
+                    args: smallvec::smallvec![],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        if release_else {
+            builder.append_instruction(
+                else_block,
+                Instruction::Release {
+                    value: else_environment,
+                },
+                &[],
+                &[],
+                SourceAnchor::default(),
+            );
+        }
+        builder
+            .terminate(
+                else_block,
+                Terminator::Jump {
+                    target: merge,
+                    args: smallvec::smallvec![],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder
+            .terminate(
+                merge,
+                Terminator::Return {
+                    values: smallvec::smallvec![],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+        module.functions.push(function);
+        module
+    }
+
+    #[test]
+    fn branch_paths_must_agree_on_consumption() {
+        OwnershipValidator::validate(&branch_module(true)).unwrap();
+        let error = OwnershipValidator::validate(&branch_module(false)).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("fails to transfer live owned tokens")
+        );
+    }
+
+    #[test]
+    fn environment_transfer_consumes_the_owned_alias() {
+        let mut module = LirModule::new();
+        let managed = module.representations.builtins.managed_environment;
+        let borrowed = module.representations.builtins.borrowed_environment;
+        let function_ref = module.representations.builtins.function_ref;
+        let owner = DefId::from_u32(0);
+        let plan = single_field_plan(&mut module, owner, managed, FieldOwnership::Owned);
+        let abi = empty_signature(smallvec::smallvec![AbiParameter {
+            ty: LirType::EnvironmentRef,
+            representation: borrowed,
+            role: AbiParameterRole::HiddenEnvironment,
+            ownership: ParameterOwnership::Borrowed,
+        }]);
+        let mut function = LirFunction::new_declared(
+            owner,
+            "double_consume_after_environment_transfer".into(),
+            ConcreteMorphismSignature {
+                source: StructureId::from_u32(0),
+                target: StructureId::from_u32(0),
+            },
+            abi,
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let source = builder.append_block_parameter(
+            entry,
+            borrowed,
+            LirType::EnvironmentRef,
+            SourceAnchor::default(),
+        );
+        builder.set_value_ownership(
+            source,
+            ValueOwnership::Borrowed {
+                source: BorrowSource::HiddenEnvironment,
+            },
+        );
+        builder.set_environment_origin(source, Some(EnvironmentOrigin::RcHeap));
+        let code = builder.append_instruction(
+            entry,
+            Instruction::FunctionRef {
+                function: LirFunctionId::from_u32(0),
+            },
+            &[function_ref],
+            &[LirType::FunctionRef],
+            SourceAnchor::default(),
+        )[0];
+        let alias = builder.append_instruction(
+            entry,
+            Instruction::Retain { value: source },
+            &[managed],
+            &[LirType::EnvironmentRef],
+            SourceAnchor::default(),
+        )[0];
+        let environment = builder.append_instruction(
+            entry,
+            Instruction::MakeEnvironment {
+                plan,
+                captures: smallvec::smallvec![code, alias],
+            },
+            &[managed],
+            &[LirType::EnvironmentRef],
+            SourceAnchor::default(),
+        )[0];
+        builder.set_value_ownership(
+            environment,
+            ValueOwnership::Owned {
+                origin: OwnedOrigin::HeapEnvironment(plan),
+            },
+        );
+        builder.set_environment_origin(environment, Some(EnvironmentOrigin::RcHeap));
+        builder.append_instruction(
+            entry,
+            Instruction::Release { value: alias },
+            &[],
+            &[],
+            SourceAnchor::default(),
+        );
+        builder.append_instruction(
+            entry,
+            Instruction::Release { value: environment },
+            &[],
+            &[],
+            SourceAnchor::default(),
+        );
+        builder
+            .terminate(
+                entry,
+                Terminator::Return {
+                    values: smallvec::smallvec![],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+        module.functions.push(function);
+
+        let error = OwnershipValidator::validate(&module).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("used after its ownership token was consumed")
+        );
+    }
+
+    #[derive(Clone, Copy)]
+    enum StackMisuse {
+        Retain,
+        Return,
+        HeapStore,
+    }
+
+    fn stack_misuse_module(misuse: StackMisuse) -> LirModule {
+        let mut module = LirModule::new();
+        let managed = module.representations.builtins.managed_environment;
+        let borrowed = module.representations.builtins.borrowed_environment;
+        let function_ref = module.representations.builtins.function_ref;
+        let owner = DefId::from_u32(0);
+        let abi = AbiSignature {
+            params: smallvec::smallvec![AbiParameter {
+                ty: LirType::EnvironmentRef,
+                representation: borrowed,
+                role: AbiParameterRole::HiddenEnvironment,
+                ownership: ParameterOwnership::Borrowed,
+            }],
+            returns: if matches!(misuse, StackMisuse::Return) {
+                smallvec::smallvec![AbiResult {
+                    ty: LirType::EnvironmentRef,
+                    representation: borrowed,
+                    ownership: ResultOwnership::BorrowedFrom(BorrowSource::Parameter(0)),
+                }]
+            } else {
+                smallvec::smallvec![]
+            },
+        };
+        let plan = matches!(misuse, StackMisuse::HeapStore)
+            .then(|| single_field_plan(&mut module, owner, borrowed, FieldOwnership::Borrowed));
+        let mut function = LirFunction::new_declared(
+            owner,
+            "invalid_stack_environment_use".into(),
+            ConcreteMorphismSignature {
+                source: StructureId::from_u32(0),
+                target: StructureId::from_u32(0),
+            },
+            abi,
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let stack = builder.append_block_parameter(
+            entry,
+            borrowed,
+            LirType::EnvironmentRef,
+            SourceAnchor::default(),
+        );
+        builder.set_value_ownership(
+            stack,
+            ValueOwnership::Borrowed {
+                source: BorrowSource::HiddenEnvironment,
+            },
+        );
+        builder.set_environment_origin(
+            stack,
+            Some(EnvironmentOrigin::Stack {
+                owner,
+                slot: StackEnvironmentSlot::from_u32(0),
+            }),
+        );
+
+        match misuse {
+            StackMisuse::Retain => {
+                let alias = builder.append_instruction(
+                    entry,
+                    Instruction::Retain { value: stack },
+                    &[managed],
+                    &[LirType::EnvironmentRef],
+                    SourceAnchor::default(),
+                )[0];
+                builder.append_instruction(
+                    entry,
+                    Instruction::Release { value: alias },
+                    &[],
+                    &[],
+                    SourceAnchor::default(),
+                );
+            }
+            StackMisuse::Return => {}
+            StackMisuse::HeapStore => {
+                let code = builder.append_instruction(
+                    entry,
+                    Instruction::FunctionRef {
+                        function: LirFunctionId::from_u32(0),
+                    },
+                    &[function_ref],
+                    &[LirType::FunctionRef],
+                    SourceAnchor::default(),
+                )[0];
+                let plan = plan.unwrap();
+                let environment = builder.append_instruction(
+                    entry,
+                    Instruction::MakeEnvironment {
+                        plan,
+                        captures: smallvec::smallvec![code, stack],
+                    },
+                    &[managed],
+                    &[LirType::EnvironmentRef],
+                    SourceAnchor::default(),
+                )[0];
+                builder.set_value_ownership(
+                    environment,
+                    ValueOwnership::Owned {
+                        origin: OwnedOrigin::HeapEnvironment(plan),
+                    },
+                );
+                builder.set_environment_origin(environment, Some(EnvironmentOrigin::RcHeap));
+                builder.append_instruction(
+                    entry,
+                    Instruction::Release { value: environment },
+                    &[],
+                    &[],
+                    SourceAnchor::default(),
+                );
+            }
+        }
+        builder
+            .terminate(
+                entry,
+                Terminator::Return {
+                    values: if matches!(misuse, StackMisuse::Return) {
+                        smallvec::smallvec![stack]
+                    } else {
+                        smallvec::smallvec![]
+                    },
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+        module.functions.push(function);
+        module
+    }
+
+    #[test]
+    fn borrowed_stack_environment_cannot_be_retained_returned_or_heap_stored() {
+        for misuse in [
+            StackMisuse::Retain,
+            StackMisuse::Return,
+            StackMisuse::HeapStore,
+        ] {
+            let error = OwnershipValidator::validate(&stack_misuse_module(misuse)).unwrap_err();
+            assert!(error.to_string().contains("stack environment"));
+        }
+    }
+
+    #[test]
+    fn loop_carried_owner_must_flow_through_header_parameters() {
+        let mut module = LirModule::new();
+        let managed = module.representations.builtins.managed_environment;
+        let boolean = module.representations.builtins.boolean;
+        let abi = AbiSignature {
+            params: smallvec::smallvec![
+                AbiParameter {
+                    ty: LirType::EnvironmentRef,
+                    representation: managed,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Consumed,
+                },
+                AbiParameter {
+                    ty: LirType::Bool,
+                    representation: boolean,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Trivial,
+                }
+            ],
+            returns: smallvec::smallvec![],
+        };
+        let mut function = LirFunction::new_declared(
+            DefId::from_u32(0),
+            "loop_ownership".into(),
+            ConcreteMorphismSignature {
+                source: StructureId::from_u32(0),
+                target: StructureId::from_u32(0),
+            },
+            abi,
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let entry = builder.create_block();
+        let header = builder.create_block();
+        let body = builder.create_block();
+        let exit = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let entry_environment = owned_parameter(&mut builder, entry, managed);
+        let entry_condition =
+            builder.append_block_parameter(entry, boolean, LirType::Bool, SourceAnchor::default());
+        let header_environment = owned_parameter(&mut builder, header, managed);
+        let header_condition =
+            builder.append_block_parameter(header, boolean, LirType::Bool, SourceAnchor::default());
+        let body_environment = owned_parameter(&mut builder, body, managed);
+        let body_condition =
+            builder.append_block_parameter(body, boolean, LirType::Bool, SourceAnchor::default());
+        let exit_environment = owned_parameter(&mut builder, exit, managed);
+        builder
+            .terminate(
+                entry,
+                Terminator::Jump {
+                    target: header,
+                    args: smallvec::smallvec![entry_environment, entry_condition],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder
+            .terminate(
+                header,
+                Terminator::Branch {
+                    condition: header_condition,
+                    then_target: body,
+                    then_args: smallvec::smallvec![header_environment, header_condition],
+                    else_target: exit,
+                    else_args: smallvec::smallvec![header_environment],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder
+            .terminate(
+                body,
+                Terminator::Jump {
+                    target: header,
+                    args: smallvec::smallvec![body_environment, body_condition],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.append_instruction(
+            exit,
+            Instruction::Release {
+                value: exit_environment,
+            },
+            &[],
+            &[],
+            SourceAnchor::default(),
+        );
+        builder
+            .terminate(
+                exit,
+                Terminator::Return {
+                    values: smallvec::smallvec![],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+        module.functions.push(function);
+        OwnershipValidator::validate(&module).unwrap();
+    }
+}

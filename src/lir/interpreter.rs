@@ -30,6 +30,7 @@ pub enum EnvironmentStorage {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnvironmentObject {
+    pub site: ClosureSiteId,
     pub layout: crate::lir::ids::ClosureLayoutId,
     pub storage: EnvironmentStorage,
     pub captures: Vec<RuntimeValue>,
@@ -41,6 +42,11 @@ pub struct EnvironmentObject {
 pub enum OwnershipEvent {
     StackEnvironmentInitialized {
         site: ClosureSiteId,
+        slot: StackEnvironmentSlot,
+    },
+    StackEnvironmentInvalidated {
+        site: ClosureSiteId,
+        slot: StackEnvironmentSlot,
     },
     HeapEnvironmentAllocated {
         site: ClosureSiteId,
@@ -52,9 +58,33 @@ pub enum OwnershipEvent {
     Released {
         object: EnvironmentHandle,
     },
-    Destroyed {
+    CaptureTransferred {
+        object: EnvironmentHandle,
+        field: crate::lir::ids::CaptureFieldId,
+    },
+    EnvironmentDestroyed {
         object: EnvironmentHandle,
     },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OwnershipSummary {
+    pub live_heap_objects: usize,
+    pub total_allocations: usize,
+    pub total_destructions: usize,
+    pub live_root_tokens: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum FinishError {
+    #[error("owned interpreter roots remain live: {0:?}")]
+    LiveRootTokens(Vec<EnvironmentHandle>),
+
+    #[error("heap environments remain live: {0:?}")]
+    LeakedHeapObjects(Vec<EnvironmentHandle>),
+
+    #[error("stack environment references escaped their frames: {0:?}")]
+    DanglingStackReferences(Vec<EnvironmentHandle>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,7 +147,9 @@ pub struct Interpreter<'a> {
     pub heap: InterpreterHeap,
     pub ownership_events: Vec<OwnershipEvent>,
     static_environments: SecondaryMap<ClosurePlanId, Option<EnvironmentHandle>>,
+    live_root_tokens: Vec<EnvironmentHandle>,
     next_frame: u32,
+    call_depth: u32,
 }
 
 impl<'a> Interpreter<'a> {
@@ -127,11 +159,45 @@ impl<'a> Interpreter<'a> {
             heap: InterpreterHeap::new(),
             ownership_events: Vec::new(),
             static_environments: SecondaryMap::new(),
+            live_root_tokens: Vec::new(),
             next_frame: 0,
+            call_depth: 0,
         }
     }
 
     pub fn call(
+        &mut self,
+        func_id: LirFunctionId,
+        args: &[RuntimeValue],
+    ) -> Result<SmallVec<[RuntimeValue; 4]>, String> {
+        let is_root_call = self.call_depth == 0;
+        self.call_depth += 1;
+        let result = self.call_frame(func_id, args);
+        self.call_depth -= 1;
+        if is_root_call
+            && let Ok(values) = &result
+            && let Some(function) = self.module.functions.get(func_id)
+        {
+            for (value, abi_result) in values.iter().zip(&function.abi_signature.returns) {
+                if abi_result.ownership == crate::lir::types::ResultOwnership::Produced
+                    && let RuntimeValue::Environment(handle) = value
+                {
+                    self.live_root_tokens.push(*handle);
+                }
+            }
+        }
+        result
+    }
+
+    pub fn execute(
+        &mut self,
+        func_id: LirFunctionId,
+        args: &[RuntimeValue],
+    ) -> Result<SmallVec<[RuntimeValue; 4]>, String> {
+        self.call(func_id, args)
+    }
+
+    fn call_frame(
         &mut self,
         func_id: LirFunctionId,
         args: &[RuntimeValue],
@@ -177,9 +243,154 @@ impl<'a> Interpreter<'a> {
     fn expire_stack_environment(&mut self, handle: EnvironmentHandle) {
         if let Some(environment) = self.heap.environments.get_mut(handle)
             && matches!(environment.storage, EnvironmentStorage::Stack { .. })
+            && environment.alive
         {
+            let (site, slot) = match environment.storage {
+                EnvironmentStorage::Stack { slot, .. } => (environment.site, slot),
+                _ => unreachable!(),
+            };
             environment.alive = false;
+            self.ownership_events
+                .push(OwnershipEvent::StackEnvironmentInvalidated { site, slot });
         }
+    }
+
+    pub fn release_root(&mut self, value: &RuntimeValue) -> Result<(), String> {
+        let RuntimeValue::Environment(handle) = value else {
+            return Err("only managed environment results can be released as roots".into());
+        };
+        let position = self
+            .live_root_tokens
+            .iter()
+            .position(|candidate| candidate == handle)
+            .ok_or_else(|| format!("environment {handle:?} is not a live root token"))?;
+        self.live_root_tokens.remove(position);
+        self.release_handle(*handle)
+    }
+
+    pub fn is_live_root(&self, value: &RuntimeValue) -> bool {
+        matches!(value, RuntimeValue::Environment(handle) if self.live_root_tokens.contains(handle))
+    }
+
+    pub fn ownership_summary(&self) -> OwnershipSummary {
+        let live_heap_objects = self
+            .heap
+            .environments
+            .values()
+            .filter(|environment| {
+                environment.alive && environment.storage == EnvironmentStorage::RcHeap
+            })
+            .count();
+        OwnershipSummary {
+            live_heap_objects,
+            total_allocations: self
+                .ownership_events
+                .iter()
+                .filter(|event| matches!(event, OwnershipEvent::HeapEnvironmentAllocated { .. }))
+                .count(),
+            total_destructions: self
+                .ownership_events
+                .iter()
+                .filter(|event| matches!(event, OwnershipEvent::EnvironmentDestroyed { .. }))
+                .count(),
+            live_root_tokens: self.live_root_tokens.len(),
+        }
+    }
+
+    pub fn finish(&self) -> Result<OwnershipSummary, FinishError> {
+        if !self.live_root_tokens.is_empty() {
+            return Err(FinishError::LiveRootTokens(self.live_root_tokens.clone()));
+        }
+        let leaked = self
+            .heap
+            .environments
+            .iter()
+            .filter_map(|(handle, environment)| {
+                (environment.alive && environment.storage == EnvironmentStorage::RcHeap)
+                    .then_some(handle)
+            })
+            .collect::<Vec<_>>();
+        if !leaked.is_empty() {
+            return Err(FinishError::LeakedHeapObjects(leaked));
+        }
+        let dangling_stack = self
+            .heap
+            .environments
+            .iter()
+            .filter_map(|(handle, environment)| {
+                (environment.alive
+                    && matches!(environment.storage, EnvironmentStorage::Stack { .. }))
+                .then_some(handle)
+            })
+            .collect::<Vec<_>>();
+        if !dangling_stack.is_empty() {
+            return Err(FinishError::DanglingStackReferences(dangling_stack));
+        }
+        Ok(self.ownership_summary())
+    }
+
+    fn release_handle(&mut self, handle: EnvironmentHandle) -> Result<(), String> {
+        let (layout, captures, reached_zero) = {
+            let environment = self
+                .heap
+                .environments
+                .get_mut(handle)
+                .ok_or_else(|| "Invalid EnvironmentHandle".to_string())?;
+            match environment.storage {
+                EnvironmentStorage::Static => return Ok(()),
+                EnvironmentStorage::Stack { .. } => {
+                    return Err("borrowed stack environments cannot be released".into());
+                }
+                EnvironmentStorage::RcHeap => {}
+            }
+            if !environment.alive || environment.strong_count == 0 {
+                return Err("Environment released after destruction".to_string());
+            }
+            environment.strong_count -= 1;
+            self.ownership_events
+                .push(OwnershipEvent::Released { object: handle });
+            let reached_zero = environment.strong_count == 0;
+            if reached_zero {
+                environment.alive = false;
+            }
+            (
+                environment.layout,
+                environment.captures.clone(),
+                reached_zero,
+            )
+        };
+
+        if reached_zero {
+            let actions = self
+                .module
+                .closure_planning
+                .drop_plan(layout)
+                .map(|plan| plan.actions.clone())
+                .unwrap_or_default();
+            for action in actions {
+                match action {
+                    crate::lir::types::DropAction::ReleaseField { field } => {
+                        let runtime_index = 1 + field.as_u32() as usize;
+                        let value = captures.get(runtime_index).ok_or_else(|| {
+                            format!(
+                                "drop plan field {} is absent from environment {handle:?}",
+                                field.as_u32()
+                            )
+                        })?;
+                        let RuntimeValue::Environment(captured) = value else {
+                            return Err(format!(
+                                "drop plan field {} is not a managed environment",
+                                field.as_u32()
+                            ));
+                        };
+                        self.release_handle(*captured)?;
+                    }
+                }
+            }
+            self.ownership_events
+                .push(OwnershipEvent::EnvironmentDestroyed { object: handle });
+        }
+        Ok(())
     }
 
     fn execute_block(
@@ -444,6 +655,23 @@ impl<'a> Interpreter<'a> {
                     .get(*plan)
                     .cloned()
                     .ok_or_else(|| format!("Missing closure plan {}", plan.as_u32()))?;
+                let layout = self
+                    .module
+                    .closure_planning
+                    .layouts
+                    .get(closure_plan.layout)
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!("Missing closure layout {}", closure_plan.layout.as_u32())
+                    })?;
+                if env.len() != layout.fields.len() + 1 {
+                    return Err(format!(
+                        "Environment plan {} expects code plus {} fields, got {} values",
+                        plan.as_u32(),
+                        layout.fields.len(),
+                        env.len()
+                    ));
+                }
                 let handle = match closure_plan.storage {
                     EnvironmentStorageClass::Static | EnvironmentStorageClass::None => {
                         if let Some(handle) = self
@@ -460,6 +688,7 @@ impl<'a> Interpreter<'a> {
                             handle
                         } else {
                             let handle = self.heap.environments.push(EnvironmentObject {
+                                site: closure_plan.site,
                                 layout: closure_plan.layout,
                                 storage: EnvironmentStorage::Static,
                                 captures: env,
@@ -494,6 +723,7 @@ impl<'a> Interpreter<'a> {
                                 ));
                             }
                             self.heap.environments[handle] = EnvironmentObject {
+                                site: closure_plan.site,
                                 layout: closure_plan.layout,
                                 storage: EnvironmentStorage::Stack {
                                     frame: frame.id,
@@ -506,6 +736,7 @@ impl<'a> Interpreter<'a> {
                             handle
                         } else {
                             let handle = self.heap.environments.push(EnvironmentObject {
+                                site: closure_plan.site,
                                 layout: closure_plan.layout,
                                 storage: EnvironmentStorage::Stack {
                                     frame: frame.id,
@@ -521,11 +752,13 @@ impl<'a> Interpreter<'a> {
                         self.ownership_events
                             .push(OwnershipEvent::StackEnvironmentInitialized {
                                 site: closure_plan.site,
+                                slot,
                             });
                         handle
                     }
                     EnvironmentStorageClass::RcHeap => {
                         let handle = self.heap.environments.push(EnvironmentObject {
+                            site: closure_plan.site,
                             layout: closure_plan.layout,
                             storage: EnvironmentStorage::RcHeap,
                             captures: env,
@@ -537,6 +770,17 @@ impl<'a> Interpreter<'a> {
                                 site: closure_plan.site,
                                 object: handle,
                             });
+                        for (field_index, field) in layout.fields.iter().enumerate() {
+                            if field.ownership == crate::lir::types::FieldOwnership::Owned {
+                                let operand = captures[field_index + 1];
+                                frame.values[operand] = None;
+                                self.ownership_events
+                                    .push(OwnershipEvent::CaptureTransferred {
+                                        object: handle,
+                                        field: field.capture,
+                                    });
+                            }
+                        }
                         handle
                     }
                 };
@@ -630,14 +874,29 @@ impl<'a> Interpreter<'a> {
                     .environments
                     .get_mut(handle)
                     .ok_or_else(|| "Invalid EnvironmentHandle".to_string())?;
-                if environment.storage == EnvironmentStorage::RcHeap {
-                    environment.strong_count = environment
-                        .strong_count
-                        .checked_add(1)
-                        .ok_or_else(|| "Environment retain count overflow".to_string())?;
-                    self.ownership_events
-                        .push(OwnershipEvent::Retained { object: handle });
+                if !environment.alive {
+                    return Err("Retain requires a live environment".into());
                 }
+                if environment.storage == EnvironmentStorage::Static {
+                    if inst_data.results.len() != 1 {
+                        return Err("Retain must produce exactly one ownership alias".into());
+                    }
+                    frame.values[inst_data.results[0]] = Some(RuntimeValue::Environment(handle));
+                    return Ok(());
+                }
+                if environment.storage != EnvironmentStorage::RcHeap {
+                    return Err("Retain cannot extend a stack environment lifetime".into());
+                }
+                environment.strong_count = environment
+                    .strong_count
+                    .checked_add(1)
+                    .ok_or_else(|| "Environment retain count overflow".to_string())?;
+                self.ownership_events
+                    .push(OwnershipEvent::Retained { object: handle });
+                if inst_data.results.len() != 1 {
+                    return Err("Retain must produce exactly one ownership alias".into());
+                }
+                frame.values[inst_data.results[0]] = Some(RuntimeValue::Environment(handle));
             }
             Instruction::Release { value } => {
                 let RuntimeValue::Environment(handle) = frame.values[*value]
@@ -646,24 +905,8 @@ impl<'a> Interpreter<'a> {
                 else {
                     return Err("Release requires an environment".to_string());
                 };
-                let environment = self
-                    .heap
-                    .environments
-                    .get_mut(handle)
-                    .ok_or_else(|| "Invalid EnvironmentHandle".to_string())?;
-                if environment.storage == EnvironmentStorage::RcHeap {
-                    if environment.strong_count == 0 {
-                        return Err("Environment released after destruction".to_string());
-                    }
-                    environment.strong_count -= 1;
-                    self.ownership_events
-                        .push(OwnershipEvent::Released { object: handle });
-                    if environment.strong_count == 0 {
-                        environment.alive = false;
-                        self.ownership_events
-                            .push(OwnershipEvent::Destroyed { object: handle });
-                    }
-                }
+                self.release_handle(handle)?;
+                frame.values[*value] = None;
             }
             _ => return Err(format!("Unsupported instruction {:?}", inst_data.operation)),
         }
@@ -676,13 +919,276 @@ impl<'a> Interpreter<'a> {
 mod tests {
     use super::*;
     use crate::lir::function::{LirBlock, LirFunction, ValueData, ValueDefinition};
-    use crate::lir::ids::{BlockId, LirFunctionId, ValueId};
+    use crate::lir::ids::{BlockId, LirFunctionId};
     use crate::lir::inst::{Instruction, InstructionData, Terminator, TerminatorData};
     use crate::lir::types::{AbiSignature, ConcreteMorphismSignature, LirType};
     use crate::pcg::arena::SourceAnchor;
     use crate::pcg::ids::{DefId, StructureId};
-    use cranelift_entity::PrimaryMap;
     use smallvec::smallvec;
+
+    fn nested_managed_environment_module() -> (LirModule, LirFunctionId) {
+        use crate::compiler::closure_plan::{
+            CallableKind, CaptureMode, CapturePlan, ClosurePlan, EnvironmentStorageClass,
+        };
+        use crate::compiler::ownership::CaptureOwnershipAction;
+        use crate::lir::builder::LirFunctionBuilder;
+        use crate::lir::function::{EnvironmentOrigin, OwnedOrigin, ValueOwnership};
+        use crate::lir::types::{
+            AbiResult, DropAction, DropPlan, FieldOwnership, PhysicalClosureLayout, ResultOwnership,
+        };
+        use crate::pcg::ids::{MonoBinderId, MonoCatId};
+
+        let mut module = LirModule::new();
+        let helper_def = DefId::from_u32(0);
+        let main_def = DefId::from_u32(1);
+        let semantic = ConcreteMorphismSignature {
+            source: StructureId::from_u32(0),
+            target: StructureId::from_u32(0),
+        };
+        let helper_abi = AbiSignature {
+            params: smallvec![],
+            returns: smallvec![],
+        };
+        let helper_signature = module.abi_signatures.push(helper_abi.clone());
+        let mut helper = LirFunction::new_declared(
+            helper_def,
+            "nested.helper".into(),
+            semantic.clone(),
+            helper_abi,
+            SourceAnchor::default(),
+        );
+        let helper_entry = helper.blocks.push(LirBlock::new());
+        helper.entry_block = Some(helper_entry);
+        helper.blocks[helper_entry].terminator = Some(TerminatorData {
+            operation: Terminator::Return {
+                values: smallvec![],
+            },
+            provenance: SourceAnchor::default(),
+        });
+        let helper_id = module.functions.push(helper);
+
+        let inner_node = MonoCatId::from_u32(0);
+        let outer_node = MonoCatId::from_u32(1);
+        let inner_site = module.closure_planning.sites.push(inner_node);
+        let outer_site = module.closure_planning.sites.push(outer_node);
+        let inner_layout = module.closure_planning.layouts.push(PhysicalClosureLayout {
+            code_offset: 0,
+            fields: vec![],
+            payload_size: 8,
+            payload_alignment: 8,
+        });
+        let outer_layout = module.closure_planning.layouts.push(PhysicalClosureLayout {
+            code_offset: 0,
+            fields: vec![crate::lir::types::ClosureField {
+                capture: crate::lir::ids::CaptureFieldId::from_u32(0),
+                representation: module.representations.builtins.managed_environment,
+                offset: 8,
+                ownership: FieldOwnership::Owned,
+            }],
+            payload_size: 16,
+            payload_alignment: 8,
+        });
+        module.closure_planning.drop_plan_by_layout[inner_layout] = None;
+        let outer_drop = module.closure_planning.drop_plans.push(DropPlan {
+            layout: outer_layout,
+            actions: vec![DropAction::ReleaseField {
+                field: crate::lir::ids::CaptureFieldId::from_u32(0),
+            }],
+        });
+        module.closure_planning.drop_plan_by_layout[outer_layout] = Some(outer_drop);
+
+        let inner_plan = module.closure_planning.plans.push(ClosurePlan {
+            site: inner_site,
+            owner: main_def,
+            helper: helper_def,
+            callable_kind: CallableKind::Closure {
+                helper: helper_def,
+                entry_signature: Some(helper_signature),
+            },
+            storage: EnvironmentStorageClass::RcHeap,
+            environment_representation: module.representations.builtins.managed_environment,
+            layout: inner_layout,
+            captures: vec![],
+        });
+        let outer_plan = module.closure_planning.plans.push(ClosurePlan {
+            site: outer_site,
+            owner: main_def,
+            helper: helper_def,
+            callable_kind: CallableKind::Closure {
+                helper: helper_def,
+                entry_signature: Some(helper_signature),
+            },
+            storage: EnvironmentStorageClass::RcHeap,
+            environment_representation: module.representations.builtins.managed_environment,
+            layout: outer_layout,
+            captures: vec![CapturePlan {
+                binder: MonoBinderId::from_u32(0),
+                source_component: 0,
+                source_representation: module.representations.builtins.managed_environment,
+                stored_representation: module.representations.builtins.managed_environment,
+                mode: CaptureMode::Retain,
+                location: crate::lir::types::CaptureLocation::EnvironmentField {
+                    field: crate::lir::ids::CaptureFieldId::from_u32(0),
+                    offset: 8,
+                },
+            }],
+        });
+        module.closure_planning.plan_by_node[inner_node] = Some(inner_plan);
+        module.closure_planning.plan_by_node[outer_node] = Some(outer_plan);
+        module.ownership_planning.captures[inner_plan] = Some(vec![]);
+        module.ownership_planning.captures[outer_plan] =
+            Some(vec![CaptureOwnershipAction::RetainAndTransfer]);
+
+        let managed = module.representations.builtins.managed_environment;
+        let main_abi = AbiSignature {
+            params: smallvec![],
+            returns: smallvec![
+                AbiResult {
+                    ty: LirType::EnvironmentRef,
+                    representation: managed,
+                    ownership: ResultOwnership::Produced,
+                },
+                AbiResult {
+                    ty: LirType::EnvironmentRef,
+                    representation: managed,
+                    ownership: ResultOwnership::Produced,
+                }
+            ],
+        };
+        let mut main = LirFunction::new_declared(
+            main_def,
+            "nested.main".into(),
+            semantic,
+            main_abi,
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut main);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let code = builder.append_instruction(
+            entry,
+            Instruction::FunctionRef {
+                function: helper_id,
+            },
+            &[module.representations.builtins.function_ref],
+            &[LirType::FunctionRef],
+            SourceAnchor::default(),
+        )[0];
+        let inner = builder.append_instruction(
+            entry,
+            Instruction::MakeEnvironment {
+                plan: inner_plan,
+                captures: smallvec![code],
+            },
+            &[managed],
+            &[LirType::EnvironmentRef],
+            SourceAnchor::default(),
+        )[0];
+        builder.set_value_ownership(
+            inner,
+            ValueOwnership::Owned {
+                origin: OwnedOrigin::HeapEnvironment(inner_plan),
+            },
+        );
+        builder.set_environment_origin(inner, Some(EnvironmentOrigin::RcHeap));
+        let alias = builder.append_instruction(
+            entry,
+            Instruction::Retain { value: inner },
+            &[managed],
+            &[LirType::EnvironmentRef],
+            SourceAnchor::default(),
+        )[0];
+        let outer = builder.append_instruction(
+            entry,
+            Instruction::MakeEnvironment {
+                plan: outer_plan,
+                captures: smallvec![code, alias],
+            },
+            &[managed],
+            &[LirType::EnvironmentRef],
+            SourceAnchor::default(),
+        )[0];
+        builder.set_value_ownership(
+            outer,
+            ValueOwnership::Owned {
+                origin: OwnedOrigin::HeapEnvironment(outer_plan),
+            },
+        );
+        builder.set_environment_origin(outer, Some(EnvironmentOrigin::RcHeap));
+        builder
+            .terminate(
+                entry,
+                Terminator::Return {
+                    values: smallvec![inner, outer],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+        let main_id = module.functions.push(main);
+        (module, main_id)
+    }
+
+    #[test]
+    fn nested_managed_capture_is_destroyed_exactly_once() {
+        let (module, main) = nested_managed_environment_module();
+        crate::lir::validator::LirValidator::validate(&module).unwrap();
+        let mut interpreter = Interpreter::new(&module);
+        let roots = interpreter.execute(main, &[]).unwrap();
+        let RuntimeValue::Environment(inner) = roots[0] else {
+            panic!("inner result was not an environment")
+        };
+        let RuntimeValue::Environment(outer) = roots[1] else {
+            panic!("outer result was not an environment")
+        };
+        assert_eq!(interpreter.heap.environments[inner].strong_count, 2);
+        assert_eq!(interpreter.heap.environments[outer].strong_count, 1);
+        assert!(matches!(
+            interpreter.finish(),
+            Err(FinishError::LiveRootTokens(_))
+        ));
+
+        interpreter.release_root(&roots[1]).unwrap();
+        assert_eq!(interpreter.heap.environments[inner].strong_count, 1);
+        interpreter.release_root(&roots[0]).unwrap();
+        let summary = interpreter.finish().unwrap();
+        assert_eq!(
+            summary,
+            OwnershipSummary {
+                live_heap_objects: 0,
+                total_allocations: 2,
+                total_destructions: 2,
+                live_root_tokens: 0,
+            }
+        );
+        assert_eq!(
+            interpreter.ownership_events,
+            vec![
+                OwnershipEvent::HeapEnvironmentAllocated {
+                    site: module.closure_planning.plans
+                        [crate::lir::ids::ClosurePlanId::from_u32(0)]
+                    .site,
+                    object: inner,
+                },
+                OwnershipEvent::Retained { object: inner },
+                OwnershipEvent::HeapEnvironmentAllocated {
+                    site: module.closure_planning.plans
+                        [crate::lir::ids::ClosurePlanId::from_u32(1)]
+                    .site,
+                    object: outer,
+                },
+                OwnershipEvent::CaptureTransferred {
+                    object: outer,
+                    field: crate::lir::ids::CaptureFieldId::from_u32(0),
+                },
+                OwnershipEvent::Released { object: outer },
+                OwnershipEvent::Released { object: inner },
+                OwnershipEvent::EnvironmentDestroyed { object: outer },
+                OwnershipEvent::Released { object: inner },
+                OwnershipEvent::EnvironmentDestroyed { object: inner },
+            ]
+        );
+    }
 
     #[test]
     fn test_interpreter_jump_semantics() {
@@ -699,8 +1205,13 @@ mod tests {
                     ty: LirType::I64,
                     representation: cranelift_entity::EntityRef::new(0),
                     role: crate::lir::types::AbiParameterRole::User,
+                    ownership: crate::lir::types::ParameterOwnership::Trivial,
                 }],
-                returns: smallvec![LirType::I64],
+                returns: smallvec![crate::lir::types::AbiResult {
+                    ty: LirType::I64,
+                    representation: cranelift_entity::EntityRef::new(0),
+                    ownership: crate::lir::types::ResultOwnership::Trivial,
+                }],
             },
             SourceAnchor::default(),
         );
@@ -714,6 +1225,8 @@ mod tests {
             },
             representation: cranelift_entity::EntityRef::new(0),
             lir_type: LirType::I64,
+            ownership: crate::lir::function::ValueOwnership::Trivial,
+            environment_origin: None,
             provenance: SourceAnchor::default(),
         });
         b0.params.push(p0);
@@ -728,6 +1241,8 @@ mod tests {
             },
             representation: cranelift_entity::EntityRef::new(0),
             lir_type: LirType::I64,
+            ownership: crate::lir::function::ValueOwnership::Trivial,
+            environment_origin: None,
             provenance: SourceAnchor::default(),
         });
         let inst0 = InstructionData {
@@ -746,6 +1261,8 @@ mod tests {
             },
             representation: cranelift_entity::EntityRef::new(0),
             lir_type: LirType::I64,
+            ownership: crate::lir::function::ValueOwnership::Trivial,
+            environment_origin: None,
             provenance: SourceAnchor::default(),
         });
         let inst1 = InstructionData {
@@ -768,6 +1285,8 @@ mod tests {
             },
             representation: cranelift_entity::EntityRef::new(0),
             lir_type: LirType::I64,
+            ownership: crate::lir::function::ValueOwnership::Trivial,
+            environment_origin: None,
             provenance: SourceAnchor::default(),
         });
         b1.params.push(p1);
@@ -790,6 +1309,8 @@ mod tests {
             },
             representation: cranelift_entity::EntityRef::new(0),
             lir_type: LirType::I64,
+            ownership: crate::lir::function::ValueOwnership::Trivial,
+            environment_origin: None,
             provenance: SourceAnchor::default(),
         });
         let inst2 = InstructionData {
@@ -808,6 +1329,8 @@ mod tests {
             },
             representation: cranelift_entity::EntityRef::new(0),
             lir_type: LirType::I64,
+            ownership: crate::lir::function::ValueOwnership::Trivial,
+            environment_origin: None,
             provenance: SourceAnchor::default(),
         });
         let inst3 = InstructionData {

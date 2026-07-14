@@ -567,8 +567,9 @@ mod tests {
         crate::lir::validator::LirValidator::validate(&lir)
             .expect("the public closure pipeline must produce valid LIR");
         assert!(lir.functions.iter().any(|(_, function)| {
-            function.abi_signature.returns.as_slice()
-                == [crate::lir::types::LirType::EnvironmentRef]
+            function.abi_signature.returns.len() == 1
+                && function.abi_signature.returns[0].ty
+                    == crate::lir::types::LirType::EnvironmentRef
         }));
     }
 
@@ -662,6 +663,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(result.as_slice(), [RuntimeValue::I64(7)]);
+        interpreter.release_root(&inner[0]).unwrap();
+        interpreter.finish().unwrap();
     }
 }
 

@@ -21,6 +21,13 @@ entity_impl!(CatId, "cat");
 pub struct MonoCatId(u32);
 entity_impl!(MonoCatId, "monocat");
 
+/// A binder identity after monomorphization. Source `BoundId`s are not unique
+/// across specializations, so representation and ownership side tables use
+/// this identity instead.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MonoBinderId(u32);
+entity_impl!(MonoBinderId, "mono_binder");
+
 /// Identifiers for the Low-Level IR (Ready for Cranelift)
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LirId(u32);

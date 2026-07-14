@@ -2,11 +2,11 @@ use crate::compiler::errors::LoweringError;
 use crate::compiler::lowering_plan::RepresentationId;
 use crate::compiler::representation_classifier::LowerableMonoCatModule;
 use crate::lir::builder::LirFunctionBuilder;
-use crate::lir::function::LirFunction;
+use crate::lir::function::{EnvironmentOrigin, LirFunction, OwnedOrigin, ValueOwnership};
 use crate::lir::ids::{AbiSignatureId, BlockId, LirFunctionId, ValueId};
 use crate::lir::inst::Instruction;
 use crate::lir::module::LirModule;
-use crate::lir::types::LirType;
+use crate::lir::types::{AbiResult, BorrowSource, LirType, ParameterOwnership, ResultOwnership};
 use crate::pcg::arena::SourceAnchor;
 use crate::pcg::ids::{DefId, MonoCatId};
 use crate::pcg::module::{DefinitionKind, MonoCatDefinition};
@@ -49,8 +49,12 @@ impl SSALowerer {
 
     pub fn lower(source: LowerableMonoCatModule) -> Result<LirModule, LoweringError> {
         let mut lowerer = Self::new(source);
-        let mut module = LirModule::new();
+        let mut module =
+            LirModule::with_target_data_layout(lowerer.source.target_data_layout.clone());
+        module.representations = lowerer.source.representations.clone();
         module.closure_planning = lowerer.source.closure_planning.clone();
+        module.binder_representations = lowerer.source.binder_representations.clone();
+        module.ownership_planning = lowerer.source.ownership_planning.clone();
         lowerer.lower_module(&mut module)?;
         Ok(module)
     }
@@ -139,12 +143,7 @@ impl SSALowerer {
             .ok_or(anyhow!("Missing function"))
             .map_err(|_| LoweringError::MissingFunctionDeclaration(def_id))?;
 
-        let parameter_types: Vec<LirType> = function
-            .abi_signature
-            .params
-            .iter()
-            .map(|parameter| parameter.ty.clone())
-            .collect();
+        let parameters = function.abi_signature.params.clone();
         let mut builder = LirFunctionBuilder::new(function);
 
         let entry = builder.create_block();
@@ -153,20 +152,35 @@ impl SSALowerer {
             .map_err(|_| LoweringError::Internal("Failed to set entry block".to_string()))?;
 
         let mut input_vals = smallvec::SmallVec::new();
-        for parameter_type in parameter_types {
-            let rep_id = RepresentationId::from_u32(1);
+        for (index, parameter) in parameters.into_iter().enumerate() {
             let val = builder.append_block_parameter(
                 entry,
-                rep_id,
-                parameter_type,
+                parameter.representation,
+                parameter.ty,
                 SourceAnchor::default(),
             );
+            let ownership = match parameter.ownership {
+                ParameterOwnership::Trivial => ValueOwnership::Trivial,
+                ParameterOwnership::Borrowed => ValueOwnership::Borrowed {
+                    source: if parameter.role
+                        == crate::lir::types::AbiParameterRole::HiddenEnvironment
+                    {
+                        BorrowSource::HiddenEnvironment
+                    } else {
+                        BorrowSource::Parameter(index as u16)
+                    },
+                },
+                ParameterOwnership::Consumed => ValueOwnership::Owned {
+                    origin: OwnedOrigin::Parameter(index as u16),
+                },
+            };
+            builder.set_value_ownership(val, ownership);
             input_vals.push(val);
         }
 
         let input = ValueBundle {
             values: input_vals,
-            representation: RepresentationId::from_u32(0),
+            representation: self.source.representations.builtins.zero_sized,
         };
 
         let mut context = FunctionLoweringContext {
@@ -208,6 +222,74 @@ pub struct FunctionLoweringContext<'a, 'm> {
 }
 
 impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
+    fn bundle_representation(&self, values: &[ValueId]) -> RepresentationId {
+        if values.is_empty() {
+            return self.mono.representations.builtins.zero_sized;
+        }
+        if values.len() == 1 {
+            return self.builder.function().values[values[0]].representation;
+        }
+        let component_types = values
+            .iter()
+            .map(|value| self.builder.function().values[*value].lir_type)
+            .collect::<Vec<_>>();
+        self.mono
+            .representations
+            .entries
+            .iter()
+            .find_map(|(representation, data)| {
+                (data.components.as_slice() == component_types.as_slice()).then_some(representation)
+            })
+            .unwrap_or(self.builder.function().values[values[0]].representation)
+    }
+
+    fn append_block_parameter_like(
+        &mut self,
+        block: BlockId,
+        source: ValueId,
+        provenance: SourceAnchor,
+    ) -> ValueId {
+        let source_data = &self.builder.function().values[source];
+        let representation = source_data.representation;
+        let lir_type = source_data.lir_type;
+        let ownership = source_data.ownership;
+        let environment_origin = source_data.environment_origin;
+        let parameter =
+            self.builder
+                .append_block_parameter(block, representation, lir_type, provenance);
+        self.builder.set_value_ownership(parameter, ownership);
+        self.builder
+            .set_environment_origin(parameter, environment_origin);
+        parameter
+    }
+
+    fn annotate_results(&mut self, values: &[ValueId], results: &[AbiResult]) {
+        for (&value, result) in values.iter().zip(results) {
+            let ownership = match result.ownership {
+                ResultOwnership::Trivial => {
+                    if result.ty == LirType::EnvironmentRef {
+                        self.builder
+                            .set_environment_origin(value, Some(EnvironmentOrigin::Static));
+                        ValueOwnership::Static
+                    } else {
+                        ValueOwnership::Trivial
+                    }
+                }
+                ResultOwnership::Produced => {
+                    if result.ty == LirType::EnvironmentRef {
+                        self.builder
+                            .set_environment_origin(value, Some(EnvironmentOrigin::RcHeap));
+                    }
+                    ValueOwnership::Owned {
+                        origin: OwnedOrigin::CallResult,
+                    }
+                }
+                ResultOwnership::BorrowedFrom(source) => ValueOwnership::Borrowed { source },
+            };
+            self.builder.set_value_ownership(value, ownership);
+        }
+    }
+
     fn validate_continuation_arguments(
         &self,
         target: BlockId,
@@ -304,7 +386,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         match node {
             MonoCatNode::CatFix { func } | MonoCatNode::CatCurry { func, .. } => {
                 let f_id = self.declarations.by_def[*func].unwrap();
-                let func_repr = RepresentationId::from_u32(1);
+                let func_repr = self.mono.representations.builtins.function_ref;
 
                 let res_f = self.builder.append_instruction(
                     block,
@@ -314,12 +396,63 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     provenance.clone(),
                 );
 
-                let mut captures = smallvec::smallvec![res_f[0]];
-                captures.extend(input.values.iter().copied());
-
-                let rep_id = RepresentationId::from_u32(1);
                 let plan = self.mono.closure_planning.plan_by_node[morphism]
                     .ok_or(LoweringError::MissingClosurePlan(morphism))?;
+                let closure_plan = &self.mono.closure_planning.plans[plan];
+                let actions = self.mono.ownership_planning.actions(plan);
+                let mut captures = smallvec::smallvec![res_f[0]];
+                let mut release_after_transfer = SmallVec::<[ValueId; 2]>::new();
+                for (capture, action) in closure_plan.captures.iter().zip(actions) {
+                    let component_count = self.mono.representations.entries
+                        [capture.source_representation]
+                        .components
+                        .len();
+                    if component_count == 0 {
+                        continue;
+                    }
+                    if component_count != 1 {
+                        return Err(LoweringError::Internal(format!(
+                            "capture {:?} has {} direct components; aggregate capture storage is not yet legalized",
+                            capture.binder, component_count
+                        )));
+                    }
+                    let source_component = usize::from(capture.source_component);
+                    let source = *input.values.get(source_component).ok_or_else(|| {
+                        LoweringError::Internal(format!(
+                            "closure plan {plan:?} expects capture component {}, but its input has {} components",
+                            source_component,
+                            input.values.len()
+                        ))
+                    })?;
+                    match action {
+                        crate::compiler::ownership::CaptureOwnershipAction::None => {}
+                        crate::compiler::ownership::CaptureOwnershipAction::Copy
+                        | crate::compiler::ownership::CaptureOwnershipAction::Borrow
+                        | crate::compiler::ownership::CaptureOwnershipAction::TransferOwned => {
+                            captures.push(source);
+                        }
+                        crate::compiler::ownership::CaptureOwnershipAction::RetainAndTransfer
+                        | crate::compiler::ownership::CaptureOwnershipAction::RetainTransferAndReleaseSource => {
+                            let source_type = self.builder.function().values[source].lir_type;
+                            let retained = self.builder.append_instruction(
+                                block,
+                                Instruction::Retain { value: source },
+                                &[capture.stored_representation],
+                                &[source_type],
+                                provenance.clone(),
+                            );
+                            captures.push(retained[0]);
+                            if *action
+                                == crate::compiler::ownership::CaptureOwnershipAction::RetainTransferAndReleaseSource
+                                && !release_after_transfer.contains(&source)
+                            {
+                                release_after_transfer.push(source);
+                            }
+                        }
+                    }
+                }
+
+                let rep_id = closure_plan.environment_representation;
                 let res_env = self.builder.append_instruction(
                     block,
                     Instruction::MakeEnvironment { plan, captures },
@@ -327,11 +460,67 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     &[LirType::EnvironmentRef],
                     provenance.clone(),
                 );
+                for source in release_after_transfer {
+                    self.builder.append_instruction(
+                        block,
+                        Instruction::Release { value: source },
+                        &[],
+                        &[],
+                        provenance.clone(),
+                    );
+                }
+                let environment = res_env[0];
+                match closure_plan.storage {
+                    crate::compiler::closure_plan::EnvironmentStorageClass::RcHeap => {
+                        self.builder.set_value_ownership(
+                            environment,
+                            ValueOwnership::Owned {
+                                origin: OwnedOrigin::HeapEnvironment(plan),
+                            },
+                        );
+                        self.builder
+                            .set_environment_origin(environment, Some(EnvironmentOrigin::RcHeap));
+                    }
+                    crate::compiler::closure_plan::EnvironmentStorageClass::StackCandidate => {
+                        let slot = self
+                            .mono
+                            .closure_planning
+                            .stack_slot(self.definition, closure_plan.site)
+                            .ok_or_else(|| {
+                                LoweringError::Internal(format!(
+                                    "stack closure plan {plan:?} has no frame slot"
+                                ))
+                            })?;
+                        self.builder.set_value_ownership(
+                            environment,
+                            ValueOwnership::Borrowed {
+                                source: BorrowSource::StackEnvironment {
+                                    owner: self.definition,
+                                    slot,
+                                },
+                            },
+                        );
+                        self.builder.set_environment_origin(
+                            environment,
+                            Some(EnvironmentOrigin::Stack {
+                                owner: self.definition,
+                                slot,
+                            }),
+                        );
+                    }
+                    crate::compiler::closure_plan::EnvironmentStorageClass::Static
+                    | crate::compiler::closure_plan::EnvironmentStorageClass::None => {
+                        self.builder
+                            .set_value_ownership(environment, ValueOwnership::Static);
+                        self.builder
+                            .set_environment_origin(environment, Some(EnvironmentOrigin::Static));
+                    }
+                }
 
                 Ok(FlowResult::Continues {
                     block,
                     value: ValueBundle {
-                        values: smallvec::smallvec![res_env[0]],
+                        values: smallvec::smallvec![environment],
                         representation: rep_id,
                     },
                 })
@@ -361,8 +550,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         argument_values.extend(value.values);
                     }
                     let args_value = ValueBundle {
+                        representation: self.bundle_representation(&argument_values),
                         values: argument_values,
-                        representation: RepresentationId::from_u32(1),
                     };
                     let marshalled = self.marshal_call_arguments(
                         self.definition,
@@ -377,8 +566,16 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     let abi = self.mono.function_abis[callable_definition]
                         .as_ref()
                         .ok_or(LoweringError::MissingAbiSignature(callable_definition))?;
-                    let result_representations =
-                        vec![RepresentationId::from_u32(1); abi.returns.len()];
+                    let result_representations = abi
+                        .returns
+                        .iter()
+                        .map(|result| result.representation)
+                        .collect::<Vec<_>>();
+                    let result_types = abi
+                        .returns
+                        .iter()
+                        .map(|result| result.ty)
+                        .collect::<Vec<_>>();
                     let results = self.builder.append_instruction(
                         args_block,
                         Instruction::CallStatic {
@@ -386,14 +583,15 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             args: marshalled,
                         },
                         &result_representations,
-                        &abi.returns,
+                        &result_types,
                         provenance,
                     );
+                    self.annotate_results(&results, &abi.returns);
                     return Ok(FlowResult::Continues {
                         block: args_block,
                         value: ValueBundle {
+                            representation: self.bundle_representation(&results),
                             values: results.into_iter().collect(),
-                            representation: RepresentationId::from_u32(1),
                         },
                     });
                 }
@@ -404,11 +602,10 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     FlowResult::Terminated => return Ok(FlowResult::Terminated),
                 };
 
-                let rep_id = RepresentationId::from_u32(1);
-
                 let mut current_env = *closure_val.values.first().ok_or_else(|| {
                     LoweringError::Internal("callable expression produced no value".into())
                 })?;
+                let rep_id = self.builder.function().values[current_env].representation;
                 let mut final_values = closure_val.values;
                 self.builder
                     .set_value_type(current_env, LirType::EnvironmentRef);
@@ -442,7 +639,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                                 .as_ref()
                                 .ok_or(LoweringError::MissingAbiSignature(self.definition))?
                                 .returns
-                                .to_vec()
+                                .iter()
+                                .map(|result| result.ty)
+                                .collect()
                         };
                         callable_definition =
                             self.mono
@@ -458,7 +657,11 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                                             );
                                     (data.kind == DefinitionKind::Closure
                                         && matches_params
-                                        && abi.returns.as_slice() == expected_returns.as_slice())
+                                        && abi
+                                            .returns
+                                            .iter()
+                                            .map(|result| result.ty)
+                                            .eq(expected_returns.iter().copied()))
                                     .then_some(definition)
                                 });
                     }
@@ -481,7 +684,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         values: std::iter::once(current_env)
                             .chain(argument_value.values.iter().copied())
                             .collect(),
-                        representation: RepresentationId::from_u32(1),
+                        representation: self.builder.function().values[current_env].representation,
                     };
                     let marshalled = self.marshal_call_arguments(
                         self.definition,
@@ -495,8 +698,16 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     let abi = self.mono.function_abis[current_definition]
                         .as_ref()
                         .ok_or(LoweringError::MissingAbiSignature(current_definition))?;
-                    let return_representations =
-                        vec![RepresentationId::from_u32(1); abi.returns.len()];
+                    let return_representations = abi
+                        .returns
+                        .iter()
+                        .map(|result| result.representation)
+                        .collect::<Vec<_>>();
+                    let return_types = abi
+                        .returns
+                        .iter()
+                        .map(|result| result.ty)
+                        .collect::<Vec<_>>();
 
                     let res_call = self.builder.append_instruction(
                         current_block,
@@ -506,9 +717,26 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             arguments: marshalled,
                         },
                         &return_representations,
-                        &abi.returns,
+                        &return_types,
                         provenance.clone(),
                     );
+                    self.annotate_results(&res_call, &abi.returns);
+
+                    if self.mono.ownership_planning.callee_action(morphism)
+                        == crate::compiler::ownership::CalleeOwnershipAction::ReleaseOwnedAfterCall
+                        && matches!(
+                            self.builder.function().values[current_env].ownership,
+                            ValueOwnership::Owned { .. }
+                        )
+                    {
+                        self.builder.append_instruction(
+                            current_block,
+                            Instruction::Release { value: current_env },
+                            &[],
+                            &[],
+                            provenance.clone(),
+                        );
+                    }
 
                     current_env = *res_call.first().ok_or_else(|| {
                         LoweringError::Internal("indirect call produced no result".into())
@@ -547,7 +775,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     if self.mono.module.definitions[def_id].kind
                         != DefinitionKind::GlobalInitializer
                     {
-                        let representation = RepresentationId::from_u32(1);
+                        let representation = self.mono.representations.builtins.function_ref;
                         let result = self.builder.append_instruction(
                             block,
                             Instruction::FunctionRef { function: f_id },
@@ -568,7 +796,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         def_id,
                         ValueBundle {
                             values: smallvec::SmallVec::new(),
-                            representation: RepresentationId::from_u32(0),
+                            representation: self.mono.representations.builtins.zero_sized,
                         },
                         block,
                         provenance.clone(),
@@ -576,8 +804,16 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     let abi = self.mono.function_abis[def_id]
                         .as_ref()
                         .ok_or(LoweringError::MissingAbiSignature(def_id))?;
-                    let return_representations =
-                        vec![RepresentationId::from_u32(1); abi.returns.len()];
+                    let return_representations = abi
+                        .returns
+                        .iter()
+                        .map(|result| result.representation)
+                        .collect::<Vec<_>>();
+                    let return_types = abi
+                        .returns
+                        .iter()
+                        .map(|result| result.ty)
+                        .collect::<Vec<_>>();
                     let res = self.builder.append_instruction(
                         block,
                         Instruction::CallStatic {
@@ -585,14 +821,15 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             args: arguments,
                         },
                         &return_representations,
-                        &abi.returns,
+                        &return_types,
                         provenance,
                     );
+                    self.annotate_results(&res, &abi.returns);
                     return Ok(FlowResult::Continues {
                         block,
                         value: ValueBundle {
+                            representation: self.bundle_representation(&res),
                             values: res.into_iter().collect(),
-                            representation: RepresentationId::from_u32(1),
                         },
                     });
                 }
@@ -603,7 +840,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         val_str
                     ))
                 })?;
-                let rep_id = RepresentationId::from_u32(1);
+                let rep_id = self.mono.representations.builtins.machine_i64;
                 let res = self.builder.append_instruction(
                     block,
                     crate::lir::inst::Instruction::IConst { value: parsed },
@@ -622,7 +859,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 })
             }
             MonoCatNode::CatPrimitive { name, arity: _ } => {
-                let rep_id = RepresentationId::from_u32(1);
+                let rep_id = self.mono.representations.builtins.machine_i64;
                 if name == "add" {
                     if input.values.len() < 2 {
                         panic!("IAdd expected 2 values, got {:?}", input.values);
@@ -727,6 +964,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         },
                     })
                 } else if name == "eq" {
+                    let bool_representation = self.mono.representations.builtins.boolean;
                     let res = self.builder.append_instruction(
                         block,
                         crate::lir::inst::Instruction::ICmp {
@@ -734,7 +972,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             lhs: input.values[0],
                             rhs: input.values[1],
                         },
-                        &[rep_id],
+                        &[bool_representation],
                         &[LirType::Bool],
                         provenance,
                     );
@@ -744,7 +982,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             values: res
                                 .into_iter()
                                 .collect::<smallvec::SmallVec<[ValueId; 4]>>(),
-                            representation: rep_id,
+                            representation: bool_representation,
                         },
                     })
                 } else {
@@ -787,7 +1025,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 combined.extend(left_val.values);
                 combined.extend(right_val.values);
 
-                let rep_id = RepresentationId::from_u32(2);
+                let rep_id = self.bundle_representation(&combined);
                 Ok(FlowResult::Continues {
                     block: right_exit,
                     value: ValueBundle {
@@ -824,8 +1062,21 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 let abi_signature = self.mono.function_abis[*callee]
                     .clone()
                     .ok_or_else(|| LoweringError::MissingAbiSignature(*callee))?;
-                let rep_id = RepresentationId::from_u32(1);
-                let return_reps = vec![rep_id; abi_signature.returns.len()];
+                let rep_id = abi_signature
+                    .returns
+                    .first()
+                    .map(|result| result.representation)
+                    .unwrap_or(self.mono.representations.builtins.zero_sized);
+                let return_reps = abi_signature
+                    .returns
+                    .iter()
+                    .map(|result| result.representation)
+                    .collect::<Vec<_>>();
+                let return_types = abi_signature
+                    .returns
+                    .iter()
+                    .map(|result| result.ty)
+                    .collect::<Vec<_>>();
 
                 let res = self.builder.append_instruction(
                     args_exit,
@@ -834,9 +1085,10 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         args,
                     },
                     &return_reps,
-                    &abi_signature.returns,
+                    &return_types,
                     provenance,
                 );
+                self.annotate_results(&res, &abi_signature.returns);
 
                 let mut values = smallvec::SmallVec::new();
                 for v in res {
@@ -853,7 +1105,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             }
             MonoCatNode::CatFst => {
                 if input.values.len() == 1 && self.has_hidden_environment() {
-                    let rep_id = RepresentationId::from_u32(1);
+                    let rep_id = self.mono.representations.builtins.machine_i64;
                     let res = self.builder.append_instruction(
                         block,
                         Instruction::LoadCapture {
@@ -876,11 +1128,11 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     // ((environment, p0), p1). Fst therefore removes the final
                     // component rather than selecting only the first flattened
                     // ABI value.
-                    let fst_vals = input.values[..input.values.len() - 1]
+                    let fst_vals: SmallVec<[ValueId; 4]> = input.values[..input.values.len() - 1]
                         .iter()
                         .copied()
                         .collect();
-                    let rep_id = RepresentationId::from_u32(1);
+                    let rep_id = self.bundle_representation(&fst_vals);
                     Ok(FlowResult::Continues {
                         block,
                         value: ValueBundle {
@@ -896,7 +1148,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             }
             MonoCatNode::CatSnd => {
                 if input.values.len() == 1 && self.has_hidden_environment() {
-                    let rep_id = RepresentationId::from_u32(1);
+                    let rep_id = self.mono.representations.builtins.machine_i64;
                     let res = self.builder.append_instruction(
                         block,
                         Instruction::LoadCapture {
@@ -916,7 +1168,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     })
                 } else if let Some(&last) = input.values.last() {
                     let snd_vals = smallvec::smallvec![last];
-                    let rep_id = RepresentationId::from_u32(1);
+                    let rep_id = self.builder.function().values[last].representation;
                     Ok(FlowResult::Continues {
                         block,
                         value: ValueBundle {
@@ -936,7 +1188,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 // However, in a real compiler the morphism signature tells us the target sum type layout.
                 // For this prototype, we'll assume A and B are the same size, or we just pad with 0.
                 let mut sum_vals = smallvec::SmallVec::new();
-                let rep_id = RepresentationId::from_u32(1);
+                let rep_id = self.mono.representations.builtins.machine_i64;
 
                 // Tag = 0 for Inl
                 let tag_res = self.builder.append_instruction(
@@ -965,7 +1217,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             MonoCatNode::CatInr => {
                 // B -> A + B.
                 let mut sum_vals = smallvec::SmallVec::new();
-                let rep_id = RepresentationId::from_u32(1);
+                let rep_id = self.mono.representations.builtins.machine_i64;
 
                 // Tag = 1 for Inr
                 let tag_res = self.builder.append_instruction(
@@ -1004,8 +1256,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     payload.push(v);
                 }
                 let payload_bundle = ValueBundle {
+                    representation: self.bundle_representation(&payload),
                     values: payload,
-                    representation: RepresentationId::from_u32(1), // placeholder
                 };
 
                 // Create blocks
@@ -1063,13 +1315,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         // Setup merge block parameters based on left return
                         for _ in 0..lv.values.len() {
                             let value_index = merge_args.len();
-                            let lir_type = self.builder.function().values[lv.values[value_index]]
-                                .lir_type
-                                .clone();
-                            let p = self.builder.append_block_parameter(
+                            let p = self.append_block_parameter_like(
                                 merge_block,
-                                RepresentationId::from_u32(1),
-                                lir_type,
+                                lv.values[value_index],
                                 provenance.clone(),
                             );
                             merge_args.push(p);
@@ -1106,8 +1354,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 Ok(FlowResult::Continues {
                     block: merge_block,
                     value: ValueBundle {
+                        representation: self.bundle_representation(&merge_args),
                         values: merge_args,
-                        representation: RepresentationId::from_u32(1),
                     },
                 })
             }
@@ -1159,7 +1407,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 let else_res = self.lower_morphism(*else_branch, input, else_block)?;
 
                 let mut merge_args = smallvec::SmallVec::new();
-                let mut out_rep = RepresentationId::from_u32(1);
+                let mut out_rep = self.mono.representations.builtins.zero_sized;
 
                 let mut then_exit_data = None;
                 let mut else_exit_data = None;
@@ -1202,13 +1450,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                                 "conditional merge has no source value for parameter".into(),
                             )
                         })?;
-                    let lir_type = self.builder.function().values[source_value]
-                        .lir_type
-                        .clone();
-                    merge_args.push(self.builder.append_block_parameter(
+                    merge_args.push(self.append_block_parameter_like(
                         merge_block,
-                        RepresentationId::from_u32(1),
-                        lir_type,
+                        source_value,
                         provenance.clone(),
                     ));
                 }
@@ -1218,7 +1462,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         let zero = builder.append_instruction(
                             block,
                             crate::lir::inst::Instruction::IConst { value: 0 },
-                            &[RepresentationId::from_u32(1)],
+                            &[self.mono.representations.builtins.machine_i64],
                             &[LirType::I64],
                             provenance.clone(),
                         )[0];
@@ -1286,11 +1530,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 // Add block params for loop_block (which match input)
                 let mut loop_args = smallvec::SmallVec::new();
                 for &input_value in &input.values {
-                    let lir_type = self.builder.function().values[input_value].lir_type.clone();
-                    loop_args.push(self.builder.append_block_parameter(
+                    loop_args.push(self.append_block_parameter_like(
                         loop_block,
-                        RepresentationId::from_u32(1),
-                        lir_type,
+                        input_value,
                         provenance.clone(),
                     ));
                 }
@@ -1319,19 +1561,21 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 // Wait! A's arity must be deduced.
                 // Let's assume A is 1 value for tests for now.
                 let mut after_args = smallvec::SmallVec::new();
-                let after_type = self.mono.function_abis[self.definition]
+                let after_result = self.mono.function_abis[self.definition]
                     .as_ref()
                     .and_then(|abi| abi.returns.first())
                     .cloned()
                     .ok_or_else(|| {
                         LoweringError::Internal("iterate requires a non-empty result ABI".into())
                     })?;
-                after_args.push(self.builder.append_block_parameter(
+                let after_parameter = self.builder.append_block_parameter(
                     after_block,
-                    RepresentationId::from_u32(1),
-                    after_type,
+                    after_result.representation,
+                    after_result.ty,
                     provenance.clone(),
-                ));
+                );
+                self.annotate_results(&[after_parameter], &[after_result]);
+                after_args.push(after_parameter);
 
                 // left goes to after_block (A)
                 // right goes to loop_block (S)
@@ -1355,8 +1599,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 Ok(FlowResult::Continues {
                     block: after_block,
                     value: ValueBundle {
+                        representation: self.bundle_representation(&after_args),
                         values: after_args,
-                        representation: RepresentationId::from_u32(1),
                     },
                 })
             }
@@ -1528,7 +1772,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         let one = self.builder.append_instruction(
                             exit_block,
                             Instruction::IConst { value: 1 },
-                            &[RepresentationId::from_u32(1)],
+                            &[self.mono.representations.builtins.machine_i64],
                             &[LirType::I64],
                             provenance.clone(),
                         )[0];
@@ -1539,7 +1783,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                                 lhs: tag,
                                 rhs: one,
                             },
-                            &[RepresentationId::from_u32(1)],
+                            &[self.mono.representations.builtins.boolean],
                             &[LirType::Bool],
                             provenance.clone(),
                         )[0];
@@ -2271,9 +2515,22 @@ mod tests {
         let mut interpreter = Interpreter::new(&lir);
         let result = interpreter.call(caller, &[RuntimeValue::I64(5)]).unwrap();
         assert_eq!(result.as_slice(), [RuntimeValue::I64(8)]);
+        let slot = lir
+            .closure_planning
+            .stack_slot(lir.functions[caller].def_id, plan.site)
+            .unwrap();
         assert_eq!(
             interpreter.ownership_events.as_slice(),
-            [OwnershipEvent::StackEnvironmentInitialized { site: plan.site }]
+            [
+                OwnershipEvent::StackEnvironmentInitialized {
+                    site: plan.site,
+                    slot,
+                },
+                OwnershipEvent::StackEnvironmentInvalidated {
+                    site: plan.site,
+                    slot,
+                },
+            ]
         );
     }
 }

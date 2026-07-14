@@ -199,13 +199,17 @@ fn assert_lir_golden(case: &str) {
             Some(MonoCatNode::CatCurry { .. } | MonoCatNode::CatFix { .. })
         );
         let accepts_callable = match unclassified.module.graph.get_node(def.root) {
-            Some(MonoCatNode::CatCurry { func, .. }) => matches!(
-                unclassified
-                    .module
-                    .graph
-                    .get_node(unclassified.module.definitions[*func].root),
-                Some(MonoCatNode::CatEval { .. })
-            ),
+            Some(MonoCatNode::CatCurry { func, .. }) => match unclassified
+                .module
+                .graph
+                .get_node(unclassified.module.definitions[*func].root)
+            {
+                Some(MonoCatNode::CatEval { closure, .. }) => !matches!(
+                    unclassified.module.graph.get_node(*closure),
+                    Some(MonoCatNode::CatConstant(_))
+                ),
+                _ => false,
+            },
             _ => false,
         };
         let sig = ConcreteMorphismSignature {
@@ -364,6 +368,7 @@ fn assert_lir_golden(case: &str) {
                     let env = interpreter.heap.environments.get(env_id).unwrap();
                     let func_val = &env.captures[0];
                     if let RuntimeValue::Function(func_id) = func_val {
+                        let callee_root = RuntimeValue::Environment(env_id);
                         let mut closure_args = smallvec::SmallVec::<[RuntimeValue; 4]>::new();
                         closure_args.push(RuntimeValue::Environment(env_id));
                         closure_args.push(arg);
@@ -382,6 +387,9 @@ fn assert_lir_golden(case: &str) {
                         actual = interpreter
                             .call(*func_id, &closure_args)
                             .expect("Interpreter failed to evaluate closure");
+                        if interpreter.is_live_root(&callee_root) {
+                            interpreter.release_root(&callee_root).unwrap();
+                        }
                         continue;
                     }
                 }
@@ -440,7 +448,11 @@ fn assert_lir_golden(case: &str) {
                 call_unary_closure(&mut interpreter, second_environment, 10),
                 [RuntimeValue::I64(17)]
             );
+            interpreter.release_root(&first[0]).unwrap();
+            interpreter.release_root(&second[0]).unwrap();
         }
+
+        interpreter.finish().unwrap();
     }
 }
 

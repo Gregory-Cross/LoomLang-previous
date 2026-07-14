@@ -7,6 +7,12 @@ impl LirPrinter {
     pub fn print(module: &LirModule) -> String {
         let mut out = String::new();
         out.push_str("; LIR Module\n\n");
+        out.push_str(&format!(
+            "; target: pointer(size={}, align={}), endian={:?}\n\n",
+            module.target_data_layout.pointer_size,
+            module.target_data_layout.pointer_alignment,
+            module.target_data_layout.endianness
+        ));
 
         for (func_id, func) in module.functions.iter() {
             out.push_str(&format!("def: def{}\n", func.def_id.as_u32()));
@@ -147,10 +153,27 @@ impl LirPrinter {
                                     cap_strs.push(format!("%val{}", cap.as_u32()));
                                 }
                                 let closure_plan = &module.closure_planning.plans[*plan];
+                                let layout = &module.closure_planning.layouts[closure_plan.layout];
+                                let fields = layout
+                                    .fields
+                                    .iter()
+                                    .map(|field| {
+                                        format!(
+                                            "field{}@{}:{:?}",
+                                            field.capture.as_u32(),
+                                            field.offset,
+                                            field.ownership
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
                                 format!(
-                                    "make_environment plan({}) layout({}) storage({:?}) captures({})",
+                                    "make_environment plan({}) layout({}; size={}, align={}, fields=[{}]) storage({:?}) captures({})",
                                     plan.as_u32(),
                                     closure_plan.layout.as_u32(),
+                                    layout.payload_size,
+                                    layout.payload_alignment,
+                                    fields,
                                     closure_plan.storage,
                                     cap_strs.join(", ")
                                 )

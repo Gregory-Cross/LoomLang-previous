@@ -47,3 +47,7 @@ entity_impl!(StackEnvironmentSlot, "stack_env_slot");
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AbiSignatureId(u32);
 entity_impl!(AbiSignatureId, "abi_sig");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DropPlanId(u32);
+entity_impl!(DropPlanId, "drop_plan");

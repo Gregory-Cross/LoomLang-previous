@@ -1,4 +1,5 @@
 use crate::compiler::lowering_plan::{PassingMode, RepresentationId};
+use crate::compiler::target_layout::{LayoutError, TargetDataLayout, align_up};
 use crate::lir::function::LirFunction;
 use crate::lir::ids::{AbiSignatureId, ConstantId, LirFunctionId};
 use crate::lir::types::{AbiSignature, LirType};
@@ -6,7 +7,10 @@ use cranelift_entity::PrimaryMap;
 use smallvec::SmallVec;
 
 pub struct LirModule {
+    pub target_data_layout: TargetDataLayout,
     pub closure_planning: crate::compiler::closure_plan::ClosurePlanning,
+    pub binder_representations: crate::compiler::closure_plan::BinderRepresentationTable,
+    pub ownership_planning: crate::compiler::ownership::OwnershipPlanning,
     pub representations: RepresentationTable,
     pub constants: PrimaryMap<ConstantId, ConstantData>,
     pub abi_signatures: PrimaryMap<AbiSignatureId, AbiSignature>,
@@ -16,11 +20,18 @@ pub struct LirModule {
 
 impl LirModule {
     pub fn new() -> Self {
+        Self::with_target_data_layout(TargetDataLayout::bootstrap_64())
+    }
+
+    pub fn with_target_data_layout(target_data_layout: TargetDataLayout) -> Self {
+        let representations = RepresentationTable::bootstrap(&target_data_layout)
+            .expect("the built-in target data layout must be valid");
         Self {
+            target_data_layout,
             closure_planning: crate::compiler::closure_plan::ClosurePlanning::new(),
-            representations: RepresentationTable {
-                entries: PrimaryMap::new(),
-            },
+            binder_representations: crate::compiler::closure_plan::BinderRepresentationTable::new(),
+            ownership_planning: crate::compiler::ownership::OwnershipPlanning::new(),
+            representations,
             constants: PrimaryMap::new(),
             abi_signatures: PrimaryMap::new(),
             functions: PrimaryMap::new(),
@@ -29,14 +40,178 @@ impl LirModule {
     }
 }
 
-pub struct RepresentationTable {
-    pub entries: PrimaryMap<RepresentationId, Representation>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnershipClass {
+    Trivial,
+    Managed,
+    BorrowableReference,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct BuiltinRepresentations {
+    pub zero_sized: RepresentationId,
+    pub machine_i64: RepresentationId,
+    pub boolean: RepresentationId,
+    pub function_ref: RepresentationId,
+    pub managed_environment: RepresentationId,
+    pub borrowed_environment: RepresentationId,
+    pub static_environment: RepresentationId,
+}
+
+#[derive(Clone, Debug)]
+pub struct RepresentationTable {
+    pub entries: PrimaryMap<RepresentationId, Representation>,
+    pub builtins: BuiltinRepresentations,
+}
+
+#[derive(Clone, Debug)]
 pub struct Representation {
     pub components: SmallVec<[LirType; 4]>,
-    pub layout: Option<u32>, // LayoutId placeholder
+    pub size: u32,
+    pub alignment: u32,
     pub passing: PassingMode,
+    pub ownership: OwnershipClass,
+}
+
+impl Representation {
+    pub fn is_zero_sized(&self) -> bool {
+        self.size == 0 && self.components.is_empty()
+    }
+}
+
+impl RepresentationTable {
+    pub fn bootstrap(target: &TargetDataLayout) -> Result<Self, LayoutError> {
+        let mut entries = PrimaryMap::new();
+        let zero_sized = entries.push(Representation {
+            components: SmallVec::new(),
+            size: 0,
+            alignment: 1,
+            passing: PassingMode::ZeroSized,
+            ownership: OwnershipClass::Trivial,
+        });
+        let machine_i64 =
+            Self::push_scalar(&mut entries, LirType::I64, OwnershipClass::Trivial, target)?;
+        let boolean =
+            Self::push_scalar(&mut entries, LirType::Bool, OwnershipClass::Trivial, target)?;
+        let function_ref = Self::push_scalar(
+            &mut entries,
+            LirType::FunctionRef,
+            OwnershipClass::Trivial,
+            target,
+        )?;
+        let managed_environment = Self::push_scalar(
+            &mut entries,
+            LirType::EnvironmentRef,
+            OwnershipClass::Managed,
+            target,
+        )?;
+        let borrowed_environment = Self::push_scalar(
+            &mut entries,
+            LirType::EnvironmentRef,
+            OwnershipClass::BorrowableReference,
+            target,
+        )?;
+        let static_environment = Self::push_scalar(
+            &mut entries,
+            LirType::EnvironmentRef,
+            OwnershipClass::BorrowableReference,
+            target,
+        )?;
+        Ok(Self {
+            entries,
+            builtins: BuiltinRepresentations {
+                zero_sized,
+                machine_i64,
+                boolean,
+                function_ref,
+                managed_environment,
+                borrowed_environment,
+                static_environment,
+            },
+        })
+    }
+
+    fn push_scalar(
+        entries: &mut PrimaryMap<RepresentationId, Representation>,
+        ty: LirType,
+        ownership: OwnershipClass,
+        target: &TargetDataLayout,
+    ) -> Result<RepresentationId, LayoutError> {
+        let scalar = target.scalar(&ty)?;
+        Ok(entries.push(Representation {
+            components: smallvec::smallvec![ty],
+            size: scalar.size,
+            alignment: scalar.alignment,
+            passing: PassingMode::Direct,
+            ownership,
+        }))
+    }
+
+    pub fn get(&self, id: RepresentationId) -> Option<&Representation> {
+        self.entries.get(id)
+    }
+
+    pub fn is_zero_sized(&self, id: RepresentationId) -> bool {
+        self.entries
+            .get(id)
+            .is_some_and(Representation::is_zero_sized)
+    }
+
+    pub fn for_lir_type(&self, ty: LirType) -> RepresentationId {
+        match ty {
+            LirType::I64 => self.builtins.machine_i64,
+            LirType::Bool => self.builtins.boolean,
+            LirType::FunctionRef => self.builtins.function_ref,
+            LirType::EnvironmentRef => self.builtins.managed_environment,
+            _ => self
+                .entries
+                .iter()
+                .find_map(|(id, representation)| {
+                    (representation.components.as_slice() == [ty]).then_some(id)
+                })
+                .unwrap_or_else(|| panic!("no registered representation for {ty:?}")),
+        }
+    }
+
+    pub fn push_aggregate(
+        &mut self,
+        components: SmallVec<[LirType; 4]>,
+        component_representations: &[RepresentationId],
+        ownership: OwnershipClass,
+        target: &TargetDataLayout,
+    ) -> Result<RepresentationId, LayoutError> {
+        if components.is_empty() {
+            return Ok(self.builtins.zero_sized);
+        }
+        let mut size = 0u32;
+        let mut alignment = 1u32;
+        for component in component_representations {
+            let representation = self
+                .entries
+                .get(*component)
+                .ok_or(LayoutError::SizeOverflow)?;
+            size = align_up(size, representation.alignment)?;
+            size = size
+                .checked_add(representation.size)
+                .ok_or(LayoutError::SizeOverflow)?;
+            alignment = alignment.max(representation.alignment);
+        }
+        alignment = alignment.min(target.maximum_aggregate_alignment);
+        size = align_up(size, alignment)?;
+        Ok(self.entries.push(Representation {
+            components,
+            size,
+            alignment,
+            passing: if component_representations.len() == 2 {
+                PassingMode::DirectPair
+            } else if component_representations.len() == 1 {
+                PassingMode::Direct
+            } else {
+                PassingMode::Indirect
+            },
+            ownership,
+        }))
+    }
 }
 
 pub enum ConstantData {

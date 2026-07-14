@@ -1,5 +1,7 @@
 use crate::compiler::lowering_plan::RepresentationId;
-use crate::lir::function::{LirFunction, ValueData, ValueDefinition};
+use crate::lir::function::{
+    EnvironmentOrigin, LirFunction, OwnedOrigin, ValueData, ValueDefinition, ValueOwnership,
+};
 use crate::lir::ids::{BlockId, ValueId};
 use crate::lir::inst::{Instruction, InstructionData};
 use crate::lir::types::LirType;
@@ -28,6 +30,10 @@ impl<'a> LirFunctionBuilder<'a> {
             result_types.len(),
             "every instruction result needs an exact physical type"
         );
+        let retain_source = match &operation {
+            Instruction::Retain { value } => Some(*value),
+            _ => None,
+        };
         let inst_id = self.func.instructions.push(InstructionData {
             operation,
             results: SmallVec::new(), // Will be updated shortly
@@ -36,13 +42,35 @@ impl<'a> LirFunctionBuilder<'a> {
 
         let mut results = SmallVec::new();
         for (idx, (repr, lir_type)) in result_reprs.iter().zip(result_types).enumerate() {
+            let (definition, ownership, environment_origin) = if idx == 0
+                && let Some(source) = retain_source
+            {
+                (
+                    ValueDefinition::OwnershipAlias {
+                        retain: inst_id,
+                        source,
+                    },
+                    ValueOwnership::Owned {
+                        origin: OwnedOrigin::Retain,
+                    },
+                    self.func.values[source].environment_origin,
+                )
+            } else {
+                (
+                    ValueDefinition::InstructionResult {
+                        instruction: inst_id,
+                        index: idx as u16,
+                    },
+                    ValueOwnership::Trivial,
+                    None,
+                )
+            };
             let value_id = self.func.values.push(ValueData {
                 representation: *repr,
                 lir_type: lir_type.clone(),
-                definition: ValueDefinition::InstructionResult {
-                    instruction: inst_id,
-                    index: idx as u16,
-                },
+                ownership,
+                environment_origin,
+                definition,
                 provenance: provenance.clone(),
             });
             results.push(value_id);
@@ -68,6 +96,8 @@ impl<'a> LirFunctionBuilder<'a> {
         let value_id = self.func.values.push(ValueData {
             representation,
             lir_type,
+            ownership: ValueOwnership::Trivial,
+            environment_origin: None,
             definition: ValueDefinition::BlockParameter { block, index: idx },
             provenance,
         });
@@ -95,6 +125,14 @@ impl<'a> LirFunctionBuilder<'a> {
 
     pub fn set_value_type(&mut self, value: ValueId, lir_type: LirType) {
         self.func.values[value].lir_type = lir_type;
+    }
+
+    pub fn set_value_ownership(&mut self, value: ValueId, ownership: ValueOwnership) {
+        self.func.values[value].ownership = ownership;
+    }
+
+    pub fn set_environment_origin(&mut self, value: ValueId, origin: Option<EnvironmentOrigin>) {
+        self.func.values[value].environment_origin = origin;
     }
 
     pub fn terminate(

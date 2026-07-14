@@ -1,14 +1,16 @@
 ; LIR Module
 
+; target: pointer(size=8, align=8), endian=Little
+
 def: def0
 function: lir_func0
 linkage: internal
 semantic: struct0 -> struct2
-abi: () -> (EnvironmentRef)
-function %fanout_mul() -> (EnvironmentRef) {
+abi: () -> (AbiResult { ty: EnvironmentRef, representation: repr6, ownership: Trivial })
+function %fanout_mul() -> (AbiResult { ty: EnvironmentRef, representation: repr6, ownership: Trivial }) {
 block0():
     %val0 = function_ref 1
-    %val1 = make_environment plan(0) layout(0) storage(Static) captures(%val0)
+    %val1 = make_environment plan(0) layout(0; size=8, align=8, fields=[]) storage(Static) captures(%val0)
     return %val1
 
 }
@@ -17,8 +19,8 @@ def: def1
 function: lir_func1
 linkage: internal
 semantic: struct3 -> struct1
-abi: (AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64)
-function %closure_4(AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64) {
+abi: (AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial })
+function %closure_4(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial }) {
 block0(%val0, %val1):
     %val2 = imul %val1, %val1
     return %val2

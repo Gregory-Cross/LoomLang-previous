@@ -44,9 +44,10 @@ impl LirValidator {
     }
 
     pub fn validate(module: &LirModule) -> Result<()> {
+        Self::validate_closure_metadata(module)?;
         for (_func_id, func) in module.functions.iter() {
             for (_, instruction) in func.instructions.iter() {
-                if let crate::lir::inst::Instruction::MakeEnvironment { plan, .. } =
+                if let crate::lir::inst::Instruction::MakeEnvironment { plan, captures } =
                     &instruction.operation
                 {
                     let closure_plan =
@@ -93,6 +94,27 @@ impl LirValidator {
                             closure_plan.layout
                         ));
                     }
+                    let layout = &module.closure_planning.layouts[closure_plan.layout];
+                    if captures.len() != layout.fields.len() + 1 {
+                        return Err(anyhow!(
+                            "MakeEnvironment {plan:?} expects code plus {} fields, found {} operands",
+                            layout.fields.len(),
+                            captures.len()
+                        ));
+                    }
+                    if func.values[captures[0]].representation
+                        != module.representations.builtins.function_ref
+                    {
+                        return Err(anyhow!("MakeEnvironment code operand is not FunctionRef"));
+                    }
+                    for (&capture, field) in captures.iter().skip(1).zip(&layout.fields) {
+                        if func.values[capture].representation != field.representation {
+                            return Err(anyhow!(
+                                "MakeEnvironment field {} representation mismatch",
+                                field.capture.as_u32()
+                            ));
+                        }
+                    }
                     if closure_plan.storage
                         == crate::compiler::closure_plan::EnvironmentStorageClass::StackCandidate
                         && module
@@ -108,6 +130,112 @@ impl LirValidator {
                 }
             }
             Self::validate_function(func).map_err(|e| anyhow!("Function %{}: {}", func.name, e))?;
+        }
+        crate::lir::ownership_validator::OwnershipValidator::validate(module)?;
+        Ok(())
+    }
+
+    fn validate_closure_metadata(module: &LirModule) -> Result<()> {
+        let code = module
+            .representations
+            .get(module.representations.builtins.function_ref)
+            .ok_or_else(|| anyhow!("missing FunctionRef representation"))?;
+        for (plan_id, plan) in module.closure_planning.plans.iter() {
+            let layout = module
+                .closure_planning
+                .layouts
+                .get(plan.layout)
+                .ok_or_else(|| anyhow!("closure plan {plan_id:?} has no physical layout"))?;
+            if layout.code_offset != 0
+                || layout.payload_alignment == 0
+                || !layout.payload_alignment.is_power_of_two()
+                || layout.payload_size % layout.payload_alignment != 0
+            {
+                return Err(anyhow!(
+                    "closure layout {:?} has invalid size/alignment",
+                    plan.layout
+                ));
+            }
+            let mut cursor = code.size;
+            let material_captures = plan
+                .captures
+                .iter()
+                .filter(|capture| {
+                    !module
+                        .representations
+                        .is_zero_sized(capture.stored_representation)
+                })
+                .collect::<Vec<_>>();
+            if material_captures.len() != layout.fields.len() {
+                return Err(anyhow!(
+                    "closure plan {plan_id:?} capture/field count mismatch"
+                ));
+            }
+            for (capture, field) in material_captures.iter().zip(&layout.fields) {
+                let representation = module
+                    .representations
+                    .get(field.representation)
+                    .ok_or_else(|| anyhow!("closure field has missing representation"))?;
+                if representation.is_zero_sized()
+                    || field.offset % representation.alignment != 0
+                    || field.offset < cursor
+                {
+                    return Err(anyhow!(
+                        "closure layout {:?} has an invalid field offset",
+                        plan.layout
+                    ));
+                }
+                let end = field
+                    .offset
+                    .checked_add(representation.size)
+                    .ok_or_else(|| anyhow!("closure field size overflow"))?;
+                if end > layout.payload_size {
+                    return Err(anyhow!("closure field exceeds its payload"));
+                }
+                match capture.location {
+                    crate::lir::types::CaptureLocation::EnvironmentField {
+                        field: capture_field,
+                        offset,
+                    } if capture_field == field.capture
+                        && offset == field.offset
+                        && capture.stored_representation == field.representation => {}
+                    _ => return Err(anyhow!("closure capture metadata disagrees with layout")),
+                }
+                cursor = end;
+            }
+            for capture in &plan.captures {
+                if module
+                    .representations
+                    .is_zero_sized(capture.stored_representation)
+                    && capture.location != crate::lir::types::CaptureLocation::Elided
+                {
+                    return Err(anyhow!("zero-sized capture has a physical field"));
+                }
+            }
+            let owned_fields = layout
+                .fields
+                .iter()
+                .filter(|field| field.ownership == crate::lir::types::FieldOwnership::Owned)
+                .map(|field| field.capture)
+                .collect::<Vec<_>>();
+            let drop_fields = module
+                .closure_planning
+                .drop_plan(plan.layout)
+                .map(|drop_plan| {
+                    drop_plan
+                        .actions
+                        .iter()
+                        .map(|action| match action {
+                            crate::lir::types::DropAction::ReleaseField { field } => *field,
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if owned_fields != drop_fields {
+                return Err(anyhow!(
+                    "closure layout drop plan does not cover its owned fields"
+                ));
+            }
         }
         Ok(())
     }
@@ -191,6 +319,23 @@ impl LirValidator {
                                 ));
                             }
                         }
+                        ValueDefinition::OwnershipAlias { retain, .. } => {
+                            if retain != inst_id || idx != 0 {
+                                return Err(anyhow!(
+                                    "Value {} has incorrect OwnershipAlias definition",
+                                    res_val.as_u32()
+                                ));
+                            }
+                            if !matches!(
+                                inst.operation,
+                                crate::lir::inst::Instruction::Retain { .. }
+                            ) {
+                                return Err(anyhow!(
+                                    "OwnershipAlias {} is not produced by Retain",
+                                    res_val.as_u32()
+                                ));
+                            }
+                        }
                         _ => {
                             return Err(anyhow!(
                                 "Instruction result {} does not have an InstructionResult definition",
@@ -226,13 +371,13 @@ impl LirValidator {
                             .enumerate()
                         {
                             let found = &func.values[value].lir_type;
-                            if found != expected {
+                            if found != &expected.ty {
                                 return Err(anyhow!(
                                     "Block {} return component {} has type {:?}, expected {:?}",
                                     block_id.as_u32(),
                                     index,
                                     found,
-                                    expected
+                                    expected.ty
                                 ));
                             }
                         }
@@ -269,13 +414,11 @@ impl LirValidator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lir::function::{LirBlock, ValueData};
-    use crate::lir::ids::{BlockId, InstId, ValueId};
-    use crate::lir::inst::{Instruction, InstructionData, Terminator, TerminatorData};
+    use crate::lir::function::LirBlock;
+    use crate::lir::inst::{Terminator, TerminatorData};
     use crate::lir::types::{AbiSignature, ConcreteMorphismSignature};
     use crate::pcg::arena::SourceAnchor;
     use crate::pcg::ids::{DefId, StructureId};
-    use cranelift_entity::PrimaryMap;
 
     fn create_empty_function() -> LirFunction {
         LirFunction::new_declared(

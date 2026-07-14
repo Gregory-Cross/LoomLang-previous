@@ -1,14 +1,16 @@
 ; LIR Module
 
+; target: pointer(size=8, align=8), endian=Little
+
 def: def0
 function: lir_func0
 linkage: internal
 semantic: struct0 -> struct2
-abi: () -> (EnvironmentRef)
-function %main() -> (EnvironmentRef) {
+abi: () -> (AbiResult { ty: EnvironmentRef, representation: repr6, ownership: Trivial })
+function %main() -> (AbiResult { ty: EnvironmentRef, representation: repr6, ownership: Trivial }) {
 block0():
     %val0 = function_ref 7
-    %val1 = make_environment plan(0) layout(0) storage(Static) captures(%val0)
+    %val1 = make_environment plan(0) layout(0; size=8, align=8, fields=[]) storage(Static) captures(%val0)
     return %val1
 
 }
@@ -17,11 +19,11 @@ def: def1
 function: lir_func1
 linkage: internal
 semantic: struct0 -> struct2
-abi: () -> (EnvironmentRef)
-function %apply() -> (EnvironmentRef) {
+abi: () -> (AbiResult { ty: EnvironmentRef, representation: repr6, ownership: Trivial })
+function %apply() -> (AbiResult { ty: EnvironmentRef, representation: repr6, ownership: Trivial }) {
 block0():
     %val0 = function_ref 5
-    %val1 = make_environment plan(1) layout(1) storage(Static) captures(%val0)
+    %val1 = make_environment plan(1) layout(1; size=8, align=8, fields=[]) storage(Static) captures(%val0)
     return %val1
 
 }
@@ -30,11 +32,11 @@ def: def2
 function: lir_func2
 linkage: internal
 semantic: struct0 -> struct2
-abi: () -> (EnvironmentRef)
-function %make_adder() -> (EnvironmentRef) {
+abi: () -> (AbiResult { ty: EnvironmentRef, representation: repr6, ownership: Trivial })
+function %make_adder() -> (AbiResult { ty: EnvironmentRef, representation: repr6, ownership: Trivial }) {
 block0():
     %val0 = function_ref 3
-    %val1 = make_environment plan(2) layout(2) storage(Static) captures(%val0)
+    %val1 = make_environment plan(2) layout(2; size=8, align=8, fields=[]) storage(Static) captures(%val0)
     return %val1
 
 }
@@ -43,12 +45,13 @@ def: def3
 function: lir_func3
 linkage: internal
 semantic: struct3 -> struct2
-abi: (AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (EnvironmentRef)
-function %closure_31(AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (EnvironmentRef) {
+abi: (AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: EnvironmentRef, representation: repr4, ownership: Produced })
+function %closure_31(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: EnvironmentRef, representation: repr4, ownership: Produced }) {
 block0(%val0, %val1):
     %val2 = function_ref 4
-    %val3 = make_environment plan(3) layout(3) storage(RcHeap) captures(%val2, %val0, %val1)
-    return %val3
+    %val3 = retain %val0
+    %val4 = make_environment plan(3) layout(3; size=24, align=8, fields=[field0@8:Owned, field1@16:Trivial]) storage(RcHeap) captures(%val2, %val3, %val1)
+    return %val4
 
 }
 
@@ -56,8 +59,8 @@ def: def4
 function: lir_func4
 linkage: internal
 semantic: struct3 -> struct1
-abi: (AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64)
-function %closure_30(AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64) {
+abi: (AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial })
+function %closure_30(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial }) {
 block0(%val0, %val1):
     %val2 = load_capture %val0, 2
     %val3 = iadd %val2, %val1
@@ -69,12 +72,15 @@ def: def5
 function: lir_func5
 linkage: internal
 semantic: struct4 -> struct2
-abi: (AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: EnvironmentRef, representation: repr1, role: User }) -> (EnvironmentRef)
-function %closure_22(AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: EnvironmentRef, representation: repr1, role: User }) -> (EnvironmentRef) {
+abi: (AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: EnvironmentRef, representation: repr4, role: User, ownership: Consumed }) -> (AbiResult { ty: EnvironmentRef, representation: repr4, ownership: Produced })
+function %closure_22(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: EnvironmentRef, representation: repr4, role: User, ownership: Consumed }) -> (AbiResult { ty: EnvironmentRef, representation: repr4, ownership: Produced }) {
 block0(%val0, %val1):
     %val2 = function_ref 6
-    %val3 = make_environment plan(4) layout(4) storage(RcHeap) captures(%val2, %val0, %val1)
-    return %val3
+    %val3 = retain %val0
+    %val4 = retain %val1
+    %val5 = make_environment plan(4) layout(4; size=24, align=8, fields=[field0@8:Owned, field1@16:Owned]) storage(RcHeap) captures(%val2, %val3, %val4)
+    release %val1
+    return %val5
 
 }
 
@@ -82,8 +88,8 @@ def: def6
 function: lir_func6
 linkage: internal
 semantic: struct3 -> struct1
-abi: (AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64)
-function %closure_21(AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64) {
+abi: (AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial })
+function %closure_21(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial }) {
 block0(%val0, %val1):
     %val2 = load_capture %val0, 2
     %val3 = load_capture %val2, 0
@@ -95,13 +101,14 @@ block0(%val0, %val1):
 def: def7
 function: lir_func7
 linkage: internal
-semantic: struct4 -> struct2
-abi: (AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: EnvironmentRef, representation: repr1, role: User }) -> (EnvironmentRef)
-function %closure_15(AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: EnvironmentRef, representation: repr1, role: User }) -> (EnvironmentRef) {
+semantic: struct3 -> struct2
+abi: (AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: EnvironmentRef, representation: repr4, ownership: Produced })
+function %closure_15(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: EnvironmentRef, representation: repr4, ownership: Produced }) {
 block0(%val0, %val1):
     %val2 = function_ref 8
-    %val3 = make_environment plan(5) layout(5) storage(RcHeap) captures(%val2, %val0, %val1)
-    return %val3
+    %val3 = retain %val0
+    %val4 = make_environment plan(5) layout(5; size=24, align=8, fields=[field0@8:Owned, field1@16:Trivial]) storage(RcHeap) captures(%val2, %val3, %val1)
+    return %val4
 
 }
 
@@ -109,8 +116,8 @@ def: def8
 function: lir_func8
 linkage: internal
 semantic: struct3 -> struct1
-abi: (AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64)
-function %closure_14(AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64) {
+abi: (AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial })
+function %closure_14(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial }) {
 block0(%val0, %val1):
     %val2 = call %func1()
     %val3 = call %func2()
@@ -121,6 +128,7 @@ block0(%val0, %val1):
     %val8 = call_indirect %val7 sig(3) args(%val2, %val6)
     %val9 = load_capture %val8, 0
     %val10 = call_indirect %val9 sig(2) args(%val8, %val1)
+    release %val8
     return %val10
 
 }

@@ -1,10 +1,14 @@
 use crate::compiler::lowering_plan::RepresentationId;
+use crate::compiler::target_layout::{LayoutError, TargetDataLayout, align_up};
 use crate::lir::ids::{
-    AbiSignatureId, CaptureFieldId, ClosureLayoutId, ClosurePlanId, ClosureSiteId,
+    AbiSignatureId, CaptureFieldId, ClosureLayoutId, ClosurePlanId, ClosureSiteId, DropPlanId,
     StackEnvironmentSlot,
 };
-use crate::lir::types::{CaptureLayoutEntry, CaptureLocation, ClosureLayout};
-use crate::pcg::ids::{BoundId, DefId, MonoCatId};
+use crate::lir::module::{OwnershipClass, RepresentationTable};
+use crate::lir::types::{
+    CaptureLocation, ClosureField, DropAction, DropPlan, FieldOwnership, PhysicalClosureLayout,
+};
+use crate::pcg::ids::{BoundId, DefId, MonoBinderId, MonoCatId};
 use crate::pcg::module::MonoCatModule;
 use crate::pcg::mono_cat_node::MonoCatNode;
 use cranelift_entity::{PrimaryMap, SecondaryMap};
@@ -26,6 +30,7 @@ pub enum CallableKind {
 pub enum CaptureMode {
     Elided,
     Copy,
+    Borrow,
     Move,
     Retain,
 }
@@ -40,18 +45,31 @@ pub enum EnvironmentStorageClass {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CapturePlan {
-    pub binder: BoundId,
-    pub representation: RepresentationId,
+    pub binder: MonoBinderId,
+    /// Physical SSA component at the construction site. This is deliberately
+    /// distinct from lexical capture order because closure helpers have a
+    /// leading hidden-environment component.
+    pub source_component: u16,
+    pub source_representation: RepresentationId,
+    pub stored_representation: RepresentationId,
     pub mode: CaptureMode,
     pub location: CaptureLocation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaptureSource {
+    pub representation: RepresentationId,
+    pub input_component: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClosurePlan {
     pub site: ClosureSiteId,
+    pub owner: DefId,
     pub helper: DefId,
     pub callable_kind: CallableKind,
     pub storage: EnvironmentStorageClass,
+    pub environment_representation: RepresentationId,
     pub layout: ClosureLayoutId,
     pub captures: Vec<CapturePlan>,
 }
@@ -79,11 +97,95 @@ impl FunctionFramePlan {
 }
 
 #[derive(Clone, Debug)]
+pub struct PreliminaryClosurePlan {
+    pub site: ClosureSiteId,
+    pub owner: DefId,
+    pub helper: DefId,
+    pub callable_kind: CallableKind,
+    pub storage: EnvironmentStorageClass,
+    pub binders: Vec<BoundId>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PreliminaryClosurePlanning {
+    pub sites: PrimaryMap<ClosureSiteId, MonoCatId>,
+    pub plans: PrimaryMap<ClosurePlanId, PreliminaryClosurePlan>,
+    pub plan_by_node: SecondaryMap<MonoCatId, Option<ClosurePlanId>>,
+    pub frame_plans: SecondaryMap<DefId, Option<FunctionFramePlan>>,
+}
+
+impl PreliminaryClosurePlanning {
+    pub fn new() -> Self {
+        Self {
+            sites: PrimaryMap::new(),
+            plans: PrimaryMap::new(),
+            plan_by_node: SecondaryMap::new(),
+            frame_plans: SecondaryMap::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BinderInstance {
+    pub definition: DefId,
+    pub source: BoundId,
+}
+
+#[derive(Clone, Debug)]
+pub struct BinderRepresentationTable {
+    pub instances: PrimaryMap<MonoBinderId, BinderInstance>,
+    pub by_binder: SecondaryMap<MonoBinderId, Option<RepresentationId>>,
+    by_instance: HashMap<(DefId, BoundId), MonoBinderId>,
+}
+
+impl BinderRepresentationTable {
+    pub fn new() -> Self {
+        Self {
+            instances: PrimaryMap::new(),
+            by_binder: SecondaryMap::new(),
+            by_instance: HashMap::new(),
+        }
+    }
+
+    pub fn intern(
+        &mut self,
+        definition: DefId,
+        source: BoundId,
+        representation: RepresentationId,
+    ) -> Result<MonoBinderId, ClosurePlanError> {
+        if let Some(&binder) = self.by_instance.get(&(definition, source)) {
+            let existing = self.by_binder[binder]
+                .ok_or(ClosurePlanError::MissingBinderRepresentation { binder })?;
+            if existing != representation {
+                return Err(ClosurePlanError::ConflictingBinderRepresentation {
+                    binder,
+                    first: existing,
+                    second: representation,
+                });
+            }
+            return Ok(binder);
+        }
+        let binder = self.instances.push(BinderInstance { definition, source });
+        self.by_binder[binder] = Some(representation);
+        self.by_instance.insert((definition, source), binder);
+        Ok(binder)
+    }
+
+    pub fn representation(&self, binder: MonoBinderId) -> Option<RepresentationId> {
+        self.by_binder
+            .get(binder)
+            .and_then(|representation| *representation)
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct ClosurePlanning {
     pub sites: PrimaryMap<ClosureSiteId, MonoCatId>,
     pub plans: PrimaryMap<ClosurePlanId, ClosurePlan>,
     pub plan_by_node: SecondaryMap<MonoCatId, Option<ClosurePlanId>>,
-    pub layouts: PrimaryMap<ClosureLayoutId, ClosureLayout>,
+    pub layouts: PrimaryMap<ClosureLayoutId, PhysicalClosureLayout>,
+    pub drop_plans: PrimaryMap<DropPlanId, DropPlan>,
+    pub drop_plan_by_layout: SecondaryMap<ClosureLayoutId, Option<DropPlanId>>,
     pub frame_plans: SecondaryMap<DefId, Option<FunctionFramePlan>>,
 }
 
@@ -94,6 +196,8 @@ impl ClosurePlanning {
             plans: PrimaryMap::new(),
             plan_by_node: SecondaryMap::new(),
             layouts: PrimaryMap::new(),
+            drop_plans: PrimaryMap::new(),
+            drop_plan_by_layout: SecondaryMap::new(),
             frame_plans: SecondaryMap::new(),
         }
     }
@@ -105,6 +209,40 @@ impl ClosurePlanning {
             .and_then(|plan| plan.stack_environments.get(site))
             .and_then(|slot| *slot)
     }
+
+    pub fn drop_plan(&self, layout: ClosureLayoutId) -> Option<&DropPlan> {
+        self.drop_plan_by_layout
+            .get(layout)
+            .and_then(|plan| *plan)
+            .and_then(|plan| self.drop_plans.get(plan))
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ClosurePlanError {
+    #[error("closure construction {node:?} is not owned by a monomorphic definition")]
+    MissingOwner { node: MonoCatId },
+
+    #[error("closure capture {index} in {owner:?} has no monomorphic source representation")]
+    MissingCaptureRepresentation { owner: DefId, index: usize },
+
+    #[error("monomorphic binder {binder:?} has no representation")]
+    MissingBinderRepresentation { binder: MonoBinderId },
+
+    #[error(
+        "monomorphic binder {binder:?} has conflicting representations {first:?} and {second:?}"
+    )]
+    ConflictingBinderRepresentation {
+        binder: MonoBinderId,
+        first: RepresentationId,
+        second: RepresentationId,
+    },
+
+    #[error("representation {0:?} is absent during closure layout finalization")]
+    MissingRepresentation(RepresentationId),
+
+    #[error(transparent)]
+    Layout(#[from] LayoutError),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,8 +260,10 @@ struct ClosureUse {
 pub struct ClosurePlanner;
 
 impl ClosurePlanner {
-    pub fn analyze(module: &MonoCatModule) -> ClosurePlanning {
-        let mut planning = ClosurePlanning::new();
+    /// Performs only use/escape classification. No physical representation or
+    /// byte offset is fabricated at this stage.
+    pub fn analyze(module: &MonoCatModule) -> Result<PreliminaryClosurePlanning, ClosurePlanError> {
+        let mut planning = PreliminaryClosurePlanning::new();
         let mut uses: HashMap<MonoCatId, Vec<ClosureUse>> = HashMap::new();
         let mut owners: SecondaryMap<MonoCatId, Option<DefId>> = SecondaryMap::new();
 
@@ -138,8 +278,6 @@ impl ClosurePlanner {
 
         for (definition, data) in module.definitions.iter() {
             assign_owner(module, data.root, definition, &mut owners);
-            // Returning a closure construction is an escape even if its graph
-            // node has no ordinary parent.
             uses.entry(data.root).or_default().push(ClosureUse {
                 parent: data.root,
                 kind: UseKind::Other,
@@ -152,29 +290,9 @@ impl ClosurePlanner {
                 MonoCatNode::CatFix { func } => (*func, &[][..], true),
                 _ => continue,
             };
-
+            let owner = owners[node_id].ok_or(ClosurePlanError::MissingOwner { node: node_id })?;
             let site = planning.sites.push(node_id);
-            let capture_representations: Vec<_> = binders
-                .iter()
-                .copied()
-                .map(|binder| (binder, RepresentationId::from_u32(1)))
-                .collect();
-            let captures = Self::plan_captures(&capture_representations);
-            let layout = planning.layouts.push(ClosureLayout {
-                captures: captures
-                    .iter()
-                    .map(|capture| CaptureLayoutEntry {
-                        binder: capture.binder,
-                        representation: capture.representation,
-                        location: capture.location.clone(),
-                    })
-                    .collect(),
-                environment_representation: RepresentationId::from_u32(1),
-            });
-
-            let material_capture = captures
-                .iter()
-                .any(|capture| capture.mode != CaptureMode::Elided);
+            let material_capture = !binders.is_empty();
             let exact_uses = uses.get(&node_id).map(Vec::as_slice).unwrap_or_default();
             let direct_owner = if exact_uses.len() == 1
                 && exact_uses[0].kind == UseKind::DirectCalleeOfEval
@@ -194,16 +312,16 @@ impl ClosurePlanner {
                 EnvironmentStorageClass::RcHeap
             };
 
-            let plan_id = planning.plans.push(ClosurePlan {
+            let plan_id = planning.plans.push(PreliminaryClosurePlan {
                 site,
+                owner,
                 helper,
                 callable_kind: CallableKind::Closure {
                     helper,
                     entry_signature: None,
                 },
                 storage,
-                layout,
-                captures,
+                binders: binders.to_vec(),
             });
             planning.plan_by_node[node_id] = Some(plan_id);
 
@@ -219,44 +337,171 @@ impl ClosurePlanner {
             }
         }
 
-        planning
+        Ok(planning)
     }
 
-    /// Builds deterministic capture metadata. Representation zero is the
-    /// compiler's current ZST convention: the binder remains present in the
-    /// side table but consumes neither a field nor runtime storage.
-    pub fn plan_captures(captures: &[(BoundId, RepresentationId)]) -> Vec<CapturePlan> {
-        let mut field = 0u32;
-        captures
-            .iter()
-            .map(|&(binder, representation)| {
-                if representation == RepresentationId::from_u32(0) {
-                    CapturePlan {
+    /// Freezes capture representations and target-aware physical layouts. The
+    /// source component lists come from monomorphic semantic classification,
+    /// not from closure helper ABIs.
+    pub fn finalize(
+        preliminary: PreliminaryClosurePlanning,
+        source_components: &SecondaryMap<DefId, Option<Vec<CaptureSource>>>,
+        representations: &RepresentationTable,
+        target: &TargetDataLayout,
+    ) -> Result<(ClosurePlanning, BinderRepresentationTable), ClosurePlanError> {
+        let mut planning = ClosurePlanning::new();
+        planning.sites = preliminary.sites;
+        planning.plan_by_node = preliminary.plan_by_node;
+        planning.frame_plans = preliminary.frame_plans;
+        let mut binders = BinderRepresentationTable::new();
+
+        for (expected_id, preliminary_plan) in preliminary.plans.iter() {
+            let owner_components = source_components
+                .get(preliminary_plan.owner)
+                .and_then(|components| components.as_ref())
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let capture_sources = if preliminary_plan.binders.is_empty() {
+                &[][..]
+            } else {
+                owner_components
+            };
+            let mut captures = Vec::with_capacity(capture_sources.len());
+            let mut fields = Vec::new();
+            let code = representations
+                .get(representations.builtins.function_ref)
+                .ok_or(ClosurePlanError::MissingRepresentation(
+                    representations.builtins.function_ref,
+                ))?;
+            let code_offset = 0;
+            let mut offset = code.size;
+            let mut layout_alignment = code.alignment;
+
+            if preliminary_plan.binders.len() > capture_sources.len() {
+                return Err(ClosurePlanError::MissingCaptureRepresentation {
+                    owner: preliminary_plan.owner,
+                    index: preliminary_plan.binders.len() - 1,
+                });
+            }
+            let lexical_start = capture_sources.len() - preliminary_plan.binders.len();
+            for (index, source) in capture_sources.iter().copied().enumerate() {
+                let source_binder = if index >= lexical_start {
+                    preliminary_plan.binders[index - lexical_start]
+                } else {
+                    // The current categorical closure ABI preserves its hidden
+                    // lexical context as a leading capture component. Give
+                    // that monomorphic component a definition-local identity
+                    // without conflating it with a source binder.
+                    BoundId::from_u32(u32::MAX - 1 - u32::from(source.input_component))
+                };
+                let source_representation = source.representation;
+                let binder =
+                    binders.intern(preliminary_plan.owner, source_binder, source_representation)?;
+                let source_metadata = representations.get(source_representation).ok_or(
+                    ClosurePlanError::MissingRepresentation(source_representation),
+                )?;
+                let stored_representation = if preliminary_plan.storage
+                    == EnvironmentStorageClass::RcHeap
+                    && source_metadata.ownership == OwnershipClass::BorrowableReference
+                    && source_metadata.components.as_slice()
+                        == [crate::lir::types::LirType::EnvironmentRef]
+                {
+                    representations.builtins.managed_environment
+                } else {
+                    source_representation
+                };
+                let representation = representations.get(stored_representation).ok_or(
+                    ClosurePlanError::MissingRepresentation(stored_representation),
+                )?;
+
+                if representation.is_zero_sized() {
+                    captures.push(CapturePlan {
                         binder,
-                        representation,
+                        source_component: source.input_component,
+                        source_representation,
+                        stored_representation,
                         mode: CaptureMode::Elided,
                         location: CaptureLocation::Elided,
-                    }
-                } else {
-                    let capture_field = CaptureFieldId::from_u32(field);
-                    // This is the bootstrap direct-word layout. Concrete
-                    // storage legalization is responsible for recomputing
-                    // target-specific size/alignment and never includes an RC
-                    // header in these payload-relative offsets.
-                    let offset = field * 8;
-                    field += 1;
-                    CapturePlan {
-                        binder,
-                        representation,
-                        mode: CaptureMode::Copy,
-                        location: CaptureLocation::EnvironmentField {
-                            field: capture_field,
-                            offset,
-                        },
-                    }
+                    });
+                    continue;
                 }
-            })
-            .collect()
+
+                offset = align_up(offset, representation.alignment)?;
+                let field = CaptureFieldId::from_u32(fields.len() as u32);
+                let (ownership, mode) = match (preliminary_plan.storage, representation.ownership) {
+                    (EnvironmentStorageClass::RcHeap, OwnershipClass::Managed) => {
+                        (FieldOwnership::Owned, CaptureMode::Retain)
+                    }
+                    (EnvironmentStorageClass::StackCandidate, OwnershipClass::Managed)
+                    | (_, OwnershipClass::BorrowableReference) => {
+                        (FieldOwnership::Borrowed, CaptureMode::Borrow)
+                    }
+                    _ => (FieldOwnership::Trivial, CaptureMode::Copy),
+                };
+                fields.push(ClosureField {
+                    capture: field,
+                    representation: stored_representation,
+                    offset,
+                    ownership,
+                });
+                captures.push(CapturePlan {
+                    binder,
+                    source_component: source.input_component,
+                    source_representation,
+                    stored_representation,
+                    mode,
+                    location: CaptureLocation::EnvironmentField { field, offset },
+                });
+                offset = offset
+                    .checked_add(representation.size)
+                    .ok_or(LayoutError::SizeOverflow)?;
+                layout_alignment = layout_alignment.max(representation.alignment);
+            }
+
+            layout_alignment = layout_alignment.min(target.maximum_aggregate_alignment);
+            let payload_size = align_up(offset, layout_alignment)?;
+            let layout = planning.layouts.push(PhysicalClosureLayout {
+                code_offset,
+                fields: fields.clone(),
+                payload_size,
+                payload_alignment: layout_alignment,
+            });
+            let actions = fields
+                .iter()
+                .filter_map(|field| {
+                    (field.ownership == FieldOwnership::Owned).then_some(DropAction::ReleaseField {
+                        field: field.capture,
+                    })
+                })
+                .collect::<Vec<_>>();
+            planning.drop_plan_by_layout[layout] = if actions.is_empty() {
+                None
+            } else {
+                Some(planning.drop_plans.push(DropPlan { layout, actions }))
+            };
+            let environment_representation = match preliminary_plan.storage {
+                EnvironmentStorageClass::RcHeap => representations.builtins.managed_environment,
+                EnvironmentStorageClass::StackCandidate => {
+                    representations.builtins.borrowed_environment
+                }
+                EnvironmentStorageClass::Static | EnvironmentStorageClass::None => {
+                    representations.builtins.static_environment
+                }
+            };
+            let actual_id = planning.plans.push(ClosurePlan {
+                site: preliminary_plan.site,
+                owner: preliminary_plan.owner,
+                helper: preliminary_plan.helper,
+                callable_kind: preliminary_plan.callable_kind.clone(),
+                storage: preliminary_plan.storage,
+                environment_representation,
+                layout,
+                captures,
+            });
+            debug_assert_eq!(actual_id, expected_id);
+        }
+
+        Ok((planning, binders))
     }
 }
 
@@ -285,9 +530,7 @@ fn child_uses(node: &MonoCatNode) -> Vec<(MonoCatId, UseKind)> {
         | CatFanout {
             left: outer,
             right: inner,
-        } => {
-            vec![(*outer, other), (*inner, other)]
-        }
+        } => vec![(*outer, other), (*inner, other)],
         CatCase { left, right } => vec![(*left, other), (*right, other)],
         CatSelect {
             cond,
@@ -327,17 +570,111 @@ fn child_uses(node: &MonoCatNode) -> Vec<(MonoCatId, UseKind)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compiler::ownership::{CaptureOwnershipAction, OwnershipPlanning};
+    use crate::lir::module::RepresentationTable;
     use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
     use crate::pcg::module::{DefinitionKind, MonoCatDefinition};
 
     #[test]
-    fn zst_capture_remains_in_plan_but_has_no_field() {
-        let binder = BoundId::from_u32(7);
-        let captures = ClosurePlanner::plan_captures(&[(binder, RepresentationId::from_u32(0))]);
-        assert_eq!(captures.len(), 1);
-        assert_eq!(captures[0].binder, binder);
-        assert_eq!(captures[0].mode, CaptureMode::Elided);
-        assert_eq!(captures[0].location, CaptureLocation::Elided);
+    fn zst_capture_remains_logical_but_has_no_physical_field() {
+        let mut graph = MonoCatGraph::new();
+        let identity = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
+        let mut module = MonoCatModule::new(graph);
+        let helper = module.definitions.push(MonoCatDefinition {
+            name: "helper".into(),
+            kind: DefinitionKind::Closure,
+            user_parameter_count: 1,
+            root: identity,
+            signature: None,
+            provenance: SourceAnchor::default(),
+        });
+        let site = module.graph.add_node(
+            MonoCatNode::CatCurry {
+                func: helper,
+                captures: smallvec::smallvec![BoundId::from_u32(7)],
+            },
+            SourceAnchor::default(),
+        );
+        let owner = module.definitions.push(MonoCatDefinition {
+            name: "owner".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 0,
+            root: site,
+            signature: None,
+            provenance: SourceAnchor::default(),
+        });
+        let target = TargetDataLayout::bootstrap_64();
+        let representations = RepresentationTable::bootstrap(&target).unwrap();
+        let preliminary = ClosurePlanner::analyze(&module).unwrap();
+        let mut source_components = SecondaryMap::new();
+        source_components[owner] = Some(vec![CaptureSource {
+            representation: representations.builtins.zero_sized,
+            input_component: 0,
+        }]);
+        let (planning, _) =
+            ClosurePlanner::finalize(preliminary, &source_components, &representations, &target)
+                .unwrap();
+        let plan_id = planning.plan_by_node[site].unwrap();
+        let plan = &planning.plans[plan_id];
+        assert_eq!(plan.captures[0].mode, CaptureMode::Elided);
+        assert_eq!(plan.captures[0].location, CaptureLocation::Elided);
+        assert!(planning.layouts[plan.layout].fields.is_empty());
+        assert!(planning.drop_plan(plan.layout).is_none());
+        let ownership =
+            OwnershipPlanning::analyze(&planning, &representations, &module, &SecondaryMap::new());
+        assert_eq!(ownership.actions(plan_id), [CaptureOwnershipAction::None]);
+    }
+
+    #[test]
+    fn cat_fix_environment_does_not_capture_its_own_closure() {
+        let mut graph = MonoCatGraph::new();
+        let identity = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
+        let mut module = MonoCatModule::new(graph);
+        let helper = module.definitions.push(MonoCatDefinition {
+            name: "recursive.helper".into(),
+            kind: DefinitionKind::Closure,
+            user_parameter_count: 1,
+            root: identity,
+            signature: None,
+            provenance: SourceAnchor::default(),
+        });
+        let fix = module.graph.add_node(
+            MonoCatNode::CatFix { func: helper },
+            SourceAnchor::default(),
+        );
+        let owner = module.definitions.push(MonoCatDefinition {
+            name: "recursive".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 0,
+            root: fix,
+            signature: None,
+            provenance: SourceAnchor::default(),
+        });
+
+        let target = TargetDataLayout::bootstrap_64();
+        let representations = RepresentationTable::bootstrap(&target).unwrap();
+        let preliminary = ClosurePlanner::analyze(&module).unwrap();
+        let preliminary_plan =
+            &preliminary.plans[preliminary.plan_by_node[fix].expect("CatFix closure plan")];
+        assert_eq!(preliminary_plan.storage, EnvironmentStorageClass::RcHeap);
+        assert!(preliminary_plan.binders.is_empty());
+
+        let mut source_components = SecondaryMap::new();
+        source_components[owner] = Some(vec![CaptureSource {
+            representation: representations.builtins.managed_environment,
+            input_component: 0,
+        }]);
+        let (planning, _) =
+            ClosurePlanner::finalize(preliminary, &source_components, &representations, &target)
+                .unwrap();
+        let plan = &planning.plans[planning.plan_by_node[fix].unwrap()];
+        assert!(plan.captures.is_empty());
+        assert!(planning.layouts[plan.layout].fields.is_empty());
+        assert_eq!(
+            planning.layouts[plan.layout].payload_size,
+            target.pointer_size
+        );
+        assert!(planning.drop_plan(plan.layout).is_none());
     }
 
     #[test]
@@ -390,19 +727,22 @@ mod tests {
             signature: None,
             provenance: SourceAnchor::default(),
         });
-
-        let planning = ClosurePlanner::analyze(&module);
-        let direct_plan =
-            &planning.plans[planning.plan_by_node[direct_site].expect("direct site plan")];
-        let escaping_plan =
-            &planning.plans[planning.plan_by_node[escaping_site].expect("escaping site plan")];
-
-        assert_eq!(direct_plan.helper, helper);
-        assert_eq!(escaping_plan.helper, helper);
-        assert_ne!(direct_plan.site, escaping_plan.site);
-        assert_ne!(direct_plan.layout, escaping_plan.layout);
+        let target = TargetDataLayout::bootstrap_64();
+        let representations = RepresentationTable::bootstrap(&target).unwrap();
+        let preliminary = ClosurePlanner::analyze(&module).unwrap();
+        let mut source_components = SecondaryMap::new();
+        source_components[caller] = Some(vec![CaptureSource {
+            representation: representations.builtins.machine_i64,
+            input_component: 0,
+        }]);
+        let (planning, _) =
+            ClosurePlanner::finalize(preliminary, &source_components, &representations, &target)
+                .unwrap();
+        let direct_plan = &planning.plans[planning.plan_by_node[direct_site].unwrap()];
+        let escaping_plan = &planning.plans[planning.plan_by_node[escaping_site].unwrap()];
         assert_eq!(direct_plan.storage, EnvironmentStorageClass::StackCandidate);
         assert_eq!(escaping_plan.storage, EnvironmentStorageClass::RcHeap);
         assert!(planning.stack_slot(caller, direct_plan.site).is_some());
+        assert_eq!(planning.layouts[direct_plan.layout].fields[0].offset, 8);
     }
 }

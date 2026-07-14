@@ -65,12 +65,46 @@ pub struct ValueData {
     /// makes ABI and CFG-edge checks exact instead of reconstructing types from
     /// whichever instruction happened to define the value.
     pub lir_type: LirType,
+    pub ownership: ValueOwnership,
+    pub environment_origin: Option<EnvironmentOrigin>,
     pub definition: ValueDefinition,
     pub provenance: SourceAnchor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnedOrigin {
+    HeapEnvironment(crate::lir::ids::ClosurePlanId),
+    Retain,
+    CallResult,
+    Parameter(u16),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueOwnership {
+    Trivial,
+    Static,
+    Borrowed {
+        source: crate::lir::types::BorrowSource,
+    },
+    Owned {
+        origin: OwnedOrigin,
+    },
+    Consumed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnvironmentOrigin {
+    Static,
+    Stack {
+        owner: DefId,
+        slot: crate::lir::ids::StackEnvironmentSlot,
+    },
+    RcHeap,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ValueDefinition {
     BlockParameter { block: BlockId, index: u16 },
     InstructionResult { instruction: InstId, index: u16 },
+    OwnershipAlias { retain: InstId, source: ValueId },
 }
