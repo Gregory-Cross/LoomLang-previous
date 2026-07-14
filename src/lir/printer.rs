@@ -9,19 +9,27 @@ impl LirPrinter {
         out.push_str("; LIR Module\n\n");
         out.push_str(&format!(
             "; target: pointer(size={}, align={}), endian={:?}\n\n",
-            module.target_data_layout.pointer_size,
-            module.target_data_layout.pointer_alignment,
-            module.target_data_layout.endianness
+            module.selected_target.layout.pointer_size,
+            module.selected_target.layout.pointer_alignment,
+            module.selected_target.layout.endianness
         ));
 
         for (func_id, func) in module.functions.iter() {
-            out.push_str(&format!("def: def{}\n", func.def_id.as_u32()));
+            if let Some(definition) = func.source_def_id() {
+                out.push_str(&format!("def: def{}\n", definition.as_u32()));
+            } else {
+                out.push_str(&format!("origin: {:?}\n", func.origin));
+            }
             out.push_str(&format!("function: lir_func{}\n", func_id.as_u32()));
             out.push_str("linkage: internal\n"); // Hardcoded for now
-            out.push_str(&format!(
-                "semantic: {:?} -> {:?}\n",
-                func.semantic_signature.source, func.semantic_signature.target
-            ));
+            if let Some(semantic) = &func.semantic_signature {
+                out.push_str(&format!(
+                    "semantic: {:?} -> {:?}\n",
+                    semantic.source, semantic.target
+                ));
+            } else {
+                out.push_str("semantic: generated\n");
+            }
 
             let params_abi = func
                 .abi_signature
@@ -184,6 +192,13 @@ impl LirPrinter {
                             } => {
                                 format!("load_capture %val{}, {}", environment.as_u32(), capture)
                             }
+                            Instruction::TakeOwnedCaptureForDrop { environment, field } => {
+                                format!(
+                                    "take_owned_capture_for_drop %val{}, field{}",
+                                    environment.as_u32(),
+                                    field.as_u32()
+                                )
+                            }
                             Instruction::Release { value } => {
                                 format!("release %val{}", value.as_u32())
                             }
@@ -201,7 +216,11 @@ impl LirPrinter {
                                 .map(|v| format!("%val{}", v.as_u32()))
                                 .collect::<Vec<_>>()
                                 .join(", ");
-                            out.push_str(&format!("    return {}\n", vals));
+                            if vals.is_empty() {
+                                out.push_str("    return\n");
+                            } else {
+                                out.push_str(&format!("    return {}\n", vals));
+                            }
                         }
                         Terminator::Jump { target, args } => {
                             let args_str = args

@@ -703,12 +703,17 @@ impl<'a> Interpreter<'a> {
                         let slot = self
                             .module
                             .closure_planning
-                            .stack_slot(function.def_id, closure_plan.site)
+                            .stack_slot(
+                                function.source_def_id().ok_or_else(|| {
+                                    "generated function cannot own a stack environment".to_string()
+                                })?,
+                                closure_plan.site,
+                            )
                             .ok_or_else(|| {
                                 format!(
                                     "Stack candidate {} has no fixed frame slot in {:?}",
                                     closure_plan.site.as_u32(),
-                                    function.def_id
+                                    function.source_def_id()
                                 )
                             })?;
                         let existing = frame
@@ -808,6 +813,11 @@ impl<'a> Interpreter<'a> {
                 } else {
                     return Err("Environment is not a RuntimeValue::Environment".to_string());
                 }
+            }
+            Instruction::TakeOwnedCaptureForDrop { .. } => {
+                return Err(
+                    "drop glue is executed by the RC runtime, not the LIR interpreter".into(),
+                );
             }
             Instruction::CallIndirect {
                 callee,
@@ -928,7 +938,8 @@ mod tests {
 
     fn nested_managed_environment_module() -> (LirModule, LirFunctionId) {
         use crate::compiler::closure_plan::{
-            CallableKind, CaptureMode, CapturePlan, ClosurePlan, EnvironmentStorageClass,
+            CallableKind, CaptureMode, CapturePlan, ClosurePlan, EnvironmentSchema,
+            EnvironmentSchemaField, EnvironmentStorageClass,
         };
         use crate::compiler::ownership::CaptureOwnershipAction;
         use crate::lir::builder::LirFunctionBuilder;
@@ -966,29 +977,48 @@ mod tests {
             provenance: SourceAnchor::default(),
         });
         let helper_id = module.functions.push(helper);
+        let outer_helper_def = DefId::from_u32(2);
+        let mut outer_helper = LirFunction::new_declared(
+            outer_helper_def,
+            "nested.outer_helper".into(),
+            semantic.clone(),
+            module.abi_signatures[helper_signature].clone(),
+            SourceAnchor::default(),
+        );
+        let outer_helper_entry = outer_helper.blocks.push(LirBlock::new());
+        outer_helper.entry_block = Some(outer_helper_entry);
+        outer_helper.blocks[outer_helper_entry].terminator = Some(TerminatorData {
+            operation: Terminator::Return {
+                values: smallvec![],
+            },
+            provenance: SourceAnchor::default(),
+        });
+        let outer_helper_id = module.functions.push(outer_helper);
 
         let inner_node = MonoCatId::from_u32(0);
         let outer_node = MonoCatId::from_u32(1);
         let inner_site = module.closure_planning.sites.push(inner_node);
         let outer_site = module.closure_planning.sites.push(outer_node);
         let inner_layout = module.closure_planning.layouts.push(PhysicalClosureLayout {
-            code_offset: 0,
             fields: vec![],
-            payload_size: 8,
-            payload_alignment: 8,
+            payload_size: 0,
+            payload_alignment: 1,
         });
         let outer_layout = module.closure_planning.layouts.push(PhysicalClosureLayout {
-            code_offset: 0,
             fields: vec![crate::lir::types::ClosureField {
                 capture: crate::lir::ids::CaptureFieldId::from_u32(0),
                 representation: module.representations.builtins.managed_environment,
-                offset: 8,
+                offset: 0,
                 ownership: FieldOwnership::Owned,
             }],
-            payload_size: 16,
+            payload_size: 8,
             payload_alignment: 8,
         });
-        module.closure_planning.drop_plan_by_layout[inner_layout] = None;
+        let inner_drop = module.closure_planning.drop_plans.push(DropPlan {
+            layout: inner_layout,
+            actions: vec![],
+        });
+        module.closure_planning.drop_plan_by_layout[inner_layout] = Some(inner_drop);
         let outer_drop = module.closure_planning.drop_plans.push(DropPlan {
             layout: outer_layout,
             actions: vec![DropAction::ReleaseField {
@@ -1013,9 +1043,9 @@ mod tests {
         let outer_plan = module.closure_planning.plans.push(ClosurePlan {
             site: outer_site,
             owner: main_def,
-            helper: helper_def,
+            helper: outer_helper_def,
             callable_kind: CallableKind::Closure {
-                helper: helper_def,
+                helper: outer_helper_def,
                 entry_signature: Some(helper_signature),
             },
             storage: EnvironmentStorageClass::RcHeap,
@@ -1029,12 +1059,42 @@ mod tests {
                 mode: CaptureMode::Retain,
                 location: crate::lir::types::CaptureLocation::EnvironmentField {
                     field: crate::lir::ids::CaptureFieldId::from_u32(0),
-                    offset: 8,
+                    offset: 0,
                 },
             }],
         });
         module.closure_planning.plan_by_node[inner_node] = Some(inner_plan);
         module.closure_planning.plan_by_node[outer_node] = Some(outer_plan);
+        let inner_schema = module
+            .closure_planning
+            .environment_schemas
+            .push(EnvironmentSchema {
+                helper: helper_def,
+                payload_size: 0,
+                payload_alignment: 1,
+                fields: vec![],
+            });
+        module.closure_planning.schema_by_helper[helper_def] = Some(inner_schema);
+        module.closure_planning.schema_by_plan[inner_plan] = Some(inner_schema);
+        let outer_schema = module
+            .closure_planning
+            .environment_schemas
+            .push(EnvironmentSchema {
+                helper: outer_helper_def,
+                payload_size: 8,
+                payload_alignment: 8,
+                fields: vec![EnvironmentSchemaField {
+                    logical_capture: 1,
+                    binder: MonoBinderId::from_u32(0),
+                    source_component: 0,
+                    source_representation: module.representations.builtins.managed_environment,
+                    stored_representation: module.representations.builtins.managed_environment,
+                    field: crate::lir::ids::CaptureFieldId::from_u32(0),
+                    offset: 0,
+                }],
+            });
+        module.closure_planning.schema_by_helper[outer_helper_def] = Some(outer_schema);
+        module.closure_planning.schema_by_plan[outer_plan] = Some(outer_schema);
         module.ownership_planning.captures[inner_plan] = Some(vec![]);
         module.ownership_planning.captures[outer_plan] =
             Some(vec![CaptureOwnershipAction::RetainAndTransfer]);
@@ -1074,6 +1134,15 @@ mod tests {
             &[LirType::FunctionRef],
             SourceAnchor::default(),
         )[0];
+        let outer_code = builder.append_instruction(
+            entry,
+            Instruction::FunctionRef {
+                function: outer_helper_id,
+            },
+            &[module.representations.builtins.function_ref],
+            &[LirType::FunctionRef],
+            SourceAnchor::default(),
+        )[0];
         let inner = builder.append_instruction(
             entry,
             Instruction::MakeEnvironment {
@@ -1102,7 +1171,7 @@ mod tests {
             entry,
             Instruction::MakeEnvironment {
                 plan: outer_plan,
-                captures: smallvec![code, alias],
+                captures: smallvec![outer_code, alias],
             },
             &[managed],
             &[LirType::EnvironmentRef],
@@ -1126,6 +1195,7 @@ mod tests {
             .unwrap();
         builder.finish().unwrap();
         let main_id = module.functions.push(main);
+        crate::compiler::ssa_lowerer::materialize_drop_glue(&mut module).unwrap();
         (module, main_id)
     }
 

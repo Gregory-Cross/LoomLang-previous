@@ -10,7 +10,7 @@ abi: () -> (AbiResult { ty: EnvironmentRef, representation: repr6, ownership: Tr
 function %countdown() -> (AbiResult { ty: EnvironmentRef, representation: repr6, ownership: Trivial }) {
 block0():
     %val0 = function_ref 1
-    %val1 = make_environment plan(0) layout(0; size=8, align=8, fields=[]) storage(Static) captures(%val0)
+    %val1 = make_environment plan(0) layout(0; size=0, align=1, fields=[]) storage(Static) captures(%val0)
     return %val1
 
 }

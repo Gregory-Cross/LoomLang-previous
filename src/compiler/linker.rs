@@ -74,6 +74,17 @@ impl Linker {
     ///
     /// Returns: Unified PCG containing all modules
     pub fn link(self, entry_file: &str) -> Result<crate::lir::module::LirModule> {
+        self.link_for_target(
+            entry_file,
+            crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+        )
+    }
+
+    pub fn link_for_target(
+        self,
+        entry_file: &str,
+        selected_target: crate::compiler::target_layout::SelectedTarget,
+    ) -> Result<crate::lir::module::LirModule> {
         let mut unclassified = self.link_unclassified(entry_file)?;
 
         // Phase 7.75: derive and validate concrete semantic signatures before
@@ -85,7 +96,7 @@ impl Linker {
         )
         .context("Semantic signature derivation failed")?;
         let signed = unclassified
-            .into_signed()
+            .into_signed_for_target(selected_target)
             .context("Semantic signature validation failed")?;
 
         // Phase 8: ABI Representation Classification

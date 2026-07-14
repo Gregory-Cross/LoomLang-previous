@@ -90,6 +90,12 @@ pub enum Instruction {
         environment: ValueId,
         capture: u16,
     },
+    /// Destructively extracts one owned field while an environment is being
+    /// exclusively destroyed. Legal only in generated drop glue.
+    TakeOwnedCaptureForDrop {
+        environment: ValueId,
+        field: crate::lir::ids::CaptureFieldId,
+    },
 
     Retain {
         value: ValueId,

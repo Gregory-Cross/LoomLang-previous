@@ -70,7 +70,7 @@ impl LirValidator {
                         let helper_function = module
                             .functions
                             .iter()
-                            .find(|(_, function)| function.def_id == *helper)
+                            .find(|(_, function)| function.source_def_id() == Some(*helper))
                             .map(|(_, function)| function)
                             .ok_or_else(|| {
                                 anyhow!(
@@ -119,12 +119,17 @@ impl LirValidator {
                         == crate::compiler::closure_plan::EnvironmentStorageClass::StackCandidate
                         && module
                             .closure_planning
-                            .stack_slot(func.def_id, closure_plan.site)
+                            .stack_slot(
+                                func.source_def_id().ok_or_else(|| {
+                                    anyhow!("generated function cannot own a stack environment")
+                                })?,
+                                closure_plan.site,
+                            )
                             .is_none()
                     {
                         return Err(anyhow!(
                             "stack closure plan {plan:?} has no fixed slot in function {:?}",
-                            func.def_id
+                            func.source_def_id()
                         ));
                     }
                 }
@@ -136,18 +141,13 @@ impl LirValidator {
     }
 
     fn validate_closure_metadata(module: &LirModule) -> Result<()> {
-        let code = module
-            .representations
-            .get(module.representations.builtins.function_ref)
-            .ok_or_else(|| anyhow!("missing FunctionRef representation"))?;
         for (plan_id, plan) in module.closure_planning.plans.iter() {
             let layout = module
                 .closure_planning
                 .layouts
                 .get(plan.layout)
                 .ok_or_else(|| anyhow!("closure plan {plan_id:?} has no physical layout"))?;
-            if layout.code_offset != 0
-                || layout.payload_alignment == 0
+            if layout.payload_alignment == 0
                 || !layout.payload_alignment.is_power_of_two()
                 || layout.payload_size % layout.payload_alignment != 0
             {
@@ -156,7 +156,7 @@ impl LirValidator {
                     plan.layout
                 ));
             }
-            let mut cursor = code.size;
+            let mut cursor = 0;
             let material_captures = plan
                 .captures
                 .iter()
@@ -235,6 +235,90 @@ impl LirValidator {
                 return Err(anyhow!(
                     "closure layout drop plan does not cover its owned fields"
                 ));
+            }
+            let schema_id = module.closure_planning.schema_by_plan[plan_id]
+                .ok_or_else(|| anyhow!("closure plan {plan_id:?} has no helper schema"))?;
+            let schema = module
+                .closure_planning
+                .environment_schemas
+                .get(schema_id)
+                .ok_or_else(|| anyhow!("closure plan {plan_id:?} references a missing schema"))?;
+            if schema.helper != plan.helper
+                || schema.payload_size != layout.payload_size
+                || schema.payload_alignment != layout.payload_alignment
+            {
+                return Err(anyhow!(
+                    "closure plan {plan_id:?} disagrees with its helper schema"
+                ));
+            }
+            let schema_fields = schema
+                .fields
+                .iter()
+                .map(|field| {
+                    (
+                        field.binder,
+                        field.source_component,
+                        field.source_representation,
+                        field.stored_representation,
+                        field.field,
+                        field.offset,
+                    )
+                })
+                .collect::<Vec<_>>();
+            let plan_fields = material_captures
+                .iter()
+                .map(|capture| {
+                    let crate::lir::types::CaptureLocation::EnvironmentField { field, offset } =
+                        capture.location
+                    else {
+                        unreachable!("material capture location was checked above")
+                    };
+                    (
+                        capture.binder,
+                        capture.source_component,
+                        capture.source_representation,
+                        capture.stored_representation,
+                        field,
+                        offset,
+                    )
+                })
+                .collect::<Vec<_>>();
+            if schema_fields != plan_fields {
+                return Err(anyhow!(
+                    "closure plan {plan_id:?} has a site-specific helper payload schema"
+                ));
+            }
+            if plan.storage
+                == crate::compiler::closure_plan::EnvironmentStorageClass::StackCandidate
+            {
+                let helper = module
+                    .functions
+                    .iter()
+                    .find(|(_, function)| function.source_def_id() == Some(plan.helper))
+                    .map(|(function, _)| function)
+                    .ok_or_else(|| anyhow!("stack plan helper is not materialized"))?;
+                if !module
+                    .hidden_environment_effects
+                    .for_function(helper)
+                    .stack_safe()
+                {
+                    return Err(anyhow!(
+                        "stack closure plan {plan_id:?} failed the transitive helper-effect gate"
+                    ));
+                }
+            }
+        }
+        for (drop_plan, data) in module.closure_planning.drop_plans.iter() {
+            let glue = module.drop_glue_by_layout[data.layout]
+                .ok_or_else(|| anyhow!("drop plan {drop_plan:?} has no generated glue"))?;
+            if !matches!(
+                module.functions[glue].origin,
+                crate::lir::function::FunctionOrigin::DropGlue {
+                    drop_plan: origin_plan,
+                    layout,
+                } if origin_plan == drop_plan && layout == data.layout
+            ) {
+                return Err(anyhow!("drop glue origin disagrees with its plan/layout"));
             }
         }
         Ok(())

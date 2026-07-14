@@ -1,12 +1,17 @@
 use crate::compiler::errors::LoweringError;
+use crate::compiler::hidden_environment_effect::HiddenEnvironmentEffects;
 use crate::compiler::lowering_plan::RepresentationId;
+use crate::compiler::ownership::OwnershipPlanning;
 use crate::compiler::representation_classifier::LowerableMonoCatModule;
 use crate::lir::builder::LirFunctionBuilder;
 use crate::lir::function::{EnvironmentOrigin, LirFunction, OwnedOrigin, ValueOwnership};
 use crate::lir::ids::{AbiSignatureId, BlockId, LirFunctionId, ValueId};
 use crate::lir::inst::Instruction;
 use crate::lir::module::LirModule;
-use crate::lir::types::{AbiResult, BorrowSource, LirType, ParameterOwnership, ResultOwnership};
+use crate::lir::types::{
+    AbiParameter, AbiParameterRole, AbiResult, AbiSignature, BorrowSource, DropAction, LirType,
+    ParameterOwnership, ResultOwnership,
+};
 use crate::pcg::arena::SourceAnchor;
 use crate::pcg::ids::{DefId, MonoCatId};
 use crate::pcg::module::{DefinitionKind, MonoCatDefinition};
@@ -48,14 +53,62 @@ impl SSALowerer {
     }
 
     pub fn lower(source: LowerableMonoCatModule) -> Result<LirModule, LoweringError> {
+        let mut source = source;
+        let mut provisional = Self::lower_once(source.clone())?;
+        let provisional_effects = HiddenEnvironmentEffects::analyze(&provisional);
+        let unsafe_stack_plans = source
+            .closure_planning
+            .plans
+            .iter()
+            .filter_map(|(plan_id, plan)| {
+                (plan.storage
+                    == crate::compiler::closure_plan::EnvironmentStorageClass::StackCandidate)
+                    .then(|| {
+                        let helper_is_safe = provisional
+                            .functions
+                            .iter()
+                            .find_map(|(function, data)| {
+                                (data.source_def_id() == Some(plan.helper)).then_some(function)
+                            })
+                            .is_some_and(|helper| {
+                                provisional_effects.for_function(helper).stack_safe()
+                            });
+                        (!helper_is_safe).then_some(plan_id)
+                    })
+                    .flatten()
+            })
+            .collect::<Vec<_>>();
+
+        if unsafe_stack_plans.is_empty() {
+            provisional.hidden_environment_effects = provisional_effects;
+            return Ok(provisional);
+        }
+
+        for plan in unsafe_stack_plans {
+            source
+                .closure_planning
+                .promote_to_rc_heap(plan, &source.representations);
+        }
+        source.ownership_planning = OwnershipPlanning::analyze(
+            &source.closure_planning,
+            &source.representations,
+            &source.module,
+            &source.function_abis,
+        );
+        let mut legalized = Self::lower_once(source)?;
+        legalized.hidden_environment_effects = HiddenEnvironmentEffects::analyze(&legalized);
+        Ok(legalized)
+    }
+
+    fn lower_once(source: LowerableMonoCatModule) -> Result<LirModule, LoweringError> {
         let mut lowerer = Self::new(source);
-        let mut module =
-            LirModule::with_target_data_layout(lowerer.source.target_data_layout.clone());
+        let mut module = LirModule::with_selected_target(lowerer.source.selected_target.clone());
         module.representations = lowerer.source.representations.clone();
         module.closure_planning = lowerer.source.closure_planning.clone();
         module.binder_representations = lowerer.source.binder_representations.clone();
         module.ownership_planning = lowerer.source.ownership_planning.clone();
         lowerer.lower_module(&mut module)?;
+        materialize_drop_glue(&mut module)?;
         Ok(module)
     }
 
@@ -89,13 +142,16 @@ impl SSALowerer {
                 .find_map(|(id, existing)| (existing == &abi_signature).then_some(id))
                 .unwrap_or_else(|| output.abi_signatures.push(abi_signature.clone()));
 
-            let function = LirFunction::new_declared(
+            let mut function = LirFunction::new_declared(
                 def_id,
                 definition.name.clone(),
                 semantic_signature.expect("Semantic signature must be assigned before lowering"),
                 abi_signature,
                 definition.provenance.clone(),
             );
+            if definition.kind == DefinitionKind::Closure {
+                function.mark_closure_helper(def_id);
+            }
 
             let lir_id = output.functions.push(function);
             self.declarations.by_def[def_id] = Some(lir_id);
@@ -214,6 +270,117 @@ impl SSALowerer {
     }
 }
 
+pub(crate) fn materialize_drop_glue(module: &mut LirModule) -> Result<(), LoweringError> {
+    let work = module
+        .closure_planning
+        .drop_plans
+        .iter()
+        .map(|(drop_plan, plan)| {
+            (
+                drop_plan,
+                plan.clone(),
+                module.closure_planning.layouts[plan.layout].clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+
+    for (drop_plan_id, drop_plan, layout) in work {
+        let abi = AbiSignature {
+            params: smallvec::smallvec![AbiParameter {
+                ty: LirType::DroppingEnvironmentRef,
+                representation: module.representations.builtins.dropping_environment,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Borrowed,
+            }],
+            returns: smallvec::SmallVec::new(),
+        };
+        let function = LirFunction::new_drop_glue(
+            drop_plan_id,
+            drop_plan.layout,
+            format!("drop.environment.{}", drop_plan.layout.as_u32()),
+            abi,
+            SourceAnchor::default(),
+        );
+        let function_id = module.functions.push(function);
+        module.drop_glue_by_layout[drop_plan.layout] = Some(function_id);
+
+        let mut builder = LirFunctionBuilder::new(&mut module.functions[function_id]);
+        let entry = builder.create_block();
+        builder
+            .set_entry_block(entry)
+            .map_err(|error| LoweringError::Internal(error.to_string()))?;
+        let environment = builder.append_block_parameter(
+            entry,
+            module.representations.builtins.dropping_environment,
+            LirType::DroppingEnvironmentRef,
+            SourceAnchor::default(),
+        );
+        builder.set_value_ownership(
+            environment,
+            ValueOwnership::Borrowed {
+                source: BorrowSource::Parameter(0),
+            },
+        );
+
+        for action in &drop_plan.actions {
+            let DropAction::ReleaseField { field } = action;
+            let field_data = layout.fields.get(field.as_u32() as usize).ok_or_else(|| {
+                LoweringError::Internal(format!(
+                    "drop plan {drop_plan_id:?} references missing field {field:?}"
+                ))
+            })?;
+            let representation = &module.representations.entries[field_data.representation];
+            let [field_type] = representation.components.as_slice() else {
+                return Err(LoweringError::Internal(format!(
+                    "owned drop field {field:?} is not a single direct component"
+                )));
+            };
+            let result = builder.append_instruction(
+                entry,
+                Instruction::TakeOwnedCaptureForDrop {
+                    environment,
+                    field: *field,
+                },
+                &[field_data.representation],
+                &[*field_type],
+                SourceAnchor::default(),
+            )[0];
+            builder.set_value_ownership(
+                result,
+                ValueOwnership::Owned {
+                    origin: OwnedOrigin::DropField {
+                        layout: drop_plan.layout,
+                        field: *field,
+                    },
+                },
+            );
+            if *field_type == LirType::EnvironmentRef {
+                builder.set_environment_origin(result, Some(EnvironmentOrigin::RcHeap));
+            }
+            builder.append_instruction(
+                entry,
+                Instruction::Release { value: result },
+                &[],
+                &[],
+                SourceAnchor::default(),
+            );
+        }
+        builder
+            .terminate(
+                entry,
+                crate::lir::inst::Terminator::Return {
+                    values: smallvec::SmallVec::new(),
+                },
+                SourceAnchor::default(),
+            )
+            .map_err(|error| LoweringError::Internal(error.to_string()))?;
+        builder
+            .finish()
+            .map_err(|error| LoweringError::Internal(error.to_string()))?;
+    }
+    Ok(())
+}
+
 pub struct FunctionLoweringContext<'a, 'm> {
     pub mono: &'a LowerableMonoCatModule,
     pub definition: DefId,
@@ -269,7 +436,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 ResultOwnership::Trivial => {
                     if result.ty == LirType::EnvironmentRef {
                         self.builder
-                            .set_environment_origin(value, Some(EnvironmentOrigin::Static));
+                            .set_environment_origin(value, Some(EnvironmentOrigin::ImmortalStatic));
                         ValueOwnership::Static
                     } else {
                         ValueOwnership::Trivial
@@ -503,7 +670,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         self.builder.set_environment_origin(
                             environment,
                             Some(EnvironmentOrigin::Stack {
-                                owner: self.definition,
+                                owner: self.declarations.by_def[self.definition]
+                                    .expect("current function must be declared"),
                                 slot,
                             }),
                         );
@@ -512,8 +680,10 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     | crate::compiler::closure_plan::EnvironmentStorageClass::None => {
                         self.builder
                             .set_value_ownership(environment, ValueOwnership::Static);
-                        self.builder
-                            .set_environment_origin(environment, Some(EnvironmentOrigin::Static));
+                        self.builder.set_environment_origin(
+                            environment,
+                            Some(EnvironmentOrigin::ImmortalStatic),
+                        );
                     }
                 }
 
@@ -2517,7 +2687,7 @@ mod tests {
         assert_eq!(result.as_slice(), [RuntimeValue::I64(8)]);
         let slot = lir
             .closure_planning
-            .stack_slot(lir.functions[caller].def_id, plan.site)
+            .stack_slot(lir.functions[caller].source_def_id().unwrap(), plan.site)
             .unwrap();
         assert_eq!(
             interpreter.ownership_events.as_slice(),
@@ -2532,5 +2702,148 @@ mod tests {
                 },
             ]
         );
+        let owner = plan.owner;
+        let target = lir.selected_target.clone();
+        drop(interpreter);
+        let legalized = crate::compiler::storage_legalizer::legalize_storage(
+            crate::lir::validated::OwnershipValidatedLirModule::validate(lir).unwrap(),
+            &target,
+        )
+        .unwrap();
+        let owner_function = legalized
+            .functions
+            .iter()
+            .find(|(_, function)| {
+                function.origin == crate::lir::function::FunctionOrigin::Source(owner)
+            })
+            .map(|(_, function)| function)
+            .unwrap();
+        let operations = owner_function
+            .blocks
+            .iter()
+            .flat_map(|(_, block)| block.instructions.iter())
+            .map(|instruction| &owner_function.instructions[*instruction].operation)
+            .collect::<Vec<_>>();
+        assert!(operations.iter().any(|operation| matches!(
+            operation,
+            crate::lir::backend_legal::BackendInstruction::BeginStackEnvironment { .. }
+        )));
+        assert!(operations.iter().any(|operation| matches!(
+            operation,
+            crate::lir::backend_legal::BackendInstruction::PublishStackEnvironment { .. }
+        )));
+        assert!(operations.iter().any(|operation| matches!(
+            operation,
+            crate::lir::backend_legal::BackendInstruction::EndStackEnvironment { .. }
+        )));
+        assert!(!operations.iter().any(|operation| matches!(
+            operation,
+            crate::lir::backend_legal::BackendInstruction::Retain { .. }
+                | crate::lir::backend_legal::BackendInstruction::Release { .. }
+                | crate::lir::backend_legal::BackendInstruction::AllocateEnvironment { .. }
+        )));
+    }
+
+    #[test]
+    fn direct_candidate_is_promoted_when_helper_retains_hidden_environment() {
+        let mut structures = StructureGraph::new();
+        let i64_structure = structures
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
+        let closure_source = structures.nodes.push(ConcreteStructure::Product {
+            fields: smallvec::smallvec![closure_structure, i64_structure],
+        });
+
+        let mut graph = MonoCatGraph::new();
+        let inner_body = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::default());
+        let mut module = MonoCatModule::new(graph);
+        let inner_helper = module.definitions.push(MonoCatDefinition {
+            name: "promoted.inner".into(),
+            kind: DefinitionKind::Closure,
+            user_parameter_count: 1,
+            root: inner_body,
+            signature: Some(crate::lir::types::ConcreteMorphismSignature {
+                source: closure_source,
+                target: i64_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+        let escaping_inner = module.graph.add_node(
+            MonoCatNode::CatCurry {
+                func: inner_helper,
+                captures: smallvec::smallvec![BoundId::from_u32(1)],
+            },
+            SourceAnchor::default(),
+        );
+        let outer_helper = module.definitions.push(MonoCatDefinition {
+            name: "promoted.outer".into(),
+            kind: DefinitionKind::Closure,
+            user_parameter_count: 1,
+            root: escaping_inner,
+            signature: Some(crate::lir::types::ConcreteMorphismSignature {
+                source: closure_source,
+                target: closure_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+        let direct_site = module.graph.add_node(
+            MonoCatNode::CatCurry {
+                func: outer_helper,
+                captures: smallvec::smallvec![BoundId::from_u32(0)],
+            },
+            SourceAnchor::default(),
+        );
+        let three = module.graph.add_node(
+            MonoCatNode::CatConstant("3".into()),
+            SourceAnchor::default(),
+        );
+        let caller_root = module.graph.add_node(
+            MonoCatNode::CatEval {
+                closure: direct_site,
+                arguments: smallvec::smallvec![three],
+            },
+            SourceAnchor::default(),
+        );
+        module.definitions.push(MonoCatDefinition {
+            name: "promoted.caller".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 1,
+            root: caller_root,
+            signature: Some(crate::lir::types::ConcreteMorphismSignature {
+                source: i64_structure,
+                target: closure_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+
+        let signed = UnclassifiedMonoCatModule { module, structures }
+            .into_signed()
+            .unwrap();
+        let lowerable = RepresentationClassifier::classify(signed).unwrap();
+        assert_eq!(
+            lowerable.closure_planning.plans
+                [lowerable.closure_planning.plan_by_node[direct_site].unwrap()]
+            .storage,
+            crate::compiler::closure_plan::EnvironmentStorageClass::StackCandidate
+        );
+        let lir = SSALowerer::lower(lowerable).unwrap();
+        let plan =
+            &lir.closure_planning.plans[lir.closure_planning.plan_by_node[direct_site].unwrap()];
+        assert_eq!(
+            plan.storage,
+            crate::compiler::closure_plan::EnvironmentStorageClass::RcHeap
+        );
+        let helper = lir
+            .functions
+            .iter()
+            .find(|(_, function)| function.source_def_id() == Some(outer_helper))
+            .map(|(function, _)| function)
+            .unwrap();
+        let effect = lir.hidden_environment_effects.for_function(helper);
+        assert!(effect.may_retain);
+        assert!(effect.may_store_in_heap);
+        assert!(!effect.stack_safe());
+        crate::lir::validator::LirValidator::validate(&lir).unwrap();
     }
 }

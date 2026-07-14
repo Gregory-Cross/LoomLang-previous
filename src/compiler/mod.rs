@@ -15,11 +15,13 @@ pub mod callable_materialization;
 pub mod closure_plan;
 pub mod effect_audit;
 pub mod errors;
+pub mod hidden_environment_effect;
 pub mod lowering_plan;
 pub mod ownership;
 pub mod representation_classifier;
 pub mod semantic_signature;
 pub mod ssa_lowerer;
+pub mod storage_legalizer;
 pub mod target_layout;
 
 pub use lifetime_verifier::{AllocationPlan, AllocationStrategy};

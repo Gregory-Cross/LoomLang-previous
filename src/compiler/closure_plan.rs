@@ -2,7 +2,7 @@ use crate::compiler::lowering_plan::RepresentationId;
 use crate::compiler::target_layout::{LayoutError, TargetDataLayout, align_up};
 use crate::lir::ids::{
     AbiSignatureId, CaptureFieldId, ClosureLayoutId, ClosurePlanId, ClosureSiteId, DropPlanId,
-    StackEnvironmentSlot,
+    EnvironmentSchemaId, StackEnvironmentSlot,
 };
 use crate::lir::module::{OwnershipClass, RepresentationTable};
 use crate::lir::types::{
@@ -72,6 +72,28 @@ pub struct ClosurePlan {
     pub environment_representation: RepresentationId,
     pub layout: ClosureLayoutId,
     pub captures: Vec<CapturePlan>,
+}
+
+/// Storage-independent physical payload contract for one monomorphic helper.
+/// Field ownership remains site-specific (stack borrows versus heap ownership),
+/// but identities, representations, ordering, and offsets must be identical.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnvironmentSchemaField {
+    pub logical_capture: u16,
+    pub binder: MonoBinderId,
+    pub source_component: u16,
+    pub source_representation: RepresentationId,
+    pub stored_representation: RepresentationId,
+    pub field: CaptureFieldId,
+    pub offset: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnvironmentSchema {
+    pub helper: DefId,
+    pub payload_size: u32,
+    pub payload_alignment: u32,
+    pub fields: Vec<EnvironmentSchemaField>,
 }
 
 #[derive(Clone, Debug)]
@@ -187,6 +209,9 @@ pub struct ClosurePlanning {
     pub drop_plans: PrimaryMap<DropPlanId, DropPlan>,
     pub drop_plan_by_layout: SecondaryMap<ClosureLayoutId, Option<DropPlanId>>,
     pub frame_plans: SecondaryMap<DefId, Option<FunctionFramePlan>>,
+    pub environment_schemas: PrimaryMap<EnvironmentSchemaId, EnvironmentSchema>,
+    pub schema_by_helper: SecondaryMap<DefId, Option<EnvironmentSchemaId>>,
+    pub schema_by_plan: SecondaryMap<ClosurePlanId, Option<EnvironmentSchemaId>>,
 }
 
 impl ClosurePlanning {
@@ -199,6 +224,9 @@ impl ClosurePlanning {
             drop_plans: PrimaryMap::new(),
             drop_plan_by_layout: SecondaryMap::new(),
             frame_plans: SecondaryMap::new(),
+            environment_schemas: PrimaryMap::new(),
+            schema_by_helper: SecondaryMap::new(),
+            schema_by_plan: SecondaryMap::new(),
         }
     }
 
@@ -215,6 +243,70 @@ impl ClosurePlanning {
             .get(layout)
             .and_then(|plan| *plan)
             .and_then(|plan| self.drop_plans.get(plan))
+    }
+
+    pub fn helper_schema(&self, helper: DefId) -> Option<&EnvironmentSchema> {
+        self.schema_by_helper
+            .get(helper)
+            .and_then(|schema| *schema)
+            .and_then(|schema| self.environment_schemas.get(schema))
+    }
+
+    pub fn resolve_helper_capture(
+        &self,
+        helper: DefId,
+        logical_capture: u16,
+    ) -> Option<&EnvironmentSchemaField> {
+        self.helper_schema(helper)?
+            .fields
+            .iter()
+            .find(|field| field.logical_capture == logical_capture)
+    }
+
+    /// Conservatively upgrades a provisional stack site after the hidden-
+    /// environment effect pass discovers that its borrow can escape. Physical
+    /// field representations were frozen independently of storage class, so
+    /// promotion changes ownership and drop behavior without changing offsets.
+    pub fn promote_to_rc_heap(
+        &mut self,
+        plan_id: ClosurePlanId,
+        representations: &RepresentationTable,
+    ) {
+        let plan = &mut self.plans[plan_id];
+        if plan.storage != EnvironmentStorageClass::StackCandidate {
+            return;
+        }
+        plan.storage = EnvironmentStorageClass::RcHeap;
+        plan.environment_representation = representations.builtins.managed_environment;
+
+        let layout_id = plan.layout;
+        for capture in &mut plan.captures {
+            if capture.mode == CaptureMode::Elided {
+                continue;
+            }
+            let metadata = &representations.entries[capture.stored_representation];
+            if metadata.ownership == OwnershipClass::Managed {
+                capture.mode = CaptureMode::Retain;
+                if let CaptureLocation::EnvironmentField { field, .. } = capture.location {
+                    self.layouts[layout_id].fields[field.as_u32() as usize].ownership =
+                        FieldOwnership::Owned;
+                }
+            }
+        }
+
+        let actions = self.layouts[layout_id]
+            .fields
+            .iter()
+            .filter_map(|field| {
+                (field.ownership == FieldOwnership::Owned).then_some(DropAction::ReleaseField {
+                    field: field.capture,
+                })
+            })
+            .collect::<Vec<_>>();
+        self.drop_plan_by_layout[layout_id] = Some(self.drop_plans.push(DropPlan {
+            layout: layout_id,
+            actions,
+        }));
     }
 }
 
@@ -243,6 +335,9 @@ pub enum ClosurePlanError {
 
     #[error(transparent)]
     Layout(#[from] LayoutError),
+
+    #[error("construction sites for helper {helper:?} disagree on the physical environment schema")]
+    InconsistentHelperSchema { helper: DefId },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -368,14 +463,8 @@ impl ClosurePlanner {
             };
             let mut captures = Vec::with_capacity(capture_sources.len());
             let mut fields = Vec::new();
-            let code = representations
-                .get(representations.builtins.function_ref)
-                .ok_or(ClosurePlanError::MissingRepresentation(
-                    representations.builtins.function_ref,
-                ))?;
-            let code_offset = 0;
-            let mut offset = code.size;
-            let mut layout_alignment = code.alignment;
+            let mut offset = 0;
+            let mut layout_alignment = 1;
 
             if preliminary_plan.binders.len() > capture_sources.len() {
                 return Err(ClosurePlanError::MissingCaptureRepresentation {
@@ -400,9 +489,8 @@ impl ClosurePlanner {
                 let source_metadata = representations.get(source_representation).ok_or(
                     ClosurePlanError::MissingRepresentation(source_representation),
                 )?;
-                let stored_representation = if preliminary_plan.storage
-                    == EnvironmentStorageClass::RcHeap
-                    && source_metadata.ownership == OwnershipClass::BorrowableReference
+                let stored_representation = if source_metadata.ownership
+                    == OwnershipClass::BorrowableReference
                     && source_metadata.components.as_slice()
                         == [crate::lir::types::LirType::EnvironmentRef]
                 {
@@ -461,7 +549,6 @@ impl ClosurePlanner {
             layout_alignment = layout_alignment.min(target.maximum_aggregate_alignment);
             let payload_size = align_up(offset, layout_alignment)?;
             let layout = planning.layouts.push(PhysicalClosureLayout {
-                code_offset,
                 fields: fields.clone(),
                 payload_size,
                 payload_alignment: layout_alignment,
@@ -474,7 +561,9 @@ impl ClosurePlanner {
                     })
                 })
                 .collect::<Vec<_>>();
-            planning.drop_plan_by_layout[layout] = if actions.is_empty() {
+            planning.drop_plan_by_layout[layout] = if actions.is_empty()
+                && preliminary_plan.storage != EnvironmentStorageClass::RcHeap
+            {
                 None
             } else {
                 Some(planning.drop_plans.push(DropPlan { layout, actions }))
@@ -501,8 +590,54 @@ impl ClosurePlanner {
             debug_assert_eq!(actual_id, expected_id);
         }
 
+        finalize_helper_schemas(&mut planning)?;
         Ok((planning, binders))
     }
+}
+
+fn finalize_helper_schemas(planning: &mut ClosurePlanning) -> Result<(), ClosurePlanError> {
+    for (plan_id, plan) in planning.plans.iter() {
+        let layout = &planning.layouts[plan.layout];
+        let mut logical_capture = 1u16;
+        let mut fields = Vec::new();
+        for capture in &plan.captures {
+            let CaptureLocation::EnvironmentField { field, offset } = capture.location else {
+                continue;
+            };
+            fields.push(EnvironmentSchemaField {
+                logical_capture,
+                binder: capture.binder,
+                source_component: capture.source_component,
+                source_representation: capture.source_representation,
+                stored_representation: capture.stored_representation,
+                field,
+                offset,
+            });
+            logical_capture = logical_capture
+                .checked_add(1)
+                .expect("a closure cannot have more than u16::MAX physical captures");
+        }
+        let candidate = EnvironmentSchema {
+            helper: plan.helper,
+            payload_size: layout.payload_size,
+            payload_alignment: layout.payload_alignment,
+            fields,
+        };
+        let schema_id = if let Some(existing_id) = planning.schema_by_helper[plan.helper] {
+            if planning.environment_schemas[existing_id] != candidate {
+                return Err(ClosurePlanError::InconsistentHelperSchema {
+                    helper: plan.helper,
+                });
+            }
+            existing_id
+        } else {
+            let id = planning.environment_schemas.push(candidate);
+            planning.schema_by_helper[plan.helper] = Some(id);
+            id
+        };
+        planning.schema_by_plan[plan_id] = Some(schema_id);
+    }
+    Ok(())
 }
 
 fn assign_owner(
@@ -619,7 +754,11 @@ mod tests {
         assert_eq!(plan.captures[0].mode, CaptureMode::Elided);
         assert_eq!(plan.captures[0].location, CaptureLocation::Elided);
         assert!(planning.layouts[plan.layout].fields.is_empty());
-        assert!(planning.drop_plan(plan.layout).is_none());
+        assert!(
+            planning
+                .drop_plan(plan.layout)
+                .is_some_and(|drop_plan| drop_plan.actions.is_empty())
+        );
         let ownership =
             OwnershipPlanning::analyze(&planning, &representations, &module, &SecondaryMap::new());
         assert_eq!(ownership.actions(plan_id), [CaptureOwnershipAction::None]);
@@ -670,11 +809,12 @@ mod tests {
         let plan = &planning.plans[planning.plan_by_node[fix].unwrap()];
         assert!(plan.captures.is_empty());
         assert!(planning.layouts[plan.layout].fields.is_empty());
-        assert_eq!(
-            planning.layouts[plan.layout].payload_size,
-            target.pointer_size
+        assert_eq!(planning.layouts[plan.layout].payload_size, 0);
+        assert!(
+            planning
+                .drop_plan(plan.layout)
+                .is_some_and(|drop_plan| drop_plan.actions.is_empty())
         );
-        assert!(planning.drop_plan(plan.layout).is_none());
     }
 
     #[test]
@@ -742,7 +882,11 @@ mod tests {
         let escaping_plan = &planning.plans[planning.plan_by_node[escaping_site].unwrap()];
         assert_eq!(direct_plan.storage, EnvironmentStorageClass::StackCandidate);
         assert_eq!(escaping_plan.storage, EnvironmentStorageClass::RcHeap);
+        assert_eq!(
+            planning.schema_by_plan[planning.plan_by_node[direct_site].unwrap()],
+            planning.schema_by_plan[planning.plan_by_node[escaping_site].unwrap()]
+        );
         assert!(planning.stack_slot(caller, direct_plan.site).is_some());
-        assert_eq!(planning.layouts[direct_plan.layout].fields[0].offset, 8);
+        assert_eq!(planning.layouts[direct_plan.layout].fields[0].offset, 0);
     }
 }

@@ -51,3 +51,27 @@ entity_impl!(AbiSignatureId, "abi_sig");
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DropPlanId(u32);
 entity_impl!(DropPlanId, "drop_plan");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EnvironmentSchemaId(u32);
+entity_impl!(EnvironmentSchemaId, "environment_schema");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BackendBlockId(u32);
+entity_impl!(BackendBlockId, "backend_block");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BackendInstId(u32);
+entity_impl!(BackendInstId, "backend_inst");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BackendValueId(u32);
+entity_impl!(BackendValueId, "backend_val");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RcAllocationDescriptorId(u32);
+entity_impl!(RcAllocationDescriptorId, "rc_descriptor");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct StaticEnvironmentId(u32);
+entity_impl!(StaticEnvironmentId, "static_environment");

@@ -1,4 +1,4 @@
-use crate::lir::function::{EnvironmentOrigin, LirFunction, ValueOwnership};
+use crate::lir::function::{EnvironmentOrigin, FunctionOrigin, LirFunction, ValueOwnership};
 use crate::lir::ids::ValueId;
 use crate::lir::inst::{Instruction, Terminator};
 use crate::lir::module::{LirModule, OwnershipClass};
@@ -18,6 +18,9 @@ impl OwnershipValidator {
     }
 
     fn validate_function(module: &LirModule, function: &LirFunction) -> Result<()> {
+        if matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
+            Self::validate_drop_glue(module, function)?;
+        }
         let straight_line = function.blocks.len() == 1;
         let mut function_sinks = HashSet::new();
 
@@ -37,6 +40,40 @@ impl OwnershipValidator {
                 }
 
                 match &instruction.operation {
+                    Instruction::TakeOwnedCaptureForDrop { environment, field } => {
+                        let FunctionOrigin::DropGlue { layout, .. } = function.origin else {
+                            return Err(anyhow!(
+                                "TakeOwnedCaptureForDrop is legal only in generated drop glue"
+                            ));
+                        };
+                        if function.values[*environment].lir_type
+                            != crate::lir::types::LirType::DroppingEnvironmentRef
+                        {
+                            return Err(anyhow!(
+                                "TakeOwnedCaptureForDrop requires DroppingEnvironmentRef"
+                            ));
+                        }
+                        let field_data = module.closure_planning.layouts[layout]
+                            .fields
+                            .get(field.as_u32() as usize)
+                            .ok_or_else(|| anyhow!("drop glue takes a missing field"))?;
+                        if field_data.ownership != FieldOwnership::Owned
+                            || module.representations.entries[field_data.representation].ownership
+                                != OwnershipClass::Managed
+                        {
+                            return Err(anyhow!("drop glue can take only an owned managed field"));
+                        }
+                        if instruction.results.len() != 1
+                            || !matches!(
+                                function.values[instruction.results[0]].ownership,
+                                ValueOwnership::Owned { .. }
+                            )
+                        {
+                            return Err(anyhow!(
+                                "TakeOwnedCaptureForDrop must produce one owned token"
+                            ));
+                        }
+                    }
                     Instruction::Retain { value } => {
                         if instruction.results.len() != 1 {
                             return Err(anyhow!("Retain must produce exactly one ownership alias"));
@@ -52,23 +89,17 @@ impl OwnershipValidator {
                             OwnershipClass::Managed | OwnershipClass::BorrowableReference
                         ) || matches!(
                             source.ownership,
-                            ValueOwnership::Trivial
-                                | ValueOwnership::Static
-                                | ValueOwnership::Consumed
+                            ValueOwnership::Trivial | ValueOwnership::Consumed
                         ) {
                             return Err(anyhow!(
                                 "Retain requires a live managed or borrowed managed reference"
                             ));
                         }
-                        if source.environment_origin == Some(EnvironmentOrigin::Static)
-                            || matches!(
-                                source.environment_origin,
-                                Some(EnvironmentOrigin::Stack { .. })
-                            )
-                        {
-                            return Err(anyhow!(
-                                "static and stack environments cannot be retained"
-                            ));
+                        if matches!(
+                            source.environment_origin,
+                            Some(EnvironmentOrigin::Stack { .. })
+                        ) {
+                            return Err(anyhow!("stack environments cannot be retained"));
                         }
                         let result = &function.values[instruction.results[0]];
                         if !matches!(result.ownership, ValueOwnership::Owned { .. }) {
@@ -188,6 +219,88 @@ impl OwnershipValidator {
             }
         }
         Self::validate_cfg_ownership(module, function)?;
+        Ok(())
+    }
+
+    fn validate_drop_glue(module: &LirModule, function: &LirFunction) -> Result<()> {
+        let FunctionOrigin::DropGlue { drop_plan, layout } = function.origin else {
+            unreachable!()
+        };
+        let entry = function
+            .entry_block
+            .ok_or_else(|| anyhow!("drop glue has no entry block"))?;
+        if function.blocks.len() != 1
+            || function.blocks[entry].params.len() != 1
+            || function.values[function.blocks[entry].params[0]].lir_type
+                != crate::lir::types::LirType::DroppingEnvironmentRef
+        {
+            return Err(anyhow!(
+                "drop glue must be straight-line with one DroppingEnvironmentRef parameter"
+            ));
+        }
+        let environment = function.blocks[entry].params[0];
+        let plan = module
+            .closure_planning
+            .drop_plans
+            .get(drop_plan)
+            .ok_or_else(|| anyhow!("drop glue references a missing drop plan"))?;
+        if plan.layout != layout {
+            return Err(anyhow!("drop glue origin and drop plan layout disagree"));
+        }
+
+        let expected = module.closure_planning.layouts[layout]
+            .fields
+            .iter()
+            .filter(|field| field.ownership == FieldOwnership::Owned)
+            .map(|field| field.capture)
+            .collect::<HashSet<_>>();
+        let mut taken = HashSet::new();
+        let mut produced = HashSet::new();
+        let mut released = HashSet::new();
+        for instruction_id in &function.blocks[entry].instructions {
+            let instruction = &function.instructions[*instruction_id];
+            match &instruction.operation {
+                Instruction::TakeOwnedCaptureForDrop {
+                    environment: used_environment,
+                    field,
+                } => {
+                    if *used_environment != environment || !taken.insert(*field) {
+                        return Err(anyhow!(
+                            "drop glue must take each field exactly once from its parameter"
+                        ));
+                    }
+                    if let Some(&result) = instruction.results.first() {
+                        produced.insert(result);
+                    }
+                }
+                Instruction::Release { value } => {
+                    if !produced.contains(value) || !released.insert(*value) {
+                        return Err(anyhow!(
+                            "drop glue may release only a freshly taken owned field once"
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(anyhow!(
+                        "drop glue contains an operation outside destructive take/release"
+                    ));
+                }
+            }
+        }
+        if taken != expected || released != produced {
+            return Err(anyhow!(
+                "drop glue must take and release every owned field exactly once"
+            ));
+        }
+        if !matches!(
+            function.blocks[entry]
+                .terminator
+                .as_ref()
+                .map(|terminator| &terminator.operation),
+            Some(Terminator::Return { values }) if values.is_empty()
+        ) {
+            return Err(anyhow!("drop glue must return no values"));
+        }
         Ok(())
     }
 
@@ -539,6 +652,7 @@ fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
             .collect(),
         Instruction::MakeEnvironment { captures, .. } => captures.to_vec(),
         Instruction::LoadCapture { environment, .. } => vec![*environment],
+        Instruction::TakeOwnedCaptureForDrop { environment, .. } => vec![*environment],
         Instruction::Retain { value } | Instruction::Release { value } => vec![*value],
     }
 }
@@ -567,14 +681,13 @@ mod tests {
         ownership: FieldOwnership,
     ) -> ClosurePlanId {
         let layout = module.closure_planning.layouts.push(PhysicalClosureLayout {
-            code_offset: 0,
             fields: vec![ClosureField {
                 capture: CaptureFieldId::from_u32(0),
-                offset: 8,
+                offset: 0,
                 representation,
                 ownership,
             }],
-            payload_size: 16,
+            payload_size: 8,
             payload_alignment: 8,
         });
         let site = module.closure_planning.sites.push(MonoCatId::from_u32(0));
@@ -908,7 +1021,7 @@ mod tests {
         builder.set_environment_origin(
             stack,
             Some(EnvironmentOrigin::Stack {
-                owner,
+                owner: LirFunctionId::from_u32(owner.as_u32()),
                 slot: StackEnvironmentSlot::from_u32(0),
             }),
         );

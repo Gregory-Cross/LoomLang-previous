@@ -13,6 +13,8 @@ pub enum LirType {
     Bool,
     FunctionRef,
     EnvironmentRef,
+    /// Exclusive destruction capability passed only to generated drop glue.
+    DroppingEnvironmentRef,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,9 +105,8 @@ pub struct ClosureField {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhysicalClosureLayout {
-    /// Callable code is stored at the start of the payload but is not a
-    /// semantic capture and therefore never participates in drop glue.
-    pub code_offset: u32,
+    /// Contains environment payload fields only. Callable code is a separate
+    /// FunctionRef component of the native callable bundle.
     pub fields: Vec<ClosureField>,
     pub payload_size: u32,
     pub payload_alignment: u32,

@@ -1,5 +1,5 @@
 use crate::compiler::lowering_plan::RepresentationId;
-use crate::lir::ids::{BlockId, InstId, ValueId};
+use crate::lir::ids::{BlockId, ClosureLayoutId, DropPlanId, InstId, ValueId};
 use crate::lir::inst::{InstructionData, TerminatorData};
 use crate::lir::types::{AbiSignature, ConcreteMorphismSignature, LirType};
 use crate::pcg::arena::SourceAnchor;
@@ -8,9 +8,10 @@ use cranelift_entity::PrimaryMap;
 use smallvec::SmallVec;
 
 pub struct LirFunction {
-    pub def_id: DefId,
+    pub origin: FunctionOrigin,
+    pub calling_convention: LirCallingConvention,
     pub name: String,
-    pub semantic_signature: ConcreteMorphismSignature,
+    pub semantic_signature: Option<ConcreteMorphismSignature>,
     pub abi_signature: AbiSignature,
     pub provenance: SourceAnchor,
 
@@ -30,9 +31,10 @@ impl LirFunction {
         provenance: SourceAnchor,
     ) -> Self {
         Self {
-            def_id,
+            origin: FunctionOrigin::Source(def_id),
+            calling_convention: LirCallingConvention::LoomInternal,
             name,
-            semantic_signature,
+            semantic_signature: Some(semantic_signature),
             abi_signature,
             provenance,
             blocks: PrimaryMap::new(),
@@ -41,6 +43,61 @@ impl LirFunction {
             entry_block: None,
         }
     }
+
+    pub fn mark_closure_helper(&mut self, helper: DefId) {
+        self.origin = FunctionOrigin::ClosureHelper { helper };
+        self.calling_convention = LirCallingConvention::ClosureEntry;
+    }
+
+    pub fn new_drop_glue(
+        drop_plan: DropPlanId,
+        layout: ClosureLayoutId,
+        name: String,
+        abi_signature: AbiSignature,
+        provenance: SourceAnchor,
+    ) -> Self {
+        Self {
+            origin: FunctionOrigin::DropGlue { drop_plan, layout },
+            calling_convention: LirCallingConvention::RuntimeCallback,
+            name,
+            semantic_signature: None,
+            abi_signature,
+            provenance,
+            blocks: PrimaryMap::new(),
+            instructions: PrimaryMap::new(),
+            values: PrimaryMap::new(),
+            entry_block: None,
+        }
+    }
+
+    pub fn source_def_id(&self) -> Option<DefId> {
+        match self.origin {
+            FunctionOrigin::Source(definition) => Some(definition),
+            FunctionOrigin::ClosureHelper { helper } => Some(helper),
+            FunctionOrigin::DropGlue { .. } | FunctionOrigin::RuntimeShim => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FunctionOrigin {
+    Source(DefId),
+    ClosureHelper {
+        helper: DefId,
+    },
+    DropGlue {
+        drop_plan: DropPlanId,
+        layout: ClosureLayoutId,
+    },
+    RuntimeShim,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LirCallingConvention {
+    LoomInternal,
+    ClosureEntry,
+    RuntimeCallback,
+    RuntimeImport,
 }
 
 pub struct LirBlock {
@@ -66,7 +123,7 @@ pub struct ValueData {
     /// whichever instruction happened to define the value.
     pub lir_type: LirType,
     pub ownership: ValueOwnership,
-    pub environment_origin: Option<EnvironmentOrigin>,
+    pub environment_origin: Option<NativeEnvironmentOrigin>,
     pub definition: ValueDefinition,
     pub provenance: SourceAnchor,
 }
@@ -77,6 +134,10 @@ pub enum OwnedOrigin {
     Retain,
     CallResult,
     Parameter(u16),
+    DropField {
+        layout: ClosureLayoutId,
+        field: crate::lir::ids::CaptureFieldId,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,14 +154,16 @@ pub enum ValueOwnership {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EnvironmentOrigin {
-    Static,
+pub enum NativeEnvironmentOrigin {
+    ImmortalStatic,
     Stack {
-        owner: DefId,
+        owner: crate::lir::ids::LirFunctionId,
         slot: crate::lir::ids::StackEnvironmentSlot,
     },
     RcHeap,
 }
+
+pub type EnvironmentOrigin = NativeEnvironmentOrigin;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ValueDefinition {

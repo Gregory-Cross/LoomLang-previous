@@ -1,42 +1,59 @@
 use crate::compiler::lowering_plan::{PassingMode, RepresentationId};
-use crate::compiler::target_layout::{LayoutError, TargetDataLayout, align_up};
+use crate::compiler::target_layout::{LayoutError, SelectedTarget, TargetDataLayout, align_up};
 use crate::lir::function::LirFunction;
-use crate::lir::ids::{AbiSignatureId, ConstantId, LirFunctionId};
+use crate::lir::ids::{AbiSignatureId, ClosureLayoutId, ConstantId, LirFunctionId};
 use crate::lir::types::{AbiSignature, LirType};
 use cranelift_entity::PrimaryMap;
 use smallvec::SmallVec;
 
 pub struct LirModule {
-    pub target_data_layout: TargetDataLayout,
+    pub selected_target: SelectedTarget,
     pub closure_planning: crate::compiler::closure_plan::ClosurePlanning,
     pub binder_representations: crate::compiler::closure_plan::BinderRepresentationTable,
+    pub hidden_environment_effects:
+        crate::compiler::hidden_environment_effect::HiddenEnvironmentEffects,
     pub ownership_planning: crate::compiler::ownership::OwnershipPlanning,
     pub representations: RepresentationTable,
     pub constants: PrimaryMap<ConstantId, ConstantData>,
     pub abi_signatures: PrimaryMap<AbiSignatureId, AbiSignature>,
     pub functions: PrimaryMap<LirFunctionId, LirFunction>,
+    pub drop_glue_by_layout: cranelift_entity::SecondaryMap<ClosureLayoutId, Option<LirFunctionId>>,
     pub entry_point: Option<LirFunctionId>,
 }
 
 impl LirModule {
     pub fn new() -> Self {
-        Self::with_target_data_layout(TargetDataLayout::bootstrap_64())
+        Self::with_selected_target(SelectedTarget::bootstrap_host())
     }
 
     pub fn with_target_data_layout(target_data_layout: TargetDataLayout) -> Self {
-        let representations = RepresentationTable::bootstrap(&target_data_layout)
+        Self::with_selected_target(
+            SelectedTarget::bootstrap_for_layout(target_data_layout)
+                .expect("the target data layout must be valid"),
+        )
+    }
+
+    pub fn with_selected_target(selected_target: SelectedTarget) -> Self {
+        let representations = RepresentationTable::bootstrap(&selected_target.layout)
             .expect("the built-in target data layout must be valid");
         Self {
-            target_data_layout,
+            selected_target,
             closure_planning: crate::compiler::closure_plan::ClosurePlanning::new(),
             binder_representations: crate::compiler::closure_plan::BinderRepresentationTable::new(),
+            hidden_environment_effects:
+                crate::compiler::hidden_environment_effect::HiddenEnvironmentEffects::default(),
             ownership_planning: crate::compiler::ownership::OwnershipPlanning::new(),
             representations,
             constants: PrimaryMap::new(),
             abi_signatures: PrimaryMap::new(),
             functions: PrimaryMap::new(),
+            drop_glue_by_layout: cranelift_entity::SecondaryMap::new(),
             entry_point: None,
         }
+    }
+
+    pub fn target_data_layout(&self) -> &TargetDataLayout {
+        &self.selected_target.layout
     }
 }
 
@@ -56,6 +73,7 @@ pub struct BuiltinRepresentations {
     pub managed_environment: RepresentationId,
     pub borrowed_environment: RepresentationId,
     pub static_environment: RepresentationId,
+    pub dropping_environment: RepresentationId,
 }
 
 #[derive(Clone, Debug)]
@@ -117,6 +135,12 @@ impl RepresentationTable {
             OwnershipClass::BorrowableReference,
             target,
         )?;
+        let dropping_environment = Self::push_scalar(
+            &mut entries,
+            LirType::DroppingEnvironmentRef,
+            OwnershipClass::BorrowableReference,
+            target,
+        )?;
         Ok(Self {
             entries,
             builtins: BuiltinRepresentations {
@@ -127,6 +151,7 @@ impl RepresentationTable {
                 managed_environment,
                 borrowed_environment,
                 static_environment,
+                dropping_environment,
             },
         })
     }

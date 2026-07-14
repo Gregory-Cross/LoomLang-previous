@@ -5,7 +5,7 @@ use crate::compiler::closure_plan::{
 use crate::compiler::errors::ClassificationError;
 use crate::compiler::lowering_plan::RepresentationId;
 use crate::compiler::ownership::OwnershipPlanning;
-use crate::compiler::target_layout::TargetDataLayout;
+use crate::compiler::target_layout::{SelectedTarget, TargetDataLayout};
 use crate::lir::module::{OwnershipClass, RepresentationTable};
 use crate::lir::types::{
     AbiParameter, AbiParameterRole, AbiResult, AbiSignature, LirType, ParameterOwnership,
@@ -33,20 +33,28 @@ pub struct UnclassifiedMonoCatModule {
 pub struct SignedMonoCatModule {
     module: MonoCatModule,
     structures: StructureGraph,
-    target_data_layout: TargetDataLayout,
+    selected_target: SelectedTarget,
     preliminary_closure_planning: PreliminaryClosurePlanning,
 }
 
 impl UnclassifiedMonoCatModule {
     pub fn into_signed(self) -> Result<SignedMonoCatModule, ClassificationError> {
-        self.into_signed_with_layout(TargetDataLayout::bootstrap_64())
+        self.into_signed_for_target(SelectedTarget::bootstrap_host())
     }
 
     pub fn into_signed_with_layout(
         self,
         target_data_layout: TargetDataLayout,
     ) -> Result<SignedMonoCatModule, ClassificationError> {
-        SignedMonoCatModule::try_new_with_layout(self.module, self.structures, target_data_layout)
+        let selected_target = SelectedTarget::bootstrap_for_layout(target_data_layout)?;
+        self.into_signed_for_target(selected_target)
+    }
+
+    pub fn into_signed_for_target(
+        self,
+        selected_target: SelectedTarget,
+    ) -> Result<SignedMonoCatModule, ClassificationError> {
+        SignedMonoCatModule::try_new_for_target(self.module, self.structures, selected_target)
     }
 }
 
@@ -55,13 +63,22 @@ impl SignedMonoCatModule {
         module: MonoCatModule,
         structures: StructureGraph,
     ) -> Result<Self, ClassificationError> {
-        Self::try_new_with_layout(module, structures, TargetDataLayout::bootstrap_64())
+        Self::try_new_for_target(module, structures, SelectedTarget::bootstrap_host())
     }
 
     pub fn try_new_with_layout(
         module: MonoCatModule,
         structures: StructureGraph,
         target_data_layout: TargetDataLayout,
+    ) -> Result<Self, ClassificationError> {
+        let selected_target = SelectedTarget::bootstrap_for_layout(target_data_layout)?;
+        Self::try_new_for_target(module, structures, selected_target)
+    }
+
+    pub fn try_new_for_target(
+        module: MonoCatModule,
+        structures: StructureGraph,
+        selected_target: SelectedTarget,
     ) -> Result<Self, ClassificationError> {
         for (definition_id, definition) in module.definitions.iter() {
             let signature = definition
@@ -78,7 +95,7 @@ impl SignedMonoCatModule {
         Ok(Self {
             module,
             structures,
-            target_data_layout,
+            selected_target,
             preliminary_closure_planning,
         })
     }
@@ -88,21 +105,22 @@ impl SignedMonoCatModule {
     ) -> (
         MonoCatModule,
         StructureGraph,
-        TargetDataLayout,
+        SelectedTarget,
         PreliminaryClosurePlanning,
     ) {
         (
             self.module,
             self.structures,
-            self.target_data_layout,
+            self.selected_target,
             self.preliminary_closure_planning,
         )
     }
 }
 
+#[derive(Clone)]
 pub struct LowerableMonoCatModule {
     pub module: MonoCatModule,
-    pub target_data_layout: TargetDataLayout,
+    pub selected_target: SelectedTarget,
     pub closure_planning: ClosurePlanning,
     pub binder_representations: BinderRepresentationTable,
     pub ownership_planning: OwnershipPlanning,
@@ -139,9 +157,10 @@ impl RepresentationClassifier {
         let mut function_abis = SecondaryMap::new();
         let mut structure_representations = SecondaryMap::new();
         let mut sums = SecondaryMap::new();
-        let (module, structures, target_data_layout, preliminary_closure_planning) =
+        let (module, structures, selected_target, preliminary_closure_planning) =
             input.into_parts();
-        let mut representations = RepresentationTable::bootstrap(&target_data_layout)?;
+        let target_data_layout = &selected_target.layout;
+        let mut representations = RepresentationTable::bootstrap(target_data_layout)?;
         let mut source_components: SecondaryMap<DefId, Option<Vec<CaptureSource>>> =
             SecondaryMap::new();
 
@@ -155,7 +174,7 @@ impl RepresentationClassifier {
                 &structures,
                 &mut structure_representations,
                 &mut representations,
-                &target_data_layout,
+                target_data_layout,
                 &mut sums,
             )?;
             let returns = classifier.classify_structure(
@@ -163,7 +182,7 @@ impl RepresentationClassifier {
                 &structures,
                 &mut structure_representations,
                 &mut representations,
-                &target_data_layout,
+                target_data_layout,
                 &mut sums,
             )?;
             source_components[def_id] = Some(
@@ -233,7 +252,7 @@ impl RepresentationClassifier {
             preliminary_closure_planning,
             &source_components,
             &representations,
-            &target_data_layout,
+            target_data_layout,
         )?;
         // A non-capturing root materializes an immortal static callable. Its
         // physical type is still EnvironmentRef, but it produces no ownership
@@ -261,7 +280,7 @@ impl RepresentationClassifier {
 
         Ok(LowerableMonoCatModule {
             module,
-            target_data_layout,
+            selected_target,
             closure_planning,
             binder_representations,
             ownership_planning,

@@ -1,0 +1,1056 @@
+use crate::compiler::lowering_plan::RepresentationId;
+use crate::compiler::target_layout::{SelectedTarget, TargetLayoutFingerprint};
+use crate::lir::function::{FunctionOrigin, LirCallingConvention, NativeEnvironmentOrigin};
+use crate::lir::ids::{
+    AbiSignatureId, BackendBlockId, BackendInstId, BackendValueId, CaptureFieldId, ClosureLayoutId,
+    LirFunctionId, RcAllocationDescriptorId, StackEnvironmentSlot, StaticEnvironmentId,
+};
+use crate::lir::inst::{IntCondition, PoisonReason};
+use crate::lir::types::{
+    AbiParameterRole, AbiSignature, LirType, ParameterOwnership, ResultOwnership,
+};
+use crate::pcg::arena::SourceAnchor;
+use cranelift_entity::{PrimaryMap, SecondaryMap};
+use smallvec::SmallVec;
+use std::collections::{HashMap, HashSet};
+
+pub struct BackendLegalLirModule {
+    target_fingerprint: TargetLayoutFingerprint,
+    pub functions: PrimaryMap<LirFunctionId, BackendLegalFunction>,
+    pub frame_plans: FunctionFramePlanTable,
+    pub descriptors: RcAllocationDescriptorTable,
+    pub descriptor_by_layout: SecondaryMap<ClosureLayoutId, Option<RcAllocationDescriptorId>>,
+    pub static_environments: StaticEnvironmentTable,
+    pub physical_layouts: PrimaryMap<ClosureLayoutId, crate::lir::types::PhysicalClosureLayout>,
+    pub abi_signatures: PrimaryMap<AbiSignatureId, AbiSignature>,
+    pub function_ref_representation: RepresentationId,
+    pub entry_point: Option<LirFunctionId>,
+}
+
+impl BackendLegalLirModule {
+    pub(crate) fn new(
+        target_fingerprint: TargetLayoutFingerprint,
+        function_ref_representation: RepresentationId,
+    ) -> Self {
+        Self {
+            target_fingerprint,
+            functions: PrimaryMap::new(),
+            frame_plans: SecondaryMap::new(),
+            descriptors: PrimaryMap::new(),
+            descriptor_by_layout: SecondaryMap::new(),
+            static_environments: PrimaryMap::new(),
+            physical_layouts: PrimaryMap::new(),
+            abi_signatures: PrimaryMap::new(),
+            function_ref_representation,
+            entry_point: None,
+        }
+    }
+
+    pub fn target_fingerprint(&self) -> TargetLayoutFingerprint {
+        self.target_fingerprint
+    }
+
+    pub fn validate_for_target(&self, target: &SelectedTarget) -> anyhow::Result<()> {
+        BackendLegalValidator::validate(self, target)
+    }
+}
+
+pub type FunctionFramePlanTable = SecondaryMap<LirFunctionId, Option<BackendFramePlan>>;
+pub type RcAllocationDescriptorTable = PrimaryMap<RcAllocationDescriptorId, RcAllocationDescriptor>;
+pub type StaticEnvironmentTable = PrimaryMap<StaticEnvironmentId, StaticEnvironment>;
+
+#[derive(Clone, Debug)]
+pub struct BackendFramePlan {
+    pub slots: SecondaryMap<StackEnvironmentSlot, Option<StackEnvironmentSlotLayout>>,
+}
+
+impl BackendFramePlan {
+    pub fn new() -> Self {
+        Self {
+            slots: SecondaryMap::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StackEnvironmentSlotLayout {
+    pub layout: ClosureLayoutId,
+    pub size: u32,
+    pub alignment: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RcAllocationDescriptor {
+    pub layout: ClosureLayoutId,
+    pub payload_size: u32,
+    pub payload_alignment: u32,
+    pub drop_glue: Option<LirFunctionId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StaticEnvironment {
+    /// The bootstrap backend uses one runtime-owned immortal, zero-payload
+    /// environment for all noncapturing callables.
+    pub payload_size: u32,
+}
+
+pub struct BackendLegalFunction {
+    pub origin: FunctionOrigin,
+    pub calling_convention: LirCallingConvention,
+    pub name: String,
+    pub abi_signature: AbiSignature,
+    /// Fully physical boundary contract. User callables occupy two native
+    /// components even while SSA keeps them grouped as a `Callable` capability.
+    pub physical_abi: BackendAbiSignature,
+    pub provenance: SourceAnchor,
+    pub blocks: PrimaryMap<BackendBlockId, BackendBlock>,
+    pub instructions: PrimaryMap<BackendInstId, BackendInstructionData>,
+    pub values: PrimaryMap<BackendValueId, BackendValueData>,
+    pub entry_block: Option<BackendBlockId>,
+}
+
+impl BackendLegalFunction {
+    pub(crate) fn new_from(
+        source: &crate::lir::function::LirFunction,
+        function_ref_representation: RepresentationId,
+    ) -> Self {
+        Self {
+            origin: source.origin,
+            calling_convention: source.calling_convention,
+            name: source.name.clone(),
+            abi_signature: source.abi_signature.clone(),
+            physical_abi: BackendAbiSignature::from_logical(
+                &source.abi_signature,
+                function_ref_representation,
+            ),
+            provenance: source.provenance.clone(),
+            blocks: PrimaryMap::new(),
+            instructions: PrimaryMap::new(),
+            values: PrimaryMap::new(),
+            entry_block: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackendAbiSignature {
+    pub params: Vec<BackendAbiParameter>,
+    pub returns: Vec<BackendAbiResult>,
+}
+
+impl BackendAbiSignature {
+    fn from_logical(signature: &AbiSignature, function_ref: RepresentationId) -> Self {
+        Self {
+            params: signature
+                .params
+                .iter()
+                .map(|parameter| BackendAbiParameter {
+                    components: physical_components(
+                        parameter.ty,
+                        parameter.representation,
+                        parameter.role == AbiParameterRole::User,
+                        function_ref,
+                    ),
+                    role: parameter.role.clone(),
+                    ownership: parameter.ownership,
+                })
+                .collect(),
+            returns: signature
+                .returns
+                .iter()
+                .map(|result| BackendAbiResult {
+                    components: physical_components(
+                        result.ty,
+                        result.representation,
+                        result.ty == LirType::EnvironmentRef,
+                        function_ref,
+                    ),
+                    ownership: result.ownership,
+                })
+                .collect(),
+        }
+    }
+}
+
+fn physical_components(
+    ty: LirType,
+    representation: RepresentationId,
+    callable: bool,
+    function_ref: RepresentationId,
+) -> SmallVec<[BackendAbiComponent; 2]> {
+    if ty == LirType::EnvironmentRef && callable {
+        smallvec::smallvec![
+            BackendAbiComponent {
+                ty: LirType::FunctionRef,
+                representation: function_ref,
+            },
+            BackendAbiComponent { ty, representation },
+        ]
+    } else {
+        smallvec::smallvec![BackendAbiComponent { ty, representation }]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BackendAbiComponent {
+    pub ty: LirType,
+    pub representation: RepresentationId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackendAbiParameter {
+    pub components: SmallVec<[BackendAbiComponent; 2]>,
+    pub role: AbiParameterRole,
+    pub ownership: ParameterOwnership,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackendAbiResult {
+    pub components: SmallVec<[BackendAbiComponent; 2]>,
+    pub ownership: ResultOwnership,
+}
+
+pub struct BackendBlock {
+    pub params: SmallVec<[BackendValueId; 4]>,
+    pub instructions: Vec<BackendInstId>,
+    pub terminator: Option<BackendTerminator>,
+}
+
+impl BackendBlock {
+    pub(crate) fn new() -> Self {
+        Self {
+            params: SmallVec::new(),
+            instructions: Vec::new(),
+            terminator: None,
+        }
+    }
+}
+
+pub struct BackendInstructionData {
+    pub operation: BackendInstruction,
+    pub results: SmallVec<[BackendValueId; 2]>,
+    pub provenance: SourceAnchor,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackendValueKind {
+    Scalar(LirType),
+    FunctionRef,
+    Callable {
+        origin: Option<NativeEnvironmentOrigin>,
+    },
+    RawHeapEnvironment {
+        descriptor: RcAllocationDescriptorId,
+        layout: ClosureLayoutId,
+    },
+    RawStackEnvironment {
+        slot: StackEnvironmentSlot,
+        layout: ClosureLayoutId,
+    },
+    PublishedEnvironment {
+        origin: Option<NativeEnvironmentOrigin>,
+    },
+    DroppingEnvironment {
+        layout: ClosureLayoutId,
+    },
+}
+
+pub struct BackendValueData {
+    pub representation: RepresentationId,
+    pub kind: BackendValueKind,
+    pub definition: BackendValueDefinition,
+    pub provenance: SourceAnchor,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackendValueDefinition {
+    BlockParameter {
+        block: BackendBlockId,
+        index: u16,
+    },
+    InstructionResult {
+        instruction: BackendInstId,
+        index: u16,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BackendInstruction {
+    Poison {
+        ty: LirType,
+        reason: PoisonReason,
+    },
+    IConst {
+        value: i64,
+    },
+    IAdd {
+        lhs: BackendValueId,
+        rhs: BackendValueId,
+    },
+    ISub {
+        lhs: BackendValueId,
+        rhs: BackendValueId,
+    },
+    IMul {
+        lhs: BackendValueId,
+        rhs: BackendValueId,
+    },
+    IDiv {
+        lhs: BackendValueId,
+        rhs: BackendValueId,
+    },
+    IMod {
+        lhs: BackendValueId,
+        rhs: BackendValueId,
+    },
+    ICmp {
+        cond: IntCondition,
+        lhs: BackendValueId,
+        rhs: BackendValueId,
+    },
+    Load {
+        address: BackendValueId,
+        offset: i32,
+        ty: LirType,
+    },
+    Store {
+        address: BackendValueId,
+        offset: i32,
+        value: BackendValueId,
+    },
+    CallStatic {
+        function: LirFunctionId,
+        args: SmallVec<[BackendValueId; 4]>,
+    },
+    CallIndirect {
+        callee: BackendValueId,
+        signature: AbiSignatureId,
+        arguments: SmallVec<[BackendValueId; 4]>,
+    },
+    FunctionRef {
+        function: LirFunctionId,
+    },
+    ImmortalStaticEnvironment {
+        static_environment: StaticEnvironmentId,
+    },
+    BeginStackEnvironment {
+        slot: StackEnvironmentSlot,
+        layout: ClosureLayoutId,
+    },
+    AllocateEnvironment {
+        descriptor: RcAllocationDescriptorId,
+    },
+    StoreOwnedCapture {
+        raw: BackendValueId,
+        field: CaptureFieldId,
+        offset: u32,
+        representation: RepresentationId,
+        value: BackendValueId,
+    },
+    StoreBorrowedCapture {
+        raw: BackendValueId,
+        field: CaptureFieldId,
+        offset: u32,
+        representation: RepresentationId,
+        value: BackendValueId,
+    },
+    StoreTrivialCapture {
+        raw: BackendValueId,
+        field: CaptureFieldId,
+        offset: u32,
+        representation: RepresentationId,
+        value: BackendValueId,
+    },
+    PublishHeapEnvironment {
+        raw: BackendValueId,
+        descriptor: RcAllocationDescriptorId,
+    },
+    PublishStackEnvironment {
+        raw: BackendValueId,
+        slot: StackEnvironmentSlot,
+    },
+    EndStackEnvironment {
+        slot: StackEnvironmentSlot,
+    },
+    AssembleCallable {
+        function: BackendValueId,
+        environment: BackendValueId,
+    },
+    CallableCode {
+        callable: BackendValueId,
+    },
+    CallableEnvironment {
+        callable: BackendValueId,
+    },
+    LoadEnvironmentField {
+        environment: BackendValueId,
+        layout: ClosureLayoutId,
+        field: CaptureFieldId,
+        offset: u32,
+        representation: RepresentationId,
+    },
+    TakeOwnedCaptureForDrop {
+        environment: BackendValueId,
+        layout: ClosureLayoutId,
+        field: CaptureFieldId,
+        offset: u32,
+        representation: RepresentationId,
+    },
+    Retain {
+        value: BackendValueId,
+    },
+    Release {
+        value: BackendValueId,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BackendTerminator {
+    Return {
+        values: SmallVec<[BackendValueId; 4]>,
+    },
+    Jump {
+        target: BackendBlockId,
+        args: SmallVec<[BackendValueId; 4]>,
+    },
+    Branch {
+        condition: BackendValueId,
+        then_target: BackendBlockId,
+        then_args: SmallVec<[BackendValueId; 4]>,
+        else_target: BackendBlockId,
+        else_args: SmallVec<[BackendValueId; 4]>,
+    },
+    Switch {
+        discriminant: BackendValueId,
+        arms: Vec<BackendSwitchArm>,
+        default_target: BackendBlockId,
+        default_args: SmallVec<[BackendValueId; 4]>,
+    },
+    Trap {
+        code: u32,
+    },
+    Unreachable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackendSwitchArm {
+    pub value: u64,
+    pub target: BackendBlockId,
+    pub args: SmallVec<[BackendValueId; 4]>,
+}
+
+struct RawState {
+    layout: ClosureLayoutId,
+    initialized: HashSet<CaptureFieldId>,
+    published: bool,
+}
+
+pub struct BackendLegalValidator;
+
+impl BackendLegalValidator {
+    pub fn validate(module: &BackendLegalLirModule, target: &SelectedTarget) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            module.target_fingerprint == target.fingerprint,
+            "backend-legal target fingerprint does not match selected target"
+        );
+        for (_, descriptor) in module.descriptors.iter() {
+            let layout = module
+                .physical_layouts
+                .get(descriptor.layout)
+                .ok_or_else(|| anyhow::anyhow!("RC descriptor has no physical layout"))?;
+            anyhow::ensure!(
+                descriptor.payload_size == layout.payload_size
+                    && descriptor.payload_alignment == layout.payload_alignment,
+                "RC descriptor size/alignment disagrees with its physical layout"
+            );
+            let drop_glue = descriptor.drop_glue.ok_or_else(|| {
+                anyhow::anyhow!("bootstrap RC descriptor has no generated drop callback")
+            })?;
+            anyhow::ensure!(
+                matches!(
+                    module.functions.get(drop_glue).map(|function| function.origin),
+                    Some(FunctionOrigin::DropGlue {
+                        layout: drop_layout,
+                        ..
+                    }) if drop_layout == descriptor.layout
+                ),
+                "RC descriptor drop callback has the wrong function origin/layout"
+            );
+        }
+        anyhow::ensure!(
+            module
+                .static_environments
+                .iter()
+                .all(|(_, environment)| environment.payload_size == 0),
+            "bootstrap immortal environment must have zero payload"
+        );
+        for (function_id, function) in module.functions.iter() {
+            anyhow::ensure!(
+                function.physical_abi
+                    == BackendAbiSignature::from_logical(
+                        &function.abi_signature,
+                        module.function_ref_representation,
+                    ),
+                "backend function physical ABI disagrees with its logical signature"
+            );
+            Self::validate_function(module, function_id, function)?;
+        }
+        Ok(())
+    }
+
+    fn validate_function(
+        module: &BackendLegalLirModule,
+        function_id: LirFunctionId,
+        function: &BackendLegalFunction,
+    ) -> anyhow::Result<()> {
+        let mut active_stack_slots = HashSet::new();
+        for (_, block) in function.blocks.iter() {
+            let mut raw_states: HashMap<BackendValueId, RawState> = HashMap::new();
+            for instruction_id in &block.instructions {
+                let instruction = &function.instructions[*instruction_id];
+                if raw_states.values().any(|state| !state.published) {
+                    let is_infallible_initialization = matches!(
+                        &instruction.operation,
+                        BackendInstruction::StoreOwnedCapture { .. }
+                            | BackendInstruction::StoreBorrowedCapture { .. }
+                            | BackendInstruction::StoreTrivialCapture { .. }
+                            | BackendInstruction::PublishHeapEnvironment { .. }
+                            | BackendInstruction::PublishStackEnvironment { .. }
+                    );
+                    anyhow::ensure!(
+                        is_infallible_initialization,
+                        "raw environment initialization region contains a fallible or unrelated operation"
+                    );
+                }
+                for operand in backend_operands(&instruction.operation) {
+                    if let Some(state) = raw_states.get(&operand) {
+                        let permitted = matches!(
+                            instruction.operation,
+                            BackendInstruction::StoreOwnedCapture { raw, .. }
+                                | BackendInstruction::StoreBorrowedCapture { raw, .. }
+                                | BackendInstruction::StoreTrivialCapture { raw, .. }
+                                | BackendInstruction::PublishHeapEnvironment { raw, .. }
+                                | BackendInstruction::PublishStackEnvironment { raw, .. }
+                                if raw == operand
+                        );
+                        anyhow::ensure!(
+                            permitted && !state.published,
+                            "raw environment has an illegal or post-publication use"
+                        );
+                    }
+                    if let BackendValueKind::PublishedEnvironment {
+                        origin: Some(NativeEnvironmentOrigin::Stack { slot, .. }),
+                    }
+                    | BackendValueKind::Callable {
+                        origin: Some(NativeEnvironmentOrigin::Stack { slot, .. }),
+                    } = function.values[operand].kind
+                    {
+                        anyhow::ensure!(
+                            active_stack_slots.contains(&slot),
+                            "published stack environment is used outside its slot lifetime"
+                        );
+                        let permitted = match &instruction.operation {
+                            BackendInstruction::AssembleCallable { environment, .. } => {
+                                *environment == operand
+                            }
+                            BackendInstruction::CallableCode { callable }
+                            | BackendInstruction::CallableEnvironment { callable } => {
+                                *callable == operand
+                            }
+                            BackendInstruction::CallStatic {
+                                function: callee,
+                                args,
+                            } => args
+                                .iter()
+                                .position(|value| *value == operand)
+                                .and_then(|index| {
+                                    module.functions.get(*callee).and_then(|function| {
+                                        function.abi_signature.params.get(index)
+                                    })
+                                })
+                                .is_some_and(|parameter| {
+                                    parameter.role
+                                        == crate::lir::types::AbiParameterRole::HiddenEnvironment
+                                }),
+                            BackendInstruction::CallIndirect {
+                                signature,
+                                arguments,
+                                ..
+                            } => arguments
+                                .iter()
+                                .position(|value| *value == operand)
+                                .and_then(|index| {
+                                    module
+                                        .abi_signatures
+                                        .get(*signature)
+                                        .and_then(|signature| signature.params.get(index))
+                                })
+                                .is_some_and(|parameter| {
+                                    parameter.role
+                                        == crate::lir::types::AbiParameterRole::HiddenEnvironment
+                                }),
+                            _ => false,
+                        };
+                        anyhow::ensure!(
+                            permitted,
+                            "stack environment reaches a non-hidden or ownership-bearing operation"
+                        );
+                    }
+                }
+
+                match &instruction.operation {
+                    BackendInstruction::AllocateEnvironment { descriptor } => {
+                        let raw = instruction.results[0];
+                        let BackendValueKind::RawHeapEnvironment {
+                            descriptor: result_descriptor,
+                            layout,
+                        } = function.values[raw].kind
+                        else {
+                            anyhow::bail!("heap allocation did not produce a raw heap capability")
+                        };
+                        let descriptor_data = module
+                            .descriptors
+                            .get(*descriptor)
+                            .ok_or_else(|| anyhow::anyhow!("heap allocation has no descriptor"))?;
+                        anyhow::ensure!(
+                            result_descriptor == *descriptor && descriptor_data.layout == layout,
+                            "heap raw capability disagrees with its descriptor"
+                        );
+                        raw_states.insert(
+                            raw,
+                            RawState {
+                                layout,
+                                initialized: HashSet::new(),
+                                published: false,
+                            },
+                        );
+                    }
+                    BackendInstruction::BeginStackEnvironment { slot, layout } => {
+                        let raw = instruction.results[0];
+                        anyhow::ensure!(
+                            matches!(
+                                function.values[raw].kind,
+                                BackendValueKind::RawStackEnvironment {
+                                    slot: result_slot,
+                                    layout: result_layout,
+                                } if result_slot == *slot && result_layout == *layout
+                            ),
+                            "stack begin did not produce its declared raw capability"
+                        );
+                        let declared = module.frame_plans[function_id]
+                            .as_ref()
+                            .and_then(|frame| frame.slots.get(*slot))
+                            .and_then(|layout| *layout)
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("stack begin references an undeclared frame slot")
+                            })?;
+                        anyhow::ensure!(
+                            declared.layout == *layout,
+                            "stack begin layout disagrees with its frame slot"
+                        );
+                        anyhow::ensure!(
+                            active_stack_slots.insert(*slot),
+                            "stack environment slot lifetime overlaps"
+                        );
+                        raw_states.insert(
+                            raw,
+                            RawState {
+                                layout: *layout,
+                                initialized: HashSet::new(),
+                                published: false,
+                            },
+                        );
+                    }
+                    BackendInstruction::StoreOwnedCapture { raw, field, .. }
+                    | BackendInstruction::StoreBorrowedCapture { raw, field, .. }
+                    | BackendInstruction::StoreTrivialCapture { raw, field, .. } => {
+                        let state = raw_states.get_mut(raw).ok_or_else(|| {
+                            anyhow::anyhow!("capture store has no local raw environment")
+                        })?;
+                        let field_data = module_layout_field(module, state.layout, *field)?;
+                        let stored_offset = match &instruction.operation {
+                            BackendInstruction::StoreOwnedCapture { offset, .. }
+                            | BackendInstruction::StoreBorrowedCapture { offset, .. }
+                            | BackendInstruction::StoreTrivialCapture { offset, .. } => *offset,
+                            _ => unreachable!(),
+                        };
+                        let stored_representation = match &instruction.operation {
+                            BackendInstruction::StoreOwnedCapture { representation, .. }
+                            | BackendInstruction::StoreBorrowedCapture { representation, .. }
+                            | BackendInstruction::StoreTrivialCapture { representation, .. } => {
+                                *representation
+                            }
+                            _ => unreachable!(),
+                        };
+                        let ownership_matches = matches!(
+                            (&instruction.operation, &field_data.ownership),
+                            (
+                                BackendInstruction::StoreOwnedCapture { .. },
+                                crate::lir::types::FieldOwnership::Owned
+                            ) | (
+                                BackendInstruction::StoreBorrowedCapture { .. },
+                                crate::lir::types::FieldOwnership::Borrowed
+                            ) | (
+                                BackendInstruction::StoreTrivialCapture { .. },
+                                crate::lir::types::FieldOwnership::Trivial
+                            )
+                        );
+                        anyhow::ensure!(
+                            ownership_matches,
+                            "capture store ownership disagrees with layout"
+                        );
+                        anyhow::ensure!(
+                            stored_offset == field_data.offset
+                                && stored_representation == field_data.representation,
+                            "capture store offset/representation disagrees with layout"
+                        );
+                        anyhow::ensure!(
+                            state.initialized.insert(*field),
+                            "capture field initialized twice"
+                        );
+                    }
+                    BackendInstruction::PublishHeapEnvironment { raw, descriptor } => {
+                        let state = raw_states.get_mut(raw).ok_or_else(|| {
+                            anyhow::anyhow!("publication has no local raw environment")
+                        })?;
+                        let expected = module_layout_fields(module, state.layout)?;
+                        anyhow::ensure!(
+                            state.initialized == expected,
+                            "environment published before exact initialization"
+                        );
+                        anyhow::ensure!(!state.published, "raw environment published twice");
+                        let descriptor_data = module
+                            .descriptors
+                            .get(*descriptor)
+                            .ok_or_else(|| anyhow::anyhow!("heap publication has no descriptor"))?;
+                        anyhow::ensure!(
+                            descriptor_data.layout == state.layout
+                                && matches!(
+                                    function.values[instruction.results[0]].kind,
+                                    BackendValueKind::PublishedEnvironment {
+                                        origin: Some(NativeEnvironmentOrigin::RcHeap)
+                                    }
+                                ),
+                            "heap publication disagrees with its descriptor or provenance"
+                        );
+                        state.published = true;
+                    }
+                    BackendInstruction::ImmortalStaticEnvironment { static_environment } => {
+                        anyhow::ensure!(
+                            module
+                                .static_environments
+                                .get(*static_environment)
+                                .is_some()
+                                && matches!(
+                                    function.values[instruction.results[0]].kind,
+                                    BackendValueKind::PublishedEnvironment {
+                                        origin: Some(NativeEnvironmentOrigin::ImmortalStatic)
+                                    }
+                                ),
+                            "immortal environment reference has no artifact-owned singleton"
+                        );
+                    }
+                    BackendInstruction::PublishStackEnvironment { raw, slot } => {
+                        let state = raw_states.get_mut(raw).ok_or_else(|| {
+                            anyhow::anyhow!("publication has no local raw environment")
+                        })?;
+                        let expected = module_layout_fields(module, state.layout)?;
+                        anyhow::ensure!(
+                            state.initialized == expected,
+                            "environment published before exact initialization"
+                        );
+                        anyhow::ensure!(!state.published, "raw environment published twice");
+                        anyhow::ensure!(
+                            matches!(
+                                function.values[instruction.results[0]].kind,
+                                BackendValueKind::PublishedEnvironment {
+                                    origin: Some(NativeEnvironmentOrigin::Stack {
+                                        owner,
+                                        slot: result_slot,
+                                    })
+                                } if owner == function_id && result_slot == *slot
+                            ),
+                            "stack publication loses its owner/slot provenance"
+                        );
+                        state.published = true;
+                    }
+                    BackendInstruction::EndStackEnvironment { slot } => {
+                        anyhow::ensure!(
+                            active_stack_slots.remove(slot),
+                            "stack slot ended while inactive"
+                        );
+                    }
+                    BackendInstruction::Retain { value }
+                    | BackendInstruction::Release { value } => {
+                        anyhow::ensure!(
+                            !matches!(
+                                function.values[*value].kind,
+                                BackendValueKind::PublishedEnvironment {
+                                    origin: Some(NativeEnvironmentOrigin::Stack { .. })
+                                }
+                            ),
+                            "RC operation applied to a stack environment"
+                        );
+                    }
+                    BackendInstruction::TakeOwnedCaptureForDrop {
+                        environment,
+                        layout,
+                        field,
+                        offset,
+                        representation,
+                        ..
+                    } => {
+                        anyhow::ensure!(
+                            matches!(
+                                function.origin,
+                                FunctionOrigin::DropGlue {
+                                    layout: origin_layout,
+                                    ..
+                                } if origin_layout == *layout
+                            ),
+                            "destructive field take appears outside matching drop glue"
+                        );
+                        let field_data = module_layout_field(module, *layout, *field)?;
+                        anyhow::ensure!(
+                            field_data.ownership == crate::lir::types::FieldOwnership::Owned
+                                && field_data.offset == *offset,
+                            "destructive field take disagrees with the owned layout field"
+                        );
+                        anyhow::ensure!(
+                            field_data.representation == *representation
+                                && matches!(
+                                    function.values[*environment].kind,
+                                    BackendValueKind::DroppingEnvironment {
+                                        layout: dropping_layout
+                                    } if dropping_layout == *layout
+                                ),
+                            "destructive field take has the wrong representation/capability"
+                        );
+                    }
+                    BackendInstruction::LoadEnvironmentField {
+                        environment,
+                        layout,
+                        field,
+                        offset,
+                        representation,
+                    } => {
+                        let field_data = module_layout_field(module, *layout, *field)?;
+                        anyhow::ensure!(
+                            field_data.offset == *offset
+                                && field_data.representation == *representation
+                                && matches!(
+                                    function.values[*environment].kind,
+                                    BackendValueKind::PublishedEnvironment { .. }
+                                ),
+                            "environment field load disagrees with its physical layout"
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            anyhow::ensure!(
+                raw_states.values().all(|state| state.published),
+                "raw environment was not published in its initialization block"
+            );
+            anyhow::ensure!(
+                active_stack_slots.is_empty(),
+                "stack slot lifetime crosses a block boundary"
+            );
+            if let Some(terminator) = &block.terminator {
+                for operand in backend_terminator_operands(terminator) {
+                    anyhow::ensure!(
+                        !matches!(
+                            function.values[operand].kind,
+                            BackendValueKind::RawHeapEnvironment { .. }
+                                | BackendValueKind::RawStackEnvironment { .. }
+                        ),
+                        "raw environment crosses a CFG edge"
+                    );
+                    anyhow::ensure!(
+                        !matches!(
+                            function.values[operand].kind,
+                            BackendValueKind::PublishedEnvironment {
+                                origin: Some(NativeEnvironmentOrigin::Stack { .. })
+                            } | BackendValueKind::Callable {
+                                origin: Some(NativeEnvironmentOrigin::Stack { .. })
+                            }
+                        ),
+                        "stack environment crosses a CFG edge or return"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub struct BackendLegalPrinter;
+
+impl BackendLegalPrinter {
+    pub fn print(module: &BackendLegalLirModule) -> String {
+        let mut out = format!(
+            "; Backend-Legal LIR\n; target-fingerprint: {:016x}\n\n",
+            module.target_fingerprint.0
+        );
+        for (descriptor, data) in module.descriptors.iter() {
+            out.push_str(&format!(
+                "descriptor {}: layout={} size={} align={} drop={:?}\n",
+                descriptor.as_u32(),
+                data.layout.as_u32(),
+                data.payload_size,
+                data.payload_alignment,
+                data.drop_glue.map(|function| function.as_u32())
+            ));
+        }
+        for (function, frame) in module.frame_plans.iter() {
+            let Some(frame) = frame else { continue };
+            for (slot, layout) in frame.slots.iter() {
+                let Some(layout) = layout else { continue };
+                out.push_str(&format!(
+                    "frame {} slot {}: layout={} size={} align={}\n",
+                    function.as_u32(),
+                    slot.as_u32(),
+                    layout.layout.as_u32(),
+                    layout.size,
+                    layout.alignment
+                ));
+            }
+        }
+        out.push('\n');
+        for (function_id, function) in module.functions.iter() {
+            out.push_str(&format!(
+                "function {} %{} origin={:?} cc={:?}\n",
+                function_id.as_u32(),
+                function.name,
+                function.origin,
+                function.calling_convention
+            ));
+            out.push_str(&format!("  physical-abi: {:?}\n", function.physical_abi));
+            for (block_id, block) in function.blocks.iter() {
+                out.push_str(&format!("  block {}", block_id.as_u32()));
+                for parameter in &block.params {
+                    out.push_str(&format!(
+                        " %{}:{:?}",
+                        parameter.as_u32(),
+                        function.values[*parameter].kind
+                    ));
+                }
+                out.push('\n');
+                for instruction in &block.instructions {
+                    let data = &function.instructions[*instruction];
+                    let results = data
+                        .results
+                        .iter()
+                        .map(|value| {
+                            format!("%{}:{:?}", value.as_u32(), function.values[*value].kind)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    if results.is_empty() {
+                        out.push_str(&format!("    {:?}\n", data.operation));
+                    } else {
+                        out.push_str(&format!("    {} = {:?}\n", results, data.operation));
+                    }
+                }
+                out.push_str(&format!("    {:?}\n", block.terminator));
+            }
+            out.push('\n');
+        }
+        while out.ends_with("\n\n") {
+            out.pop();
+        }
+        out
+    }
+}
+
+fn module_layout_field(
+    module: &BackendLegalLirModule,
+    layout: ClosureLayoutId,
+    field: CaptureFieldId,
+) -> anyhow::Result<crate::lir::types::ClosureField> {
+    module
+        .physical_layouts
+        .get(layout)
+        .and_then(|layout| layout.fields.get(field.as_u32() as usize))
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("backend-legal layout field is unavailable"))
+}
+
+fn module_layout_fields(
+    module: &BackendLegalLirModule,
+    layout: ClosureLayoutId,
+) -> anyhow::Result<HashSet<CaptureFieldId>> {
+    module
+        .physical_layouts
+        .get(layout)
+        .map(|layout| layout.fields.iter().map(|field| field.capture).collect())
+        .ok_or_else(|| anyhow::anyhow!("backend-legal layout is unavailable"))
+}
+
+fn backend_operands(instruction: &BackendInstruction) -> Vec<BackendValueId> {
+    match instruction {
+        BackendInstruction::Poison { .. }
+        | BackendInstruction::IConst { .. }
+        | BackendInstruction::FunctionRef { .. }
+        | BackendInstruction::ImmortalStaticEnvironment { .. }
+        | BackendInstruction::BeginStackEnvironment { .. }
+        | BackendInstruction::AllocateEnvironment { .. }
+        | BackendInstruction::EndStackEnvironment { .. } => Vec::new(),
+        BackendInstruction::IAdd { lhs, rhs }
+        | BackendInstruction::ISub { lhs, rhs }
+        | BackendInstruction::IMul { lhs, rhs }
+        | BackendInstruction::IDiv { lhs, rhs }
+        | BackendInstruction::IMod { lhs, rhs }
+        | BackendInstruction::ICmp { lhs, rhs, .. } => vec![*lhs, *rhs],
+        BackendInstruction::Load { address, .. } => vec![*address],
+        BackendInstruction::Store { address, value, .. } => vec![*address, *value],
+        BackendInstruction::CallStatic { args, .. } => args.to_vec(),
+        BackendInstruction::CallIndirect {
+            callee, arguments, ..
+        } => std::iter::once(*callee)
+            .chain(arguments.iter().copied())
+            .collect(),
+        BackendInstruction::StoreOwnedCapture { raw, value, .. }
+        | BackendInstruction::StoreBorrowedCapture { raw, value, .. }
+        | BackendInstruction::StoreTrivialCapture { raw, value, .. } => vec![*raw, *value],
+        BackendInstruction::PublishHeapEnvironment { raw, .. }
+        | BackendInstruction::PublishStackEnvironment { raw, .. } => vec![*raw],
+        BackendInstruction::AssembleCallable {
+            function,
+            environment,
+        } => vec![*function, *environment],
+        BackendInstruction::CallableCode { callable }
+        | BackendInstruction::CallableEnvironment { callable } => vec![*callable],
+        BackendInstruction::LoadEnvironmentField { environment, .. }
+        | BackendInstruction::TakeOwnedCaptureForDrop { environment, .. } => vec![*environment],
+        BackendInstruction::Retain { value } | BackendInstruction::Release { value } => {
+            vec![*value]
+        }
+    }
+}
+
+fn backend_terminator_operands(terminator: &BackendTerminator) -> Vec<BackendValueId> {
+    match terminator {
+        BackendTerminator::Return { values } => values.to_vec(),
+        BackendTerminator::Jump { args, .. } => args.to_vec(),
+        BackendTerminator::Branch {
+            condition,
+            then_args,
+            else_args,
+            ..
+        } => std::iter::once(*condition)
+            .chain(then_args.iter().copied())
+            .chain(else_args.iter().copied())
+            .collect(),
+        BackendTerminator::Switch {
+            discriminant,
+            arms,
+            default_args,
+            ..
+        } => std::iter::once(*discriminant)
+            .chain(arms.iter().flat_map(|arm| arm.args.iter().copied()))
+            .chain(default_args.iter().copied())
+            .collect(),
+        BackendTerminator::Trap { .. } | BackendTerminator::Unreachable => Vec::new(),
+    }
+}

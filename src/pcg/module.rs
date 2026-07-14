@@ -3,7 +3,7 @@ use crate::pcg::ids::{DefId, MonoCatId};
 use cranelift_entity::PrimaryMap;
 
 /// Represents a fully resolved, point-free module of definitions.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct MonoCatModule {
     /// The global pool of categorical nodes composing the definitions
     pub graph: MonoCatGraph,

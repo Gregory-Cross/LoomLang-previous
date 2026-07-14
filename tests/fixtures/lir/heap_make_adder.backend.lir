@@ -1,0 +1,38 @@
+; Backend-Legal LIR
+; target-fingerprint: 5bafeab03e051d05
+
+descriptor 0: layout=1 size=16 align=8 drop=Some(3)
+
+function 0 %make_adder origin=Source(def0) cc=LoomInternal
+  physical-abi: BackendAbiSignature { params: [], returns: [BackendAbiResult { components: [BackendAbiComponent { ty: FunctionRef, representation: repr3 }, BackendAbiComponent { ty: EnvironmentRef, representation: repr6 }], ownership: Trivial }] }
+  block 0
+    %0:FunctionRef = FunctionRef { function: lir_func1 }
+    %1:PublishedEnvironment { origin: Some(ImmortalStatic) } = ImmortalStaticEnvironment { static_environment: static_environment0 }
+    %2:Callable { origin: Some(ImmortalStatic) } = AssembleCallable { function: backend_val0, environment: backend_val1 }
+    Some(Return { values: [backend_val2] })
+
+function 1 %closure_7 origin=ClosureHelper { helper: def1 } cc=ClosureEntry
+  physical-abi: BackendAbiSignature { params: [BackendAbiParameter { components: [BackendAbiComponent { ty: EnvironmentRef, representation: repr5 }], role: HiddenEnvironment, ownership: Borrowed }, BackendAbiParameter { components: [BackendAbiComponent { ty: I64, representation: repr1 }], role: User, ownership: Trivial }], returns: [BackendAbiResult { components: [BackendAbiComponent { ty: FunctionRef, representation: repr3 }, BackendAbiComponent { ty: EnvironmentRef, representation: repr4 }], ownership: Produced }] }
+  block 0 %0:PublishedEnvironment { origin: None } %1:Scalar(I64)
+    %2:FunctionRef = FunctionRef { function: lir_func2 }
+    %3:PublishedEnvironment { origin: None } = Retain { value: backend_val0 }
+    %4:RawHeapEnvironment { descriptor: rc_descriptor0, layout: closure_layout1 } = AllocateEnvironment { descriptor: rc_descriptor0 }
+    StoreOwnedCapture { raw: backend_val4, field: capture_field0, offset: 0, representation: repr4, value: backend_val3 }
+    StoreTrivialCapture { raw: backend_val4, field: capture_field1, offset: 8, representation: repr1, value: backend_val1 }
+    %5:PublishedEnvironment { origin: Some(RcHeap) } = PublishHeapEnvironment { raw: backend_val4, descriptor: rc_descriptor0 }
+    %6:Callable { origin: Some(RcHeap) } = AssembleCallable { function: backend_val2, environment: backend_val5 }
+    Some(Return { values: [backend_val6] })
+
+function 2 %closure_6 origin=ClosureHelper { helper: def2 } cc=ClosureEntry
+  physical-abi: BackendAbiSignature { params: [BackendAbiParameter { components: [BackendAbiComponent { ty: EnvironmentRef, representation: repr5 }], role: HiddenEnvironment, ownership: Borrowed }, BackendAbiParameter { components: [BackendAbiComponent { ty: I64, representation: repr1 }], role: User, ownership: Trivial }], returns: [BackendAbiResult { components: [BackendAbiComponent { ty: I64, representation: repr1 }], ownership: Trivial }] }
+  block 0 %0:PublishedEnvironment { origin: None } %1:Scalar(I64)
+    %2:Scalar(I64) = LoadEnvironmentField { environment: backend_val0, layout: closure_layout1, field: capture_field1, offset: 8, representation: repr1 }
+    %3:Scalar(I64) = IAdd { lhs: backend_val2, rhs: backend_val1 }
+    Some(Return { values: [backend_val3] })
+
+function 3 %drop.environment.1 origin=DropGlue { drop_plan: drop_plan0, layout: closure_layout1 } cc=RuntimeCallback
+  physical-abi: BackendAbiSignature { params: [BackendAbiParameter { components: [BackendAbiComponent { ty: DroppingEnvironmentRef, representation: repr7 }], role: User, ownership: Borrowed }], returns: [] }
+  block 0 %0:DroppingEnvironment { layout: closure_layout1 }
+    %1:PublishedEnvironment { origin: None } = TakeOwnedCaptureForDrop { environment: backend_val0, layout: closure_layout1, field: capture_field0, offset: 0, representation: repr4 }
+    Release { value: backend_val1 }
+    Some(Return { values: [] })

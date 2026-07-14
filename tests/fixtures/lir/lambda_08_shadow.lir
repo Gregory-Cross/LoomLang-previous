@@ -10,7 +10,7 @@ abi: () -> (AbiResult { ty: EnvironmentRef, representation: repr6, ownership: Tr
 function %test_lambda_08_shadow() -> (AbiResult { ty: EnvironmentRef, representation: repr6, ownership: Trivial }) {
 block0():
     %val0 = function_ref 1
-    %val1 = make_environment plan(0) layout(0; size=8, align=8, fields=[]) storage(Static) captures(%val0)
+    %val1 = make_environment plan(0) layout(0; size=0, align=1, fields=[]) storage(Static) captures(%val0)
     return %val1
 
 }
@@ -24,7 +24,7 @@ function %closure_1(AbiParameter { ty: EnvironmentRef, representation: repr5, ro
 block0(%val0, %val1):
     %val2 = function_ref 2
     %val3 = retain %val0
-    %val4 = make_environment plan(1) layout(1; size=24, align=8, fields=[field0@8:Owned, field1@16:Trivial]) storage(RcHeap) captures(%val2, %val3, %val1)
+    %val4 = make_environment plan(1) layout(1; size=16, align=8, fields=[field0@0:Owned, field1@8:Trivial]) storage(RcHeap) captures(%val2, %val3, %val1)
     return %val4
 
 }
@@ -37,6 +37,19 @@ abi: (AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvi
 function %closure_0(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial }) {
 block0(%val0, %val1):
     return %val1
+
+}
+
+origin: DropGlue { drop_plan: drop_plan0, layout: closure_layout1 }
+function: lir_func3
+linkage: internal
+semantic: generated
+abi: (AbiParameter { ty: DroppingEnvironmentRef, representation: repr7, role: User, ownership: Borrowed }) -> ()
+function %drop.environment.1(AbiParameter { ty: DroppingEnvironmentRef, representation: repr7, role: User, ownership: Borrowed }) -> () {
+block0(%val0):
+    %val1 = take_owned_capture_for_drop %val0, field0
+    release %val1
+    return
 
 }
 
