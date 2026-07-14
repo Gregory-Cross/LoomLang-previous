@@ -1,0 +1,2 @@
+fn{divide_by_four, {value},
+    div{value, 4}}

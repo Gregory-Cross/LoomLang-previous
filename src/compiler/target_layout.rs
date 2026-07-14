@@ -29,6 +29,7 @@ pub struct TargetTriple(pub String);
 pub enum NativeCallingConvention {
     SystemV,
     WindowsFastcall,
+    AppleAarch64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -52,6 +53,11 @@ pub enum LayoutError {
 
     #[error("unsupported physical LIR type {0:?}")]
     UnsupportedType(LirType),
+
+    #[error(
+        "selected target fingerprint does not match its triple, layout, and calling convention"
+    )]
+    CorruptTargetFingerprint,
 }
 
 impl TargetDataLayout {
@@ -114,7 +120,7 @@ impl SelectedTarget {
         validate_alignment(layout.machine_i64.alignment)?;
         validate_alignment(layout.boolean.alignment)?;
         validate_alignment(layout.maximum_aggregate_alignment)?;
-        let fingerprint = fingerprint_layout(&layout);
+        let fingerprint = fingerprint_target(&triple, &layout, default_calling_convention);
         Ok(Self {
             triple,
             layout,
@@ -124,17 +130,21 @@ impl SelectedTarget {
     }
 
     pub fn bootstrap_host() -> Self {
-        let calling_convention = if cfg!(target_os = "windows") {
-            NativeCallingConvention::WindowsFastcall
-        } else {
-            NativeCallingConvention::SystemV
+        let triple = target_lexicon::Triple::host();
+        let calling_convention = match triple.default_calling_convention() {
+            Ok(target_lexicon::CallingConvention::SystemV) | Err(()) => {
+                NativeCallingConvention::SystemV
+            }
+            Ok(target_lexicon::CallingConvention::WindowsFastcall) => {
+                NativeCallingConvention::WindowsFastcall
+            }
+            Ok(target_lexicon::CallingConvention::AppleAarch64) => {
+                NativeCallingConvention::AppleAarch64
+            }
+            Ok(other) => panic!("unsupported bootstrap host calling convention {other:?}"),
         };
         Self::new(
-            TargetTriple(format!(
-                "{}-unknown-{}",
-                std::env::consts::ARCH,
-                std::env::consts::OS
-            )),
+            TargetTriple(triple.to_string()),
             TargetDataLayout::bootstrap_64(),
             calling_convention,
         )
@@ -147,6 +157,19 @@ impl SelectedTarget {
             layout,
             NativeCallingConvention::SystemV,
         )
+    }
+
+    pub fn validate_integrity(&self) -> Result<(), LayoutError> {
+        validate_alignment(self.layout.pointer_alignment)?;
+        validate_alignment(self.layout.machine_i64.alignment)?;
+        validate_alignment(self.layout.boolean.alignment)?;
+        validate_alignment(self.layout.maximum_aggregate_alignment)?;
+        if self.fingerprint
+            != fingerprint_target(&self.triple, &self.layout, self.default_calling_convention)
+        {
+            return Err(LayoutError::CorruptTargetFingerprint);
+        }
+        Ok(())
     }
 }
 
@@ -172,6 +195,29 @@ pub fn fingerprint_layout(layout: &TargetDataLayout) -> TargetLayoutFingerprint 
         Endianness::Little => 0,
         Endianness::Big => 1,
     });
+    TargetLayoutFingerprint(hash)
+}
+
+pub fn fingerprint_target(
+    triple: &TargetTriple,
+    layout: &TargetDataLayout,
+    calling_convention: NativeCallingConvention,
+) -> TargetLayoutFingerprint {
+    let mut hash = fingerprint_layout(layout).0;
+    for byte in triple
+        .0
+        .as_bytes()
+        .iter()
+        .copied()
+        .chain([match calling_convention {
+            NativeCallingConvention::SystemV => 0,
+            NativeCallingConvention::WindowsFastcall => 1,
+            NativeCallingConvention::AppleAarch64 => 2,
+        }])
+    {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
     TargetLayoutFingerprint(hash)
 }
 
@@ -209,5 +255,43 @@ mod tests {
         second.boolean.alignment = 2;
         assert_ne!(fingerprint_layout(&first), fingerprint_layout(&second));
         assert_eq!(fingerprint_layout(&first), fingerprint_layout(&first));
+    }
+
+    #[test]
+    fn selected_target_fingerprint_includes_triple_and_calling_convention() {
+        let layout = TargetDataLayout::bootstrap_64();
+        let baseline = SelectedTarget::new(
+            TargetTriple("x86_64-unknown-linux-gnu".into()),
+            layout.clone(),
+            NativeCallingConvention::SystemV,
+        )
+        .unwrap();
+        let different_triple = SelectedTarget::new(
+            TargetTriple("x86_64-unknown-freebsd".into()),
+            layout.clone(),
+            NativeCallingConvention::SystemV,
+        )
+        .unwrap();
+        let different_calling_convention = SelectedTarget::new(
+            TargetTriple("x86_64-unknown-linux-gnu".into()),
+            layout,
+            NativeCallingConvention::WindowsFastcall,
+        )
+        .unwrap();
+        assert_ne!(baseline.fingerprint, different_triple.fingerprint);
+        assert_ne!(
+            baseline.fingerprint,
+            different_calling_convention.fingerprint
+        );
+    }
+
+    #[test]
+    fn selected_target_integrity_rejects_a_stale_cached_fingerprint() {
+        let mut target = SelectedTarget::bootstrap_host();
+        target.layout.boolean.alignment = 2;
+        assert_eq!(
+            target.validate_integrity(),
+            Err(LayoutError::CorruptTargetFingerprint)
+        );
     }
 }

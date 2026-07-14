@@ -1,0 +1,804 @@
+use super::abi;
+use super::{NativeJitError, NativeJitResult};
+use crate::compiler::lowering_plan::{PassingMode, RepresentationId};
+use crate::compiler::target_layout::align_up;
+use crate::lir::backend_legal::{
+    BackendAbiComponent, BackendInstruction, BackendInstructionData, BackendLegalFunction,
+    BackendLegalLirModule, BackendTerminator, BackendValueData, BackendValueDefinition,
+    BackendValueKind,
+};
+use crate::lir::function::{FunctionOrigin, LirCallingConvention};
+use crate::lir::ids::{BackendBlockId, BackendInstId, BackendValueId, LirFunctionId};
+use crate::lir::types::LirType;
+use cranelift_codegen::ir::TrapCode;
+use std::collections::HashSet;
+
+/// Validate the complete Sprint 8A contract before a `JITModule` is allocated.
+///
+/// Storage legalization deliberately leaves the backend-legal artifact rich
+/// enough for later native phases. Sprint 8A only accepts the scalar/direct
+/// subset, so this pass both rejects deferred operations and verifies every
+/// structural and physical-ABI assumption made by the Cranelift emitter.
+pub(crate) fn validate(source: &BackendLegalLirModule) -> NativeJitResult<()> {
+    validate_module_scope(source)?;
+    validate_representations(source)?;
+    validate_abi_component(
+        source,
+        BackendAbiComponent {
+            ty: LirType::FunctionRef,
+            representation: source.function_ref_representation,
+        },
+        "module function-reference representation",
+    )?;
+
+    if let Some(entry) = source.entry_point {
+        function(source, entry, "module entry point")?;
+    }
+
+    for (function_id, function) in source.functions.iter() {
+        validate_function(source, function_id, function)?;
+    }
+    Ok(())
+}
+
+fn validate_module_scope(source: &BackendLegalLirModule) -> NativeJitResult<()> {
+    if source.descriptors.iter().next().is_some()
+        || source
+            .descriptor_by_layout
+            .iter()
+            .any(|(_, descriptor)| descriptor.is_some())
+    {
+        return Err(NativeJitError::UnsupportedInstruction(
+            "reference-counted environments belong to Sprint 8C".into(),
+        ));
+    }
+    if source.frame_plans.iter().any(|(_, frame)| frame.is_some()) {
+        return Err(NativeJitError::UnsupportedInstruction(
+            "fixed stack environments belong to Sprint 8B".into(),
+        ));
+    }
+    if source
+        .static_environments
+        .iter()
+        .any(|(_, environment)| environment.payload_size != 0)
+    {
+        return Err(NativeJitError::UnsupportedValueShape(
+            "Sprint 8A static environments must have zero-byte payloads".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_representations(source: &BackendLegalLirModule) -> NativeJitResult<()> {
+    for (id, representation) in source.representations.iter() {
+        let expected_passing = match representation.components.len() {
+            0 => PassingMode::ZeroSized,
+            1 => PassingMode::Direct,
+            2 => PassingMode::DirectPair,
+            _ => PassingMode::Indirect,
+        };
+        if representation.passing != expected_passing {
+            return Err(NativeJitError::UnsupportedValueShape(format!(
+                "representation {} has {:?} passing for {} components; expected {:?}",
+                id.as_u32(),
+                representation.passing,
+                representation.components.len(),
+                expected_passing
+            )));
+        }
+
+        let (expected_size, expected_alignment) = if representation.components.is_empty() {
+            (0, 1)
+        } else if representation.components.len() == 1 {
+            let scalar = source
+                .selected_target
+                .layout
+                .scalar(&representation.components[0])
+                .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
+            (scalar.size, scalar.alignment)
+        } else {
+            let mut size = 0u32;
+            let mut alignment = 1u32;
+            for ty in &representation.components {
+                let scalar =
+                    source.selected_target.layout.scalar(ty).map_err(|error| {
+                        NativeJitError::UnsupportedValueShape(error.to_string())
+                    })?;
+                size = align_up(size, scalar.alignment)
+                    .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
+                size = size.checked_add(scalar.size).ok_or_else(|| {
+                    NativeJitError::UnsupportedValueShape(format!(
+                        "representation {} size overflows",
+                        id.as_u32()
+                    ))
+                })?;
+                alignment = alignment.max(scalar.alignment);
+            }
+            alignment = alignment.min(source.selected_target.layout.maximum_aggregate_alignment);
+            size = align_up(size, alignment)
+                .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
+            (size, alignment)
+        };
+        if representation.size != expected_size || representation.alignment != expected_alignment {
+            return Err(NativeJitError::UnsupportedValueShape(format!(
+                "representation {} declares size/alignment {}/{}, expected {}/{} for the selected target",
+                id.as_u32(),
+                representation.size,
+                representation.alignment,
+                expected_size,
+                expected_alignment
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_function(
+    source: &BackendLegalLirModule,
+    function_id: LirFunctionId,
+    function: &BackendLegalFunction,
+) -> NativeJitResult<()> {
+    validate_function_kind(function_id, function)?;
+    validate_function_abi(source, function_id, function)?;
+    validate_value_representations(source, function_id, function)?;
+
+    let entry_id = function.entry_block.ok_or_else(|| {
+        NativeJitError::InvalidControlFlow(format!(
+            "function {} ({}) has no entry block",
+            function_id.as_u32(),
+            function.name
+        ))
+    })?;
+    let entry = block(function, entry_id, "function entry block")?;
+    validate_groups(
+        source,
+        function,
+        &entry.params,
+        &function
+            .physical_abi
+            .params
+            .iter()
+            .map(|parameter| component_types(&parameter.components))
+            .collect::<Vec<_>>(),
+        &format!("function {} entry ABI", function_id.as_u32()),
+    )?;
+
+    validate_definitions(function_id, function)?;
+
+    for (block_id, block) in function.blocks.iter() {
+        for instruction_id in &block.instructions {
+            let instruction = function.instructions.get(*instruction_id).ok_or_else(|| {
+                NativeJitError::InvalidControlFlow(format!(
+                    "function {} block {} references missing instruction {}",
+                    function_id.as_u32(),
+                    block_id.as_u32(),
+                    instruction_id.as_u32()
+                ))
+            })?;
+            validate_instruction(source, function_id, function, *instruction_id, instruction)?;
+        }
+        let terminator = block.terminator.as_ref().ok_or_else(|| {
+            NativeJitError::InvalidControlFlow(format!(
+                "function {} block {} has no terminator",
+                function_id.as_u32(),
+                block_id.as_u32()
+            ))
+        })?;
+        validate_terminator(source, function_id, function, block_id, terminator)?;
+    }
+    Ok(())
+}
+
+fn validate_function_kind(
+    function_id: LirFunctionId,
+    function: &BackendLegalFunction,
+) -> NativeJitResult<()> {
+    let supported = matches!(
+        (function.origin, function.calling_convention),
+        (
+            FunctionOrigin::Source(_),
+            LirCallingConvention::LoomInternal
+        ) | (
+            FunctionOrigin::ClosureHelper { .. },
+            LirCallingConvention::ClosureEntry
+        )
+    );
+    if supported {
+        return Ok(());
+    }
+    Err(NativeJitError::UnsupportedInstruction(format!(
+        "function {} ({}) has unsupported Sprint 8A origin/convention {:?}/{:?}",
+        function_id.as_u32(),
+        function.name,
+        function.origin,
+        function.calling_convention
+    )))
+}
+
+fn validate_function_abi(
+    source: &BackendLegalLirModule,
+    function_id: LirFunctionId,
+    function: &BackendLegalFunction,
+) -> NativeJitResult<()> {
+    for (index, parameter) in function.physical_abi.params.iter().enumerate() {
+        if parameter.components.is_empty() {
+            return Err(NativeJitError::UnsupportedValueShape(format!(
+                "function {} physical parameter {} has no direct components",
+                function_id.as_u32(),
+                index
+            )));
+        }
+        for component in &parameter.components {
+            validate_abi_component(
+                source,
+                *component,
+                &format!("function {} parameter {}", function_id.as_u32(), index),
+            )?;
+        }
+    }
+    for (index, result) in function.physical_abi.returns.iter().enumerate() {
+        if result.components.is_empty() {
+            return Err(NativeJitError::UnsupportedValueShape(format!(
+                "function {} physical result {} has no direct components",
+                function_id.as_u32(),
+                index
+            )));
+        }
+        for component in &result.components {
+            validate_abi_component(
+                source,
+                *component,
+                &format!("function {} result {}", function_id.as_u32(), index),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_abi_component(
+    source: &BackendLegalLirModule,
+    component: BackendAbiComponent,
+    context: &str,
+) -> NativeJitResult<()> {
+    let representation = representation(source, component.representation, context)?;
+    if representation.passing != PassingMode::Direct
+        || representation.components.as_slice() != [component.ty]
+    {
+        return Err(NativeJitError::UnsupportedValueShape(format!(
+            "{context} component {:?} uses non-scalar representation {} ({:?}, {:?})",
+            component.ty,
+            component.representation.as_u32(),
+            representation.passing,
+            representation.components
+        )));
+    }
+    Ok(())
+}
+
+fn validate_value_representations(
+    source: &BackendLegalLirModule,
+    function_id: LirFunctionId,
+    function: &BackendLegalFunction,
+) -> NativeJitResult<()> {
+    for (value_id, value) in function.values.iter() {
+        let context = format!(
+            "function {} value {}",
+            function_id.as_u32(),
+            value_id.as_u32()
+        );
+        let representation = representation(source, value.representation, &context)?;
+        if representation.passing == PassingMode::Indirect {
+            return Err(NativeJitError::UnsupportedValueShape(format!(
+                "{context} requires indirect representation {}",
+                value.representation.as_u32()
+            )));
+        }
+        if representation.passing == PassingMode::ZeroSized {
+            return Err(NativeJitError::UnsupportedValueShape(format!(
+                "{context} materializes a zero-sized representation as an SSA value"
+            )));
+        }
+
+        let expected_logical = match value.kind {
+            BackendValueKind::Scalar(ty) => ty,
+            BackendValueKind::FunctionRef => LirType::FunctionRef,
+            BackendValueKind::Callable { .. } | BackendValueKind::PublishedEnvironment { .. } => {
+                LirType::EnvironmentRef
+            }
+            BackendValueKind::RawHeapEnvironment { .. }
+            | BackendValueKind::RawStackEnvironment { .. }
+            | BackendValueKind::DroppingEnvironment { .. } => {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} has a storage capability deferred beyond Sprint 8A"
+                )));
+            }
+        };
+        if representation.passing != PassingMode::Direct
+            || representation.components.as_slice() != [expected_logical]
+        {
+            return Err(NativeJitError::UnsupportedValueShape(format!(
+                "{context} kind {:?} disagrees with representation {} ({:?}, {:?})",
+                value.kind,
+                value.representation.as_u32(),
+                representation.passing,
+                representation.components
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_definitions(
+    function_id: LirFunctionId,
+    function: &BackendLegalFunction,
+) -> NativeJitResult<()> {
+    let mut scheduled_instructions = HashSet::new();
+    let mut listed_values = HashSet::new();
+
+    for (block_id, block) in function.blocks.iter() {
+        for (index, value_id) in block.params.iter().copied().enumerate() {
+            let value = value(function, value_id, "block parameter")?;
+            let expected_index = u16::try_from(index).map_err(|_| {
+                NativeJitError::InvalidControlFlow(format!(
+                    "function {} block {} has too many parameters",
+                    function_id.as_u32(),
+                    block_id.as_u32()
+                ))
+            })?;
+            if value.definition
+                != (BackendValueDefinition::BlockParameter {
+                    block: block_id,
+                    index: expected_index,
+                })
+            {
+                return Err(NativeJitError::InvalidControlFlow(format!(
+                    "function {} value {} block-parameter definition disagrees with block {} position {}",
+                    function_id.as_u32(),
+                    value_id.as_u32(),
+                    block_id.as_u32(),
+                    index
+                )));
+            }
+            if !listed_values.insert(value_id) {
+                return Err(NativeJitError::InvalidControlFlow(format!(
+                    "function {} value {} is defined more than once",
+                    function_id.as_u32(),
+                    value_id.as_u32()
+                )));
+            }
+        }
+
+        for instruction_id in &block.instructions {
+            if function.instructions.get(*instruction_id).is_none() {
+                return Err(NativeJitError::InvalidControlFlow(format!(
+                    "function {} block {} references missing instruction {}",
+                    function_id.as_u32(),
+                    block_id.as_u32(),
+                    instruction_id.as_u32()
+                )));
+            }
+            if !scheduled_instructions.insert(*instruction_id) {
+                return Err(NativeJitError::InvalidControlFlow(format!(
+                    "function {} instruction {} is scheduled more than once",
+                    function_id.as_u32(),
+                    instruction_id.as_u32()
+                )));
+            }
+            let instruction = &function.instructions[*instruction_id];
+            for (index, value_id) in instruction.results.iter().copied().enumerate() {
+                let value = value(function, value_id, "instruction result")?;
+                let expected_index = u16::try_from(index).map_err(|_| {
+                    NativeJitError::InvalidControlFlow(format!(
+                        "function {} instruction {} has too many results",
+                        function_id.as_u32(),
+                        instruction_id.as_u32()
+                    ))
+                })?;
+                if value.definition
+                    != (BackendValueDefinition::InstructionResult {
+                        instruction: *instruction_id,
+                        index: expected_index,
+                    })
+                {
+                    return Err(NativeJitError::InvalidControlFlow(format!(
+                        "function {} value {} result definition disagrees with instruction {} position {}",
+                        function_id.as_u32(),
+                        value_id.as_u32(),
+                        instruction_id.as_u32(),
+                        index
+                    )));
+                }
+                if !listed_values.insert(value_id) {
+                    return Err(NativeJitError::InvalidControlFlow(format!(
+                        "function {} value {} is defined more than once",
+                        function_id.as_u32(),
+                        value_id.as_u32()
+                    )));
+                }
+            }
+        }
+    }
+
+    for (instruction_id, _) in function.instructions.iter() {
+        if !scheduled_instructions.contains(&instruction_id) {
+            return Err(NativeJitError::InvalidControlFlow(format!(
+                "function {} instruction {} is not scheduled in a block",
+                function_id.as_u32(),
+                instruction_id.as_u32()
+            )));
+        }
+    }
+    for (value_id, _) in function.values.iter() {
+        if !listed_values.contains(&value_id) {
+            return Err(NativeJitError::InvalidControlFlow(format!(
+                "function {} value {} is not listed at its definition",
+                function_id.as_u32(),
+                value_id.as_u32()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_instruction(
+    source: &BackendLegalLirModule,
+    function_id: LirFunctionId,
+    function: &BackendLegalFunction,
+    instruction_id: BackendInstId,
+    instruction: &BackendInstructionData,
+) -> NativeJitResult<()> {
+    let context = format!(
+        "function {} instruction {}",
+        function_id.as_u32(),
+        instruction_id.as_u32()
+    );
+    match &instruction.operation {
+        BackendInstruction::IConst { .. } => {
+            validate_single_result(source, function, instruction, &[LirType::I64], &context)?;
+        }
+        BackendInstruction::IAdd { lhs, rhs }
+        | BackendInstruction::ISub { lhs, rhs }
+        | BackendInstruction::IMul { lhs, rhs }
+        | BackendInstruction::IDiv { lhs, rhs }
+        | BackendInstruction::IMod { lhs, rhs } => {
+            expect_value_types(source, function, *lhs, &[LirType::I64], &context)?;
+            expect_value_types(source, function, *rhs, &[LirType::I64], &context)?;
+            validate_single_result(source, function, instruction, &[LirType::I64], &context)?;
+        }
+        BackendInstruction::ICmp { lhs, rhs, .. } => {
+            expect_value_types(source, function, *lhs, &[LirType::I64], &context)?;
+            expect_value_types(source, function, *rhs, &[LirType::I64], &context)?;
+            validate_single_result(source, function, instruction, &[LirType::Bool], &context)?;
+        }
+        BackendInstruction::CallStatic {
+            function: callee,
+            args,
+        } => {
+            let callee_function = function_by_id(source, *callee, &context)?;
+            let expected_arguments = callee_function
+                .physical_abi
+                .params
+                .iter()
+                .map(|parameter| component_types(&parameter.components))
+                .collect::<Vec<_>>();
+            validate_groups(
+                source,
+                function,
+                args,
+                &expected_arguments,
+                &format!("{context} arguments"),
+            )?;
+            let expected_results = callee_function
+                .physical_abi
+                .returns
+                .iter()
+                .map(|result| component_types(&result.components))
+                .collect::<Vec<_>>();
+            validate_groups(
+                source,
+                function,
+                &instruction.results,
+                &expected_results,
+                &format!("{context} results"),
+            )?;
+        }
+        BackendInstruction::FunctionRef { function: target } => {
+            function_by_id(source, *target, &context)?;
+            validate_single_result(
+                source,
+                function,
+                instruction,
+                &[LirType::FunctionRef],
+                &context,
+            )?;
+        }
+        BackendInstruction::ImmortalStaticEnvironment { static_environment } => {
+            source
+                .static_environments
+                .get(*static_environment)
+                .ok_or_else(|| {
+                    NativeJitError::MissingDeclaration(format!(
+                        "{context} references static environment {}",
+                        static_environment.as_u32()
+                    ))
+                })?;
+            validate_single_result(
+                source,
+                function,
+                instruction,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+        }
+        BackendInstruction::AssembleCallable {
+            function: code,
+            environment,
+        } => {
+            expect_value_types(source, function, *code, &[LirType::FunctionRef], &context)?;
+            expect_value_types(
+                source,
+                function,
+                *environment,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+            validate_single_result(
+                source,
+                function,
+                instruction,
+                &[LirType::FunctionRef, LirType::EnvironmentRef],
+                &context,
+            )?;
+        }
+        BackendInstruction::CallableCode { callable } => {
+            expect_value_types(
+                source,
+                function,
+                *callable,
+                &[LirType::FunctionRef, LirType::EnvironmentRef],
+                &context,
+            )?;
+            validate_single_result(
+                source,
+                function,
+                instruction,
+                &[LirType::FunctionRef],
+                &context,
+            )?;
+        }
+        BackendInstruction::CallableEnvironment { callable } => {
+            expect_value_types(
+                source,
+                function,
+                *callable,
+                &[LirType::FunctionRef, LirType::EnvironmentRef],
+                &context,
+            )?;
+            validate_single_result(
+                source,
+                function,
+                instruction,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+        }
+        unsupported => {
+            return Err(NativeJitError::UnsupportedInstruction(format!(
+                "{context}: {unsupported:?}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_terminator(
+    source: &BackendLegalLirModule,
+    function_id: LirFunctionId,
+    function: &BackendLegalFunction,
+    block_id: BackendBlockId,
+    terminator: &BackendTerminator,
+) -> NativeJitResult<()> {
+    let context = format!(
+        "function {} block {} terminator",
+        function_id.as_u32(),
+        block_id.as_u32()
+    );
+    match terminator {
+        BackendTerminator::Return { values } => {
+            let expected = function
+                .physical_abi
+                .returns
+                .iter()
+                .map(|result| component_types(&result.components))
+                .collect::<Vec<_>>();
+            validate_groups(source, function, values, &expected, &context)?;
+        }
+        BackendTerminator::Jump { target, args } => {
+            validate_edge(source, function, *target, args, &context)?;
+        }
+        BackendTerminator::Branch {
+            condition,
+            then_target,
+            then_args,
+            else_target,
+            else_args,
+        } => {
+            expect_value_types(source, function, *condition, &[LirType::Bool], &context)?;
+            validate_edge(
+                source,
+                function,
+                *then_target,
+                then_args,
+                &format!("{context} then"),
+            )?;
+            validate_edge(
+                source,
+                function,
+                *else_target,
+                else_args,
+                &format!("{context} else"),
+            )?;
+        }
+        BackendTerminator::Trap { code } => {
+            let valid = u8::try_from(*code).ok().and_then(TrapCode::user).is_some();
+            if !valid {
+                return Err(NativeJitError::InvalidControlFlow(format!(
+                    "{context} contains invalid user trap code {code}"
+                )));
+            }
+        }
+        BackendTerminator::Unreachable => {}
+        BackendTerminator::Switch { .. } => {
+            return Err(NativeJitError::UnsupportedInstruction(format!(
+                "{context}: Switch"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_edge(
+    source: &BackendLegalLirModule,
+    function: &BackendLegalFunction,
+    target: BackendBlockId,
+    args: &[BackendValueId],
+    context: &str,
+) -> NativeJitResult<()> {
+    let target_block = block(function, target, context)?;
+    let expected = target_block
+        .params
+        .iter()
+        .map(|value_id| value_types(source, function, *value_id))
+        .collect::<NativeJitResult<Vec<_>>>()?;
+    validate_groups(source, function, args, &expected, context)
+}
+
+fn validate_single_result(
+    source: &BackendLegalLirModule,
+    function: &BackendLegalFunction,
+    instruction: &BackendInstructionData,
+    expected: &[LirType],
+    context: &str,
+) -> NativeJitResult<()> {
+    if instruction.results.len() != 1 {
+        return Err(NativeJitError::UnsupportedValueShape(format!(
+            "{context} produces {} logical results; expected one",
+            instruction.results.len()
+        )));
+    }
+    expect_value_types(source, function, instruction.results[0], expected, context)
+}
+
+fn validate_groups(
+    source: &BackendLegalLirModule,
+    function: &BackendLegalFunction,
+    actual: &[BackendValueId],
+    expected: &[Vec<LirType>],
+    context: &str,
+) -> NativeJitResult<()> {
+    if actual.len() != expected.len() {
+        return Err(NativeJitError::UnsupportedValueShape(format!(
+            "{context} has {} logical values; expected {}",
+            actual.len(),
+            expected.len()
+        )));
+    }
+    for (index, (value_id, expected_types)) in actual.iter().zip(expected).enumerate() {
+        expect_value_types(
+            source,
+            function,
+            *value_id,
+            expected_types,
+            &format!("{context} value {index}"),
+        )?;
+    }
+    Ok(())
+}
+
+fn expect_value_types(
+    source: &BackendLegalLirModule,
+    function: &BackendLegalFunction,
+    value_id: BackendValueId,
+    expected: &[LirType],
+    context: &str,
+) -> NativeJitResult<()> {
+    let actual = value_types(source, function, value_id)?;
+    if actual != expected {
+        return Err(NativeJitError::UnsupportedValueShape(format!(
+            "{context} value {} has native components {:?}; expected {:?}",
+            value_id.as_u32(),
+            actual,
+            expected
+        )));
+    }
+    Ok(())
+}
+
+fn value_types(
+    source: &BackendLegalLirModule,
+    function: &BackendLegalFunction,
+    value_id: BackendValueId,
+) -> NativeJitResult<Vec<LirType>> {
+    let value = value(function, value_id, "native component lookup")?;
+    Ok(abi::value_component_types(source, value)?
+        .into_iter()
+        .collect())
+}
+
+fn component_types(components: &[BackendAbiComponent]) -> Vec<LirType> {
+    components.iter().map(|component| component.ty).collect()
+}
+
+fn representation<'a>(
+    source: &'a BackendLegalLirModule,
+    id: RepresentationId,
+    context: &str,
+) -> NativeJitResult<&'a crate::lir::module::Representation> {
+    source.representations.get(id).ok_or_else(|| {
+        NativeJitError::UnsupportedValueShape(format!(
+            "{context} references missing representation {}",
+            id.as_u32()
+        ))
+    })
+}
+
+fn function_by_id<'a>(
+    source: &'a BackendLegalLirModule,
+    id: LirFunctionId,
+    context: &str,
+) -> NativeJitResult<&'a BackendLegalFunction> {
+    source.functions.get(id).ok_or_else(|| {
+        NativeJitError::MissingDeclaration(format!("{context} references function {}", id.as_u32()))
+    })
+}
+
+fn function(
+    source: &BackendLegalLirModule,
+    id: LirFunctionId,
+    context: &str,
+) -> NativeJitResult<()> {
+    function_by_id(source, id, context).map(|_| ())
+}
+
+fn block<'a>(
+    function: &'a BackendLegalFunction,
+    id: BackendBlockId,
+    context: &str,
+) -> NativeJitResult<&'a crate::lir::backend_legal::BackendBlock> {
+    function.blocks.get(id).ok_or_else(|| {
+        NativeJitError::InvalidControlFlow(format!(
+            "{context} references missing block {}",
+            id.as_u32()
+        ))
+    })
+}
+
+fn value<'a>(
+    function: &'a BackendLegalFunction,
+    id: BackendValueId,
+    context: &str,
+) -> NativeJitResult<&'a BackendValueData> {
+    function.values.get(id).ok_or_else(|| {
+        NativeJitError::MissingValue(format!("{context} references value {}", id.as_u32()))
+    })
+}

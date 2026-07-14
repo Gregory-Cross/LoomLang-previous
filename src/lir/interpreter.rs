@@ -562,6 +562,9 @@ impl<'a> Interpreter<'a> {
                 if right == 0 {
                     return Err("Division by zero".to_string());
                 }
+                if left == i64::MIN && right == -1 {
+                    return Err("Signed division overflow".to_string());
+                }
                 frame.values[inst_data.results[0]] = Some(RuntimeValue::I64(left / right));
             }
             Instruction::IMod { lhs, rhs } => {
@@ -575,6 +578,9 @@ impl<'a> Interpreter<'a> {
                     .as_i64()?;
                 if right == 0 {
                     return Err("Modulo by zero".to_string());
+                }
+                if left == i64::MIN && right == -1 {
+                    return Err("Signed division overflow".to_string());
                 }
                 frame.values[inst_data.results[0]] = Some(RuntimeValue::I64(left % right));
             }
@@ -1431,5 +1437,87 @@ mod tests {
         // b1: p1 = 12. res_v3 = 12 * 5 = 60. Return 60.
         let rets = interpreter.call(func_id, &[RuntimeValue::I64(2)]).unwrap();
         assert_eq!(rets[0], RuntimeValue::I64(60));
+    }
+
+    fn integer_exception(
+        operation: fn(ValueId, ValueId) -> Instruction,
+        lhs: i64,
+        rhs: i64,
+    ) -> String {
+        use crate::lir::builder::LirFunctionBuilder;
+        use crate::lir::types::{AbiResult, ResultOwnership};
+
+        let mut module = LirModule::new();
+        let representation = module.representations.builtins.machine_i64;
+        let mut function = LirFunction::new_declared(
+            DefId::from_u32(0),
+            "integer.exception".into(),
+            ConcreteMorphismSignature {
+                source: StructureId::from_u32(0),
+                target: StructureId::from_u32(0),
+            },
+            AbiSignature {
+                params: smallvec![],
+                returns: smallvec![AbiResult {
+                    ty: LirType::I64,
+                    representation,
+                    ownership: ResultOwnership::Trivial,
+                }],
+            },
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let block = builder.create_block();
+        builder.set_entry_block(block).unwrap();
+        let lhs = builder.append_instruction(
+            block,
+            Instruction::IConst { value: lhs },
+            &[representation],
+            &[LirType::I64],
+            SourceAnchor::default(),
+        )[0];
+        let rhs = builder.append_instruction(
+            block,
+            Instruction::IConst { value: rhs },
+            &[representation],
+            &[LirType::I64],
+            SourceAnchor::default(),
+        )[0];
+        let result = builder.append_instruction(
+            block,
+            operation(lhs, rhs),
+            &[representation],
+            &[LirType::I64],
+            SourceAnchor::default(),
+        )[0];
+        builder
+            .terminate(
+                block,
+                Terminator::Return {
+                    values: smallvec![result],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+        let function = module.functions.push(function);
+        Interpreter::new(&module).call(function, &[]).unwrap_err()
+    }
+
+    #[test]
+    fn integer_division_and_remainder_exceptions_are_explicit() {
+        let divide = |lhs, rhs| Instruction::IDiv { lhs, rhs };
+        let remainder = |lhs, rhs| Instruction::IMod { lhs, rhs };
+
+        assert_eq!(integer_exception(divide, 1, 0), "Division by zero");
+        assert_eq!(integer_exception(remainder, 1, 0), "Modulo by zero");
+        assert_eq!(
+            integer_exception(divide, i64::MIN, -1),
+            "Signed division overflow"
+        );
+        assert_eq!(
+            integer_exception(remainder, i64::MIN, -1),
+            "Signed division overflow"
+        );
     }
 }

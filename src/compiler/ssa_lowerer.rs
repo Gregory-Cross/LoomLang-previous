@@ -1133,12 +1133,20 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             representation: rep_id,
                         },
                     })
-                } else if name == "eq" {
+                } else if let Some(cond) = match name.as_str() {
+                    "eq" => Some(crate::lir::inst::IntCondition::Eq),
+                    "neq" => Some(crate::lir::inst::IntCondition::Ne),
+                    "lt" => Some(crate::lir::inst::IntCondition::Lt),
+                    "lte" => Some(crate::lir::inst::IntCondition::Le),
+                    "gt" => Some(crate::lir::inst::IntCondition::Gt),
+                    "gte" => Some(crate::lir::inst::IntCondition::Ge),
+                    _ => None,
+                } {
                     let bool_representation = self.mono.representations.builtins.boolean;
                     let res = self.builder.append_instruction(
                         block,
                         crate::lir::inst::Instruction::ICmp {
-                            cond: crate::lir::inst::IntCondition::Eq,
+                            cond,
                             lhs: input.values[0],
                             rhs: input.values[1],
                         },

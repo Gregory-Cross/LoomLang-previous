@@ -1,5 +1,5 @@
 use crate::compiler::lowering_plan::RepresentationId;
-use crate::compiler::target_layout::{SelectedTarget, TargetLayoutFingerprint};
+use crate::compiler::target_layout::{SelectedTarget, TargetLayoutFingerprint, fingerprint_layout};
 use crate::lir::function::{FunctionOrigin, LirCallingConvention, NativeEnvironmentOrigin};
 use crate::lir::ids::{
     AbiSignatureId, BackendBlockId, BackendInstId, BackendValueId, CaptureFieldId, ClosureLayoutId,
@@ -15,13 +15,14 @@ use smallvec::SmallVec;
 use std::collections::{HashMap, HashSet};
 
 pub struct BackendLegalLirModule {
-    target_fingerprint: TargetLayoutFingerprint,
+    pub selected_target: SelectedTarget,
     pub functions: PrimaryMap<LirFunctionId, BackendLegalFunction>,
     pub frame_plans: FunctionFramePlanTable,
     pub descriptors: RcAllocationDescriptorTable,
     pub descriptor_by_layout: SecondaryMap<ClosureLayoutId, Option<RcAllocationDescriptorId>>,
     pub static_environments: StaticEnvironmentTable,
     pub physical_layouts: PrimaryMap<ClosureLayoutId, crate::lir::types::PhysicalClosureLayout>,
+    pub representations: PrimaryMap<RepresentationId, crate::lir::module::Representation>,
     pub abi_signatures: PrimaryMap<AbiSignatureId, AbiSignature>,
     pub function_ref_representation: RepresentationId,
     pub entry_point: Option<LirFunctionId>,
@@ -29,17 +30,18 @@ pub struct BackendLegalLirModule {
 
 impl BackendLegalLirModule {
     pub(crate) fn new(
-        target_fingerprint: TargetLayoutFingerprint,
+        selected_target: SelectedTarget,
         function_ref_representation: RepresentationId,
     ) -> Self {
         Self {
-            target_fingerprint,
+            selected_target,
             functions: PrimaryMap::new(),
             frame_plans: SecondaryMap::new(),
             descriptors: PrimaryMap::new(),
             descriptor_by_layout: SecondaryMap::new(),
             static_environments: PrimaryMap::new(),
             physical_layouts: PrimaryMap::new(),
+            representations: PrimaryMap::new(),
             abi_signatures: PrimaryMap::new(),
             function_ref_representation,
             entry_point: None,
@@ -47,7 +49,7 @@ impl BackendLegalLirModule {
     }
 
     pub fn target_fingerprint(&self) -> TargetLayoutFingerprint {
-        self.target_fingerprint
+        self.selected_target.fingerprint
     }
 
     pub fn validate_for_target(&self, target: &SelectedTarget) -> anyhow::Result<()> {
@@ -449,9 +451,11 @@ pub struct BackendLegalValidator;
 
 impl BackendLegalValidator {
     pub fn validate(module: &BackendLegalLirModule, target: &SelectedTarget) -> anyhow::Result<()> {
+        module.selected_target.validate_integrity()?;
+        target.validate_integrity()?;
         anyhow::ensure!(
-            module.target_fingerprint == target.fingerprint,
-            "backend-legal target fingerprint does not match selected target"
+            module.selected_target == *target,
+            "backend-legal selected target does not match emission target"
         );
         for (_, descriptor) in module.descriptors.iter() {
             let layout = module
@@ -503,6 +507,12 @@ impl BackendLegalValidator {
         function_id: LirFunctionId,
         function: &BackendLegalFunction,
     ) -> anyhow::Result<()> {
+        for (_, value) in function.values.iter() {
+            anyhow::ensure!(
+                module.representations.get(value.representation).is_some(),
+                "backend value references an unavailable representation"
+            );
+        }
         let mut active_stack_slots = HashSet::new();
         for (_, block) in function.blocks.iter() {
             let mut raw_states: HashMap<BackendValueId, RawState> = HashMap::new();
@@ -890,7 +900,7 @@ impl BackendLegalPrinter {
     pub fn print(module: &BackendLegalLirModule) -> String {
         let mut out = format!(
             "; Backend-Legal LIR\n; target-fingerprint: {:016x}\n\n",
-            module.target_fingerprint.0
+            fingerprint_layout(&module.selected_target.layout).0
         );
         for (descriptor, data) in module.descriptors.iter() {
             out.push_str(&format!(

@@ -200,3 +200,19 @@ fn legalization_rejects_a_different_target_layout_fingerprint() {
         Err(Loom::compiler::storage_legalizer::LegalizationError::TargetMismatch)
     ));
 }
+
+#[test]
+fn legalization_rejects_a_different_target_identity_with_the_same_layout() {
+    let module = compile("heap_make_adder");
+    let target = SelectedTarget::new(
+        TargetTriple("same-layout-different-target".into()),
+        module.selected_target.layout.clone(),
+        module.selected_target.default_calling_convention,
+    )
+    .unwrap();
+    let validated = OwnershipValidatedLirModule::validate(module).unwrap();
+    assert!(matches!(
+        legalize_storage(validated, &target),
+        Err(Loom::compiler::storage_legalizer::LegalizationError::TargetMismatch)
+    ));
+}

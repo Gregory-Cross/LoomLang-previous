@@ -48,14 +48,19 @@ pub fn legalize_storage(
     validated: OwnershipValidatedLirModule,
     target: &SelectedTarget,
 ) -> Result<BackendLegalLirModule, LegalizationError> {
-    if validated.module().selected_target.fingerprint != target.fingerprint {
+    if validated.module().selected_target != *target
+        || validated
+            .module()
+            .selected_target
+            .validate_integrity()
+            .is_err()
+        || target.validate_integrity().is_err()
+    {
         return Err(LegalizationError::TargetMismatch);
     }
     let source = validated.into_inner();
-    let mut output = BackendLegalLirModule::new(
-        target.fingerprint,
-        source.representations.builtins.function_ref,
-    );
+    let mut output =
+        BackendLegalLirModule::new(target.clone(), source.representations.builtins.function_ref);
     output.entry_point = source.entry_point;
     for (expected, signature) in source.abi_signatures.iter() {
         let actual = output.abi_signatures.push(signature.clone());
@@ -63,6 +68,10 @@ pub fn legalize_storage(
     }
     for (expected, layout) in source.closure_planning.layouts.iter() {
         let actual = output.physical_layouts.push(layout.clone());
+        debug_assert_eq!(actual, expected);
+    }
+    for (expected, representation) in source.representations.entries.iter() {
+        let actual = output.representations.push(representation.clone());
         debug_assert_eq!(actual, expected);
     }
     let static_environment = output

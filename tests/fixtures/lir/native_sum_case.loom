@@ -1,0 +1,6 @@
+fn{main, {tag},
+    if{eq{tag, 0},
+       10,
+       20
+    }
+}

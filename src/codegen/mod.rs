@@ -6,6 +6,7 @@
 // pub mod rust_backend;
 // pub mod cranelift_backend;
 // pub mod stdlib_ffi;  // Week 11: Standard library FFI declarations
+pub mod native_jit;
 
 use crate::lir::module::LirModule;
 use anyhow::Result;

@@ -1,0 +1,316 @@
+use Loom::codegen::native_jit::{self, ExecutionOutcome, NativeScalar};
+use Loom::compiler::linker::Linker;
+use Loom::compiler::representation_classifier::RepresentationClassifier;
+use Loom::compiler::ssa_lowerer::SSALowerer;
+use Loom::compiler::storage_legalizer::legalize_storage;
+use Loom::lir::backend_legal::{
+    BackendInstruction, BackendInstructionData, BackendTerminator, BackendValueData,
+    BackendValueDefinition,
+};
+use Loom::lir::function::FunctionOrigin;
+use Loom::lir::interpreter::{Interpreter, RuntimeValue};
+use Loom::lir::types::ConcreteMorphismSignature;
+use Loom::lir::validated::OwnershipValidatedLirModule;
+use Loom::pcg::ids::StructureId;
+use Loom::pcg::module::DefinitionKind;
+use Loom::pcg::mono_cat_node::MonoCatNode;
+use Loom::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
+
+struct Structures {
+    graph: StructureGraph,
+    unit: StructureId,
+    i64: StructureId,
+    closure: StructureId,
+    closure_and_i64: StructureId,
+    closure_and_two_i64: StructureId,
+    pair_i64_i64: StructureId,
+    tuple_i64_i64_i64: StructureId,
+}
+
+fn structures() -> Structures {
+    let mut graph = StructureGraph::new();
+    let unit = graph.nodes.push(ConcreteStructure::Unit);
+    let i64 = graph
+        .nodes
+        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+    let closure = graph.nodes.push(ConcreteStructure::Closure);
+    let closure_and_i64 = graph.nodes.push(ConcreteStructure::Product {
+        fields: smallvec::smallvec![closure, i64],
+    });
+    let closure_and_two_i64 = graph.nodes.push(ConcreteStructure::Product {
+        fields: smallvec::smallvec![closure, i64, i64],
+    });
+    let pair_i64_i64 = graph.nodes.push(ConcreteStructure::Product {
+        fields: smallvec::smallvec![i64, i64],
+    });
+    let tuple_i64_i64_i64 = graph.nodes.push(ConcreteStructure::Product {
+        fields: smallvec::smallvec![i64, i64, i64],
+    });
+    Structures {
+        graph,
+        unit,
+        i64,
+        closure,
+        closure_and_i64,
+        closure_and_two_i64,
+        pair_i64_i64,
+        tuple_i64_i64_i64,
+    }
+}
+
+fn lower(case: &str) -> Loom::lir::LirModule {
+    let path = format!("tests/fixtures/lir/{case}.loom");
+    let mut unclassified = Linker::new().link_unclassified(&path).unwrap();
+    let fixture = structures();
+    let definitions = unclassified.module.definitions.keys().collect::<Vec<_>>();
+    for definition in definitions {
+        let data = &unclassified.module.definitions[definition];
+        let iterate_source = match unclassified.module.graph.get_node(data.root) {
+            Some(MonoCatNode::CatIterate { .. }) => match case {
+                "iterate_countdown" => Some(fixture.closure_and_i64),
+                "iterate_factorial" | "iterate_gcd" => Some(fixture.closure_and_two_i64),
+                _ => None,
+            },
+            _ => None,
+        };
+        let returns_closure = matches!(
+            unclassified.module.graph.get_node(data.root),
+            Some(MonoCatNode::CatCurry { .. } | MonoCatNode::CatFix { .. })
+        );
+        let source = iterate_source.unwrap_or_else(|| match data.kind {
+            DefinitionKind::GlobalInitializer => fixture.unit,
+            DefinitionKind::Closure => match data.user_parameter_count {
+                1 => fixture.closure_and_i64,
+                2 => fixture.closure_and_two_i64,
+                count => panic!("unsupported closure fixture arity {count}"),
+            },
+            DefinitionKind::Function => match data.user_parameter_count {
+                0 => fixture.unit,
+                1 => fixture.i64,
+                2 => fixture.pair_i64_i64,
+                3 => fixture.tuple_i64_i64_i64,
+                count => panic!("unsupported function fixture arity {count}"),
+            },
+        });
+        unclassified.module.definitions[definition].signature = Some(ConcreteMorphismSignature {
+            source,
+            target: if returns_closure {
+                fixture.closure
+            } else {
+                fixture.i64
+            },
+        });
+    }
+    unclassified.structures = fixture.graph;
+    let signed = unclassified.into_signed().unwrap();
+    let classified = RepresentationClassifier::classify(signed).unwrap();
+    SSALowerer::lower(classified).unwrap()
+}
+
+fn scalar_entry(
+    module: &Loom::lir::LirModule,
+    cases: &[Vec<i64>],
+) -> (Loom::lir::ids::LirFunctionId, Vec<i64>) {
+    let initializer = module
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            matches!(function.origin, FunctionOrigin::Source(_))
+                && function.abi_signature.params.is_empty()
+        })
+        .map(|(function, _)| function)
+        .expect("fixture initializer");
+    let mut interpreter = Interpreter::new(module);
+    let initialized = interpreter.call(initializer, &[]).unwrap();
+    let RuntimeValue::Environment(environment) = initialized[0] else {
+        panic!("fixture initializer did not return a callable")
+    };
+    let RuntimeValue::Function(entry) = interpreter.heap.environments[environment].captures[0]
+    else {
+        panic!("fixture callable has no function reference")
+    };
+    let results = cases
+        .iter()
+        .map(|arguments| {
+            let mut call = vec![RuntimeValue::Environment(environment)];
+            call.extend(arguments.iter().copied().map(RuntimeValue::I64));
+            let result = interpreter.call(entry, &call).unwrap();
+            let RuntimeValue::I64(value) = result[0] else {
+                panic!("fixture did not return i64")
+            };
+            value
+        })
+        .collect();
+    (entry, results)
+}
+
+fn differential(
+    case: &str,
+    cases: &[Vec<i64>],
+    expected: &[i64],
+) -> (native_jit::JitArtifact, Loom::lir::ids::LirFunctionId) {
+    let module = lower(case);
+    let (entry, interpreted) = scalar_entry(&module, cases);
+    assert_eq!(
+        interpreted, expected,
+        "interpreter result changed for the locked {case} oracle"
+    );
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    assert_eq!(artifact.target(), &target);
+    for (arguments, expected) in cases.iter().zip(interpreted) {
+        let arguments = arguments
+            .iter()
+            .copied()
+            .map(NativeScalar::I64)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            artifact.invoke(entry, &arguments).unwrap(),
+            ExecutionOutcome::Returned(vec![NativeScalar::I64(expected)]),
+            "interpreter/JIT mismatch for {case}"
+        );
+    }
+    assert!(artifact.audit(entry).unwrap().verified);
+    (artifact, entry)
+}
+
+#[test]
+fn jit_double_plus_one_matches_interpreter() {
+    let (artifact, entry) = differential("double_plus_one", &[vec![4]], &[9]);
+    let clif = artifact.clif(entry).unwrap();
+    assert!(clif.find("imul").unwrap() < clif.find("iadd").unwrap());
+}
+
+#[test]
+fn jit_sum_case_matches_both_interpreter_branches() {
+    let (artifact, entry) = differential("native_sum_case", &[vec![0], vec![1]], &[10, 20]);
+    let audit = artifact.audit(entry).unwrap();
+    assert_eq!(audit.branch_edges, 2);
+    assert_eq!(audit.jump_edges, 2);
+}
+
+#[test]
+fn jit_countdown_matches_interpreter_loop() {
+    let (artifact, entry) = differential("iterate_countdown", &[vec![5]], &[0]);
+    let audit = artifact.audit(entry).unwrap();
+    assert!(audit.block_count >= 6);
+    assert!(audit.jump_edges >= 3);
+    assert_eq!(audit.backward_edges, 1);
+    assert_eq!(audit.max_block_parameter_components, 2);
+    assert_eq!(audit.max_edge_argument_components, 2);
+}
+
+#[test]
+fn jit_factorial_matches_interpreter_loop() {
+    let (artifact, entry) = differential("iterate_factorial", &[vec![5, 1]], &[120]);
+    let audit = artifact.audit(entry).unwrap();
+    assert!(audit.block_count >= 6);
+    assert_eq!(audit.backward_edges, 1);
+    assert_eq!(audit.max_block_parameter_components, 3);
+    assert_eq!(audit.max_edge_argument_components, 3);
+    assert!(artifact.clif(entry).unwrap().contains("imul"));
+}
+
+#[test]
+fn jit_gcd_matches_interpreter_with_guarded_remainder() {
+    let (artifact, entry) = differential("iterate_gcd", &[vec![48, 18]], &[6]);
+    let audit = artifact.audit(entry).unwrap();
+    assert_eq!(audit.guarded_remainders, 1);
+    assert_eq!(audit.backward_edges, 1);
+    assert_eq!(audit.max_block_parameter_components, 3);
+    assert_eq!(audit.max_edge_argument_components, 3);
+    let clif = artifact.clif(entry).unwrap();
+    let remainder = clif.find("srem").unwrap();
+    assert!(clif.find("int_divz").unwrap() < remainder);
+    assert!(clif.find("int_ovf").unwrap() < remainder);
+}
+
+#[test]
+fn jit_division_matches_interpreter_with_explicit_guards() {
+    let (artifact, entry) = differential("native_division", &[vec![20], vec![-21]], &[5, -5]);
+    let audit = artifact.audit(entry).unwrap();
+    assert_eq!(audit.guarded_divisions, 1);
+    let clif = artifact.clif(entry).unwrap();
+    let division = clif.find("sdiv").unwrap();
+    assert!(clif.find("int_divz").unwrap() < division);
+    assert!(clif.find("int_ovf").unwrap() < division);
+}
+
+#[test]
+fn jit_call_static_uses_the_declaration_signature() {
+    let module = lower("double_plus_one");
+    let (entry, interpreted) = scalar_entry(&module, &[vec![4]]);
+    assert_eq!(interpreted, [9]);
+    let target = module.selected_target.clone();
+    let mut legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let initializer = legal
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            matches!(function.origin, FunctionOrigin::Source(_))
+                && function.physical_abi.params.is_empty()
+        })
+        .map(|(function, _)| function)
+        .unwrap();
+    let initializer_entry = legal.functions[initializer].entry_block.unwrap();
+    let BackendTerminator::Return { values } = legal.functions[initializer].blocks
+        [initializer_entry]
+        .terminator
+        .as_ref()
+        .unwrap()
+    else {
+        panic!("initializer does not return its static callable")
+    };
+    let returned = values[0];
+    let representation = legal.functions[initializer].values[returned].representation;
+    let kind = legal.functions[initializer].values[returned].kind;
+    let provenance = legal.functions[entry].provenance.clone();
+    let function = &mut legal.functions[entry];
+    let block = function.entry_block.unwrap();
+    let instruction = Loom::lir::ids::BackendInstId::from_u32(function.instructions.len() as u32);
+    let result = function.values.push(BackendValueData {
+        representation,
+        kind,
+        definition: BackendValueDefinition::InstructionResult {
+            instruction,
+            index: 0,
+        },
+        provenance: provenance.clone(),
+    });
+    let actual_instruction = function.instructions.push(BackendInstructionData {
+        operation: BackendInstruction::CallStatic {
+            function: initializer,
+            args: smallvec::smallvec![],
+        },
+        results: smallvec::smallvec![result],
+        provenance,
+    });
+    assert_eq!(actual_instruction, instruction);
+    function.blocks[block].instructions.insert(0, instruction);
+
+    let artifact = native_jit::compile(legal).unwrap();
+    assert_eq!(artifact.audit(entry).unwrap().static_calls, 1);
+    assert_eq!(
+        artifact.invoke(entry, &[NativeScalar::I64(4)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(9)])
+    );
+}
+
+#[test]
+fn jit_signed_comparison_matches_interpreter() {
+    let (artifact, entry) = differential(
+        "native_less_than",
+        &[vec![-1], vec![0], vec![7]],
+        &[1, 0, 0],
+    );
+    assert!(artifact.clif(entry).unwrap().contains("icmp slt"));
+}

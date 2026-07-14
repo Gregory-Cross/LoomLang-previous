@@ -1,0 +1,2 @@
+fn{is_negative, {value},
+    if{<{value, 0}, 1, 0}}
