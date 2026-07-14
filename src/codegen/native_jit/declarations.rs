@@ -28,12 +28,6 @@ impl NativeDeclarations {
                 "RC descriptors belong to Sprint 8C".into(),
             ));
         }
-        if source.frame_plans.iter().any(|(_, frame)| frame.is_some()) {
-            return Err(NativeJitError::UnsupportedInstruction(
-                "fixed stack environments belong to Sprint 8B".into(),
-            ));
-        }
-
         let mut declarations = Self {
             functions: SecondaryMap::new(),
             abis: SecondaryMap::new(),

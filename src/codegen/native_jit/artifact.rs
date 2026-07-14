@@ -37,8 +37,16 @@ pub struct NativeFunctionAudit {
     pub max_block_parameter_components: usize,
     pub max_edge_argument_components: usize,
     pub static_calls: usize,
+    pub indirect_calls: usize,
     pub guarded_divisions: usize,
     pub guarded_remainders: usize,
+    pub fixed_environment_slots: usize,
+    pub stack_environment_begins: usize,
+    pub stack_environment_publications: usize,
+    pub stack_environment_ends: usize,
+    pub trap_cleanup_ends: usize,
+    pub capture_stores: usize,
+    pub capture_loads: usize,
 }
 
 #[derive(Default)]

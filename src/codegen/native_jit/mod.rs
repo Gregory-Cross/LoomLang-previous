@@ -22,7 +22,7 @@ use crate::lir::backend_legal::BackendLegalLirModule;
 pub enum NativeJitError {
     #[error("native target does not match backend-legal LIR: {0}")]
     TargetMismatch(String),
-    #[error("unsupported backend-legal instruction in Sprint 8A: {0}")]
+    #[error("unsupported backend-legal instruction in Phase 8B: {0}")]
     UnsupportedInstruction(String),
     #[error("unsupported native value shape: {0}")]
     UnsupportedValueShape(String),

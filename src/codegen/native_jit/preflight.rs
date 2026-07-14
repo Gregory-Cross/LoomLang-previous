@@ -13,11 +13,12 @@ use crate::lir::types::LirType;
 use cranelift_codegen::ir::TrapCode;
 use std::collections::HashSet;
 
-/// Validate the complete Sprint 8A contract before a `JITModule` is allocated.
+/// Validate the complete Sprint 8A/8B contract before a `JITModule` is allocated.
 ///
 /// Storage legalization deliberately leaves the backend-legal artifact rich
-/// enough for later native phases. Sprint 8A only accepts the scalar/direct
-/// subset, so this pass both rejects deferred operations and verifies every
+/// enough for later native phases. Phase 8B accepts fixed-stack direct
+/// closures, while heap storage and aggregate callable packing remain deferred.
+/// This pass rejects deferred operations and verifies every
 /// structural and physical-ABI assumption made by the Cranelift emitter.
 pub(crate) fn validate(source: &BackendLegalLirModule) -> NativeJitResult<()> {
     validate_module_scope(source)?;
@@ -52,11 +53,6 @@ fn validate_module_scope(source: &BackendLegalLirModule) -> NativeJitResult<()> 
             "reference-counted environments belong to Sprint 8C".into(),
         ));
     }
-    if source.frame_plans.iter().any(|(_, frame)| frame.is_some()) {
-        return Err(NativeJitError::UnsupportedInstruction(
-            "fixed stack environments belong to Sprint 8B".into(),
-        ));
-    }
     if source
         .static_environments
         .iter()
@@ -65,6 +61,29 @@ fn validate_module_scope(source: &BackendLegalLirModule) -> NativeJitResult<()> 
         return Err(NativeJitError::UnsupportedValueShape(
             "Sprint 8A static environments must have zero-byte payloads".into(),
         ));
+    }
+    for (function, frame) in source.frame_plans.iter() {
+        let Some(frame) = frame else { continue };
+        function_by_id(source, function, "native frame plan")?;
+        for (slot, planned) in frame.slots.iter() {
+            let Some(planned) = planned else { continue };
+            let layout = source.physical_layouts.get(planned.layout).ok_or_else(|| {
+                NativeJitError::UnsupportedValueShape(format!(
+                    "frame slot {} references missing closure layout {}",
+                    slot.as_u32(),
+                    planned.layout.as_u32()
+                ))
+            })?;
+            if planned.size != layout.payload_size
+                || planned.alignment != layout.payload_alignment
+                || !planned.alignment.is_power_of_two()
+            {
+                return Err(NativeJitError::TargetMismatch(format!(
+                    "frame slot {} layout does not match its finalized target layout",
+                    slot.as_u32()
+                )));
+            }
+        }
     }
     Ok(())
 }
@@ -207,7 +226,7 @@ fn validate_function_kind(
         return Ok(());
     }
     Err(NativeJitError::UnsupportedInstruction(format!(
-        "function {} ({}) has unsupported Sprint 8A origin/convention {:?}/{:?}",
+        "function {} ({}) has unsupported Phase 8B origin/convention {:?}/{:?}",
         function_id.as_u32(),
         function.name,
         function.origin,
@@ -220,6 +239,17 @@ fn validate_function_abi(
     function_id: LirFunctionId,
     function: &BackendLegalFunction,
 ) -> NativeJitResult<()> {
+    if function.calling_convention == LirCallingConvention::ClosureEntry
+        && function.physical_abi.params.iter().any(|parameter| {
+            parameter.role == crate::lir::types::AbiParameterRole::HiddenEnvironment
+                && parameter.ownership != crate::lir::types::ParameterOwnership::Borrowed
+        })
+    {
+        return Err(NativeJitError::UnsupportedValueShape(format!(
+            "function {} has a non-borrowed hidden environment and is not stack-safe",
+            function_id.as_u32()
+        )));
+    }
     for (index, parameter) in function.physical_abi.params.iter().enumerate() {
         if parameter.components.is_empty() {
             return Err(NativeJitError::UnsupportedValueShape(format!(
@@ -305,11 +335,11 @@ fn validate_value_representations(
             BackendValueKind::Callable { .. } | BackendValueKind::PublishedEnvironment { .. } => {
                 LirType::EnvironmentRef
             }
+            BackendValueKind::RawStackEnvironment { .. } => LirType::EnvironmentRef,
             BackendValueKind::RawHeapEnvironment { .. }
-            | BackendValueKind::RawStackEnvironment { .. }
             | BackendValueKind::DroppingEnvironment { .. } => {
                 return Err(NativeJitError::UnsupportedValueShape(format!(
-                    "{context} has a storage capability deferred beyond Sprint 8A"
+                    "{context} has a storage capability deferred beyond Phase 8B"
                 )));
             }
         };
@@ -502,6 +532,58 @@ fn validate_instruction(
                 &format!("{context} results"),
             )?;
         }
+        BackendInstruction::CallIndirect {
+            callee,
+            signature,
+            arguments,
+        } => {
+            expect_value_types(source, function, *callee, &[LirType::FunctionRef], &context)?;
+            let logical = source.abi_signatures.get(*signature).ok_or_else(|| {
+                NativeJitError::MissingDeclaration(format!(
+                    "{context} references indirect signature {}",
+                    signature.as_u32()
+                ))
+            })?;
+            let helper = source
+                .functions
+                .iter()
+                .find(|(_, candidate)| {
+                    candidate.calling_convention == LirCallingConvention::ClosureEntry
+                        && candidate.abi_signature == *logical
+                })
+                .map(|(_, function)| function)
+                .ok_or_else(|| {
+                    NativeJitError::MissingDeclaration(format!(
+                        "{context} has no exact closure-entry ABI"
+                    ))
+                })?;
+            let expected_arguments = helper
+                .physical_abi
+                .params
+                .iter()
+                .map(|parameter| component_types(&parameter.components))
+                .collect::<Vec<_>>();
+            validate_groups(
+                source,
+                function,
+                arguments,
+                &expected_arguments,
+                &format!("{context} arguments"),
+            )?;
+            let expected_results = helper
+                .physical_abi
+                .returns
+                .iter()
+                .map(|result| component_types(&result.components))
+                .collect::<Vec<_>>();
+            validate_groups(
+                source,
+                function,
+                &instruction.results,
+                &expected_results,
+                &format!("{context} results"),
+            )?;
+        }
         BackendInstruction::FunctionRef { function: target } => {
             function_by_id(source, *target, &context)?;
             validate_single_result(
@@ -529,6 +611,67 @@ fn validate_instruction(
                 &[LirType::EnvironmentRef],
                 &context,
             )?;
+        }
+        BackendInstruction::BeginStackEnvironment { slot, layout } => {
+            let frame = source.frame_plans[function_id].as_ref().ok_or_else(|| {
+                NativeJitError::MissingDeclaration(format!("{context} has no frame plan"))
+            })?;
+            let planned = frame.slots[*slot].ok_or_else(|| {
+                NativeJitError::MissingDeclaration(format!(
+                    "{context} references unplanned stack slot {}",
+                    slot.as_u32()
+                ))
+            })?;
+            if planned.layout != *layout {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} stack slot/layout mismatch"
+                )));
+            }
+            validate_single_result(
+                source,
+                function,
+                instruction,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+        }
+        BackendInstruction::StoreOwnedCapture {
+            raw,
+            representation: stored_representation,
+            value,
+            ..
+        }
+        | BackendInstruction::StoreBorrowedCapture {
+            raw,
+            representation: stored_representation,
+            value,
+            ..
+        }
+        | BackendInstruction::StoreTrivialCapture {
+            raw,
+            representation: stored_representation,
+            value,
+            ..
+        } => {
+            expect_value_types(source, function, *raw, &[LirType::EnvironmentRef], &context)?;
+            let expected = representation(source, *stored_representation, &context)?
+                .components
+                .clone();
+            expect_value_types(source, function, *value, &expected, &context)?;
+            validate_no_results(instruction, &context)?;
+        }
+        BackendInstruction::PublishStackEnvironment { raw, .. } => {
+            expect_value_types(source, function, *raw, &[LirType::EnvironmentRef], &context)?;
+            validate_single_result(
+                source,
+                function,
+                instruction,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+        }
+        BackendInstruction::EndStackEnvironment { .. } => {
+            validate_no_results(instruction, &context)?;
         }
         BackendInstruction::AssembleCallable {
             function: code,
@@ -581,6 +724,23 @@ fn validate_instruction(
                 &[LirType::EnvironmentRef],
                 &context,
             )?;
+        }
+        BackendInstruction::LoadEnvironmentField {
+            environment,
+            representation: loaded_representation,
+            ..
+        } => {
+            expect_value_types(
+                source,
+                function,
+                *environment,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+            let expected = representation(source, *loaded_representation, &context)?
+                .components
+                .clone();
+            validate_single_result(source, function, instruction, &expected, &context)?;
         }
         unsupported => {
             return Err(NativeJitError::UnsupportedInstruction(format!(
@@ -687,6 +847,17 @@ fn validate_single_result(
         )));
     }
     expect_value_types(source, function, instruction.results[0], expected, context)
+}
+
+fn validate_no_results(instruction: &BackendInstructionData, context: &str) -> NativeJitResult<()> {
+    if instruction.results.is_empty() {
+        Ok(())
+    } else {
+        Err(NativeJitError::UnsupportedValueShape(format!(
+            "{context} unexpectedly produces {} results",
+            instruction.results.len()
+        )))
+    }
 }
 
 fn validate_groups(

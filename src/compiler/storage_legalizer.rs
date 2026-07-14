@@ -646,7 +646,7 @@ fn translate_instruction(
                 block,
                 BackendInstruction::CallableCode { callable },
                 &[(
-                    source.values[data.results[0]].representation,
+                    module.representations.builtins.function_ref,
                     BackendValueKind::FunctionRef,
                 )],
                 p.clone(),

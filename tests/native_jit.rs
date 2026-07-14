@@ -1,6 +1,8 @@
 use Loom::codegen::native_jit::{self, ExecutionOutcome, NativeScalar, NativeTrapCode};
 use Loom::compiler::linker::Linker;
-use Loom::compiler::representation_classifier::RepresentationClassifier;
+use Loom::compiler::representation_classifier::{
+    RepresentationClassifier, UnclassifiedMonoCatModule,
+};
 use Loom::compiler::ssa_lowerer::SSALowerer;
 use Loom::compiler::storage_legalizer::legalize_storage;
 use Loom::lir::backend_legal::{
@@ -12,8 +14,9 @@ use Loom::lir::inst::IntCondition;
 use Loom::lir::interpreter::{Interpreter, RuntimeValue};
 use Loom::lir::types::ConcreteMorphismSignature;
 use Loom::lir::validated::OwnershipValidatedLirModule;
-use Loom::pcg::ids::StructureId;
-use Loom::pcg::module::DefinitionKind;
+use Loom::pcg::arena::{MonoCatGraph, SourceAnchor};
+use Loom::pcg::ids::{BoundId, StructureId};
+use Loom::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
 use Loom::pcg::mono_cat_node::MonoCatNode;
 use Loom::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
 
@@ -194,6 +197,218 @@ fn append_backend_instruction(
     });
     assert_eq!(instruction, actual);
     (instruction, result)
+}
+
+fn lower_apply_immediately(
+    trapping: bool,
+) -> (Loom::lir::LirModule, Loom::lir::ids::LirFunctionId) {
+    let mut structures = StructureGraph::new();
+    let i64_structure = structures
+        .nodes
+        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+    let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
+    let closure_source = structures.nodes.push(ConcreteStructure::Product {
+        fields: smallvec::smallvec![closure_structure, i64_structure],
+    });
+
+    let mut graph = MonoCatGraph::new();
+    let first_projection = graph.add_node(MonoCatNode::CatFst, SourceAnchor::default());
+    let captured_x = graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: first_projection,
+            inner: first_projection,
+        },
+        SourceAnchor::default(),
+    );
+    let argument = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::default());
+    let primitive_arguments = graph.add_node(
+        MonoCatNode::CatFanout {
+            left: captured_x,
+            right: argument,
+        },
+        SourceAnchor::default(),
+    );
+    let primitive = graph.add_node(
+        MonoCatNode::CatPrimitive {
+            name: if trapping { "div" } else { "add" }.into(),
+            arity: 2,
+        },
+        SourceAnchor::default(),
+    );
+    let helper_root = graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: primitive,
+            inner: primitive_arguments,
+        },
+        SourceAnchor::default(),
+    );
+    let mut module = MonoCatModule::new(graph);
+    let helper = module.definitions.push(MonoCatDefinition {
+        name: if trapping {
+            "apply_trapping.helper".into()
+        } else {
+            "apply_immediately.helper".into()
+        },
+        kind: DefinitionKind::Closure,
+        user_parameter_count: 1,
+        root: helper_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: closure_source,
+            target: i64_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let closure_site = module.graph.add_node(
+        MonoCatNode::CatCurry {
+            func: helper,
+            captures: smallvec::smallvec![BoundId::from_u32(0)],
+        },
+        SourceAnchor::default(),
+    );
+    let argument = module.graph.add_node(
+        MonoCatNode::CatConstant(if trapping { "0" } else { "3" }.into()),
+        SourceAnchor::default(),
+    );
+    let caller_root = module.graph.add_node(
+        MonoCatNode::CatEval {
+            closure: closure_site,
+            arguments: smallvec::smallvec![argument],
+        },
+        SourceAnchor::default(),
+    );
+    let caller_definition = module.definitions.push(MonoCatDefinition {
+        name: if trapping {
+            "apply_trapping".into()
+        } else {
+            "apply_immediately".into()
+        },
+        kind: DefinitionKind::Function,
+        user_parameter_count: 1,
+        root: caller_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: i64_structure,
+            target: i64_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let signed = UnclassifiedMonoCatModule { module, structures }
+        .into_signed()
+        .unwrap();
+    let classified = RepresentationClassifier::classify(signed).unwrap();
+    let lir = SSALowerer::lower(classified).unwrap();
+    let caller = lir
+        .functions
+        .iter()
+        .find(|(_, function)| function.source_def_id() == Some(caller_definition))
+        .map(|(function, _)| function)
+        .unwrap();
+    (lir, caller)
+}
+
+fn lower_apply_two_captures() -> (Loom::lir::LirModule, Loom::lir::ids::LirFunctionId) {
+    let mut structures = StructureGraph::new();
+    let i64_structure = structures
+        .nodes
+        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+    let pair = structures.nodes.push(ConcreteStructure::Product {
+        fields: smallvec::smallvec![i64_structure, i64_structure],
+    });
+    let closure = structures.nodes.push(ConcreteStructure::Closure);
+    let closure_source = structures.nodes.push(ConcreteStructure::Product {
+        fields: smallvec::smallvec![closure, i64_structure],
+    });
+    let mut graph = MonoCatGraph::new();
+    let closure_projection = graph.add_node(MonoCatNode::CatFst, SourceAnchor::default());
+    let capture_zero_projection = graph.add_node(MonoCatNode::CatFst, SourceAnchor::default());
+    let capture_one_projection = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::default());
+    let capture_zero = graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: capture_zero_projection,
+            inner: closure_projection,
+        },
+        SourceAnchor::default(),
+    );
+    let capture_one = graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: capture_one_projection,
+            inner: closure_projection,
+        },
+        SourceAnchor::default(),
+    );
+    let add_arguments = graph.add_node(
+        MonoCatNode::CatFanout {
+            left: capture_zero,
+            right: capture_one,
+        },
+        SourceAnchor::default(),
+    );
+    let add = graph.add_node(
+        MonoCatNode::CatPrimitive {
+            name: "add".into(),
+            arity: 2,
+        },
+        SourceAnchor::default(),
+    );
+    let helper_root = graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: add,
+            inner: add_arguments,
+        },
+        SourceAnchor::default(),
+    );
+    let mut module = MonoCatModule::new(graph);
+    let helper = module.definitions.push(MonoCatDefinition {
+        name: "apply_two.helper".into(),
+        kind: DefinitionKind::Closure,
+        user_parameter_count: 1,
+        root: helper_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: closure_source,
+            target: i64_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let closure_site = module.graph.add_node(
+        MonoCatNode::CatCurry {
+            func: helper,
+            captures: smallvec::smallvec![BoundId::from_u32(0), BoundId::from_u32(1)],
+        },
+        SourceAnchor::default(),
+    );
+    let zero = module.graph.add_node(
+        MonoCatNode::CatConstant("0".into()),
+        SourceAnchor::default(),
+    );
+    let root = module.graph.add_node(
+        MonoCatNode::CatEval {
+            closure: closure_site,
+            arguments: smallvec::smallvec![zero],
+        },
+        SourceAnchor::default(),
+    );
+    let definition = module.definitions.push(MonoCatDefinition {
+        name: "apply_two".into(),
+        kind: DefinitionKind::Function,
+        user_parameter_count: 2,
+        root,
+        signature: Some(ConcreteMorphismSignature {
+            source: pair,
+            target: i64_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let signed = UnclassifiedMonoCatModule { module, structures }
+        .into_signed()
+        .unwrap();
+    let classified = RepresentationClassifier::classify(signed).unwrap();
+    let lir = SSALowerer::lower(classified).unwrap();
+    let caller = lir
+        .functions
+        .iter()
+        .find(|(_, function)| function.source_def_id() == Some(definition))
+        .map(|(function, _)| function)
+        .unwrap();
+    (lir, caller)
 }
 
 fn differential(
@@ -573,4 +788,225 @@ fn jit_signed_comparison_matches_interpreter() {
         &[1, 0, 0],
     );
     assert!(artifact.clif(entry).unwrap().contains("icmp slt"));
+}
+
+#[test]
+fn jit_apply_immediately_uses_one_fixed_stack_environment() {
+    let (module, caller) = lower_apply_immediately(false);
+    let mut interpreter = Interpreter::new(&module);
+    assert_eq!(
+        interpreter
+            .call(caller, &[RuntimeValue::I64(5)])
+            .unwrap()
+            .as_slice(),
+        &[RuntimeValue::I64(8)]
+    );
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    assert!(legal.descriptors.is_empty());
+    let helper = legal
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            function.calling_convention == Loom::lir::function::LirCallingConvention::ClosureEntry
+        })
+        .map(|(function, _)| function)
+        .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    for capture in [5_i64, 11, -4] {
+        assert_eq!(
+            artifact
+                .invoke(caller, &[NativeScalar::I64(capture)])
+                .unwrap(),
+            ExecutionOutcome::Returned(vec![NativeScalar::I64(capture + 3)])
+        );
+    }
+    let caller_audit = artifact.audit(caller).unwrap();
+    assert_eq!(caller_audit.fixed_environment_slots, 1);
+    assert_eq!(caller_audit.stack_environment_begins, 1);
+    assert_eq!(caller_audit.capture_stores, 1);
+    assert_eq!(caller_audit.stack_environment_publications, 1);
+    assert_eq!(caller_audit.indirect_calls, 1);
+    assert_eq!(caller_audit.stack_environment_ends, 1);
+    assert_eq!(caller_audit.trap_cleanup_ends, 1);
+    assert_eq!(artifact.audit(helper).unwrap().capture_loads, 1);
+}
+
+#[test]
+fn trapping_stack_closure_cleans_up_before_status_propagation() {
+    let (module, caller) = lower_apply_immediately(true);
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    let sentinel = NativeScalar::I64(0x1234_5678_7654_3210);
+    let mut output = [sentinel];
+    assert_eq!(
+        artifact
+            .invoke_into(caller, &[NativeScalar::I64(5)], &mut output)
+            .unwrap(),
+        ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero)
+    );
+    assert_eq!(output, [sentinel]);
+    let audit = artifact.audit(caller).unwrap();
+    assert_eq!(audit.stack_environment_ends, 1);
+    assert_eq!(audit.trap_cleanup_ends, 1);
+}
+
+#[test]
+fn native_stack_frame_rejects_a_stale_finalized_layout() {
+    let (module, caller) = lower_apply_immediately(false);
+    let target = module.selected_target.clone();
+    let mut legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let frame = legal.frame_plans[caller].as_mut().unwrap();
+    let slot = frame
+        .slots
+        .iter()
+        .find_map(|(slot, layout)| layout.map(|_| slot))
+        .unwrap();
+    frame.slots[slot].as_mut().unwrap().size += 8;
+    assert!(matches!(
+        native_jit::compile(legal),
+        Err(native_jit::NativeJitError::TargetMismatch(_))
+    ));
+}
+
+#[test]
+fn native_indirect_call_rejects_stack_environment_in_a_user_position() {
+    let (module, caller) = lower_apply_immediately(false);
+    let target = module.selected_target.clone();
+    let mut legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let function = &mut legal.functions[caller];
+    let call = function
+        .instructions
+        .iter_mut()
+        .find_map(|(_, instruction)| match &mut instruction.operation {
+            BackendInstruction::CallIndirect { arguments, .. } => Some(arguments),
+            _ => None,
+        })
+        .unwrap();
+    call.swap(0, 1);
+    assert!(native_jit::compile(legal).is_err());
+}
+
+#[test]
+fn native_stack_environment_cannot_be_returned_through_the_result_area() {
+    let (module, caller) = lower_apply_immediately(false);
+    let target = module.selected_target.clone();
+    let mut legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let function = &mut legal.functions[caller];
+    let published = function
+        .instructions
+        .iter()
+        .find_map(|(_, instruction)| {
+            if matches!(
+                instruction.operation,
+                BackendInstruction::PublishStackEnvironment { .. }
+            ) {
+                Some(instruction.results[0])
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let block = function.entry_block.unwrap();
+    function.blocks[block].terminator = Some(BackendTerminator::Return {
+        values: smallvec::smallvec![published],
+    });
+    assert!(native_jit::compile(legal).is_err());
+}
+
+#[test]
+fn native_stack_closure_rejects_nonborrowed_hidden_environment_effect() {
+    let (module, _) = lower_apply_immediately(false);
+    let target = module.selected_target.clone();
+    let mut legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let helper = legal
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            function.calling_convention == Loom::lir::function::LirCallingConvention::ClosureEntry
+        })
+        .map(|(function, _)| function)
+        .unwrap();
+    let hidden = legal.functions[helper]
+        .physical_abi
+        .params
+        .iter_mut()
+        .find(|parameter| parameter.role == Loom::lir::types::AbiParameterRole::HiddenEnvironment)
+        .unwrap();
+    hidden.ownership = Loom::lir::types::ParameterOwnership::Consumed;
+    assert!(native_jit::compile(legal).is_err());
+}
+
+#[test]
+fn native_stack_environment_uses_finalized_offsets_for_multiple_captures() {
+    let (module, caller) = lower_apply_two_captures();
+    let mut interpreter = Interpreter::new(&module);
+    assert_eq!(
+        interpreter
+            .call(caller, &[RuntimeValue::I64(5), RuntimeValue::I64(7)])
+            .unwrap()
+            .as_slice(),
+        &[RuntimeValue::I64(12)]
+    );
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let frame = legal.frame_plans[caller].as_ref().unwrap();
+    let planned = frame.slots.iter().find_map(|(_, layout)| *layout).unwrap();
+    let layout = &legal.physical_layouts[planned.layout];
+    assert_eq!(layout.payload_size, 16);
+    assert_eq!(layout.payload_alignment, 8);
+    assert_eq!(
+        layout
+            .fields
+            .iter()
+            .map(|field| field.offset)
+            .collect::<Vec<_>>(),
+        [0, 8]
+    );
+    let helper = legal
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            function.calling_convention == Loom::lir::function::LirCallingConvention::ClosureEntry
+        })
+        .map(|(function, _)| function)
+        .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    assert_eq!(
+        artifact
+            .invoke(caller, &[NativeScalar::I64(5), NativeScalar::I64(7)])
+            .unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(12)])
+    );
+    assert_eq!(artifact.audit(caller).unwrap().capture_stores, 2);
+    assert_eq!(artifact.audit(helper).unwrap().capture_loads, 2);
 }

@@ -8,13 +8,13 @@ use crate::lir::backend_legal::{
     BackendValueKind,
 };
 use crate::lir::function::NativeEnvironmentOrigin;
-use crate::lir::ids::{BackendBlockId, BackendValueId, LirFunctionId};
+use crate::lir::ids::{BackendBlockId, BackendValueId, LirFunctionId, StackEnvironmentSlot};
 use crate::lir::inst::IntCondition;
 use crate::lir::types::{AbiParameterRole, LirType};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
-    Block, BlockArg, FuncRef, Function, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind,
-    UserFuncName, Value, types,
+    Block, BlockArg, FuncRef, Function, InstBuilder, MemFlagsData, SigRef, StackSlot,
+    StackSlotData, StackSlotKind, UserFuncName, Value, types,
 };
 use cranelift_entity::SecondaryMap;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
@@ -29,11 +29,28 @@ struct PendingJitModule {
 struct NativeValueState {
     native_values: SecondaryMap<BackendValueId, Option<NativeValueBundle>>,
     environment_origins: SecondaryMap<BackendValueId, Option<NativeEnvironmentOrigin>>,
+    environment_states: SecondaryMap<BackendValueId, Option<NativeEnvironmentState>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NativeEnvironmentState {
+    RawStack { slot: StackEnvironmentSlot },
+    PublishedStack { slot: StackEnvironmentSlot },
+    PublishedHeap,
+    ImmortalStatic,
+    PublishedExternal,
+    EndedStack { slot: StackEnvironmentSlot },
+}
+
+struct NativeFrameState {
+    environment_slots: SecondaryMap<StackEnvironmentSlot, Option<StackSlot>>,
+    active_stack_environments: SmallVec<[StackEnvironmentSlot; 4]>,
 }
 
 impl NativeValueState {
     fn from_function(function_id: LirFunctionId, function: &BackendLegalFunction) -> Self {
         let mut environment_origins = SecondaryMap::new();
+        let mut environment_states = SecondaryMap::new();
         for (value, data) in function.values.iter() {
             environment_origins[value] = match data.kind {
                 BackendValueKind::Callable { origin }
@@ -51,10 +68,42 @@ impl NativeValueState {
                 | BackendValueKind::Scalar(_)
                 | BackendValueKind::FunctionRef => None,
             };
+            environment_states[value] = if matches!(
+                data.definition,
+                crate::lir::backend_legal::BackendValueDefinition::BlockParameter { .. }
+            ) {
+                match data.kind {
+                    BackendValueKind::RawStackEnvironment { slot, .. } => {
+                        Some(NativeEnvironmentState::RawStack { slot })
+                    }
+                    BackendValueKind::PublishedEnvironment { origin }
+                    | BackendValueKind::Callable { origin } => Some(match origin {
+                        Some(NativeEnvironmentOrigin::Stack { slot, .. }) => {
+                            NativeEnvironmentState::PublishedStack { slot }
+                        }
+                        Some(NativeEnvironmentOrigin::RcHeap) => {
+                            NativeEnvironmentState::PublishedHeap
+                        }
+                        Some(NativeEnvironmentOrigin::ImmortalStatic) => {
+                            NativeEnvironmentState::ImmortalStatic
+                        }
+                        None => NativeEnvironmentState::PublishedExternal,
+                    }),
+                    BackendValueKind::RawHeapEnvironment { .. } => {
+                        Some(NativeEnvironmentState::PublishedHeap)
+                    }
+                    BackendValueKind::DroppingEnvironment { .. }
+                    | BackendValueKind::Scalar(_)
+                    | BackendValueKind::FunctionRef => None,
+                }
+            } else {
+                None
+            };
         }
         Self {
             native_values: SecondaryMap::new(),
             environment_origins,
+            environment_states,
         }
     }
 }
@@ -201,6 +250,7 @@ fn emit_function(
     }
     {
         let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let mut frame = declare_native_frame(source, function_id, &mut builder, &mut audit)?;
         let (blocks, mut values) =
             declare_blocks(source, function_id, function, &mut builder, module)?;
         let entry = function.entry_block.ok_or_else(|| {
@@ -231,6 +281,7 @@ fn emit_function(
                     &mut values,
                     &mut audit,
                     trap_exit,
+                    &mut frame,
                 )?;
             }
             let terminator = block.terminator.as_ref().ok_or_else(|| {
@@ -250,6 +301,13 @@ fn emit_function(
                 result_pointer,
                 native_abi,
             )?;
+        }
+        if !frame.active_stack_environments.is_empty() {
+            return Err(NativeJitError::InvalidControlFlow(format!(
+                "function {} leaves active native stack environments {:?}",
+                function_id.as_u32(),
+                frame.active_stack_environments
+            )));
         }
         builder.switch_to_block(trap_exit);
         let status = builder.block_params(trap_exit)[0];
@@ -278,6 +336,40 @@ fn emit_function(
     let text = context.func.display().to_string();
     module.define_function(declared, &mut context)?;
     Ok((text, audit))
+}
+
+fn declare_native_frame(
+    source: &BackendLegalLirModule,
+    function: LirFunctionId,
+    builder: &mut FunctionBuilder<'_>,
+    audit: &mut NativeFunctionAudit,
+) -> NativeJitResult<NativeFrameState> {
+    let mut environment_slots = SecondaryMap::new();
+    if let Some(plan) = source.frame_plans[function].as_ref() {
+        for (slot, layout) in plan.slots.iter() {
+            let Some(layout) = layout else { continue };
+            if !layout.alignment.is_power_of_two() {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "stack environment slot {} has non-power-of-two alignment {}",
+                    slot.as_u32(),
+                    layout.alignment
+                )));
+            }
+            let align_shift = u8::try_from(layout.alignment.trailing_zeros()).map_err(|_| {
+                NativeJitError::UnsupportedValueShape("stack-slot alignment is too large".into())
+            })?;
+            environment_slots[slot] = Some(builder.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                layout.size.max(1),
+                align_shift,
+            )));
+            audit.fixed_environment_slots += 1;
+        }
+    }
+    Ok(NativeFrameState {
+        environment_slots,
+        active_stack_environments: SmallVec::new(),
+    })
 }
 
 fn declare_blocks(
@@ -362,6 +454,7 @@ fn emit_instruction(
     values: &mut NativeValueState,
     audit: &mut NativeFunctionAudit,
     trap_exit: Block,
+    frame: &mut NativeFrameState,
 ) -> NativeJitResult<()> {
     let produced: SmallVec<[Value; 4]> = match &instruction.operation {
         BackendInstruction::IConst { value } => {
@@ -433,6 +526,70 @@ fn emit_instruction(
             audit.static_calls += 1;
             emit_status_call(builder, callee, callee_abi, &arguments, trap_exit)?
         }
+        BackendInstruction::CallIndirect {
+            callee,
+            signature,
+            arguments,
+        } => {
+            let hidden_environment = arguments.first().ok_or_else(|| {
+                NativeJitError::UnsupportedValueShape(
+                    "indirect closure call has no hidden environment argument".into(),
+                )
+            })?;
+            if let NativeEnvironmentState::PublishedStack { slot } =
+                environment_state(values, *hidden_environment)?
+                && !frame.active_stack_environments.contains(&slot)
+            {
+                return Err(NativeJitError::InvalidControlFlow(
+                    "indirect call uses an ended stack closure".into(),
+                ));
+            }
+            let components = direct(values, *callee)?;
+            if components.len() != 1 {
+                return Err(NativeJitError::UnsupportedValueShape(
+                    "indirect callee is not a direct function reference".into(),
+                ));
+            }
+            let logical_signature = source.abi_signatures.get(*signature).ok_or_else(|| {
+                NativeJitError::MissingDeclaration(format!(
+                    "indirect signature {}",
+                    signature.as_u32()
+                ))
+            })?;
+            let (helper_id, _) = source
+                .functions
+                .iter()
+                .find(|(_, candidate)| {
+                    candidate.calling_convention
+                        == crate::lir::function::LirCallingConvention::ClosureEntry
+                        && candidate.abi_signature == *logical_signature
+                })
+                .ok_or_else(|| {
+                    NativeJitError::MissingDeclaration(format!(
+                        "closure entry for indirect signature {}",
+                        signature.as_u32()
+                    ))
+                })?;
+            let callee_abi = declarations.abis[helper_id].as_ref().ok_or_else(|| {
+                NativeJitError::MissingDeclaration(format!(
+                    "native ABI for indirect signature {}",
+                    signature.as_u32()
+                ))
+            })?;
+            let signature = builder.import_signature(callee_abi.signature.clone());
+            let arguments = flatten(values, arguments)?;
+            audit.indirect_calls += 1;
+            emit_indirect_status_call(
+                builder,
+                signature,
+                components[0],
+                callee_abi,
+                &arguments,
+                trap_exit,
+                &frame.active_stack_environments,
+                audit,
+            )?
+        }
         BackendInstruction::FunctionRef { function } => {
             let target = declarations.functions[*function].ok_or_else(|| {
                 NativeJitError::MissingDeclaration(format!(
@@ -460,6 +617,126 @@ fn emit_instruction(
                     .ins()
                     .global_value(module.target_config().pointer_type(), global)
             ]
+        }
+        BackendInstruction::BeginStackEnvironment { slot, .. } => {
+            if frame.active_stack_environments.contains(slot) {
+                return Err(NativeJitError::InvalidControlFlow(format!(
+                    "stack environment slot {} begins while active",
+                    slot.as_u32()
+                )));
+            }
+            let stack_slot = frame.environment_slots[*slot].ok_or_else(|| {
+                NativeJitError::MissingDeclaration(format!(
+                    "fixed stack environment slot {}",
+                    slot.as_u32()
+                ))
+            })?;
+            frame.active_stack_environments.push(*slot);
+            audit.stack_environment_begins += 1;
+            smallvec::smallvec![builder.ins().stack_addr(
+                module.target_config().pointer_type(),
+                stack_slot,
+                0,
+            )]
+        }
+        BackendInstruction::StoreOwnedCapture {
+            raw,
+            offset,
+            representation,
+            value,
+            ..
+        }
+        | BackendInstruction::StoreBorrowedCapture {
+            raw,
+            offset,
+            representation,
+            value,
+            ..
+        }
+        | BackendInstruction::StoreTrivialCapture {
+            raw,
+            offset,
+            representation,
+            value,
+            ..
+        } => {
+            let NativeEnvironmentState::RawStack { slot } = environment_state(values, *raw)? else {
+                return Err(NativeJitError::InvalidControlFlow(
+                    "capture store requires an unpublished stack environment".into(),
+                ));
+            };
+            if !frame.active_stack_environments.contains(&slot) {
+                return Err(NativeJitError::InvalidControlFlow(
+                    "capture store uses an inactive stack environment".into(),
+                ));
+            }
+            let component_types = representation_components(source, *representation)?;
+            let stored = direct(values, *value)?;
+            if component_types.len() != stored.len() {
+                return Err(NativeJitError::UnsupportedValueShape(
+                    "capture store representation/component mismatch".into(),
+                ));
+            }
+            let address = scalar(values, *raw)?;
+            let trusted = MemFlagsData::trusted();
+            let mut component_offset = *offset;
+            for (component, ty) in stored.iter().zip(component_types) {
+                let scalar_layout =
+                    source.selected_target.layout.scalar(&ty).map_err(|error| {
+                        NativeJitError::UnsupportedValueShape(error.to_string())
+                    })?;
+                component_offset = crate::compiler::target_layout::align_up(
+                    component_offset,
+                    scalar_layout.alignment,
+                )
+                .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
+                builder
+                    .ins()
+                    .store(trusted, *component, address, component_offset as i32);
+                component_offset += scalar_layout.size;
+                audit.capture_stores += 1;
+            }
+            SmallVec::new()
+        }
+        BackendInstruction::PublishStackEnvironment { raw, slot } => {
+            if environment_state(values, *raw)?
+                != (NativeEnvironmentState::RawStack { slot: *slot })
+            {
+                return Err(NativeJitError::InvalidControlFlow(
+                    "stack publication does not match its raw slot".into(),
+                ));
+            }
+            if !frame.active_stack_environments.contains(slot) {
+                return Err(NativeJitError::InvalidControlFlow(
+                    "stack publication uses an inactive slot".into(),
+                ));
+            }
+            audit.stack_environment_publications += 1;
+            smallvec::smallvec![scalar(values, *raw)?]
+        }
+        BackendInstruction::EndStackEnvironment { slot } => {
+            let Some(position) = frame
+                .active_stack_environments
+                .iter()
+                .rposition(|active| active == slot)
+            else {
+                return Err(NativeJitError::InvalidControlFlow(format!(
+                    "stack environment slot {} ends while inactive",
+                    slot.as_u32()
+                )));
+            };
+            frame.active_stack_environments.remove(position);
+            for (_, state) in values.environment_states.iter_mut() {
+                if matches!(
+                    state,
+                    Some(NativeEnvironmentState::RawStack { slot: active }
+                        | NativeEnvironmentState::PublishedStack { slot: active }) if *active == *slot
+                ) {
+                    *state = Some(NativeEnvironmentState::EndedStack { slot: *slot });
+                }
+            }
+            audit.stack_environment_ends += 1;
+            SmallVec::new()
         }
         BackendInstruction::AssembleCallable {
             function,
@@ -500,13 +777,113 @@ fn emit_instruction(
             }
             smallvec::smallvec![components[1]]
         }
+        BackendInstruction::LoadEnvironmentField {
+            environment,
+            offset,
+            representation,
+            ..
+        } => {
+            match environment_state(values, *environment)? {
+                NativeEnvironmentState::PublishedStack { slot } => {
+                    if !frame.active_stack_environments.contains(&slot) {
+                        return Err(NativeJitError::InvalidControlFlow(
+                            "capture load uses an ended stack environment".into(),
+                        ));
+                    }
+                }
+                NativeEnvironmentState::PublishedHeap
+                | NativeEnvironmentState::ImmortalStatic
+                | NativeEnvironmentState::PublishedExternal => {}
+                NativeEnvironmentState::RawStack { .. }
+                | NativeEnvironmentState::EndedStack { .. } => {
+                    return Err(NativeJitError::InvalidControlFlow(
+                        "capture load requires a published live environment".into(),
+                    ));
+                }
+            }
+            let address = scalar(values, *environment)?;
+            let trusted = MemFlagsData::trusted();
+            let mut component_offset = *offset;
+            let mut loaded = SmallVec::new();
+            for ty in representation_components(source, *representation)? {
+                let scalar_layout =
+                    source.selected_target.layout.scalar(&ty).map_err(|error| {
+                        NativeJitError::UnsupportedValueShape(error.to_string())
+                    })?;
+                component_offset = crate::compiler::target_layout::align_up(
+                    component_offset,
+                    scalar_layout.alignment,
+                )
+                .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
+                loaded.push(builder.ins().load(
+                    abi::clif_type(module, ty)?,
+                    trusted,
+                    address,
+                    component_offset as i32,
+                ));
+                component_offset += scalar_layout.size;
+                audit.capture_loads += 1;
+            }
+            loaded
+        }
         unsupported => {
             return Err(NativeJitError::UnsupportedInstruction(format!(
                 "{unsupported:?}"
             )));
         }
     };
+    update_environment_results(instruction, values)?;
     assign_results(source, function, &instruction.results, &produced, values)
+}
+
+fn update_environment_results(
+    instruction: &crate::lir::backend_legal::BackendInstructionData,
+    values: &mut NativeValueState,
+) -> NativeJitResult<()> {
+    let Some(result) = instruction.results.first().copied() else {
+        return Ok(());
+    };
+    let state = match &instruction.operation {
+        BackendInstruction::BeginStackEnvironment { slot, .. } => {
+            Some(NativeEnvironmentState::RawStack { slot: *slot })
+        }
+        BackendInstruction::PublishStackEnvironment { slot, .. } => {
+            Some(NativeEnvironmentState::PublishedStack { slot: *slot })
+        }
+        BackendInstruction::ImmortalStaticEnvironment { .. } => {
+            Some(NativeEnvironmentState::ImmortalStatic)
+        }
+        BackendInstruction::AssembleCallable { environment, .. } => {
+            Some(environment_state(values, *environment)?)
+        }
+        BackendInstruction::CallableEnvironment { callable } => {
+            Some(environment_state(values, *callable)?)
+        }
+        BackendInstruction::LoadEnvironmentField { .. }
+            if matches!(
+                values.environment_origins[result],
+                Some(NativeEnvironmentOrigin::Stack { .. })
+                    | Some(NativeEnvironmentOrigin::RcHeap)
+                    | Some(NativeEnvironmentOrigin::ImmortalStatic)
+            ) =>
+        {
+            values.environment_origins[result].map(|origin| match origin {
+                NativeEnvironmentOrigin::Stack { slot, .. } => {
+                    NativeEnvironmentState::PublishedStack { slot }
+                }
+                NativeEnvironmentOrigin::RcHeap => NativeEnvironmentState::PublishedHeap,
+                NativeEnvironmentOrigin::ImmortalStatic => NativeEnvironmentState::ImmortalStatic,
+            })
+        }
+        BackendInstruction::LoadEnvironmentField { .. } => {
+            Some(NativeEnvironmentState::PublishedExternal)
+        }
+        _ => None,
+    };
+    if state.is_some() {
+        values.environment_states[result] = state;
+    }
+    Ok(())
 }
 
 fn emit_zero_guard(builder: &mut FunctionBuilder<'_>, rhs: Value, trap_exit: Block) {
@@ -612,6 +989,91 @@ fn emit_status_call(
                 .load(slot.ty, trusted, result_pointer, slot.offset)
         })
         .collect())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_indirect_status_call(
+    builder: &mut FunctionBuilder<'_>,
+    signature: SigRef,
+    code: Value,
+    callee_abi: &abi::NativeFunctionAbi,
+    arguments: &[Value],
+    trap_exit: Block,
+    active_cleanup: &[StackEnvironmentSlot],
+    audit: &mut NativeFunctionAudit,
+) -> NativeJitResult<SmallVec<[Value; 4]>> {
+    let result_area = builder.create_sized_stack_slot(StackSlotData::new(
+        StackSlotKind::ExplicitSlot,
+        callee_abi.result_area_size,
+        0,
+    ));
+    let result_pointer =
+        builder
+            .ins()
+            .stack_addr(callee_abi.signature.params[0].value_type, result_area, 0);
+    let mut physical_arguments = Vec::with_capacity(arguments.len() + 1);
+    physical_arguments.push(result_pointer);
+    physical_arguments.extend_from_slice(arguments);
+    builder
+        .ins()
+        .call_indirect(signature, code, &physical_arguments);
+
+    let trusted = MemFlagsData::trusted();
+    let status_slot = callee_abi.result_slots[callee_abi.status_result];
+    let status = builder
+        .ins()
+        .load(status_slot.ty, trusted, result_pointer, status_slot.offset);
+    let failed = builder.ins().icmp_imm(IntCC::NotEqual, status, 0);
+    let failure_cleanup = builder.create_block();
+    let success = builder.create_block();
+    builder
+        .ins()
+        .brif(failed, failure_cleanup, &[], success, &[]);
+
+    builder.switch_to_block(failure_cleanup);
+    // Invalidating a fixed stack capability emits no machine instruction, but
+    // this dedicated edge is semantically required and remains visible in the
+    // native CFG/audit. Later cleanup kinds can append executable actions here.
+    audit.trap_cleanup_ends += active_cleanup.len();
+    builder.ins().jump(trap_exit, &[BlockArg::Value(status)]);
+
+    builder.switch_to_block(success);
+    Ok(callee_abi.result_slots[callee_abi.logical_results.clone()]
+        .iter()
+        .map(|slot| {
+            builder
+                .ins()
+                .load(slot.ty, trusted, result_pointer, slot.offset)
+        })
+        .collect())
+}
+
+fn representation_components(
+    source: &BackendLegalLirModule,
+    representation: crate::compiler::lowering_plan::RepresentationId,
+) -> NativeJitResult<SmallVec<[LirType; 4]>> {
+    let representation = source.representations.get(representation).ok_or_else(|| {
+        NativeJitError::UnsupportedValueShape("missing capture representation".into())
+    })?;
+    match representation.components.as_slice() {
+        [] => Ok(SmallVec::new()),
+        [ty] => Ok(smallvec::smallvec![*ty]),
+        components => Err(NativeJitError::UnsupportedValueShape(format!(
+            "Phase 8B capture requires a direct scalar representation, found {components:?}"
+        ))),
+    }
+}
+
+fn environment_state(
+    values: &NativeValueState,
+    value: BackendValueId,
+) -> NativeJitResult<NativeEnvironmentState> {
+    values.environment_states[value].ok_or_else(|| {
+        NativeJitError::InvalidControlFlow(format!(
+            "value {} has no native environment capability state",
+            value.as_u32()
+        ))
+    })
 }
 
 fn assign_results(
