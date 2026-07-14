@@ -16,6 +16,7 @@ pub mod effect_audit;
 pub mod errors;
 pub mod lowering_plan;
 pub mod representation_classifier;
+pub mod semantic_signature;
 pub mod ssa_lowerer;
 
 pub use lifetime_verifier::{AllocationPlan, AllocationStrategy};

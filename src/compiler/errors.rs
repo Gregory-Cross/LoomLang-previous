@@ -1,5 +1,6 @@
 use crate::compiler::lowering_plan::RepresentationId;
 use crate::lir::ids::BlockId;
+use crate::lir::types::LirType;
 use crate::pcg::arena::SourceAnchor;
 use crate::pcg::ids::StructureId;
 use crate::pcg::ids::{DefId, MonoCatId};
@@ -24,10 +25,46 @@ pub enum LoweringError {
         provenance: SourceAnchor,
     },
 
+    #[error(
+        "call ABI type mismatch in {caller:?} calling {callee:?} at component {index}: \
+         expected {expected:?}, found {found:?}"
+    )]
+    CallAbiTypeMismatch {
+        caller: DefId,
+        callee: DefId,
+        index: usize,
+        expected: LirType,
+        found: LirType,
+        provenance: SourceAnchor,
+    },
+
     #[error("representation mismatch: expected {expected:?}, found {found:?}")]
     RepresentationMismatch {
         expected: RepresentationId,
         found: RepresentationId,
+        provenance: SourceAnchor,
+    },
+
+    #[error(
+        "continuation payload mismatch for {target:?}: expected {expected_components} components, \
+         found {found_components}"
+    )]
+    ContinuationPayloadMismatch {
+        target: BlockId,
+        expected_components: usize,
+        found_components: usize,
+        provenance: SourceAnchor,
+    },
+
+    #[error(
+        "continuation payload type mismatch for {target:?} at component {index}: \
+         expected {expected:?}, found {found:?}"
+    )]
+    ContinuationPayloadTypeMismatch {
+        target: BlockId,
+        index: usize,
+        expected: LirType,
+        found: LirType,
         provenance: SourceAnchor,
     },
 
@@ -60,4 +97,7 @@ pub enum ClassificationError {
 
     #[error("missing signature for {0:?}")]
     MissingSignature(DefId),
+
+    #[error("signature references missing structure {0:?}")]
+    MissingStructure(StructureId),
 }

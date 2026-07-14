@@ -1,7 +1,5 @@
 use Loom::compiler::linker::Linker;
-use Loom::compiler::representation_classifier::{
-    RepresentationClassifier, UnclassifiedMonoCatModule,
-};
+use Loom::compiler::representation_classifier::RepresentationClassifier;
 use Loom::compiler::ssa_lowerer::SSALowerer;
 use Loom::lir::types::ConcreteMorphismSignature;
 use Loom::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
@@ -30,8 +28,11 @@ fn test_negative_abi_mismatch() {
             target: machine_i64,
         });
     }
+    let signed_module = unclassified
+        .into_signed()
+        .expect("Signature boundary failed");
     let lowerable_module =
-        RepresentationClassifier::classify(unclassified).expect("Classification failed");
+        RepresentationClassifier::classify(signed_module).expect("Classification failed");
 
     let result = SSALowerer::lower(lowerable_module);
 
@@ -73,7 +74,10 @@ fn test_negative_recursive_structure() {
         });
     }
     unclassified.structures = graph;
-    let result = RepresentationClassifier::classify(unclassified);
+    let signed_module = unclassified
+        .into_signed()
+        .expect("Signature boundary failed");
+    let result = RepresentationClassifier::classify(signed_module);
 
     assert!(
         result.is_err(),

@@ -1,10 +1,9 @@
 use crate::pcg::arena::{SourceAnchor, SurfaceGraph};
 use crate::pcg::ids::SurfaceId;
 use crate::pcg::surface_node::SurfaceNode;
-use crate::pcg::types::DelimiterPair;
+use crate::pcg::types::{DelimiterPair, Intrinsic};
 use anyhow::{Result, anyhow};
 use cranelift_entity::EntityRef;
-use smallvec::SmallVec;
 use std::collections::HashMap;
 
 pub fn desugar_match(graph: &SurfaceGraph) -> Result<SurfaceGraph> {
@@ -63,13 +62,13 @@ fn transform_recursive(
 
                     current_else.unwrap()
                 } else {
-                    clone_node(old, new, mapping, id, node, anchor)?
+                    clone_node(old, new, mapping, node, anchor)?
                 }
             } else {
-                clone_node(old, new, mapping, id, node, anchor)?
+                clone_node(old, new, mapping, node, anchor)?
             }
         }
-        _ => clone_node(old, new, mapping, id, node, anchor)?,
+        _ => clone_node(old, new, mapping, node, anchor)?,
     };
 
     mapping.insert(id, new_id);
@@ -80,7 +79,6 @@ fn clone_node(
     old: &SurfaceGraph,
     new: &mut SurfaceGraph,
     mapping: &mut HashMap<SurfaceId, SurfaceId>,
-    original_id: SurfaceId,
     node: &SurfaceNode,
     anchor: SourceAnchor,
 ) -> Result<SurfaceId> {
@@ -187,7 +185,8 @@ fn generate_case_expression(
 
     if let Some(guard) = guard_id {
         let guard_new = transform_recursive(old, new, mapping, guard)?;
-        let else_id = else_expr.unwrap_or_else(|| add_panic(new, anchor.clone()));
+        let else_id = else_expr
+            .ok_or_else(|| anyhow!("Guarded match must have a following fallback case"))?;
         current_body = generate_structure(
             new,
             "if",
@@ -197,57 +196,15 @@ fn generate_case_expression(
     }
 
     match &old.nodes[pattern_id] {
-        SurfaceNode::Structure { head, body, .. } => {
-            let ctor_args = body.clone();
-
+        SurfaceNode::Structure { head, body: _, .. } => {
             let ctor_name = if let SurfaceNode::Atom(name) = &old.nodes[*head] {
                 name.clone()
             } else {
                 return Err(anyhow!("Constructor pattern head must be an Atom"));
             };
-
-            let bound_scrutinee = add_atom(new, "__scrutinee", anchor.clone());
-
-            for (idx, arg_id) in ctor_args.iter().enumerate().rev() {
-                let arg_name = extract_var_name(old, *arg_id)?;
-                let field_idx_node = add_atom(new, &idx.to_string(), anchor.clone());
-                let ctor_name_node = add_atom(new, &format!("\"{}\"", ctor_name), anchor.clone());
-                let get_field = generate_structure(
-                    new,
-                    "intrinsic_get_field",
-                    vec![bound_scrutinee, ctor_name_node, field_idx_node],
-                    anchor.clone(),
-                );
-                let var_node = add_atom(new, &arg_name, anchor.clone());
-                current_body = generate_structure(
-                    new,
-                    "let",
-                    vec![var_node, get_field, current_body],
-                    anchor.clone(),
-                );
-            }
-
-            let ctor_name_node = add_atom(new, &format!("\"{}\"", ctor_name), anchor.clone());
-            let is_variant = generate_structure(
-                new,
-                "intrinsic_is_variant",
-                vec![bound_scrutinee, ctor_name_node],
-                anchor.clone(),
-            );
-            let else_node = else_expr.unwrap_or_else(|| add_panic(new, anchor.clone()));
-            let if_expr = generate_structure(
-                new,
-                "if",
-                vec![is_variant, current_body, else_node],
-                anchor.clone(),
-            );
-
-            let scrut_var = add_atom(new, "__scrutinee", anchor.clone());
-            Ok(generate_structure(
-                new,
-                "let",
-                vec![scrut_var, scrutinee, if_expr],
-                anchor.clone(),
+            Err(anyhow!(
+                "Constructor pattern '{}' is not supported until categorical case lowering is available",
+                ctor_name
             ))
         }
         SurfaceNode::Atom(name) => {
@@ -255,9 +212,15 @@ fn generate_case_expression(
                 Ok(current_body)
             } else if is_literal(&name) {
                 let val_node = add_atom(new, &name, anchor.clone());
-                let eq_check =
-                    generate_structure(new, "=", vec![scrutinee, val_node], anchor.clone());
-                let else_node = else_expr.unwrap_or_else(|| add_panic(new, anchor.clone()));
+                let eq_check = generate_intrinsic_structure(
+                    new,
+                    Intrinsic::Eq,
+                    vec![scrutinee, val_node],
+                    anchor.clone(),
+                );
+                let else_node = else_expr.ok_or_else(|| {
+                    anyhow!("Non-exhaustive literal match requires a fallback case")
+                })?;
                 Ok(generate_structure(
                     new,
                     "if",
@@ -278,25 +241,12 @@ fn generate_case_expression(
     }
 }
 
-fn extract_var_name(graph: &SurfaceGraph, pattern_id: SurfaceId) -> Result<String> {
-    match &graph.nodes[pattern_id] {
-        SurfaceNode::Atom(name) => Ok(name.clone()),
-        _ => Err(anyhow!(
-            "Constructor arguments in pattern must be variable bindings (Atoms)"
-        )),
-    }
-}
-
 fn is_literal(s: &str) -> bool {
-    s.starts_with('"') || s.chars().all(|c| c.is_digit(10) || c == '-')
+    s.starts_with("\0STR:") || s.chars().all(|c| c.is_ascii_digit() || c == '-')
 }
 
 fn add_atom(new: &mut SurfaceGraph, name: &str, anchor: SourceAnchor) -> SurfaceId {
     new.add_node(SurfaceNode::Atom(name.to_string()), anchor)
-}
-
-fn add_panic(new: &mut SurfaceGraph, anchor: SourceAnchor) -> SurfaceId {
-    generate_structure(new, "loom_panic", vec![], anchor)
 }
 
 fn generate_structure(
@@ -315,4 +265,95 @@ fn generate_structure(
         },
         anchor,
     )
+}
+
+fn generate_intrinsic_structure(
+    new: &mut SurfaceGraph,
+    intrinsic: Intrinsic,
+    body: Vec<SurfaceId>,
+    anchor: SourceAnchor,
+) -> SurfaceId {
+    let head_id = new.add_node(SurfaceNode::HIR(intrinsic), anchor.clone());
+    new.add_node(
+        SurfaceNode::Structure {
+            head: head_id,
+            delim: DelimiterPair::Brace,
+            body: body.into(),
+            type_params: smallvec::smallvec![],
+        },
+        anchor,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn atom(graph: &mut SurfaceGraph, value: &str) -> SurfaceId {
+        graph.add_node(SurfaceNode::Atom(value.into()), SourceAnchor::Synthetic)
+    }
+
+    fn structure(
+        graph: &mut SurfaceGraph,
+        head: SurfaceId,
+        body: impl IntoIterator<Item = SurfaceId>,
+    ) -> SurfaceId {
+        graph.add_node(
+            SurfaceNode::Structure {
+                head,
+                delim: DelimiterPair::Brace,
+                body: body.into_iter().collect(),
+                type_params: smallvec::smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        )
+    }
+
+    #[test]
+    fn literal_match_uses_resolved_equality_intrinsic() {
+        let mut graph = SurfaceGraph::new();
+        let match_head = atom(&mut graph, "match");
+        let case_head = atom(&mut graph, "case");
+        let scrutinee = atom(&mut graph, "value");
+        let literal = atom(&mut graph, "1");
+        let ten = atom(&mut graph, "10");
+        let literal_case = structure(&mut graph, case_head, [literal, ten]);
+        let fallback_head = atom(&mut graph, "case");
+        let wildcard = atom(&mut graph, "_");
+        let twenty = atom(&mut graph, "20");
+        let fallback = structure(&mut graph, fallback_head, [wildcard, twenty]);
+        let root = structure(&mut graph, match_head, [scrutinee, literal_case, fallback]);
+        graph.mark_as_root(root);
+
+        let transformed = desugar_match(&graph).expect("literal match should desugar");
+        assert!(
+            transformed
+                .nodes
+                .values()
+                .any(|node| matches!(node, SurfaceNode::HIR(Intrinsic::Eq)))
+        );
+        assert!(!transformed.nodes.values().any(|node| {
+            matches!(node, SurfaceNode::Atom(name) if name == "=" || name == "==")
+        }));
+    }
+
+    #[test]
+    fn constructor_match_is_rejected_explicitly() {
+        let mut graph = SurfaceGraph::new();
+        let match_head = atom(&mut graph, "match");
+        let case_head = atom(&mut graph, "case");
+        let scrutinee = atom(&mut graph, "value");
+        let constructor_head = atom(&mut graph, "Some");
+        let binding = atom(&mut graph, "x");
+        let constructor = structure(&mut graph, constructor_head, [binding]);
+        let body = atom(&mut graph, "1");
+        let case = structure(&mut graph, case_head, [constructor, body]);
+        let root = structure(&mut graph, match_head, [scrutinee, case]);
+        graph.mark_as_root(root);
+
+        let error = desugar_match(&graph)
+            .err()
+            .expect("constructor patterns must not become fictional calls");
+        assert!(error.to_string().contains("Constructor pattern 'Some'"));
+    }
 }

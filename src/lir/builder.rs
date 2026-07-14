@@ -2,6 +2,7 @@ use crate::compiler::lowering_plan::RepresentationId;
 use crate::lir::function::{LirFunction, ValueData, ValueDefinition};
 use crate::lir::ids::{BlockId, ValueId};
 use crate::lir::inst::{Instruction, InstructionData};
+use crate::lir::types::LirType;
 use crate::pcg::arena::SourceAnchor;
 use smallvec::SmallVec;
 
@@ -19,8 +20,14 @@ impl<'a> LirFunctionBuilder<'a> {
         block: BlockId,
         operation: Instruction,
         result_reprs: &[RepresentationId],
+        result_types: &[LirType],
         provenance: SourceAnchor,
     ) -> SmallVec<[ValueId; 2]> {
+        assert_eq!(
+            result_reprs.len(),
+            result_types.len(),
+            "every instruction result needs an exact physical type"
+        );
         let inst_id = self.func.instructions.push(InstructionData {
             operation,
             results: SmallVec::new(), // Will be updated shortly
@@ -28,9 +35,10 @@ impl<'a> LirFunctionBuilder<'a> {
         });
 
         let mut results = SmallVec::new();
-        for (idx, repr) in result_reprs.iter().enumerate() {
+        for (idx, (repr, lir_type)) in result_reprs.iter().zip(result_types).enumerate() {
             let value_id = self.func.values.push(ValueData {
                 representation: *repr,
+                lir_type: lir_type.clone(),
                 definition: ValueDefinition::InstructionResult {
                     instruction: inst_id,
                     index: idx as u16,
@@ -53,11 +61,13 @@ impl<'a> LirFunctionBuilder<'a> {
         &mut self,
         block: BlockId,
         representation: RepresentationId,
+        lir_type: LirType,
         provenance: SourceAnchor,
     ) -> ValueId {
         let idx = self.func.blocks[block].params.len() as u16;
         let value_id = self.func.values.push(ValueData {
             representation,
+            lir_type,
             definition: ValueDefinition::BlockParameter { block, index: idx },
             provenance,
         });
@@ -81,6 +91,10 @@ impl<'a> LirFunctionBuilder<'a> {
 
     pub fn function(&self) -> &LirFunction {
         self.func
+    }
+
+    pub fn set_value_type(&mut self, value: ValueId, lir_type: LirType) {
+        self.func.values[value].lir_type = lir_type;
     }
 
     pub fn terminate(

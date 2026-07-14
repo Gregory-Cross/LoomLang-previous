@@ -5,8 +5,46 @@ use anyhow::{Result, anyhow};
 pub struct LirValidator;
 
 impl LirValidator {
+    fn validate_edge(
+        func: &LirFunction,
+        target: crate::lir::ids::BlockId,
+        args: &[crate::lir::ids::ValueId],
+        edge: &str,
+    ) -> Result<()> {
+        let target_block = func
+            .blocks
+            .get(target)
+            .ok_or_else(|| anyhow!("{} target block {} does not exist", edge, target.as_u32()))?;
+        if args.len() != target_block.params.len() {
+            return Err(anyhow!(
+                "{} to block {} has {} args, but block expects {}",
+                edge,
+                target.as_u32(),
+                args.len(),
+                target_block.params.len()
+            ));
+        }
+        for (index, (&argument, &parameter)) in
+            args.iter().zip(target_block.params.iter()).enumerate()
+        {
+            let argument_type = &func.values[argument].lir_type;
+            let parameter_type = &func.values[parameter].lir_type;
+            if argument_type != parameter_type {
+                return Err(anyhow!(
+                    "{} to block {} has type {:?} at component {}, expected {:?}",
+                    edge,
+                    target.as_u32(),
+                    argument_type,
+                    index,
+                    parameter_type
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate(module: &LirModule) -> Result<()> {
-        for (func_id, func) in module.functions.iter() {
+        for (_func_id, func) in module.functions.iter() {
             Self::validate_function(func).map_err(|e| anyhow!("Function %{}: {}", func.name, e))?;
         }
         Ok(())
@@ -120,63 +158,42 @@ impl LirValidator {
                                 func.abi_signature.returns.len()
                             ));
                         }
-                        // Type checking would go here
-                    }
-                    crate::lir::inst::Terminator::Jump { target, args } => {
-                        if let Some(target_block) = func.blocks.get(*target) {
-                            if args.len() != target_block.params.len() {
+                        for (index, (&value, expected)) in values
+                            .iter()
+                            .zip(func.abi_signature.returns.iter())
+                            .enumerate()
+                        {
+                            let found = &func.values[value].lir_type;
+                            if found != expected {
                                 return Err(anyhow!(
-                                    "Jump to block {} has {} args, but block expects {}",
-                                    target.as_u32(),
-                                    args.len(),
-                                    target_block.params.len()
+                                    "Block {} return component {} has type {:?}, expected {:?}",
+                                    block_id.as_u32(),
+                                    index,
+                                    found,
+                                    expected
                                 ));
                             }
-                        } else {
-                            return Err(anyhow!(
-                                "Jump target block {} does not exist",
-                                target.as_u32()
-                            ));
                         }
                     }
+                    crate::lir::inst::Terminator::Jump { target, args } => {
+                        Self::validate_edge(func, *target, args, "Jump")?;
+                    }
                     crate::lir::inst::Terminator::Branch {
-                        condition: _,
+                        condition,
                         then_target,
                         then_args,
                         else_target,
                         else_args,
                     } => {
-                        if let Some(target_block) = func.blocks.get(*then_target) {
-                            if then_args.len() != target_block.params.len() {
-                                return Err(anyhow!(
-                                    "Branch then-target {} has {} args, but block expects {}",
-                                    then_target.as_u32(),
-                                    then_args.len(),
-                                    target_block.params.len()
-                                ));
-                            }
-                        } else {
+                        if func.values[*condition].lir_type != crate::lir::types::LirType::Bool {
                             return Err(anyhow!(
-                                "Branch then-target block {} does not exist",
-                                then_target.as_u32()
+                                "Branch condition in block {} has type {:?}, expected Bool",
+                                block_id.as_u32(),
+                                func.values[*condition].lir_type
                             ));
                         }
-
-                        if let Some(target_block) = func.blocks.get(*else_target) {
-                            if else_args.len() != target_block.params.len() {
-                                return Err(anyhow!(
-                                    "Branch else-target {} has {} args, but block expects {}",
-                                    else_target.as_u32(),
-                                    else_args.len(),
-                                    target_block.params.len()
-                                ));
-                            }
-                        } else {
-                            return Err(anyhow!(
-                                "Branch else-target block {} does not exist",
-                                else_target.as_u32()
-                            ));
-                        }
+                        Self::validate_edge(func, *then_target, then_args, "Branch then-edge")?;
+                        Self::validate_edge(func, *else_target, else_args, "Branch else-edge")?;
                     }
                     _ => {} // Other terminators
                 }

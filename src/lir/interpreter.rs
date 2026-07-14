@@ -1,6 +1,6 @@
 use crate::lir::function::LirFunction;
 use crate::lir::ids::{BlockId, InstId, LirFunctionId, ValueId};
-use crate::lir::inst::{Instruction, IntCondition, Terminator, PoisonReason};
+use crate::lir::inst::{Instruction, IntCondition, PoisonReason, Terminator};
 use crate::lir::module::LirModule;
 use cranelift_entity::SecondaryMap;
 use smallvec::SmallVec;
@@ -75,7 +75,7 @@ pub struct Interpreter<'a> {
 
 impl<'a> Interpreter<'a> {
     pub fn new(module: &'a LirModule) -> Self {
-        Self { 
+        Self {
             module,
             heap: InterpreterHeap::new(),
         }
@@ -90,7 +90,8 @@ impl<'a> Interpreter<'a> {
             .module
             .functions
             .get(func_id)
-            .clone().ok_or_else(|| format!("Function {} not found", func_id))?;
+            .clone()
+            .ok_or_else(|| format!("Function {} not found", func_id))?;
 
         if args.len() != function.abi_signature.params.len() {
             return Err(format!(
@@ -104,7 +105,8 @@ impl<'a> Interpreter<'a> {
 
         let entry_block = function
             .entry_block
-            .clone().ok_or_else(|| "Function has no entry block".to_string())?;
+            .clone()
+            .ok_or_else(|| "Function has no entry block".to_string())?;
         let entry_params = &function.blocks[entry_block].params;
 
         for (param, arg) in entry_params.iter().zip(args.iter()) {
@@ -124,7 +126,8 @@ impl<'a> Interpreter<'a> {
             let block = function
                 .blocks
                 .get(current_block)
-                .clone().ok_or_else(|| "Block not found".to_string())?;
+                .clone()
+                .ok_or_else(|| "Block not found".to_string())?;
 
             // Execute instructions
             for &inst_id in &block.instructions {
@@ -135,7 +138,8 @@ impl<'a> Interpreter<'a> {
             let term_data = function.blocks[current_block]
                 .terminator
                 .as_ref()
-                .clone().ok_or_else(|| "Block has no terminator".to_string())?;
+                .clone()
+                .ok_or_else(|| "Block has no terminator".to_string())?;
 
             match &term_data.operation {
                 Terminator::Return { values } => {
@@ -143,7 +147,8 @@ impl<'a> Interpreter<'a> {
                     for vid in values {
                         rets.push(
                             frame.values[*vid]
-                                .clone().ok_or_else(|| "Uninitialized SSA value returned".to_string())?,
+                                .clone()
+                                .ok_or_else(|| "Uninitialized SSA value returned".to_string())?,
                         );
                     }
                     return Ok(rets);
@@ -158,7 +163,8 @@ impl<'a> Interpreter<'a> {
                     for arg_vid in args {
                         resolved_args.push(
                             frame.values[*arg_vid]
-                                .clone().ok_or_else(|| "Uninitialized jump arg".to_string())?,
+                                .clone()
+                                .ok_or_else(|| "Uninitialized jump arg".to_string())?,
                         );
                     }
 
@@ -176,11 +182,14 @@ impl<'a> Interpreter<'a> {
                     else_args,
                 } => {
                     let cond_val = frame.values[*condition]
-                        .clone().ok_or_else(|| "Uninitialized branch condition".to_string())?;
-                    
+                        .clone()
+                        .ok_or_else(|| "Uninitialized branch condition".to_string())?;
+
                     let cond = match cond_val {
                         RuntimeValue::I64(v) => v != 0,
-                        RuntimeValue::Poison(r) => return Err(format!("PoisonedBranchCondition: {:?}", r)),
+                        RuntimeValue::Poison(r) => {
+                            return Err(format!("PoisonedBranchCondition: {:?}", r));
+                        }
                         _ => return Err(format!("InvalidBranchCondition: {:?}", cond_val)),
                     };
 
@@ -195,7 +204,8 @@ impl<'a> Interpreter<'a> {
                     for arg_vid in args {
                         resolved_args.push(
                             frame.values[*arg_vid]
-                                .clone().ok_or_else(|| "Uninitialized branch arg".to_string())?,
+                                .clone()
+                                .ok_or_else(|| "Uninitialized branch arg".to_string())?,
                         );
                     }
 
@@ -227,7 +237,8 @@ impl<'a> Interpreter<'a> {
         let inst_data = function
             .instructions
             .get(inst_id)
-            .clone().ok_or_else(|| "Instruction not found".to_string())?;
+            .clone()
+            .ok_or_else(|| "Instruction not found".to_string())?;
 
         match &inst_data.operation {
             Instruction::Poison { reason, .. } => {
@@ -240,30 +251,36 @@ impl<'a> Interpreter<'a> {
             }
             Instruction::IAdd { lhs, rhs } => {
                 let left = frame.values[*lhs]
-                    .clone().ok_or_else(|| "Uninitialized lhs".to_string())?
+                    .clone()
+                    .ok_or_else(|| "Uninitialized lhs".to_string())?
                     .as_i64()?;
                 let right = frame.values[*rhs]
-                    .clone().ok_or_else(|| "Uninitialized rhs".to_string())?
+                    .clone()
+                    .ok_or_else(|| "Uninitialized rhs".to_string())?
                     .as_i64()?;
                 frame.values[inst_data.results[0]] =
                     Some(RuntimeValue::I64(left.wrapping_add(right)));
             }
             Instruction::IMul { lhs, rhs } => {
                 let left = frame.values[*lhs]
-                    .clone().ok_or_else(|| "Uninitialized lhs".to_string())?
+                    .clone()
+                    .ok_or_else(|| "Uninitialized lhs".to_string())?
                     .as_i64()?;
                 let right = frame.values[*rhs]
-                    .clone().ok_or_else(|| "Uninitialized rhs".to_string())?
+                    .clone()
+                    .ok_or_else(|| "Uninitialized rhs".to_string())?
                     .as_i64()?;
                 frame.values[inst_data.results[0]] =
                     Some(RuntimeValue::I64(left.wrapping_mul(right)));
             }
             Instruction::IDiv { lhs, rhs } => {
                 let left = frame.values[*lhs]
-                    .clone().ok_or_else(|| "Uninitialized lhs".to_string())?
+                    .clone()
+                    .ok_or_else(|| "Uninitialized lhs".to_string())?
                     .as_i64()?;
                 let right = frame.values[*rhs]
-                    .clone().ok_or_else(|| "Uninitialized rhs".to_string())?
+                    .clone()
+                    .ok_or_else(|| "Uninitialized rhs".to_string())?
                     .as_i64()?;
                 if right == 0 {
                     return Err("Division by zero".to_string());
@@ -272,10 +289,12 @@ impl<'a> Interpreter<'a> {
             }
             Instruction::IMod { lhs, rhs } => {
                 let left = frame.values[*lhs]
-                    .clone().ok_or_else(|| "Uninitialized lhs".to_string())?
+                    .clone()
+                    .ok_or_else(|| "Uninitialized lhs".to_string())?
                     .as_i64()?;
                 let right = frame.values[*rhs]
-                    .clone().ok_or_else(|| "Uninitialized rhs".to_string())?
+                    .clone()
+                    .ok_or_else(|| "Uninitialized rhs".to_string())?
                     .as_i64()?;
                 if right == 0 {
                     return Err("Modulo by zero".to_string());
@@ -284,20 +303,24 @@ impl<'a> Interpreter<'a> {
             }
             Instruction::ISub { lhs, rhs } => {
                 let left = frame.values[*lhs]
-                    .clone().ok_or_else(|| "Uninitialized lhs".to_string())?
+                    .clone()
+                    .ok_or_else(|| "Uninitialized lhs".to_string())?
                     .as_i64()?;
                 let right = frame.values[*rhs]
-                    .clone().ok_or_else(|| "Uninitialized rhs".to_string())?
+                    .clone()
+                    .ok_or_else(|| "Uninitialized rhs".to_string())?
                     .as_i64()?;
                 frame.values[inst_data.results[0]] =
                     Some(RuntimeValue::I64(left.wrapping_sub(right)));
             }
             Instruction::ICmp { cond, lhs, rhs } => {
                 let left = frame.values[*lhs]
-                    .clone().ok_or_else(|| "Uninitialized lhs".to_string())?
+                    .clone()
+                    .ok_or_else(|| "Uninitialized lhs".to_string())?
                     .as_i64()?;
                 let right = frame.values[*rhs]
-                    .clone().ok_or_else(|| "Uninitialized rhs".to_string())?
+                    .clone()
+                    .ok_or_else(|| "Uninitialized rhs".to_string())?
                     .as_i64()?;
                 let res = match cond {
                     crate::lir::inst::IntCondition::Eq => left == right,
@@ -318,7 +341,8 @@ impl<'a> Interpreter<'a> {
                 for arg_vid in args {
                     resolved_args.push(
                         frame.values[*arg_vid]
-                            .clone().ok_or_else(|| "Uninitialized call arg".to_string())?,
+                            .clone()
+                            .ok_or_else(|| "Uninitialized call arg".to_string())?,
                     );
                 }
 
@@ -332,47 +356,76 @@ impl<'a> Interpreter<'a> {
                     frame.values[*res_vid] = Some(ret_val);
                 }
             }
-            Instruction::FunctionRef { function: target_fn } => {
+            Instruction::FunctionRef {
+                function: target_fn,
+            } => {
                 frame.values[inst_data.results[0]] = Some(RuntimeValue::Function(*target_fn));
             }
-            Instruction::MakeEnvironment { layout: _, captures } => {
+            Instruction::MakeEnvironment {
+                layout: _,
+                captures,
+            } => {
                 let mut env = Vec::new();
                 for vid in captures {
-                    env.push(frame.values[*vid].clone().ok_or_else(|| "Uninitialized capture".to_string())?);
+                    env.push(
+                        frame.values[*vid]
+                            .clone()
+                            .ok_or_else(|| "Uninitialized capture".to_string())?,
+                    );
                 }
-                
+
                 // We use a dummy ClosureLayoutId (0) since the interpreter doesn't strictly need it right now.
                 let layout = crate::lir::ids::ClosureLayoutId::from_u32(0);
-                let env_obj = EnvironmentObject { layout, captures: env };
+                let env_obj = EnvironmentObject {
+                    layout,
+                    captures: env,
+                };
                 let handle = self.heap.environments.push(env_obj);
-                
+
                 frame.values[inst_data.results[0]] = Some(RuntimeValue::Environment(handle));
             }
-            Instruction::LoadCapture { environment, capture } => {
+            Instruction::LoadCapture {
+                environment,
+                capture,
+            } => {
                 let env_val = frame.values[*environment]
-                    .clone().ok_or_else(|| "Missing environment parameter".to_string())?;
+                    .clone()
+                    .ok_or_else(|| "Missing environment parameter".to_string())?;
                 if let RuntimeValue::Environment(handle) = env_val {
-                    let env_obj = self.heap.environments.get(handle)
+                    let env_obj = self
+                        .heap
+                        .environments
+                        .get(handle)
                         .ok_or_else(|| "Invalid EnvironmentHandle".to_string())?;
-                    frame.values[inst_data.results[0]] = Some(env_obj.captures[*capture as usize].clone());
+                    frame.values[inst_data.results[0]] =
+                        Some(env_obj.captures[*capture as usize].clone());
                 } else {
                     return Err("Environment is not a RuntimeValue::Environment".to_string());
                 }
             }
-            Instruction::CallIndirect { callee, signature: _, arguments } => {
+            Instruction::CallIndirect {
+                callee,
+                signature: _,
+                arguments,
+            } => {
                 let callee_val = frame.values[*callee]
-                    .clone().ok_or_else(|| "Uninitialized callee".to_string())?;
+                    .clone()
+                    .ok_or_else(|| "Uninitialized callee".to_string())?;
                 let function_id = if let RuntimeValue::Function(id) = callee_val {
                     id
                 } else {
-                    return Err(format!("Callee is not a function pointer: {:?}", callee_val));
+                    return Err(format!(
+                        "Callee is not a function pointer: {:?}",
+                        callee_val
+                    ));
                 };
 
                 let mut resolved_args = SmallVec::<[RuntimeValue; 4]>::new();
                 for arg_vid in arguments {
                     resolved_args.push(
                         frame.values[*arg_vid]
-                            .clone().ok_or_else(|| "Uninitialized call arg".to_string())?,
+                            .clone()
+                            .ok_or_else(|| "Uninitialized call arg".to_string())?,
                     );
                 }
 
@@ -434,6 +487,7 @@ mod tests {
                 index: 0,
             },
             representation: cranelift_entity::EntityRef::new(0),
+            lir_type: LirType::I64,
             provenance: SourceAnchor::default(),
         });
         b0.params.push(p0);
@@ -447,6 +501,7 @@ mod tests {
                 index: 0,
             },
             representation: cranelift_entity::EntityRef::new(0),
+            lir_type: LirType::I64,
             provenance: SourceAnchor::default(),
         });
         let inst0 = InstructionData {
@@ -464,6 +519,7 @@ mod tests {
                 index: 0,
             },
             representation: cranelift_entity::EntityRef::new(0),
+            lir_type: LirType::I64,
             provenance: SourceAnchor::default(),
         });
         let inst1 = InstructionData {
@@ -485,6 +541,7 @@ mod tests {
                 index: 0,
             },
             representation: cranelift_entity::EntityRef::new(0),
+            lir_type: LirType::I64,
             provenance: SourceAnchor::default(),
         });
         b1.params.push(p1);
@@ -506,6 +563,7 @@ mod tests {
                 index: 0,
             },
             representation: cranelift_entity::EntityRef::new(0),
+            lir_type: LirType::I64,
             provenance: SourceAnchor::default(),
         });
         let inst2 = InstructionData {
@@ -523,6 +581,7 @@ mod tests {
                 index: 0,
             },
             representation: cranelift_entity::EntityRef::new(0),
+            lir_type: LirType::I64,
             provenance: SourceAnchor::default(),
         });
         let inst3 = InstructionData {

@@ -43,7 +43,7 @@ impl BinderEnvironment {
     pub fn get(&self, id: &BoundId) -> Option<&ProjectionPath> {
         self.projections[*id].as_ref()
     }
-    
+
     // Removed values_mut, caller will iterate directly.
 }
 
@@ -61,8 +61,14 @@ pub fn elaborate(graph: &BoundGraph) -> Result<CatGraph> {
     for &root_id in &old_roots {
         let new_root = ctx.abstract_node(root_id, &env)?;
         ctx.out.mark_as_root(new_root);
-        if let Some(crate::pcg::bound_node::BoundNode::Lambda { name: Some(n), .. }) = ctx.src.get_node(root_id) {
+        if let Some(crate::pcg::bound_node::BoundNode::Lambda {
+            name: Some(n),
+            params,
+            ..
+        }) = ctx.src.get_node(root_id)
+        {
             ctx.out.names[new_root] = n.clone();
+            ctx.out.parameter_counts[new_root] = params.len() as u16;
         }
     }
 
@@ -85,9 +91,6 @@ impl<'a> ElabCtx<'a> {
     fn add_cat(&mut self, node: CatNode, anchor: SourceAnchor) -> CatId {
         self.out.add_node(node, Self::dummy_sig(), anchor)
     }
-
-
-
 
     fn abstract_node(&mut self, node_id: BoundId, env: &BinderEnvironment) -> Result<CatId> {
         self.abstract_node_with_tail(node_id, env, None)
@@ -136,18 +139,28 @@ impl<'a> ElabCtx<'a> {
                     );
                 }
 
-                let target_tail_id = if is_tail_recursive { Some(node_id) } else { None };
+                let target_tail_id = if is_tail_recursive {
+                    Some(node_id)
+                } else {
+                    None
+                };
                 let abs_body = self.abstract_node_with_tail(body, &current_env, target_tail_id)?;
-                let mut result = self.add_cat(CatNode::Curry { func: abs_body }, anchor.clone());
-
-                if is_recursive {
-                    if let Some(ref _fn_name) = name {
-                        if is_tail_recursive {
-                            result =
-                                self.add_cat(CatNode::Iterate { step: result }, anchor.clone());
-                        }
-                    }
+                if is_recursive && name.is_some() && is_tail_recursive {
+                    // Materialize Curry(Iterate(step)): the hidden closure
+                    // environment remains constant while the complete user
+                    // parameter tuple is loop state.
+                    let iterate = self.add_cat(
+                        CatNode::Iterate {
+                            step: abs_body,
+                            capture_components: 1,
+                            state_components: params.len() as u16,
+                        },
+                        anchor.clone(),
+                    );
+                    return Ok(self.add_cat(CatNode::Curry { func: iterate }, anchor));
                 }
+
+                let mut result = self.add_cat(CatNode::Curry { func: abs_body }, anchor.clone());
 
                 if params.len() > 1 {
                     for _ in 1..params.len() {
@@ -157,7 +170,13 @@ impl<'a> ElabCtx<'a> {
 
                 if tail_context.is_some() {
                     let inr = self.add_cat(CatNode::Inr, anchor.clone());
-                    Ok(self.add_cat(CatNode::Compose { outer: inr, inner: result }, anchor))
+                    Ok(self.add_cat(
+                        CatNode::Compose {
+                            outer: inr,
+                            inner: result,
+                        },
+                        anchor,
+                    ))
                 } else {
                     Ok(result)
                 }
@@ -204,7 +223,13 @@ impl<'a> ElabCtx<'a> {
 
                 if tail_context.is_some() {
                     let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                    res = self.add_cat(CatNode::Compose { outer: inl, inner: res }, anchor);
+                    res = self.add_cat(
+                        CatNode::Compose {
+                            outer: inl,
+                            inner: res,
+                        },
+                        anchor,
+                    );
                 }
                 Ok(res)
             }
@@ -213,7 +238,13 @@ impl<'a> ElabCtx<'a> {
                 let mut res = self.add_cat(CatNode::Constant(name), anchor.clone());
                 if tail_context.is_some() {
                     let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                    res = self.add_cat(CatNode::Compose { outer: inl, inner: res }, anchor);
+                    res = self.add_cat(
+                        CatNode::Compose {
+                            outer: inl,
+                            inner: res,
+                        },
+                        anchor,
+                    );
                 }
                 Ok(res)
             }
@@ -230,26 +261,29 @@ impl<'a> ElabCtx<'a> {
 
                 if tail_context.is_some() {
                     let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                    res = self.add_cat(CatNode::Compose { outer: inl, inner: res }, anchor);
+                    res = self.add_cat(
+                        CatNode::Compose {
+                            outer: inl,
+                            inner: res,
+                        },
+                        anchor,
+                    );
                 }
                 Ok(res)
             }
 
             BoundNode::Structure { head, body, .. } => {
                 if let Some(target_id) = tail_context {
-                    println!("DEBUG: checking structure tail context for target {:?}", target_id);
-                    println!("DEBUG: head node is {:?}", self.src.get_node(head));
                     if let Some(BoundNode::Variable(v_id)) = self.src.get_node(head) {
-                        println!("DEBUG: head is variable {:?}", v_id);
                         if *v_id == target_id {
-                            println!("DEBUG: matched!");
                             let arg_eval = if body.is_empty() {
                                 self.add_cat(CatNode::Unit, anchor.clone())
                             } else if body.len() == 1 {
                                 self.abstract_node(body[0], env)?
                             } else {
                                 let last_idx = body.len() - 1;
-                                let mut current_product = self.abstract_node(body[last_idx], env)?;
+                                let mut current_product =
+                                    self.abstract_node(body[last_idx], env)?;
                                 for i in (0..last_idx).rev() {
                                     let left = self.abstract_node(body[i], env)?;
                                     current_product = self.add_cat(
@@ -263,7 +297,13 @@ impl<'a> ElabCtx<'a> {
                                 current_product
                             };
                             let inr = self.add_cat(CatNode::Inr, anchor.clone());
-                            return Ok(self.add_cat(CatNode::Compose { outer: inr, inner: arg_eval }, anchor));
+                            return Ok(self.add_cat(
+                                CatNode::Compose {
+                                    outer: inr,
+                                    inner: arg_eval,
+                                },
+                                anchor,
+                            ));
                         }
                     }
                 }
@@ -287,18 +327,10 @@ impl<'a> ElabCtx<'a> {
                                 return Ok(unit);
                             }
                         }
-                        let prod = self.add_cat(
-                            CatNode::Fanout {
-                                left: abs_head,
-                                right: unit,
-                            },
-                            anchor.clone(),
-                        );
-                        let eval = self.add_cat(CatNode::Eval, anchor.clone());
                         self.add_cat(
-                            CatNode::Compose {
-                                outer: eval,
-                                inner: prod,
+                            CatNode::Eval {
+                                closure: abs_head,
+                                arguments: SmallVec::new(),
                             },
                             anchor.clone(),
                         )
@@ -319,18 +351,10 @@ impl<'a> ElabCtx<'a> {
                                 return Ok(abs_arg);
                             }
                         }
-                        let prod = self.add_cat(
-                            CatNode::Fanout {
-                                left: abs_head,
-                                right: abs_arg,
-                            },
-                            anchor.clone(),
-                        );
-                        let eval = self.add_cat(CatNode::Eval, anchor.clone());
                         self.add_cat(
-                            CatNode::Compose {
-                                outer: eval,
-                                inner: prod,
+                            CatNode::Eval {
+                                closure: abs_head,
+                                arguments: smallvec::smallvec![abs_arg],
                             },
                             anchor.clone(),
                         )
@@ -362,18 +386,14 @@ impl<'a> ElabCtx<'a> {
                                 return Ok(current_product);
                             }
                         }
-                        let prod = self.add_cat(
-                            CatNode::Fanout {
-                                left: abs_head,
-                                right: current_product,
-                            },
-                            anchor.clone(),
-                        );
-                        let eval = self.add_cat(CatNode::Eval, anchor.clone());
+                        let arguments = body
+                            .iter()
+                            .map(|argument| self.abstract_node(*argument, env))
+                            .collect::<Result<SmallVec<[CatId; 4]>>>()?;
                         self.add_cat(
-                            CatNode::Compose {
-                                outer: eval,
-                                inner: prod,
+                            CatNode::Eval {
+                                closure: abs_head,
+                                arguments,
                             },
                             anchor.clone(),
                         )
@@ -382,7 +402,13 @@ impl<'a> ElabCtx<'a> {
 
                 if tail_context.is_some() {
                     let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                    res = self.add_cat(CatNode::Compose { outer: inl, inner: res }, anchor);
+                    res = self.add_cat(
+                        CatNode::Compose {
+                            outer: inl,
+                            inner: res,
+                        },
+                        anchor,
+                    );
                 }
                 Ok(res)
             }
@@ -412,18 +438,10 @@ impl<'a> ElabCtx<'a> {
                 let abs_body = self.abstract_node_with_tail(body, env, tail_context)?;
                 let curried_body = self.add_cat(CatNode::Curry { func: abs_body }, anchor.clone());
 
-                let prod = self.add_cat(
-                    CatNode::Fanout {
-                        left: curried_body,
-                        right: abs_value,
-                    },
-                    anchor.clone(),
-                );
-                let eval = self.add_cat(CatNode::Eval, anchor.clone());
                 Ok(self.add_cat(
-                    CatNode::Compose {
-                        outer: eval,
-                        inner: prod,
+                    CatNode::Eval {
+                        closure: curried_body,
+                        arguments: smallvec::smallvec![abs_value],
                     },
                     anchor,
                 ))
@@ -433,7 +451,13 @@ impl<'a> ElabCtx<'a> {
                 let mut res = self.add_cat(CatNode::Constant(value), anchor.clone());
                 if tail_context.is_some() {
                     let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                    res = self.add_cat(CatNode::Compose { outer: inl, inner: res }, anchor);
+                    res = self.add_cat(
+                        CatNode::Compose {
+                            outer: inl,
+                            inner: res,
+                        },
+                        anchor,
+                    );
                 }
                 Ok(res)
             }
@@ -463,25 +487,23 @@ impl<'a> ElabCtx<'a> {
                         );
                     }
 
-                    let prod = self.add_cat(
-                        CatNode::Fanout {
-                            left: ctor,
-                            right: current_product,
-                        },
-                        anchor.clone(),
-                    );
-                    let eval = self.add_cat(CatNode::Eval, anchor.clone());
                     self.add_cat(
                         CatNode::Compose {
-                            outer: eval,
-                            inner: prod,
+                            outer: ctor,
+                            inner: current_product,
                         },
                         anchor.clone(),
                     )
                 };
                 if tail_context.is_some() {
                     let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                    res = self.add_cat(CatNode::Compose { outer: inl, inner: res }, anchor);
+                    res = self.add_cat(
+                        CatNode::Compose {
+                            outer: inl,
+                            inner: res,
+                        },
+                        anchor,
+                    );
                 }
                 Ok(res)
             }
@@ -492,7 +514,13 @@ impl<'a> ElabCtx<'a> {
                         if *v_id == target_id {
                             let arg_eval = self.abstract_node(args, env)?;
                             let inr = self.add_cat(CatNode::Inr, anchor.clone());
-                            return Ok(self.add_cat(CatNode::Compose { outer: inr, inner: arg_eval }, anchor));
+                            return Ok(self.add_cat(
+                                CatNode::Compose {
+                                    outer: inr,
+                                    inner: arg_eval,
+                                },
+                                anchor,
+                            ));
                         }
                     }
                 }
@@ -500,16 +528,14 @@ impl<'a> ElabCtx<'a> {
                 let f = self.abstract_node(func, env)?;
                 let a = self.abstract_node(args, env)?;
                 let is_primitive = matches!(self.src.get_node(func), Some(BoundNode::HIR(_)));
-                
+
                 let mut res = if is_primitive {
                     self.add_cat(CatNode::Compose { outer: f, inner: a }, anchor.clone())
                 } else {
-                    let prod = self.add_cat(CatNode::Fanout { left: f, right: a }, anchor.clone());
-                    let eval = self.add_cat(CatNode::Eval, anchor.clone());
                     self.add_cat(
-                        CatNode::Compose {
-                            outer: eval,
-                            inner: prod,
+                        CatNode::Eval {
+                            closure: f,
+                            arguments: smallvec::smallvec![a],
                         },
                         anchor.clone(),
                     )
@@ -517,7 +543,13 @@ impl<'a> ElabCtx<'a> {
 
                 if tail_context.is_some() {
                     let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                    res = self.add_cat(CatNode::Compose { outer: inl, inner: res }, anchor);
+                    res = self.add_cat(
+                        CatNode::Compose {
+                            outer: inl,
+                            inner: res,
+                        },
+                        anchor,
+                    );
                 }
                 Ok(res)
             }
@@ -526,13 +558,18 @@ impl<'a> ElabCtx<'a> {
                 let mut res = self.add_cat(CatNode::Identity, anchor.clone());
                 if tail_context.is_some() {
                     let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                    res = self.add_cat(CatNode::Compose { outer: inl, inner: res }, anchor);
+                    res = self.add_cat(
+                        CatNode::Compose {
+                            outer: inl,
+                            inner: res,
+                        },
+                        anchor,
+                    );
                 }
                 Ok(res)
             }
         }
     }
-
 }
 fn intrinsic_info(intrinsic: &Intrinsic) -> (String, usize) {
     match intrinsic {

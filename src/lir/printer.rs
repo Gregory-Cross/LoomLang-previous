@@ -65,8 +65,14 @@ impl LirPrinter {
 
                         let op_str = match &inst_data.operation {
                             Instruction::Poison { ty, reason } => match reason {
-                                crate::lir::inst::PoisonReason::InactiveSumPayload { variant, slot } => {
-                                    format!("poison.{:?} inactive_sum_payload(v={}, s={})", ty, variant, slot)
+                                crate::lir::inst::PoisonReason::InactiveSumPayload {
+                                    variant,
+                                    slot,
+                                } => {
+                                    format!(
+                                        "poison.{:?} inactive_sum_payload(v={}, s={})",
+                                        ty, variant, slot
+                                    )
                                 }
                             },
                             Instruction::IConst { value } => format!("iconst {}", value),
@@ -116,7 +122,11 @@ impl LirPrinter {
                             Instruction::Retain { value } => {
                                 format!("retain %val{}", value.as_u32())
                             }
-                            Instruction::CallIndirect { callee, signature, arguments } => {
+                            Instruction::CallIndirect {
+                                callee,
+                                signature,
+                                arguments,
+                            } => {
                                 let mut arg_strs = Vec::new();
                                 for arg in arguments {
                                     arg_strs.push(format!("%val{}", arg.as_u32()));
@@ -142,7 +152,10 @@ impl LirPrinter {
                                     cap_strs.join(", ")
                                 )
                             }
-                            Instruction::LoadCapture { environment, capture } => {
+                            Instruction::LoadCapture {
+                                environment,
+                                capture,
+                            } => {
                                 format!("load_capture %val{}, {}", environment.as_u32(), capture)
                             }
                             Instruction::Release { value } => {

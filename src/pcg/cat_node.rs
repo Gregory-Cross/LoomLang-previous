@@ -1,5 +1,6 @@
 use crate::pcg::ids::CatId;
 use crate::pcg::ids::StructureId;
+use smallvec::SmallVec;
 
 /// Explicit categorical typing for each morphism
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,15 +55,28 @@ pub enum CatNode {
     /// Uncurry (uncurry g: (A → (B → C)) → (A × B → C))
     Uncurry { func: CatId },
 
-    /// Evaluation / Application (eval: (A → B) × A → B)
-    Eval,
+    /// Evaluation / application with semantic argument boundaries preserved.
+    ///
+    /// Each entry is one application. An entry may itself lower to multiple
+    /// physical components when the semantic argument is a product.
+    Eval {
+        closure: CatId,
+        arguments: SmallVec<[CatId; 4]>,
+    },
 
     /// Fixed point / General Recursion (fix f)
     Fix { func: CatId },
 
     /// Constant-stack iteration coalgebra: State → Result + State
     /// inl(result) terminates, inr(state) iterates.
-    Iterate { step: CatId },
+    Iterate {
+        step: CatId,
+        /// Physical components kept constant across loop iterations. A lowered
+        /// closure has one hidden environment component.
+        capture_components: u16,
+        /// Physical user-state components accepted by the generated helper.
+        state_components: u16,
+    },
 
     /// Builtin primitive function
     Primitive { name: String, arity: usize },
@@ -71,5 +85,9 @@ pub enum CatNode {
     Constant(String),
 
     /// If conditional
-    If { cond: CatId, then_branch: CatId, else_branch: CatId },
+    If {
+        cond: CatId,
+        then_branch: CatId,
+        else_branch: CatId,
+    },
 }

@@ -1,7 +1,7 @@
 use crate::compiler::lowering_plan::RepresentationId;
-use crate::lir::ids::{BlockId, InstId, LirFunctionId, ValueId};
+use crate::lir::ids::{BlockId, InstId, ValueId};
 use crate::lir::inst::{InstructionData, TerminatorData};
-use crate::lir::types::{AbiSignature, ConcreteMorphismSignature};
+use crate::lir::types::{AbiSignature, ConcreteMorphismSignature, LirType};
 use crate::pcg::arena::SourceAnchor;
 use crate::pcg::ids::DefId;
 use cranelift_entity::PrimaryMap;
@@ -61,6 +61,10 @@ impl LirBlock {
 
 pub struct ValueData {
     pub representation: RepresentationId,
+    /// Physical scalar type carried by this SSA value. Keeping it on the value
+    /// makes ABI and CFG-edge checks exact instead of reconstructing types from
+    /// whichever instruction happened to define the value.
+    pub lir_type: LirType,
     pub definition: ValueDefinition,
     pub provenance: SourceAnchor,
 }

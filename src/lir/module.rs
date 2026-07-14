@@ -1,13 +1,14 @@
 use crate::compiler::lowering_plan::{PassingMode, RepresentationId};
 use crate::lir::function::LirFunction;
-use crate::lir::ids::{ConstantId, LirFunctionId};
-use crate::lir::types::LirType;
+use crate::lir::ids::{AbiSignatureId, ConstantId, LirFunctionId};
+use crate::lir::types::{AbiSignature, LirType};
 use cranelift_entity::PrimaryMap;
 use smallvec::SmallVec;
 
 pub struct LirModule {
     pub representations: RepresentationTable,
     pub constants: PrimaryMap<ConstantId, ConstantData>,
+    pub abi_signatures: PrimaryMap<AbiSignatureId, AbiSignature>,
     pub functions: PrimaryMap<LirFunctionId, LirFunction>,
     pub entry_point: Option<LirFunctionId>,
 }
@@ -19,6 +20,7 @@ impl LirModule {
                 entries: PrimaryMap::new(),
             },
             constants: PrimaryMap::new(),
+            abi_signatures: PrimaryMap::new(),
             functions: PrimaryMap::new(),
             entry_point: None,
         }

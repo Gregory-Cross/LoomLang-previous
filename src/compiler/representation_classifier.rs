@@ -2,7 +2,7 @@ use crate::compiler::errors::ClassificationError;
 use crate::compiler::lowering_plan::RepresentationId;
 use crate::lir::types::{AbiSignature, LirType};
 use crate::pcg::ids::{DefId, StructureId};
-use crate::pcg::module::MonoCatModule;
+use crate::pcg::module::{DefinitionKind, MonoCatModule};
 use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
 use cranelift_entity::SecondaryMap;
 use smallvec::SmallVec;
@@ -23,6 +23,41 @@ pub struct SumRepresentation {
 pub struct UnclassifiedMonoCatModule {
     pub module: MonoCatModule,
     pub structures: StructureGraph,
+}
+
+pub struct SignedMonoCatModule {
+    module: MonoCatModule,
+    structures: StructureGraph,
+}
+
+impl UnclassifiedMonoCatModule {
+    pub fn into_signed(self) -> Result<SignedMonoCatModule, ClassificationError> {
+        SignedMonoCatModule::try_new(self.module, self.structures)
+    }
+}
+
+impl SignedMonoCatModule {
+    pub fn try_new(
+        module: MonoCatModule,
+        structures: StructureGraph,
+    ) -> Result<Self, ClassificationError> {
+        for (definition_id, definition) in module.definitions.iter() {
+            let signature = definition
+                .signature
+                .as_ref()
+                .ok_or(ClassificationError::MissingSignature(definition_id))?;
+            for structure in [signature.source, signature.target] {
+                if structures.nodes.get(structure).is_none() {
+                    return Err(ClassificationError::MissingStructure(structure));
+                }
+            }
+        }
+        Ok(Self { module, structures })
+    }
+
+    fn into_parts(self) -> (MonoCatModule, StructureGraph) {
+        (self.module, self.structures)
+    }
 }
 
 pub struct LowerableMonoCatModule {
@@ -52,7 +87,7 @@ impl RepresentationClassifier {
     }
 
     pub fn classify(
-        input: UnclassifiedMonoCatModule,
+        input: SignedMonoCatModule,
     ) -> Result<LowerableMonoCatModule, ClassificationError> {
         let mut classifier = Self::new();
         let mut function_abis = SecondaryMap::new();
@@ -61,8 +96,7 @@ impl RepresentationClassifier {
 
         let mut sums = SecondaryMap::new();
 
-        let module = input.module;
-        let structures = input.structures;
+        let (module, structures) = input.into_parts();
 
         for (def_id, def) in module.definitions.iter() {
             let signature = def
@@ -72,11 +106,19 @@ impl RepresentationClassifier {
             let params = classifier.flatten_structure(signature.source, &structures, &mut sums)?;
             let returns = classifier.flatten_structure(signature.target, &structures, &mut sums)?;
 
-            let params_abi = params.into_iter().map(|ty| crate::lir::types::AbiParameter {
-                ty,
-                representation: RepresentationId::from_u32(1), // TODO: Map real representations
-                role: crate::lir::types::AbiParameterRole::User,
-            }).collect();
+            let params_abi = params
+                .into_iter()
+                .enumerate()
+                .map(|(index, ty)| crate::lir::types::AbiParameter {
+                    ty,
+                    representation: RepresentationId::from_u32(1), // TODO: Map real representations
+                    role: if def.kind == DefinitionKind::Closure && index == 0 {
+                        crate::lir::types::AbiParameterRole::HiddenEnvironment
+                    } else {
+                        crate::lir::types::AbiParameterRole::User
+                    },
+                })
+                .collect();
 
             function_abis[def_id] = Some(AbiSignature {
                 params: params_abi,
@@ -114,10 +156,11 @@ impl RepresentationClassifier {
         if let Some(node) = structures.nodes.get(id) {
             match node {
                 ConcreteStructure::Unit => {}
+                ConcreteStructure::Closure => result.push(LirType::EnvironmentRef),
                 ConcreteStructure::Scalar(t) => {
                     let lir_type = match t {
-                        ScalarStructure::MachineI64 => LirType::I64,
-                        ScalarStructure::Bool => LirType::I8, // Mocked for now
+                        ScalarStructure::I64 | ScalarStructure::MachineI64 => LirType::I64,
+                        ScalarStructure::Bool => LirType::Bool,
                         _ => return Err(ClassificationError::UnsupportedScalar),
                     };
                     result.push(lir_type);
@@ -131,7 +174,7 @@ impl RepresentationClassifier {
                     result.push(LirType::I64); // Discriminant tag
                     let mut variant_layouts = smallvec::SmallVec::new();
                     let mut max_payload_len = 0;
-                    
+
                     for &v in variants {
                         let variant_layout = self.flatten_structure(v, structures, sums)?;
                         if variant_layout.len() > max_payload_len {
@@ -139,17 +182,18 @@ impl RepresentationClassifier {
                         }
                         variant_layouts.push(variant_layout.into_iter().collect());
                     }
-                    
+
                     // For the bootstrap compiler, we'll just use I64 for all payload slots
-                    let mut payload_components: smallvec::SmallVec<[LirType; 4]> = smallvec::SmallVec::new();
+                    let mut payload_components: smallvec::SmallVec<[LirType; 4]> =
+                        smallvec::SmallVec::new();
                     for _ in 0..max_payload_len {
                         payload_components.push(LirType::I64);
                     }
-                    
+
                     for comp in payload_components.iter() {
                         result.push(comp.clone());
                     }
-                    
+
                     let sum_rep = SumRepresentation {
                         tag_type: LirType::I64,
                         payload_components,
@@ -158,6 +202,8 @@ impl RepresentationClassifier {
                     sums[id] = Some(sum_rep);
                 }
             }
+        } else {
+            return Err(ClassificationError::MissingStructure(id));
         }
 
         self.states.insert(id, ClassificationState::Complete);

@@ -1,7 +1,7 @@
-use crate::pcg::arena::{CatGraph, MonoCatGraph, SourceAnchor};
+use crate::pcg::arena::{CatGraph, MonoCatGraph};
 use crate::pcg::cat_node::CatNode;
 use crate::pcg::ids::{CatId, DefId, MonoCatId};
-use crate::pcg::module::{MonoCatDefinition, MonoCatModule};
+use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::structure_graph::StructureGraph;
 use anyhow::{Result, anyhow};
@@ -24,10 +24,11 @@ impl Monomorphizer {
     pub fn monomorphize(
         &mut self,
         cat_graph: &CatGraph,
-        structures: &mut StructureGraph,
+        _structures: &mut StructureGraph,
     ) -> Result<MonoCatModule> {
         let mut mono_graph = MonoCatGraph::new_with_capacity(cat_graph.node_count());
         let mut definitions = PrimaryMap::new();
+        let mut root_definitions = Vec::new();
 
         for &root_id in &cat_graph.roots {
             if !self.node_map.contains_key(&root_id) {
@@ -40,13 +41,20 @@ impl Monomorphizer {
 
                 // Signatures will be assigned by test fixtures or real semantic analysis.
                 // For now we leave them unassigned, and they MUST be populated before Representation Classification.
-                let name = cat_graph.names.get(root_id).cloned().unwrap_or_else(|| format!("fn_{}", root_id.as_u32()));
+                let name = cat_graph
+                    .names
+                    .get(root_id)
+                    .cloned()
+                    .unwrap_or_else(|| format!("fn_{}", root_id.as_u32()));
                 let def_id = definitions.push(MonoCatDefinition {
                     name,
+                    kind: DefinitionKind::Function,
+                    user_parameter_count: cat_graph.parameter_counts[root_id],
                     root: mono_id,
                     signature: None,
                     provenance: crate::pcg::arena::SourceAnchor::default(),
                 });
+                root_definitions.push((def_id, mono_id));
             }
         }
 
@@ -61,12 +69,22 @@ impl Monomorphizer {
                 .ok_or_else(|| anyhow!("Node {:?} not found in CatGraph", cat_id))?;
 
             let anchor = cat_graph.provenance[cat_id].clone();
-            let mono_node = self.translate_node(cat_graph, &mut mono_graph, cat_node, &mut definitions)?;
+            let mono_node =
+                self.translate_node(cat_graph, &mut mono_graph, cat_node, &mut definitions)?;
 
             if let Some(slot) = mono_graph.get_node_mut(mono_id) {
                 *slot = mono_node;
             }
             mono_graph.provenance[mono_id] = anchor;
+        }
+
+        for (definition, root) in root_definitions {
+            if matches!(
+                mono_graph.get_node(root),
+                Some(MonoCatNode::CatCurry { .. } | MonoCatNode::CatFix { .. })
+            ) {
+                definitions[definition].kind = DefinitionKind::GlobalInitializer;
+            }
         }
 
         let mut module = MonoCatModule::new(mono_graph);
@@ -80,7 +98,7 @@ impl Monomorphizer {
         mono_graph: &mut MonoCatGraph,
         cat_graph: &CatGraph,
         id: CatId,
-        definitions: &mut PrimaryMap<DefId, MonoCatDefinition>,
+        _definitions: &mut PrimaryMap<DefId, MonoCatDefinition>,
     ) -> MonoCatId {
         if let Some(&mono_id) = self.node_map.get(&id) {
             return mono_id;
@@ -104,17 +122,6 @@ impl Monomorphizer {
             CatNode::Identity => MonoCatNode::CatIdentity,
 
             CatNode::Compose { outer, inner } => {
-                let outer_node = cat_graph.get_node(*outer).unwrap();
-                let inner_node = cat_graph.get_node(*inner).unwrap();
-
-                if let CatNode::Eval = outer_node {
-                    if let CatNode::Fanout { left, right } = inner_node {
-                        let l = self.resolve_id(mono_graph, cat_graph, *left, definitions);
-                        let r = self.resolve_id(mono_graph, cat_graph, *right, definitions);
-                        return Ok(MonoCatNode::CatEval { closure: l, args: r });
-                    }
-                }
-
                 let o = self.resolve_id(mono_graph, cat_graph, *outer, definitions);
                 let i = self.resolve_id(mono_graph, cat_graph, *inner, definitions);
                 MonoCatNode::CatCompose { outer: o, inner: i }
@@ -145,7 +152,11 @@ impl Monomorphizer {
 
             CatNode::Constant(val) => MonoCatNode::CatConstant(val.clone()),
 
-            CatNode::If { cond, then_branch, else_branch } => MonoCatNode::CatIf {
+            CatNode::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => MonoCatNode::CatIf {
                 cond: self.resolve_id(mono_graph, cat_graph, *cond, definitions),
                 then_branch: self.resolve_id(mono_graph, cat_graph, *then_branch, definitions),
                 else_branch: self.resolve_id(mono_graph, cat_graph, *else_branch, definitions),
@@ -154,8 +165,16 @@ impl Monomorphizer {
             CatNode::Curry { func } => {
                 let f = self.resolve_id(mono_graph, cat_graph, *func, definitions);
                 let sig = cat_graph.get_signature(*func).unwrap();
+                let user_parameter_count = match cat_graph.get_node(*func) {
+                    Some(CatNode::Iterate {
+                        state_components, ..
+                    }) => *state_components,
+                    _ => 1,
+                };
                 let def_id = definitions.push(MonoCatDefinition {
                     name: format!("closure_{}", func.as_u32()),
+                    kind: DefinitionKind::Closure,
+                    user_parameter_count,
                     root: f,
                     signature: Some(crate::lir::types::ConcreteMorphismSignature {
                         source: sig.source,
@@ -171,6 +190,8 @@ impl Monomorphizer {
                 let sig = cat_graph.get_signature(*func).unwrap();
                 let def_id = definitions.push(MonoCatDefinition {
                     name: format!("uncurry_closure_{}", func.as_u32()),
+                    kind: DefinitionKind::Closure,
+                    user_parameter_count: 1,
                     root: f,
                     signature: Some(crate::lir::types::ConcreteMorphismSignature {
                         source: sig.source,
@@ -181,20 +202,21 @@ impl Monomorphizer {
                 MonoCatNode::CatUncurry { func: def_id }
             }
 
-            CatNode::Eval => {
-                // Eval needs to be translated contextually into an application.
-                // In the monomorphized graph, we'll keep it simple for now as Eval.
-                MonoCatNode::CatEval {
-                    closure: MonoCatId::from_u32(0),
-                    args: MonoCatId::from_u32(0),
-                } // TODO properly lower eval
-            }
+            CatNode::Eval { closure, arguments } => MonoCatNode::CatEval {
+                closure: self.resolve_id(mono_graph, cat_graph, *closure, definitions),
+                arguments: arguments
+                    .iter()
+                    .map(|argument| self.resolve_id(mono_graph, cat_graph, *argument, definitions))
+                    .collect(),
+            },
 
             CatNode::Fix { func } => {
                 let f = self.resolve_id(mono_graph, cat_graph, *func, definitions);
                 let sig = cat_graph.get_signature(*func).unwrap();
                 let def_id = definitions.push(MonoCatDefinition {
                     name: format!("fix_{}", func.as_u32()),
+                    kind: DefinitionKind::Closure,
+                    user_parameter_count: 1,
                     root: f,
                     signature: Some(crate::lir::types::ConcreteMorphismSignature {
                         source: sig.source,
@@ -205,19 +227,123 @@ impl Monomorphizer {
                 MonoCatNode::CatFix { func: def_id }
             }
 
-            CatNode::Iterate { step } => {
+            CatNode::Iterate {
+                step,
+                capture_components,
+                ..
+            } => {
                 let s = self.resolve_id(mono_graph, cat_graph, *step, definitions);
-                MonoCatNode::CatIterate { step: s }
-            }
-
-            _ => {
-                return Err(anyhow!(
-                    "Unsupported node type encountered during monomorphization: {:?}",
-                    node
-                ));
+                MonoCatNode::CatIterate {
+                    step: s,
+                    capture_components: *capture_components,
+                }
             }
         };
 
         Ok(mono_node)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pcg::arena::SourceAnchor;
+    use crate::pcg::cat_node::MorphismSignature;
+
+    fn add(graph: &mut CatGraph, node: CatNode) -> CatId {
+        graph.add_node(node, MorphismSignature::default(), SourceAnchor::default())
+    }
+
+    #[test]
+    fn product_argument_is_one_application_but_curried_arguments_are_two() {
+        let mut graph = CatGraph::new();
+
+        // Equivalent shape to apply{pair_function, pair{1, 2}}: the pair
+        // morphism has two physical components but occupies one argument slot.
+        let pair_function = add(&mut graph, CatNode::Constant("pair_function".into()));
+        let one = add(&mut graph, CatNode::Constant("1".into()));
+        let two = add(&mut graph, CatNode::Constant("2".into()));
+        let pair = add(
+            &mut graph,
+            CatNode::Fanout {
+                left: one,
+                right: two,
+            },
+        );
+        let product_application = add(
+            &mut graph,
+            CatNode::Eval {
+                closure: pair_function,
+                arguments: smallvec::smallvec![pair],
+            },
+        );
+        graph.names[product_application] = "product_application".into();
+        graph.mark_as_root(product_application);
+
+        // Equivalent shape to apply{apply{curried_function, 1}, 2}.
+        let curried_function = add(&mut graph, CatNode::Constant("curried_function".into()));
+        let first_application = add(
+            &mut graph,
+            CatNode::Eval {
+                closure: curried_function,
+                arguments: smallvec::smallvec![one],
+            },
+        );
+        let second_application = add(
+            &mut graph,
+            CatNode::Eval {
+                closure: first_application,
+                arguments: smallvec::smallvec![two],
+            },
+        );
+        graph.names[second_application] = "curried_application".into();
+        graph.mark_as_root(second_application);
+
+        let mut structures = StructureGraph::new();
+        let module = Monomorphizer::new()
+            .monomorphize(&graph, &mut structures)
+            .unwrap();
+
+        let product_root = module
+            .definitions
+            .iter()
+            .find(|(_, definition)| definition.name == "product_application")
+            .map(|(_, definition)| definition.root)
+            .unwrap();
+        let MonoCatNode::CatEval {
+            arguments: product_arguments,
+            ..
+        } = &module.graph.nodes[product_root]
+        else {
+            panic!("product call did not remain an evaluation")
+        };
+        assert_eq!(product_arguments.len(), 1);
+        assert!(matches!(
+            module.graph.nodes[product_arguments[0]],
+            MonoCatNode::CatFanout { .. }
+        ));
+
+        let curried_root = module
+            .definitions
+            .iter()
+            .find(|(_, definition)| definition.name == "curried_application")
+            .map(|(_, definition)| definition.root)
+            .unwrap();
+        let MonoCatNode::CatEval {
+            closure,
+            arguments: second_arguments,
+        } = &module.graph.nodes[curried_root]
+        else {
+            panic!("outer curried call did not remain an evaluation")
+        };
+        assert_eq!(second_arguments.len(), 1);
+        let MonoCatNode::CatEval {
+            arguments: first_arguments,
+            ..
+        } = &module.graph.nodes[*closure]
+        else {
+            panic!("inner curried call was flattened away")
+        };
+        assert_eq!(first_arguments.len(), 1);
     }
 }

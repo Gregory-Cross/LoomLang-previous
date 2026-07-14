@@ -134,6 +134,7 @@ pub struct CatGraph {
     pub signatures: SecondaryMap<CatId, crate::pcg::cat_node::MorphismSignature>, // Strict categorical typing
     pub provenance: SecondaryMap<CatId, SourceAnchor>,
     pub names: SecondaryMap<CatId, String>,
+    pub parameter_counts: SecondaryMap<CatId, u16>,
     pub roots: Vec<CatId>,
 }
 
@@ -144,6 +145,7 @@ impl CatGraph {
             signatures: SecondaryMap::new(),
             provenance: SecondaryMap::new(),
             names: SecondaryMap::new(),
+            parameter_counts: SecondaryMap::new(),
             roots: Vec::new(),
         }
     }
@@ -154,6 +156,7 @@ impl CatGraph {
             signatures: SecondaryMap::with_capacity(capacity),
             provenance: SecondaryMap::with_capacity(capacity),
             names: SecondaryMap::with_capacity(capacity),
+            parameter_counts: SecondaryMap::with_capacity(capacity),
             roots: Vec::with_capacity(capacity),
         }
     }

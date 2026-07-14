@@ -19,6 +19,7 @@ pub enum ScalarStructure {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConcreteStructure {
     Unit,
+    Closure,
     Scalar(ScalarStructure),
     Product {
         fields: SmallVec<[StructureId; 4]>,

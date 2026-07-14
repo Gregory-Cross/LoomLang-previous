@@ -1,0 +1,614 @@
+use crate::lir::types::ConcreteMorphismSignature;
+use crate::pcg::ids::{DefId, MonoCatId, StructureId};
+use crate::pcg::module::{DefinitionKind, MonoCatModule};
+use crate::pcg::mono_cat_node::MonoCatNode;
+use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
+use anyhow::{Result, anyhow, bail};
+use cranelift_entity::SecondaryMap;
+use smallvec::SmallVec;
+use std::collections::HashSet;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SemanticType {
+    Variable(usize),
+    Unit,
+    I64,
+    Bool,
+    /// Captured semantic values stored behind one physical EnvironmentRef.
+    Environment(Box<SemanticType>),
+    Product(Vec<SemanticType>),
+    Sum(Vec<SemanticType>),
+}
+
+#[derive(Clone, Debug)]
+struct DefinitionTypes {
+    input: SemanticType,
+    output: SemanticType,
+}
+
+#[derive(Default)]
+struct TypeSolver {
+    bindings: Vec<Option<SemanticType>>,
+}
+
+impl TypeSolver {
+    fn fresh(&mut self) -> SemanticType {
+        let variable = self.bindings.len();
+        self.bindings.push(None);
+        SemanticType::Variable(variable)
+    }
+
+    fn resolve(&mut self, ty: SemanticType) -> SemanticType {
+        match ty {
+            SemanticType::Variable(variable) => match self.bindings[variable].clone() {
+                Some(binding) => {
+                    let resolved = self.resolve(binding);
+                    self.bindings[variable] = Some(resolved.clone());
+                    resolved
+                }
+                None => SemanticType::Variable(variable),
+            },
+            SemanticType::Product(fields) => SemanticType::Product(
+                fields
+                    .into_iter()
+                    .map(|field| self.resolve(field))
+                    .collect(),
+            ),
+            SemanticType::Sum(variants) => SemanticType::Sum(
+                variants
+                    .into_iter()
+                    .map(|variant| self.resolve(variant))
+                    .collect(),
+            ),
+            SemanticType::Environment(captures) => {
+                SemanticType::Environment(Box::new(self.resolve(*captures)))
+            }
+            concrete => concrete,
+        }
+    }
+
+    fn unify(&mut self, left: SemanticType, right: SemanticType) -> Result<()> {
+        let left = self.resolve(left);
+        let right = self.resolve(right);
+        match (left, right) {
+            (SemanticType::Variable(variable), ty) | (ty, SemanticType::Variable(variable)) => {
+                self.bind(variable, ty)
+            }
+            (SemanticType::Unit, SemanticType::Unit)
+            | (SemanticType::I64, SemanticType::I64)
+            | (SemanticType::Bool, SemanticType::Bool) => Ok(()),
+            (SemanticType::Environment(left), SemanticType::Environment(right)) => {
+                self.unify(*left, *right)
+            }
+            (SemanticType::Product(left), SemanticType::Product(right))
+            | (SemanticType::Sum(left), SemanticType::Sum(right)) => {
+                if left.len() != right.len() {
+                    bail!(
+                        "semantic shape mismatch: {} components versus {}",
+                        left.len(),
+                        right.len()
+                    );
+                }
+                for (left, right) in left.into_iter().zip(right) {
+                    self.unify(left, right)?;
+                }
+                Ok(())
+            }
+            (left, right) => bail!("incompatible semantic types: {left:?} and {right:?}"),
+        }
+    }
+
+    fn bind(&mut self, variable: usize, ty: SemanticType) -> Result<()> {
+        if ty == SemanticType::Variable(variable) {
+            return Ok(());
+        }
+        if self.occurs(variable, ty.clone()) {
+            bail!("recursive semantic type involving variable {variable}");
+        }
+        self.bindings[variable] = Some(ty);
+        Ok(())
+    }
+
+    fn occurs(&mut self, variable: usize, ty: SemanticType) -> bool {
+        match self.resolve(ty) {
+            SemanticType::Variable(other) => variable == other,
+            SemanticType::Product(fields) | SemanticType::Sum(fields) => {
+                fields.into_iter().any(|field| self.occurs(variable, field))
+            }
+            SemanticType::Environment(captures) => self.occurs(variable, *captures),
+            _ => false,
+        }
+    }
+
+    fn concrete(&mut self, ty: SemanticType, context: &str) -> Result<SemanticType> {
+        let resolved = self.resolve(ty);
+        if contains_variable(&resolved) {
+            bail!("cannot derive an exact semantic type for {context}: {resolved:?}");
+        }
+        Ok(resolved)
+    }
+}
+
+fn contains_variable(ty: &SemanticType) -> bool {
+    match ty {
+        SemanticType::Variable(_) => true,
+        SemanticType::Product(fields) | SemanticType::Sum(fields) => {
+            fields.iter().any(contains_variable)
+        }
+        SemanticType::Environment(captures) => contains_variable(captures),
+        _ => false,
+    }
+}
+
+/// Derive concrete semantic signatures from categorical constraints.
+///
+/// The bootstrap language has no surface type annotations, so this pass only
+/// accepts definitions whose types are established by their actual semantics.
+/// It never defaults an unconstrained value to an integer or infers application
+/// count from a flattened ABI layout.
+pub fn derive(module: &mut MonoCatModule, structures: &mut StructureGraph) -> Result<()> {
+    let signatures = {
+        let mut derivation = Derivation::new(module);
+        derivation.derive_all()?
+    };
+
+    for (definition, input, output) in signatures {
+        let source = materialize_structure(structures, input);
+        let target = materialize_structure(structures, output);
+        module.definitions[definition].signature =
+            Some(ConcreteMorphismSignature { source, target });
+    }
+    Ok(())
+}
+
+struct Derivation<'a> {
+    module: &'a MonoCatModule,
+    solver: TypeSolver,
+    definitions: SecondaryMap<DefId, Option<DefinitionTypes>>,
+    visiting_definitions: HashSet<DefId>,
+}
+
+impl<'a> Derivation<'a> {
+    fn new(module: &'a MonoCatModule) -> Self {
+        let mut derivation = Self {
+            module,
+            solver: TypeSolver::default(),
+            definitions: SecondaryMap::new(),
+            visiting_definitions: HashSet::new(),
+        };
+
+        for (definition, data) in module.definitions.iter() {
+            let input = match data.kind {
+                DefinitionKind::GlobalInitializer => SemanticType::Unit,
+                DefinitionKind::Function => {
+                    let parameters = (0..data.user_parameter_count)
+                        .map(|_| derivation.solver.fresh())
+                        .collect::<Vec<_>>();
+                    parameter_tuple(parameters)
+                }
+                DefinitionKind::Closure => {
+                    let mut parameters =
+                        Vec::with_capacity(usize::from(data.user_parameter_count) + 1);
+                    parameters.push(SemanticType::Environment(Box::new(
+                        derivation.solver.fresh(),
+                    )));
+                    parameters
+                        .extend((0..data.user_parameter_count).map(|_| derivation.solver.fresh()));
+                    parameter_tuple(parameters)
+                }
+            };
+            let output = derivation.solver.fresh();
+            derivation.definitions[definition] = Some(DefinitionTypes { input, output });
+        }
+        derivation
+    }
+
+    fn derive_all(&mut self) -> Result<Vec<(DefId, SemanticType, SemanticType)>> {
+        let definitions = self.module.definitions.keys().collect::<Vec<_>>();
+        for definition in &definitions {
+            self.infer_definition(*definition)?;
+        }
+
+        definitions
+            .into_iter()
+            .map(|definition| {
+                let types = self.definition_types(definition)?;
+                let name = &self.module.definitions[definition].name;
+                let input = self
+                    .solver
+                    .concrete(types.input, &format!("input of '{name}'"))?;
+                let output = self
+                    .solver
+                    .concrete(types.output, &format!("output of '{name}'"))?;
+                Ok((definition, input, output))
+            })
+            .collect()
+    }
+
+    fn definition_types(&self, definition: DefId) -> Result<DefinitionTypes> {
+        self.definitions
+            .get(definition)
+            .and_then(Clone::clone)
+            .ok_or_else(|| anyhow!("missing semantic variables for definition {definition:?}"))
+    }
+
+    fn infer_definition(&mut self, definition: DefId) -> Result<SemanticType> {
+        let types = self.definition_types(definition)?;
+        if !self.visiting_definitions.insert(definition) {
+            return Ok(types.output);
+        }
+
+        let root = self.module.definitions[definition].root;
+        let result = self.infer_node(root, types.input, &mut HashSet::new());
+        self.visiting_definitions.remove(&definition);
+        let result = result.with_context(|| {
+            format!(
+                "while deriving definition '{}'",
+                self.module.definitions[definition].name
+            )
+        })?;
+        self.solver.unify(types.output.clone(), result)?;
+        Ok(types.output)
+    }
+
+    fn infer_node(
+        &mut self,
+        node_id: MonoCatId,
+        input: SemanticType,
+        stack: &mut HashSet<MonoCatId>,
+    ) -> Result<SemanticType> {
+        if !stack.insert(node_id) {
+            bail!("cyclic categorical graph at {node_id:?}");
+        }
+        let node = self
+            .module
+            .graph
+            .get_node(node_id)
+            .cloned()
+            .ok_or_else(|| anyhow!("missing categorical node {node_id:?}"))?;
+
+        let result = match node {
+            MonoCatNode::CatIdentity => input,
+            MonoCatNode::CatCompose { outer, inner } => {
+                let intermediate = self.infer_node(inner, input, stack)?;
+                self.infer_node(outer, intermediate, stack)?
+            }
+            MonoCatNode::CatFanout { left, right } => SemanticType::Product(vec![
+                self.infer_node(left, input.clone(), stack)?,
+                self.infer_node(right, input, stack)?,
+            ]),
+            MonoCatNode::CatFst => {
+                let input = self.expose_environment(input);
+                let left = self.solver.fresh();
+                let right = self.solver.fresh();
+                self.solver
+                    .unify(input, SemanticType::Product(vec![left.clone(), right]))?;
+                left
+            }
+            MonoCatNode::CatSnd => {
+                let input = self.expose_environment(input);
+                let left = self.solver.fresh();
+                let right = self.solver.fresh();
+                self.solver
+                    .unify(input, SemanticType::Product(vec![left, right.clone()]))?;
+                right
+            }
+            MonoCatNode::CatUnit => SemanticType::Unit,
+            MonoCatNode::CatInl => SemanticType::Sum(vec![input, self.solver.fresh()]),
+            MonoCatNode::CatInr => SemanticType::Sum(vec![self.solver.fresh(), input]),
+            MonoCatNode::CatCase { left, right } => {
+                let left_input = self.solver.fresh();
+                let right_input = self.solver.fresh();
+                self.solver.unify(
+                    input,
+                    SemanticType::Sum(vec![left_input.clone(), right_input.clone()]),
+                )?;
+                let left_result = self.infer_node(left, left_input, stack)?;
+                let right_result = self.infer_node(right, right_input, stack)?;
+                self.solver.unify(left_result.clone(), right_result)?;
+                left_result
+            }
+            MonoCatNode::CatSelect {
+                cond,
+                then_branch,
+                else_branch,
+            }
+            | MonoCatNode::CatIf {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                let condition = self.infer_node(cond, input.clone(), stack)?;
+                self.solver.unify(condition, SemanticType::Bool)?;
+                let then_result = self.infer_node(then_branch, input.clone(), stack)?;
+                let else_result = self.infer_node(else_branch, input, stack)?;
+                self.solver.unify(then_result.clone(), else_result)?;
+                then_result
+            }
+            MonoCatNode::CatPrimitive { name, arity } => {
+                self.infer_primitive(&name, arity, input)?
+            }
+            MonoCatNode::CatConstant(value) => {
+                if value.parse::<i64>().is_ok() {
+                    SemanticType::I64
+                } else if let Some(definition) = self
+                    .module
+                    .definitions
+                    .iter()
+                    .find(|(_, definition)| definition.name == value)
+                    .map(|(definition, _)| definition)
+                {
+                    if self.module.definitions[definition].kind == DefinitionKind::GlobalInitializer
+                    {
+                        self.infer_definition(definition)?
+                    } else {
+                        SemanticType::Environment(Box::new(SemanticType::Unit))
+                    }
+                } else {
+                    bail!("unsupported non-numeric constant '{value}'")
+                }
+            }
+            MonoCatNode::CatCurry { func } | MonoCatNode::CatFix { func } => {
+                let capture_type = self.closure_capture_type(func)?;
+                self.solver.unify(capture_type, input.clone())?;
+                self.infer_definition(func)?;
+                SemanticType::Environment(Box::new(input))
+            }
+            MonoCatNode::CatUncurry { .. } => {
+                bail!("uncurry lacks a concrete semantic rule in the bootstrap language")
+            }
+            MonoCatNode::CatEval { closure, arguments } => {
+                self.infer_evaluation(closure, &arguments, input, stack)?
+            }
+            MonoCatNode::CatApplyStatic { callee, args } => {
+                let argument = self.infer_node(args, input, stack)?;
+                let callee_types = self.definition_types(callee)?;
+                self.solver.unify(callee_types.input, argument)?;
+                self.infer_definition(callee)?
+            }
+            MonoCatNode::CatTailRec { func } => self.infer_definition(func)?,
+            MonoCatNode::CatIterate {
+                step,
+                capture_components,
+            } => {
+                let result = self.solver.fresh();
+                let step_result = self.infer_node(step, input.clone(), stack)?;
+                let flattened_input = flatten_product(input);
+                let capture_count = usize::from(capture_components);
+                if flattened_input.len() <= capture_count {
+                    bail!(
+                        "iterate input has {} components but reserves {} captures",
+                        flattened_input.len(),
+                        capture_count
+                    );
+                }
+                let state = parameter_tuple(flattened_input[capture_count..].to_vec());
+                self.solver
+                    .unify(step_result, SemanticType::Sum(vec![result.clone(), state]))?;
+                result
+            }
+            MonoCatNode::CatCaptureAccess { .. } => self.solver.fresh(),
+            MonoCatNode::Drop { value, .. } => {
+                self.infer_node(value, input, stack)?;
+                SemanticType::Unit
+            }
+            MonoCatNode::RcInc { value, .. } => self.infer_node(value, input, stack)?,
+            MonoCatNode::Metadata { target, .. } => self.infer_node(target, input, stack)?,
+        };
+
+        stack.remove(&node_id);
+        Ok(result)
+    }
+
+    fn expose_environment(&mut self, input: SemanticType) -> SemanticType {
+        match self.solver.resolve(input) {
+            SemanticType::Environment(captures) => *captures,
+            other => other,
+        }
+    }
+
+    fn closure_capture_type(&self, definition: DefId) -> Result<SemanticType> {
+        let input = self.definition_types(definition)?.input;
+        match flatten_product(input).into_iter().next() {
+            Some(SemanticType::Environment(captures)) => Ok(*captures),
+            other => bail!(
+                "closure definition {:?} has no hidden environment in {:?}",
+                definition,
+                other
+            ),
+        }
+    }
+
+    fn infer_primitive(
+        &mut self,
+        name: &str,
+        arity: usize,
+        input: SemanticType,
+    ) -> Result<SemanticType> {
+        let (parameter, result) = match name {
+            "add" | "sub" | "mul" | "div" | "mod" => (SemanticType::I64, SemanticType::I64),
+            "eq" | "neq" | "lt" | "lte" | "gt" | "gte" => (SemanticType::I64, SemanticType::Bool),
+            "and" | "or" | "not" => (SemanticType::Bool, SemanticType::Bool),
+            other => bail!("primitive '{other}' has no supported semantic signature"),
+        };
+        let expected = right_associated_tuple(vec![parameter; arity]);
+        self.solver.unify(input, expected)?;
+        Ok(result)
+    }
+
+    fn infer_evaluation(
+        &mut self,
+        closure: MonoCatId,
+        arguments: &[MonoCatId],
+        input: SemanticType,
+        stack: &mut HashSet<MonoCatId>,
+    ) -> Result<SemanticType> {
+        let closure_type = self.infer_node(closure, input.clone(), stack)?;
+        let unknown_captures = self.solver.fresh();
+        self.solver.unify(
+            closure_type,
+            SemanticType::Environment(Box::new(unknown_captures)),
+        )?;
+        let argument_types = arguments
+            .iter()
+            .map(|argument| self.infer_node(*argument, input.clone(), stack))
+            .collect::<Result<Vec<_>>>()?;
+
+        let mut callable = resolve_callable_definition(self.module, closure).ok_or_else(|| {
+            anyhow!(
+                "dynamic callable at {closure:?} has no exact semantic ABI; callable type annotations are required"
+            )
+        })?;
+
+        if self.module.definitions[callable].kind == DefinitionKind::Function {
+            self.constrain_call(callable, argument_types)?;
+            return self.infer_definition(callable);
+        }
+
+        let mut result = SemanticType::Environment(Box::new(self.solver.fresh()));
+        for (index, argument) in argument_types.into_iter().enumerate() {
+            self.constrain_call(callable, vec![argument])?;
+            result = self.infer_definition(callable)?;
+            if index + 1 < arguments.len() {
+                let captures = self.solver.fresh();
+                self.solver.unify(
+                    result.clone(),
+                    SemanticType::Environment(Box::new(captures)),
+                )?;
+                callable = callable_return_target(self.module, callable).ok_or_else(|| {
+                    anyhow!(
+                        "definition {:?} does not return a statically known closure for application {}",
+                        callable,
+                        index + 2
+                    )
+                })?;
+            }
+        }
+        Ok(result)
+    }
+
+    fn constrain_call(&mut self, callable: DefId, arguments: Vec<SemanticType>) -> Result<()> {
+        let data = &self.module.definitions[callable];
+        let expected_count = usize::from(data.user_parameter_count);
+        if expected_count != arguments.len() {
+            bail!(
+                "semantic application of '{}' has {} arguments, expected {}",
+                data.name,
+                arguments.len(),
+                expected_count
+            );
+        }
+
+        let expected = self.definition_types(callable)?.input;
+        let actual_input = match data.kind {
+            DefinitionKind::GlobalInitializer => SemanticType::Unit,
+            DefinitionKind::Function => parameter_tuple(arguments),
+            DefinitionKind::Closure => {
+                let environment = flatten_product(expected.clone())
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| anyhow!("closure '{}' has an empty input", data.name))?;
+                parameter_tuple(std::iter::once(environment).chain(arguments).collect())
+            }
+        };
+        self.solver.unify(expected, actual_input)
+    }
+}
+
+trait ResultContext<T> {
+    fn with_context(self, context: impl FnOnce() -> String) -> Result<T>;
+}
+
+impl<T> ResultContext<T> for Result<T> {
+    fn with_context(self, context: impl FnOnce() -> String) -> Result<T> {
+        self.map_err(|error| error.context(context()))
+    }
+}
+
+fn parameter_tuple(mut parameters: Vec<SemanticType>) -> SemanticType {
+    match parameters.len() {
+        0 => SemanticType::Unit,
+        1 => parameters.pop().unwrap(),
+        _ => {
+            let last = parameters.pop().unwrap();
+            SemanticType::Product(vec![parameter_tuple(parameters), last])
+        }
+    }
+}
+
+fn right_associated_tuple(mut parameters: Vec<SemanticType>) -> SemanticType {
+    match parameters.len() {
+        0 => SemanticType::Unit,
+        1 => parameters.pop().unwrap(),
+        _ => {
+            let first = parameters.remove(0);
+            SemanticType::Product(vec![first, right_associated_tuple(parameters)])
+        }
+    }
+}
+
+fn flatten_product(semantic: SemanticType) -> Vec<SemanticType> {
+    match semantic {
+        SemanticType::Product(fields) => fields.into_iter().flat_map(flatten_product).collect(),
+        other => vec![other],
+    }
+}
+
+fn callable_return_target(module: &MonoCatModule, definition: DefId) -> Option<DefId> {
+    match module
+        .graph
+        .get_node(module.definitions.get(definition)?.root)?
+    {
+        MonoCatNode::CatCurry { func } | MonoCatNode::CatFix { func } => Some(*func),
+        _ => None,
+    }
+}
+
+fn resolve_callable_definition(module: &MonoCatModule, morphism: MonoCatId) -> Option<DefId> {
+    match module.graph.get_node(morphism)? {
+        MonoCatNode::CatCurry { func } | MonoCatNode::CatFix { func } => Some(*func),
+        MonoCatNode::CatConstant(name) => module
+            .definitions
+            .iter()
+            .find(|(_, definition)| definition.name == *name)
+            .and_then(|(definition, data)| match data.kind {
+                DefinitionKind::GlobalInitializer => callable_return_target(module, definition),
+                DefinitionKind::Function | DefinitionKind::Closure => Some(definition),
+            }),
+        MonoCatNode::CatCompose { outer, .. } => resolve_callable_definition(module, *outer),
+        MonoCatNode::CatEval { closure, arguments } => {
+            let mut callable = resolve_callable_definition(module, *closure);
+            for _ in arguments {
+                callable =
+                    callable.and_then(|definition| callable_return_target(module, definition));
+            }
+            callable
+        }
+        _ => None,
+    }
+}
+
+fn materialize_structure(structures: &mut StructureGraph, semantic: SemanticType) -> StructureId {
+    let structure = match semantic {
+        SemanticType::Variable(variable) => {
+            unreachable!("unresolved semantic variable {variable} passed validation")
+        }
+        SemanticType::Unit => ConcreteStructure::Unit,
+        SemanticType::I64 => ConcreteStructure::Scalar(ScalarStructure::I64),
+        SemanticType::Bool => ConcreteStructure::Scalar(ScalarStructure::Bool),
+        SemanticType::Environment(_) => ConcreteStructure::Closure,
+        SemanticType::Product(fields) => ConcreteStructure::Product {
+            fields: fields
+                .into_iter()
+                .map(|field| materialize_structure(structures, field))
+                .collect::<SmallVec<[StructureId; 4]>>(),
+        },
+        SemanticType::Sum(variants) => ConcreteStructure::Sum {
+            variants: variants
+                .into_iter()
+                .map(|variant| materialize_structure(structures, variant))
+                .collect::<SmallVec<[StructureId; 4]>>(),
+        },
+    };
+    structures.nodes.push(structure)
+}

@@ -7,20 +7,21 @@ semantic: struct0 -> struct1
 abi: () -> (I64)
 function %main() -> (I64) {
 block0():
-    %val0 = iconst 42
-    %val1 = iconst 0
-    branch %val1, block1(), block2()
+    %val0 = iconst 1
+    %val1 = iconst 1
+    %val2 = icmp Eq %val0, %val1
+    branch %val2, block1(), block2()
 
 block1():
-    %val2 = iconst 10
-    jump block3(%val2)
-
-block2():
-    %val3 = iconst 20
+    %val3 = iconst 10
     jump block3(%val3)
 
-block3(%val4):
-    return %val4
+block2():
+    %val4 = iconst 20
+    jump block3(%val4)
+
+block3(%val5):
+    return %val5
 
 }
 

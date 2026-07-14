@@ -1,4 +1,5 @@
 use crate::pcg::ids::{DefId, MonoCatId};
+use smallvec::SmallVec;
 
 /// A node in the Monomorphic Categorical Graph Phase.
 /// Post-elaboration, all variables and lambdas are compiled away into point-free combinators.
@@ -62,7 +63,12 @@ pub enum MonoCatNode {
     CatUncurry { func: DefId },
 
     /// Dynamic application of a local closure (e.g. f(x) where f is a variable/argument)
-    CatEval { closure: MonoCatId, args: MonoCatId },
+    CatEval {
+        closure: MonoCatId,
+        /// One graph node per semantic application. A product-valued argument
+        /// remains one entry even when it has several physical components.
+        arguments: SmallVec<[MonoCatId; 4]>,
+    },
 
     /// Static application of a globally monomorphized function (e.g. map_Int(x))
     CatApplyStatic { callee: DefId, args: MonoCatId },
@@ -74,7 +80,10 @@ pub enum MonoCatNode {
     CatTailRec { func: DefId },
 
     /// Categorical Iterate: tail recursive continuation. step: S -> A + S
-    CatIterate { step: MonoCatId },
+    CatIterate {
+        step: MonoCatId,
+        capture_components: u16,
+    },
 
     /// Closure environment access by capture index
     CatCaptureAccess {

@@ -3,34 +3,49 @@
 def: def0
 function: lir_func0
 linkage: internal
-semantic: struct2 -> struct1
-abi: (I64, I64) -> (I64)
-function %fn_31(I64, I64) -> (I64) {
-block0(%val0, %val1):
-    jump block1(%val0, %val1)
+semantic: struct0 -> struct2
+abi: () -> (EnvironmentRef)
+function %factorial() -> (EnvironmentRef) {
+block0():
+    %val0 = function_ref 1
+    %val1 = make_environment layout(0) captures(%val0)
+    return %val1
 
-block1(%val2, %val3):
-    %val5 = iconst 0
-    %val6 = icmp Eq %val2, %val5
-    branch %val6, block3(), block4()
+}
 
-block2(%val4):
-    return %val4
+def: def1
+function: lir_func1
+linkage: internal
+semantic: struct7 -> struct1
+abi: (AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64)
+function %closure_29(AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64) {
+block0(%val0, %val1, %val2):
+    jump block1(%val0, %val1, %val2)
+
+block1(%val3, %val4, %val5):
+    %val7 = iconst 0
+    %val8 = icmp Eq %val4, %val7
+    branch %val8, block3(), block4()
+
+block2(%val6):
+    return %val6
 
 block3():
-    %val7 = iconst 0
-    %val15 = iconst 0
-    jump block5(%val7, %val3, %val15)
+    %val9 = iconst 0
+    %val17 = iconst 0
+    jump block5(%val9, %val5, %val17)
 
 block4():
-    %val8 = iconst 1
-    %val9 = isub %val2, %val8
-    %val10 = imul %val3, %val2
-    %val11 = iconst 1
-    jump block5(%val11, %val9, %val10)
+    %val10 = iconst 1
+    %val11 = isub %val4, %val10
+    %val12 = imul %val5, %val4
+    %val13 = iconst 1
+    jump block5(%val13, %val11, %val12)
 
-block5(%val12, %val13, %val14):
-    branch %val12, block1(%val13, %val14), block2(%val13)
+block5(%val14, %val15, %val16):
+    %val18 = iconst 1
+    %val19 = icmp Eq %val14, %val18
+    branch %val19, block1(%val3, %val15, %val16), block2(%val15)
 
 }
 

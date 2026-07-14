@@ -3,32 +3,47 @@
 def: def0
 function: lir_func0
 linkage: internal
-semantic: struct1 -> struct1
-abi: (I64) -> (I64)
-function %fn_17(I64) -> (I64) {
-block0(%val0):
-    jump block1(%val0)
+semantic: struct0 -> struct2
+abi: () -> (EnvironmentRef)
+function %countdown() -> (EnvironmentRef) {
+block0():
+    %val0 = function_ref 1
+    %val1 = make_environment layout(0) captures(%val0)
+    return %val1
 
-block1(%val1):
-    %val3 = iconst 0
-    %val4 = icmp Eq %val1, %val3
-    branch %val4, block3(), block4()
+}
 
-block2(%val2):
-    return %val2
+def: def1
+function: lir_func1
+linkage: internal
+semantic: struct3 -> struct1
+abi: (AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64)
+function %closure_16(AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64) {
+block0(%val0, %val1):
+    jump block1(%val0, %val1)
+
+block1(%val2, %val3):
+    %val5 = iconst 0
+    %val6 = icmp Eq %val3, %val5
+    branch %val6, block3(), block4()
+
+block2(%val4):
+    return %val4
 
 block3():
-    %val5 = iconst 0
-    jump block5(%val5, %val1)
+    %val7 = iconst 0
+    jump block5(%val7, %val3)
 
 block4():
-    %val6 = iconst 1
-    %val7 = isub %val1, %val6
     %val8 = iconst 1
-    jump block5(%val8, %val7)
+    %val9 = isub %val3, %val8
+    %val10 = iconst 1
+    jump block5(%val10, %val9)
 
-block5(%val9, %val10):
-    branch %val9, block1(%val10), block2(%val10)
+block5(%val11, %val12):
+    %val13 = iconst 1
+    %val14 = icmp Eq %val11, %val13
+    branch %val14, block1(%val2, %val12), block2(%val12)
 
 }
 

@@ -3,16 +3,17 @@ use crate::compiler::lowering_plan::RepresentationId;
 use crate::compiler::representation_classifier::LowerableMonoCatModule;
 use crate::lir::builder::LirFunctionBuilder;
 use crate::lir::function::LirFunction;
-use crate::lir::ids::{BlockId, LirFunctionId, ValueId};
+use crate::lir::ids::{AbiSignatureId, BlockId, LirFunctionId, ValueId};
+use crate::lir::inst::Instruction;
 use crate::lir::module::LirModule;
+use crate::lir::types::LirType;
 use crate::pcg::arena::SourceAnchor;
 use crate::pcg::ids::{DefId, MonoCatId};
-use crate::pcg::module::{MonoCatDefinition, MonoCatModule};
+use crate::pcg::module::{DefinitionKind, MonoCatDefinition};
 use crate::pcg::mono_cat_node::MonoCatNode;
 use anyhow::{Result, anyhow};
 use cranelift_entity::SecondaryMap;
 use smallvec::SmallVec;
-use crate::lir::inst::Instruction;
 
 #[derive(Clone, Debug)]
 pub struct ValueBundle {
@@ -27,6 +28,7 @@ pub enum FlowResult {
 
 pub struct FunctionDeclarations {
     pub by_def: SecondaryMap<DefId, Option<LirFunctionId>>,
+    pub abi_by_def: SecondaryMap<DefId, Option<AbiSignatureId>>,
 }
 
 pub struct SSALowerer {
@@ -39,6 +41,7 @@ impl SSALowerer {
         Self {
             declarations: FunctionDeclarations {
                 by_def: SecondaryMap::new(),
+                abi_by_def: SecondaryMap::new(),
             },
             source,
         }
@@ -71,6 +74,15 @@ impl SSALowerer {
                 .get(def_id)
                 .and_then(|abi_opt| abi_opt.clone())
                 .ok_or_else(|| LoweringError::MissingAbiSignature(def_id))?;
+            // ABI signature IDs identify physical calling conventions, not
+            // definitions. Intern structurally equal signatures so a dynamic
+            // closure can carry the same canonical ID regardless of which
+            // function implements it.
+            let abi_id = output
+                .abi_signatures
+                .iter()
+                .find_map(|(id, existing)| (existing == &abi_signature).then_some(id))
+                .unwrap_or_else(|| output.abi_signatures.push(abi_signature.clone()));
 
             let function = LirFunction::new_declared(
                 def_id,
@@ -82,6 +94,7 @@ impl SSALowerer {
 
             let lir_id = output.functions.push(function);
             self.declarations.by_def[def_id] = Some(lir_id);
+            self.declarations.abi_by_def[def_id] = Some(abi_id);
         }
 
         Ok(())
@@ -115,7 +128,12 @@ impl SSALowerer {
             .ok_or(anyhow!("Missing function"))
             .map_err(|_| LoweringError::MissingFunctionDeclaration(def_id))?;
 
-        let param_count = function.abi_signature.params.len();
+        let parameter_types: Vec<LirType> = function
+            .abi_signature
+            .params
+            .iter()
+            .map(|parameter| parameter.ty.clone())
+            .collect();
         let mut builder = LirFunctionBuilder::new(function);
 
         let entry = builder.create_block();
@@ -124,9 +142,14 @@ impl SSALowerer {
             .map_err(|_| LoweringError::Internal("Failed to set entry block".to_string()))?;
 
         let mut input_vals = smallvec::SmallVec::new();
-        for _ in 0..param_count {
+        for parameter_type in parameter_types {
             let rep_id = RepresentationId::from_u32(1);
-            let val = builder.append_block_parameter(entry, rep_id, SourceAnchor::default());
+            let val = builder.append_block_parameter(
+                entry,
+                rep_id,
+                parameter_type,
+                SourceAnchor::default(),
+            );
             input_vals.push(val);
         }
 
@@ -174,6 +197,84 @@ pub struct FunctionLoweringContext<'a, 'm> {
 }
 
 impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
+    fn validate_continuation_arguments(
+        &self,
+        target: BlockId,
+        arguments: &[ValueId],
+        provenance: SourceAnchor,
+    ) -> Result<(), LoweringError> {
+        let target_block = self.builder.function().blocks.get(target).ok_or_else(|| {
+            LoweringError::Internal(format!("missing continuation block {target:?}"))
+        })?;
+        if arguments.len() != target_block.params.len() {
+            return Err(LoweringError::ContinuationPayloadMismatch {
+                target,
+                expected_components: target_block.params.len(),
+                found_components: arguments.len(),
+                provenance,
+            });
+        }
+        for (index, (&argument, &parameter)) in
+            arguments.iter().zip(target_block.params.iter()).enumerate()
+        {
+            let found = self.builder.function().values[argument].lir_type.clone();
+            let expected = self.builder.function().values[parameter].lir_type.clone();
+            if found != expected {
+                return Err(LoweringError::ContinuationPayloadTypeMismatch {
+                    target,
+                    index,
+                    expected,
+                    found,
+                    provenance,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn has_hidden_environment(&self) -> bool {
+        self.mono.function_abis[self.definition]
+            .as_ref()
+            .and_then(|abi| abi.params.first())
+            .is_some_and(|parameter| {
+                parameter.role == crate::lir::types::AbiParameterRole::HiddenEnvironment
+            })
+    }
+
+    fn callable_return_target(&self, definition: DefId) -> Option<DefId> {
+        let root = self.mono.module.definitions.get(definition)?.root;
+        match self.mono.module.graph.get_node(root)? {
+            MonoCatNode::CatCurry { func } | MonoCatNode::CatFix { func } => Some(*func),
+            _ => None,
+        }
+    }
+
+    fn resolve_callable_definition(&self, morphism: MonoCatId) -> Option<DefId> {
+        match self.mono.module.graph.get_node(morphism)? {
+            MonoCatNode::CatCurry { func } | MonoCatNode::CatFix { func } => Some(*func),
+            MonoCatNode::CatConstant(name) => self
+                .mono
+                .module
+                .definitions
+                .iter()
+                .find(|(_, definition)| definition.name == *name)
+                .and_then(|(definition, data)| match data.kind {
+                    DefinitionKind::GlobalInitializer => self.callable_return_target(definition),
+                    DefinitionKind::Function | DefinitionKind::Closure => Some(definition),
+                }),
+            MonoCatNode::CatCompose { outer, .. } => self.resolve_callable_definition(*outer),
+            MonoCatNode::CatEval { closure, arguments } => {
+                let mut callable = self.resolve_callable_definition(*closure);
+                for _ in arguments {
+                    callable =
+                        callable.and_then(|definition| self.callable_return_target(definition));
+                }
+                callable
+            }
+            _ => None,
+        }
+    }
+
     pub fn lower_morphism(
         &mut self,
         morphism: MonoCatId,
@@ -193,17 +294,18 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             MonoCatNode::CatFix { func } | MonoCatNode::CatCurry { func } => {
                 let f_id = self.declarations.by_def[*func].unwrap();
                 let func_repr = RepresentationId::from_u32(1);
-                
+
                 let res_f = self.builder.append_instruction(
                     block,
                     Instruction::FunctionRef { function: f_id },
                     &[func_repr],
+                    &[LirType::FunctionRef],
                     provenance.clone(),
                 );
-                
+
                 let mut captures = smallvec::smallvec![res_f[0]];
                 captures.extend(input.values.iter().copied());
-                
+
                 let rep_id = RepresentationId::from_u32(1);
                 let res_env = self.builder.append_instruction(
                     block,
@@ -212,9 +314,10 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         captures,
                     },
                     &[rep_id],
+                    &[LirType::EnvironmentRef],
                     provenance.clone(),
                 );
-                
+
                 Ok(FlowResult::Continues {
                     block,
                     value: ValueBundle {
@@ -223,29 +326,135 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     },
                 })
             }
-            MonoCatNode::CatEval { closure, args } => {
-                let closure_res = self.lower_morphism(*closure, input.clone(), block)?;
-                let args_res = match closure_res {
-                    FlowResult::Continues { block: next_block, .. } => {
-                        self.lower_morphism(*args, input, next_block)?
+            MonoCatNode::CatEval { closure, arguments } => {
+                let mut callable_definition = self.resolve_callable_definition(*closure);
+
+                // A direct function is a static callable, not a zero-argument
+                // initializer and not a closure environment. Lower its complete
+                // argument bundle through the same ABI marshaller as every
+                // other direct call.
+                if callable_definition.is_some_and(|definition| {
+                    self.mono.module.definitions[definition].kind == DefinitionKind::Function
+                }) {
+                    let callable_definition = callable_definition.unwrap();
+                    let mut args_block = block;
+                    let mut argument_values = smallvec::SmallVec::new();
+                    for argument in arguments {
+                        let FlowResult::Continues {
+                            block: next_block,
+                            value,
+                        } = self.lower_morphism(*argument, input.clone(), args_block)?
+                        else {
+                            return Ok(FlowResult::Terminated);
+                        };
+                        args_block = next_block;
+                        argument_values.extend(value.values);
                     }
+                    let args_value = ValueBundle {
+                        values: argument_values,
+                        representation: RepresentationId::from_u32(1),
+                    };
+                    let marshalled = self.marshal_call_arguments(
+                        self.definition,
+                        callable_definition,
+                        args_value,
+                        args_block,
+                        provenance.clone(),
+                    )?;
+                    let function = self.declarations.by_def[callable_definition].ok_or(
+                        LoweringError::MissingFunctionDeclaration(callable_definition),
+                    )?;
+                    let abi = self.mono.function_abis[callable_definition]
+                        .as_ref()
+                        .ok_or(LoweringError::MissingAbiSignature(callable_definition))?;
+                    let result_representations =
+                        vec![RepresentationId::from_u32(1); abi.returns.len()];
+                    let results = self.builder.append_instruction(
+                        args_block,
+                        Instruction::CallStatic {
+                            function,
+                            args: marshalled,
+                        },
+                        &result_representations,
+                        &abi.returns,
+                        provenance,
+                    );
+                    return Ok(FlowResult::Continues {
+                        block: args_block,
+                        value: ValueBundle {
+                            values: results.into_iter().collect(),
+                            representation: RepresentationId::from_u32(1),
+                        },
+                    });
+                }
+
+                let closure_res = self.lower_morphism(*closure, input.clone(), block)?;
+                let (mut current_block, closure_val) = match closure_res {
+                    FlowResult::Continues { block, value } => (block, value),
                     FlowResult::Terminated => return Ok(FlowResult::Terminated),
                 };
 
-                let (final_block, closure_val, args_val) = match (closure_res, args_res) {
-                    (
-                        FlowResult::Continues { value: c_val, .. },
-                        FlowResult::Continues { block: final_block, value: a_val },
-                    ) => (final_block, c_val, a_val),
-                    _ => return Ok(FlowResult::Terminated),
-                };
-
                 let rep_id = RepresentationId::from_u32(1);
-                
-                let mut current_env = closure_val.values[0];
-                let mut current_block = final_block;
-                
-                for arg_val in args_val.values {
+
+                let mut current_env = *closure_val.values.first().ok_or_else(|| {
+                    LoweringError::Internal("callable expression produced no value".into())
+                })?;
+                let mut final_values = closure_val.values;
+                self.builder
+                    .set_value_type(current_env, LirType::EnvironmentRef);
+
+                for (argument_index, argument) in arguments.iter().enumerate() {
+                    let FlowResult::Continues {
+                        block: argument_block,
+                        value: argument_value,
+                    } = self.lower_morphism(*argument, input.clone(), current_block)?
+                    else {
+                        return Ok(FlowResult::Terminated);
+                    };
+                    current_block = argument_block;
+
+                    if callable_definition.is_none() {
+                        // A dynamic environment does not carry source identity,
+                        // but its indirect-call ABI must still be exact. Select
+                        // only a structurally matching closure ABI; canonical ABI
+                        // interning makes definitions with that shape equivalent
+                        // for this call site.
+                        let mut parameter_types = vec![LirType::EnvironmentRef];
+                        parameter_types.extend(
+                            argument_value.values.iter().map(|value| {
+                                self.builder.function().values[*value].lir_type.clone()
+                            }),
+                        );
+                        let expected_returns = if argument_index + 1 < arguments.len() {
+                            vec![LirType::EnvironmentRef]
+                        } else {
+                            self.mono.function_abis[self.definition]
+                                .as_ref()
+                                .ok_or(LoweringError::MissingAbiSignature(self.definition))?
+                                .returns
+                                .to_vec()
+                        };
+                        callable_definition =
+                            self.mono
+                                .module
+                                .definitions
+                                .iter()
+                                .find_map(|(definition, data)| {
+                                    let abi = self.mono.function_abis[definition].as_ref()?;
+                                    let matches_params =
+                                        abi.params.len() == parameter_types.len()
+                                            && abi.params.iter().zip(parameter_types.iter()).all(
+                                                |(parameter, expected)| parameter.ty == *expected,
+                                            );
+                                    (data.kind == DefinitionKind::Closure
+                                        && matches_params
+                                        && abi.returns.as_slice() == expected_returns.as_slice())
+                                    .then_some(definition)
+                                });
+                    }
+
+                    let current_definition =
+                        callable_definition.ok_or(LoweringError::UnsupportedMorphism(*closure))?;
                     let res_load = self.builder.append_instruction(
                         current_block,
                         Instruction::LoadCapture {
@@ -253,30 +462,61 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             capture: 0,
                         },
                         &[rep_id],
+                        &[LirType::FunctionRef],
                         provenance.clone(),
                     );
-                    
+
                     let f_ref = res_load[0];
-                    let arguments = smallvec::smallvec![current_env, arg_val];
-                    
+                    let call_arguments = ValueBundle {
+                        values: std::iter::once(current_env)
+                            .chain(argument_value.values.iter().copied())
+                            .collect(),
+                        representation: RepresentationId::from_u32(1),
+                    };
+                    let marshalled = self.marshal_call_arguments(
+                        self.definition,
+                        current_definition,
+                        call_arguments,
+                        current_block,
+                        provenance.clone(),
+                    )?;
+                    let signature = self.declarations.abi_by_def[current_definition]
+                        .ok_or(LoweringError::MissingAbiSignature(current_definition))?;
+                    let abi = self.mono.function_abis[current_definition]
+                        .as_ref()
+                        .ok_or(LoweringError::MissingAbiSignature(current_definition))?;
+                    let return_representations =
+                        vec![RepresentationId::from_u32(1); abi.returns.len()];
+
                     let res_call = self.builder.append_instruction(
                         current_block,
                         Instruction::CallIndirect {
                             callee: f_ref,
-                            signature: crate::lir::ids::AbiSignatureId::from_u32(0),
-                            arguments,
+                            signature,
+                            arguments: marshalled,
                         },
-                        &[rep_id],
+                        &return_representations,
+                        &abi.returns,
                         provenance.clone(),
                     );
-                    
-                    current_env = res_call[0];
+
+                    current_env = *res_call.first().ok_or_else(|| {
+                        LoweringError::Internal("indirect call produced no result".into())
+                    })?;
+                    final_values = res_call.into_iter().collect();
+                    if argument_index + 1 < arguments.len() && final_values.len() != 1 {
+                        return Err(LoweringError::Internal(format!(
+                            "intermediate curried application produced {} values instead of one environment",
+                            final_values.len()
+                        )));
+                    }
+                    callable_definition = self.callable_return_target(current_definition);
                 }
-                
+
                 Ok(FlowResult::Continues {
                     block: current_block,
                     value: ValueBundle {
-                        values: smallvec::smallvec![current_env],
+                        values: final_values,
                         representation: rep_id,
                     },
                 })
@@ -287,35 +527,78 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             }),
             MonoCatNode::CatConstant(val_str) => {
                 // First check if it's a global function name
-                if let Some(def_id) = self.declarations.by_def.keys().find(|&id| {
-                    self.mono.module.definitions[id].name == *val_str
-                }) {
+                if let Some(def_id) = self
+                    .declarations
+                    .by_def
+                    .keys()
+                    .find(|&id| self.mono.module.definitions[id].name == *val_str)
+                {
                     let f_id = self.declarations.by_def[def_id].unwrap();
-                    let rep_id = RepresentationId::from_u32(1);
+                    if self.mono.module.definitions[def_id].kind
+                        != DefinitionKind::GlobalInitializer
+                    {
+                        let representation = RepresentationId::from_u32(1);
+                        let result = self.builder.append_instruction(
+                            block,
+                            Instruction::FunctionRef { function: f_id },
+                            &[representation],
+                            &[LirType::FunctionRef],
+                            provenance,
+                        );
+                        return Ok(FlowResult::Continues {
+                            block,
+                            value: ValueBundle {
+                                values: result.into_iter().collect(),
+                                representation,
+                            },
+                        });
+                    }
+                    let arguments = self.marshal_call_arguments(
+                        self.definition,
+                        def_id,
+                        ValueBundle {
+                            values: smallvec::SmallVec::new(),
+                            representation: RepresentationId::from_u32(0),
+                        },
+                        block,
+                        provenance.clone(),
+                    )?;
+                    let abi = self.mono.function_abis[def_id]
+                        .as_ref()
+                        .ok_or(LoweringError::MissingAbiSignature(def_id))?;
+                    let return_representations =
+                        vec![RepresentationId::from_u32(1); abi.returns.len()];
                     let res = self.builder.append_instruction(
                         block,
                         Instruction::CallStatic {
                             function: f_id,
-                            args: smallvec::smallvec![],
+                            args: arguments,
                         },
-                        &[rep_id],
+                        &return_representations,
+                        &abi.returns,
                         provenance,
                     );
                     return Ok(FlowResult::Continues {
                         block,
                         value: ValueBundle {
-                            values: smallvec::smallvec![res[0]],
-                            representation: rep_id,
+                            values: res.into_iter().collect(),
+                            representation: RepresentationId::from_u32(1),
                         },
                     });
                 }
 
-                let parsed: i64 = val_str.parse().unwrap_or(0);
+                let parsed: i64 = val_str.parse().map_err(|_| {
+                    LoweringError::Internal(format!(
+                        "non-numeric constant '{}' reached numeric lowering",
+                        val_str
+                    ))
+                })?;
                 let rep_id = RepresentationId::from_u32(1);
                 let res = self.builder.append_instruction(
                     block,
                     crate::lir::inst::Instruction::IConst { value: parsed },
                     &[rep_id],
+                    &[LirType::I64],
                     provenance,
                 );
                 Ok(FlowResult::Continues {
@@ -331,7 +614,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             MonoCatNode::CatPrimitive { name, arity: _ } => {
                 let rep_id = RepresentationId::from_u32(1);
                 if name == "add" {
-                    if input.values.len() < 2 { panic!("IAdd expected 2 values, got {:?}", input.values); }
+                    if input.values.len() < 2 {
+                        panic!("IAdd expected 2 values, got {:?}", input.values);
+                    }
                     let res = self.builder.append_instruction(
                         block,
                         crate::lir::inst::Instruction::IAdd {
@@ -339,6 +624,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             rhs: input.values[1],
                         },
                         &[rep_id],
+                        &[LirType::I64],
                         provenance,
                     );
                     Ok(FlowResult::Continues {
@@ -358,6 +644,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             rhs: input.values[1],
                         },
                         &[rep_id],
+                        &[LirType::I64],
                         provenance,
                     );
                     Ok(FlowResult::Continues {
@@ -377,6 +664,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             rhs: input.values[1],
                         },
                         &[rep_id],
+                        &[LirType::I64],
                         provenance,
                     );
                     Ok(FlowResult::Continues {
@@ -396,6 +684,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             rhs: input.values[1],
                         },
                         &[rep_id],
+                        &[LirType::I64],
                         provenance,
                     );
                     Ok(FlowResult::Continues {
@@ -415,6 +704,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             rhs: input.values[1],
                         },
                         &[rep_id],
+                        &[LirType::I64],
                         provenance,
                     );
                     Ok(FlowResult::Continues {
@@ -435,6 +725,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             rhs: input.values[1],
                         },
                         &[rep_id],
+                        &[LirType::Bool],
                         provenance,
                     );
                     Ok(FlowResult::Continues {
@@ -533,6 +824,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         args,
                     },
                     &return_reps,
+                    &abi_signature.returns,
                     provenance,
                 );
 
@@ -550,7 +842,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 })
             }
             MonoCatNode::CatFst => {
-                if input.values.len() == 1 {
+                if input.values.len() == 1 && self.has_hidden_environment() {
                     let rep_id = RepresentationId::from_u32(1);
                     let res = self.builder.append_instruction(
                         block,
@@ -559,6 +851,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             capture: 1, // Outer EnvPtr is at index 1
                         },
                         &[rep_id],
+                        &[LirType::I64],
                         provenance.clone(),
                     );
                     Ok(FlowResult::Continues {
@@ -568,8 +861,15 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             representation: rep_id,
                         },
                     })
-                } else {
-                    let fst_vals = smallvec::smallvec![input.values[0]];
+                } else if input.values.len() > 1 {
+                    // Binder environments are left-associated products:
+                    // ((environment, p0), p1). Fst therefore removes the final
+                    // component rather than selecting only the first flattened
+                    // ABI value.
+                    let fst_vals = input.values[..input.values.len() - 1]
+                        .iter()
+                        .copied()
+                        .collect();
                     let rep_id = RepresentationId::from_u32(1);
                     Ok(FlowResult::Continues {
                         block,
@@ -578,10 +878,14 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             representation: rep_id,
                         },
                     })
+                } else {
+                    Err(LoweringError::Internal(
+                        "fst received an empty value bundle".into(),
+                    ))
                 }
             }
             MonoCatNode::CatSnd => {
-                if input.values.len() == 1 {
+                if input.values.len() == 1 && self.has_hidden_environment() {
                     let rep_id = RepresentationId::from_u32(1);
                     let res = self.builder.append_instruction(
                         block,
@@ -590,6 +894,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             capture: 2, // Outer Arg is at index 2
                         },
                         &[rep_id],
+                        &[LirType::I64],
                         provenance.clone(),
                     );
                     Ok(FlowResult::Continues {
@@ -599,8 +904,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             representation: rep_id,
                         },
                     })
-                } else {
-                    let snd_vals = smallvec::smallvec![input.values[1]];
+                } else if let Some(&last) = input.values.last() {
+                    let snd_vals = smallvec::smallvec![last];
                     let rep_id = RepresentationId::from_u32(1);
                     Ok(FlowResult::Continues {
                         block,
@@ -609,6 +914,10 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             representation: rep_id,
                         },
                     })
+                } else {
+                    Err(LoweringError::Internal(
+                        "snd received an empty value bundle".into(),
+                    ))
                 }
             }
             MonoCatNode::CatInl => {
@@ -624,6 +933,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     block,
                     crate::lir::inst::Instruction::IConst { value: 0 },
                     &[rep_id],
+                    &[LirType::I64],
                     provenance.clone(),
                 );
                 sum_vals.push(tag_res[0]);
@@ -652,6 +962,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     block,
                     crate::lir::inst::Instruction::IConst { value: 1 },
                     &[rep_id],
+                    &[LirType::I64],
                     provenance.clone(),
                 );
                 sum_vals.push(tag_res[0]);
@@ -719,7 +1030,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 let mut merge_args = smallvec::SmallVec::new();
 
                 // We assume both branches return Continues and with the same arity
-                let left_exit = match left_res {
+                let _left_exit = match left_res {
                     FlowResult::Continues {
                         block: lb,
                         value: lv,
@@ -741,9 +1052,14 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
 
                         // Setup merge block parameters based on left return
                         for _ in 0..lv.values.len() {
+                            let value_index = merge_args.len();
+                            let lir_type = self.builder.function().values[lv.values[value_index]]
+                                .lir_type
+                                .clone();
                             let p = self.builder.append_block_parameter(
                                 merge_block,
                                 RepresentationId::from_u32(1),
+                                lir_type,
                                 provenance.clone(),
                             );
                             merge_args.push(p);
@@ -753,7 +1069,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     FlowResult::Terminated => left_block, // unreachable
                 };
 
-                let right_exit = match right_res {
+                let _right_exit = match right_res {
                     FlowResult::Continues {
                         block: rb,
                         value: rv,
@@ -785,50 +1101,73 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     },
                 })
             }
-            MonoCatNode::CatIf { cond, then_branch, else_branch } => {
+            MonoCatNode::CatIf {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
                 let cond_res = match self.lower_morphism(*cond, input.clone(), block)? {
                     FlowResult::Terminated => return Ok(FlowResult::Terminated),
                     FlowResult::Continues { block, value } => (block, value),
                 };
-                
+
                 if cond_res.1.values.is_empty() {
-                    return Err(LoweringError::Internal("If condition returned no value".into()));
+                    return Err(LoweringError::Internal(
+                        "If condition returned no value".into(),
+                    ));
                 }
-                
+
                 let cond_val = cond_res.1.values[0];
-                
+                let condition_type = self.builder.function().values[cond_val].lir_type.clone();
+                if condition_type != LirType::Bool {
+                    return Err(LoweringError::Internal(format!(
+                        "if condition must be Bool, found {:?}",
+                        condition_type
+                    )));
+                }
+
                 let then_block = self.builder.create_block();
                 let else_block = self.builder.create_block();
                 let merge_block = self.builder.create_block();
-                
+
                 // Jump to then/else
-                self.builder.terminate(
-                    cond_res.0,
-                    crate::lir::inst::Terminator::Branch {
-                        condition: cond_val,
-                        then_target: then_block,
-                        then_args: smallvec::SmallVec::new(),
-                        else_target: else_block,
-                        else_args: smallvec::SmallVec::new(),
-                    },
-                    provenance.clone()
-                ).map_err(|_| LoweringError::Internal("Failed to branch".into()))?;
-                
+                self.builder
+                    .terminate(
+                        cond_res.0,
+                        crate::lir::inst::Terminator::Branch {
+                            condition: cond_val,
+                            then_target: then_block,
+                            then_args: smallvec::SmallVec::new(),
+                            else_target: else_block,
+                            else_args: smallvec::SmallVec::new(),
+                        },
+                        provenance.clone(),
+                    )
+                    .map_err(|_| LoweringError::Internal("Failed to branch".into()))?;
+
                 let then_res = self.lower_morphism(*then_branch, input.clone(), then_block)?;
                 let else_res = self.lower_morphism(*else_branch, input, else_block)?;
-                
+
                 let mut merge_args = smallvec::SmallVec::new();
                 let mut out_rep = RepresentationId::from_u32(1);
-                
+
                 let mut then_exit_data = None;
                 let mut else_exit_data = None;
 
-                if let FlowResult::Continues { block: tb, value: ref tv } = then_res {
+                if let FlowResult::Continues {
+                    block: tb,
+                    value: ref tv,
+                } = then_res
+                {
                     out_rep = tv.representation;
                     then_exit_data = Some((tb, tv.values.clone()));
                 }
 
-                if let FlowResult::Continues { block: eb, value: ref ev } = else_res {
+                if let FlowResult::Continues {
+                    block: eb,
+                    value: ref ev,
+                } = else_res
+                {
                     out_rep = ev.representation;
                     else_exit_data = Some((eb, ev.values.clone()));
                 }
@@ -838,10 +1177,28 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     else_exit_data.as_ref().map(|(_, v)| v.len()).unwrap_or(0),
                 );
 
-                for _ in 0..max_len {
+                for index in 0..max_len {
+                    let source_value = then_exit_data
+                        .as_ref()
+                        .and_then(|(_, values)| values.get(index))
+                        .or_else(|| {
+                            else_exit_data
+                                .as_ref()
+                                .and_then(|(_, values)| values.get(index))
+                        })
+                        .copied()
+                        .ok_or_else(|| {
+                            LoweringError::Internal(
+                                "conditional merge has no source value for parameter".into(),
+                            )
+                        })?;
+                    let lir_type = self.builder.function().values[source_value]
+                        .lir_type
+                        .clone();
                     merge_args.push(self.builder.append_block_parameter(
                         merge_block,
                         RepresentationId::from_u32(1),
+                        lir_type,
                         provenance.clone(),
                     ));
                 }
@@ -852,6 +1209,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             block,
                             crate::lir::inst::Instruction::IConst { value: 0 },
                             &[RepresentationId::from_u32(1)],
+                            &[LirType::I64],
                             provenance.clone(),
                         )[0];
                         args.push(zero);
@@ -859,37 +1217,43 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     args
                 };
 
-                let then_exit = if let Some((tb, tv_args)) = then_exit_data.take() {
+                let _then_exit = if let Some((tb, tv_args)) = then_exit_data.take() {
                     let padded = pad_args(&mut self.builder, tb, tv_args);
-                    self.builder.terminate(
-                        tb,
-                        crate::lir::inst::Terminator::Jump {
-                            target: merge_block,
-                            args: padded,
-                        },
-                        provenance.clone(),
-                    ).unwrap();
+                    self.builder
+                        .terminate(
+                            tb,
+                            crate::lir::inst::Terminator::Jump {
+                                target: merge_block,
+                                args: padded,
+                            },
+                            provenance.clone(),
+                        )
+                        .unwrap();
                     tb
                 } else {
                     then_block
                 };
 
-                let else_exit = if let Some((eb, ev_args)) = else_exit_data.take() {
+                let _else_exit = if let Some((eb, ev_args)) = else_exit_data.take() {
                     let padded = pad_args(&mut self.builder, eb, ev_args);
-                    self.builder.terminate(
-                        eb,
-                        crate::lir::inst::Terminator::Jump {
-                            target: merge_block,
-                            args: padded,
-                        },
-                        provenance.clone(),
-                    ).unwrap();
+                    self.builder
+                        .terminate(
+                            eb,
+                            crate::lir::inst::Terminator::Jump {
+                                target: merge_block,
+                                args: padded,
+                            },
+                            provenance.clone(),
+                        )
+                        .unwrap();
                     eb
                 } else {
                     else_block
                 };
 
-                if matches!(then_res, FlowResult::Terminated) && matches!(else_res, FlowResult::Terminated) {
+                if matches!(then_res, FlowResult::Terminated)
+                    && matches!(else_res, FlowResult::Terminated)
+                {
                     Ok(FlowResult::Terminated)
                 } else {
                     Ok(FlowResult::Continues {
@@ -897,55 +1261,87 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         value: ValueBundle {
                             values: merge_args,
                             representation: out_rep,
-                        }
+                        },
                     })
                 }
             }
-            MonoCatNode::CatIterate { step } => {
+            MonoCatNode::CatIterate {
+                step,
+                capture_components,
+            } => {
                 // Step is S -> A + S
                 let loop_block = self.builder.create_block();
                 let after_block = self.builder.create_block();
-                
+
                 // Add block params for loop_block (which match input)
                 let mut loop_args = smallvec::SmallVec::new();
-                for _ in 0..input.values.len() {
+                for &input_value in &input.values {
+                    let lir_type = self.builder.function().values[input_value].lir_type.clone();
                     loop_args.push(self.builder.append_block_parameter(
                         loop_block,
                         RepresentationId::from_u32(1),
+                        lir_type,
                         provenance.clone(),
                     ));
                 }
-                
+
                 // Jump to loop block to start
-                self.builder.terminate(
-                    block,
-                    crate::lir::inst::Terminator::Jump {
-                        target: loop_block,
-                        args: input.values.clone(),
-                    },
-                    provenance.clone(),
-                ).map_err(|_| LoweringError::Internal("Failed to terminate before iterate".into()))?;
-                
+                self.builder
+                    .terminate(
+                        block,
+                        crate::lir::inst::Terminator::Jump {
+                            target: loop_block,
+                            args: input.values.clone(),
+                        },
+                        provenance.clone(),
+                    )
+                    .map_err(|_| {
+                        LoweringError::Internal("Failed to terminate before iterate".into())
+                    })?;
+
                 let loop_input = ValueBundle {
                     values: loop_args.clone(),
                     representation: input.representation,
                 };
-                
+
                 // Set up params for after_block (we don't strictly know A's length here,
                 // but for tests let's just inspect what `lower_sum_to_continuations` does.
-                // Wait! A's arity must be deduced. 
+                // Wait! A's arity must be deduced.
                 // Let's assume A is 1 value for tests for now.
                 let mut after_args = smallvec::SmallVec::new();
+                let after_type = self.mono.function_abis[self.definition]
+                    .as_ref()
+                    .and_then(|abi| abi.returns.first())
+                    .cloned()
+                    .ok_or_else(|| {
+                        LoweringError::Internal("iterate requires a non-empty result ABI".into())
+                    })?;
                 after_args.push(self.builder.append_block_parameter(
                     after_block,
                     RepresentationId::from_u32(1),
+                    after_type,
                     provenance.clone(),
                 ));
 
                 // left goes to after_block (A)
                 // right goes to loop_block (S)
-                self.lower_sum_to_continuations(*step, loop_input, loop_block, after_block, loop_block)?;
-                
+                let capture_count = usize::from(*capture_components);
+                if capture_count > loop_args.len() {
+                    return Err(LoweringError::Internal(format!(
+                        "iterate reserves {} capture components but input has {}",
+                        capture_count,
+                        loop_args.len()
+                    )));
+                }
+                self.lower_sum_to_continuations_with_right_prefix(
+                    *step,
+                    loop_input,
+                    loop_block,
+                    after_block,
+                    loop_block,
+                    &loop_args[..capture_count],
+                )?;
+
                 Ok(FlowResult::Continues {
                     block: after_block,
                     value: ValueBundle {
@@ -966,6 +1362,25 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         left_cont: BlockId,
         right_cont: BlockId,
     ) -> Result<(), LoweringError> {
+        self.lower_sum_to_continuations_with_right_prefix(
+            morphism,
+            input,
+            block,
+            left_cont,
+            right_cont,
+            &[],
+        )
+    }
+
+    fn lower_sum_to_continuations_with_right_prefix(
+        &mut self,
+        morphism: MonoCatId,
+        input: ValueBundle,
+        block: BlockId,
+        left_cont: BlockId,
+        right_cont: BlockId,
+        right_prefix: &[ValueId],
+    ) -> Result<(), LoweringError> {
         let node = self
             .mono
             .module
@@ -974,36 +1389,59 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             .get(morphism)
             .ok_or_else(|| LoweringError::MissingMorphism(morphism))?;
         let provenance = SourceAnchor::default();
-        
+
         match node {
             MonoCatNode::CatInl => {
-                self.builder.terminate(
-                    block,
-                    crate::lir::inst::Terminator::Jump {
-                        target: left_cont,
-                        args: input.values,
-                    },
-                    provenance,
-                ).map_err(|_| LoweringError::Internal("Failed to jump inl".into()))?;
+                self.validate_continuation_arguments(left_cont, &input.values, provenance.clone())?;
+                self.builder
+                    .terminate(
+                        block,
+                        crate::lir::inst::Terminator::Jump {
+                            target: left_cont,
+                            args: input.values,
+                        },
+                        provenance,
+                    )
+                    .map_err(|_| LoweringError::Internal("Failed to jump inl".into()))?;
                 Ok(())
             }
             MonoCatNode::CatInr => {
-                self.builder.terminate(
-                    block,
-                    crate::lir::inst::Terminator::Jump {
-                        target: right_cont,
-                        args: input.values,
-                    },
-                    provenance,
-                ).map_err(|_| LoweringError::Internal("Failed to jump inr".into()))?;
+                let right_arguments = right_prefix
+                    .iter()
+                    .copied()
+                    .chain(input.values.iter().copied())
+                    .collect::<SmallVec<[ValueId; 4]>>();
+                self.validate_continuation_arguments(
+                    right_cont,
+                    &right_arguments,
+                    provenance.clone(),
+                )?;
+                self.builder
+                    .terminate(
+                        block,
+                        crate::lir::inst::Terminator::Jump {
+                            target: right_cont,
+                            args: right_arguments,
+                        },
+                        provenance,
+                    )
+                    .map_err(|_| LoweringError::Internal("Failed to jump inr".into()))?;
                 Ok(())
             }
             MonoCatNode::CatCompose { outer, inner } => {
                 match self.lower_morphism(*inner, input, block)? {
                     FlowResult::Terminated => Ok(()),
-                    FlowResult::Continues { block: mid_block, value: mid_val } => {
-                        self.lower_sum_to_continuations(*outer, mid_val, mid_block, left_cont, right_cont)
-                    }
+                    FlowResult::Continues {
+                        block: mid_block,
+                        value: mid_val,
+                    } => self.lower_sum_to_continuations_with_right_prefix(
+                        *outer,
+                        mid_val,
+                        mid_block,
+                        left_cont,
+                        right_cont,
+                        right_prefix,
+                    ),
                 }
             }
             // Add `CatCase`, `CatApplyStatic`, etc. later if needed.
@@ -1011,30 +1449,106 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 // Fallback: evaluate fully, then branch on tag.
                 match self.lower_morphism(morphism, input, block)? {
                     FlowResult::Terminated => Ok(()),
-                    FlowResult::Continues { block: exit_block, value: sum_val } => {
+                    FlowResult::Continues {
+                        block: exit_block,
+                        value: sum_val,
+                    } => {
                         if sum_val.values.is_empty() {
                             return Err(LoweringError::Internal("Sum value has no tag".into()));
                         }
                         let tag = sum_val.values[0];
-                        let payload = sum_val.values.into_iter().skip(1).collect::<SmallVec<[ValueId; 4]>>();
+                        let payload = sum_val
+                            .values
+                            .into_iter()
+                            .skip(1)
+                            .collect::<SmallVec<[ValueId; 4]>>();
                         let right_len = self.builder.block_params(right_cont).len();
                         let left_len = self.builder.block_params(left_cont).len();
-                        
-                        let then_args = payload.iter().take(right_len).copied().collect::<SmallVec<[ValueId; 4]>>();
-                        let else_args = payload.iter().take(left_len).copied().collect::<SmallVec<[ValueId; 4]>>();
-                        
-                        // Right is true (1), Left is false (0)
-                        self.builder.terminate(
+                        if right_prefix.len() > right_len {
+                            return Err(LoweringError::Internal(format!(
+                                "iterate continuation has {} parameters but {} capture prefixes",
+                                right_len,
+                                right_prefix.len()
+                            )));
+                        }
+                        let right_payload_len = right_len - right_prefix.len();
+                        let physical_payload_len = std::cmp::max(left_len, right_payload_len);
+
+                        if payload.len() != physical_payload_len {
+                            let target = if right_len >= left_len {
+                                right_cont
+                            } else {
+                                left_cont
+                            };
+                            return Err(LoweringError::ContinuationPayloadMismatch {
+                                target,
+                                expected_components: physical_payload_len,
+                                found_components: payload.len(),
+                                provenance,
+                            });
+                        }
+
+                        // The physical sum payload has the maximum variant width.
+                        // Each edge receives the exact prefix described by its
+                        // continuation layout only after the physical width has
+                        // been checked above.
+                        let then_args = right_prefix
+                            .iter()
+                            .copied()
+                            .chain(payload[..right_payload_len].iter().copied())
+                            .collect::<SmallVec<[ValueId; 4]>>();
+                        let else_args = payload[..left_len]
+                            .iter()
+                            .copied()
+                            .collect::<SmallVec<[ValueId; 4]>>();
+                        self.validate_continuation_arguments(
+                            right_cont,
+                            &then_args,
+                            provenance.clone(),
+                        )?;
+                        self.validate_continuation_arguments(
+                            left_cont,
+                            &else_args,
+                            provenance.clone(),
+                        )?;
+
+                        // A sum tag is an integer discriminant, not a Bool. Make
+                        // the conversion explicit before using the Bool-only
+                        // branch terminator: tag 1 is right, tag 0 is left.
+                        let one = self.builder.append_instruction(
                             exit_block,
-                            crate::lir::inst::Terminator::Branch {
-                                condition: tag,
-                                then_target: right_cont,
-                                then_args,
-                                else_target: left_cont,
-                                else_args,
+                            Instruction::IConst { value: 1 },
+                            &[RepresentationId::from_u32(1)],
+                            &[LirType::I64],
+                            provenance.clone(),
+                        )[0];
+                        let is_right = self.builder.append_instruction(
+                            exit_block,
+                            Instruction::ICmp {
+                                cond: crate::lir::inst::IntCondition::Eq,
+                                lhs: tag,
+                                rhs: one,
                             },
-                            provenance,
-                        ).map_err(|_| LoweringError::Internal("Failed to branch on tag".into()))?;
+                            &[RepresentationId::from_u32(1)],
+                            &[LirType::Bool],
+                            provenance.clone(),
+                        )[0];
+
+                        self.builder
+                            .terminate(
+                                exit_block,
+                                crate::lir::inst::Terminator::Branch {
+                                    condition: is_right,
+                                    then_target: right_cont,
+                                    then_args,
+                                    else_target: left_cont,
+                                    else_args,
+                                },
+                                provenance,
+                            )
+                            .map_err(|_| {
+                                LoweringError::Internal("Failed to branch on tag".into())
+                            })?;
                         Ok(())
                     }
                 }
@@ -1067,16 +1581,565 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             });
         }
 
-        // Exact component-wise LirType validation
+        // Exact component-wise LirType validation. Values carry their physical
+        // scalar type, so calls cannot rely on representation alignment alone.
         for (index, (&val_id, expected_param)) in
             input.values.iter().zip(abi.params.iter()).enumerate()
         {
-            // Note: In a complete compiler, we would query the actual LirType from the builder
-            // using something like `self.builder.value(val_id)?.lir_type`.
-            // Since we represent standard data directly, we can ensure the layout components match.
-            // For now, we trust the representation alignment but this establishes the validation structure.
+            let found = self.builder.function().values[val_id].lir_type.clone();
+            if found != expected_param.ty {
+                return Err(LoweringError::CallAbiTypeMismatch {
+                    caller,
+                    callee,
+                    index,
+                    expected: expected_param.ty.clone(),
+                    found,
+                    provenance,
+                });
+            }
         }
 
         Ok(input.values.into_vec().into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compiler::representation_classifier::{
+        RepresentationClassifier, UnclassifiedMonoCatModule,
+    };
+    use crate::lir::interpreter::{Interpreter, RuntimeValue};
+    use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+    use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
+    use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
+
+    fn lower_single_root(graph: MonoCatGraph, root: MonoCatId) -> LirModule {
+        let mut structures = StructureGraph::new();
+        let unit = structures.nodes.push(ConcreteStructure::Unit);
+        let i64_structure = structures
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+
+        let mut module = MonoCatModule::new(graph);
+        module.definitions.push(MonoCatDefinition {
+            name: "main".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 0,
+            root,
+            signature: Some(crate::lir::types::ConcreteMorphismSignature {
+                source: unit,
+                target: i64_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+
+        let signed = UnclassifiedMonoCatModule { module, structures }
+            .into_signed()
+            .expect("test module should be signed");
+        let lowerable =
+            RepresentationClassifier::classify(signed).expect("test module should classify");
+        SSALowerer::lower(lowerable).expect("test module should lower")
+    }
+
+    fn lower_function_with_arity(
+        graph: MonoCatGraph,
+        root: MonoCatId,
+        source_components: usize,
+    ) -> Result<LirModule, LoweringError> {
+        let mut structures = StructureGraph::new();
+        let unit = structures.nodes.push(ConcreteStructure::Unit);
+        let i64_structure = structures
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        let source = match source_components {
+            0 => unit,
+            1 => i64_structure,
+            count => structures.nodes.push(ConcreteStructure::Product {
+                fields: std::iter::repeat_n(i64_structure, count).collect(),
+            }),
+        };
+        let mut module = MonoCatModule::new(graph);
+        module.definitions.push(MonoCatDefinition {
+            name: "main".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: source_components as u16,
+            root,
+            signature: Some(crate::lir::types::ConcreteMorphismSignature {
+                source,
+                target: i64_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+        let signed = UnclassifiedMonoCatModule { module, structures }
+            .into_signed()
+            .expect("test module should be signed");
+        let lowerable =
+            RepresentationClassifier::classify(signed).expect("test module should classify");
+        SSALowerer::lower(lowerable)
+    }
+
+    fn execute_root(module: &LirModule) -> Vec<RuntimeValue> {
+        let mut interpreter = Interpreter::new(module);
+        interpreter
+            .call(LirFunctionId::from_u32(0), &[])
+            .expect("test module should execute")
+            .into_vec()
+    }
+
+    fn conditional_module(condition: i64) -> LirModule {
+        let mut graph = MonoCatGraph::new();
+        let one = graph.add_node(
+            MonoCatNode::CatConstant("1".into()),
+            SourceAnchor::default(),
+        );
+        let comparison_value = graph.add_node(
+            MonoCatNode::CatConstant(if condition == 0 { "0" } else { "1" }.into()),
+            SourceAnchor::default(),
+        );
+        let comparison_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: one,
+                right: comparison_value,
+            },
+            SourceAnchor::default(),
+        );
+        let equality = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                name: "eq".into(),
+                arity: 2,
+            },
+            SourceAnchor::default(),
+        );
+        let cond = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: equality,
+                inner: comparison_input,
+            },
+            SourceAnchor::default(),
+        );
+        let then_branch = graph.add_node(
+            MonoCatNode::CatConstant("10".into()),
+            SourceAnchor::default(),
+        );
+        let else_branch = graph.add_node(
+            MonoCatNode::CatConstant("20".into()),
+            SourceAnchor::default(),
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatIf {
+                cond,
+                then_branch,
+                else_branch,
+            },
+            SourceAnchor::default(),
+        );
+        lower_single_root(graph, root)
+    }
+
+    fn case_module(left: bool) -> LirModule {
+        let mut graph = MonoCatGraph::new();
+        let payload = graph.add_node(
+            MonoCatNode::CatConstant("42".into()),
+            SourceAnchor::default(),
+        );
+        let injection = graph.add_node(
+            if left {
+                MonoCatNode::CatInl
+            } else {
+                MonoCatNode::CatInr
+            },
+            SourceAnchor::default(),
+        );
+        let injected = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: injection,
+                inner: payload,
+            },
+            SourceAnchor::default(),
+        );
+        let left_branch = graph.add_node(
+            MonoCatNode::CatConstant("10".into()),
+            SourceAnchor::default(),
+        );
+        let right_branch = graph.add_node(
+            MonoCatNode::CatConstant("20".into()),
+            SourceAnchor::default(),
+        );
+        let case = graph.add_node(
+            MonoCatNode::CatCase {
+                left: left_branch,
+                right: right_branch,
+            },
+            SourceAnchor::default(),
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: case,
+                inner: injected,
+            },
+            SourceAnchor::default(),
+        );
+        lower_single_root(graph, root)
+    }
+
+    #[test]
+    fn bool_true_selects_then_branch() {
+        assert_eq!(
+            execute_root(&conditional_module(1)),
+            vec![RuntimeValue::I64(10)]
+        );
+    }
+
+    #[test]
+    fn bool_false_selects_else_branch() {
+        assert_eq!(
+            execute_root(&conditional_module(0)),
+            vec![RuntimeValue::I64(20)]
+        );
+    }
+
+    #[test]
+    fn inl_selects_left_case_arm() {
+        assert_eq!(
+            execute_root(&case_module(true)),
+            vec![RuntimeValue::I64(10)]
+        );
+    }
+
+    #[test]
+    fn inr_selects_right_case_arm() {
+        assert_eq!(
+            execute_root(&case_module(false)),
+            vec![RuntimeValue::I64(20)]
+        );
+    }
+
+    #[test]
+    fn iterate_rejects_undersized_continuation_payload() {
+        let mut graph = MonoCatGraph::new();
+        let fst = graph.add_node(MonoCatNode::CatFst, SourceAnchor::default());
+        let inr = graph.add_node(MonoCatNode::CatInr, SourceAnchor::default());
+        let step = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: inr,
+                inner: fst,
+            },
+            SourceAnchor::default(),
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatIterate {
+                step,
+                capture_components: 0,
+            },
+            SourceAnchor::default(),
+        );
+
+        let error = lower_function_with_arity(graph, root, 2)
+            .err()
+            .expect("undersized payload must be rejected");
+        assert!(matches!(
+            error,
+            LoweringError::ContinuationPayloadMismatch {
+                expected_components: 2,
+                found_components: 1,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn iterate_rejects_oversized_continuation_payload() {
+        let mut graph = MonoCatGraph::new();
+        let left = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
+        let right = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
+        let duplicate = graph.add_node(
+            MonoCatNode::CatFanout { left, right },
+            SourceAnchor::default(),
+        );
+        let inr = graph.add_node(MonoCatNode::CatInr, SourceAnchor::default());
+        let step = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: inr,
+                inner: duplicate,
+            },
+            SourceAnchor::default(),
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatIterate {
+                step,
+                capture_components: 0,
+            },
+            SourceAnchor::default(),
+        );
+
+        let error = lower_function_with_arity(graph, root, 1)
+            .err()
+            .expect("oversized payload must be rejected");
+        assert!(matches!(
+            error,
+            LoweringError::ContinuationPayloadMismatch {
+                expected_components: 1,
+                found_components: 2,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn static_call_rejects_wrong_component_type() {
+        let mut structures = StructureGraph::new();
+        let unit = structures.nodes.push(ConcreteStructure::Unit);
+        let i64_structure = structures
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+
+        let mut graph = MonoCatGraph::new();
+        let callee_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
+        let mut module = MonoCatModule::new(graph);
+        let callee = module.definitions.push(MonoCatDefinition {
+            name: "takes_i64".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 1,
+            root: callee_root,
+            signature: Some(crate::lir::types::ConcreteMorphismSignature {
+                source: i64_structure,
+                target: i64_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+        let one = module.graph.add_node(
+            MonoCatNode::CatConstant("1".into()),
+            SourceAnchor::default(),
+        );
+        let another_one = module.graph.add_node(
+            MonoCatNode::CatConstant("1".into()),
+            SourceAnchor::default(),
+        );
+        let pair = module.graph.add_node(
+            MonoCatNode::CatFanout {
+                left: one,
+                right: another_one,
+            },
+            SourceAnchor::default(),
+        );
+        let eq = module.graph.add_node(
+            MonoCatNode::CatPrimitive {
+                name: "eq".into(),
+                arity: 2,
+            },
+            SourceAnchor::default(),
+        );
+        let bool_argument = module.graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: eq,
+                inner: pair,
+            },
+            SourceAnchor::default(),
+        );
+        let caller_root = module.graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee,
+                args: bool_argument,
+            },
+            SourceAnchor::default(),
+        );
+        module.definitions.push(MonoCatDefinition {
+            name: "main".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 0,
+            root: caller_root,
+            signature: Some(crate::lir::types::ConcreteMorphismSignature {
+                source: unit,
+                target: i64_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+
+        let signed = UnclassifiedMonoCatModule { module, structures }
+            .into_signed()
+            .unwrap();
+        let lowerable = RepresentationClassifier::classify(signed).unwrap();
+        let error = SSALowerer::lower(lowerable)
+            .err()
+            .expect("wrong component type must be rejected");
+        assert!(matches!(
+            error,
+            LoweringError::CallAbiTypeMismatch {
+                expected: LirType::I64,
+                found: LirType::Bool,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn indirect_call_rejects_wrong_arity() {
+        let mut structures = StructureGraph::new();
+        let unit = structures.nodes.push(ConcreteStructure::Unit);
+        let i64_structure = structures
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
+        let closure_source = structures.nodes.push(ConcreteStructure::Product {
+            fields: smallvec::smallvec![closure_structure, i64_structure, i64_structure],
+        });
+
+        let mut graph = MonoCatGraph::new();
+        let closure_body = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
+        let mut module = MonoCatModule::new(graph);
+        let closure_definition = module.definitions.push(MonoCatDefinition {
+            name: "closure".into(),
+            kind: DefinitionKind::Closure,
+            user_parameter_count: 2,
+            root: closure_body,
+            signature: Some(crate::lir::types::ConcreteMorphismSignature {
+                source: closure_source,
+                target: i64_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+        let closure = module.graph.add_node(
+            MonoCatNode::CatCurry {
+                func: closure_definition,
+            },
+            SourceAnchor::default(),
+        );
+        let argument = module.graph.add_node(
+            MonoCatNode::CatConstant("7".into()),
+            SourceAnchor::default(),
+        );
+        let caller_root = module.graph.add_node(
+            MonoCatNode::CatEval {
+                closure,
+                arguments: smallvec::smallvec![argument],
+            },
+            SourceAnchor::default(),
+        );
+        module.definitions.push(MonoCatDefinition {
+            name: "main".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 0,
+            root: caller_root,
+            signature: Some(crate::lir::types::ConcreteMorphismSignature {
+                source: unit,
+                target: i64_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+
+        let signed = UnclassifiedMonoCatModule { module, structures }
+            .into_signed()
+            .unwrap();
+        let lowerable = RepresentationClassifier::classify(signed).unwrap();
+        let error = SSALowerer::lower(lowerable)
+            .err()
+            .expect("wrong indirect-call arity must be rejected");
+        assert!(matches!(
+            error,
+            LoweringError::CallAbiMismatch {
+                expected_components: 3,
+                found_components: 2,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn indirect_call_rejects_wrong_physical_type() {
+        let mut structures = StructureGraph::new();
+        let unit = structures.nodes.push(ConcreteStructure::Unit);
+        let i64_structure = structures
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
+        let closure_source = structures.nodes.push(ConcreteStructure::Product {
+            fields: smallvec::smallvec![closure_structure, i64_structure],
+        });
+
+        let mut graph = MonoCatGraph::new();
+        let closure_body = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::default());
+        let mut module = MonoCatModule::new(graph);
+        let closure_definition = module.definitions.push(MonoCatDefinition {
+            name: "closure".into(),
+            kind: DefinitionKind::Closure,
+            user_parameter_count: 1,
+            root: closure_body,
+            signature: Some(crate::lir::types::ConcreteMorphismSignature {
+                source: closure_source,
+                target: i64_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+        let closure = module.graph.add_node(
+            MonoCatNode::CatCurry {
+                func: closure_definition,
+            },
+            SourceAnchor::default(),
+        );
+        let one = module.graph.add_node(
+            MonoCatNode::CatConstant("1".into()),
+            SourceAnchor::default(),
+        );
+        let another_one = module.graph.add_node(
+            MonoCatNode::CatConstant("1".into()),
+            SourceAnchor::default(),
+        );
+        let pair = module.graph.add_node(
+            MonoCatNode::CatFanout {
+                left: one,
+                right: another_one,
+            },
+            SourceAnchor::default(),
+        );
+        let eq = module.graph.add_node(
+            MonoCatNode::CatPrimitive {
+                name: "eq".into(),
+                arity: 2,
+            },
+            SourceAnchor::default(),
+        );
+        let bool_argument = module.graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: eq,
+                inner: pair,
+            },
+            SourceAnchor::default(),
+        );
+        let caller_root = module.graph.add_node(
+            MonoCatNode::CatEval {
+                closure,
+                arguments: smallvec::smallvec![bool_argument],
+            },
+            SourceAnchor::default(),
+        );
+        module.definitions.push(MonoCatDefinition {
+            name: "main".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 0,
+            root: caller_root,
+            signature: Some(crate::lir::types::ConcreteMorphismSignature {
+                source: unit,
+                target: i64_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+
+        let signed = UnclassifiedMonoCatModule { module, structures }
+            .into_signed()
+            .unwrap();
+        let lowerable = RepresentationClassifier::classify(signed).unwrap();
+        let error = SSALowerer::lower(lowerable)
+            .err()
+            .expect("wrong indirect-call physical type must be rejected");
+        assert!(matches!(
+            error,
+            LoweringError::CallAbiTypeMismatch {
+                index: 1,
+                expected: LirType::I64,
+                found: LirType::Bool,
+                ..
+            }
+        ));
     }
 }

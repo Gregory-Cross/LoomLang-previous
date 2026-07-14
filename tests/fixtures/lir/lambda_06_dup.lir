@@ -3,9 +3,9 @@
 def: def0
 function: lir_func0
 linkage: internal
-semantic: struct0 -> struct1
-abi: () -> (I64)
-function %test_lambda_06_dup() -> (I64) {
+semantic: struct0 -> struct2
+abi: () -> (EnvironmentRef)
+function %test_lambda_06_dup() -> (EnvironmentRef) {
 block0():
     %val0 = function_ref 1
     %val1 = make_environment layout(0) captures(%val0)
@@ -16,9 +16,9 @@ block0():
 def: def1
 function: lir_func1
 linkage: internal
-semantic: struct2 -> struct1
-abi: (AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64)
-function %closure_9(AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64) {
+semantic: struct3 -> struct2
+abi: (AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (EnvironmentRef)
+function %closure_9(AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (EnvironmentRef) {
 block0(%val0, %val1):
     %val2 = function_ref 2
     %val3 = make_environment layout(0) captures(%val2, %val0, %val1)
@@ -29,9 +29,9 @@ block0(%val0, %val1):
 def: def2
 function: lir_func2
 linkage: internal
-semantic: struct2 -> struct1
-abi: (AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64)
-function %closure_8(AbiParameter { ty: I64, representation: repr1, role: User }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64) {
+semantic: struct3 -> struct1
+abi: (AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64)
+function %closure_8(AbiParameter { ty: EnvironmentRef, representation: repr1, role: HiddenEnvironment }, AbiParameter { ty: I64, representation: repr1, role: User }) -> (I64) {
 block0(%val0, %val1):
     %val2 = load_capture %val0, 2
     %val3 = load_capture %val0, 2

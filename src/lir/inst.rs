@@ -21,10 +21,7 @@ pub enum IntCondition {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PoisonReason {
-    InactiveSumPayload {
-        variant: u32,
-        slot: u16,
-    },
+    InactiveSumPayload { variant: u32, slot: u16 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

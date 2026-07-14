@@ -3,9 +3,7 @@
 
 use crate::compiler::callable_materialization::CallableMaterialization;
 use crate::compiler::effect_audit::EffectAudit;
-use crate::compiler::representation_classifier::{
-    RepresentationClassifier, UnclassifiedMonoCatModule,
-};
+use crate::compiler::representation_classifier::{RepresentationClassifier, SignedMonoCatModule};
 use crate::compiler::ssa_lowerer::SSALowerer;
 use crate::lir::module::LirModule;
 use crate::pcg::module::MonoCatModule;
@@ -21,11 +19,9 @@ pub fn translate(module: MonoCatModule, structures: &StructureGraph) -> Result<L
     let audited = EffectAudit::run(materialized)?;
 
     // 3. Representation & ABI Classification (Phase 8)
-    let unclassified = UnclassifiedMonoCatModule {
-        module: audited,
-        structures: structures.clone(), // Note: structures requires cloning here, or better passing ownership
-    };
-    let lowerable = RepresentationClassifier::classify(unclassified)
+    let signed = SignedMonoCatModule::try_new(audited, structures.clone())
+        .map_err(|e| anyhow::anyhow!("Signature boundary error: {:?}", e))?;
+    let lowerable = RepresentationClassifier::classify(signed)
         .map_err(|e| anyhow::anyhow!("Classification error: {:?}", e))?;
 
     // 4. Two-Pass SSA Lowering (Phase 9)

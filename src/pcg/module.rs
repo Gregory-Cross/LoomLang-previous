@@ -31,9 +31,18 @@ impl MonoCatModule {
 
 use crate::lir::types::ConcreteMorphismSignature;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefinitionKind {
+    Function,
+    Closure,
+    GlobalInitializer,
+}
+
 #[derive(Debug, Clone)]
 pub struct MonoCatDefinition {
     pub name: String,
+    pub kind: DefinitionKind,
+    pub user_parameter_count: u16,
     pub root: MonoCatId,
     pub signature: Option<ConcreteMorphismSignature>,
     pub provenance: SourceAnchor,

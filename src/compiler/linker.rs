@@ -21,10 +21,9 @@ use crate::parser::lexer::Lexer;
 use crate::parser::parser::Parser;
 use crate::pcg::arena::SurfaceGraph;
 use crate::pcg::ids::SurfaceId;
-use crate::pcg::phases::binding::BindingResolver;
 use crate::pcg::surface_node::SurfaceNode;
-use anyhow::{Result, anyhow};
-use std::collections::{HashMap, HashSet};
+use anyhow::{Context, Result, anyhow};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -74,16 +73,28 @@ impl Linker {
     /// 4. Return unified PCG
     ///
     /// Returns: Unified PCG containing all modules
-    pub fn link(mut self, entry_file: &str) -> Result<crate::lir::module::LirModule> {
-        let unclassified = self.link_unclassified(entry_file)?;
+    pub fn link(self, entry_file: &str) -> Result<crate::lir::module::LirModule> {
+        let mut unclassified = self.link_unclassified(entry_file)?;
+
+        // Phase 7.75: derive and validate concrete semantic signatures before
+        // representation classification. Keeping this as an explicit boundary
+        // prevents the classifier from silently inventing machine types.
+        crate::compiler::semantic_signature::derive(
+            &mut unclassified.module,
+            &mut unclassified.structures,
+        )
+        .context("Semantic signature derivation failed")?;
+        let signed = unclassified
+            .into_signed()
+            .context("Semantic signature validation failed")?;
 
         // Phase 8: ABI Representation Classification
-        let lowerable_module = RepresentationClassifier::classify(unclassified)
-            .map_err(|e| anyhow::anyhow!("Representation Classification failed: {}", e))?;
+        let lowerable_module = RepresentationClassifier::classify(signed)
+            .context("Representation Classification failed")?;
 
         // Phase 9: SSA Lowering (LowerableMonoCatModule -> LirModule)
         let lir_module = crate::compiler::ssa_lowerer::SSALowerer::lower(lowerable_module)
-            .map_err(|e| anyhow::anyhow!("LIR Lowering failed: {}", e))?;
+            .context("LIR Lowering failed")?;
 
         Ok(lir_module)
     }
@@ -92,7 +103,7 @@ impl Linker {
         let entry_path = std::path::PathBuf::from(entry_file).canonicalize()?;
 
         // Compile entry file and all dependencies
-        let mut unified_pcg = self.compile_module(&entry_path)?;
+        let unified_pcg = self.compile_module(&entry_path)?;
 
         // Phase 1.5: Pure Functional HIR Transforms (Match Desugaring)
         let unified_pcg = crate::compiler::hir_transform::desugar_match(&unified_pcg)?;
@@ -181,7 +192,12 @@ impl Linker {
             // Resolve module path
             let import_file_path = self
                 .resolver
-                .resolve(&import.module_path)
+                .resolve_relative_to(
+                    &import.module_path,
+                    module_path.parent().ok_or_else(|| {
+                        anyhow!("Module has no parent directory: {}", module_path.display())
+                    })?,
+                )
                 .map_err(|e| anyhow!("In {}: {}", module_path.display(), e))?;
 
             // Recursively compile the imported module
@@ -206,10 +222,9 @@ impl Linker {
     fn extract_imports(&self, pcg: &SurfaceGraph) -> Vec<ImportDeclaration> {
         let mut imports = Vec::new();
 
-        for (node_id, node) in pcg.nodes.iter() {
+        for (_, node) in pcg.nodes.iter() {
             if let SurfaceNode::Import { module_path, .. } = node {
                 imports.push(ImportDeclaration {
-                    node_id,
                     module_path: module_path.clone(),
                 });
             }
@@ -242,7 +257,7 @@ impl Linker {
             }
         }
 
-        for (&old_id, &new_id) in &id_map {
+        for (&_old_id, &new_id) in &id_map {
             if let Some(node) = target.nodes.get(new_id) {
                 let remapped_node = self.remap_node_ids(node.clone(), &id_map);
                 target.nodes[new_id] = remapped_node;
@@ -349,9 +364,6 @@ impl Default for Linker {
 /// An import declaration extracted from a PCG
 #[derive(Debug, Clone)]
 struct ImportDeclaration {
-    /// Node ID of the Import node
-    node_id: SurfaceId,
-
     /// Module path (e.g., ["stdlib", "implementations", "collections"])
     module_path: Vec<String>,
 }
@@ -378,7 +390,7 @@ mod tests {
 
         // Create linker with temp_dir as search path
         let resolver = ModuleResolver::with_search_paths(vec![temp_dir.clone()]);
-        let mut linker = Linker::with_resolver(resolver);
+        let linker = Linker::with_resolver(resolver);
 
         // Link the program
         let result = linker.link_unclassified(entry_path.to_str().unwrap());
@@ -413,7 +425,7 @@ mod tests {
 
         // Create linker
         let resolver = ModuleResolver::with_search_paths(vec![temp_dir.clone()]);
-        let mut linker = Linker::with_resolver(resolver);
+        let linker = Linker::with_resolver(resolver);
 
         // Try to link - should detect cycle
         let result = linker.link(module_a.to_str().unwrap());
@@ -431,6 +443,225 @@ mod tests {
 
         // Clean up
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_nested_import_resolves_relative_to_importing_module() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("loom_test_relative_imports_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        let util_dir = temp_dir.join("util");
+        fs::create_dir_all(&util_dir).unwrap();
+
+        fs::write(
+            temp_dir.join("main.loom"),
+            "import util.consumer\nfn{main, {}, 0}",
+        )
+        .unwrap();
+        fs::write(
+            util_dir.join("consumer.loom"),
+            "import sibling\nfn{consumer, {}, sibling{}}",
+        )
+        .unwrap();
+        fs::write(util_dir.join("sibling.loom"), "fn{sibling, {}, 1}").unwrap();
+
+        let resolver = ModuleResolver::with_search_paths(vec![temp_dir.clone()]);
+        let result = Linker::with_resolver(resolver)
+            .link_unclassified(temp_dir.join("main.loom").to_str().unwrap());
+
+        let _ = fs::remove_dir_all(&temp_dir);
+        assert!(
+            result.is_ok(),
+            "relative nested import failed: {:?}",
+            result.err()
+        );
+    }
+
+    #[test]
+    fn nested_import_works_when_process_cwd_is_outside_project() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "loom_test_outside_cwd_imports_{}",
+            std::process::id()
+        ));
+        let project_dir = temp_dir.join("project");
+        let outside_dir = temp_dir.join("outside");
+        let util_dir = project_dir.join("util");
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&util_dir).unwrap();
+        fs::create_dir_all(&outside_dir).unwrap();
+
+        let entry = project_dir.join("main.loom");
+        fs::write(&entry, "import util.consumer\nfn{main, {}, 0}").unwrap();
+        fs::write(
+            util_dir.join("consumer.loom"),
+            "import sibling\nfn{consumer, {}, sibling{}}",
+        )
+        .unwrap();
+        fs::write(util_dir.join("sibling.loom"), "fn{sibling, {}, 1}").unwrap();
+
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("compiler::linker::tests::nested_import_outside_cwd_child")
+            .arg("--nocapture")
+            .current_dir(&outside_dir)
+            .env("LOOM_IMPORT_CHILD_ENTRY", &entry)
+            .env("LOOM_IMPORT_CHILD_PROJECT", &project_dir)
+            .output()
+            .expect("failed to launch isolated import test");
+
+        let _ = fs::remove_dir_all(&temp_dir);
+        assert!(
+            output.status.success(),
+            "outside-CWD import child failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn nested_import_outside_cwd_child() {
+        let Some(entry) = std::env::var_os("LOOM_IMPORT_CHILD_ENTRY") else {
+            return;
+        };
+        let project =
+            std::path::PathBuf::from(std::env::var_os("LOOM_IMPORT_CHILD_PROJECT").unwrap());
+        assert_ne!(std::env::current_dir().unwrap(), project);
+
+        let resolver = ModuleResolver::with_search_paths(vec![project]);
+        Linker::with_resolver(resolver)
+            .link_unclassified(std::path::Path::new(&entry).to_str().unwrap())
+            .expect("nested import must resolve from the importing module, not process CWD");
+    }
+
+    #[test]
+    fn linker_compiles_minimal_nonempty_program_to_valid_lir() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("loom_test_public_pipeline_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        let source_path = temp_dir.join("main.loom");
+        fs::write(&source_path, "fn{main, {}, 42}").unwrap();
+
+        let result = Linker::new().link(source_path.to_str().unwrap());
+        let _ = fs::remove_dir_all(&temp_dir);
+
+        let lir = result.expect("the public source-to-LIR path should compile a real function");
+        crate::lir::validator::LirValidator::validate(&lir)
+            .expect("the public pipeline must produce valid LIR");
+        assert!(!lir.functions.is_empty());
+    }
+
+    #[test]
+    fn public_linker_compiles_closure_producing_program() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("loom_test_public_closure_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        let source_path = temp_dir.join("double.loom");
+        fs::write(&source_path, "fn{double, {x}, mul{x, 2}}").unwrap();
+
+        let result = Linker::new().link(source_path.to_str().unwrap());
+        let _ = fs::remove_dir_all(&temp_dir);
+
+        let lir = result.expect("numeric constraints should type a closure-producing function");
+        crate::lir::validator::LirValidator::validate(&lir)
+            .expect("the public closure pipeline must produce valid LIR");
+        assert!(lir.functions.iter().any(|(_, function)| {
+            function.abi_signature.returns.as_slice()
+                == [crate::lir::types::LirType::EnvironmentRef]
+        }));
+    }
+
+    #[test]
+    fn public_linker_rejects_ambiguous_identity_signature() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("loom_test_public_ambiguous_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        let source_path = temp_dir.join("identity.loom");
+        fs::write(&source_path, "fn{identity, {x}, x}").unwrap();
+
+        let error = match Linker::new().link(source_path.to_str().unwrap()) {
+            Ok(_) => panic!("unannotated identity must not be guessed to be I64"),
+            Err(error) => error,
+        };
+        let _ = fs::remove_dir_all(&temp_dir);
+
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("cannot derive an exact semantic type"),
+            "unexpected ambiguity error: {message}"
+        );
+    }
+
+    #[test]
+    fn captured_value_remains_constant_inside_iterator_step() {
+        use crate::lir::interpreter::{Interpreter, RuntimeValue};
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "loom_test_captured_iterator_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        let source_path = temp_dir.join("captured_iterator.loom");
+        fs::write(
+            &source_path,
+            "fn{make_countdown, {limit}, fn{countdown, {x}, if{eq{x, 0}, add{limit, 0}, countdown{sub{x, 1}}}}}",
+        )
+        .unwrap();
+
+        let lir = Linker::new()
+            .link(source_path.to_str().unwrap())
+            .unwrap_or_else(|error| {
+                panic!("captured iterator should compile through the public pipeline: {error:#}")
+            });
+        let _ = fs::remove_dir_all(&temp_dir);
+        crate::lir::validator::LirValidator::validate(&lir).unwrap();
+
+        let initializer = lir
+            .functions
+            .iter()
+            .find(|(_, function)| function.name == "make_countdown")
+            .map(|(id, _)| id)
+            .unwrap();
+        let mut interpreter = Interpreter::new(&lir);
+        let outer = interpreter.call(initializer, &[]).unwrap();
+        let RuntimeValue::Environment(outer_environment) = outer[0] else {
+            panic!("make_countdown did not return a closure")
+        };
+        let RuntimeValue::Function(outer_function) =
+            interpreter.heap.environments[outer_environment].captures[0]
+        else {
+            panic!("outer closure has no function reference")
+        };
+        let inner = interpreter
+            .call(
+                outer_function,
+                &[
+                    RuntimeValue::Environment(outer_environment),
+                    RuntimeValue::I64(7),
+                ],
+            )
+            .unwrap();
+        let RuntimeValue::Environment(inner_environment) = inner[0] else {
+            panic!("make_countdown(7) did not return its iterator closure")
+        };
+        let RuntimeValue::Function(inner_function) =
+            interpreter.heap.environments[inner_environment].captures[0]
+        else {
+            panic!("iterator closure has no function reference")
+        };
+        let result = interpreter
+            .call(
+                inner_function,
+                &[
+                    RuntimeValue::Environment(inner_environment),
+                    RuntimeValue::I64(3),
+                ],
+            )
+            .unwrap();
+        assert_eq!(result.as_slice(), [RuntimeValue::I64(7)]);
     }
 }
 
