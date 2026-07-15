@@ -5,9 +5,12 @@ use crate::compiler::ownership::OwnershipPlanning;
 use crate::compiler::representation_classifier::LowerableMonoCatModule;
 use crate::lir::builder::LirFunctionBuilder;
 use crate::lir::function::{EnvironmentOrigin, LirFunction, OwnedOrigin, ValueOwnership};
-use crate::lir::ids::{AbiSignatureId, BlockId, LirFunctionId, ValueId};
+use crate::lir::ids::{
+    AbiSignatureId, BlockId, LirFunctionId, OwnershipAtomId, ValueBundleId, ValueId,
+};
 use crate::lir::inst::Instruction;
-use crate::lir::module::LirModule;
+use crate::lir::module::{LirModule, OwnershipShape};
+use crate::lir::provenance::{BorrowOrigin, BorrowRoot, OwnershipAtomOrigin, OwnershipAtomSource};
 use crate::lir::types::{
     AbiParameter, AbiParameterRole, AbiResult, AbiSignature, BorrowSource, DropAction, LirType,
     ParameterOwnership, ResultOwnership,
@@ -18,12 +21,15 @@ use crate::pcg::module::{DefinitionKind, MonoCatDefinition};
 use crate::pcg::mono_cat_node::MonoCatNode;
 use anyhow::{Result, anyhow};
 use cranelift_entity::SecondaryMap;
+use cranelift_entity::packed_option::PackedOption;
 use smallvec::SmallVec;
 
 #[derive(Clone, Debug)]
 pub struct ValueBundle {
+    pub id: ValueBundleId,
     pub values: SmallVec<[ValueId; 4]>,
     pub representation: RepresentationId,
+    pub ownership_atom: PackedOption<OwnershipAtomId>,
 }
 
 fn callable_entry_signature(
@@ -238,6 +244,7 @@ impl SSALowerer {
             .map_err(|_| LoweringError::Internal("Failed to set entry block".to_string()))?;
 
         let mut input_vals = smallvec::SmallVec::new();
+        let mut parameter_bundles = smallvec::SmallVec::<[(ValueId, RepresentationId); 4]>::new();
         for (index, parameter) in parameters.into_iter().enumerate() {
             let val = builder.append_block_parameter(
                 entry,
@@ -262,12 +269,8 @@ impl SSALowerer {
             };
             builder.set_value_ownership(val, ownership);
             input_vals.push(val);
+            parameter_bundles.push((val, parameter.representation));
         }
-
-        let input = ValueBundle {
-            values: input_vals,
-            representation: self.source.representations.builtins.zero_sized,
-        };
 
         let mut context = FunctionLoweringContext {
             mono: &self.source,
@@ -275,6 +278,10 @@ impl SSALowerer {
             declarations: &self.declarations,
             builder,
         };
+        for (value, representation) in parameter_bundles {
+            context.new_bundle(smallvec::smallvec![value], representation);
+        }
+        let input = context.new_bundle(input_vals, self.source.representations.builtins.zero_sized);
 
         match context.lower_morphism(definition.root, input, entry)? {
             FlowResult::Continues { block, value } => {
@@ -419,6 +426,365 @@ pub struct FunctionLoweringContext<'a, 'm> {
 }
 
 impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
+    fn new_bundle(
+        &mut self,
+        values: SmallVec<[ValueId; 4]>,
+        representation: RepresentationId,
+    ) -> ValueBundle {
+        let ownership_atom = self.infer_bundle_atom(&values, representation);
+        self.new_bundle_with_atom(values, representation, ownership_atom)
+    }
+
+    fn new_bundle_with_atom(
+        &mut self,
+        values: SmallVec<[ValueId; 4]>,
+        representation: RepresentationId,
+        ownership_atom: Option<OwnershipAtomId>,
+    ) -> ValueBundle {
+        if let Some(atom) = ownership_atom {
+            for value in &values {
+                if matches!(
+                    self.builder.function().values[*value].lir_type,
+                    LirType::EnvironmentRef
+                ) {
+                    let atom_origin =
+                        self.builder.function().ownership_provenance.atoms[atom].origin;
+                    let existing = self.builder.function().values[*value]
+                        .ownership_atom
+                        .expand();
+                    debug_assert!(
+                        existing.is_none() || existing == Some(atom),
+                        "LIR value {:?} cannot acquire ownership atom {:?}; it already carries {:?}",
+                        value,
+                        atom,
+                        existing.map(|existing| (
+                            existing,
+                            self.builder.function().ownership_provenance.atoms[existing].origin,
+                            self.builder.function().ownership_provenance.atoms[atom].origin,
+                        )),
+                    );
+                    self.builder.function_mut().values[*value].ownership_atom = Some(atom).into();
+                    if matches!(
+                        self.builder.function().values[*value].ownership,
+                        ValueOwnership::Trivial
+                    ) {
+                        let ownership = match atom_origin {
+                            OwnershipAtomOrigin::Owned { source, .. } => ValueOwnership::Owned {
+                                origin: match source {
+                                    OwnershipAtomSource::Parameter(parameter) => {
+                                        OwnedOrigin::Parameter(parameter)
+                                    }
+                                    OwnershipAtomSource::HeapEnvironment(plan) => {
+                                        OwnedOrigin::HeapEnvironment(plan)
+                                    }
+                                    OwnershipAtomSource::Retain
+                                    | OwnershipAtomSource::OwnershipPhi(_) => OwnedOrigin::Retain,
+                                    OwnershipAtomSource::CallResult => OwnedOrigin::CallResult,
+                                    OwnershipAtomSource::DropField { layout, field } => {
+                                        OwnedOrigin::DropField { layout, field }
+                                    }
+                                },
+                            },
+                            OwnershipAtomOrigin::Borrowed { .. } => ValueOwnership::Borrowed {
+                                source: BorrowSource::HiddenEnvironment,
+                            },
+                            OwnershipAtomOrigin::ImmortalStatic => ValueOwnership::Static,
+                        };
+                        self.builder.set_value_ownership(*value, ownership);
+                    }
+                    // The current ownership substrate admits one managed
+                    // component per logical bundle. Additional environment
+                    // values here are independent user arguments, not aliases
+                    // of the callee bundle's atom.
+                    break;
+                }
+            }
+        }
+        let id = self
+            .builder
+            .function_mut()
+            .ownership_provenance
+            .record_bundle(values.clone(), representation, ownership_atom);
+        ValueBundle {
+            id,
+            values,
+            representation,
+            ownership_atom: ownership_atom.into(),
+        }
+    }
+
+    fn transport_bundle(
+        &mut self,
+        source: &ValueBundle,
+        values: SmallVec<[ValueId; 4]>,
+        representation: RepresentationId,
+    ) -> ValueBundle {
+        let atom = (!matches!(
+            self.mono.representations.ownership_shape(representation),
+            OwnershipShape::Trivial
+        ))
+        .then(|| source.ownership_atom.expand())
+        .flatten();
+        if atom.is_some() {
+            self.new_bundle_with_atom(values, representation, atom)
+        } else {
+            self.new_bundle(values, representation)
+        }
+    }
+
+    fn capture_bundle(
+        &mut self,
+        source: &ValueBundle,
+        values: SmallVec<[ValueId; 4]>,
+        representation: RepresentationId,
+        capture: u16,
+    ) -> ValueBundle {
+        let component = match self.mono.representations.ownership_shape(representation) {
+            OwnershipShape::Trivial => return self.new_bundle(values, representation),
+            OwnershipShape::ImmortalOnly => {
+                let atom = self
+                    .builder
+                    .function_mut()
+                    .ownership_provenance
+                    .create_static_atom(representation);
+                return self.new_bundle_with_atom(values, representation, Some(atom));
+            }
+            OwnershipShape::SingleManagedComponent { component } => component,
+            OwnershipShape::Composite { .. } => 0,
+        };
+        let Some(owner_atom) = source.ownership_atom.expand() else {
+            return self.new_bundle(values, representation);
+        };
+        let owner_origin = self.builder.function().ownership_provenance.atoms[owner_atom].origin;
+        let provenance = &mut self.builder.function_mut().ownership_provenance;
+        let atom = match owner_origin {
+            crate::lir::provenance::OwnershipAtomOrigin::ImmortalStatic => {
+                provenance.create_static_atom(representation)
+            }
+            crate::lir::provenance::OwnershipAtomOrigin::Owned { .. } => provenance
+                .create_borrowed_atom(
+                    representation,
+                    BorrowRoot::OwnedAtom(owner_atom),
+                    None,
+                    BorrowOrigin::EnvironmentField {
+                        owner_atom,
+                        capture,
+                        component,
+                    },
+                ),
+            crate::lir::provenance::OwnershipAtomOrigin::Borrowed { region } => {
+                let root = provenance.regions[region].root;
+                provenance.create_borrowed_atom(
+                    representation,
+                    root,
+                    Some(region),
+                    BorrowOrigin::EnvironmentField {
+                        owner_atom,
+                        capture,
+                        component,
+                    },
+                )
+            }
+        };
+        self.new_bundle_with_atom(values, representation, Some(atom))
+    }
+
+    fn retain_bundle_on_edge(
+        &mut self,
+        block: BlockId,
+        source: ValueBundle,
+        provenance: SourceAnchor,
+    ) -> Result<ValueBundle, LoweringError> {
+        let [value] = source.values.as_slice() else {
+            return Err(LoweringError::Internal(
+                "borrowed join promotion currently requires one logical callable value".into(),
+            ));
+        };
+        if self.mono.representations.entries[source.representation]
+            .kind
+            .callable_signature()
+            .is_none()
+        {
+            return Err(LoweringError::Internal(
+                "borrowed join promotion is currently limited to callable values".into(),
+            ));
+        }
+        let ty = self.builder.function().values[*value].lir_type;
+        let retained = self.builder.append_instruction(
+            block,
+            Instruction::Retain { value: *value },
+            &[source.representation],
+            &[ty],
+            provenance,
+        );
+        Ok(self.new_bundle(retained.into_iter().collect(), source.representation))
+    }
+
+    fn normalize_join_bundles(
+        &mut self,
+        left_block: BlockId,
+        mut left: ValueBundle,
+        right_block: BlockId,
+        mut right: ValueBundle,
+        provenance: SourceAnchor,
+    ) -> Result<(ValueBundle, ValueBundle, Option<OwnershipAtomId>), LoweringError> {
+        if left.representation != right.representation {
+            return Err(LoweringError::RepresentationMismatch {
+                expected: left.representation,
+                found: right.representation,
+                provenance,
+            });
+        }
+        let (Some(left_atom), Some(right_atom)) =
+            (left.ownership_atom.expand(), right.ownership_atom.expand())
+        else {
+            if left.ownership_atom.is_none() && right.ownership_atom.is_none() {
+                return Ok((left, right, None));
+            }
+            return Err(LoweringError::Internal(
+                "managed and trivial ownership states cannot share a CFG join".into(),
+            ));
+        };
+        if left_atom == right_atom {
+            return Ok((left, right, Some(left_atom)));
+        }
+
+        let left_origin = self.builder.function().ownership_provenance.atoms[left_atom].origin;
+        let right_origin = self.builder.function().ownership_provenance.atoms[right_atom].origin;
+        match (left_origin, right_origin) {
+            (
+                OwnershipAtomOrigin::Borrowed {
+                    region: left_region,
+                },
+                OwnershipAtomOrigin::Borrowed {
+                    region: right_region,
+                },
+            ) if left_region == right_region => {
+                let result = self
+                    .builder
+                    .function_mut()
+                    .ownership_provenance
+                    .create_borrowed_atom_for_region(left.representation, left_region);
+                Ok((left, right, Some(result)))
+            }
+            (OwnershipAtomOrigin::Borrowed { .. }, OwnershipAtomOrigin::Borrowed { .. }) => {
+                left = self.retain_bundle_on_edge(left_block, left, provenance.clone())?;
+                right = self.retain_bundle_on_edge(right_block, right, provenance)?;
+                let left_owner = left.ownership_atom.unwrap();
+                let right_owner = right.ownership_atom.unwrap();
+                let result = self
+                    .builder
+                    .function_mut()
+                    .ownership_provenance
+                    .create_owned_phi(
+                        left.representation,
+                        smallvec::smallvec![(left_block, left_owner), (right_block, right_owner)],
+                    );
+                Ok((left, right, Some(result)))
+            }
+            (OwnershipAtomOrigin::Owned { .. }, OwnershipAtomOrigin::Owned { .. }) => {
+                let result = self
+                    .builder
+                    .function_mut()
+                    .ownership_provenance
+                    .create_owned_phi(
+                        left.representation,
+                        smallvec::smallvec![(left_block, left_atom), (right_block, right_atom)],
+                    );
+                Ok((left, right, Some(result)))
+            }
+            (OwnershipAtomOrigin::ImmortalStatic, OwnershipAtomOrigin::ImmortalStatic) => {
+                let result = self
+                    .builder
+                    .function_mut()
+                    .ownership_provenance
+                    .create_static_atom(left.representation);
+                Ok((left, right, Some(result)))
+            }
+            _ => Err(LoweringError::OwnershipJoinMismatch {
+                left: left_atom,
+                right: right_atom,
+                provenance,
+            }),
+        }
+    }
+
+    fn infer_bundle_atom(
+        &mut self,
+        values: &[ValueId],
+        representation: RepresentationId,
+    ) -> Option<OwnershipAtomId> {
+        let shape = self.mono.representations.ownership_shape(representation);
+        if matches!(shape, OwnershipShape::Trivial) {
+            return None;
+        }
+
+        let existing = values.iter().find_map(|value| {
+            self.builder.function().values[*value]
+                .ownership_atom
+                .expand()
+        });
+        if existing.is_some() {
+            return existing;
+        }
+
+        let ownership = values.iter().find_map(|value| {
+            let ownership = self.builder.function().values[*value].ownership;
+            (!matches!(
+                ownership,
+                ValueOwnership::Trivial | ValueOwnership::Consumed
+            ))
+            .then_some(ownership)
+        });
+        let has_static = values.iter().any(|value| {
+            matches!(
+                self.builder.function().values[*value].ownership,
+                ValueOwnership::Static
+            )
+        });
+        let provenance = &mut self.builder.function_mut().ownership_provenance;
+        match ownership {
+            Some(ValueOwnership::Owned { origin }) => {
+                let source = match origin {
+                    OwnedOrigin::HeapEnvironment(plan) => {
+                        OwnershipAtomSource::HeapEnvironment(plan)
+                    }
+                    OwnedOrigin::Retain => OwnershipAtomSource::Retain,
+                    OwnedOrigin::CallResult => OwnershipAtomSource::CallResult,
+                    OwnedOrigin::Parameter(parameter) => OwnershipAtomSource::Parameter(parameter),
+                    OwnedOrigin::DropField { layout, field } => {
+                        OwnershipAtomSource::DropField { layout, field }
+                    }
+                };
+                Some(provenance.create_owned_atom(representation, source))
+            }
+            Some(ValueOwnership::Borrowed { source }) => {
+                let parameter = match source {
+                    BorrowSource::Parameter(parameter) => parameter,
+                    BorrowSource::HiddenEnvironment => u16::MAX,
+                    BorrowSource::StackEnvironment { .. } => u16::MAX - 1,
+                    BorrowSource::Static => {
+                        return Some(provenance.create_static_atom(representation));
+                    }
+                };
+                Some(provenance.create_borrowed_atom(
+                    representation,
+                    BorrowRoot::ExternalParameter { parameter },
+                    None,
+                    BorrowOrigin::Parameter { parameter },
+                ))
+            }
+            Some(ValueOwnership::Static) | None
+                if matches!(shape, OwnershipShape::ImmortalOnly) || has_static =>
+            {
+                Some(provenance.create_static_atom(representation))
+            }
+            Some(ValueOwnership::Trivial | ValueOwnership::Consumed)
+            | Some(ValueOwnership::Static)
+            | None => None,
+        }
+    }
+
     fn helper_capture_scalar(
         &self,
         logical_capture: u16,
@@ -754,13 +1120,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     }
                 }
 
-                Ok(FlowResult::Continues {
-                    block,
-                    value: ValueBundle {
-                        values: smallvec::smallvec![environment],
-                        representation: rep_id,
-                    },
-                })
+                let value = self.new_bundle(smallvec::smallvec![environment], rep_id);
+                Ok(FlowResult::Continues { block, value })
             }
             MonoCatNode::CatEval { closure, arguments } => {
                 let callable_definition = self.resolve_callable_definition(*closure);
@@ -786,10 +1147,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         args_block = next_block;
                         argument_values.extend(value.values);
                     }
-                    let args_value = ValueBundle {
-                        representation: self.bundle_representation(&argument_values),
-                        values: argument_values,
-                    };
+                    let argument_representation = self.bundle_representation(&argument_values);
+                    let args_value = self.new_bundle(argument_values, argument_representation);
                     let marshalled = self.marshal_call_arguments(
                         self.definition,
                         callable_definition,
@@ -824,12 +1183,11 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         provenance,
                     );
                     self.annotate_results(&results, &abi.returns);
+                    let representation = self.bundle_representation(&results);
+                    let value = self.new_bundle(results.into_iter().collect(), representation);
                     return Ok(FlowResult::Continues {
                         block: args_block,
-                        value: ValueBundle {
-                            representation: self.bundle_representation(&results),
-                            values: results.into_iter().collect(),
-                        },
+                        value,
                     });
                 }
 
@@ -843,7 +1201,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     LoweringError::Internal("callable expression produced no value".into())
                 })?;
                 let mut current_representation = closure_val.representation;
-                let mut final_values = closure_val.values;
+                let mut current_atom = closure_val.ownership_atom.expand();
+                let mut final_bundle = closure_val.clone();
                 self.builder
                     .set_value_type(current_env, LirType::EnvironmentRef);
 
@@ -885,12 +1244,15 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     );
 
                     let f_ref = res_load[0];
-                    let call_arguments = ValueBundle {
-                        values: std::iter::once(current_env)
+                    let call_representation =
+                        self.builder.function().values[current_env].representation;
+                    let call_arguments = self.new_bundle_with_atom(
+                        std::iter::once(current_env)
                             .chain(argument_value.values.iter().copied())
                             .collect(),
-                        representation: self.builder.function().values[current_env].representation,
-                    };
+                        call_representation,
+                        current_atom,
+                    );
                     let marshalled = self.marshal_call_arguments(
                         self.definition,
                         current_definition,
@@ -944,22 +1306,21 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     current_env = *res_call.first().ok_or_else(|| {
                         LoweringError::Internal("indirect call produced no result".into())
                     })?;
-                    final_values = res_call.into_iter().collect();
+                    let final_values = res_call.into_iter().collect::<SmallVec<[ValueId; 4]>>();
                     current_representation = self.bundle_representation(&final_values);
-                    if argument_index + 1 < arguments.len() && final_values.len() != 1 {
+                    final_bundle = self.new_bundle(final_values, current_representation);
+                    current_atom = final_bundle.ownership_atom.expand();
+                    if argument_index + 1 < arguments.len() && final_bundle.values.len() != 1 {
                         return Err(LoweringError::Internal(format!(
                             "intermediate curried application produced {} values instead of one environment",
-                            final_values.len()
+                            final_bundle.values.len()
                         )));
                     }
                 }
 
                 Ok(FlowResult::Continues {
                     block: current_block,
-                    value: ValueBundle {
-                        values: final_values,
-                        representation: current_representation,
-                    },
+                    value: final_bundle,
                 })
             }
             MonoCatNode::CatIdentity => Ok(FlowResult::Continues {
@@ -986,21 +1347,17 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             &[LirType::FunctionRef],
                             provenance,
                         );
-                        return Ok(FlowResult::Continues {
-                            block,
-                            value: ValueBundle {
-                                values: result.into_iter().collect(),
-                                representation,
-                            },
-                        });
+                        let value = self.new_bundle(result.into_iter().collect(), representation);
+                        return Ok(FlowResult::Continues { block, value });
                     }
+                    let empty_arguments = self.new_bundle(
+                        smallvec::SmallVec::new(),
+                        self.mono.representations.builtins.zero_sized,
+                    );
                     let arguments = self.marshal_call_arguments(
                         self.definition,
                         def_id,
-                        ValueBundle {
-                            values: smallvec::SmallVec::new(),
-                            representation: self.mono.representations.builtins.zero_sized,
-                        },
+                        empty_arguments,
                         block,
                         provenance.clone(),
                     )?;
@@ -1028,13 +1385,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         provenance,
                     );
                     self.annotate_results(&res, &abi.returns);
-                    return Ok(FlowResult::Continues {
-                        block,
-                        value: ValueBundle {
-                            representation: self.bundle_representation(&res),
-                            values: res.into_iter().collect(),
-                        },
-                    });
+                    let representation = self.bundle_representation(&res);
+                    let value = self.new_bundle(res.into_iter().collect(), representation);
+                    return Ok(FlowResult::Continues { block, value });
                 }
 
                 let parsed: i64 = val_str.parse().map_err(|_| {
@@ -1051,15 +1404,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     &[LirType::I64],
                     provenance,
                 );
-                Ok(FlowResult::Continues {
-                    block,
-                    value: ValueBundle {
-                        values: res
-                            .into_iter()
-                            .collect::<smallvec::SmallVec<[ValueId; 4]>>(),
-                        representation: rep_id,
-                    },
-                })
+                let value = self.new_bundle(res.into_iter().collect(), rep_id);
+                Ok(FlowResult::Continues { block, value })
             }
             MonoCatNode::CatPrimitive { name, arity: _ } => {
                 let rep_id = self.mono.representations.builtins.machine_i64;
@@ -1077,15 +1423,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         &[LirType::I64],
                         provenance,
                     );
-                    Ok(FlowResult::Continues {
-                        block,
-                        value: ValueBundle {
-                            values: res
-                                .into_iter()
-                                .collect::<smallvec::SmallVec<[ValueId; 4]>>(),
-                            representation: rep_id,
-                        },
-                    })
+                    let value = self.new_bundle(res.into_iter().collect(), rep_id);
+                    Ok(FlowResult::Continues { block, value })
                 } else if name == "mul" {
                     let res = self.builder.append_instruction(
                         block,
@@ -1097,15 +1436,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         &[LirType::I64],
                         provenance,
                     );
-                    Ok(FlowResult::Continues {
-                        block,
-                        value: ValueBundle {
-                            values: res
-                                .into_iter()
-                                .collect::<smallvec::SmallVec<[ValueId; 4]>>(),
-                            representation: rep_id,
-                        },
-                    })
+                    let value = self.new_bundle(res.into_iter().collect(), rep_id);
+                    Ok(FlowResult::Continues { block, value })
                 } else if name == "sub" {
                     let res = self.builder.append_instruction(
                         block,
@@ -1117,15 +1449,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         &[LirType::I64],
                         provenance,
                     );
-                    Ok(FlowResult::Continues {
-                        block,
-                        value: ValueBundle {
-                            values: res
-                                .into_iter()
-                                .collect::<smallvec::SmallVec<[ValueId; 4]>>(),
-                            representation: rep_id,
-                        },
-                    })
+                    let value = self.new_bundle(res.into_iter().collect(), rep_id);
+                    Ok(FlowResult::Continues { block, value })
                 } else if name == "div" {
                     let res = self.builder.append_instruction(
                         block,
@@ -1137,15 +1462,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         &[LirType::I64],
                         provenance,
                     );
-                    Ok(FlowResult::Continues {
-                        block,
-                        value: ValueBundle {
-                            values: res
-                                .into_iter()
-                                .collect::<smallvec::SmallVec<[ValueId; 4]>>(),
-                            representation: rep_id,
-                        },
-                    })
+                    let value = self.new_bundle(res.into_iter().collect(), rep_id);
+                    Ok(FlowResult::Continues { block, value })
                 } else if name == "mod" {
                     let res = self.builder.append_instruction(
                         block,
@@ -1157,15 +1475,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         &[LirType::I64],
                         provenance,
                     );
-                    Ok(FlowResult::Continues {
-                        block,
-                        value: ValueBundle {
-                            values: res
-                                .into_iter()
-                                .collect::<smallvec::SmallVec<[ValueId; 4]>>(),
-                            representation: rep_id,
-                        },
-                    })
+                    let value = self.new_bundle(res.into_iter().collect(), rep_id);
+                    Ok(FlowResult::Continues { block, value })
                 } else if let Some(cond) = match name.as_str() {
                     "eq" => Some(crate::lir::inst::IntCondition::Eq),
                     "neq" => Some(crate::lir::inst::IntCondition::Ne),
@@ -1187,15 +1498,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         &[LirType::Bool],
                         provenance,
                     );
-                    Ok(FlowResult::Continues {
-                        block,
-                        value: ValueBundle {
-                            values: res
-                                .into_iter()
-                                .collect::<smallvec::SmallVec<[ValueId; 4]>>(),
-                            representation: bool_representation,
-                        },
-                    })
+                    let value = self.new_bundle(res.into_iter().collect(), bool_representation);
+                    Ok(FlowResult::Continues { block, value })
                 } else {
                     Err(LoweringError::UnsupportedMorphism(morphism))
                 }
@@ -1232,17 +1536,27 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     ));
                 };
 
+                let left_atom = left_val.ownership_atom.expand();
+                let right_atom = right_val.ownership_atom.expand();
                 let mut combined = SmallVec::new();
                 combined.extend(left_val.values);
                 combined.extend(right_val.values);
 
                 let rep_id = self.bundle_representation(&combined);
+                let ownership_atom = match (left_atom, right_atom) {
+                    (Some(left), Some(right)) if left != right => {
+                        return Err(LoweringError::Internal(
+                            "fanout of distinct ownership atoms requires aggregate ownership normalization"
+                                .into(),
+                        ));
+                    }
+                    (Some(atom), _) | (_, Some(atom)) => Some(atom),
+                    (None, None) => None,
+                };
+                let value = self.new_bundle_with_atom(combined, rep_id, ownership_atom);
                 Ok(FlowResult::Continues {
                     block: right_exit,
-                    value: ValueBundle {
-                        values: combined,
-                        representation: rep_id,
-                    },
+                    value,
                 })
             }
             MonoCatNode::CatApplyStatic { callee, args } => {
@@ -1306,12 +1620,10 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     values.push(v);
                 }
 
+                let value = self.new_bundle(values, rep_id);
                 Ok(FlowResult::Continues {
                     block: args_exit,
-                    value: ValueBundle {
-                        values,
-                        representation: rep_id,
-                    },
+                    value,
                 })
             }
             MonoCatNode::CatFst => {
@@ -1327,13 +1639,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         &[ty],
                         provenance.clone(),
                     );
-                    Ok(FlowResult::Continues {
-                        block,
-                        value: ValueBundle {
-                            values: smallvec::smallvec![res[0]],
-                            representation: rep_id,
-                        },
-                    })
+                    let value = self.capture_bundle(&input, smallvec::smallvec![res[0]], rep_id, 1);
+                    Ok(FlowResult::Continues { block, value })
                 } else if input.values.len() > 1 {
                     // Binder environments are left-associated products:
                     // ((environment, p0), p1). Fst therefore removes the final
@@ -1344,13 +1651,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         .copied()
                         .collect();
                     let rep_id = self.bundle_representation(&fst_vals);
-                    Ok(FlowResult::Continues {
-                        block,
-                        value: ValueBundle {
-                            values: fst_vals,
-                            representation: rep_id,
-                        },
-                    })
+                    let value = self.transport_bundle(&input, fst_vals, rep_id);
+                    Ok(FlowResult::Continues { block, value })
                 } else {
                     Err(LoweringError::Internal(
                         "fst received an empty value bundle".into(),
@@ -1370,23 +1672,13 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         &[ty],
                         provenance.clone(),
                     );
-                    Ok(FlowResult::Continues {
-                        block,
-                        value: ValueBundle {
-                            values: smallvec::smallvec![res[0]],
-                            representation: rep_id,
-                        },
-                    })
+                    let value = self.capture_bundle(&input, smallvec::smallvec![res[0]], rep_id, 2);
+                    Ok(FlowResult::Continues { block, value })
                 } else if let Some(&last) = input.values.last() {
                     let snd_vals = smallvec::smallvec![last];
                     let rep_id = self.builder.function().values[last].representation;
-                    Ok(FlowResult::Continues {
-                        block,
-                        value: ValueBundle {
-                            values: snd_vals,
-                            representation: rep_id,
-                        },
-                    })
+                    let value = self.transport_bundle(&input, snd_vals, rep_id);
+                    Ok(FlowResult::Continues { block, value })
                 } else {
                     Err(LoweringError::Internal(
                         "snd received an empty value bundle".into(),
@@ -1417,13 +1709,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 }
 
                 // We assume max_len is just the payload length for the test cases we'll run
-                Ok(FlowResult::Continues {
-                    block,
-                    value: ValueBundle {
-                        values: sum_vals,
-                        representation: rep_id,
-                    },
-                })
+                let value = self.new_bundle(sum_vals, rep_id);
+                Ok(FlowResult::Continues { block, value })
             }
             MonoCatNode::CatInr => {
                 // B -> A + B.
@@ -1445,13 +1732,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     sum_vals.push(v);
                 }
 
-                Ok(FlowResult::Continues {
-                    block,
-                    value: ValueBundle {
-                        values: sum_vals,
-                        representation: rep_id,
-                    },
-                })
+                let value = self.new_bundle(sum_vals, rep_id);
+                Ok(FlowResult::Continues { block, value })
             }
             MonoCatNode::CatCase { left, right } => {
                 // Input is `A + B`. `[tag, payload...]`
@@ -1466,10 +1748,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 for &v in input.values.iter().skip(1) {
                     payload.push(v);
                 }
-                let payload_bundle = ValueBundle {
-                    representation: self.bundle_representation(&payload),
-                    values: payload,
-                };
+                let payload_representation = self.bundle_representation(&payload);
+                let payload_bundle = self.transport_bundle(&input, payload, payload_representation);
 
                 // Create blocks
                 let left_block = self.builder.create_block();
@@ -1500,20 +1780,43 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 // Lower right branch
                 let right_res = self.lower_morphism(*right, payload_bundle, right_block)?;
 
-                let mut merge_args = smallvec::SmallVec::new();
-
-                // We assume both branches return Continues and with the same arity
-                let _left_exit = match left_res {
-                    FlowResult::Continues {
-                        block: lb,
-                        value: lv,
-                    } => {
+                match (left_res, right_res) {
+                    (
+                        FlowResult::Continues {
+                            block: left_exit,
+                            value: left_value,
+                        },
+                        FlowResult::Continues {
+                            block: right_exit,
+                            value: right_value,
+                        },
+                    ) => {
+                        if left_value.values.len() != right_value.values.len() {
+                            return Err(LoweringError::Internal(
+                                "case branches produce different physical arities".into(),
+                            ));
+                        }
+                        let (left_value, right_value, join_atom) = self.normalize_join_bundles(
+                            left_exit,
+                            left_value,
+                            right_exit,
+                            right_value,
+                            provenance.clone(),
+                        )?;
+                        let mut merge_args = SmallVec::new();
+                        for source in &left_value.values {
+                            merge_args.push(self.append_block_parameter_like(
+                                merge_block,
+                                *source,
+                                provenance.clone(),
+                            ));
+                        }
                         self.builder
                             .terminate(
-                                lb,
+                                left_exit,
                                 crate::lir::inst::Terminator::Jump {
                                     target: merge_block,
-                                    args: lv.values.clone(),
+                                    args: left_value.values,
                                 },
                                 provenance.clone(),
                             )
@@ -1522,33 +1825,12 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                                     "Failed to terminate left branch".to_string(),
                                 )
                             })?;
-
-                        // Setup merge block parameters based on left return
-                        for _ in 0..lv.values.len() {
-                            let value_index = merge_args.len();
-                            let p = self.append_block_parameter_like(
-                                merge_block,
-                                lv.values[value_index],
-                                provenance.clone(),
-                            );
-                            merge_args.push(p);
-                        }
-                        lb
-                    }
-                    FlowResult::Terminated => left_block, // unreachable
-                };
-
-                let _right_exit = match right_res {
-                    FlowResult::Continues {
-                        block: rb,
-                        value: rv,
-                    } => {
                         self.builder
                             .terminate(
-                                rb,
+                                right_exit,
                                 crate::lir::inst::Terminator::Jump {
                                     target: merge_block,
-                                    args: rv.values.clone(),
+                                    args: right_value.values,
                                 },
                                 provenance.clone(),
                             )
@@ -1557,18 +1839,50 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                                     "Failed to terminate right branch".to_string(),
                                 )
                             })?;
-                        rb
+                        let value = self.new_bundle_with_atom(
+                            merge_args,
+                            left_value.representation,
+                            join_atom,
+                        );
+                        Ok(FlowResult::Continues {
+                            block: merge_block,
+                            value,
+                        })
                     }
-                    FlowResult::Terminated => right_block, // unreachable
-                };
-
-                Ok(FlowResult::Continues {
-                    block: merge_block,
-                    value: ValueBundle {
-                        representation: self.bundle_representation(&merge_args),
-                        values: merge_args,
-                    },
-                })
+                    (FlowResult::Terminated, FlowResult::Terminated) => Ok(FlowResult::Terminated),
+                    (FlowResult::Continues { block: exit, value }, FlowResult::Terminated)
+                    | (FlowResult::Terminated, FlowResult::Continues { block: exit, value }) => {
+                        let mut merge_args = SmallVec::new();
+                        for source in &value.values {
+                            merge_args.push(self.append_block_parameter_like(
+                                merge_block,
+                                *source,
+                                provenance.clone(),
+                            ));
+                        }
+                        self.builder
+                            .terminate(
+                                exit,
+                                crate::lir::inst::Terminator::Jump {
+                                    target: merge_block,
+                                    args: value.values,
+                                },
+                                provenance.clone(),
+                            )
+                            .map_err(|_| {
+                                LoweringError::Internal("Failed to terminate case branch".into())
+                            })?;
+                        let result = self.new_bundle_with_atom(
+                            merge_args,
+                            value.representation,
+                            value.ownership_atom.expand(),
+                        );
+                        Ok(FlowResult::Continues {
+                            block: merge_block,
+                            value: result,
+                        })
+                    }
+                }
             }
             MonoCatNode::CatIf {
                 cond,
@@ -1629,7 +1943,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 } = then_res
                 {
                     out_rep = tv.representation;
-                    then_exit_data = Some((tb, tv.values.clone()));
+                    then_exit_data = Some((tb, tv.clone()));
                 }
 
                 if let FlowResult::Continues {
@@ -1638,22 +1952,62 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 } = else_res
                 {
                     out_rep = ev.representation;
-                    else_exit_data = Some((eb, ev.values.clone()));
+                    else_exit_data = Some((eb, ev.clone()));
+                }
+
+                let mut join_atom = None;
+                match (then_exit_data.take(), else_exit_data.take()) {
+                    (Some((then_exit, then_value)), Some((else_exit, else_value))) => {
+                        if then_value.values.len() != else_value.values.len()
+                            && (then_value.ownership_atom.is_some()
+                                || else_value.ownership_atom.is_some())
+                        {
+                            return Err(LoweringError::Internal(
+                                "managed conditional branches cannot be arity-padded".into(),
+                            ));
+                        }
+                        let (then_value, else_value, atom) = self.normalize_join_bundles(
+                            then_exit,
+                            then_value,
+                            else_exit,
+                            else_value,
+                            provenance.clone(),
+                        )?;
+                        out_rep = then_value.representation;
+                        join_atom = atom;
+                        then_exit_data = Some((then_exit, then_value));
+                        else_exit_data = Some((else_exit, else_value));
+                    }
+                    (Some(then), None) => {
+                        join_atom = then.1.ownership_atom.expand();
+                        then_exit_data = Some(then);
+                    }
+                    (None, Some(else_value)) => {
+                        join_atom = else_value.1.ownership_atom.expand();
+                        else_exit_data = Some(else_value);
+                    }
+                    (None, None) => {}
                 }
 
                 let max_len = std::cmp::max(
-                    then_exit_data.as_ref().map(|(_, v)| v.len()).unwrap_or(0),
-                    else_exit_data.as_ref().map(|(_, v)| v.len()).unwrap_or(0),
+                    then_exit_data
+                        .as_ref()
+                        .map(|(_, value)| value.values.len())
+                        .unwrap_or(0),
+                    else_exit_data
+                        .as_ref()
+                        .map(|(_, value)| value.values.len())
+                        .unwrap_or(0),
                 );
 
                 for index in 0..max_len {
                     let source_value = then_exit_data
                         .as_ref()
-                        .and_then(|(_, values)| values.get(index))
+                        .and_then(|(_, value)| value.values.get(index))
                         .or_else(|| {
                             else_exit_data
                                 .as_ref()
-                                .and_then(|(_, values)| values.get(index))
+                                .and_then(|(_, value)| value.values.get(index))
                         })
                         .copied()
                         .ok_or_else(|| {
@@ -1682,8 +2036,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     args
                 };
 
-                let _then_exit = if let Some((tb, tv_args)) = then_exit_data.take() {
-                    let padded = pad_args(&mut self.builder, tb, tv_args);
+                let _then_exit = if let Some((tb, then_value)) = then_exit_data.take() {
+                    let padded = pad_args(&mut self.builder, tb, then_value.values);
                     self.builder
                         .terminate(
                             tb,
@@ -1699,8 +2053,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     then_block
                 };
 
-                let _else_exit = if let Some((eb, ev_args)) = else_exit_data.take() {
-                    let padded = pad_args(&mut self.builder, eb, ev_args);
+                let _else_exit = if let Some((eb, else_value)) = else_exit_data.take() {
+                    let padded = pad_args(&mut self.builder, eb, else_value.values);
                     self.builder
                         .terminate(
                             eb,
@@ -1721,12 +2075,10 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 {
                     Ok(FlowResult::Terminated)
                 } else {
+                    let value = self.new_bundle_with_atom(merge_args, out_rep, join_atom);
                     Ok(FlowResult::Continues {
                         block: merge_block,
-                        value: ValueBundle {
-                            values: merge_args,
-                            representation: out_rep,
-                        },
+                        value,
                     })
                 }
             }
@@ -1762,10 +2114,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         LoweringError::Internal("Failed to terminate before iterate".into())
                     })?;
 
-                let loop_input = ValueBundle {
-                    values: loop_args.clone(),
-                    representation: input.representation,
-                };
+                let loop_input =
+                    self.transport_bundle(&input, loop_args.clone(), input.representation);
 
                 // Set up params for after_block (we don't strictly know A's length here,
                 // but for tests let's just inspect what `lower_sum_to_continuations` does.
@@ -1807,12 +2157,11 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     &loop_args[..capture_count],
                 )?;
 
+                let representation = self.bundle_representation(&after_args);
+                let value = self.new_bundle(after_args, representation);
                 Ok(FlowResult::Continues {
                     block: after_block,
-                    value: ValueBundle {
-                        representation: self.bundle_representation(&after_args),
-                        values: after_args,
-                    },
+                    value,
                 })
             }
             _ => Err(LoweringError::UnsupportedMorphism(morphism)),
@@ -2022,11 +2371,11 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
     }
 
     fn marshal_call_arguments(
-        &self,
+        &mut self,
         caller: DefId,
         callee: DefId,
         input: ValueBundle,
-        _block: BlockId,
+        block: BlockId,
         provenance: SourceAnchor,
     ) -> Result<SmallVec<[ValueId; 4]>, LoweringError> {
         let abi = self
@@ -2074,7 +2423,33 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             }
         }
 
-        Ok(input.values.into_vec().into())
+        let mut marshalled = input.values;
+        for (index, expected_param) in abi.params.iter().enumerate() {
+            if expected_param.ownership != ParameterOwnership::Consumed {
+                continue;
+            }
+            let source = marshalled[index];
+            if !matches!(
+                self.builder.function().values[source].ownership,
+                ValueOwnership::Borrowed { .. }
+            ) {
+                continue;
+            }
+            let retained = self.builder.append_instruction(
+                block,
+                Instruction::Retain { value: source },
+                &[expected_param.representation],
+                &[expected_param.ty],
+                provenance.clone(),
+            );
+            let retained = self.new_bundle(
+                retained.into_iter().collect(),
+                expected_param.representation,
+            );
+            marshalled[index] = retained.values[0];
+        }
+
+        Ok(marshalled)
     }
 }
 

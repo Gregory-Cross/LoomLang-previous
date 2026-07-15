@@ -59,7 +59,7 @@ pub struct NativeRuntimeState {
     pub live_objects: usize,
     pub live_roots: usize,
     pub maximum_observed_drop_depth: usize,
-    fail_next_allocation: bool,
+    allocations_before_failure: Option<usize>,
     next_object_ordinal: u32,
     current_drop_depth: usize,
     debug_drop_depth_limit: Option<usize>,
@@ -127,7 +127,13 @@ impl NativeRuntimeContext {
     }
 
     pub(crate) fn fail_next_allocation(&self) {
-        unsafe { (*self.state.get()).fail_next_allocation = true };
+        self.fail_allocation_after(0);
+    }
+
+    pub(crate) fn fail_allocation_after(&self, successful_allocations: usize) {
+        unsafe {
+            (*self.state.get()).allocations_before_failure = Some(successful_allocations);
+        }
     }
 
     pub(crate) fn register_immortal(&self, address: usize) {
@@ -207,9 +213,12 @@ impl NativeRuntimeContext {
 
     unsafe fn allocate(&mut self, descriptor_id: u32) -> *mut u8 {
         let state = unsafe { &mut *self.state.get() };
-        if state.fail_next_allocation {
-            state.fail_next_allocation = false;
-            return std::ptr::null_mut();
+        if let Some(remaining) = state.allocations_before_failure.as_mut() {
+            if *remaining == 0 {
+                state.allocations_before_failure = None;
+                return std::ptr::null_mut();
+            }
+            *remaining -= 1;
         }
         let Some(descriptor) = self.descriptors.get(descriptor_id as usize).copied() else {
             invariant_failure();

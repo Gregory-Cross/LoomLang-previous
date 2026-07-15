@@ -7,6 +7,7 @@ pub mod interpreter;
 pub mod module;
 pub mod ownership_validator;
 pub mod printer;
+pub mod provenance;
 pub mod types;
 pub mod validated;
 pub mod validator;

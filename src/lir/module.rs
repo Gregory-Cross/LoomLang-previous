@@ -66,6 +66,18 @@ pub enum OwnershipClass {
     BorrowableReference,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OwnershipShape {
+    Trivial,
+    ImmortalOnly,
+    SingleManagedComponent {
+        component: u16,
+    },
+    Composite {
+        managed_components: SmallVec<[u16; 4]>,
+    },
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct BuiltinRepresentations {
     pub zero_sized: RepresentationId,
@@ -225,6 +237,39 @@ impl RepresentationTable {
         self.entries
             .get(id)
             .is_some_and(Representation::is_zero_sized)
+    }
+
+    /// Classify only the components that carry lifetime obligations. This is
+    /// intentionally independent of callable kind: future plain aggregates
+    /// and dictionaries may also contain managed references.
+    pub fn ownership_shape(&self, id: RepresentationId) -> OwnershipShape {
+        let representation = &self.entries[id];
+        if representation.ownership == OwnershipClass::Trivial {
+            return OwnershipShape::Trivial;
+        }
+        if id == self.builtins.static_environment {
+            return OwnershipShape::ImmortalOnly;
+        }
+
+        let managed_components = representation
+            .components
+            .iter()
+            .enumerate()
+            .filter_map(|(index, ty)| {
+                matches!(
+                    ty,
+                    LirType::EnvironmentRef | LirType::DroppingEnvironmentRef
+                )
+                .then_some(index as u16)
+            })
+            .collect::<SmallVec<[u16; 4]>>();
+        match managed_components.as_slice() {
+            [] => OwnershipShape::Trivial,
+            [component] => OwnershipShape::SingleManagedComponent {
+                component: *component,
+            },
+            _ => OwnershipShape::Composite { managed_components },
+        }
     }
 
     pub fn callable_representation(

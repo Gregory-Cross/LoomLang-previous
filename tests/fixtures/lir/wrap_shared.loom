@@ -1,0 +1,5 @@
+fn{main, {x, y}, use_twice{make_adder{x}, y}}
+fn{use_twice, {f, y}, add{apply{wrap_consume{f}, y}, f{y}}}
+fn{apply, {f, arg}, f{arg}}
+fn{wrap_consume, {f}, fn{outer, {y}, f{y}}}
+fn{make_adder, {x}, fn{inner, {y}, add{x, y}}}

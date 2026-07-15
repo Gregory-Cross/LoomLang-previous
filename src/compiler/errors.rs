@@ -54,6 +54,13 @@ pub enum LoweringError {
         provenance: SourceAnchor,
     },
 
+    #[error("ownership states cannot join: {left:?} versus {right:?}")]
+    OwnershipJoinMismatch {
+        left: crate::lir::ids::OwnershipAtomId,
+        right: crate::lir::ids::OwnershipAtomId,
+        provenance: SourceAnchor,
+    },
+
     #[error(
         "continuation payload mismatch for {target:?}: expected {expected_components} components, \
          found {found_components}"

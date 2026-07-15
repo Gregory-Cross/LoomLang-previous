@@ -1,0 +1,509 @@
+use crate::compiler::lowering_plan::RepresentationId;
+use crate::lir::ids::{
+    BlockId, BorrowRegionId, CleanupPlanId, InstId, OwnershipAtomId, OwnershipPhiId,
+    OwnershipTokenId, RawEnvironmentId, StackEnvironmentSlot, ValueBundleId, ValueId,
+};
+use cranelift_entity::packed_option::PackedOption;
+use cranelift_entity::{PrimaryMap, SecondaryMap};
+use smallvec::SmallVec;
+use std::collections::HashMap;
+
+#[derive(Clone, Debug)]
+pub struct ValueBundleRecord {
+    pub values: SmallVec<[ValueId; 4]>,
+    pub representation: RepresentationId,
+    pub ownership_atom: PackedOption<OwnershipAtomId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OwnershipAtomSource {
+    Parameter(u16),
+    HeapEnvironment(crate::lir::ids::ClosurePlanId),
+    Retain,
+    CallResult,
+    DropField {
+        layout: crate::lir::ids::ClosureLayoutId,
+        field: crate::lir::ids::CaptureFieldId,
+    },
+    OwnershipPhi(OwnershipPhiId),
+}
+
+/// Immutable metadata for one logical ownership obligation. Liveness is kept
+/// in `OwnershipFrame`, never mutated here while lowering sibling CFG paths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnershipAtom {
+    pub representation: RepresentationId,
+    pub origin: OwnershipAtomOrigin,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnershipAtomOrigin {
+    Owned {
+        token: OwnershipTokenId,
+        source: OwnershipAtomSource,
+    },
+    Borrowed {
+        region: BorrowRegionId,
+    },
+    ImmortalStatic,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnershipToken {
+    pub source: OwnershipAtomSource,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OwnershipUseSite {
+    Instruction(InstId),
+    Terminator(BlockId),
+    TransferField {
+        plan: crate::lir::ids::ClosurePlanId,
+        capture: u16,
+    },
+    Cleanup(CleanupPlanId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnershipAtomState {
+    Owned { token: OwnershipTokenId },
+    Borrowed { region: BorrowRegionId },
+    ImmortalStatic,
+    Consumed { site: OwnershipUseSite },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BorrowRoot {
+    OwnedAtom(OwnershipAtomId),
+    ImmortalStatic,
+    /// A borrow whose owner lives in the caller. It is valid only within the
+    /// current call unless explicitly retained into a new owned atom.
+    ExternalParameter {
+        parameter: u16,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BorrowOrigin {
+    Parameter {
+        parameter: u16,
+    },
+    EnvironmentField {
+        owner_atom: OwnershipAtomId,
+        capture: u16,
+        component: u16,
+    },
+    Projection {
+        source: ValueBundleId,
+        component: u16,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BorrowRegion {
+    pub root: BorrowRoot,
+    pub parent: PackedOption<BorrowRegionId>,
+    pub origin: BorrowOrigin,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnershipPhi {
+    pub result: OwnershipAtomId,
+    pub incoming: SmallVec<[(BlockId, OwnershipAtomId); 2]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CleanupAction {
+    ReleaseAtom(OwnershipAtomId),
+    DestroyRawEnvironment(RawEnvironmentId),
+    EndStackLifetime(StackEnvironmentSlot),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CleanupPlan {
+    /// Actions are already in execution order, normally reverse acquisition
+    /// order. Plans with different order are deliberately not equivalent.
+    pub actions: SmallVec<[CleanupAction; 8]>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CleanupPlanTable {
+    pub entries: PrimaryMap<CleanupPlanId, CleanupPlan>,
+    interner: HashMap<Vec<CleanupAction>, CleanupPlanId>,
+}
+
+impl CleanupPlanTable {
+    pub fn intern(&mut self, actions: impl IntoIterator<Item = CleanupAction>) -> CleanupPlanId {
+        let actions = actions.into_iter().collect::<Vec<_>>();
+        if let Some(plan) = self.interner.get(&actions) {
+            return *plan;
+        }
+        let plan = self.entries.push(CleanupPlan {
+            actions: actions.iter().copied().collect(),
+        });
+        self.interner.insert(actions, plan);
+        plan
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct OwnershipFrame {
+    pub states: SecondaryMap<OwnershipAtomId, Option<OwnershipAtomState>>,
+    pub active_cleanup: PackedOption<CleanupPlanId>,
+}
+
+impl OwnershipFrame {
+    pub fn from_provenance(provenance: &OwnershipProvenance) -> Self {
+        let mut states = SecondaryMap::new();
+        for (atom, data) in provenance.atoms.iter() {
+            states[atom] = Some(match data.origin {
+                OwnershipAtomOrigin::Owned { token, .. } => OwnershipAtomState::Owned { token },
+                OwnershipAtomOrigin::Borrowed { region } => OwnershipAtomState::Borrowed { region },
+                OwnershipAtomOrigin::ImmortalStatic => OwnershipAtomState::ImmortalStatic,
+            });
+        }
+        Self {
+            states,
+            active_cleanup: PackedOption::default(),
+        }
+    }
+
+    pub fn state(&self, atom: OwnershipAtomId) -> Result<OwnershipAtomState, ProvenanceError> {
+        self.states
+            .get(atom)
+            .and_then(|state| *state)
+            .ok_or(ProvenanceError::UnknownAtom(atom))
+    }
+
+    pub fn consume(
+        &mut self,
+        atom: OwnershipAtomId,
+        site: OwnershipUseSite,
+    ) -> Result<(), ProvenanceError> {
+        match self.state(atom)? {
+            OwnershipAtomState::Owned { .. } => {
+                self.states[atom] = Some(OwnershipAtomState::Consumed { site });
+                Ok(())
+            }
+            OwnershipAtomState::Consumed { .. } => Err(ProvenanceError::AlreadyConsumed(atom)),
+            OwnershipAtomState::Borrowed { .. } | OwnershipAtomState::ImmortalStatic => {
+                Err(ProvenanceError::NotOwned(atom))
+            }
+        }
+    }
+
+    pub fn retain(
+        &mut self,
+        provenance: &mut OwnershipProvenance,
+        source: OwnershipAtomId,
+    ) -> Result<OwnershipAtomId, ProvenanceError> {
+        match self.state(source)? {
+            OwnershipAtomState::Owned { .. }
+            | OwnershipAtomState::Borrowed { .. }
+            | OwnershipAtomState::ImmortalStatic => {}
+            OwnershipAtomState::Consumed { .. } => {
+                return Err(ProvenanceError::AlreadyConsumed(source));
+            }
+        }
+        let representation = provenance.atoms[source].representation;
+        let result = provenance.create_owned_atom(representation, OwnershipAtomSource::Retain);
+        let token = match provenance.atoms[result].origin {
+            OwnershipAtomOrigin::Owned { token, .. } => token,
+            _ => unreachable!(),
+        };
+        self.states[result] = Some(OwnershipAtomState::Owned { token });
+        Ok(result)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct OwnershipProvenance {
+    pub bundles: PrimaryMap<ValueBundleId, ValueBundleRecord>,
+    pub atoms: PrimaryMap<OwnershipAtomId, OwnershipAtom>,
+    pub tokens: PrimaryMap<OwnershipTokenId, OwnershipToken>,
+    pub regions: PrimaryMap<BorrowRegionId, BorrowRegion>,
+    pub phis: PrimaryMap<OwnershipPhiId, OwnershipPhi>,
+    pub cleanup_plans: CleanupPlanTable,
+}
+
+impl OwnershipProvenance {
+    pub fn new() -> Self {
+        Self {
+            bundles: PrimaryMap::new(),
+            atoms: PrimaryMap::new(),
+            tokens: PrimaryMap::new(),
+            regions: PrimaryMap::new(),
+            phis: PrimaryMap::new(),
+            cleanup_plans: CleanupPlanTable::default(),
+        }
+    }
+
+    pub fn record_bundle(
+        &mut self,
+        values: SmallVec<[ValueId; 4]>,
+        representation: RepresentationId,
+        ownership_atom: Option<OwnershipAtomId>,
+    ) -> ValueBundleId {
+        self.bundles.push(ValueBundleRecord {
+            values,
+            representation,
+            ownership_atom: ownership_atom.into(),
+        })
+    }
+
+    pub fn create_owned_atom(
+        &mut self,
+        representation: RepresentationId,
+        source: OwnershipAtomSource,
+    ) -> OwnershipAtomId {
+        let token = self.tokens.push(OwnershipToken { source });
+        self.atoms.push(OwnershipAtom {
+            representation,
+            origin: OwnershipAtomOrigin::Owned { token, source },
+        })
+    }
+
+    pub fn create_borrowed_atom(
+        &mut self,
+        representation: RepresentationId,
+        root: BorrowRoot,
+        parent: Option<BorrowRegionId>,
+        origin: BorrowOrigin,
+    ) -> OwnershipAtomId {
+        let region = self.regions.push(BorrowRegion {
+            root,
+            parent: parent.into(),
+            origin,
+        });
+        self.atoms.push(OwnershipAtom {
+            representation,
+            origin: OwnershipAtomOrigin::Borrowed { region },
+        })
+    }
+
+    pub fn create_borrowed_atom_for_region(
+        &mut self,
+        representation: RepresentationId,
+        region: BorrowRegionId,
+    ) -> OwnershipAtomId {
+        debug_assert!(self.regions.get(region).is_some());
+        self.atoms.push(OwnershipAtom {
+            representation,
+            origin: OwnershipAtomOrigin::Borrowed { region },
+        })
+    }
+
+    pub fn create_static_atom(&mut self, representation: RepresentationId) -> OwnershipAtomId {
+        self.atoms.push(OwnershipAtom {
+            representation,
+            origin: OwnershipAtomOrigin::ImmortalStatic,
+        })
+    }
+
+    pub fn create_owned_phi(
+        &mut self,
+        representation: RepresentationId,
+        incoming: SmallVec<[(BlockId, OwnershipAtomId); 2]>,
+    ) -> OwnershipAtomId {
+        let phi = OwnershipPhiId::from_u32(self.phis.len() as u32);
+        let result = self.create_owned_atom(representation, OwnershipAtomSource::OwnershipPhi(phi));
+        let actual = self.phis.push(OwnershipPhi { result, incoming });
+        debug_assert_eq!(actual, phi);
+        result
+    }
+
+    pub fn validate_borrow_live(
+        &self,
+        region: BorrowRegionId,
+        frame: &OwnershipFrame,
+    ) -> Result<(), ProvenanceError> {
+        let data = self
+            .regions
+            .get(region)
+            .ok_or(ProvenanceError::UnknownRegion(region))?;
+        if let Some(parent) = data.parent.expand() {
+            self.validate_borrow_live(parent, frame)?;
+        }
+        match data.root {
+            BorrowRoot::OwnedAtom(root) => match frame.state(root)? {
+                OwnershipAtomState::Owned { .. } | OwnershipAtomState::ImmortalStatic => Ok(()),
+                OwnershipAtomState::Consumed { .. } => {
+                    Err(ProvenanceError::DeadBorrow { region, root })
+                }
+                OwnershipAtomState::Borrowed { .. } => {
+                    Err(ProvenanceError::InvalidBorrowRoot(root))
+                }
+            },
+            BorrowRoot::ImmortalStatic | BorrowRoot::ExternalParameter { .. } => Ok(()),
+        }
+    }
+
+    pub fn validate_bundle_shapes(
+        &self,
+        representations: &crate::lir::module::RepresentationTable,
+    ) -> Result<(), ProvenanceError> {
+        for (bundle, data) in self.bundles.iter() {
+            let atom = data.ownership_atom.expand();
+            match representations.ownership_shape(data.representation) {
+                crate::lir::module::OwnershipShape::Trivial if atom.is_some() => {
+                    return Err(ProvenanceError::TrivialBundleHasAtom(bundle));
+                }
+                crate::lir::module::OwnershipShape::Trivial => {}
+                _ => {
+                    let atom = atom.ok_or(ProvenanceError::ManagedBundleHasNoAtom(bundle))?;
+                    if self.atoms[atom].representation != data.representation {
+                        return Err(ProvenanceError::BundleAtomRepresentationMismatch {
+                            bundle,
+                            atom,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Default for OwnershipProvenance {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ProvenanceError {
+    #[error("unknown ownership atom {0:?}")]
+    UnknownAtom(OwnershipAtomId),
+    #[error("ownership atom {0:?} is not owned")]
+    NotOwned(OwnershipAtomId),
+    #[error("ownership atom {0:?} has already been consumed")]
+    AlreadyConsumed(OwnershipAtomId),
+    #[error("unknown borrow region {0:?}")]
+    UnknownRegion(BorrowRegionId),
+    #[error("borrow region {region:?} is invalid because root {root:?} was consumed")]
+    DeadBorrow {
+        region: BorrowRegionId,
+        root: OwnershipAtomId,
+    },
+    #[error("borrow root {0:?} is not an owned or immortal atom")]
+    InvalidBorrowRoot(OwnershipAtomId),
+    #[error("trivial value bundle {0:?} has an ownership atom")]
+    TrivialBundleHasAtom(ValueBundleId),
+    #[error("managed value bundle {0:?} has no ownership atom")]
+    ManagedBundleHasNoAtom(ValueBundleId),
+    #[error("value bundle {bundle:?} and ownership atom {atom:?} disagree on representation")]
+    BundleAtomRepresentationMismatch {
+        bundle: ValueBundleId,
+        atom: OwnershipAtomId,
+    },
+}
+
+const _: () = assert!(std::mem::size_of::<PackedOption<OwnershipAtomId>>() == 4);
+const _: () = assert!(std::mem::size_of::<PackedOption<BorrowRegionId>>() == 4);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn representation() -> RepresentationId {
+        RepresentationId::from_u32(9)
+    }
+
+    #[test]
+    fn branch_frames_do_not_mutate_global_atom_state() {
+        let mut provenance = OwnershipProvenance::new();
+        let atom =
+            provenance.create_owned_atom(representation(), OwnershipAtomSource::Parameter(0));
+        let frame = OwnershipFrame::from_provenance(&provenance);
+        let mut moved_path = frame.clone();
+        moved_path
+            .consume(atom, OwnershipUseSite::Terminator(BlockId::from_u32(1)))
+            .unwrap();
+
+        assert!(matches!(
+            moved_path.state(atom).unwrap(),
+            OwnershipAtomState::Consumed { .. }
+        ));
+        assert!(matches!(
+            frame.state(atom).unwrap(),
+            OwnershipAtomState::Owned { .. }
+        ));
+        assert!(matches!(
+            provenance.atoms[atom].origin,
+            OwnershipAtomOrigin::Owned { .. }
+        ));
+    }
+
+    #[test]
+    fn retain_creates_a_distinct_logical_owner_for_the_same_values() {
+        let mut provenance = OwnershipProvenance::new();
+        let source =
+            provenance.create_owned_atom(representation(), OwnershipAtomSource::Parameter(0));
+        let values = smallvec::smallvec![ValueId::from_u32(3)];
+        let source_bundle =
+            provenance.record_bundle(values.clone(), representation(), Some(source));
+        let mut frame = OwnershipFrame::from_provenance(&provenance);
+        let retained = frame.retain(&mut provenance, source).unwrap();
+        let retained_bundle = provenance.record_bundle(values, representation(), Some(retained));
+
+        assert_ne!(source, retained);
+        assert_eq!(
+            provenance.bundles[source_bundle].values,
+            provenance.bundles[retained_bundle].values
+        );
+        assert_ne!(
+            provenance.bundles[source_bundle].ownership_atom,
+            provenance.bundles[retained_bundle].ownership_atom
+        );
+    }
+
+    #[test]
+    fn consuming_a_root_invalidates_its_borrow_region() {
+        let mut provenance = OwnershipProvenance::new();
+        let root =
+            provenance.create_owned_atom(representation(), OwnershipAtomSource::Parameter(0));
+        let borrowed = provenance.create_borrowed_atom(
+            representation(),
+            BorrowRoot::OwnedAtom(root),
+            None,
+            BorrowOrigin::EnvironmentField {
+                owner_atom: root,
+                capture: 1,
+                component: 1,
+            },
+        );
+        let OwnershipAtomOrigin::Borrowed { region } = provenance.atoms[borrowed].origin else {
+            unreachable!()
+        };
+        let mut frame = OwnershipFrame::from_provenance(&provenance);
+        provenance.validate_borrow_live(region, &frame).unwrap();
+        frame
+            .consume(root, OwnershipUseSite::Terminator(BlockId::from_u32(2)))
+            .unwrap();
+        assert_eq!(
+            provenance.validate_borrow_live(region, &frame),
+            Err(ProvenanceError::DeadBorrow { region, root })
+        );
+    }
+
+    #[test]
+    fn cleanup_plan_identity_includes_action_order() {
+        let mut plans = CleanupPlanTable::default();
+        let atom0 = OwnershipAtomId::from_u32(0);
+        let atom1 = OwnershipAtomId::from_u32(1);
+        let first = plans.intern([
+            CleanupAction::ReleaseAtom(atom1),
+            CleanupAction::ReleaseAtom(atom0),
+        ]);
+        let same = plans.intern([
+            CleanupAction::ReleaseAtom(atom1),
+            CleanupAction::ReleaseAtom(atom0),
+        ]);
+        let reversed = plans.intern([
+            CleanupAction::ReleaseAtom(atom0),
+            CleanupAction::ReleaseAtom(atom1),
+        ]);
+        assert_eq!(first, same);
+        assert_ne!(first, reversed);
+    }
+}

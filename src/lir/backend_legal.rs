@@ -2,7 +2,9 @@ use crate::compiler::lowering_plan::RepresentationId;
 use crate::compiler::target_layout::{
     SelectedTarget, TargetLayoutFingerprint, align_up, fingerprint_layout,
 };
-use crate::lir::function::{FunctionOrigin, LirCallingConvention, NativeEnvironmentOrigin};
+use crate::lir::function::{
+    FunctionOrigin, LirCallingConvention, NativeEnvironmentOrigin, ValueOwnership,
+};
 use crate::lir::ids::{
     AbiSignatureId, BackendBlockId, BackendInstId, BackendValueId, CaptureFieldId, ClosureLayoutId,
     LirFunctionId, RcAllocationDescriptorId, StackEnvironmentSlot, StaticEnvironmentId,
@@ -403,6 +405,9 @@ pub enum BackendValueKind {
 pub struct BackendValueData {
     pub representation: RepresentationId,
     pub kind: BackendValueKind,
+    pub ownership: ValueOwnership,
+    pub ownership_atom:
+        cranelift_entity::packed_option::PackedOption<crate::lir::ids::OwnershipAtomId>,
     pub definition: BackendValueDefinition,
     pub provenance: SourceAnchor,
 }

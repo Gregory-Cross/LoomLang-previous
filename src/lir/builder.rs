@@ -69,6 +69,7 @@ impl<'a> LirFunctionBuilder<'a> {
                 representation: *repr,
                 lir_type: lir_type.clone(),
                 ownership,
+                ownership_atom: cranelift_entity::packed_option::PackedOption::default(),
                 environment_origin,
                 definition,
                 provenance: provenance.clone(),
@@ -97,6 +98,7 @@ impl<'a> LirFunctionBuilder<'a> {
             representation,
             lir_type,
             ownership: ValueOwnership::Trivial,
+            ownership_atom: cranelift_entity::packed_option::PackedOption::default(),
             environment_origin: None,
             definition: ValueDefinition::BlockParameter { block, index: idx },
             provenance,
@@ -120,6 +122,10 @@ impl<'a> LirFunctionBuilder<'a> {
     }
 
     pub fn function(&self) -> &LirFunction {
+        self.func
+    }
+
+    pub(crate) fn function_mut(&mut self) -> &mut LirFunction {
         self.func
     }
 

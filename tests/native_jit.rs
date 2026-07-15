@@ -89,6 +89,21 @@ fn lower(case: &str) -> Loom::lir::LirModule {
     let mut unclassified = Linker::new().link_unclassified(&path).unwrap();
     let fixture = structures();
     let definitions = unclassified.module.definitions.keys().collect::<Vec<_>>();
+    let shared_callable_helper = (case == "wrap_shared")
+        .then(|| {
+            unclassified
+                .module
+                .definitions
+                .iter()
+                .find(|(_, definition)| definition.name == "use_twice")
+                .and_then(|(_, definition)| {
+                    match unclassified.module.graph.get_node(definition.root) {
+                        Some(MonoCatNode::CatCurry { func, .. }) => Some(*func),
+                        _ => None,
+                    }
+                })
+        })
+        .flatten();
     for definition in definitions {
         let data = &unclassified.module.definitions[definition];
         let iterate_source = match unclassified.module.graph.get_node(data.root) {
@@ -117,22 +132,26 @@ fn lower(case: &str) -> Loom::lir::LirModule {
             },
             _ => false,
         };
-        let source = iterate_source.unwrap_or_else(|| match data.kind {
-            DefinitionKind::GlobalInitializer => fixture.unit,
-            DefinitionKind::Closure if accepts_callable => fixture.closure_and_closure,
-            DefinitionKind::Closure => match data.user_parameter_count {
-                1 => fixture.closure_and_i64,
-                2 => fixture.closure_and_two_i64,
-                count => panic!("unsupported closure fixture arity {count}"),
-            },
-            DefinitionKind::Function => match data.user_parameter_count {
-                0 => fixture.unit,
-                1 => fixture.i64,
-                2 => fixture.pair_i64_i64,
-                3 => fixture.tuple_i64_i64_i64,
-                count => panic!("unsupported function fixture arity {count}"),
-            },
-        });
+        let source = if shared_callable_helper == Some(definition) {
+            fixture.closure_and_closure
+        } else {
+            iterate_source.unwrap_or_else(|| match data.kind {
+                DefinitionKind::GlobalInitializer => fixture.unit,
+                DefinitionKind::Closure if accepts_callable => fixture.closure_and_closure,
+                DefinitionKind::Closure => match data.user_parameter_count {
+                    1 => fixture.closure_and_i64,
+                    2 => fixture.closure_and_two_i64,
+                    count => panic!("unsupported closure fixture arity {count}"),
+                },
+                DefinitionKind::Function => match data.user_parameter_count {
+                    0 => fixture.unit,
+                    1 => fixture.i64,
+                    2 => fixture.pair_i64_i64,
+                    3 => fixture.tuple_i64_i64_i64,
+                    count => panic!("unsupported function fixture arity {count}"),
+                },
+            })
+        };
         unclassified.module.definitions[definition].signature = Some(ConcreteMorphismSignature {
             source,
             target: if returns_closure {
@@ -314,6 +333,8 @@ fn append_backend_instruction(
     let result = function.values.push(BackendValueData {
         representation: prototype.representation,
         kind: prototype.kind,
+        ownership: prototype.ownership,
+        ownership_atom: prototype.ownership_atom,
         definition: BackendValueDefinition::InstructionResult {
             instruction,
             index: 0,
@@ -732,6 +753,8 @@ fn jit_call_static_uses_the_declaration_signature() {
     let result = function.values.push(BackendValueData {
         representation,
         kind,
+        ownership: Loom::lir::function::ValueOwnership::Static,
+        ownership_atom: Default::default(),
         definition: BackendValueDefinition::InstructionResult {
             instruction,
             index: 0,
@@ -1043,6 +1066,154 @@ fn jit_oom_branches_before_callable_capture_move() {
 }
 
 #[test]
+fn jit_consumed_callable_is_released_when_outer_allocation_fails() {
+    let module = lower("wrap_consume");
+    let initializer = module
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            matches!(function.origin, FunctionOrigin::Source(_))
+                && function.name == "main"
+                && function.abi_signature.params.is_empty()
+        })
+        .map(|(function, _)| function)
+        .unwrap();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let functions = legal.functions.keys().collect::<Vec<_>>();
+    let artifact = native_jit::compile(legal).unwrap();
+    let main = match artifact.create_closure(initializer, &[]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("main initializer trapped: {trap:?}"),
+    };
+
+    let partially_applied = match main.invoke_closure(&[NativeScalar::I64(5)]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("partial application trapped: {trap:?}"),
+    };
+
+    // During the second application, the first allocation publishes the inner
+    // callable. The second is the outer environment that would consume it.
+    artifact.fail_allocation_after(1);
+    let outcome = partially_applied.invoke(&[NativeScalar::I64(3)]).unwrap();
+    assert!(
+        matches!(
+            outcome,
+            ExecutionOutcome::Trapped(NativeTrapCode::OutOfMemory)
+        ),
+        "unexpected outcome {outcome:?}: {:?}",
+        artifact.runtime_state(),
+    );
+
+    let state = artifact.runtime_state();
+    assert_eq!(
+        state
+            .events
+            .iter()
+            .filter(|event| matches!(event, NormalizedOwnershipEvent::TransferField { .. }))
+            .count(),
+        0,
+        "OOM must occur before ownership transfer"
+    );
+    assert_eq!(
+        state
+            .events
+            .iter()
+            .filter(|event| matches!(event, NormalizedOwnershipEvent::Release { .. }))
+            .count(),
+        1,
+        "the callee owns and must release the consumed inner callable"
+    );
+    assert!(
+        artifact
+            .runtime_state()
+            .events
+            .iter()
+            .any(|event| matches!(event, NormalizedOwnershipEvent::Free { .. }))
+    );
+    assert_eq!(
+        state.live_objects, 1,
+        "only the partial-application root remains"
+    );
+    assert_eq!(state.live_roots, 1);
+    assert!(
+        functions
+            .into_iter()
+            .filter_map(|function| artifact.audit(function))
+            .any(|audit| audit.cleanup_releases == 1)
+    );
+    drop(partially_applied);
+    drop(main);
+    assert_eq!(artifact.runtime_state().live_objects, 0);
+    assert_eq!(artifact.runtime_state().live_roots, 0);
+}
+
+#[test]
+fn jit_shared_callable_retains_wrapper_alias_and_preserves_original() {
+    let module = lower("wrap_shared");
+    let initializer = module
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            matches!(function.origin, FunctionOrigin::Source(_))
+                && function.name == "main"
+                && function.abi_signature.params.is_empty()
+        })
+        .map(|(function, _)| function)
+        .unwrap();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let functions = legal.functions.keys().collect::<Vec<_>>();
+    let artifact = native_jit::compile(legal).unwrap();
+    let main = match artifact.create_closure(initializer, &[]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("main initializer trapped: {trap:?}"),
+    };
+    let partially_applied = match main.invoke_closure(&[NativeScalar::I64(5)]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("partial application trapped: {trap:?}"),
+    };
+
+    assert_eq!(
+        partially_applied.invoke(&[NativeScalar::I64(3)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(16)])
+    );
+    let state = artifact.runtime_state();
+    assert_eq!(
+        state
+            .events
+            .iter()
+            .filter(|event| matches!(event, NormalizedOwnershipEvent::Retain { .. }))
+            .count(),
+        1,
+        "the stored alias must own one retained reference"
+    );
+    assert!(
+        functions
+            .into_iter()
+            .filter_map(|function| artifact.audit(function))
+            .any(|audit| audit.retains == 1)
+    );
+    assert_eq!(
+        state.live_objects, 1,
+        "the partial-application root remains live"
+    );
+    assert_eq!(state.live_roots, 1);
+    drop(partially_applied);
+    drop(main);
+    assert_eq!(artifact.runtime_state().live_objects, 0);
+    assert_eq!(artifact.runtime_state().live_roots, 0);
+}
+
+#[test]
 fn jit_make_adder_isolates_environments_and_reports_oom_through_status() {
     let module = lower("heap_make_adder");
     let initializer = module
@@ -1140,6 +1311,8 @@ fn jit_propagates_trap_status_through_call_static() {
     let result = function.values.push(BackendValueData {
         representation,
         kind,
+        ownership: Loom::lir::function::ValueOwnership::Trivial,
+        ownership_atom: Default::default(),
         definition: BackendValueDefinition::InstructionResult {
             instruction,
             index: 0,

@@ -270,6 +270,8 @@ fn append_parameter(
     let value = output.values.push(BackendValueData {
         representation: data.representation,
         kind,
+        ownership: data.ownership,
+        ownership_atom: data.ownership_atom,
         definition: BackendValueDefinition::BlockParameter { block, index },
         provenance: data.provenance.clone(),
     });
@@ -299,6 +301,8 @@ fn append_instruction(
             output.values.push(BackendValueData {
                 representation: *representation,
                 kind: *kind,
+                ownership: ValueOwnership::Trivial,
+                ownership_atom: Default::default(),
                 definition: BackendValueDefinition::InstructionResult {
                     instruction,
                     index: index as u16,
@@ -344,7 +348,7 @@ fn translate_instruction(
             })
             .collect::<Result<Vec<_>, LegalizationError>>()?;
         let results = append_instruction(output, block, operation, &specs, p.clone());
-        map_results(data, &results, maps)?;
+        map_results(source, data, &results, output, maps)?;
         Ok(())
     };
 
@@ -654,6 +658,10 @@ fn translate_instruction(
                                     )],
                                     p.clone(),
                                 )[0];
+                                output.values[value].ownership =
+                                    source.values[old_capture].ownership;
+                                output.values[value].ownership_atom =
+                                    source.values[old_capture].ownership_atom;
                             }
                             let operation = match field.ownership {
                                 FieldOwnership::Owned => BackendInstruction::StoreOwnedCapture {
@@ -700,6 +708,9 @@ fn translate_instruction(
                 }
                 EnvironmentStorageClass::None => unreachable!(),
             };
+            output.values[environment].ownership = source.values[data.results[0]].ownership;
+            output.values[environment].ownership_atom =
+                source.values[data.results[0]].ownership_atom;
             let callable = append_instruction(
                 output,
                 block,
@@ -715,6 +726,8 @@ fn translate_instruction(
                 )],
                 p.clone(),
             )[0];
+            output.values[callable].ownership = source.values[data.results[0]].ownership;
+            output.values[callable].ownership_atom = source.values[data.results[0]].ownership_atom;
             maps.values[data.results[0]] = Some(callable);
         }
         Instruction::LoadCapture {
@@ -740,6 +753,8 @@ fn translate_instruction(
                 )],
                 p.clone(),
             )[0];
+            output.values[value].ownership = source.values[data.results[0]].ownership;
+            output.values[value].ownership_atom = source.values[data.results[0]].ownership_atom;
             maps.values[data.results[0]] = Some(value);
         }
         Instruction::LoadCapture {
@@ -797,21 +812,26 @@ fn translate_instruction(
                     }
                     ty => BackendValueKind::Scalar(*ty),
                 };
-                loaded.push(
-                    append_instruction(
-                        output,
-                        block,
-                        BackendInstruction::LoadEnvironmentField {
-                            environment,
-                            layout: plan.layout,
-                            field: schema_field.field,
-                            offset: schema_field.offset,
-                            representation: schema_field.stored_representation,
-                        },
-                        &[(schema_field.stored_representation, kind)],
-                        p.clone(),
-                    )[0],
-                );
+                let loaded_component = append_instruction(
+                    output,
+                    block,
+                    BackendInstruction::LoadEnvironmentField {
+                        environment,
+                        layout: plan.layout,
+                        field: schema_field.field,
+                        offset: schema_field.offset,
+                        representation: schema_field.stored_representation,
+                    },
+                    &[(schema_field.stored_representation, kind)],
+                    p.clone(),
+                )[0];
+                if *ty == LirType::EnvironmentRef {
+                    output.values[loaded_component].ownership =
+                        source.values[data.results[0]].ownership;
+                    output.values[loaded_component].ownership_atom =
+                        source.values[data.results[0]].ownership_atom;
+                }
+                loaded.push(loaded_component);
             }
             let value = match loaded.as_slice() {
                 [value] => *value,
@@ -846,6 +866,8 @@ fn translate_instruction(
                     ));
                 }
             };
+            output.values[value].ownership = source.values[data.results[0]].ownership;
+            output.values[value].ownership_atom = source.values[data.results[0]].ownership_atom;
             maps.values[data.results[0]] = Some(value);
         }
         Instruction::Retain { value } => {
@@ -880,6 +902,8 @@ fn translate_instruction(
                 )],
                 p.clone(),
             )[0];
+            output.values[retained].ownership = source.values[data.results[0]].ownership;
+            output.values[retained].ownership_atom = source.values[data.results[0]].ownership_atom;
             let result = if let Some(code) = code {
                 append_instruction(
                     output,
@@ -899,6 +923,8 @@ fn translate_instruction(
             } else {
                 retained
             };
+            output.values[result].ownership = source.values[data.results[0]].ownership;
+            output.values[result].ownership_atom = source.values[data.results[0]].ownership_atom;
             maps.values[data.results[0]] = Some(result);
         }
         Instruction::Release { value } => {
@@ -943,6 +969,8 @@ fn translate_instruction(
                 &[(source.values[data.results[0]].representation, result_kind)],
                 p.clone(),
             )[0];
+            output.values[result].ownership = source.values[data.results[0]].ownership;
+            output.values[result].ownership_atom = source.values[data.results[0]].ownership_atom;
             maps.values[data.results[0]] = Some(result);
         }
     }
@@ -997,8 +1025,10 @@ fn deferred_heap_retain_results(
 }
 
 fn map_results(
+    function: &crate::lir::function::LirFunction,
     source: &crate::lir::inst::InstructionData,
     results: &[BackendValueId],
+    output: &mut BackendLegalFunction,
     maps: &mut FunctionMaps,
 ) -> Result<(), LegalizationError> {
     if source.results.len() != results.len() {
@@ -1007,6 +1037,8 @@ fn map_results(
         ));
     }
     for (&old, &new) in source.results.iter().zip(results) {
+        output.values[new].ownership = function.values[old].ownership;
+        output.values[new].ownership_atom = function.values[old].ownership_atom;
         maps.values[old] = Some(new);
     }
     Ok(())
@@ -1064,16 +1096,21 @@ fn environment_operand(
     match output.values[value].kind {
         BackendValueKind::PublishedEnvironment { .. }
         | BackendValueKind::DroppingEnvironment { .. } => Ok(value),
-        BackendValueKind::Callable { origin } => Ok(append_instruction(
-            output,
-            block,
-            BackendInstruction::CallableEnvironment { callable: value },
-            &[(
-                module.representations.builtins.managed_environment,
-                BackendValueKind::PublishedEnvironment { origin },
-            )],
-            provenance,
-        )[0]),
+        BackendValueKind::Callable { origin } => {
+            let environment = append_instruction(
+                output,
+                block,
+                BackendInstruction::CallableEnvironment { callable: value },
+                &[(
+                    module.representations.builtins.managed_environment,
+                    BackendValueKind::PublishedEnvironment { origin },
+                )],
+                provenance,
+            )[0];
+            output.values[environment].ownership = output.values[value].ownership;
+            output.values[environment].ownership_atom = output.values[value].ownership_atom;
+            Ok(environment)
+        }
         _ => Err(LegalizationError::Internal(format!(
             "value {old:?} is not an environment or callable"
         ))),

@@ -75,3 +75,33 @@ entity_impl!(RcAllocationDescriptorId, "rc_descriptor");
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct StaticEnvironmentId(u32);
 entity_impl!(StaticEnvironmentId, "static_environment");
+
+/// Stable identity for one logical SSA value bundle. A bundle may contain
+/// several physical values, but ownership applies to the bundle as a whole.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ValueBundleId(u32);
+entity_impl!(ValueBundleId, "value_bundle");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OwnershipAtomId(u32);
+entity_impl!(OwnershipAtomId, "ownership_atom");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OwnershipTokenId(u32);
+entity_impl!(OwnershipTokenId, "ownership_token");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BorrowRegionId(u32);
+entity_impl!(BorrowRegionId, "borrow_region");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OwnershipPhiId(u32);
+entity_impl!(OwnershipPhiId, "ownership_phi");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CleanupPlanId(u32);
+entity_impl!(CleanupPlanId, "cleanup_plan");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RawEnvironmentId(u32);
+entity_impl!(RawEnvironmentId, "raw_environment");

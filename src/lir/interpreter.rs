@@ -1353,6 +1353,7 @@ mod tests {
             representation: cranelift_entity::EntityRef::new(0),
             lir_type: LirType::I64,
             ownership: crate::lir::function::ValueOwnership::Trivial,
+            ownership_atom: Default::default(),
             environment_origin: None,
             provenance: SourceAnchor::default(),
         });
@@ -1369,6 +1370,7 @@ mod tests {
             representation: cranelift_entity::EntityRef::new(0),
             lir_type: LirType::I64,
             ownership: crate::lir::function::ValueOwnership::Trivial,
+            ownership_atom: Default::default(),
             environment_origin: None,
             provenance: SourceAnchor::default(),
         });
@@ -1389,6 +1391,7 @@ mod tests {
             representation: cranelift_entity::EntityRef::new(0),
             lir_type: LirType::I64,
             ownership: crate::lir::function::ValueOwnership::Trivial,
+            ownership_atom: Default::default(),
             environment_origin: None,
             provenance: SourceAnchor::default(),
         });
@@ -1413,6 +1416,7 @@ mod tests {
             representation: cranelift_entity::EntityRef::new(0),
             lir_type: LirType::I64,
             ownership: crate::lir::function::ValueOwnership::Trivial,
+            ownership_atom: Default::default(),
             environment_origin: None,
             provenance: SourceAnchor::default(),
         });
@@ -1437,6 +1441,7 @@ mod tests {
             representation: cranelift_entity::EntityRef::new(0),
             lir_type: LirType::I64,
             ownership: crate::lir::function::ValueOwnership::Trivial,
+            ownership_atom: Default::default(),
             environment_origin: None,
             provenance: SourceAnchor::default(),
         });
@@ -1457,6 +1462,7 @@ mod tests {
             representation: cranelift_entity::EntityRef::new(0),
             lir_type: LirType::I64,
             ownership: crate::lir::function::ValueOwnership::Trivial,
+            ownership_atom: Default::default(),
             environment_origin: None,
             provenance: SourceAnchor::default(),
         });

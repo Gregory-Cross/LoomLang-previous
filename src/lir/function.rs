@@ -1,5 +1,5 @@
 use crate::compiler::lowering_plan::RepresentationId;
-use crate::lir::ids::{BlockId, ClosureLayoutId, DropPlanId, InstId, ValueId};
+use crate::lir::ids::{BlockId, ClosureLayoutId, DropPlanId, InstId, OwnershipAtomId, ValueId};
 use crate::lir::inst::{InstructionData, TerminatorData};
 use crate::lir::types::{AbiSignature, ConcreteMorphismSignature, LirType};
 use crate::pcg::arena::SourceAnchor;
@@ -18,6 +18,7 @@ pub struct LirFunction {
     pub blocks: PrimaryMap<BlockId, LirBlock>,
     pub instructions: PrimaryMap<InstId, InstructionData>,
     pub values: PrimaryMap<ValueId, ValueData>,
+    pub ownership_provenance: crate::lir::provenance::OwnershipProvenance,
 
     pub entry_block: Option<BlockId>,
 }
@@ -40,6 +41,7 @@ impl LirFunction {
             blocks: PrimaryMap::new(),
             instructions: PrimaryMap::new(),
             values: PrimaryMap::new(),
+            ownership_provenance: crate::lir::provenance::OwnershipProvenance::new(),
             entry_block: None,
         }
     }
@@ -66,6 +68,7 @@ impl LirFunction {
             blocks: PrimaryMap::new(),
             instructions: PrimaryMap::new(),
             values: PrimaryMap::new(),
+            ownership_provenance: crate::lir::provenance::OwnershipProvenance::new(),
             entry_block: None,
         }
     }
@@ -123,6 +126,9 @@ pub struct ValueData {
     /// whichever instruction happened to define the value.
     pub lir_type: LirType,
     pub ownership: ValueOwnership,
+    /// Stable logical ownership identity. The native values may alias another
+    /// bundle's registers, so pointer identity is never used as provenance.
+    pub ownership_atom: cranelift_entity::packed_option::PackedOption<OwnershipAtomId>,
     pub environment_origin: Option<NativeEnvironmentOrigin>,
     pub definition: ValueDefinition,
     pub provenance: SourceAnchor,

@@ -114,6 +114,8 @@ pub struct NativeFunctionAudit {
     pub stack_environment_publications: usize,
     pub stack_environment_ends: usize,
     pub trap_cleanup_ends: usize,
+    pub cleanup_landing_pads: usize,
+    pub cleanup_releases: usize,
     pub capture_stores: usize,
     pub capture_loads: usize,
     pub heap_allocations: usize,
@@ -187,6 +189,14 @@ impl JitArtifact {
 
     pub fn fail_next_allocation(&self) {
         self.inner.runtime.fail_next_allocation();
+    }
+
+    /// Test hook: allow `successful_allocations` allocations, then make the
+    /// following allocation report `OutOfMemory` through Loom's status ABI.
+    pub fn fail_allocation_after(&self, successful_allocations: usize) {
+        self.inner
+            .runtime
+            .fail_allocation_after(successful_allocations);
     }
 
     pub fn set_debug_drop_depth_limit(&self, limit: Option<usize>) {

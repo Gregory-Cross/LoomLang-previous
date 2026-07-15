@@ -616,6 +616,7 @@ mod tests {
             representation: RepresentationId::from_u32(8),
             lir_type: LirType::EnvironmentRef,
             ownership: ValueOwnership::Static,
+            ownership_atom: Default::default(),
             environment_origin: None,
             definition: crate::lir::function::ValueDefinition::BlockParameter {
                 block: source,
@@ -627,6 +628,7 @@ mod tests {
             representation: RepresentationId::from_u32(9),
             lir_type: LirType::EnvironmentRef,
             ownership: ValueOwnership::Static,
+            ownership_atom: Default::default(),
             environment_origin: None,
             definition: crate::lir::function::ValueDefinition::BlockParameter {
                 block: target,
