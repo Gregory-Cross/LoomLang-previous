@@ -1,6 +1,6 @@
 use Loom::codegen::native_jit::{
     self, ExecutionOutcome, NativeClosureOutcome, NativeRootDisposition, NativeScalar,
-    NativeTrapCode,
+    NativeTrapCode, NormalizedOwnershipEvent,
 };
 use Loom::compiler::linker::Linker;
 use Loom::compiler::representation_classifier::{
@@ -14,7 +14,7 @@ use Loom::lir::backend_legal::{
 };
 use Loom::lir::function::FunctionOrigin;
 use Loom::lir::inst::IntCondition;
-use Loom::lir::interpreter::{Interpreter, RuntimeValue};
+use Loom::lir::interpreter::{Interpreter, OwnershipEvent, RuntimeValue};
 use Loom::lir::types::ConcreteMorphismSignature;
 use Loom::lir::validated::OwnershipValidatedLirModule;
 use Loom::pcg::arena::{MonoCatGraph, SourceAnchor};
@@ -30,6 +30,7 @@ struct Structures {
     closure: StructureId,
     closure_and_i64: StructureId,
     closure_and_two_i64: StructureId,
+    closure_and_closure: StructureId,
     pair_i64_i64: StructureId,
     tuple_i64_i64_i64: StructureId,
 }
@@ -47,6 +48,9 @@ fn structures() -> Structures {
     let closure_and_two_i64 = graph.nodes.push(ConcreteStructure::Product {
         fields: smallvec::smallvec![closure, i64, i64],
     });
+    let closure_and_closure = graph.nodes.push(ConcreteStructure::Product {
+        fields: smallvec::smallvec![closure, closure],
+    });
     let pair_i64_i64 = graph.nodes.push(ConcreteStructure::Product {
         fields: smallvec::smallvec![i64, i64],
     });
@@ -60,6 +64,7 @@ fn structures() -> Structures {
         closure,
         closure_and_i64,
         closure_and_two_i64,
+        closure_and_closure,
         pair_i64_i64,
         tuple_i64_i64_i64,
     }
@@ -84,8 +89,23 @@ fn lower(case: &str) -> Loom::lir::LirModule {
             unclassified.module.graph.get_node(data.root),
             Some(MonoCatNode::CatCurry { .. } | MonoCatNode::CatFix { .. })
         );
+        let accepts_callable = match unclassified.module.graph.get_node(data.root) {
+            Some(MonoCatNode::CatCurry { func, .. }) => match unclassified
+                .module
+                .graph
+                .get_node(unclassified.module.definitions[*func].root)
+            {
+                Some(MonoCatNode::CatEval { closure, .. }) => !matches!(
+                    unclassified.module.graph.get_node(*closure),
+                    Some(MonoCatNode::CatConstant(_))
+                ),
+                _ => false,
+            },
+            _ => false,
+        };
         let source = iterate_source.unwrap_or_else(|| match data.kind {
             DefinitionKind::GlobalInitializer => fixture.unit,
+            DefinitionKind::Closure if accepts_callable => fixture.closure_and_closure,
             DefinitionKind::Closure => match data.user_parameter_count {
                 1 => fixture.closure_and_i64,
                 2 => fixture.closure_and_two_i64,
@@ -160,6 +180,94 @@ fn callable_entry(
         panic!("fixture callable has no function reference")
     };
     (entry, environment)
+}
+
+fn interpreted_heap_adder(
+    module: &Loom::lir::LirModule,
+    captured: i64,
+    arguments: &[i64],
+) -> (Vec<i64>, Vec<NormalizedOwnershipEvent>) {
+    let initializer = module
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            matches!(function.origin, FunctionOrigin::Source(_))
+                && function.abi_signature.params.is_empty()
+        })
+        .map(|(function, _)| function)
+        .unwrap();
+    let mut interpreter = Interpreter::new(module);
+    let initialized = interpreter.call(initializer, &[]).unwrap();
+    let RuntimeValue::Environment(factory_environment) = initialized[0] else {
+        panic!("initializer did not return a closure")
+    };
+    let RuntimeValue::Function(factory) =
+        interpreter.heap.environments[factory_environment].captures[0]
+    else {
+        panic!("factory closure has no code")
+    };
+    let produced = interpreter
+        .call(
+            factory,
+            &[
+                RuntimeValue::Environment(factory_environment),
+                RuntimeValue::I64(captured),
+            ],
+        )
+        .unwrap();
+    let RuntimeValue::Environment(environment) = produced[0] else {
+        panic!("make_adder did not return a closure")
+    };
+    let layout = interpreter.heap.environments[environment].layout;
+    let RuntimeValue::Function(entry) = interpreter.heap.environments[environment].captures[0]
+    else {
+        panic!("returned closure has no code")
+    };
+    let values = arguments
+        .iter()
+        .map(|argument| {
+            let result = interpreter
+                .call(
+                    entry,
+                    &[
+                        RuntimeValue::Environment(environment),
+                        RuntimeValue::I64(*argument),
+                    ],
+                )
+                .unwrap();
+            let RuntimeValue::I64(value) = result[0] else {
+                panic!("returned closure did not produce i64")
+            };
+            value
+        })
+        .collect::<Vec<_>>();
+    interpreter
+        .release_root(&RuntimeValue::Environment(environment))
+        .unwrap();
+    let mut normalized = Vec::new();
+    for event in &interpreter.ownership_events {
+        match event {
+            OwnershipEvent::HeapEnvironmentAllocated { object, .. } if *object == environment => {
+                normalized.push(NormalizedOwnershipEvent::Allocate { object: 0, layout });
+                normalized.push(NormalizedOwnershipEvent::Publish { object: 0 });
+                normalized.extend(
+                    arguments
+                        .iter()
+                        .map(|_| NormalizedOwnershipEvent::Invoke { object: 0 }),
+                );
+            }
+            OwnershipEvent::Released { object } if *object == environment => {
+                normalized.push(NormalizedOwnershipEvent::Release { object: 0 });
+            }
+            OwnershipEvent::EnvironmentDestroyed { object } if *object == environment => {
+                normalized.push(NormalizedOwnershipEvent::DropBegin { object: 0 });
+                normalized.push(NormalizedOwnershipEvent::Free { object: 0 });
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(interpreter.finish().unwrap().live_heap_objects, 0);
+    (values, normalized)
 }
 
 fn compile_case(case: &str) -> (native_jit::JitArtifact, Loom::lir::ids::LirFunctionId) {
@@ -705,6 +813,124 @@ fn native_rejects_overlapping_callable_result_plan() {
         native_jit::compile(legal),
         Err(native_jit::NativeJitError::UnsupportedValueShape(_))
     ));
+}
+
+#[test]
+fn jit_make_adder_uses_owned_heap_root_and_reclaims_it_exactly_once() {
+    let module = lower("heap_make_adder");
+    let (interpreted, interpreter_trace) = interpreted_heap_adder(&module, 5, &[3, 10]);
+    assert_eq!(interpreted, [8, 15]);
+    let initializer = module
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            matches!(function.origin, FunctionOrigin::Source(_))
+                && function.abi_signature.params.is_empty()
+        })
+        .map(|(function, _)| function)
+        .unwrap();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    let make_adder = match artifact.create_closure(initializer, &[]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("initializer trapped: {trap:?}"),
+    };
+    assert_eq!(
+        make_adder.disposition(),
+        NativeRootDisposition::ImmortalStatic
+    );
+
+    let adder = match make_adder.invoke_closure(&[NativeScalar::I64(5)]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("make_adder trapped: {trap:?}"),
+    };
+    assert_eq!(adder.disposition(), NativeRootDisposition::OwnedRcHeap);
+    assert_eq!(artifact.runtime_state().live_objects, 1);
+    assert_eq!(artifact.runtime_state().live_roots, 1);
+    assert_eq!(
+        adder.invoke(&[NativeScalar::I64(3)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(8)])
+    );
+    assert_eq!(
+        adder.invoke(&[NativeScalar::I64(10)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(15)])
+    );
+    drop(adder);
+
+    let state = artifact.runtime_state();
+    assert_eq!(state.live_objects, 0);
+    assert_eq!(state.live_roots, 0);
+    assert_eq!(state.events, interpreter_trace);
+}
+
+#[test]
+fn jit_make_adder_isolates_environments_and_reports_oom_through_status() {
+    let module = lower("heap_make_adder");
+    let initializer = module
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            matches!(function.origin, FunctionOrigin::Source(_))
+                && function.abi_signature.params.is_empty()
+        })
+        .map(|(function, _)| function)
+        .unwrap();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    let make_adder = match artifact.create_closure(initializer, &[]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("initializer trapped: {trap:?}"),
+    };
+    let make = |value| match make_adder
+        .invoke_closure(&[NativeScalar::I64(value)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("make_adder trapped: {trap:?}"),
+    };
+    let add_two = make(2);
+    let add_seven = make(7);
+    assert_eq!(artifact.runtime_state().live_objects, 2);
+    assert_eq!(
+        add_two.invoke(&[NativeScalar::I64(10)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(12)])
+    );
+    assert_eq!(
+        add_seven.invoke(&[NativeScalar::I64(10)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(17)])
+    );
+    drop(add_two);
+    drop(add_seven);
+    assert_eq!(artifact.runtime_state().live_objects, 0);
+
+    artifact.fail_next_allocation();
+    assert!(matches!(
+        make_adder.invoke_closure(&[NativeScalar::I64(99)]).unwrap(),
+        NativeClosureOutcome::Trapped(NativeTrapCode::OutOfMemory)
+    ));
+    let state = artifact.runtime_state();
+    assert_eq!(state.live_objects, 0);
+    assert_eq!(state.live_roots, 0);
+
+    let recovered = make(1);
+    assert_eq!(
+        recovered.invoke(&[NativeScalar::I64(4)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(5)])
+    );
+    drop(recovered);
+    let state = artifact.runtime_state();
+    assert_eq!(state.live_objects, 0);
+    assert_eq!(state.live_roots, 0);
 }
 
 #[test]

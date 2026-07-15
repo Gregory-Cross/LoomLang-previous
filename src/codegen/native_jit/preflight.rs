@@ -37,21 +37,34 @@ pub(crate) fn validate(source: &BackendLegalLirModule) -> NativeJitResult<()> {
     }
 
     for (function_id, function) in source.functions.iter() {
+        if matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
+            continue;
+        }
         validate_function(source, function_id, function)?;
     }
     Ok(())
 }
 
 fn validate_module_scope(source: &BackendLegalLirModule) -> NativeJitResult<()> {
-    if source.descriptors.iter().next().is_some()
-        || source
-            .descriptor_by_layout
-            .iter()
-            .any(|(_, descriptor)| descriptor.is_some())
-    {
-        return Err(NativeJitError::UnsupportedInstruction(
-            "reference-counted environments belong to Sprint 8C".into(),
-        ));
+    for (descriptor_id, descriptor) in source.descriptors.iter() {
+        let layout = source
+            .physical_layouts
+            .get(descriptor.layout)
+            .ok_or_else(|| {
+                NativeJitError::UnsupportedValueShape(format!(
+                    "descriptor {} has no finalized payload layout",
+                    descriptor_id.as_u32()
+                ))
+            })?;
+        if descriptor.payload_size != layout.payload_size
+            || descriptor.payload_alignment != layout.payload_alignment
+            || !descriptor.payload_alignment.is_power_of_two()
+        {
+            return Err(NativeJitError::TargetMismatch(format!(
+                "descriptor {} disagrees with its finalized payload layout",
+                descriptor_id.as_u32()
+            )));
+        }
     }
     if source
         .static_environments
@@ -433,9 +446,9 @@ fn validate_value_representations(
             BackendValueKind::Callable { .. } | BackendValueKind::PublishedEnvironment { .. } => {
                 LirType::EnvironmentRef
             }
-            BackendValueKind::RawStackEnvironment { .. } => LirType::EnvironmentRef,
-            BackendValueKind::RawHeapEnvironment { .. }
-            | BackendValueKind::DroppingEnvironment { .. } => {
+            BackendValueKind::RawStackEnvironment { .. }
+            | BackendValueKind::RawHeapEnvironment { .. } => LirType::EnvironmentRef,
+            BackendValueKind::DroppingEnvironment { .. } => {
                 return Err(NativeJitError::UnsupportedValueShape(format!(
                     "{context} has a storage capability deferred beyond Phase 8B"
                 )));
@@ -733,6 +746,21 @@ fn validate_instruction(
                 &context,
             )?;
         }
+        BackendInstruction::AllocateEnvironment { descriptor } => {
+            source.descriptors.get(*descriptor).ok_or_else(|| {
+                NativeJitError::MissingDeclaration(format!(
+                    "{context} references descriptor {}",
+                    descriptor.as_u32()
+                ))
+            })?;
+            validate_single_result(
+                source,
+                function,
+                instruction,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+        }
         BackendInstruction::StoreOwnedCapture {
             raw,
             representation: stored_representation,
@@ -759,6 +787,22 @@ fn validate_instruction(
             validate_no_results(instruction, &context)?;
         }
         BackendInstruction::PublishStackEnvironment { raw, .. } => {
+            expect_value_types(source, function, *raw, &[LirType::EnvironmentRef], &context)?;
+            validate_single_result(
+                source,
+                function,
+                instruction,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+        }
+        BackendInstruction::PublishHeapEnvironment { raw, descriptor } => {
+            source.descriptors.get(*descriptor).ok_or_else(|| {
+                NativeJitError::MissingDeclaration(format!(
+                    "{context} references descriptor {}",
+                    descriptor.as_u32()
+                ))
+            })?;
             expect_value_types(source, function, *raw, &[LirType::EnvironmentRef], &context)?;
             validate_single_result(
                 source,
@@ -839,6 +883,32 @@ fn validate_instruction(
                 .components
                 .clone();
             validate_single_result(source, function, instruction, &expected, &context)?;
+        }
+        BackendInstruction::Retain { value } => {
+            expect_value_types(
+                source,
+                function,
+                *value,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+            validate_single_result(
+                source,
+                function,
+                instruction,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+        }
+        BackendInstruction::Release { value } => {
+            expect_value_types(
+                source,
+                function,
+                *value,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+            validate_no_results(instruction, &context)?;
         }
         unsupported => {
             return Err(NativeJitError::UnsupportedInstruction(format!(

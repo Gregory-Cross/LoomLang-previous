@@ -19,7 +19,7 @@ use crate::lir::types::{AbiParameterRole, FieldOwnership, LirType};
 use crate::lir::validated::OwnershipValidatedLirModule;
 use cranelift_entity::SecondaryMap;
 use smallvec::SmallVec;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, thiserror::Error)]
 pub enum LegalizationError {
@@ -164,6 +164,7 @@ struct FunctionMaps {
     blocks: SecondaryMap<BlockId, Option<BackendBlockId>>,
     instructions: SecondaryMap<InstId, Option<BackendInstId>>,
     values: SecondaryMap<ValueId, Option<BackendValueId>>,
+    deferred_heap_retains: HashSet<ValueId>,
 }
 
 fn lower_function(
@@ -183,6 +184,7 @@ fn lower_function(
         blocks: SecondaryMap::new(),
         instructions: SecondaryMap::new(),
         values: SecondaryMap::new(),
+        deferred_heap_retains: deferred_heap_retain_results(module, source),
     };
     for (old_block, _) in source.blocks.iter() {
         maps.blocks[old_block] = Some(output.blocks.push(BackendBlock::new()));
@@ -573,7 +575,33 @@ fn translate_instruction(
                         )
                     };
                     for (index, field) in layout.fields.iter().enumerate() {
-                        let value = get(captures[index + 1], maps)?;
+                        let old_capture = captures[index + 1];
+                        let mut value = get(old_capture, maps)?;
+                        if plan_data.storage == EnvironmentStorageClass::RcHeap
+                            && maps.deferred_heap_retains.contains(&old_capture)
+                        {
+                            let retained_origin = match output.values[value].kind {
+                                BackendValueKind::PublishedEnvironment { origin } => origin,
+                                _ => {
+                                    return Err(LegalizationError::Internal(
+                                        "deferred heap retain is not an environment".into(),
+                                    ));
+                                }
+                            };
+                            value = append_instruction(
+                                output,
+                                block,
+                                BackendInstruction::Retain { value },
+                                &[(
+                                    module.representations.builtins.managed_environment,
+                                    BackendValueKind::PublishedEnvironment {
+                                        origin: retained_origin,
+                                    },
+                                )],
+                                p.clone(),
+                            )[0];
+                            maps.values[old_capture] = Some(value);
+                        }
                         if matches!(output.values[value].kind, BackendValueKind::Callable { .. }) {
                             return Err(LegalizationError::CallableCaptureRequiresScalarization);
                         }
@@ -722,6 +750,13 @@ fn translate_instruction(
                 .transpose()?;
             let environment =
                 environment_operand(module, source, output, block, *value, maps, p.clone())?;
+            if maps.deferred_heap_retains.contains(&data.results[0]) {
+                if was_callable {
+                    return Err(LegalizationError::CallableCaptureRequiresScalarization);
+                }
+                maps.values[data.results[0]] = Some(environment);
+                return Ok(());
+            }
             let retained_origin = match output.values[environment].kind {
                 BackendValueKind::PublishedEnvironment { origin } => origin,
                 _ => unreachable!("environment_operand returns a published environment"),
@@ -806,6 +841,35 @@ fn translate_instruction(
     }
     maps.instructions[old_instruction] = output.blocks[block].instructions.last().copied();
     Ok(())
+}
+
+fn deferred_heap_retain_results(
+    module: &LirModule,
+    function: &crate::lir::function::LirFunction,
+) -> HashSet<ValueId> {
+    let mut deferred = HashSet::new();
+    for (_, instruction) in function.instructions.iter() {
+        let Instruction::MakeEnvironment { plan, captures } = &instruction.operation else {
+            continue;
+        };
+        if module.closure_planning.plans[*plan].storage != EnvironmentStorageClass::RcHeap {
+            continue;
+        }
+        for capture in captures.iter().skip(1) {
+            let ValueDefinition::OwnershipAlias { retain, .. } =
+                function.values[*capture].definition
+            else {
+                continue;
+            };
+            if matches!(
+                function.instructions[retain].operation,
+                Instruction::Retain { .. }
+            ) {
+                deferred.insert(*capture);
+            }
+        }
+    }
+    deferred
 }
 
 fn map_results(

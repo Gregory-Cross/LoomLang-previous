@@ -1,8 +1,9 @@
+use super::NativeJitResult;
 use super::abi;
-use super::{NativeJitError, NativeJitResult};
 use crate::lir::backend_legal::BackendLegalLirModule;
 use crate::lir::function::FunctionOrigin;
-use crate::lir::ids::{LirFunctionId, RcAllocationDescriptorId, StaticEnvironmentId};
+use crate::lir::ids::{LirFunctionId, StaticEnvironmentId};
+use cranelift_codegen::ir::{AbiParam, types};
 use cranelift_entity::SecondaryMap;
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 
@@ -12,11 +13,14 @@ use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 pub(crate) struct NativeDeclarations {
     pub(crate) functions: SecondaryMap<LirFunctionId, Option<FuncId>>,
     pub(crate) abis: SecondaryMap<LirFunctionId, Option<abi::NativeFunctionAbi>>,
-    #[allow(dead_code)] // Declared in 8A; populated with JIT data symbols in 8C.
-    pub(crate) descriptors: SecondaryMap<RcAllocationDescriptorId, Option<DataId>>,
     pub(crate) static_environments: SecondaryMap<StaticEnvironmentId, Option<DataId>>,
     pub(crate) exports: SecondaryMap<LirFunctionId, Option<FuncId>>,
     pub(crate) closure_invokers: SecondaryMap<LirFunctionId, Option<FuncId>>,
+    pub(crate) rc_allocate: FuncId,
+    pub(crate) rc_publish: FuncId,
+    pub(crate) rc_retain: FuncId,
+    pub(crate) rc_release: FuncId,
+    pub(crate) rc_record_invoke: FuncId,
 }
 
 impl NativeDeclarations {
@@ -24,21 +28,44 @@ impl NativeDeclarations {
         source: &BackendLegalLirModule,
         module: &mut impl Module,
     ) -> NativeJitResult<Self> {
-        if source.descriptors.iter().next().is_some() {
-            return Err(NativeJitError::UnsupportedInstruction(
-                "RC descriptors belong to Sprint 8C".into(),
-            ));
-        }
+        let pointer = module.target_config().pointer_type();
+        let mut allocate_signature = module.make_signature();
+        allocate_signature.params.push(AbiParam::new(pointer));
+        allocate_signature.params.push(AbiParam::new(types::I32));
+        allocate_signature.returns.push(AbiParam::new(pointer));
+        let rc_allocate =
+            module.declare_function("loom_rc_allocate", Linkage::Import, &allocate_signature)?;
+        let mut environment_signature = module.make_signature();
+        environment_signature.params.push(AbiParam::new(pointer));
+        environment_signature.params.push(AbiParam::new(pointer));
+        let rc_publish =
+            module.declare_function("loom_rc_publish", Linkage::Import, &environment_signature)?;
+        let rc_retain =
+            module.declare_function("loom_rc_retain", Linkage::Import, &environment_signature)?;
+        let rc_release =
+            module.declare_function("loom_rc_release", Linkage::Import, &environment_signature)?;
+        let rc_record_invoke = module.declare_function(
+            "loom_rc_record_invoke",
+            Linkage::Import,
+            &environment_signature,
+        )?;
         let mut declarations = Self {
             functions: SecondaryMap::new(),
             abis: SecondaryMap::new(),
-            descriptors: SecondaryMap::new(),
             static_environments: SecondaryMap::new(),
             exports: SecondaryMap::new(),
             closure_invokers: SecondaryMap::new(),
+            rc_allocate,
+            rc_publish,
+            rc_retain,
+            rc_release,
+            rc_record_invoke,
         };
 
         for (function_id, function) in source.functions.iter() {
+            if !exportable(function.origin) {
+                continue;
+            }
             let native_abi = abi::function_abi(module, function_id, &function.physical_abi)?;
             let name = format!(
                 "loom_internal_{}_{}",

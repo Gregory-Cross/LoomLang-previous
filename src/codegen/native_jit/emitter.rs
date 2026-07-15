@@ -1,6 +1,7 @@
 use super::abi::{self, NativeValueBundle};
 use super::artifact::{JitArtifact, NativeExport, NativeFunctionAudit};
 use super::declarations::NativeDeclarations;
+use super::runtime::{self, NativeRuntimeContext};
 use super::target;
 use super::{NativeJitError, NativeJitResult};
 use crate::lir::backend_legal::{
@@ -34,6 +35,7 @@ struct NativeValueState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NativeEnvironmentState {
+    RawHeap,
     RawStack { slot: StackEnvironmentSlot },
     PublishedStack { slot: StackEnvironmentSlot },
     PublishedHeap,
@@ -90,7 +92,7 @@ impl NativeValueState {
                         None => NativeEnvironmentState::PublishedExternal,
                     }),
                     BackendValueKind::RawHeapEnvironment { .. } => {
-                        Some(NativeEnvironmentState::PublishedHeap)
+                        Some(NativeEnvironmentState::RawHeap)
                     }
                     BackendValueKind::DroppingEnvironment { .. }
                     | BackendValueKind::Scalar(_)
@@ -148,16 +150,22 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
         .validate_for_target(&source.selected_target)
         .map_err(|error| NativeJitError::TargetMismatch(error.to_string()))?;
     let isa = target::host_isa(&source.selected_target)?;
-    let mut pending = PendingJitModule::new(JITModule::new(JITBuilder::with_isa(
-        isa,
-        default_libcall_names(),
-    )));
+    let mut jit_builder = JITBuilder::with_isa(isa, default_libcall_names());
+    jit_builder.symbol("loom_rc_allocate", runtime::allocate as *const u8);
+    jit_builder.symbol("loom_rc_publish", runtime::publish as *const u8);
+    jit_builder.symbol("loom_rc_retain", runtime::retain as *const u8);
+    jit_builder.symbol("loom_rc_release", runtime::release as *const u8);
+    jit_builder.symbol("loom_rc_record_invoke", runtime::record_invoke as *const u8);
+    let mut pending = PendingJitModule::new(JITModule::new(jit_builder));
     let declarations = NativeDeclarations::declare(&source, pending.get_mut())?;
     declarations.define_static_data(pending.get_mut())?;
 
     let mut clif = SecondaryMap::new();
     let mut audits = SecondaryMap::new();
     for (function_id, function) in source.functions.iter() {
+        if declarations.functions[function_id].is_none() {
+            continue;
+        }
         let (text, audit) = emit_function(
             &source,
             function_id,
@@ -236,6 +244,13 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
             );
         }
     }
+    let runtime = Box::new(NativeRuntimeContext::from_module(&source));
+    for (_, data) in declarations.static_environments.iter() {
+        if let Some(data) = data {
+            let (address, _) = pending.get_mut().get_finalized_data(*data);
+            runtime.register_immortal(address as usize);
+        }
+    }
 
     Ok(JitArtifact::from_parts(
         pending.take(),
@@ -243,6 +258,7 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
         exports,
         closure_invokers,
         functions_by_address,
+        runtime,
         clif,
         audits,
         source.selected_target,
@@ -297,6 +313,7 @@ fn emit_function(
             ))
         })?;
         let result_pointer = builder.block_params(block_for(&blocks, entry)?)[0];
+        let runtime_context = builder.block_params(block_for(&blocks, entry)?)[1];
         let trap_exit = builder.create_block();
         builder.append_block_param(trap_exit, types::I32);
         let mut emission_order = Vec::with_capacity(function.blocks.len());
@@ -319,6 +336,7 @@ fn emit_function(
                     &mut audit,
                     trap_exit,
                     &mut frame,
+                    runtime_context,
                 )?;
             }
             let terminator = block.terminator.as_ref().ok_or_else(|| {
@@ -454,7 +472,7 @@ fn declare_blocks(
     for (block_id, block) in function.blocks.iter() {
         let native = block_for(&blocks, block_id)?;
         let native_parameters = builder.block_params(native).to_vec();
-        let mut cursor = usize::from(block_id == entry);
+        let mut cursor = 2 * usize::from(block_id == entry);
         for (index, value) in block.params.iter().copied().enumerate() {
             let count = if block_id == entry {
                 function.physical_abi.params[index].components.len()
@@ -492,6 +510,7 @@ fn emit_instruction(
     audit: &mut NativeFunctionAudit,
     trap_exit: Block,
     frame: &mut NativeFrameState,
+    runtime_context: Value,
 ) -> NativeJitResult<()> {
     let produced: SmallVec<[Value; 4]> = match &instruction.operation {
         BackendInstruction::IConst { value } => {
@@ -559,7 +578,8 @@ fn emit_instruction(
                     function.as_u32()
                 ))
             })?;
-            let arguments = flatten(values, args)?;
+            let mut arguments = flatten(values, args)?;
+            arguments.insert(0, runtime_context);
             audit.static_calls += 1;
             emit_status_call(builder, callee, callee_abi, &arguments, trap_exit)?
         }
@@ -614,7 +634,8 @@ fn emit_instruction(
                 ))
             })?;
             let signature = builder.import_signature(callee_abi.signature.clone());
-            let arguments = flatten(values, arguments)?;
+            let mut arguments = flatten(values, arguments)?;
+            arguments.insert(0, runtime_context);
             audit.indirect_calls += 1;
             emit_indirect_status_call(
                 builder,
@@ -676,6 +697,18 @@ fn emit_instruction(
                 0,
             )]
         }
+        BackendInstruction::AllocateEnvironment { descriptor } => {
+            let allocate = module.declare_func_in_func(declarations.rc_allocate, builder.func);
+            let descriptor = builder
+                .ins()
+                .iconst(types::I32, i64::from(descriptor.as_u32()));
+            let call = builder.ins().call(allocate, &[runtime_context, descriptor]);
+            let raw = builder.inst_results(call)[0];
+            let is_null = builder.ins().icmp_imm(IntCC::Equal, raw, 0);
+            branch_to_status(builder, is_null, abi::STATUS_OUT_OF_MEMORY, trap_exit);
+            audit.heap_allocations += 1;
+            smallvec::smallvec![raw]
+        }
         BackendInstruction::StoreOwnedCapture {
             raw,
             offset,
@@ -697,15 +730,20 @@ fn emit_instruction(
             value,
             ..
         } => {
-            let NativeEnvironmentState::RawStack { slot } = environment_state(values, *raw)? else {
-                return Err(NativeJitError::InvalidControlFlow(
-                    "capture store requires an unpublished stack environment".into(),
-                ));
-            };
-            if !frame.active_stack_environments.contains(&slot) {
-                return Err(NativeJitError::InvalidControlFlow(
-                    "capture store uses an inactive stack environment".into(),
-                ));
+            match environment_state(values, *raw)? {
+                NativeEnvironmentState::RawStack { slot } => {
+                    if !frame.active_stack_environments.contains(&slot) {
+                        return Err(NativeJitError::InvalidControlFlow(
+                            "capture store uses an inactive stack environment".into(),
+                        ));
+                    }
+                }
+                NativeEnvironmentState::RawHeap => {}
+                _ => {
+                    return Err(NativeJitError::InvalidControlFlow(
+                        "capture store requires an unpublished environment".into(),
+                    ));
+                }
             }
             let component_types = representation_components(source, *representation)?;
             let stored = direct(values, *value)?;
@@ -750,6 +788,18 @@ fn emit_instruction(
             }
             audit.stack_environment_publications += 1;
             smallvec::smallvec![scalar(values, *raw)?]
+        }
+        BackendInstruction::PublishHeapEnvironment { raw, .. } => {
+            if environment_state(values, *raw)? != NativeEnvironmentState::RawHeap {
+                return Err(NativeJitError::InvalidControlFlow(
+                    "heap publication requires an unpublished heap environment".into(),
+                ));
+            }
+            let raw = scalar(values, *raw)?;
+            let publish = module.declare_func_in_func(declarations.rc_publish, builder.func);
+            builder.ins().call(publish, &[runtime_context, raw]);
+            audit.heap_publications += 1;
+            smallvec::smallvec![raw]
         }
         BackendInstruction::EndStackEnvironment { slot } => {
             let Some(position) = frame
@@ -832,6 +882,7 @@ fn emit_instruction(
                 | NativeEnvironmentState::ImmortalStatic
                 | NativeEnvironmentState::PublishedExternal => {}
                 NativeEnvironmentState::RawStack { .. }
+                | NativeEnvironmentState::RawHeap
                 | NativeEnvironmentState::EndedStack { .. } => {
                     return Err(NativeJitError::InvalidControlFlow(
                         "capture load requires a published live environment".into(),
@@ -863,6 +914,43 @@ fn emit_instruction(
             }
             loaded
         }
+        BackendInstruction::Retain { value } => {
+            match environment_state(values, *value)? {
+                NativeEnvironmentState::PublishedHeap
+                | NativeEnvironmentState::ImmortalStatic
+                | NativeEnvironmentState::PublishedExternal => {}
+                NativeEnvironmentState::PublishedStack { .. }
+                | NativeEnvironmentState::RawStack { .. }
+                | NativeEnvironmentState::RawHeap
+                | NativeEnvironmentState::EndedStack { .. } => {
+                    return Err(NativeJitError::InvalidControlFlow(
+                        "retain requires a published non-stack environment".into(),
+                    ));
+                }
+            }
+            let environment = scalar(values, *value)?;
+            let retain = module.declare_func_in_func(declarations.rc_retain, builder.func);
+            builder.ins().call(retain, &[runtime_context, environment]);
+            audit.retains += 1;
+            smallvec::smallvec![environment]
+        }
+        BackendInstruction::Release { value } => {
+            match environment_state(values, *value)? {
+                NativeEnvironmentState::PublishedHeap
+                | NativeEnvironmentState::ImmortalStatic
+                | NativeEnvironmentState::PublishedExternal => {}
+                _ => {
+                    return Err(NativeJitError::InvalidControlFlow(
+                        "release requires a published non-stack environment".into(),
+                    ));
+                }
+            }
+            let environment = scalar(values, *value)?;
+            let release = module.declare_func_in_func(declarations.rc_release, builder.func);
+            builder.ins().call(release, &[runtime_context, environment]);
+            audit.releases += 1;
+            SmallVec::new()
+        }
         unsupported => {
             return Err(NativeJitError::UnsupportedInstruction(format!(
                 "{unsupported:?}"
@@ -881,11 +969,15 @@ fn update_environment_results(
         return Ok(());
     };
     let state = match &instruction.operation {
+        BackendInstruction::AllocateEnvironment { .. } => Some(NativeEnvironmentState::RawHeap),
         BackendInstruction::BeginStackEnvironment { slot, .. } => {
             Some(NativeEnvironmentState::RawStack { slot: *slot })
         }
         BackendInstruction::PublishStackEnvironment { slot, .. } => {
             Some(NativeEnvironmentState::PublishedStack { slot: *slot })
+        }
+        BackendInstruction::PublishHeapEnvironment { .. } => {
+            Some(NativeEnvironmentState::PublishedHeap)
         }
         BackendInstruction::ImmortalStaticEnvironment { .. } => {
             Some(NativeEnvironmentState::ImmortalStatic)
@@ -896,6 +988,7 @@ fn update_environment_results(
         BackendInstruction::CallableEnvironment { callable } => {
             Some(environment_state(values, *callable)?)
         }
+        BackendInstruction::Retain { value } => Some(environment_state(values, *value)?),
         BackendInstruction::LoadEnvironmentField { .. }
             if matches!(
                 values.environment_origins[result],
@@ -1320,8 +1413,9 @@ fn emit_export_wrapper(
         let block = builder.create_block();
         builder.append_block_params_for_function_params(block);
         builder.switch_to_block(block);
-        let out_pointer = builder.block_params(block)[0];
-        let arguments_pointer = builder.block_params(block)[1];
+        let runtime_context = builder.block_params(block)[0];
+        let out_pointer = builder.block_params(block)[1];
+        let arguments_pointer = builder.block_params(block)[2];
         let trusted = MemFlagsData::trusted();
         let static_environment = declarations
             .static_environments
@@ -1379,6 +1473,7 @@ fn emit_export_wrapper(
                 .ins()
                 .stack_addr(callee_abi.signature.params[0].value_type, result_area, 0);
         call_arguments.insert(0, result_pointer);
+        call_arguments.insert(1, runtime_context);
         builder.ins().call(callee, &call_arguments);
         let status_slot = callee_abi.result_slots[callee_abi.status_result];
         let status =
@@ -1447,8 +1542,9 @@ fn emit_closure_invocation_wrapper(
         let block = builder.create_block();
         builder.append_block_params_for_function_params(block);
         builder.switch_to_block(block);
-        let out_pointer = builder.block_params(block)[0];
-        let arguments_pointer = builder.block_params(block)[1];
+        let runtime_context = builder.block_params(block)[0];
+        let out_pointer = builder.block_params(block)[1];
+        let arguments_pointer = builder.block_params(block)[2];
         let trusted = MemFlagsData::trusted();
         let code_layout = parameters.components.first().ok_or_else(|| {
             NativeJitError::UnsupportedValueShape(
@@ -1477,6 +1573,7 @@ fn emit_closure_invocation_wrapper(
                 .ins()
                 .stack_addr(callee_abi.signature.params[0].value_type, result_area, 0);
         call_arguments.push(result_pointer);
+        call_arguments.push(runtime_context);
         for component in parameters.components.iter().skip(1) {
             call_arguments.push(builder.ins().load(
                 abi::clif_type(module, component.ty)?,
@@ -1492,6 +1589,16 @@ fn emit_closure_invocation_wrapper(
                 callee_abi.signature.params.len()
             )));
         }
+        let environment = call_arguments.get(2).copied().ok_or_else(|| {
+            NativeJitError::UnsupportedValueShape(
+                "closure invocation wrapper has no hidden environment".into(),
+            )
+        })?;
+        let record_invoke =
+            module.declare_func_in_func(declarations.rc_record_invoke, builder.func);
+        builder
+            .ins()
+            .call(record_invoke, &[runtime_context, environment]);
         let signature = builder.import_signature(callee_abi.signature.clone());
         builder
             .ins()

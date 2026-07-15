@@ -1,4 +1,5 @@
 use super::declarations::NativeDeclarations;
+use super::runtime::{NativeRuntimeContext, NativeRuntimeState};
 use super::{NativeJitError, NativeJitResult};
 use crate::compiler::target_layout::SelectedTarget;
 use crate::lir::backend_legal::FlatMemoryPlan;
@@ -8,6 +9,8 @@ use cranelift_entity::SecondaryMap;
 use cranelift_jit::JITModule;
 use std::collections::HashMap;
 use std::fmt;
+use std::marker::PhantomData;
+use std::rc::Rc;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +23,7 @@ pub enum NativeScalar {
 pub enum NativeTrapCode {
     IntegerDivisionByZero,
     SignedDivisionOverflow,
+    OutOfMemory,
     User(u32),
 }
 
@@ -55,6 +59,7 @@ pub struct NativeClosureHandle {
     representation: NativeClosureRepr,
     entry: LirFunctionId,
     disposition: NativeRootDisposition,
+    _not_send_sync: PhantomData<Rc<()>>,
 }
 
 impl NativeClosureHandle {
@@ -67,6 +72,16 @@ impl NativeClosureHandle {
             inner: Arc::clone(&self.artifact),
         }
         .invoke_closure(self, arguments)
+    }
+
+    pub fn invoke_closure(
+        &self,
+        arguments: &[NativeScalar],
+    ) -> NativeJitResult<NativeClosureOutcome> {
+        JitArtifact {
+            inner: Arc::clone(&self.artifact),
+        }
+        .invoke_closure_factory(self, arguments)
     }
 }
 
@@ -100,24 +115,10 @@ pub struct NativeFunctionAudit {
     pub trap_cleanup_ends: usize,
     pub capture_stores: usize,
     pub capture_loads: usize,
-}
-
-#[derive(Default)]
-pub struct NativeRuntimeState {
-    _private: (),
-}
-
-#[derive(Default)]
-struct NativeRootTable {
-    roots: Vec<usize>,
-}
-
-impl NativeRootTable {
-    fn clear_before_code(&mut self) {
-        // Sprint 8A has no managed native roots. The ordering is intentional:
-        // future root release may call JIT-generated drop glue.
-        self.roots.clear();
-    }
+    pub heap_allocations: usize,
+    pub heap_publications: usize,
+    pub retains: usize,
+    pub releases: usize,
 }
 
 pub struct JitArtifact {
@@ -132,9 +133,9 @@ pub(crate) struct JitArtifactInner {
     functions_by_address: HashMap<usize, LirFunctionId>,
     clif: SecondaryMap<LirFunctionId, Option<String>>,
     audits: SecondaryMap<LirFunctionId, Option<NativeFunctionAudit>>,
-    runtime_state: NativeRuntimeState,
-    roots: NativeRootTable,
+    runtime: Box<NativeRuntimeContext>,
     target: SelectedTarget,
+    _not_send_sync: PhantomData<Rc<()>>,
 }
 
 #[derive(Clone)]
@@ -151,6 +152,7 @@ impl JitArtifact {
         exports: SecondaryMap<LirFunctionId, Option<NativeExport>>,
         closure_invokers: SecondaryMap<LirFunctionId, Option<NativeExport>>,
         functions_by_address: HashMap<usize, LirFunctionId>,
+        runtime: Box<NativeRuntimeContext>,
         clif: SecondaryMap<LirFunctionId, Option<String>>,
         audits: SecondaryMap<LirFunctionId, Option<NativeFunctionAudit>>,
         target: SelectedTarget,
@@ -164,9 +166,9 @@ impl JitArtifact {
                 functions_by_address,
                 clif,
                 audits,
-                runtime_state: NativeRuntimeState::default(),
-                roots: NativeRootTable::default(),
+                runtime,
                 target,
+                _not_send_sync: PhantomData,
             }),
         }
     }
@@ -175,8 +177,12 @@ impl JitArtifact {
         &self.inner.target
     }
 
-    pub fn runtime_state(&self) -> &NativeRuntimeState {
-        &self.inner.runtime_state
+    pub fn runtime_state(&self) -> NativeRuntimeState {
+        self.inner.runtime.snapshot()
+    }
+
+    pub fn fail_next_allocation(&self) {
+        self.inner.runtime.fail_next_allocation();
     }
 
     pub fn clif(&self, function: LirFunctionId) -> Option<&str> {
@@ -255,7 +261,7 @@ impl JitArtifact {
             input.write(component.ty, component.offset, *argument)?;
         }
         let mut output = AlignedBuffer::new(&export.results)?;
-        let status = call_export(export, &mut output, &input);
+        let status = call_export(&self.inner.runtime, export, &mut output, &input);
         if status != 0 {
             return Ok(ExecutionOutcome::Trapped(decode_status(status)));
         }
@@ -314,38 +320,13 @@ impl JitArtifact {
             input.write(component.ty, component.offset, *argument)?;
         }
         let mut output = AlignedBuffer::new(&export.results)?;
-        let status = call_export(export, &mut output, &input);
+        let status = call_export(&self.inner.runtime, export, &mut output, &input);
         if status != 0 {
             return Ok(NativeClosureOutcome::Trapped(decode_status(status)));
         }
-        let function_pointer =
-            output.read_pointer(LirType::FunctionRef, export.results.components[0].offset)?;
-        let environment =
-            output.read_pointer(LirType::EnvironmentRef, export.results.components[1].offset)?;
-        let entry = self
-            .inner
-            .functions_by_address
-            .get(&function_pointer)
-            .copied()
-            .ok_or_else(|| {
-                NativeJitError::InvalidInvocation(
-                    "returned closure code is not owned by this artifact".into(),
-                )
-            })?;
-        if self.inner.closure_invokers[entry].is_none() {
-            return Err(NativeJitError::InvalidInvocation(format!(
-                "returned function {entry:?} has no closure invocation wrapper"
-            )));
-        }
-        Ok(NativeClosureOutcome::Returned(NativeClosureHandle {
-            artifact: Arc::clone(&self.inner),
-            representation: NativeClosureRepr {
-                function: function_pointer as *const u8,
-                environment: environment as *mut u8,
-            },
-            entry,
-            disposition: NativeRootDisposition::ImmortalStatic,
-        }))
+        Ok(NativeClosureOutcome::Returned(
+            self.closure_from_output(export, &output)?,
+        ))
     }
 
     /// Pass an opaque callable pair back through generated JIT code. The
@@ -355,6 +336,40 @@ impl JitArtifact {
         closure: &NativeClosureHandle,
         arguments: &[NativeScalar],
     ) -> NativeJitResult<ExecutionOutcome> {
+        let (export, output, status) = self.call_closure_wrapper(closure, arguments)?;
+        validate_scalar_components(&export.results)?;
+        if status != 0 {
+            return Ok(ExecutionOutcome::Trapped(decode_status(status)));
+        }
+        let values = export
+            .results
+            .components
+            .iter()
+            .map(|component| output.read(component.ty, component.offset))
+            .collect::<NativeJitResult<Vec<_>>>()?;
+        Ok(ExecutionOutcome::Returned(values))
+    }
+
+    pub fn invoke_closure_factory(
+        &self,
+        closure: &NativeClosureHandle,
+        arguments: &[NativeScalar],
+    ) -> NativeJitResult<NativeClosureOutcome> {
+        let (export, output, status) = self.call_closure_wrapper(closure, arguments)?;
+        validate_callable_result(&export.results, "closure invocation")?;
+        if status != 0 {
+            return Ok(NativeClosureOutcome::Trapped(decode_status(status)));
+        }
+        Ok(NativeClosureOutcome::Returned(
+            self.closure_from_output(&export, &output)?,
+        ))
+    }
+
+    fn call_closure_wrapper(
+        &self,
+        closure: &NativeClosureHandle,
+        arguments: &[NativeScalar],
+    ) -> NativeJitResult<(NativeExport, AlignedBuffer, i32)> {
         if !Arc::ptr_eq(&self.inner, &closure.artifact) {
             return Err(NativeJitError::InvalidInvocation(
                 "closure belongs to a different JIT artifact".into(),
@@ -370,9 +385,9 @@ impl JitArtifact {
                     "closure entry {:?} has no invocation wrapper",
                     closure.entry
                 ))
-            })?;
+            })?
+            .clone();
         validate_memory_layout(&export.parameters)?;
-        validate_scalar_components(&export.results)?;
         if export.parameters.components.len() < 2
             || export.parameters.components[0].ty != LirType::FunctionRef
             || export.parameters.components[1].ty != LirType::EnvironmentRef
@@ -404,24 +419,89 @@ impl JitArtifact {
             input.write(component.ty, component.offset, *argument)?;
         }
         let mut output = AlignedBuffer::new(&export.results)?;
-        let status = call_export(export, &mut output, &input);
-        if status != 0 {
-            return Ok(ExecutionOutcome::Trapped(decode_status(status)));
+        let status = call_export(&self.inner.runtime, &export, &mut output, &input);
+        Ok((export, output, status))
+    }
+
+    fn closure_from_output(
+        &self,
+        export: &NativeExport,
+        output: &AlignedBuffer,
+    ) -> NativeJitResult<NativeClosureHandle> {
+        validate_callable_result(&export.results, "closure result")?;
+        let function_pointer =
+            output.read_pointer(LirType::FunctionRef, export.results.components[0].offset)?;
+        let environment =
+            output.read_pointer(LirType::EnvironmentRef, export.results.components[1].offset)?;
+        let entry = self
+            .inner
+            .functions_by_address
+            .get(&function_pointer)
+            .copied()
+            .ok_or_else(|| {
+                NativeJitError::InvalidInvocation(
+                    "returned closure code is not owned by this artifact".into(),
+                )
+            })?;
+        if self.inner.closure_invokers[entry].is_none() {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "returned function {entry:?} has no closure invocation wrapper"
+            )));
         }
-        let values = export
-            .results
-            .components
-            .iter()
-            .map(|component| output.read(component.ty, component.offset))
-            .collect::<NativeJitResult<Vec<_>>>()?;
-        Ok(ExecutionOutcome::Returned(values))
+        let disposition = match self.inner.runtime.register_root(environment) {
+            Some(true) => NativeRootDisposition::OwnedRcHeap,
+            Some(false) => NativeRootDisposition::ImmortalStatic,
+            None => {
+                return Err(NativeJitError::InvalidInvocation(
+                    "returned closure environment is neither published heap nor immortal static"
+                        .into(),
+                ));
+            }
+        };
+        Ok(NativeClosureHandle {
+            artifact: Arc::clone(&self.inner),
+            representation: NativeClosureRepr {
+                function: function_pointer as *const u8,
+                environment: environment as *mut u8,
+            },
+            entry,
+            disposition,
+            _not_send_sync: PhantomData,
+        })
     }
 }
 
-fn call_export(export: &NativeExport, output: &mut AlignedBuffer, input: &AlignedBuffer) -> i32 {
-    type ExportFunction = unsafe extern "C" fn(*mut u8, *const u8) -> i32;
+fn validate_callable_result(layout: &FlatMemoryPlan, context: &str) -> NativeJitResult<()> {
+    validate_memory_layout(layout)?;
+    let result_types = layout
+        .components
+        .iter()
+        .map(|component| component.ty)
+        .collect::<Vec<_>>();
+    if result_types != [LirType::FunctionRef, LirType::EnvironmentRef] {
+        return Err(NativeJitError::InvalidInvocation(format!(
+            "{context} is not one callable pair: {result_types:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn call_export(
+    runtime: &NativeRuntimeContext,
+    export: &NativeExport,
+    output: &mut AlignedBuffer,
+    input: &AlignedBuffer,
+) -> i32 {
+    type ExportFunction =
+        unsafe extern "C" fn(*mut NativeRuntimeContext, *mut u8, *const u8) -> i32;
     let callable: ExportFunction = unsafe { std::mem::transmute(export.address) };
-    unsafe { callable(output.as_mut_ptr(), input.as_ptr()) }
+    unsafe {
+        callable(
+            runtime as *const NativeRuntimeContext as *mut NativeRuntimeContext,
+            output.as_mut_ptr(),
+            input.as_ptr(),
+        )
+    }
 }
 
 fn zero_scalar(ty: LirType) -> NativeJitResult<NativeScalar> {
@@ -438,6 +518,7 @@ fn decode_status(status: i32) -> NativeTrapCode {
     match status {
         super::abi::STATUS_INTEGER_DIVISION_BY_ZERO => NativeTrapCode::IntegerDivisionByZero,
         super::abi::STATUS_SIGNED_DIVISION_OVERFLOW => NativeTrapCode::SignedDivisionOverflow,
+        super::abi::STATUS_OUT_OF_MEMORY => NativeTrapCode::OutOfMemory,
         status if status >= super::abi::STATUS_USER_BASE => {
             NativeTrapCode::User((status - super::abi::STATUS_USER_BASE) as u32)
         }
@@ -453,9 +534,18 @@ impl Clone for JitArtifact {
     }
 }
 
+impl Drop for NativeClosureHandle {
+    fn drop(&mut self) {
+        if self.disposition == NativeRootDisposition::OwnedRcHeap {
+            self.artifact
+                .runtime
+                .release_root(self.representation.environment as usize);
+        }
+    }
+}
+
 impl Drop for JitArtifactInner {
     fn drop(&mut self) {
-        self.roots.clear_before_code();
         if let Some(module) = self.module.take() {
             // This is the last artifact/root reference, so no exported pointer
             // can be called after the module's code and data are released.

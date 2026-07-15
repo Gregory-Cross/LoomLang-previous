@@ -9,12 +9,14 @@ mod artifact;
 mod declarations;
 mod emitter;
 mod preflight;
+mod runtime;
 mod target;
 
 pub use artifact::{
     ExecutionOutcome, JitArtifact, NativeClosureHandle, NativeClosureOutcome, NativeFunctionAudit,
-    NativeRootDisposition, NativeRuntimeState, NativeScalar, NativeTrapCode,
+    NativeRootDisposition, NativeScalar, NativeTrapCode,
 };
+pub use runtime::{NativeRcDescriptor, NativeRuntimeState, NormalizedOwnershipEvent};
 
 use crate::lir::backend_legal::BackendLegalLirModule;
 

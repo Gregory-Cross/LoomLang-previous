@@ -14,6 +14,7 @@ use std::ops::Range;
 pub(crate) const STATUS_OK: i32 = 0;
 pub(crate) const STATUS_INTEGER_DIVISION_BY_ZERO: i32 = 1;
 pub(crate) const STATUS_SIGNED_DIVISION_OVERFLOW: i32 = 2;
+pub(crate) const STATUS_OUT_OF_MEMORY: i32 = 3;
 pub(crate) const STATUS_USER_BASE: i32 = 0x100;
 
 /// The native-only adaptation of one backend-legal function ABI.
@@ -90,6 +91,9 @@ pub(crate) fn function_abi(
         module.target_config().pointer_type(),
         ArgumentPurpose::StructReturn,
     ));
+    signature
+        .params
+        .push(AbiParam::new(module.target_config().pointer_type()));
     for parameter in &abi.params {
         for component in &parameter.components {
             signature
@@ -137,6 +141,7 @@ pub(crate) fn function_abi(
 pub(crate) fn export_signature(module: &impl Module) -> Signature {
     let pointer = module.target_config().pointer_type();
     let mut signature = module.make_signature();
+    signature.params.push(AbiParam::new(pointer));
     signature.params.push(AbiParam::new(pointer));
     signature.params.push(AbiParam::new(pointer));
     signature.returns.push(AbiParam::new(types::I32));

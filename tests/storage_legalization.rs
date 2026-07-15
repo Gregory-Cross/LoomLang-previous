@@ -136,6 +136,18 @@ fn escaping_adder_uses_heap_publication_and_generated_drop_glue() {
             .iter()
             .any(|op| matches!(op, BackendInstruction::PublishHeapEnvironment { .. }))
     );
+    let allocation = operations
+        .iter()
+        .position(|op| matches!(op, BackendInstruction::AllocateEnvironment { .. }))
+        .unwrap();
+    let retained_capture = operations
+        .iter()
+        .position(|op| matches!(op, BackendInstruction::Retain { .. }))
+        .unwrap();
+    assert!(
+        allocation < retained_capture,
+        "heap allocation must precede capture ownership acquisition"
+    );
     let descriptor = legalized.descriptor_by_layout[plan.layout].expect("heap descriptor");
     assert!(legalized.descriptors[descriptor].drop_glue.is_some());
     assert!(legalized.functions.iter().any(|(_, function)| {
