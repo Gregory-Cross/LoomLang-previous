@@ -835,7 +835,17 @@ fn jit_make_adder_uses_owned_heap_root_and_reclaims_it_exactly_once() {
         &target,
     )
     .unwrap();
+    let drop_glue = legal
+        .functions
+        .iter()
+        .find(|(_, function)| matches!(function.origin, FunctionOrigin::DropGlue { .. }))
+        .map(|(function, _)| function)
+        .expect("heap descriptor must reference generated drop glue");
     let artifact = native_jit::compile(legal).unwrap();
+    let drop_audit = artifact.audit(drop_glue).unwrap();
+    assert!(drop_audit.verified);
+    assert_eq!(drop_audit.capture_loads, 1);
+    assert_eq!(drop_audit.releases, 1);
     let make_adder = match artifact.create_closure(initializer, &[]).unwrap() {
         NativeClosureOutcome::Returned(closure) => closure,
         NativeClosureOutcome::Trapped(trap) => panic!("initializer trapped: {trap:?}"),

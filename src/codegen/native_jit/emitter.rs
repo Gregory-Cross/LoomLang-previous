@@ -8,7 +8,7 @@ use crate::lir::backend_legal::{
     BackendInstruction, BackendLegalFunction, BackendLegalLirModule, BackendTerminator,
     BackendValueKind, FlatMemoryPlan,
 };
-use crate::lir::function::NativeEnvironmentOrigin;
+use crate::lir::function::{FunctionOrigin, NativeEnvironmentOrigin};
 use crate::lir::ids::{BackendBlockId, BackendValueId, LirFunctionId, StackEnvironmentSlot};
 use crate::lir::inst::IntCondition;
 use crate::lir::types::{AbiParameterRole, LirType};
@@ -155,6 +155,10 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
     jit_builder.symbol("loom_rc_publish", runtime::publish as *const u8);
     jit_builder.symbol("loom_rc_retain", runtime::retain as *const u8);
     jit_builder.symbol("loom_rc_release", runtime::release as *const u8);
+    jit_builder.symbol(
+        "loom_rc_record_release_field",
+        runtime::record_release_field as *const u8,
+    );
     jit_builder.symbol("loom_rc_record_invoke", runtime::record_invoke as *const u8);
     let mut pending = PendingJitModule::new(JITModule::new(jit_builder));
     let declarations = NativeDeclarations::declare(&source, pending.get_mut())?;
@@ -166,13 +170,23 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
         if declarations.functions[function_id].is_none() {
             continue;
         }
-        let (text, audit) = emit_function(
-            &source,
-            function_id,
-            function,
-            &declarations,
-            pending.get_mut(),
-        )?;
+        let (text, audit) = if matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
+            emit_drop_glue(
+                &source,
+                function_id,
+                function,
+                &declarations,
+                pending.get_mut(),
+            )?
+        } else {
+            emit_function(
+                &source,
+                function_id,
+                function,
+                &declarations,
+                pending.get_mut(),
+            )?
+        };
         clif[function_id] = Some(text);
         audits[function_id] = Some(audit);
     }
@@ -244,7 +258,21 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
             );
         }
     }
-    let runtime = Box::new(NativeRuntimeContext::from_module(&source));
+    let mut runtime = Box::new(NativeRuntimeContext::from_module(&source));
+    for (descriptor_id, descriptor) in source.descriptors.iter() {
+        let drop_glue = descriptor.drop_glue.ok_or_else(|| {
+            NativeJitError::MissingDeclaration(format!(
+                "drop glue for descriptor {}",
+                descriptor_id.as_u32()
+            ))
+        })?;
+        let declared = declarations.functions[drop_glue].ok_or_else(|| {
+            NativeJitError::MissingDeclaration(format!("drop glue function {}", drop_glue.as_u32()))
+        })?;
+        let address = pending.get_mut().get_finalized_function(declared);
+        let drop_glue: runtime::NativeDropGlue = unsafe { std::mem::transmute(address) };
+        runtime.install_drop_glue(descriptor_id, drop_glue);
+    }
     for (_, data) in declarations.static_environments.iter() {
         if let Some(data) = data {
             let (address, _) = pending.get_mut().get_finalized_data(*data);
@@ -379,6 +407,150 @@ fn emit_function(
             builder
                 .ins()
                 .store(trusted, zero, result_pointer, slot.offset);
+        }
+        builder.ins().return_(&[]);
+        builder.seal_all_blocks();
+        builder.finalize();
+    }
+    context
+        .verify(module.isa())
+        .map_err(|error| NativeJitError::Cranelift(error.to_string()))?;
+    audit.verified = true;
+    let text = context.func.display().to_string();
+    module.define_function(declared, &mut context)?;
+    Ok((text, audit))
+}
+
+fn emit_drop_glue(
+    source: &BackendLegalLirModule,
+    function_id: LirFunctionId,
+    function: &BackendLegalFunction,
+    declarations: &NativeDeclarations,
+    module: &mut JITModule,
+) -> NativeJitResult<(String, NativeFunctionAudit)> {
+    if function.blocks.len() != 1 {
+        return Err(NativeJitError::InvalidControlFlow(format!(
+            "drop glue {} must contain exactly one block",
+            function_id.as_u32()
+        )));
+    }
+    let declared = declarations.functions[function_id].ok_or_else(|| {
+        NativeJitError::MissingDeclaration(format!("drop glue {}", function_id.as_u32()))
+    })?;
+    let mut context = module.make_context();
+    context.func = Function::with_name_signature(
+        UserFuncName::user(0, declared.as_u32()),
+        abi::drop_glue_signature(module),
+    );
+    let mut builder_context = FunctionBuilderContext::new();
+    let mut audit = NativeFunctionAudit {
+        block_count: function.blocks.len(),
+        ..NativeFunctionAudit::default()
+    };
+    {
+        let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let block = builder.create_block();
+        builder.append_block_params_for_function_params(block);
+        builder.switch_to_block(block);
+        let parameters = builder.block_params(block);
+        let runtime_context = parameters[0];
+        let environment = parameters[1];
+        let entry = function.entry_block.ok_or_else(|| {
+            NativeJitError::InvalidControlFlow("drop glue has no entry block".into())
+        })?;
+        let source_block = &function.blocks[entry];
+        let trusted = MemFlagsData::trusted();
+        let mut taken = std::collections::HashMap::new();
+
+        // Preload every owned field before the first runtime call. This keeps
+        // parent reads ahead of reentrant child destruction without asserting
+        // Cranelift's stronger readonly aliasing contract.
+        for instruction_id in &source_block.instructions {
+            let instruction = &function.instructions[*instruction_id];
+            let BackendInstruction::TakeOwnedCaptureForDrop {
+                field,
+                offset,
+                representation,
+                ..
+            } = &instruction.operation
+            else {
+                continue;
+            };
+            let components = representation_components(source, *representation)?;
+            if components.as_slice() != [LirType::EnvironmentRef] {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "drop field {} is not one managed environment pointer",
+                    field.as_u32()
+                )));
+            }
+            let layout = source
+                .selected_target
+                .layout
+                .scalar(&LirType::EnvironmentRef)
+                .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
+            if *offset % layout.alignment != 0 {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "drop field {} is not naturally aligned",
+                    field.as_u32()
+                )));
+            }
+            let child = builder.ins().load(
+                module.target_config().pointer_type(),
+                trusted,
+                environment,
+                *offset as i32,
+            );
+            let result = instruction.results.first().copied().ok_or_else(|| {
+                NativeJitError::InvalidControlFlow("drop take has no owned result".into())
+            })?;
+            if taken.insert(result, (*field, child)).is_some() {
+                return Err(NativeJitError::InvalidControlFlow(
+                    "drop take result is defined twice".into(),
+                ));
+            }
+            audit.capture_loads += 1;
+        }
+
+        let record_release =
+            module.declare_func_in_func(declarations.rc_record_release_field, builder.func);
+        let release = module.declare_func_in_func(declarations.rc_release, builder.func);
+        for instruction_id in &source_block.instructions {
+            let instruction = &function.instructions[*instruction_id];
+            match &instruction.operation {
+                BackendInstruction::TakeOwnedCaptureForDrop { .. } => {}
+                BackendInstruction::Release { value } => {
+                    let (field, child) = taken.remove(value).ok_or_else(|| {
+                        NativeJitError::InvalidControlFlow(
+                            "drop release does not consume a preloaded field".into(),
+                        )
+                    })?;
+                    let field = builder.ins().iconst(types::I32, i64::from(field.as_u32()));
+                    builder.ins().call(
+                        record_release,
+                        &[runtime_context, environment, field, child],
+                    );
+                    builder.ins().call(release, &[runtime_context, child]);
+                    audit.releases += 1;
+                }
+                unsupported => {
+                    return Err(NativeJitError::UnsupportedInstruction(format!(
+                        "drop glue contains {unsupported:?}"
+                    )));
+                }
+            }
+        }
+        if !taken.is_empty() {
+            return Err(NativeJitError::InvalidControlFlow(
+                "drop glue leaves preloaded owned fields unreleased".into(),
+            ));
+        }
+        if !matches!(
+            source_block.terminator.as_ref(),
+            Some(BackendTerminator::Return { values }) if values.is_empty()
+        ) {
+            return Err(NativeJitError::InvalidControlFlow(
+                "drop glue must return no values".into(),
+            ));
         }
         builder.ins().return_(&[]);
         builder.seal_all_blocks();
@@ -1676,4 +1848,101 @@ fn block_for(
     blocks[block].ok_or_else(|| {
         NativeJitError::InvalidControlFlow(format!("missing block {}", block.as_u32()))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compile;
+    use crate::codegen::native_jit::runtime::NormalizedOwnershipEvent;
+    use crate::compiler::linker::Linker;
+    use crate::compiler::representation_classifier::RepresentationClassifier;
+    use crate::compiler::ssa_lowerer::SSALowerer;
+    use crate::compiler::storage_legalizer::legalize_storage;
+    use crate::lir::ids::{CaptureFieldId, RcAllocationDescriptorId};
+    use crate::lir::types::ConcreteMorphismSignature;
+    use crate::lir::validated::OwnershipValidatedLirModule;
+    use crate::pcg::module::DefinitionKind;
+    use crate::pcg::mono_cat_node::MonoCatNode;
+    use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
+
+    fn heap_make_adder() -> crate::lir::backend_legal::BackendLegalLirModule {
+        let mut unclassified = Linker::new()
+            .link_unclassified("tests/fixtures/lir/heap_make_adder.loom")
+            .unwrap();
+        let mut structures = StructureGraph::new();
+        let unit = structures.nodes.push(ConcreteStructure::Unit);
+        let i64 = structures
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        let closure = structures.nodes.push(ConcreteStructure::Closure);
+        let closure_and_i64 = structures.nodes.push(ConcreteStructure::Product {
+            fields: smallvec::smallvec![closure, i64],
+        });
+        let definitions = unclassified.module.definitions.keys().collect::<Vec<_>>();
+        for definition in definitions {
+            let data = &unclassified.module.definitions[definition];
+            let returns_closure = matches!(
+                unclassified.module.graph.get_node(data.root),
+                Some(MonoCatNode::CatCurry { .. } | MonoCatNode::CatFix { .. })
+            );
+            unclassified.module.definitions[definition].signature =
+                Some(ConcreteMorphismSignature {
+                    source: if data.kind == DefinitionKind::GlobalInitializer {
+                        unit
+                    } else {
+                        closure_and_i64
+                    },
+                    target: if returns_closure { closure } else { i64 },
+                });
+        }
+        unclassified.structures = structures;
+        let signed = unclassified.into_signed().unwrap();
+        let classified = RepresentationClassifier::classify(signed).unwrap();
+        let lir = SSALowerer::lower(classified).unwrap();
+        let target = lir.selected_target.clone();
+        legalize_storage(OwnershipValidatedLirModule::validate(lir).unwrap(), &target).unwrap()
+    }
+
+    #[test]
+    fn finalized_jit_drop_glue_releases_nested_managed_environment() {
+        let module = heap_make_adder();
+        let descriptor = RcAllocationDescriptorId::from_u32(0);
+        let layout = module.descriptors[descriptor].layout;
+        let artifact = compile(module).unwrap();
+        artifact.set_debug_drop_depth_limit(Some(8));
+
+        let child = artifact.make_test_environment(descriptor, None);
+        let parent = artifact.make_test_environment(descriptor, Some(child));
+        artifact.release_test_root(parent);
+        artifact.record_test_invoke(child);
+        artifact.release_test_root(child);
+
+        let state = artifact.runtime_state();
+        assert_eq!(
+            state.events,
+            vec![
+                NormalizedOwnershipEvent::Allocate { object: 0, layout },
+                NormalizedOwnershipEvent::Publish { object: 0 },
+                NormalizedOwnershipEvent::Allocate { object: 1, layout },
+                NormalizedOwnershipEvent::Retain { object: 0 },
+                NormalizedOwnershipEvent::Publish { object: 1 },
+                NormalizedOwnershipEvent::Release { object: 1 },
+                NormalizedOwnershipEvent::DropBegin { object: 1 },
+                NormalizedOwnershipEvent::ReleaseField {
+                    parent: 1,
+                    field: CaptureFieldId::from_u32(0),
+                    child: 0,
+                },
+                NormalizedOwnershipEvent::Release { object: 0 },
+                NormalizedOwnershipEvent::Free { object: 1 },
+                NormalizedOwnershipEvent::Invoke { object: 0 },
+                NormalizedOwnershipEvent::Release { object: 0 },
+                NormalizedOwnershipEvent::DropBegin { object: 0 },
+                NormalizedOwnershipEvent::Free { object: 0 },
+            ]
+        );
+        assert_eq!(state.live_objects, 0);
+        assert_eq!(state.live_roots, 0);
+        assert_eq!(state.maximum_observed_drop_depth, 1);
+    }
 }

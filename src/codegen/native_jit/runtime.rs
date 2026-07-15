@@ -1,5 +1,5 @@
 use crate::lir::backend_legal::BackendLegalLirModule;
-use crate::lir::ids::ClosureLayoutId;
+use crate::lir::ids::{CaptureFieldId, ClosureLayoutId, RcAllocationDescriptorId};
 use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::cell::UnsafeCell;
 use std::collections::{HashMap, HashSet};
@@ -7,12 +7,15 @@ use std::marker::PhantomData;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct NativeRcDescriptor {
     pub payload_size: usize,
     pub payload_alignment: usize,
     pub layout: ClosureLayoutId,
+    pub(crate) drop_glue: Option<NativeDropGlue>,
 }
+
+pub(crate) type NativeDropGlue = unsafe extern "C" fn(*mut NativeRuntimeContext, *mut u8);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NormalizedOwnershipEvent {
@@ -28,6 +31,11 @@ pub enum NormalizedOwnershipEvent {
     },
     Retain {
         object: u32,
+    },
+    ReleaseField {
+        parent: u32,
+        field: CaptureFieldId,
+        child: u32,
     },
     Release {
         object: u32,
@@ -45,8 +53,11 @@ pub struct NativeRuntimeState {
     pub events: Vec<NormalizedOwnershipEvent>,
     pub live_objects: usize,
     pub live_roots: usize,
+    pub maximum_observed_drop_depth: usize,
     fail_next_allocation: bool,
     next_object_ordinal: u32,
+    current_drop_depth: usize,
+    debug_drop_depth_limit: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +90,7 @@ pub(crate) struct NativeRuntimeContext {
     state: UnsafeCell<NativeRuntimeState>,
     objects: UnsafeCell<HashMap<usize, ObjectRecord>>,
     immortal_environments: UnsafeCell<HashSet<usize>>,
+    freed_environments: UnsafeCell<HashSet<usize>>,
     _not_send_sync: PhantomData<Rc<()>>,
 }
 
@@ -91,6 +103,7 @@ impl NativeRuntimeContext {
                 payload_size: descriptor.payload_size as usize,
                 payload_alignment: descriptor.payload_alignment as usize,
                 layout: descriptor.layout,
+                drop_glue: None,
             })
             .collect::<Vec<_>>()
             .into_boxed_slice();
@@ -99,6 +112,7 @@ impl NativeRuntimeContext {
             state: UnsafeCell::new(NativeRuntimeState::default()),
             objects: UnsafeCell::new(HashMap::new()),
             immortal_environments: UnsafeCell::new(HashSet::new()),
+            freed_environments: UnsafeCell::new(HashSet::new()),
             _not_send_sync: PhantomData,
         }
     }
@@ -113,6 +127,53 @@ impl NativeRuntimeContext {
 
     pub(crate) fn register_immortal(&self, address: usize) {
         unsafe { &mut *self.immortal_environments.get() }.insert(address);
+    }
+
+    pub(crate) fn install_drop_glue(
+        &mut self,
+        descriptor: RcAllocationDescriptorId,
+        drop_glue: NativeDropGlue,
+    ) {
+        let Some(descriptor) = self.descriptors.get_mut(descriptor.as_u32() as usize) else {
+            invariant_failure();
+        };
+        if descriptor.drop_glue.replace(drop_glue).is_some() {
+            invariant_failure();
+        }
+    }
+
+    pub(crate) fn set_debug_drop_depth_limit(&self, limit: Option<usize>) {
+        unsafe { (*self.state.get()).debug_drop_depth_limit = limit };
+    }
+
+    #[cfg(test)]
+    pub(crate) fn make_test_environment(
+        &self,
+        descriptor: RcAllocationDescriptorId,
+        managed_capture: Option<usize>,
+    ) -> usize {
+        let runtime = self as *const Self as *mut Self;
+        let environment = unsafe { allocate(runtime, descriptor.as_u32()) };
+        assert!(!environment.is_null());
+        let capture = managed_capture.unwrap_or_else(|| {
+            unsafe { &*self.immortal_environments.get() }
+                .iter()
+                .copied()
+                .next()
+                .expect("test artifact has no immortal environment")
+        });
+        if managed_capture.is_some() {
+            unsafe { retain(runtime, capture as *mut u8) };
+        }
+        unsafe { environment.cast::<usize>().write(capture) };
+        unsafe { publish(runtime, environment) };
+        assert_eq!(self.register_root(environment as usize), Some(true));
+        environment as usize
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_test_invoke(&self, environment: usize) {
+        unsafe { record_invoke(self as *const Self as *mut Self, environment as *mut u8) };
     }
 
     pub(crate) fn register_root(&self, environment: usize) -> Option<bool> {
@@ -203,6 +264,7 @@ impl NativeRuntimeContext {
         if previous.is_some() {
             invariant_failure();
         }
+        unsafe { &mut *self.freed_environments.get() }.remove(&(payload as usize));
         state.live_objects += 1;
         state.events.push(NormalizedOwnershipEvent::Allocate {
             object,
@@ -295,33 +357,114 @@ pub(crate) unsafe extern "C" fn release(runtime: *mut NativeRuntimeContext, envi
         return;
     }
     let key = environment as usize;
-    let objects = unsafe { &mut *runtime.objects.get() };
-    let record = objects.get_mut(&key).unwrap_or_else(|| invariant_failure());
-    if record.state != ObjectState::Published {
-        invariant_failure();
-    }
-    let header = unsafe { record.header.as_mut() };
-    if header.strong_count == 0 {
-        invariant_failure();
-    }
-    header.strong_count -= 1;
-    let state = unsafe { &mut *runtime.state.get() };
-    state.events.push(NormalizedOwnershipEvent::Release {
-        object: record.object,
-    });
-    if header.strong_count != 0 {
+    let (object, descriptor_id, reaches_zero) = {
+        let objects = unsafe { &mut *runtime.objects.get() };
+        let Some(record) = objects.get_mut(&key) else {
+            if unsafe { &*runtime.freed_environments.get() }.contains(&key) {
+                invariant_failure();
+            }
+            invariant_failure();
+        };
+        if record.state != ObjectState::Published {
+            invariant_failure();
+        }
+        let header = unsafe { record.header.as_mut() };
+        if header.strong_count == 0 {
+            invariant_failure();
+        }
+        header.strong_count -= 1;
+        let reaches_zero = header.strong_count == 0;
+        if reaches_zero {
+            record.state = ObjectState::Dropping;
+        }
+        (record.object, header.descriptor, reaches_zero)
+    };
+    unsafe { &mut *runtime.state.get() }
+        .events
+        .push(NormalizedOwnershipEvent::Release { object });
+    if !reaches_zero {
         return;
     }
-    record.state = ObjectState::Dropping;
-    state.events.push(NormalizedOwnershipEvent::DropBegin {
-        object: record.object,
-    });
-    let record = objects.remove(&key).unwrap_or_else(|| invariant_failure());
-    state.live_objects -= 1;
-    state.events.push(NormalizedOwnershipEvent::Free {
-        object: record.object,
-    });
+    {
+        let state = unsafe { &mut *runtime.state.get() };
+        state
+            .events
+            .push(NormalizedOwnershipEvent::DropBegin { object });
+        state.current_drop_depth = state
+            .current_drop_depth
+            .checked_add(1)
+            .unwrap_or_else(|| invariant_failure());
+        state.maximum_observed_drop_depth = state
+            .maximum_observed_drop_depth
+            .max(state.current_drop_depth);
+        if state
+            .debug_drop_depth_limit
+            .is_some_and(|limit| state.current_drop_depth > limit)
+        {
+            invariant_failure();
+        }
+    }
+    let drop_glue = runtime
+        .descriptors
+        .get(descriptor_id as usize)
+        .and_then(|descriptor| descriptor.drop_glue)
+        .unwrap_or_else(|| invariant_failure());
+    // Phase 8C.2 performs cascading destruction synchronously. Native stack
+    // usage is therefore proportional to the longest destroyed ownership
+    // chain; production stabilization will replace this with a worklist.
+    unsafe { drop_glue(runtime, environment) };
+    {
+        let state = unsafe { &mut *runtime.state.get() };
+        state.current_drop_depth = state
+            .current_drop_depth
+            .checked_sub(1)
+            .unwrap_or_else(|| invariant_failure());
+    }
+    let record = unsafe { &mut *runtime.objects.get() }
+        .remove(&key)
+        .unwrap_or_else(|| invariant_failure());
+    if record.state != ObjectState::Dropping || record.object != object {
+        invariant_failure();
+    }
+    unsafe { &mut *runtime.freed_environments.get() }.insert(key);
+    let state = unsafe { &mut *runtime.state.get() };
+    state.live_objects = state
+        .live_objects
+        .checked_sub(1)
+        .unwrap_or_else(|| invariant_failure());
     unsafe { dealloc(record.base.as_ptr(), record.allocation) };
+    state.events.push(NormalizedOwnershipEvent::Free { object });
+}
+
+pub(crate) unsafe extern "C" fn record_release_field(
+    runtime: *mut NativeRuntimeContext,
+    parent: *mut u8,
+    field: u32,
+    child: *mut u8,
+) {
+    if runtime.is_null() || parent.is_null() || child.is_null() {
+        invariant_failure();
+    }
+    let runtime = unsafe { &mut *runtime };
+    let objects = unsafe { &*runtime.objects.get() };
+    let parent = objects
+        .get(&(parent as usize))
+        .filter(|record| record.state == ObjectState::Dropping)
+        .unwrap_or_else(|| invariant_failure());
+    if unsafe { &*runtime.immortal_environments.get() }.contains(&(child as usize)) {
+        return;
+    }
+    let child = objects
+        .get(&(child as usize))
+        .filter(|record| record.state == ObjectState::Published)
+        .unwrap_or_else(|| invariant_failure());
+    unsafe { &mut *runtime.state.get() }
+        .events
+        .push(NormalizedOwnershipEvent::ReleaseField {
+            parent: parent.object,
+            field: CaptureFieldId::from_u32(field),
+            child: child.object,
+        });
 }
 
 pub(crate) unsafe extern "C" fn record_invoke(
@@ -346,4 +489,214 @@ pub(crate) unsafe extern "C" fn record_invoke(
         .push(NormalizedOwnershipEvent::Invoke {
             object: record.object,
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe extern "C" fn empty_drop_glue(
+        _runtime: *mut NativeRuntimeContext,
+        _environment: *mut u8,
+    ) {
+    }
+
+    unsafe extern "C" fn one_child_drop_glue(
+        runtime: *mut NativeRuntimeContext,
+        environment: *mut u8,
+    ) {
+        let child = unsafe { environment.cast::<*mut u8>().read() };
+        unsafe { record_release_field(runtime, environment, 0, child) };
+        unsafe { release(runtime, child) };
+    }
+
+    unsafe extern "C" fn two_child_drop_glue(
+        runtime: *mut NativeRuntimeContext,
+        environment: *mut u8,
+    ) {
+        // Preload every owned field while the parent is intact. Releases may
+        // recursively destroy either child and must not invalidate later loads.
+        let first = unsafe { environment.cast::<*mut u8>().read() };
+        let second = unsafe { environment.cast::<*mut u8>().add(1).read() };
+        unsafe { record_release_field(runtime, environment, 0, first) };
+        unsafe { release(runtime, first) };
+        unsafe { record_release_field(runtime, environment, 1, second) };
+        unsafe { release(runtime, second) };
+    }
+
+    fn context(descriptors: Vec<NativeRcDescriptor>) -> Box<NativeRuntimeContext> {
+        Box::new(NativeRuntimeContext {
+            descriptors: descriptors.into_boxed_slice(),
+            state: UnsafeCell::new(NativeRuntimeState::default()),
+            objects: UnsafeCell::new(HashMap::new()),
+            immortal_environments: UnsafeCell::new(HashSet::new()),
+            freed_environments: UnsafeCell::new(HashSet::new()),
+            _not_send_sync: PhantomData,
+        })
+    }
+
+    #[test]
+    fn outer_drop_releases_one_child_ownership_and_preserves_its_root() {
+        let inner_layout = ClosureLayoutId::from_u32(0);
+        let outer_layout = ClosureLayoutId::from_u32(1);
+        let mut runtime = context(vec![
+            NativeRcDescriptor {
+                payload_size: 0,
+                payload_alignment: 1,
+                layout: inner_layout,
+                drop_glue: Some(empty_drop_glue),
+            },
+            NativeRcDescriptor {
+                payload_size: std::mem::size_of::<*mut u8>(),
+                payload_alignment: std::mem::align_of::<*mut u8>(),
+                layout: outer_layout,
+                drop_glue: Some(one_child_drop_glue),
+            },
+        ]);
+        let runtime_ptr = &mut *runtime as *mut NativeRuntimeContext;
+        let inner = unsafe { allocate(runtime_ptr, 0) };
+        unsafe { publish(runtime_ptr, inner) };
+        assert_eq!(runtime.register_root(inner as usize), Some(true));
+        let outer = unsafe { allocate(runtime_ptr, 1) };
+        unsafe { retain(runtime_ptr, inner) };
+        unsafe { outer.cast::<*mut u8>().write(inner) };
+        unsafe { publish(runtime_ptr, outer) };
+        assert_eq!(runtime.register_root(outer as usize), Some(true));
+
+        runtime.release_root(outer as usize);
+        unsafe { record_invoke(runtime_ptr, inner) };
+        runtime.release_root(inner as usize);
+
+        let state = runtime.snapshot();
+        assert_eq!(state.live_objects, 0);
+        assert_eq!(state.live_roots, 0);
+        assert_eq!(state.maximum_observed_drop_depth, 1);
+        assert_eq!(
+            state.events,
+            vec![
+                NormalizedOwnershipEvent::Allocate {
+                    object: 0,
+                    layout: inner_layout,
+                },
+                NormalizedOwnershipEvent::Publish { object: 0 },
+                NormalizedOwnershipEvent::Allocate {
+                    object: 1,
+                    layout: outer_layout,
+                },
+                NormalizedOwnershipEvent::Retain { object: 0 },
+                NormalizedOwnershipEvent::Publish { object: 1 },
+                NormalizedOwnershipEvent::Release { object: 1 },
+                NormalizedOwnershipEvent::DropBegin { object: 1 },
+                NormalizedOwnershipEvent::ReleaseField {
+                    parent: 1,
+                    field: CaptureFieldId::from_u32(0),
+                    child: 0,
+                },
+                NormalizedOwnershipEvent::Release { object: 0 },
+                NormalizedOwnershipEvent::Free { object: 1 },
+                NormalizedOwnershipEvent::Invoke { object: 0 },
+                NormalizedOwnershipEvent::Release { object: 0 },
+                NormalizedOwnershipEvent::DropBegin { object: 0 },
+                NormalizedOwnershipEvent::Free { object: 0 },
+            ]
+        );
+    }
+
+    #[test]
+    fn recursive_destruction_reports_hundreds_deep_native_stack_usage() {
+        const DEPTH: usize = 256;
+        let leaf_layout = ClosureLayoutId::from_u32(0);
+        let node_layout = ClosureLayoutId::from_u32(1);
+        let mut runtime = context(vec![
+            NativeRcDescriptor {
+                payload_size: 0,
+                payload_alignment: 1,
+                layout: leaf_layout,
+                drop_glue: Some(empty_drop_glue),
+            },
+            NativeRcDescriptor {
+                payload_size: std::mem::size_of::<*mut u8>(),
+                payload_alignment: std::mem::align_of::<*mut u8>(),
+                layout: node_layout,
+                drop_glue: Some(one_child_drop_glue),
+            },
+        ]);
+        runtime.set_debug_drop_depth_limit(Some(DEPTH));
+        let runtime_ptr = &mut *runtime as *mut NativeRuntimeContext;
+        let mut child = unsafe { allocate(runtime_ptr, 0) };
+        unsafe { publish(runtime_ptr, child) };
+        for _ in 1..DEPTH {
+            let parent = unsafe { allocate(runtime_ptr, 1) };
+            unsafe { parent.cast::<*mut u8>().write(child) };
+            unsafe { publish(runtime_ptr, parent) };
+            child = parent;
+        }
+        assert_eq!(runtime.register_root(child as usize), Some(true));
+        runtime.release_root(child as usize);
+        let state = runtime.snapshot();
+        assert_eq!(state.live_objects, 0);
+        assert_eq!(state.live_roots, 0);
+        assert_eq!(state.maximum_observed_drop_depth, DEPTH);
+    }
+
+    #[test]
+    fn drop_glue_releases_multiple_owned_fields_in_field_order() {
+        let leaf_layout = ClosureLayoutId::from_u32(0);
+        let parent_layout = ClosureLayoutId::from_u32(1);
+        let mut runtime = context(vec![
+            NativeRcDescriptor {
+                payload_size: 0,
+                payload_alignment: 1,
+                layout: leaf_layout,
+                drop_glue: Some(empty_drop_glue),
+            },
+            NativeRcDescriptor {
+                payload_size: 2 * std::mem::size_of::<*mut u8>(),
+                payload_alignment: std::mem::align_of::<*mut u8>(),
+                layout: parent_layout,
+                drop_glue: Some(two_child_drop_glue),
+            },
+        ]);
+        let runtime_ptr = &mut *runtime as *mut NativeRuntimeContext;
+        let first = unsafe { allocate(runtime_ptr, 0) };
+        let second = unsafe { allocate(runtime_ptr, 0) };
+        unsafe { publish(runtime_ptr, first) };
+        unsafe { publish(runtime_ptr, second) };
+        assert_eq!(runtime.register_root(first as usize), Some(true));
+        assert_eq!(runtime.register_root(second as usize), Some(true));
+        let parent = unsafe { allocate(runtime_ptr, 1) };
+        unsafe { retain(runtime_ptr, first) };
+        unsafe { retain(runtime_ptr, second) };
+        unsafe { parent.cast::<*mut u8>().write(first) };
+        unsafe { parent.cast::<*mut u8>().add(1).write(second) };
+        unsafe { publish(runtime_ptr, parent) };
+        assert_eq!(runtime.register_root(parent as usize), Some(true));
+
+        runtime.release_root(parent as usize);
+        runtime.release_root(first as usize);
+        runtime.release_root(second as usize);
+
+        let state = runtime.snapshot();
+        let released_fields = state
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                NormalizedOwnershipEvent::ReleaseField {
+                    parent,
+                    field,
+                    child,
+                } => Some((*parent, *field, *child)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            released_fields,
+            vec![
+                (2, CaptureFieldId::from_u32(0), 0),
+                (2, CaptureFieldId::from_u32(1), 1),
+            ]
+        );
+        assert_eq!(state.live_objects, 0);
+        assert_eq!(state.live_roots, 0);
+    }
 }

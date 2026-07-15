@@ -13,13 +13,10 @@ use crate::lir::types::LirType;
 use cranelift_codegen::ir::TrapCode;
 use std::collections::HashSet;
 
-/// Validate the complete Sprint 8A/8B contract before a `JITModule` is allocated.
+/// Validate the complete native scalar/closure/RC contract before a `JITModule` is allocated.
 ///
-/// Storage legalization deliberately leaves the backend-legal artifact rich
-/// enough for later native phases. Phase 8B accepts fixed-stack direct
-/// closures, while heap storage and aggregate callable packing remain deferred.
-/// This pass rejects deferred operations and verifies every
-/// structural and physical-ABI assumption made by the Cranelift emitter.
+/// This pass verifies every structural, ownership, storage, and physical-ABI
+/// assumption made by the Cranelift emitter before executable memory exists.
 pub(crate) fn validate(source: &BackendLegalLirModule) -> NativeJitResult<()> {
     validate_module_scope(source)?;
     validate_representations(source)?;
@@ -37,9 +34,6 @@ pub(crate) fn validate(source: &BackendLegalLirModule) -> NativeJitResult<()> {
     }
 
     for (function_id, function) in source.functions.iter() {
-        if matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
-            continue;
-        }
         validate_function(source, function_id, function)?;
     }
     Ok(())
@@ -233,13 +227,16 @@ fn validate_function_kind(
         ) | (
             FunctionOrigin::ClosureHelper { .. },
             LirCallingConvention::ClosureEntry
+        ) | (
+            FunctionOrigin::DropGlue { .. },
+            LirCallingConvention::RuntimeCallback
         )
     );
     if supported {
         return Ok(());
     }
     Err(NativeJitError::UnsupportedInstruction(format!(
-        "function {} ({}) has unsupported Phase 8B origin/convention {:?}/{:?}",
+        "function {} ({}) has unsupported native origin/convention {:?}/{:?}",
         function_id.as_u32(),
         function.name,
         function.origin,
@@ -252,6 +249,18 @@ fn validate_function_abi(
     function_id: LirFunctionId,
     function: &BackendLegalFunction,
 ) -> NativeJitResult<()> {
+    if matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
+        let valid = function.physical_abi.params.len() == 1
+            && function.physical_abi.params[0].components.len() == 1
+            && function.physical_abi.params[0].components[0].ty == LirType::DroppingEnvironmentRef
+            && function.physical_abi.returns.is_empty();
+        if !valid {
+            return Err(NativeJitError::UnsupportedValueShape(format!(
+                "drop glue {} does not have exactly one DroppingEnvironmentRef and no results",
+                function_id.as_u32()
+            )));
+        }
+    }
     if function.calling_convention == LirCallingConvention::ClosureEntry
         && function.physical_abi.params.iter().any(|parameter| {
             parameter.role == crate::lir::types::AbiParameterRole::HiddenEnvironment
@@ -448,11 +457,7 @@ fn validate_value_representations(
             }
             BackendValueKind::RawStackEnvironment { .. }
             | BackendValueKind::RawHeapEnvironment { .. } => LirType::EnvironmentRef,
-            BackendValueKind::DroppingEnvironment { .. } => {
-                return Err(NativeJitError::UnsupportedValueShape(format!(
-                    "{context} has a storage capability deferred beyond Phase 8B"
-                )));
-            }
+            BackendValueKind::DroppingEnvironment { .. } => LirType::DroppingEnvironmentRef,
         };
         if representation.passing != PassingMode::Direct
             || representation.components.as_slice() != [expected_logical]
@@ -892,6 +897,46 @@ fn validate_instruction(
                 &[LirType::EnvironmentRef],
                 &context,
             )?;
+            validate_single_result(
+                source,
+                function,
+                instruction,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+        }
+        BackendInstruction::TakeOwnedCaptureForDrop {
+            environment,
+            representation,
+            ..
+        } => {
+            if !matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
+                return Err(NativeJitError::UnsupportedInstruction(format!(
+                    "{context} takes an owned field outside drop glue"
+                )));
+            }
+            expect_value_types(
+                source,
+                function,
+                *environment,
+                &[LirType::DroppingEnvironmentRef],
+                &context,
+            )?;
+            let components = source
+                .representations
+                .get(*representation)
+                .ok_or_else(|| {
+                    NativeJitError::UnsupportedValueShape(format!(
+                        "{context} references a missing representation"
+                    ))
+                })?
+                .components
+                .as_slice();
+            if components != [LirType::EnvironmentRef] {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} drop field is not one managed environment pointer"
+                )));
+            }
             validate_single_result(
                 source,
                 function,

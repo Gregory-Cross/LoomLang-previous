@@ -185,6 +185,31 @@ impl JitArtifact {
         self.inner.runtime.fail_next_allocation();
     }
 
+    pub fn set_debug_drop_depth_limit(&self, limit: Option<usize>) {
+        self.inner.runtime.set_debug_drop_depth_limit(limit);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn make_test_environment(
+        &self,
+        descriptor: crate::lir::ids::RcAllocationDescriptorId,
+        managed_capture: Option<usize>,
+    ) -> usize {
+        self.inner
+            .runtime
+            .make_test_environment(descriptor, managed_capture)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_test_invoke(&self, environment: usize) {
+        self.inner.runtime.record_test_invoke(environment);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release_test_root(&self, environment: usize) {
+        self.inner.runtime.release_root(environment);
+    }
+
     pub fn clif(&self, function: LirFunctionId) -> Option<&str> {
         self.inner.clif.get(function).and_then(Option::as_deref)
     }

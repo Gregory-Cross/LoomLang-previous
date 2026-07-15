@@ -148,6 +148,14 @@ pub(crate) fn export_signature(module: &impl Module) -> Signature {
     signature
 }
 
+pub(crate) fn drop_glue_signature(module: &impl Module) -> Signature {
+    let pointer = module.target_config().pointer_type();
+    let mut signature = module.make_signature();
+    signature.params.push(AbiParam::new(pointer));
+    signature.params.push(AbiParam::new(pointer));
+    signature
+}
+
 pub(crate) fn clif_type(module: &impl Module, ty: LirType) -> NativeJitResult<Type> {
     Ok(match ty {
         LirType::I64 => types::I64,

@@ -58,6 +58,14 @@ pub enum OwnershipEvent {
     Released {
         object: EnvironmentHandle,
     },
+    DropBegin {
+        object: EnvironmentHandle,
+    },
+    ReleaseField {
+        parent: EnvironmentHandle,
+        field: crate::lir::ids::CaptureFieldId,
+        child: EnvironmentHandle,
+    },
     CaptureTransferred {
         object: EnvironmentHandle,
         field: crate::lir::ids::CaptureFieldId,
@@ -361,6 +369,8 @@ impl<'a> Interpreter<'a> {
         };
 
         if reached_zero {
+            self.ownership_events
+                .push(OwnershipEvent::DropBegin { object: handle });
             let actions = self
                 .module
                 .closure_planning
@@ -383,6 +393,11 @@ impl<'a> Interpreter<'a> {
                                 field.as_u32()
                             ));
                         };
+                        self.ownership_events.push(OwnershipEvent::ReleaseField {
+                            parent: handle,
+                            field,
+                            child: *captured,
+                        });
                         self.release_handle(*captured)?;
                     }
                 }
@@ -1259,9 +1274,16 @@ mod tests {
                     field: crate::lir::ids::CaptureFieldId::from_u32(0),
                 },
                 OwnershipEvent::Released { object: outer },
+                OwnershipEvent::DropBegin { object: outer },
+                OwnershipEvent::ReleaseField {
+                    parent: outer,
+                    field: crate::lir::ids::CaptureFieldId::from_u32(0),
+                    child: inner,
+                },
                 OwnershipEvent::Released { object: inner },
                 OwnershipEvent::EnvironmentDestroyed { object: outer },
                 OwnershipEvent::Released { object: inner },
+                OwnershipEvent::DropBegin { object: inner },
                 OwnershipEvent::EnvironmentDestroyed { object: inner },
             ]
         );

@@ -20,6 +20,7 @@ pub(crate) struct NativeDeclarations {
     pub(crate) rc_publish: FuncId,
     pub(crate) rc_retain: FuncId,
     pub(crate) rc_release: FuncId,
+    pub(crate) rc_record_release_field: FuncId,
     pub(crate) rc_record_invoke: FuncId,
 }
 
@@ -44,6 +45,18 @@ impl NativeDeclarations {
             module.declare_function("loom_rc_retain", Linkage::Import, &environment_signature)?;
         let rc_release =
             module.declare_function("loom_rc_release", Linkage::Import, &environment_signature)?;
+        let mut release_field_signature = module.make_signature();
+        release_field_signature.params.push(AbiParam::new(pointer));
+        release_field_signature.params.push(AbiParam::new(pointer));
+        release_field_signature
+            .params
+            .push(AbiParam::new(types::I32));
+        release_field_signature.params.push(AbiParam::new(pointer));
+        let rc_record_release_field = module.declare_function(
+            "loom_rc_record_release_field",
+            Linkage::Import,
+            &release_field_signature,
+        )?;
         let rc_record_invoke = module.declare_function(
             "loom_rc_record_invoke",
             Linkage::Import,
@@ -59,19 +72,28 @@ impl NativeDeclarations {
             rc_publish,
             rc_retain,
             rc_release,
+            rc_record_release_field,
             rc_record_invoke,
         };
 
         for (function_id, function) in source.functions.iter() {
-            if !exportable(function.origin) {
-                continue;
-            }
-            let native_abi = abi::function_abi(module, function_id, &function.physical_abi)?;
             let name = format!(
                 "loom_internal_{}_{}",
                 function_id.as_u32(),
                 sanitize(&function.name)
             );
+            if matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
+                declarations.functions[function_id] = Some(module.declare_function(
+                    &name,
+                    Linkage::Local,
+                    &abi::drop_glue_signature(module),
+                )?);
+                continue;
+            }
+            if !exportable(function.origin) {
+                continue;
+            }
+            let native_abi = abi::function_abi(module, function_id, &function.physical_abi)?;
             declarations.functions[function_id] =
                 Some(module.declare_function(&name, Linkage::Local, &native_abi.signature)?);
             declarations.abis[function_id] = Some(native_abi);
