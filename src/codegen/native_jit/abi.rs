@@ -1,9 +1,8 @@
 use super::{NativeJitError, NativeJitResult};
 use crate::compiler::lowering_plan::{PassingMode, RepresentationId};
-use crate::compiler::target_layout::{SelectedTarget, align_up};
+use crate::compiler::target_layout::align_up;
 use crate::lir::backend_legal::{
-    BackendAbiComponent, BackendAbiSignature, BackendLegalLirModule, BackendValueData,
-    BackendValueKind,
+    BackendAbiSignature, BackendLegalLirModule, BackendValueData, BackendValueKind,
 };
 use crate::lir::ids::LirFunctionId;
 use crate::lir::types::LirType;
@@ -54,7 +53,9 @@ pub(crate) enum NativeValueBundle {
     Indirect {
         address: Value,
         representation: RepresentationId,
-        layout: RepresentationId,
+        /// Representation-keyed finalized flat memory plan. The emitter must
+        /// execute that plan rather than rediscovering aggregate structure.
+        plan: RepresentationId,
     },
 }
 
@@ -77,19 +78,6 @@ impl NativeValueBundle {
             )),
         }
     }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct ComponentMemoryLayout {
-    pub ty: LirType,
-    pub offset: u32,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct ComponentsMemoryLayout {
-    pub components: Vec<ComponentMemoryLayout>,
-    pub size: u32,
-    pub alignment: u32,
 }
 
 pub(crate) fn function_abi(
@@ -205,52 +193,5 @@ pub(crate) fn value_component_types(
         BackendValueKind::DroppingEnvironment { .. } => {
             smallvec::smallvec![LirType::DroppingEnvironmentRef]
         }
-    })
-}
-
-pub(crate) fn user_parameter_components(abi: &BackendAbiSignature) -> Vec<BackendAbiComponent> {
-    abi.params
-        .iter()
-        .filter(|parameter| parameter.role == crate::lir::types::AbiParameterRole::User)
-        .flat_map(|parameter| parameter.components.iter().copied())
-        .collect()
-}
-
-pub(crate) fn result_components(abi: &BackendAbiSignature) -> Vec<BackendAbiComponent> {
-    abi.returns
-        .iter()
-        .flat_map(|result| result.components.iter().copied())
-        .collect()
-}
-
-pub(crate) fn memory_layout(
-    components: &[BackendAbiComponent],
-    target: &SelectedTarget,
-) -> NativeJitResult<ComponentsMemoryLayout> {
-    let mut offset = 0;
-    let mut alignment = 1;
-    let mut laid_out = Vec::with_capacity(components.len());
-    for component in components {
-        let scalar = target
-            .layout
-            .scalar(&component.ty)
-            .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
-        offset = align_up(offset, scalar.alignment)
-            .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
-        laid_out.push(ComponentMemoryLayout {
-            ty: component.ty,
-            offset,
-        });
-        offset = offset
-            .checked_add(scalar.size)
-            .ok_or_else(|| NativeJitError::UnsupportedValueShape("host buffer overflow".into()))?;
-        alignment = alignment.max(scalar.alignment);
-    }
-    let size = align_up(offset, alignment)
-        .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
-    Ok(ComponentsMemoryLayout {
-        components: laid_out,
-        size,
-        alignment,
     })
 }

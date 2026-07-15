@@ -16,6 +16,7 @@ pub(crate) struct NativeDeclarations {
     pub(crate) descriptors: SecondaryMap<RcAllocationDescriptorId, Option<DataId>>,
     pub(crate) static_environments: SecondaryMap<StaticEnvironmentId, Option<DataId>>,
     pub(crate) exports: SecondaryMap<LirFunctionId, Option<FuncId>>,
+    pub(crate) closure_invokers: SecondaryMap<LirFunctionId, Option<FuncId>>,
 }
 
 impl NativeDeclarations {
@@ -34,6 +35,7 @@ impl NativeDeclarations {
             descriptors: SecondaryMap::new(),
             static_environments: SecondaryMap::new(),
             exports: SecondaryMap::new(),
+            closure_invokers: SecondaryMap::new(),
         };
 
         for (function_id, function) in source.functions.iter() {
@@ -55,6 +57,18 @@ impl NativeDeclarations {
                 );
                 declarations.exports[function_id] = Some(module.declare_function(
                     &export_name,
+                    Linkage::Export,
+                    &abi::export_signature(module),
+                )?);
+            }
+            if matches!(function.origin, FunctionOrigin::ClosureHelper { .. }) {
+                let invoke_name = format!(
+                    "loom_invoke_closure_{}_{}",
+                    function_id.as_u32(),
+                    sanitize(&function.name)
+                );
+                declarations.closure_invokers[function_id] = Some(module.declare_function(
+                    &invoke_name,
                     Linkage::Export,
                     &abi::export_signature(module),
                 )?);

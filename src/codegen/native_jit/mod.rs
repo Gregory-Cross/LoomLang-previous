@@ -12,8 +12,8 @@ mod preflight;
 mod target;
 
 pub use artifact::{
-    ExecutionOutcome, JitArtifact, NativeFunctionAudit, NativeRuntimeState, NativeScalar,
-    NativeTrapCode,
+    ExecutionOutcome, JitArtifact, NativeClosureHandle, NativeClosureOutcome, NativeFunctionAudit,
+    NativeRootDisposition, NativeRuntimeState, NativeScalar, NativeTrapCode,
 };
 
 use crate::lir::backend_legal::BackendLegalLirModule;

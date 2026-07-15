@@ -1,4 +1,7 @@
-use Loom::codegen::native_jit::{self, ExecutionOutcome, NativeScalar, NativeTrapCode};
+use Loom::codegen::native_jit::{
+    self, ExecutionOutcome, NativeClosureOutcome, NativeRootDisposition, NativeScalar,
+    NativeTrapCode,
+};
 use Loom::compiler::linker::Linker;
 use Loom::compiler::representation_classifier::{
     RepresentationClassifier, UnclassifiedMonoCatModule,
@@ -623,6 +626,85 @@ fn jit_call_static_uses_the_declaration_signature() {
         artifact.invoke(entry, &[NativeScalar::I64(4)]).unwrap(),
         ExecutionOutcome::Returned(vec![NativeScalar::I64(9)])
     );
+}
+
+#[test]
+fn jit_returns_static_closure_and_invokes_it_through_generated_wrapper() {
+    let module = lower("double_plus_one");
+    let initializer = module
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            matches!(function.origin, FunctionOrigin::Source(_))
+                && function.abi_signature.params.is_empty()
+        })
+        .map(|(function, _)| function)
+        .unwrap();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let result_plan = &legal.functions[initializer].physical_abi.host_results;
+    assert_eq!(
+        result_plan
+            .components
+            .iter()
+            .map(|component| component.ty)
+            .collect::<Vec<_>>(),
+        [
+            Loom::lir::types::LirType::FunctionRef,
+            Loom::lir::types::LirType::EnvironmentRef,
+        ]
+    );
+    assert_eq!(result_plan.components[0].component, 0);
+    assert_eq!(result_plan.components[1].component, 1);
+    assert!(result_plan.components[1].offset > result_plan.components[0].offset);
+    assert!(legal.descriptors.is_empty());
+    let artifact = native_jit::compile(legal).unwrap();
+    let closure = match artifact.create_closure(initializer, &[]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("closure factory trapped: {trap:?}"),
+    };
+    assert_eq!(closure.disposition(), NativeRootDisposition::ImmortalStatic);
+
+    // The handle owns the artifact tether. Its generated invocation wrapper
+    // remains valid after the caller releases the original artifact value.
+    drop(artifact);
+    assert_eq!(
+        closure.invoke(&[NativeScalar::I64(4)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(9)])
+    );
+}
+
+#[test]
+fn native_rejects_overlapping_callable_result_plan() {
+    let module = lower("double_plus_one");
+    let initializer = module
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            matches!(function.origin, FunctionOrigin::Source(_))
+                && function.abi_signature.params.is_empty()
+        })
+        .map(|(function, _)| function)
+        .unwrap();
+    let target = module.selected_target.clone();
+    let mut legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    legal.functions[initializer]
+        .physical_abi
+        .host_results
+        .components[1]
+        .offset = 0;
+    assert!(matches!(
+        native_jit::compile(legal),
+        Err(native_jit::NativeJitError::UnsupportedValueShape(_))
+    ));
 }
 
 #[test]

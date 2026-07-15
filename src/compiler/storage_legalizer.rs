@@ -85,7 +85,9 @@ pub fn legalize_storage(
         let actual = output.functions.push(BackendLegalFunction::new_from(
             function,
             source.representations.builtins.function_ref,
-        ));
+            &output.representations,
+            target,
+        )?);
         debug_assert_eq!(actual, expected);
     }
     for (function_id, function) in source.functions.iter() {
@@ -171,8 +173,12 @@ fn lower_function(
     declarations: &BackendLegalLirModule,
     static_environment: StaticEnvironmentId,
 ) -> Result<BackendLegalFunction, LegalizationError> {
-    let mut output =
-        BackendLegalFunction::new_from(source, module.representations.builtins.function_ref);
+    let mut output = BackendLegalFunction::new_from(
+        source,
+        module.representations.builtins.function_ref,
+        &declarations.representations,
+        &declarations.selected_target,
+    )?;
     let mut maps = FunctionMaps {
         blocks: SecondaryMap::new(),
         instructions: SecondaryMap::new(),

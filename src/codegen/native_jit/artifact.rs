@@ -1,11 +1,13 @@
-use super::abi::ComponentsMemoryLayout;
 use super::declarations::NativeDeclarations;
 use super::{NativeJitError, NativeJitResult};
 use crate::compiler::target_layout::SelectedTarget;
+use crate::lir::backend_legal::FlatMemoryPlan;
 use crate::lir::ids::LirFunctionId;
 use crate::lir::types::LirType;
 use cranelift_entity::SecondaryMap;
 use cranelift_jit::JITModule;
+use std::collections::HashMap;
+use std::fmt;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +27,57 @@ pub enum NativeTrapCode {
 pub enum ExecutionOutcome {
     Returned(Vec<NativeScalar>),
     Trapped(NativeTrapCode),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeRootDisposition {
+    ImmortalStatic,
+    OwnedRcHeap,
+}
+
+#[derive(Debug)]
+pub enum NativeClosureOutcome {
+    Returned(NativeClosureHandle),
+    Trapped(NativeTrapCode),
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NativeClosureRepr {
+    function: *const u8,
+    environment: *mut u8,
+}
+
+/// A callable pair whose code and environment remain valid because the JIT
+/// artifact is retained for the handle's full lifetime.
+pub struct NativeClosureHandle {
+    artifact: Arc<JitArtifactInner>,
+    representation: NativeClosureRepr,
+    entry: LirFunctionId,
+    disposition: NativeRootDisposition,
+}
+
+impl NativeClosureHandle {
+    pub fn disposition(&self) -> NativeRootDisposition {
+        self.disposition
+    }
+
+    pub fn invoke(&self, arguments: &[NativeScalar]) -> NativeJitResult<ExecutionOutcome> {
+        JitArtifact {
+            inner: Arc::clone(&self.artifact),
+        }
+        .invoke_closure(self, arguments)
+    }
+}
+
+impl fmt::Debug for NativeClosureHandle {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("NativeClosureHandle")
+            .field("entry", &self.entry)
+            .field("disposition", &self.disposition)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -75,6 +128,8 @@ pub(crate) struct JitArtifactInner {
     module: Option<JITModule>,
     _declarations: NativeDeclarations,
     exports: SecondaryMap<LirFunctionId, Option<NativeExport>>,
+    closure_invokers: SecondaryMap<LirFunctionId, Option<NativeExport>>,
+    functions_by_address: HashMap<usize, LirFunctionId>,
     clif: SecondaryMap<LirFunctionId, Option<String>>,
     audits: SecondaryMap<LirFunctionId, Option<NativeFunctionAudit>>,
     runtime_state: NativeRuntimeState,
@@ -85,8 +140,8 @@ pub(crate) struct JitArtifactInner {
 #[derive(Clone)]
 pub(crate) struct NativeExport {
     pub address: usize,
-    pub parameters: ComponentsMemoryLayout,
-    pub results: ComponentsMemoryLayout,
+    pub parameters: FlatMemoryPlan,
+    pub results: FlatMemoryPlan,
 }
 
 impl JitArtifact {
@@ -94,6 +149,8 @@ impl JitArtifact {
         module: JITModule,
         declarations: NativeDeclarations,
         exports: SecondaryMap<LirFunctionId, Option<NativeExport>>,
+        closure_invokers: SecondaryMap<LirFunctionId, Option<NativeExport>>,
+        functions_by_address: HashMap<usize, LirFunctionId>,
         clif: SecondaryMap<LirFunctionId, Option<String>>,
         audits: SecondaryMap<LirFunctionId, Option<NativeFunctionAudit>>,
         target: SelectedTarget,
@@ -103,6 +160,8 @@ impl JitArtifact {
                 module: Some(module),
                 _declarations: declarations,
                 exports,
+                closure_invokers,
+                functions_by_address,
                 clif,
                 audits,
                 runtime_state: NativeRuntimeState::default(),
@@ -174,8 +233,8 @@ impl JitArtifact {
                     "function {function:?} has no host export wrapper"
                 ))
             })?;
-        validate_scalar_layout(&export.parameters)?;
-        validate_scalar_layout(&export.results)?;
+        validate_scalar_components(&export.parameters)?;
+        validate_scalar_components(&export.results)?;
         if arguments.len() != export.parameters.components.len() {
             return Err(NativeJitError::InvalidInvocation(format!(
                 "function {function:?} expects {} scalar components, received {}",
@@ -196,9 +255,7 @@ impl JitArtifact {
             input.write(component.ty, component.offset, *argument)?;
         }
         let mut output = AlignedBuffer::new(&export.results)?;
-        type ExportFunction = unsafe extern "C" fn(*mut u8, *const u8) -> i32;
-        let callable: ExportFunction = unsafe { std::mem::transmute(export.address) };
-        let status = unsafe { callable(output.as_mut_ptr(), input.as_ptr()) };
+        let status = call_export(export, &mut output, &input);
         if status != 0 {
             return Ok(ExecutionOutcome::Trapped(decode_status(status)));
         }
@@ -213,6 +270,158 @@ impl JitArtifact {
         }
         Ok(ExecutionOutcome::Returned(values))
     }
+
+    /// Invoke a factory/export whose sole logical result is a callable pair.
+    /// Raw pointers never escape this method; the returned handle retains the
+    /// artifact and records the static-root disposition used in Phase 8B.5.
+    pub fn create_closure(
+        &self,
+        function: LirFunctionId,
+        arguments: &[NativeScalar],
+    ) -> NativeJitResult<NativeClosureOutcome> {
+        let export = self
+            .inner
+            .exports
+            .get(function)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| {
+                NativeJitError::InvalidInvocation(format!(
+                    "function {function:?} has no host export wrapper"
+                ))
+            })?;
+        validate_scalar_components(&export.parameters)?;
+        validate_memory_layout(&export.results)?;
+        let result_types = export
+            .results
+            .components
+            .iter()
+            .map(|component| component.ty)
+            .collect::<Vec<_>>();
+        if result_types != [LirType::FunctionRef, LirType::EnvironmentRef] {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "function {function:?} does not return one callable pair: {result_types:?}"
+            )));
+        }
+        if arguments.len() != export.parameters.components.len() {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "function {function:?} expects {} scalar components, received {}",
+                export.parameters.components.len(),
+                arguments.len()
+            )));
+        }
+        let mut input = AlignedBuffer::new(&export.parameters)?;
+        for (argument, component) in arguments.iter().zip(&export.parameters.components) {
+            input.write(component.ty, component.offset, *argument)?;
+        }
+        let mut output = AlignedBuffer::new(&export.results)?;
+        let status = call_export(export, &mut output, &input);
+        if status != 0 {
+            return Ok(NativeClosureOutcome::Trapped(decode_status(status)));
+        }
+        let function_pointer =
+            output.read_pointer(LirType::FunctionRef, export.results.components[0].offset)?;
+        let environment =
+            output.read_pointer(LirType::EnvironmentRef, export.results.components[1].offset)?;
+        let entry = self
+            .inner
+            .functions_by_address
+            .get(&function_pointer)
+            .copied()
+            .ok_or_else(|| {
+                NativeJitError::InvalidInvocation(
+                    "returned closure code is not owned by this artifact".into(),
+                )
+            })?;
+        if self.inner.closure_invokers[entry].is_none() {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "returned function {entry:?} has no closure invocation wrapper"
+            )));
+        }
+        Ok(NativeClosureOutcome::Returned(NativeClosureHandle {
+            artifact: Arc::clone(&self.inner),
+            representation: NativeClosureRepr {
+                function: function_pointer as *const u8,
+                environment: environment as *mut u8,
+            },
+            entry,
+            disposition: NativeRootDisposition::ImmortalStatic,
+        }))
+    }
+
+    /// Pass an opaque callable pair back through generated JIT code. The
+    /// wrapper reloads code/environment and performs Loom's indirect-call ABI.
+    pub fn invoke_closure(
+        &self,
+        closure: &NativeClosureHandle,
+        arguments: &[NativeScalar],
+    ) -> NativeJitResult<ExecutionOutcome> {
+        if !Arc::ptr_eq(&self.inner, &closure.artifact) {
+            return Err(NativeJitError::InvalidInvocation(
+                "closure belongs to a different JIT artifact".into(),
+            ));
+        }
+        let export = self
+            .inner
+            .closure_invokers
+            .get(closure.entry)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| {
+                NativeJitError::InvalidInvocation(format!(
+                    "closure entry {:?} has no invocation wrapper",
+                    closure.entry
+                ))
+            })?;
+        validate_memory_layout(&export.parameters)?;
+        validate_scalar_components(&export.results)?;
+        if export.parameters.components.len() < 2
+            || export.parameters.components[0].ty != LirType::FunctionRef
+            || export.parameters.components[1].ty != LirType::EnvironmentRef
+        {
+            return Err(NativeJitError::InvalidInvocation(
+                "closure invocation wrapper has an invalid callable prefix".into(),
+            ));
+        }
+        let user_components = &export.parameters.components[2..];
+        if arguments.len() != user_components.len() {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "closure expects {} scalar components, received {}",
+                user_components.len(),
+                arguments.len()
+            )));
+        }
+        let mut input = AlignedBuffer::new(&export.parameters)?;
+        input.write_pointer(
+            LirType::FunctionRef,
+            export.parameters.components[0].offset,
+            closure.representation.function as usize,
+        )?;
+        input.write_pointer(
+            LirType::EnvironmentRef,
+            export.parameters.components[1].offset,
+            closure.representation.environment as usize,
+        )?;
+        for (argument, component) in arguments.iter().zip(user_components) {
+            input.write(component.ty, component.offset, *argument)?;
+        }
+        let mut output = AlignedBuffer::new(&export.results)?;
+        let status = call_export(export, &mut output, &input);
+        if status != 0 {
+            return Ok(ExecutionOutcome::Trapped(decode_status(status)));
+        }
+        let values = export
+            .results
+            .components
+            .iter()
+            .map(|component| output.read(component.ty, component.offset))
+            .collect::<NativeJitResult<Vec<_>>>()?;
+        Ok(ExecutionOutcome::Returned(values))
+    }
+}
+
+fn call_export(export: &NativeExport, output: &mut AlignedBuffer, input: &AlignedBuffer) -> i32 {
+    type ExportFunction = unsafe extern "C" fn(*mut u8, *const u8) -> i32;
+    let callable: ExportFunction = unsafe { std::mem::transmute(export.address) };
+    unsafe { callable(output.as_mut_ptr(), input.as_ptr()) }
 }
 
 fn zero_scalar(ty: LirType) -> NativeJitResult<NativeScalar> {
@@ -255,16 +464,34 @@ impl Drop for JitArtifactInner {
     }
 }
 
-fn validate_scalar_layout(layout: &ComponentsMemoryLayout) -> NativeJitResult<()> {
+fn validate_memory_layout(layout: &FlatMemoryPlan) -> NativeJitResult<()> {
+    if layout.target != SelectedTarget::bootstrap_host().fingerprint {
+        return Err(NativeJitError::InvalidInvocation(
+            "host buffer plan target does not match the current host".into(),
+        ));
+    }
     for component in &layout.components {
         let width = host_scalar_width(component.ty)?;
         let end = component.offset.checked_add(width).ok_or_else(|| {
             NativeJitError::InvalidInvocation("host buffer offset overflow".into())
         })?;
-        if end > layout.size {
+        if end > layout.payload_size {
             return Err(NativeJitError::InvalidInvocation(format!(
                 "component {:?} at {}..{} exceeds host buffer size {}",
-                component.ty, component.offset, end, layout.size
+                component.ty, component.offset, end, layout.payload_size
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_scalar_components(layout: &FlatMemoryPlan) -> NativeJitResult<()> {
+    validate_memory_layout(layout)?;
+    for component in &layout.components {
+        if !matches!(component.ty, LirType::I64 | LirType::Bool) {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "safe scalar invocation does not expose {:?}",
+                component.ty
             )));
         }
     }
@@ -275,6 +502,10 @@ fn host_scalar_width(ty: LirType) -> NativeJitResult<u32> {
     match ty {
         LirType::I64 => Ok(std::mem::size_of::<i64>() as u32),
         LirType::Bool => Ok(std::mem::size_of::<u8>() as u32),
+        LirType::Ptr
+        | LirType::FunctionRef
+        | LirType::EnvironmentRef
+        | LirType::DroppingEnvironmentRef => Ok(std::mem::size_of::<usize>() as u32),
         _ => Err(NativeJitError::InvalidInvocation(format!(
             "safe Sprint 8A invocation does not expose {ty:?}"
         ))),
@@ -287,14 +518,14 @@ struct AlignedBuffer {
 }
 
 impl AlignedBuffer {
-    fn new(layout: &ComponentsMemoryLayout) -> NativeJitResult<Self> {
-        if layout.alignment > std::mem::align_of::<u64>() as u32 {
+    fn new(layout: &FlatMemoryPlan) -> NativeJitResult<Self> {
+        if layout.payload_alignment > std::mem::align_of::<u64>() as u32 {
             return Err(NativeJitError::InvalidInvocation(format!(
                 "host buffer requires unsupported alignment {}",
-                layout.alignment
+                layout.payload_alignment
             )));
         }
-        let len = usize::try_from(layout.size).map_err(|_| {
+        let len = usize::try_from(layout.payload_size).map_err(|_| {
             NativeJitError::InvalidInvocation("host buffer size does not fit usize".into())
         })?;
         let words = len.div_ceil(std::mem::size_of::<u64>()).max(1);
@@ -343,6 +574,41 @@ impl AlignedBuffer {
         }
     }
 
+    fn write_pointer(&mut self, ty: LirType, offset: u32, value: usize) -> NativeJitResult<()> {
+        if !matches!(
+            ty,
+            LirType::Ptr
+                | LirType::FunctionRef
+                | LirType::EnvironmentRef
+                | LirType::DroppingEnvironmentRef
+        ) {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "{ty:?} is not a pointer component"
+            )));
+        }
+        self.check_access(ty, offset)?;
+        let pointer = unsafe { self.as_mut_ptr().add(offset as usize) };
+        unsafe { pointer.cast::<usize>().write_unaligned(value) };
+        Ok(())
+    }
+
+    fn read_pointer(&self, ty: LirType, offset: u32) -> NativeJitResult<usize> {
+        if !matches!(
+            ty,
+            LirType::Ptr
+                | LirType::FunctionRef
+                | LirType::EnvironmentRef
+                | LirType::DroppingEnvironmentRef
+        ) {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "{ty:?} is not a pointer component"
+            )));
+        }
+        self.check_access(ty, offset)?;
+        let pointer = unsafe { self.as_ptr().add(offset as usize) };
+        Ok(unsafe { pointer.cast::<usize>().read_unaligned() })
+    }
+
     fn check_access(&self, ty: LirType, offset: u32) -> NativeJitResult<()> {
         let width = usize::try_from(host_scalar_width(ty)?).map_err(|_| {
             NativeJitError::InvalidInvocation("host scalar width does not fit usize".into())
@@ -366,27 +632,35 @@ impl AlignedBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codegen::native_jit::abi::ComponentMemoryLayout;
+    use crate::lir::backend_legal::{
+        FlatMemoryComponent, FlatMemoryPlan, MemoryComponentOwnership,
+    };
 
     #[test]
     fn host_layout_rejects_components_that_cross_the_logical_buffer() {
-        let layout = ComponentsMemoryLayout {
-            components: vec![ComponentMemoryLayout {
+        let layout = FlatMemoryPlan {
+            target: SelectedTarget::bootstrap_host().fingerprint,
+            components: vec![FlatMemoryComponent {
+                component: 0,
                 ty: LirType::I64,
                 offset: 1,
+                alignment: 1,
+                path: smallvec::smallvec![0],
+                ownership: MemoryComponentOwnership::Trivial,
             }],
-            size: 8,
-            alignment: 1,
+            payload_size: 8,
+            payload_alignment: 1,
         };
-        assert!(validate_scalar_layout(&layout).is_err());
+        assert!(validate_scalar_components(&layout).is_err());
     }
 
     #[test]
     fn aligned_buffer_checks_bounds_before_pointer_arithmetic() {
-        let layout = ComponentsMemoryLayout {
+        let layout = FlatMemoryPlan {
+            target: SelectedTarget::bootstrap_host().fingerprint,
             components: Vec::new(),
-            size: 1,
-            alignment: 1,
+            payload_size: 1,
+            payload_alignment: 1,
         };
         let mut buffer = AlignedBuffer::new(&layout).unwrap();
         assert!(buffer.write(LirType::I64, 0, NativeScalar::I64(1)).is_err());

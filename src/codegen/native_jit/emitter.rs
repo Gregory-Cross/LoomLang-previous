@@ -5,7 +5,7 @@ use super::target;
 use super::{NativeJitError, NativeJitResult};
 use crate::lir::backend_legal::{
     BackendInstruction, BackendLegalFunction, BackendLegalLirModule, BackendTerminator,
-    BackendValueKind,
+    BackendValueKind, FlatMemoryPlan,
 };
 use crate::lir::function::NativeEnvironmentOrigin;
 use crate::lir::ids::{BackendBlockId, BackendValueId, LirFunctionId, StackEnvironmentSlot};
@@ -170,6 +170,7 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
     }
 
     let mut export_layouts = SecondaryMap::new();
+    let mut closure_invocation_layouts = SecondaryMap::new();
     for (function_id, function) in source.functions.iter() {
         if declarations.exports[function_id].is_none() {
             continue;
@@ -181,6 +182,14 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
             &declarations,
             pending.get_mut(),
         )?);
+        if declarations.closure_invokers[function_id].is_some() {
+            closure_invocation_layouts[function_id] = Some(emit_closure_invocation_wrapper(
+                function_id,
+                function,
+                &declarations,
+                pending.get_mut(),
+            )?);
+        }
     }
 
     pending.get_mut().finalize_definitions()?;
@@ -201,11 +210,39 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
             results,
         });
     }
+    let mut closure_invokers = SecondaryMap::new();
+    for (function_id, layouts) in closure_invocation_layouts.iter() {
+        let Some((parameters, results)) = layouts.clone() else {
+            continue;
+        };
+        let invoke = declarations.closure_invokers[function_id].ok_or_else(|| {
+            NativeJitError::MissingDeclaration(format!(
+                "closure invocation wrapper for function {}",
+                function_id.as_u32()
+            ))
+        })?;
+        closure_invokers[function_id] = Some(NativeExport {
+            address: pending.get_mut().get_finalized_function(invoke) as usize,
+            parameters,
+            results,
+        });
+    }
+    let mut functions_by_address = std::collections::HashMap::new();
+    for (function_id, declared) in declarations.functions.iter() {
+        if let Some(declared) = declared {
+            functions_by_address.insert(
+                pending.get_mut().get_finalized_function(*declared) as usize,
+                function_id,
+            );
+        }
+    }
 
     Ok(JitArtifact::from_parts(
         pending.take(),
         declarations,
         exports,
+        closure_invokers,
+        functions_by_address,
         clif,
         audits,
         source.selected_target,
@@ -1256,12 +1293,12 @@ fn count_cfg_back_edges(function: &BackendLegalFunction) -> usize {
 }
 
 fn emit_export_wrapper(
-    source: &BackendLegalLirModule,
+    _source: &BackendLegalLirModule,
     function_id: LirFunctionId,
     function: &BackendLegalFunction,
     declarations: &NativeDeclarations,
     module: &mut JITModule,
-) -> NativeJitResult<(abi::ComponentsMemoryLayout, abi::ComponentsMemoryLayout)> {
+) -> NativeJitResult<(FlatMemoryPlan, FlatMemoryPlan)> {
     let wrapper = declarations.exports[function_id].ok_or_else(|| {
         NativeJitError::MissingDeclaration(format!("wrapper {}", function_id.as_u32()))
     })?;
@@ -1271,14 +1308,8 @@ fn emit_export_wrapper(
     let callee_abi = declarations.abis[function_id].as_ref().ok_or_else(|| {
         NativeJitError::MissingDeclaration(format!("ABI for function {}", function_id.as_u32()))
     })?;
-    let parameters = abi::memory_layout(
-        &abi::user_parameter_components(&function.physical_abi),
-        &source.selected_target,
-    )?;
-    let results = abi::memory_layout(
-        &abi::result_components(&function.physical_abi),
-        &source.selected_target,
-    )?;
+    let parameters = function.physical_abi.host_parameters.clone();
+    let results = function.physical_abi.host_results.clone();
     let signature = abi::export_signature(module);
     let mut context = module.make_context();
     context.func =
@@ -1349,6 +1380,122 @@ fn emit_export_wrapper(
                 .stack_addr(callee_abi.signature.params[0].value_type, result_area, 0);
         call_arguments.insert(0, result_pointer);
         builder.ins().call(callee, &call_arguments);
+        let status_slot = callee_abi.result_slots[callee_abi.status_result];
+        let status =
+            builder
+                .ins()
+                .load(status_slot.ty, trusted, result_pointer, status_slot.offset);
+        let failed = builder.ins().icmp_imm(IntCC::NotEqual, status, 0);
+        let failure = builder.create_block();
+        let success = builder.create_block();
+        builder.ins().brif(failed, failure, &[], success, &[]);
+        builder.switch_to_block(failure);
+        builder.ins().return_(&[status]);
+        builder.switch_to_block(success);
+        for (slot, layout) in callee_abi.result_slots[callee_abi.logical_results.clone()]
+            .iter()
+            .zip(&results.components)
+        {
+            let value = builder
+                .ins()
+                .load(slot.ty, trusted, result_pointer, slot.offset);
+            builder
+                .ins()
+                .store(trusted, value, out_pointer, layout.offset as i32);
+        }
+        let success_status = builder.ins().iconst(types::I32, i64::from(abi::STATUS_OK));
+        builder.ins().return_(&[success_status]);
+        builder.seal_all_blocks();
+        builder.finalize();
+    }
+    context
+        .verify(module.isa())
+        .map_err(|error| NativeJitError::Cranelift(error.to_string()))?;
+    module.define_function(wrapper, &mut context)?;
+    Ok((parameters, results))
+}
+
+/// Emit the host-safe half of a returned-closure round trip. The host passes
+/// the opaque callable pair back in the argument buffer; generated code loads
+/// both pointers and performs the Loom-internal indirect call. Rust never
+/// transmutes or invokes the returned code address.
+fn emit_closure_invocation_wrapper(
+    function_id: LirFunctionId,
+    function: &BackendLegalFunction,
+    declarations: &NativeDeclarations,
+    module: &mut JITModule,
+) -> NativeJitResult<(FlatMemoryPlan, FlatMemoryPlan)> {
+    let wrapper = declarations.closure_invokers[function_id].ok_or_else(|| {
+        NativeJitError::MissingDeclaration(format!(
+            "closure invocation wrapper {}",
+            function_id.as_u32()
+        ))
+    })?;
+    let callee_abi = declarations.abis[function_id].as_ref().ok_or_else(|| {
+        NativeJitError::MissingDeclaration(format!("ABI for function {}", function_id.as_u32()))
+    })?;
+    let parameters = function.physical_abi.closure_invocation_parameters.clone();
+    let results = function.physical_abi.host_results.clone();
+    let mut context = module.make_context();
+    context.func = Function::with_name_signature(
+        UserFuncName::user(2, wrapper.as_u32()),
+        abi::export_signature(module),
+    );
+    let mut builder_context = FunctionBuilderContext::new();
+    {
+        let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let block = builder.create_block();
+        builder.append_block_params_for_function_params(block);
+        builder.switch_to_block(block);
+        let out_pointer = builder.block_params(block)[0];
+        let arguments_pointer = builder.block_params(block)[1];
+        let trusted = MemFlagsData::trusted();
+        let code_layout = parameters.components.first().ok_or_else(|| {
+            NativeJitError::UnsupportedValueShape(
+                "closure invocation plan has no code-pointer component".into(),
+            )
+        })?;
+        if code_layout.ty != LirType::FunctionRef {
+            return Err(NativeJitError::UnsupportedValueShape(
+                "closure invocation plan does not begin with FunctionRef".into(),
+            ));
+        }
+        let code = builder.ins().load(
+            abi::clif_type(module, code_layout.ty)?,
+            trusted,
+            arguments_pointer,
+            code_layout.offset as i32,
+        );
+        let mut call_arguments = Vec::with_capacity(parameters.components.len());
+        let result_area = builder.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            callee_abi.result_area_size,
+            0,
+        ));
+        let result_pointer =
+            builder
+                .ins()
+                .stack_addr(callee_abi.signature.params[0].value_type, result_area, 0);
+        call_arguments.push(result_pointer);
+        for component in parameters.components.iter().skip(1) {
+            call_arguments.push(builder.ins().load(
+                abi::clif_type(module, component.ty)?,
+                trusted,
+                arguments_pointer,
+                component.offset as i32,
+            ));
+        }
+        if call_arguments.len() != callee_abi.signature.params.len() {
+            return Err(NativeJitError::UnsupportedValueShape(format!(
+                "closure invocation wrapper has {} call arguments for {} ABI parameters",
+                call_arguments.len(),
+                callee_abi.signature.params.len()
+            )));
+        }
+        let signature = builder.import_signature(callee_abi.signature.clone());
+        builder
+            .ins()
+            .call_indirect(signature, code, &call_arguments);
         let status_slot = callee_abi.result_slots[callee_abi.status_result];
         let status =
             builder

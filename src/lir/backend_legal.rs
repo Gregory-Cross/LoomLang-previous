@@ -1,5 +1,7 @@
 use crate::compiler::lowering_plan::RepresentationId;
-use crate::compiler::target_layout::{SelectedTarget, TargetLayoutFingerprint, fingerprint_layout};
+use crate::compiler::target_layout::{
+    SelectedTarget, TargetLayoutFingerprint, align_up, fingerprint_layout,
+};
 use crate::lir::function::{FunctionOrigin, LirCallingConvention, NativeEnvironmentOrigin};
 use crate::lir::ids::{
     AbiSignatureId, BackendBlockId, BackendInstId, BackendValueId, CaptureFieldId, ClosureLayoutId,
@@ -115,8 +117,10 @@ impl BackendLegalFunction {
     pub(crate) fn new_from(
         source: &crate::lir::function::LirFunction,
         function_ref_representation: RepresentationId,
-    ) -> Self {
-        Self {
+        representations: &PrimaryMap<RepresentationId, crate::lir::module::Representation>,
+        target: &SelectedTarget,
+    ) -> anyhow::Result<Self> {
+        Ok(Self {
             origin: source.origin,
             calling_convention: source.calling_convention,
             name: source.name.clone(),
@@ -124,13 +128,15 @@ impl BackendLegalFunction {
             physical_abi: BackendAbiSignature::from_logical(
                 &source.abi_signature,
                 function_ref_representation,
-            ),
+                representations,
+                target,
+            )?,
             provenance: source.provenance.clone(),
             blocks: PrimaryMap::new(),
             instructions: PrimaryMap::new(),
             values: PrimaryMap::new(),
             entry_block: None,
-        }
+        })
     }
 }
 
@@ -138,40 +144,153 @@ impl BackendLegalFunction {
 pub struct BackendAbiSignature {
     pub params: Vec<BackendAbiParameter>,
     pub returns: Vec<BackendAbiResult>,
+    /// Finalized, target-specific layouts for the two host buffers. These are
+    /// produced during storage legalization so native emission only executes
+    /// flat loads and stores; it never discovers aggregate layout recursively.
+    pub host_parameters: FlatMemoryPlan,
+    pub host_results: FlatMemoryPlan,
+    /// Host invocation of a returned closure prefixes the ordinary closure
+    /// entry parameters with the callable's code pointer.
+    pub closure_invocation_parameters: FlatMemoryPlan,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlatMemoryPlan {
+    pub target: TargetLayoutFingerprint,
+    pub payload_size: u32,
+    pub payload_alignment: u32,
+    pub components: Vec<FlatMemoryComponent>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlatMemoryComponent {
+    pub component: u16,
+    pub ty: LirType,
+    pub offset: u32,
+    pub alignment: u32,
+    pub path: SmallVec<[u16; 4]>,
+    pub ownership: MemoryComponentOwnership,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryComponentOwnership {
+    Trivial,
+    Borrowed,
+    OwnedTransfer,
 }
 
 impl BackendAbiSignature {
-    fn from_logical(signature: &AbiSignature, function_ref: RepresentationId) -> Self {
-        Self {
-            params: signature
-                .params
+    fn from_logical(
+        signature: &AbiSignature,
+        function_ref: RepresentationId,
+        representations: &PrimaryMap<RepresentationId, crate::lir::module::Representation>,
+        target: &SelectedTarget,
+    ) -> anyhow::Result<Self> {
+        let params = signature
+            .params
+            .iter()
+            .map(|parameter| BackendAbiParameter {
+                components: physical_components(
+                    parameter.ty,
+                    parameter.representation,
+                    parameter.role == AbiParameterRole::User,
+                    function_ref,
+                ),
+                role: parameter.role.clone(),
+                ownership: parameter.ownership,
+            })
+            .collect::<Vec<_>>();
+        let returns = signature
+            .returns
+            .iter()
+            .map(|result| BackendAbiResult {
+                components: physical_components(
+                    result.ty,
+                    result.representation,
+                    result.ty == LirType::EnvironmentRef,
+                    function_ref,
+                ),
+                ownership: result.ownership,
+            })
+            .collect::<Vec<_>>();
+        let host_parameter_components = params
+            .iter()
+            .filter(|parameter| parameter.role == AbiParameterRole::User)
+            .flat_map(|parameter| parameter.components.iter().copied())
+            .collect::<Vec<_>>();
+        let result_components = returns
+            .iter()
+            .flat_map(|result| result.components.iter().copied())
+            .collect::<Vec<_>>();
+        let mut closure_components = vec![BackendAbiComponent {
+            ty: LirType::FunctionRef,
+            representation: function_ref,
+        }];
+        closure_components.extend(
+            params
                 .iter()
-                .map(|parameter| BackendAbiParameter {
-                    components: physical_components(
-                        parameter.ty,
-                        parameter.representation,
-                        parameter.role == AbiParameterRole::User,
-                        function_ref,
-                    ),
-                    role: parameter.role.clone(),
-                    ownership: parameter.ownership,
-                })
-                .collect(),
-            returns: signature
-                .returns
-                .iter()
-                .map(|result| BackendAbiResult {
-                    components: physical_components(
-                        result.ty,
-                        result.representation,
-                        result.ty == LirType::EnvironmentRef,
-                        function_ref,
-                    ),
-                    ownership: result.ownership,
-                })
-                .collect(),
-        }
+                .flat_map(|parameter| parameter.components.iter().copied()),
+        );
+        Ok(Self {
+            params,
+            returns,
+            host_parameters: flat_memory_plan(&host_parameter_components, representations, target)?,
+            host_results: flat_memory_plan(&result_components, representations, target)?,
+            closure_invocation_parameters: flat_memory_plan(
+                &closure_components,
+                representations,
+                target,
+            )?,
+        })
     }
+}
+
+fn flat_memory_plan(
+    components: &[BackendAbiComponent],
+    representations: &PrimaryMap<RepresentationId, crate::lir::module::Representation>,
+    target: &SelectedTarget,
+) -> anyhow::Result<FlatMemoryPlan> {
+    let mut offset = 0_u32;
+    let mut payload_alignment = 1_u32;
+    let mut flattened = Vec::with_capacity(components.len());
+    for (index, component) in components.iter().enumerate() {
+        let scalar = target.layout.scalar(&component.ty)?;
+        offset = align_up(offset, scalar.alignment)?;
+        let representation = representations
+            .get(component.representation)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "missing representation {} while finalizing host memory plan",
+                    component.representation.as_u32()
+                )
+            })?;
+        let ownership = match representation.ownership {
+            crate::lir::module::OwnershipClass::Trivial => MemoryComponentOwnership::Trivial,
+            crate::lir::module::OwnershipClass::BorrowableReference => {
+                MemoryComponentOwnership::Borrowed
+            }
+            crate::lir::module::OwnershipClass::Managed => MemoryComponentOwnership::OwnedTransfer,
+        };
+        flattened.push(FlatMemoryComponent {
+            component: u16::try_from(index)?,
+            ty: component.ty,
+            offset,
+            alignment: scalar.alignment,
+            path: smallvec::smallvec![u16::try_from(index)?],
+            ownership,
+        });
+        offset = offset
+            .checked_add(scalar.size)
+            .ok_or_else(|| anyhow::anyhow!("host memory plan size overflow"))?;
+        payload_alignment = payload_alignment.max(scalar.alignment);
+    }
+    payload_alignment = payload_alignment.min(target.layout.maximum_aggregate_alignment);
+    Ok(FlatMemoryPlan {
+        target: target.fingerprint,
+        payload_size: align_up(offset, payload_alignment)?,
+        payload_alignment,
+        components: flattened,
+    })
 }
 
 fn physical_components(
@@ -494,7 +613,9 @@ impl BackendLegalValidator {
                     == BackendAbiSignature::from_logical(
                         &function.abi_signature,
                         module.function_ref_representation,
-                    ),
+                        &module.representations,
+                        &module.selected_target,
+                    )?,
                 "backend function physical ABI disagrees with its logical signature"
             );
             Self::validate_function(module, function_id, function)?;
@@ -935,7 +1056,12 @@ impl BackendLegalPrinter {
                 function.origin,
                 function.calling_convention
             ));
-            out.push_str(&format!("  physical-abi: {:?}\n", function.physical_abi));
+            // Flat host memory plans are target metadata validated separately;
+            // keep the textual program fixture focused on the callable ABI.
+            out.push_str(&format!(
+                "  physical-abi: BackendAbiSignature {{ params: {:?}, returns: {:?} }}\n",
+                function.physical_abi.params, function.physical_abi.returns
+            ));
             for (block_id, block) in function.blocks.iter() {
                 out.push_str(&format!("  block {}", block_id.as_u32()));
                 for parameter in &block.params {

@@ -282,6 +282,104 @@ fn validate_function_abi(
             )?;
         }
     }
+    let host_parameters = function
+        .physical_abi
+        .params
+        .iter()
+        .filter(|parameter| parameter.role == crate::lir::types::AbiParameterRole::User)
+        .flat_map(|parameter| parameter.components.iter().copied())
+        .collect::<Vec<_>>();
+    let results = function
+        .physical_abi
+        .returns
+        .iter()
+        .flat_map(|result| result.components.iter().copied())
+        .collect::<Vec<_>>();
+    let mut closure_parameters = vec![BackendAbiComponent {
+        ty: LirType::FunctionRef,
+        representation: source.function_ref_representation,
+    }];
+    closure_parameters.extend(
+        function
+            .physical_abi
+            .params
+            .iter()
+            .flat_map(|parameter| parameter.components.iter().copied()),
+    );
+    validate_flat_memory_plan(
+        source,
+        &function.physical_abi.host_parameters,
+        &host_parameters,
+        &format!("function {} host parameters", function_id.as_u32()),
+    )?;
+    validate_flat_memory_plan(
+        source,
+        &function.physical_abi.host_results,
+        &results,
+        &format!("function {} host results", function_id.as_u32()),
+    )?;
+    validate_flat_memory_plan(
+        source,
+        &function.physical_abi.closure_invocation_parameters,
+        &closure_parameters,
+        &format!("function {} closure invocation", function_id.as_u32()),
+    )?;
+    Ok(())
+}
+
+fn validate_flat_memory_plan(
+    source: &BackendLegalLirModule,
+    plan: &crate::lir::backend_legal::FlatMemoryPlan,
+    expected: &[BackendAbiComponent],
+    context: &str,
+) -> NativeJitResult<()> {
+    if plan.target != source.target_fingerprint() {
+        return Err(NativeJitError::TargetMismatch(format!(
+            "{context} plan was finalized for a different target"
+        )));
+    }
+    if plan.components.len() != expected.len() || !plan.payload_alignment.is_power_of_two() {
+        return Err(NativeJitError::UnsupportedValueShape(format!(
+            "{context} has an invalid flat component count or alignment"
+        )));
+    }
+    let mut previous_end = 0_u32;
+    for (index, (component, expected)) in plan.components.iter().zip(expected).enumerate() {
+        let scalar = source
+            .selected_target
+            .layout
+            .scalar(&expected.ty)
+            .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
+        let expected_ownership =
+            match representation(source, expected.representation, context)?.ownership {
+                crate::lir::module::OwnershipClass::Trivial => {
+                    crate::lir::backend_legal::MemoryComponentOwnership::Trivial
+                }
+                crate::lir::module::OwnershipClass::BorrowableReference => {
+                    crate::lir::backend_legal::MemoryComponentOwnership::Borrowed
+                }
+                crate::lir::module::OwnershipClass::Managed => {
+                    crate::lir::backend_legal::MemoryComponentOwnership::OwnedTransfer
+                }
+            };
+        let end = component.offset.checked_add(scalar.size).ok_or_else(|| {
+            NativeJitError::UnsupportedValueShape(format!("{context} component overflow"))
+        })?;
+        if component.component as usize != index
+            || component.ty != expected.ty
+            || component.alignment != scalar.alignment
+            || component.offset % scalar.alignment != 0
+            || component.offset < previous_end
+            || end > plan.payload_size
+            || component.path.as_slice() != [index as u16]
+            || component.ownership != expected_ownership
+        {
+            return Err(NativeJitError::UnsupportedValueShape(format!(
+                "{context} component {index} violates its finalized flat memory plan"
+            )));
+        }
+        previous_end = end;
+    }
     Ok(())
 }
 
