@@ -6,8 +6,9 @@ use crate::lir::function::{
     FunctionOrigin, LirCallingConvention, NativeEnvironmentOrigin, ValueOwnership,
 };
 use crate::lir::ids::{
-    AbiSignatureId, BackendBlockId, BackendInstId, BackendValueId, CaptureFieldId, ClosureLayoutId,
-    LirFunctionId, RcAllocationDescriptorId, StackEnvironmentSlot, StaticEnvironmentId,
+    AbiSignatureId, BackendBlockId, BackendInstId, BackendValueId, CaptureFieldId, CleanupPlanId,
+    ClosureLayoutId, LirFunctionId, OwnershipAtomId, OwnershipFrameId, RcAllocationDescriptorId,
+    StackEnvironmentSlot, StaticEnvironmentId,
 };
 use crate::lir::inst::{IntCondition, PoisonReason};
 use crate::lir::types::{
@@ -120,6 +121,10 @@ pub struct BackendLegalFunction {
     pub blocks: PrimaryMap<BackendBlockId, BackendBlock>,
     pub instructions: PrimaryMap<BackendInstId, BackendInstructionData>,
     pub values: PrimaryMap<BackendValueId, BackendValueData>,
+    /// Ownership and cleanup facts are finalized before native emission. The
+    /// backend consumes these tables; it never reconstructs ownership by
+    /// walking already-emitted Cranelift values.
+    pub provenance_dataflow: BackendProvenanceDataflow,
     pub entry_block: Option<BackendBlockId>,
 }
 
@@ -147,9 +152,75 @@ impl BackendLegalFunction {
             blocks: PrimaryMap::new(),
             instructions: PrimaryMap::new(),
             values: PrimaryMap::new(),
+            provenance_dataflow: BackendProvenanceDataflow::default(),
             entry_block: None,
         })
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BackendCleanupAction {
+    ReleaseOwnedEnvironment,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackendCleanupPlan {
+    /// Ordered action schema. Dynamic values live in `CleanupBinding`, which
+    /// allows sibling paths to share one cold cleanup pad without requiring
+    /// their SSA values to be identical.
+    pub actions: Box<[BackendCleanupAction]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CleanupBinding {
+    pub plan: CleanupPlanId,
+    pub operands: Box<[BackendValueId]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BackendOwnershipBinding {
+    pub atom: OwnershipAtomId,
+    pub value: BackendValueId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct BackendOwnershipFrame {
+    /// Acquisition order. Cleanup executes the reverse ordered sequence.
+    pub active: Vec<BackendOwnershipBinding>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackendEdgeOwnershipAction {
+    MoveIntoPhi {
+        source: OwnershipAtomId,
+        result: OwnershipAtomId,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackendProvenanceEdgePlan {
+    pub predecessor: BackendBlockId,
+    /// Stable identity within the predecessor terminator: branch true is 0,
+    /// branch false is 1, switch arms retain source order, and default is last.
+    pub successor_ordinal: u16,
+    pub successor: BackendBlockId,
+    /// Retains are ordinary legalized instructions in a single-successor
+    /// trampoline. Edge plans retain only the semantic transfers into phis.
+    pub actions: Box<[BackendEdgeOwnershipAction]>,
+    pub outgoing_frame: OwnershipFrameId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct BackendProvenanceDataflow {
+    pub frames: PrimaryMap<OwnershipFrameId, BackendOwnershipFrame>,
+    pub block_entries: SecondaryMap<BackendBlockId, Option<OwnershipFrameId>>,
+    pub block_exits: SecondaryMap<BackendBlockId, Option<OwnershipFrameId>>,
+    /// Deterministic source-block/successor-ordinal order. A vector also keeps
+    /// parallel edges to the same destination distinct.
+    pub edge_plans: Vec<BackendProvenanceEdgePlan>,
+    pub instruction_cleanup: SecondaryMap<BackendInstId, Option<CleanupBinding>>,
+    pub terminator_cleanup: SecondaryMap<BackendBlockId, Option<CleanupBinding>>,
+    pub cleanup_plans: PrimaryMap<CleanupPlanId, BackendCleanupPlan>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1044,6 +1115,126 @@ impl BackendLegalValidator {
                 }
             }
         }
+        if !matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
+            Self::validate_provenance_dataflow(function)?;
+        }
+        Ok(())
+    }
+
+    fn validate_provenance_dataflow(function: &BackendLegalFunction) -> anyhow::Result<()> {
+        let entry = function
+            .entry_block
+            .ok_or_else(|| anyhow::anyhow!("backend function has no entry block"))?;
+        anyhow::ensure!(
+            function.provenance_dataflow.block_entries[entry].is_some(),
+            "entry block has no finalized provenance frame"
+        );
+
+        for (plan_id, plan) in function.provenance_dataflow.cleanup_plans.iter() {
+            anyhow::ensure!(
+                !plan.actions.is_empty(),
+                "cleanup plan {} is empty instead of using the direct status exit",
+                plan_id.as_u32()
+            );
+        }
+        for binding in function
+            .provenance_dataflow
+            .instruction_cleanup
+            .iter()
+            .map(|(_, binding)| binding)
+            .chain(
+                function
+                    .provenance_dataflow
+                    .terminator_cleanup
+                    .iter()
+                    .map(|(_, binding)| binding),
+            )
+        {
+            let Some(binding) = binding else {
+                continue;
+            };
+            let plan = function
+                .provenance_dataflow
+                .cleanup_plans
+                .get(binding.plan)
+                .ok_or_else(|| anyhow::anyhow!("cleanup binding references an unknown plan"))?;
+            anyhow::ensure!(
+                plan.actions.len() == binding.operands.len(),
+                "cleanup action/operand arity mismatch"
+            );
+            for operand in binding.operands.iter().copied() {
+                anyhow::ensure!(
+                    matches!(
+                        function.values[operand].ownership,
+                        ValueOwnership::Owned { .. }
+                    ) && function.values[operand].ownership_atom.is_some(),
+                    "cleanup operand is not an explicitly identified owned value"
+                );
+            }
+        }
+
+        for (block_id, block) in function.blocks.iter() {
+            if function.provenance_dataflow.block_entries[block_id].is_none() {
+                continue;
+            }
+            let Some(terminator) = &block.terminator else {
+                continue;
+            };
+            let edges = backend_successor_arguments(terminator);
+            for (successor_ordinal, (successor, _)) in edges.iter().enumerate() {
+                anyhow::ensure!(
+                    function
+                        .provenance_dataflow
+                        .edge_plans
+                        .iter()
+                        .any(|plan| plan.predecessor == block_id
+                            && usize::from(plan.successor_ordinal) == successor_ordinal
+                            && plan.successor == *successor),
+                    "CFG edge has no finalized provenance plan"
+                );
+            }
+
+            if edges.len() <= 1 {
+                continue;
+            }
+            for instruction_id in &block.instructions {
+                let instruction = &function.instructions[*instruction_id];
+                if !matches!(instruction.operation, BackendInstruction::Retain { .. }) {
+                    continue;
+                }
+                let Some(result) = instruction.results.first().copied() else {
+                    continue;
+                };
+                let used_edges = edges
+                    .iter()
+                    .filter(|(_, arguments)| arguments.contains(&result))
+                    .count();
+                let local_use = block
+                    .instructions
+                    .iter()
+                    .copied()
+                    .filter(|candidate| candidate != instruction_id)
+                    .any(|candidate| {
+                        backend_operands(&function.instructions[candidate].operation)
+                            .contains(&result)
+                    });
+                let cleanup_use = block
+                    .instructions
+                    .iter()
+                    .copied()
+                    .skip_while(|candidate| candidate != instruction_id)
+                    .skip(1)
+                    .filter_map(|candidate| {
+                        function.provenance_dataflow.instruction_cleanup[candidate].as_ref()
+                    })
+                    .chain(function.provenance_dataflow.terminator_cleanup[block_id].as_ref())
+                    .any(|binding| binding.operands.contains(&result));
+                anyhow::ensure!(
+                    used_edges == edges.len() || local_use || cleanup_use,
+                    "retain in a multi-successor block has no explicit block-wide classification or edge-promotion plan"
+                );
+            }
+        }
         Ok(())
     }
 }
@@ -1156,7 +1347,7 @@ fn module_layout_fields(
         .ok_or_else(|| anyhow::anyhow!("backend-legal layout is unavailable"))
 }
 
-fn backend_operands(instruction: &BackendInstruction) -> Vec<BackendValueId> {
+pub(crate) fn backend_operands(instruction: &BackendInstruction) -> Vec<BackendValueId> {
     match instruction {
         BackendInstruction::Poison { .. }
         | BackendInstruction::IConst { .. }
@@ -1221,5 +1412,33 @@ fn backend_terminator_operands(terminator: &BackendTerminator) -> Vec<BackendVal
             .chain(default_args.iter().copied())
             .collect(),
         BackendTerminator::Trap { .. } | BackendTerminator::Unreachable => Vec::new(),
+    }
+}
+
+fn backend_successor_arguments(
+    terminator: &BackendTerminator,
+) -> Vec<(BackendBlockId, &[BackendValueId])> {
+    match terminator {
+        BackendTerminator::Jump { target, args } => vec![(*target, args)],
+        BackendTerminator::Branch {
+            then_target,
+            then_args,
+            else_target,
+            else_args,
+            ..
+        } => vec![(*then_target, then_args), (*else_target, else_args)],
+        BackendTerminator::Switch {
+            arms,
+            default_target,
+            default_args,
+            ..
+        } => arms
+            .iter()
+            .map(|arm| (arm.target, arm.args.as_slice()))
+            .chain(std::iter::once((*default_target, default_args.as_slice())))
+            .collect(),
+        BackendTerminator::Return { .. }
+        | BackendTerminator::Trap { .. }
+        | BackendTerminator::Unreachable => Vec::new(),
     }
 }

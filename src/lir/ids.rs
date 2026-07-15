@@ -103,5 +103,9 @@ pub struct CleanupPlanId(u32);
 entity_impl!(CleanupPlanId, "cleanup_plan");
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OwnershipFrameId(u32);
+entity_impl!(OwnershipFrameId, "ownership_frame");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RawEnvironmentId(u32);
 entity_impl!(RawEnvironmentId, "raw_environment");

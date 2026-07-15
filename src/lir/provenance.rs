@@ -32,7 +32,11 @@ pub enum OwnershipAtomSource {
 /// in `OwnershipFrame`, never mutated here while lowering sibling CFG paths.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OwnershipAtom {
-    pub representation: RepresentationId,
+    /// Owned and borrowed atoms are representation-specific. The canonical
+    /// immortal atom is deliberately representation-neutral so every static
+    /// environment-bearing value can share one provenance identity without
+    /// merging callable ABI identity (which remains on the value bundle).
+    pub representation: Option<RepresentationId>,
     pub origin: OwnershipAtomOrigin,
 }
 
@@ -196,6 +200,7 @@ impl OwnershipFrame {
         &mut self,
         provenance: &mut OwnershipProvenance,
         source: OwnershipAtomId,
+        representation: RepresentationId,
     ) -> Result<OwnershipAtomId, ProvenanceError> {
         match self.state(source)? {
             OwnershipAtomState::Owned { .. }
@@ -205,7 +210,6 @@ impl OwnershipFrame {
                 return Err(ProvenanceError::AlreadyConsumed(source));
             }
         }
-        let representation = provenance.atoms[source].representation;
         let result = provenance.create_owned_atom(representation, OwnershipAtomSource::Retain);
         let token = match provenance.atoms[result].origin {
             OwnershipAtomOrigin::Owned { token, .. } => token,
@@ -224,18 +228,29 @@ pub struct OwnershipProvenance {
     pub regions: PrimaryMap<BorrowRegionId, BorrowRegion>,
     pub phis: PrimaryMap<OwnershipPhiId, OwnershipPhi>,
     pub cleanup_plans: CleanupPlanTable,
+    immortal_static: OwnershipAtomId,
 }
 
 impl OwnershipProvenance {
     pub fn new() -> Self {
+        let mut atoms = PrimaryMap::new();
+        let immortal_static = atoms.push(OwnershipAtom {
+            representation: None,
+            origin: OwnershipAtomOrigin::ImmortalStatic,
+        });
         Self {
             bundles: PrimaryMap::new(),
-            atoms: PrimaryMap::new(),
+            atoms,
             tokens: PrimaryMap::new(),
             regions: PrimaryMap::new(),
             phis: PrimaryMap::new(),
             cleanup_plans: CleanupPlanTable::default(),
+            immortal_static,
         }
+    }
+
+    pub fn immortal_static(&self) -> OwnershipAtomId {
+        self.immortal_static
     }
 
     pub fn record_bundle(
@@ -258,7 +273,7 @@ impl OwnershipProvenance {
     ) -> OwnershipAtomId {
         let token = self.tokens.push(OwnershipToken { source });
         self.atoms.push(OwnershipAtom {
-            representation,
+            representation: Some(representation),
             origin: OwnershipAtomOrigin::Owned { token, source },
         })
     }
@@ -276,7 +291,7 @@ impl OwnershipProvenance {
             origin,
         });
         self.atoms.push(OwnershipAtom {
-            representation,
+            representation: Some(representation),
             origin: OwnershipAtomOrigin::Borrowed { region },
         })
     }
@@ -288,16 +303,13 @@ impl OwnershipProvenance {
     ) -> OwnershipAtomId {
         debug_assert!(self.regions.get(region).is_some());
         self.atoms.push(OwnershipAtom {
-            representation,
+            representation: Some(representation),
             origin: OwnershipAtomOrigin::Borrowed { region },
         })
     }
 
-    pub fn create_static_atom(&mut self, representation: RepresentationId) -> OwnershipAtomId {
-        self.atoms.push(OwnershipAtom {
-            representation,
-            origin: OwnershipAtomOrigin::ImmortalStatic,
-        })
+    pub fn create_static_atom(&mut self, _representation: RepresentationId) -> OwnershipAtomId {
+        self.immortal_static
     }
 
     pub fn create_owned_phi(
@@ -351,7 +363,9 @@ impl OwnershipProvenance {
                 crate::lir::module::OwnershipShape::Trivial => {}
                 _ => {
                     let atom = atom.ok_or(ProvenanceError::ManagedBundleHasNoAtom(bundle))?;
-                    if self.atoms[atom].representation != data.representation {
+                    if !matches!(self.atoms[atom].origin, OwnershipAtomOrigin::ImmortalStatic)
+                        && self.atoms[atom].representation != Some(data.representation)
+                    {
                         return Err(ProvenanceError::BundleAtomRepresentationMismatch {
                             bundle,
                             atom,
@@ -435,6 +449,21 @@ mod tests {
     }
 
     #[test]
+    fn immortal_static_atom_is_canonical_but_representation_neutral() {
+        let mut provenance = OwnershipProvenance::new();
+        let first = provenance.create_static_atom(representation());
+        let second = provenance.create_static_atom(RepresentationId::from_u32(17));
+
+        assert_eq!(first, provenance.immortal_static());
+        assert_eq!(first, second);
+        assert_eq!(provenance.atoms[first].representation, None);
+        assert_eq!(
+            provenance.atoms[first].origin,
+            OwnershipAtomOrigin::ImmortalStatic
+        );
+    }
+
+    #[test]
     fn retain_creates_a_distinct_logical_owner_for_the_same_values() {
         let mut provenance = OwnershipProvenance::new();
         let source =
@@ -443,7 +472,9 @@ mod tests {
         let source_bundle =
             provenance.record_bundle(values.clone(), representation(), Some(source));
         let mut frame = OwnershipFrame::from_provenance(&provenance);
-        let retained = frame.retain(&mut provenance, source).unwrap();
+        let retained = frame
+            .retain(&mut provenance, source, representation())
+            .unwrap();
         let retained_bundle = provenance.record_bundle(values, representation(), Some(retained));
 
         assert_ne!(source, retained);

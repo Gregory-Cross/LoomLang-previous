@@ -7,7 +7,9 @@ use Loom::compiler::representation_classifier::{
     RepresentationClassifier, UnclassifiedMonoCatModule,
 };
 use Loom::compiler::ssa_lowerer::SSALowerer;
-use Loom::compiler::storage_legalizer::legalize_storage;
+use Loom::compiler::storage_legalizer::{
+    legalize_backend_ownership_cfg, legalize_storage, refresh_backend_provenance,
+};
 use Loom::lir::backend_legal::{
     BackendBlock, BackendInstruction, BackendInstructionData, BackendLegalFunction,
     BackendTerminator, BackendValueData, BackendValueDefinition,
@@ -89,13 +91,14 @@ fn lower(case: &str) -> Loom::lir::LirModule {
     let mut unclassified = Linker::new().link_unclassified(&path).unwrap();
     let fixture = structures();
     let definitions = unclassified.module.definitions.keys().collect::<Vec<_>>();
-    let shared_callable_helper = (case == "wrap_shared")
+    let shared_callable_helper = case
+        .starts_with("wrap_shared")
         .then(|| {
             unclassified
                 .module
                 .definitions
                 .iter()
-                .find(|(_, definition)| definition.name == "use_twice")
+                .find(|(_, definition)| definition.name.starts_with("use_"))
                 .and_then(|(_, definition)| {
                     match unclassified.module.graph.get_node(definition.root) {
                         Some(MonoCatNode::CatCurry { func, .. }) => Some(*func),
@@ -1084,6 +1087,20 @@ fn jit_consumed_callable_is_released_when_outer_allocation_fails() {
         &target,
     )
     .unwrap();
+    assert!(legal.functions.values().any(|function| {
+        function
+            .provenance_dataflow
+            .instruction_cleanup
+            .values()
+            .flatten()
+            .any(|binding| {
+                binding.operands.len() == 1
+                    && function.provenance_dataflow.cleanup_plans[binding.plan]
+                        .actions
+                        .len()
+                        == 1
+            })
+    }));
     let functions = legal.functions.keys().collect::<Vec<_>>();
     let artifact = native_jit::compile(legal).unwrap();
     let main = match artifact.create_closure(initializer, &[]).unwrap() {
@@ -1095,7 +1112,6 @@ fn jit_consumed_callable_is_released_when_outer_allocation_fails() {
         NativeClosureOutcome::Returned(closure) => closure,
         NativeClosureOutcome::Trapped(trap) => panic!("partial application trapped: {trap:?}"),
     };
-
     // During the second application, the first allocation publishes the inner
     // callable. The second is the outer environment that would consume it.
     artifact.fail_allocation_after(1);
@@ -1144,7 +1160,11 @@ fn jit_consumed_callable_is_released_when_outer_allocation_fails() {
         functions
             .into_iter()
             .filter_map(|function| artifact.audit(function))
-            .any(|audit| audit.cleanup_releases == 1)
+            .any(|audit| {
+                audit.cleanup_releases == 1
+                    && audit.max_cleanup_operands == 1
+                    && audit.cold_cleanup_blocks == 1
+            })
     );
     drop(partially_applied);
     drop(main);
@@ -1211,6 +1231,242 @@ fn jit_shared_callable_retains_wrapper_alias_and_preserves_original() {
     drop(main);
     assert_eq!(artifact.runtime_state().live_objects, 0);
     assert_eq!(artifact.runtime_state().live_roots, 0);
+}
+
+#[test]
+fn jit_two_shared_wrappers_create_two_independent_alias_obligations() {
+    let module = lower("wrap_shared_twice");
+    let initializer = module
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            matches!(function.origin, FunctionOrigin::Source(_))
+                && function.name == "main"
+                && function.abi_signature.params.is_empty()
+        })
+        .map(|(function, _)| function)
+        .unwrap();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    let main = match artifact.create_closure(initializer, &[]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("main initializer trapped: {trap:?}"),
+    };
+    let partially_applied = match main.invoke_closure(&[NativeScalar::I64(5)]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("partial application trapped: {trap:?}"),
+    };
+    let before = artifact.runtime_state();
+
+    assert_eq!(
+        partially_applied.invoke(&[NativeScalar::I64(3)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(24)])
+    );
+    let state = artifact.runtime_state();
+    let retained_objects = state.events[before.events.len()..]
+        .iter()
+        .filter_map(|event| match event {
+            NormalizedOwnershipEvent::Retain { object } => Some(*object),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        retained_objects.len(),
+        2,
+        "unexpected ownership trace: {:?}",
+        state.events
+    );
+    assert_eq!(retained_objects[0], retained_objects[1]);
+    assert_eq!(
+        state.events[before.events.len()..]
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    NormalizedOwnershipEvent::TransferField { child, .. }
+                        if *child == retained_objects[0]
+                )
+            })
+            .count(),
+        3,
+        "the original owner plus two retained aliases must transfer independently"
+    );
+    assert_eq!(state.live_objects, 1, "the original callable root survives");
+    drop(partially_applied);
+    drop(main);
+    assert_eq!(artifact.runtime_state().live_objects, 0);
+    assert_eq!(artifact.runtime_state().live_roots, 0);
+}
+
+#[test]
+fn ownership_legalizer_rejects_unplanned_edge_retain_and_preserves_block_wide_retain() {
+    let module = lower("wrap_shared");
+    let target = module.selected_target.clone();
+    let boolean_representation = module.representations.builtins.boolean;
+    let mut legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let function_id = legal
+        .functions
+        .iter()
+        .find_map(|(function_id, function)| {
+            function
+                .instructions
+                .iter()
+                .any(|(_, instruction)| {
+                    matches!(instruction.operation, BackendInstruction::Retain { .. })
+                })
+                .then_some(function_id)
+        })
+        .expect("fixture has a retaining closure helper");
+    let function = &mut legal.functions[function_id];
+    let entry = function.entry_block.unwrap();
+    let retain = function
+        .instructions
+        .iter()
+        .find_map(|(instruction, data)| {
+            matches!(data.operation, BackendInstruction::Retain { .. }).then_some(instruction)
+        })
+        .unwrap();
+    let retained = function.instructions[retain].results[0];
+    let scalar = function.blocks[entry]
+        .params
+        .iter()
+        .copied()
+        .find(|value| {
+            matches!(
+                function.values[*value].kind,
+                Loom::lir::backend_legal::BackendValueKind::Scalar(Loom::lir::types::LirType::I64)
+            )
+        })
+        .expect("closure helper has an i64 user parameter");
+    let (zero_instruction, zero) =
+        append_backend_instruction(function, BackendInstruction::IConst { value: 0 }, scalar);
+    let condition_instruction =
+        Loom::lir::ids::BackendInstId::from_u32(function.instructions.len() as u32);
+    let condition = function.values.push(BackendValueData {
+        representation: boolean_representation,
+        kind: Loom::lir::backend_legal::BackendValueKind::Scalar(Loom::lir::types::LirType::Bool),
+        ownership: Loom::lir::function::ValueOwnership::Trivial,
+        ownership_atom: Default::default(),
+        definition: BackendValueDefinition::InstructionResult {
+            instruction: condition_instruction,
+            index: 0,
+        },
+        provenance: function.provenance.clone(),
+    });
+    let actual_condition = function.instructions.push(BackendInstructionData {
+        operation: BackendInstruction::ICmp {
+            cond: IntCondition::Eq,
+            lhs: scalar,
+            rhs: zero,
+        },
+        results: smallvec::smallvec![condition],
+        provenance: function.provenance.clone(),
+    });
+    assert_eq!(condition_instruction, actual_condition);
+
+    let then_block = function.blocks.push(BackendBlock {
+        params: smallvec::smallvec![],
+        instructions: vec![],
+        terminator: Some(BackendTerminator::Unreachable),
+    });
+    let retained_parameter = function.values.push(BackendValueData {
+        representation: function.values[retained].representation,
+        kind: function.values[retained].kind,
+        ownership: function.values[retained].ownership,
+        ownership_atom: function.values[retained].ownership_atom,
+        definition: BackendValueDefinition::BlockParameter {
+            block: then_block,
+            index: 0,
+        },
+        provenance: function.values[retained].provenance.clone(),
+    });
+    function.blocks[then_block].params.push(retained_parameter);
+    let else_block = function.blocks.push(BackendBlock {
+        params: smallvec::smallvec![],
+        instructions: vec![],
+        terminator: Some(BackendTerminator::Unreachable),
+    });
+    function.blocks[entry].instructions = vec![zero_instruction, condition_instruction, retain];
+    function.blocks[entry].terminator = Some(BackendTerminator::Branch {
+        condition,
+        then_target: then_block,
+        then_args: smallvec::smallvec![retained],
+        else_target: else_block,
+        else_args: smallvec::smallvec![],
+    });
+
+    let old_block_count = function.blocks.len();
+    let error = legalize_backend_ownership_cfg(&mut legal).unwrap_err();
+    assert!(matches!(
+        error,
+        Loom::compiler::storage_legalizer::LegalizationError::UnclassifiedRetainPlacement {
+            block,
+            retain: instruction,
+        } if block == entry && instruction == retain
+    ));
+    let function = &legal.functions[function_id];
+    assert_eq!(function.blocks.len(), old_block_count);
+    assert!(function.blocks[entry].instructions.contains(&retain));
+
+    let function = &mut legal.functions[function_id];
+    let (divide_instruction, _) = append_backend_instruction(
+        function,
+        BackendInstruction::IDiv {
+            lhs: scalar,
+            rhs: zero,
+        },
+        scalar,
+    );
+    function.blocks[entry].instructions.push(divide_instruction);
+    legalize_backend_ownership_cfg(&mut legal).unwrap();
+    let cleanup = legal.functions[function_id]
+        .provenance_dataflow
+        .instruction_cleanup[divide_instruction]
+        .as_ref()
+        .expect("the source failure cleanup owns the retained value");
+    assert!(cleanup.operands.contains(&retained));
+    assert!(
+        legal.functions[function_id].blocks[entry]
+            .instructions
+            .contains(&retain)
+    );
+
+    let function = &mut legal.functions[function_id];
+    let else_parameter = function.values.push(BackendValueData {
+        representation: function.values[retained].representation,
+        kind: function.values[retained].kind,
+        ownership: function.values[retained].ownership,
+        ownership_atom: function.values[retained].ownership_atom,
+        definition: BackendValueDefinition::BlockParameter {
+            block: else_block,
+            index: 0,
+        },
+        provenance: function.values[retained].provenance.clone(),
+    });
+    function.blocks[else_block].params.push(else_parameter);
+    let Some(BackendTerminator::Branch { else_args, .. }) =
+        function.blocks[entry].terminator.as_mut()
+    else {
+        panic!("entry block lost its conditional branch")
+    };
+    else_args.push(retained);
+
+    legalize_backend_ownership_cfg(&mut legal).unwrap();
+    let first_dataflow = legal.functions[function_id].provenance_dataflow.clone();
+    legalize_backend_ownership_cfg(&mut legal).unwrap();
+    let function = &legal.functions[function_id];
+    assert_eq!(function.blocks.len(), old_block_count);
+    assert!(function.blocks[entry].instructions.contains(&retain));
+    assert_eq!(function.provenance_dataflow, first_dataflow);
 }
 
 #[test]
@@ -1427,6 +1683,7 @@ fn jit_propagates_trap_status_through_recursive_call_static() {
         else_target: recursive_block,
         else_args: smallvec::smallvec![],
     });
+    refresh_backend_provenance(&mut legal).unwrap();
     let artifact = native_jit::compile(legal).unwrap();
     assert_eq!(artifact.audit(entry).unwrap().static_calls, 1);
     assert_eq!(

@@ -5,15 +5,15 @@ use super::runtime::{self, NativeRuntimeContext};
 use super::target;
 use super::{NativeJitError, NativeJitResult};
 use crate::lir::backend_legal::{
-    BackendInstruction, BackendLegalFunction, BackendLegalLirModule, BackendTerminator,
-    BackendValueKind, FlatMemoryPlan,
+    BackendCleanupAction, BackendInstruction, BackendLegalFunction, BackendLegalLirModule,
+    BackendTerminator, BackendValueKind, CleanupBinding, FlatMemoryPlan,
 };
-use crate::lir::function::{FunctionOrigin, NativeEnvironmentOrigin, ValueOwnership};
+use crate::lir::function::{FunctionOrigin, NativeEnvironmentOrigin};
 use crate::lir::ids::{
-    BackendBlockId, BackendValueId, LirFunctionId, OwnershipAtomId, StackEnvironmentSlot,
+    BackendBlockId, BackendValueId, CleanupPlanId, LirFunctionId, StackEnvironmentSlot,
 };
 use crate::lir::inst::IntCondition;
-use crate::lir::types::{AbiParameterRole, LirType, ParameterOwnership};
+use crate::lir::types::{AbiParameterRole, LirType};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
     Block, BlockArg, FuncRef, Function, InstBuilder, MemFlagsData, SigRef, StackSlot,
@@ -52,92 +52,61 @@ struct NativeFrameState {
     active_stack_environments: SmallVec<[StackEnvironmentSlot; 4]>,
 }
 
-/// Path-local native realization of logical ownership atoms. The atom, not
-/// the Cranelift `Value`, identifies an obligation: retain aliases may reuse
-/// the same machine value while introducing a distinct owner.
-#[derive(Default)]
-struct NativeCleanupState {
-    active: SmallVec<[OwnershipAtomId; 4]>,
-    environments: SecondaryMap<OwnershipAtomId, Option<Value>>,
-}
-
-impl NativeCleanupState {
-    fn register(&mut self, atom: OwnershipAtomId, environment: Value) {
-        if !self.active.contains(&atom) {
-            self.active.push(atom);
-        }
-        self.environments[atom] = Some(environment);
-    }
-
-    fn consume_value(
-        &mut self,
-        function: &BackendLegalFunction,
-        value: BackendValueId,
-    ) -> NativeJitResult<()> {
-        let Some(atom) = function.values[value].ownership_atom.expand() else {
-            return Ok(());
-        };
-        if let Some(position) = self.active.iter().rposition(|active| *active == atom) {
-            self.active.remove(position);
-            self.environments[atom] = None;
-        }
-        Ok(())
-    }
-
-    fn ordered_plan(&self) -> NativeJitResult<Vec<(OwnershipAtomId, Value)>> {
-        self.active
-            .iter()
-            .rev()
-            .map(|atom| {
-                self.environments[*atom]
-                    .map(|environment| (*atom, environment))
-                    .ok_or_else(|| {
-                        NativeJitError::InvalidControlFlow(format!(
-                            "active ownership atom {} has no native environment",
-                            atom.as_u32()
-                        ))
-                    })
-            })
-            .collect()
-    }
-}
-
 #[derive(Default)]
 struct CleanupLandingPads {
-    by_plan: HashMap<Vec<OwnershipAtomId>, Block>,
-    ordered: Vec<Block>,
+    by_plan: HashMap<CleanupPlanId, Block>,
+    ordered: Vec<(CleanupPlanId, Block)>,
 }
 
 impl CleanupLandingPads {
     fn target(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
-        cleanup: &NativeCleanupState,
+        function: &BackendLegalFunction,
+        values: &NativeValueState,
+        binding: Option<&CleanupBinding>,
         trap_exit: Block,
         status: Value,
     ) -> NativeJitResult<(Block, SmallVec<[BlockArg; 6]>)> {
-        let plan = cleanup.ordered_plan()?;
-        if plan.is_empty() {
+        let Some(binding) = binding else {
             return Ok((trap_exit, smallvec::smallvec![BlockArg::Value(status)]));
+        };
+        let plan = &function.provenance_dataflow.cleanup_plans[binding.plan];
+        if plan.actions.len() != binding.operands.len() {
+            return Err(NativeJitError::InvalidControlFlow(format!(
+                "cleanup plan {} has {} actions for {} operands",
+                binding.plan.as_u32(),
+                plan.actions.len(),
+                binding.operands.len()
+            )));
         }
-        let key = plan.iter().map(|(atom, _)| *atom).collect::<Vec<_>>();
-        let block = if let Some(block) = self.by_plan.get(&key).copied() {
+        let environments = binding
+            .operands
+            .iter()
+            .map(|operand| {
+                native_environment_component(function, values, *operand)?.ok_or_else(|| {
+                    NativeJitError::InvalidControlFlow(format!(
+                        "cleanup operand {} has no native environment component",
+                        operand.as_u32()
+                    ))
+                })
+            })
+            .collect::<NativeJitResult<Vec<_>>>()?;
+        let block = if let Some(block) = self.by_plan.get(&binding.plan).copied() {
             block
         } else {
             let block = builder.create_block();
+            builder.set_cold_block(block);
             builder.append_block_param(block, types::I32);
-            for (_, environment) in &plan {
+            for environment in &environments {
                 builder.append_block_param(block, builder.func.dfg.value_type(*environment));
             }
-            self.by_plan.insert(key, block);
-            self.ordered.push(block);
+            self.by_plan.insert(binding.plan, block);
+            self.ordered.push((binding.plan, block));
             block
         };
         let mut arguments = smallvec::smallvec![BlockArg::Value(status)];
-        arguments.extend(
-            plan.into_iter()
-                .map(|(_, environment)| BlockArg::Value(environment)),
-        );
+        arguments.extend(environments.into_iter().map(BlockArg::Value));
         Ok((block, arguments))
     }
 
@@ -148,25 +117,36 @@ impl CleanupLandingPads {
         declarations: &NativeDeclarations,
         runtime_context: Value,
         trap_exit: Block,
+        function: &BackendLegalFunction,
         audit: &mut NativeFunctionAudit,
-    ) {
+    ) -> NativeJitResult<()> {
         if self.ordered.is_empty() {
-            return;
+            return Ok(());
         }
         let release = module.declare_func_in_func(declarations.rc_release, builder.func);
-        for block in &self.ordered {
+        for (plan_id, block) in &self.ordered {
             builder.switch_to_block(*block);
             let parameters = builder.block_params(*block).to_vec();
             let status = parameters[0];
-            for environment in parameters.iter().skip(1) {
-                builder
-                    .ins()
-                    .call(release, &[runtime_context, *environment]);
-                audit.cleanup_releases += 1;
+            let plan = &function.provenance_dataflow.cleanup_plans[*plan_id];
+            audit.max_cleanup_operands = audit
+                .max_cleanup_operands
+                .max(parameters.len().saturating_sub(1));
+            audit.cold_cleanup_blocks += 1;
+            for (action, environment) in plan.actions.iter().zip(parameters.iter().skip(1)) {
+                match action {
+                    BackendCleanupAction::ReleaseOwnedEnvironment => {
+                        builder
+                            .ins()
+                            .call(release, &[runtime_context, *environment]);
+                        audit.cleanup_releases += 1;
+                    }
+                }
             }
             builder.ins().jump(trap_exit, &[BlockArg::Value(status)]);
             audit.cleanup_landing_pads += 1;
         }
+        Ok(())
     }
 }
 
@@ -483,7 +463,6 @@ fn emit_function(
         let runtime_context = builder.block_params(block_for(&blocks, entry)?)[1];
         let trap_exit = builder.create_block();
         builder.append_block_param(trap_exit, types::I32);
-        let mut cleanup = initialize_entry_cleanup(function, entry, &values)?;
         let mut cleanup_landing_pads = CleanupLandingPads::default();
         let mut emission_order = Vec::with_capacity(function.blocks.len());
         emission_order.push(entry);
@@ -506,7 +485,7 @@ fn emit_function(
                     trap_exit,
                     &mut frame,
                     runtime_context,
-                    &mut cleanup,
+                    function.provenance_dataflow.instruction_cleanup[*instruction_id].as_ref(),
                     &mut cleanup_landing_pads,
                 )?;
             }
@@ -519,6 +498,7 @@ fn emit_function(
             })?;
             emit_terminator(
                 terminator,
+                function,
                 &blocks,
                 &values,
                 &mut builder,
@@ -526,7 +506,7 @@ fn emit_function(
                 trap_exit,
                 result_pointer,
                 native_abi,
-                &cleanup,
+                function.provenance_dataflow.terminator_cleanup[old_block].as_ref(),
                 &mut cleanup_landing_pads,
             )?;
         }
@@ -543,8 +523,9 @@ fn emit_function(
             declarations,
             runtime_context,
             trap_exit,
+            function,
             &mut audit,
-        );
+        )?;
         builder.switch_to_block(trap_exit);
         let status = builder.block_params(trap_exit)[0];
         let trusted = MemFlagsData::trusted();
@@ -854,106 +835,6 @@ fn native_environment_component(
     })
 }
 
-fn initialize_entry_cleanup(
-    function: &BackendLegalFunction,
-    entry: BackendBlockId,
-    values: &NativeValueState,
-) -> NativeJitResult<NativeCleanupState> {
-    let mut cleanup = NativeCleanupState::default();
-    for value in &function.blocks[entry].params {
-        if !matches!(
-            function.values[*value].ownership,
-            ValueOwnership::Owned { .. }
-        ) {
-            continue;
-        }
-        let Some(environment) = native_environment_component(function, values, *value)? else {
-            continue;
-        };
-        let atom = function.values[*value]
-            .ownership_atom
-            .expand()
-            .ok_or_else(|| {
-                NativeJitError::InvalidControlFlow(format!(
-                    "owned entry value {} has no ownership atom",
-                    value.as_u32()
-                ))
-            })?;
-        cleanup.register(atom, environment);
-    }
-    Ok(cleanup)
-}
-
-fn transfer_consumed_call_arguments(
-    source: &BackendLegalLirModule,
-    function: &BackendLegalFunction,
-    instruction: &BackendInstruction,
-    cleanup: &mut NativeCleanupState,
-) -> NativeJitResult<()> {
-    let (arguments, parameters) = match instruction {
-        BackendInstruction::CallStatic {
-            function: callee,
-            args,
-        } => (
-            args.as_slice(),
-            source.functions[*callee].physical_abi.params.as_slice(),
-        ),
-        BackendInstruction::CallIndirect {
-            signature,
-            arguments,
-            ..
-        } => (
-            arguments.as_slice(),
-            source.physical_abi_signatures[*signature].params.as_slice(),
-        ),
-        _ => return Ok(()),
-    };
-    for (argument, parameter) in arguments.iter().zip(parameters) {
-        if parameter.ownership == ParameterOwnership::Consumed {
-            cleanup.consume_value(function, *argument)?;
-        }
-    }
-    Ok(())
-}
-
-fn observe_instruction_ownership(
-    function: &BackendLegalFunction,
-    instruction: &crate::lir::backend_legal::BackendInstructionData,
-    values: &NativeValueState,
-    cleanup: &mut NativeCleanupState,
-) -> NativeJitResult<()> {
-    match &instruction.operation {
-        BackendInstruction::StoreOwnedCapture { value, .. }
-        | BackendInstruction::Release { value } => {
-            cleanup.consume_value(function, *value)?;
-        }
-        _ => {}
-    }
-
-    for result in &instruction.results {
-        if !matches!(
-            function.values[*result].ownership,
-            ValueOwnership::Owned { .. }
-        ) {
-            continue;
-        }
-        let Some(environment) = native_environment_component(function, values, *result)? else {
-            continue;
-        };
-        let atom = function.values[*result]
-            .ownership_atom
-            .expand()
-            .ok_or_else(|| {
-                NativeJitError::InvalidControlFlow(format!(
-                    "owned instruction result {} has no ownership atom",
-                    result.as_u32()
-                ))
-            })?;
-        cleanup.register(atom, environment);
-    }
-    Ok(())
-}
-
 #[allow(clippy::too_many_arguments)]
 fn emit_instruction(
     source: &BackendLegalLirModule,
@@ -967,10 +848,9 @@ fn emit_instruction(
     trap_exit: Block,
     frame: &mut NativeFrameState,
     runtime_context: Value,
-    cleanup: &mut NativeCleanupState,
+    cleanup: Option<&CleanupBinding>,
     cleanup_landing_pads: &mut CleanupLandingPads,
 ) -> NativeJitResult<()> {
-    transfer_consumed_call_arguments(source, function, &instruction.operation, cleanup)?;
     let produced: SmallVec<[Value; 4]> = match &instruction.operation {
         BackendInstruction::IConst { value } => {
             smallvec::smallvec![builder.ins().iconst(types::I64, *value)]
@@ -999,15 +879,40 @@ fn emit_instruction(
         BackendInstruction::IDiv { lhs, rhs } => {
             let lhs = scalar(values, *lhs)?;
             let rhs = scalar(values, *rhs)?;
-            emit_zero_guard(builder, rhs, trap_exit, cleanup, cleanup_landing_pads)?;
-            emit_overflow_guard(builder, lhs, rhs, trap_exit, cleanup, cleanup_landing_pads)?;
+            emit_zero_guard(
+                builder,
+                function,
+                values,
+                rhs,
+                trap_exit,
+                cleanup,
+                cleanup_landing_pads,
+            )?;
+            emit_overflow_guard(
+                builder,
+                function,
+                values,
+                lhs,
+                rhs,
+                trap_exit,
+                cleanup,
+                cleanup_landing_pads,
+            )?;
             audit.guarded_divisions += 1;
             smallvec::smallvec![builder.ins().sdiv(lhs, rhs)]
         }
         BackendInstruction::IMod { lhs, rhs } => {
             let lhs = scalar(values, *lhs)?;
             let rhs = scalar(values, *rhs)?;
-            emit_zero_guard(builder, rhs, trap_exit, cleanup, cleanup_landing_pads)?;
+            emit_zero_guard(
+                builder,
+                function,
+                values,
+                rhs,
+                trap_exit,
+                cleanup,
+                cleanup_landing_pads,
+            )?;
             audit.guarded_remainders += 1;
             smallvec::smallvec![emit_remainder(builder, lhs, rhs)]
         }
@@ -1026,22 +931,32 @@ fn emit_instruction(
                 scalar(values, *rhs)?,
             )]
         }
-        BackendInstruction::CallStatic { function, args } => {
-            let callee = declarations.functions[*function].ok_or_else(|| {
-                NativeJitError::MissingDeclaration(format!("static callee {}", function.as_u32()))
-            })?;
-            let callee = module.declare_func_in_func(callee, builder.func);
-            let callee_abi = declarations.abis[*function].as_ref().ok_or_else(|| {
+        BackendInstruction::CallStatic {
+            function: callee_function,
+            args,
+        } => {
+            let callee = declarations.functions[*callee_function].ok_or_else(|| {
                 NativeJitError::MissingDeclaration(format!(
-                    "ABI for static callee {}",
-                    function.as_u32()
+                    "static callee {}",
+                    callee_function.as_u32()
                 ))
             })?;
+            let callee = module.declare_func_in_func(callee, builder.func);
+            let callee_abi = declarations.abis[*callee_function]
+                .as_ref()
+                .ok_or_else(|| {
+                    NativeJitError::MissingDeclaration(format!(
+                        "ABI for static callee {}",
+                        callee_function.as_u32()
+                    ))
+                })?;
             let mut arguments = flatten(values, args)?;
             arguments.insert(0, runtime_context);
             audit.static_calls += 1;
             emit_status_call(
                 builder,
+                function,
+                values,
                 callee,
                 callee_abi,
                 &arguments,
@@ -1106,6 +1021,8 @@ fn emit_instruction(
             audit.indirect_calls += 1;
             emit_indirect_status_call(
                 builder,
+                function,
+                values,
                 signature,
                 components[0],
                 callee_abi,
@@ -1176,6 +1093,8 @@ fn emit_instruction(
             let is_null = builder.ins().icmp_imm(IntCC::Equal, raw, 0);
             branch_to_cleanup_status(
                 builder,
+                function,
+                values,
                 is_null,
                 abi::STATUS_OUT_OF_MEMORY,
                 trap_exit,
@@ -1456,7 +1375,7 @@ fn emit_instruction(
     };
     update_environment_results(instruction, values)?;
     assign_results(source, function, &instruction.results, &produced, values)?;
-    observe_instruction_ownership(function, instruction, values, cleanup)
+    Ok(())
 }
 
 fn update_environment_results(
@@ -1516,14 +1435,18 @@ fn update_environment_results(
 
 fn emit_zero_guard(
     builder: &mut FunctionBuilder<'_>,
+    function: &BackendLegalFunction,
+    values: &NativeValueState,
     rhs: Value,
     trap_exit: Block,
-    cleanup: &NativeCleanupState,
+    cleanup: Option<&CleanupBinding>,
     cleanup_landing_pads: &mut CleanupLandingPads,
 ) -> NativeJitResult<()> {
     let zero = builder.ins().icmp_imm(IntCC::Equal, rhs, 0);
     branch_to_cleanup_status(
         builder,
+        function,
+        values,
         zero,
         abi::STATUS_INTEGER_DIVISION_BY_ZERO,
         trap_exit,
@@ -1534,10 +1457,12 @@ fn emit_zero_guard(
 
 fn emit_overflow_guard(
     builder: &mut FunctionBuilder<'_>,
+    function: &BackendLegalFunction,
+    values: &NativeValueState,
     lhs: Value,
     rhs: Value,
     trap_exit: Block,
-    cleanup: &NativeCleanupState,
+    cleanup: Option<&CleanupBinding>,
     cleanup_landing_pads: &mut CleanupLandingPads,
 ) -> NativeJitResult<()> {
     let minimum = builder.ins().icmp_imm(IntCC::Equal, lhs, i64::MIN);
@@ -1545,6 +1470,8 @@ fn emit_overflow_guard(
     let overflow = builder.ins().band(minimum, negative_one);
     branch_to_cleanup_status(
         builder,
+        function,
+        values,
         overflow,
         abi::STATUS_SIGNED_DIVISION_OVERFLOW,
         trap_exit,
@@ -1555,16 +1482,18 @@ fn emit_overflow_guard(
 
 fn branch_to_cleanup_status(
     builder: &mut FunctionBuilder<'_>,
+    function: &BackendLegalFunction,
+    values: &NativeValueState,
     condition: Value,
     status: i32,
     trap_exit: Block,
-    cleanup: &NativeCleanupState,
+    cleanup: Option<&CleanupBinding>,
     cleanup_landing_pads: &mut CleanupLandingPads,
 ) -> NativeJitResult<()> {
     let continuation = builder.create_block();
     let status = builder.ins().iconst(types::I32, i64::from(status));
     let (failure, failure_arguments) =
-        cleanup_landing_pads.target(builder, cleanup, trap_exit, status)?;
+        cleanup_landing_pads.target(builder, function, values, cleanup, trap_exit, status)?;
     builder
         .ins()
         .brif(condition, failure, &failure_arguments, continuation, &[]);
@@ -1593,11 +1522,13 @@ fn emit_remainder(builder: &mut FunctionBuilder<'_>, lhs: Value, rhs: Value) -> 
 
 fn emit_status_call(
     builder: &mut FunctionBuilder<'_>,
+    function: &BackendLegalFunction,
+    values: &NativeValueState,
     callee: FuncRef,
     callee_abi: &abi::NativeFunctionAbi,
     arguments: &[Value],
     trap_exit: Block,
-    cleanup: &NativeCleanupState,
+    cleanup: Option<&CleanupBinding>,
     cleanup_landing_pads: &mut CleanupLandingPads,
 ) -> NativeJitResult<SmallVec<[Value; 4]>> {
     let result_area = builder.create_sized_stack_slot(StackSlotData::new(
@@ -1621,7 +1552,7 @@ fn emit_status_call(
     let failed = builder.ins().icmp_imm(IntCC::NotEqual, status, 0);
     let success = builder.create_block();
     let (failure, failure_arguments) =
-        cleanup_landing_pads.target(builder, cleanup, trap_exit, status)?;
+        cleanup_landing_pads.target(builder, function, values, cleanup, trap_exit, status)?;
     builder
         .ins()
         .brif(failed, failure, &failure_arguments, success, &[]);
@@ -1639,6 +1570,8 @@ fn emit_status_call(
 #[allow(clippy::too_many_arguments)]
 fn emit_indirect_status_call(
     builder: &mut FunctionBuilder<'_>,
+    function: &BackendLegalFunction,
+    values: &NativeValueState,
     signature: SigRef,
     code: Value,
     callee_abi: &abi::NativeFunctionAbi,
@@ -1646,7 +1579,7 @@ fn emit_indirect_status_call(
     trap_exit: Block,
     active_cleanup: &[StackEnvironmentSlot],
     audit: &mut NativeFunctionAudit,
-    cleanup: &NativeCleanupState,
+    cleanup: Option<&CleanupBinding>,
     cleanup_landing_pads: &mut CleanupLandingPads,
 ) -> NativeJitResult<SmallVec<[Value; 4]>> {
     let result_area = builder.create_sized_stack_slot(StackSlotData::new(
@@ -1673,7 +1606,7 @@ fn emit_indirect_status_call(
     let failed = builder.ins().icmp_imm(IntCC::NotEqual, status, 0);
     let success = builder.create_block();
     let (failure, failure_arguments) =
-        cleanup_landing_pads.target(builder, cleanup, trap_exit, status)?;
+        cleanup_landing_pads.target(builder, function, values, cleanup, trap_exit, status)?;
     builder
         .ins()
         .brif(failed, failure, &failure_arguments, success, &[]);
@@ -1761,6 +1694,7 @@ fn assign_results(
 
 fn emit_terminator(
     terminator: &BackendTerminator,
+    function: &BackendLegalFunction,
     blocks: &SecondaryMap<BackendBlockId, Option<Block>>,
     values: &NativeValueState,
     builder: &mut FunctionBuilder<'_>,
@@ -1768,7 +1702,7 @@ fn emit_terminator(
     trap_exit: Block,
     result_pointer: Value,
     native_abi: &abi::NativeFunctionAbi,
-    cleanup: &NativeCleanupState,
+    cleanup: Option<&CleanupBinding>,
     cleanup_landing_pads: &mut CleanupLandingPads,
 ) -> NativeJitResult<()> {
     match terminator {
@@ -1835,16 +1769,16 @@ fn emit_terminator(
                 .and_then(|code| abi::STATUS_USER_BASE.checked_add(code))
                 .ok_or_else(|| NativeJitError::InvalidControlFlow("invalid trap code".into()))?;
             let status = builder.ins().iconst(types::I32, i64::from(status));
-            let (failure, failure_arguments) =
-                cleanup_landing_pads.target(builder, cleanup, trap_exit, status)?;
+            let (failure, failure_arguments) = cleanup_landing_pads
+                .target(builder, function, values, cleanup, trap_exit, status)?;
             builder.ins().jump(failure, &failure_arguments);
         }
         BackendTerminator::Unreachable => {
             let status = builder
                 .ins()
                 .iconst(types::I32, i64::from(abi::STATUS_USER_BASE + 1));
-            let (failure, failure_arguments) =
-                cleanup_landing_pads.target(builder, cleanup, trap_exit, status)?;
+            let (failure, failure_arguments) = cleanup_landing_pads
+                .target(builder, function, values, cleanup, trap_exit, status)?;
             builder.ins().jump(failure, &failure_arguments);
         }
         BackendTerminator::Switch { .. } => {

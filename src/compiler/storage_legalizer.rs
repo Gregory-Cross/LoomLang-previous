@@ -1,24 +1,26 @@
 use crate::compiler::closure_plan::EnvironmentStorageClass;
 use crate::compiler::target_layout::SelectedTarget;
 use crate::lir::backend_legal::{
-    BackendBlock, BackendFramePlan, BackendInstruction, BackendInstructionData,
-    BackendLegalFunction, BackendLegalLirModule, BackendSwitchArm, BackendTerminator,
-    BackendValueData, BackendValueDefinition, BackendValueKind, RcAllocationDescriptor,
+    BackendBlock, BackendCleanupAction, BackendCleanupPlan, BackendFramePlan, BackendInstruction,
+    BackendInstructionData, BackendLegalFunction, BackendLegalLirModule, BackendOwnershipBinding,
+    BackendOwnershipFrame, BackendSwitchArm, BackendTerminator, BackendValueData,
+    BackendValueDefinition, BackendValueKind, CleanupBinding, RcAllocationDescriptor,
     StackEnvironmentSlotLayout, StaticEnvironment,
 };
 use crate::lir::function::{
     FunctionOrigin, NativeEnvironmentOrigin, ValueDefinition, ValueOwnership,
 };
 use crate::lir::ids::{
-    BackendBlockId, BackendInstId, BackendValueId, BlockId, InstId, LirFunctionId,
-    StackEnvironmentSlot, StaticEnvironmentId, ValueId,
+    AbiSignatureId, BackendBlockId, BackendInstId, BackendValueId, BlockId, InstId, LirFunctionId,
+    OwnershipFrameId, StackEnvironmentSlot, StaticEnvironmentId, ValueId,
 };
 use crate::lir::inst::{Instruction, Terminator};
 use crate::lir::module::LirModule;
 use crate::lir::types::{AbiParameterRole, FieldOwnership, LirType};
 use crate::lir::validated::OwnershipValidatedLirModule;
-use cranelift_entity::SecondaryMap;
+use cranelift_entity::{PrimaryMap, SecondaryMap};
 use smallvec::SmallVec;
+use std::collections::VecDeque;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, thiserror::Error)]
@@ -38,6 +40,18 @@ pub enum LegalizationError {
     InvalidStackLifetime,
     #[error("storage legalization invariant failed: {0}")]
     Internal(String),
+    #[error("ownership dataflow mismatch at backend block {block:?}: {detail}")]
+    OwnershipDataflowMismatch {
+        block: BackendBlockId,
+        detail: String,
+    },
+    #[error(
+        "retain {retain:?} in backend block {block:?} has no explicit block-wide or edge-promotion classification"
+    )]
+    UnclassifiedRetainPlacement {
+        block: BackendBlockId,
+        retain: BackendInstId,
+    },
     #[error(transparent)]
     Validation(#[from] anyhow::Error),
 }
@@ -106,8 +120,111 @@ pub fn legalize_storage(
         let lowered = lower_function(&source, function_id, function, &output, static_environment)?;
         output.functions[function_id] = lowered;
     }
+    legalize_backend_ownership_cfg(&mut output)?;
     output.validate_for_target(target)?;
     Ok(output)
+}
+
+pub fn legalize_backend_ownership_cfg(
+    module: &mut BackendLegalLirModule,
+) -> Result<(), LegalizationError> {
+    refresh_backend_provenance(module)?;
+    for (_, function) in module.functions.iter() {
+        validate_existing_retain_placement(function)?;
+    }
+    Ok(())
+}
+
+fn validate_existing_retain_placement(
+    function: &BackendLegalFunction,
+) -> Result<(), LegalizationError> {
+    for (block_id, block) in function.blocks.iter() {
+        let Some(terminator) = &block.terminator else {
+            continue;
+        };
+        let edges = backend_successor_edges(terminator);
+        if edges.is_empty() {
+            continue;
+        }
+        for instruction_id in block.instructions.iter().copied() {
+            let instruction = &function.instructions[instruction_id];
+            if !matches!(instruction.operation, BackendInstruction::Retain { .. }) {
+                continue;
+            }
+            let Some(result) = instruction.results.first().copied() else {
+                continue;
+            };
+            let result_atom = function.values[result].ownership_atom.expand();
+            let destination_edges = edges
+                .iter()
+                .filter(|(_, arguments)| arguments.contains(&result))
+                .count();
+            let local_use = block
+                .instructions
+                .iter()
+                .copied()
+                .filter(|candidate| *candidate != instruction_id)
+                .any(|candidate| {
+                    crate::lir::backend_legal::backend_operands(
+                        &function.instructions[candidate].operation,
+                    )
+                    .contains(&result)
+                });
+            let cleanup_use = block
+                .instructions
+                .iter()
+                .copied()
+                .skip_while(|candidate| *candidate != instruction_id)
+                .skip(1)
+                .filter_map(|candidate| {
+                    function.provenance_dataflow.instruction_cleanup[candidate].as_ref()
+                })
+                .chain(function.provenance_dataflow.terminator_cleanup[block_id].as_ref())
+                .any(|binding| binding.operands.contains(&result));
+            let planned_edge_promotion = edges.len() == 1
+                && result_atom.is_some_and(|result_atom| {
+                    function.provenance_dataflow.edge_plans.iter().any(|plan| {
+                        plan.predecessor == block_id
+                            && plan.successor_ordinal == 0
+                            && plan.actions.iter().any(|action| {
+                                matches!(
+                                    action,
+                                    crate::lir::backend_legal::BackendEdgeOwnershipAction::MoveIntoPhi { source, .. }
+                                        if *source == result_atom
+                                )
+                            })
+                    })
+                });
+            let placement = if planned_edge_promotion {
+                RetainPlacement::MaterializedFromEdgePlan
+            } else if edges.len() == 1
+                || local_use
+                || cleanup_use
+                || destination_edges == edges.len()
+            {
+                RetainPlacement::BlockWide
+            } else {
+                RetainPlacement::InvalidAmbiguousPlacement
+            };
+            if placement == RetainPlacement::InvalidAmbiguousPlacement {
+                return Err(LegalizationError::UnclassifiedRetainPlacement {
+                    block: block_id,
+                    retain: instruction_id,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RetainPlacement {
+    BlockWide,
+    /// Reserved for retains synthesized from explicit edge-promotion plans.
+    /// Existing instructions are never assigned this classification by
+    /// reverse-engineering their users.
+    MaterializedFromEdgePlan,
+    InvalidAmbiguousPlacement,
 }
 
 fn materialize_descriptors(source: &LirModule, output: &mut BackendLegalLirModule) {
@@ -255,6 +372,392 @@ fn lower_function(
             .transpose()?;
     }
     Ok(output)
+}
+
+pub fn refresh_backend_provenance(
+    module: &mut BackendLegalLirModule,
+) -> Result<(), LegalizationError> {
+    let function_parameters = module
+        .functions
+        .iter()
+        .map(|(expected, function)| (expected, function.physical_abi.params.clone()))
+        .fold(PrimaryMap::new(), |mut parameters, (expected, data)| {
+            let actual = parameters.push(data);
+            debug_assert_eq!(actual, expected);
+            parameters
+        });
+    let indirect_abis = module.physical_abi_signatures.clone();
+    for (_, function) in module.functions.iter_mut() {
+        function.provenance_dataflow = Default::default();
+        if !matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
+            finalize_backend_provenance(function, &function_parameters, &indirect_abis)?;
+        }
+    }
+    Ok(())
+}
+
+fn finalize_backend_provenance(
+    function: &mut BackendLegalFunction,
+    function_parameters: &PrimaryMap<
+        LirFunctionId,
+        Vec<crate::lir::backend_legal::BackendAbiParameter>,
+    >,
+    indirect_abis: &PrimaryMap<AbiSignatureId, crate::lir::backend_legal::BackendAbiSignature>,
+) -> Result<(), LegalizationError> {
+    let Some(entry) = function.entry_block else {
+        return Ok(());
+    };
+
+    let mut entry_frame = BackendOwnershipFrame::default();
+    for value in function.blocks[entry].params.iter().copied() {
+        register_owned_value(function, &mut entry_frame, value)?;
+    }
+    let entry_frame_id = push_backend_frame(function, entry_frame);
+    function.provenance_dataflow.block_entries[entry] = Some(entry_frame_id);
+
+    let mut worklist = VecDeque::from([entry]);
+    while let Some(block_id) = worklist.pop_front() {
+        let entry_id = function.provenance_dataflow.block_entries[block_id].ok_or_else(|| {
+            LegalizationError::OwnershipDataflowMismatch {
+                block: block_id,
+                detail: "reachable block has no entry ownership frame".into(),
+            }
+        })?;
+        let mut frame = function.provenance_dataflow.frames[entry_id].clone();
+        let instruction_ids = function.blocks[block_id].instructions.clone();
+
+        for instruction_id in instruction_ids {
+            let operation = function.instructions[instruction_id].operation.clone();
+            transfer_consumed_backend_call_arguments(
+                function_parameters,
+                indirect_abis,
+                function,
+                &operation,
+                &mut frame,
+            )?;
+
+            if backend_instruction_can_fail(&operation) {
+                function.provenance_dataflow.instruction_cleanup[instruction_id] =
+                    cleanup_binding_for_frame(function, &frame);
+            }
+
+            match operation {
+                BackendInstruction::StoreOwnedCapture { value, .. }
+                | BackendInstruction::Release { value } => {
+                    consume_backend_value(function, &mut frame, value)?;
+                }
+                _ => {}
+            }
+
+            let results = function.instructions[instruction_id].results.clone();
+            for result in results {
+                register_owned_value(function, &mut frame, result)?;
+            }
+        }
+
+        let exit_id = push_backend_frame(function, frame.clone());
+        function.provenance_dataflow.block_exits[block_id] = Some(exit_id);
+        let terminator = function.blocks[block_id]
+            .terminator
+            .clone()
+            .ok_or_else(|| LegalizationError::OwnershipDataflowMismatch {
+                block: block_id,
+                detail: "block has no terminator".into(),
+            })?;
+
+        if matches!(
+            terminator,
+            BackendTerminator::Trap { .. } | BackendTerminator::Unreachable
+        ) {
+            function.provenance_dataflow.terminator_cleanup[block_id] =
+                cleanup_binding_for_frame(function, &frame);
+        }
+
+        for (successor_ordinal, (successor, arguments)) in
+            backend_successor_edges(&terminator).into_iter().enumerate()
+        {
+            let (edge_frame, actions) =
+                normalize_backend_edge(function, block_id, successor, arguments, &frame)?;
+            let edge_id = push_backend_frame(function, edge_frame.clone());
+            function.provenance_dataflow.edge_plans.push(
+                crate::lir::backend_legal::BackendProvenanceEdgePlan {
+                    predecessor: block_id,
+                    successor_ordinal: successor_ordinal as u16,
+                    successor,
+                    actions: actions.into_boxed_slice(),
+                    outgoing_frame: edge_id,
+                },
+            );
+
+            match function.provenance_dataflow.block_entries[successor] {
+                None => {
+                    let entry_id = push_backend_frame(function, edge_frame);
+                    function.provenance_dataflow.block_entries[successor] = Some(entry_id);
+                    worklist.push_back(successor);
+                }
+                Some(existing) => {
+                    let expected = &function.provenance_dataflow.frames[existing];
+                    if expected != &edge_frame {
+                        return Err(LegalizationError::OwnershipDataflowMismatch {
+                            block: successor,
+                            detail: format!(
+                                "incoming frame from {:?} is {:?}, expected {:?}",
+                                block_id, edge_frame.active, expected.active
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    function
+        .provenance_dataflow
+        .edge_plans
+        .sort_by_key(|plan| (plan.predecessor.as_u32(), plan.successor_ordinal));
+    Ok(())
+}
+
+fn push_backend_frame(
+    function: &mut BackendLegalFunction,
+    frame: BackendOwnershipFrame,
+) -> OwnershipFrameId {
+    function.provenance_dataflow.frames.push(frame)
+}
+
+fn register_owned_value(
+    function: &BackendLegalFunction,
+    frame: &mut BackendOwnershipFrame,
+    value: BackendValueId,
+) -> Result<(), LegalizationError> {
+    if !matches!(
+        function.values[value].ownership,
+        ValueOwnership::Owned { .. }
+    ) {
+        return Ok(());
+    }
+    let atom = function.values[value]
+        .ownership_atom
+        .expand()
+        .ok_or_else(|| {
+            let operation = match function.values[value].definition {
+                BackendValueDefinition::InstructionResult { instruction, .. } => {
+                    Some(&function.instructions[instruction].operation)
+                }
+                BackendValueDefinition::BlockParameter { .. } => None,
+            };
+            LegalizationError::Internal(format!(
+                "owned backend value {:?} has no ownership atom: kind={:?}, definition={:?}, operation={:?}",
+                value,
+                function.values[value].kind,
+                function.values[value].definition,
+                operation
+            ))
+        })?;
+    if let Some(binding) = frame.active.iter_mut().find(|binding| binding.atom == atom) {
+        binding.value = value;
+    } else {
+        frame.active.push(BackendOwnershipBinding { atom, value });
+    }
+    Ok(())
+}
+
+fn consume_backend_value(
+    function: &BackendLegalFunction,
+    frame: &mut BackendOwnershipFrame,
+    value: BackendValueId,
+) -> Result<(), LegalizationError> {
+    let Some(atom) = function.values[value].ownership_atom.expand() else {
+        return Ok(());
+    };
+    if let Some(position) = frame
+        .active
+        .iter()
+        .rposition(|binding| binding.atom == atom)
+    {
+        frame.active.remove(position);
+    }
+    Ok(())
+}
+
+fn transfer_consumed_backend_call_arguments(
+    function_parameters: &PrimaryMap<
+        LirFunctionId,
+        Vec<crate::lir::backend_legal::BackendAbiParameter>,
+    >,
+    indirect_abis: &PrimaryMap<AbiSignatureId, crate::lir::backend_legal::BackendAbiSignature>,
+    function: &BackendLegalFunction,
+    operation: &BackendInstruction,
+    frame: &mut BackendOwnershipFrame,
+) -> Result<(), LegalizationError> {
+    let (arguments, parameters) = match operation {
+        BackendInstruction::CallStatic {
+            function: callee,
+            args,
+        } => (args.as_slice(), function_parameters[*callee].as_slice()),
+        BackendInstruction::CallIndirect {
+            signature,
+            arguments,
+            ..
+        } => (
+            arguments.as_slice(),
+            indirect_abis[*signature].params.as_slice(),
+        ),
+        _ => return Ok(()),
+    };
+    for (argument, parameter) in arguments.iter().zip(parameters) {
+        if parameter.ownership == crate::lir::types::ParameterOwnership::Consumed {
+            consume_backend_value(function, frame, *argument)?;
+        }
+    }
+    Ok(())
+}
+
+fn backend_instruction_can_fail(operation: &BackendInstruction) -> bool {
+    matches!(
+        operation,
+        BackendInstruction::IDiv { .. }
+            | BackendInstruction::IMod { .. }
+            | BackendInstruction::CallStatic { .. }
+            | BackendInstruction::CallIndirect { .. }
+            | BackendInstruction::AllocateEnvironment { .. }
+    )
+}
+
+fn cleanup_binding_for_frame(
+    function: &mut BackendLegalFunction,
+    frame: &BackendOwnershipFrame,
+) -> Option<CleanupBinding> {
+    if frame.active.is_empty() {
+        return None;
+    }
+    let actions = vec![BackendCleanupAction::ReleaseOwnedEnvironment; frame.active.len()];
+    let plan = function
+        .provenance_dataflow
+        .cleanup_plans
+        .iter()
+        .find_map(|(id, plan)| (plan.actions.as_ref() == actions.as_slice()).then_some(id))
+        .unwrap_or_else(|| {
+            function
+                .provenance_dataflow
+                .cleanup_plans
+                .push(BackendCleanupPlan {
+                    actions: actions.into_boxed_slice(),
+                })
+        });
+    Some(CleanupBinding {
+        plan,
+        operands: frame
+            .active
+            .iter()
+            .rev()
+            .map(|binding| binding.value)
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+    })
+}
+
+fn backend_successor_edges(
+    terminator: &BackendTerminator,
+) -> Vec<(BackendBlockId, &[BackendValueId])> {
+    match terminator {
+        BackendTerminator::Jump { target, args } => vec![(*target, args.as_slice())],
+        BackendTerminator::Branch {
+            then_target,
+            then_args,
+            else_target,
+            else_args,
+            ..
+        } => vec![
+            (*then_target, then_args.as_slice()),
+            (*else_target, else_args.as_slice()),
+        ],
+        BackendTerminator::Switch {
+            arms,
+            default_target,
+            default_args,
+            ..
+        } => arms
+            .iter()
+            .map(|arm| (arm.target, arm.args.as_slice()))
+            .chain(std::iter::once((*default_target, default_args.as_slice())))
+            .collect(),
+        BackendTerminator::Return { .. }
+        | BackendTerminator::Trap { .. }
+        | BackendTerminator::Unreachable => Vec::new(),
+    }
+}
+
+fn normalize_backend_edge(
+    function: &BackendLegalFunction,
+    predecessor: BackendBlockId,
+    successor: BackendBlockId,
+    arguments: &[BackendValueId],
+    source: &BackendOwnershipFrame,
+) -> Result<
+    (
+        BackendOwnershipFrame,
+        Vec<crate::lir::backend_legal::BackendEdgeOwnershipAction>,
+    ),
+    LegalizationError,
+> {
+    let parameters = &function.blocks[successor].params;
+    if arguments.len() != parameters.len() {
+        return Err(LegalizationError::OwnershipDataflowMismatch {
+            block: successor,
+            detail: format!(
+                "edge from {:?} has {} arguments for {} parameters",
+                predecessor,
+                arguments.len(),
+                parameters.len()
+            ),
+        });
+    }
+    let mut result = source.clone();
+    let mut actions = Vec::new();
+    for (&argument, &parameter) in arguments.iter().zip(parameters) {
+        let source_atom = function.values[argument].ownership_atom.expand();
+        let target_atom = function.values[parameter].ownership_atom.expand();
+        if let Some(source_atom) = source_atom
+            && let Some(position) = result
+                .active
+                .iter()
+                .rposition(|binding| binding.atom == source_atom)
+        {
+            result.active.remove(position);
+        }
+        if matches!(
+            function.values[parameter].ownership,
+            ValueOwnership::Owned { .. }
+        ) {
+            let target_atom = target_atom.ok_or_else(|| {
+                LegalizationError::Internal(format!(
+                    "owned block parameter {:?} has no ownership atom",
+                    parameter
+                ))
+            })?;
+            if let Some(source_atom) = source_atom
+                && source_atom != target_atom
+            {
+                actions.push(
+                    crate::lir::backend_legal::BackendEdgeOwnershipAction::MoveIntoPhi {
+                        source: source_atom,
+                        result: target_atom,
+                    },
+                );
+            }
+            if !result
+                .active
+                .iter()
+                .any(|binding| binding.atom == target_atom)
+            {
+                result.active.push(BackendOwnershipBinding {
+                    atom: target_atom,
+                    value: parameter,
+                });
+            }
+        }
+    }
+    Ok((result, actions))
 }
 
 fn append_parameter(

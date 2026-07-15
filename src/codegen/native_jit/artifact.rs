@@ -116,6 +116,8 @@ pub struct NativeFunctionAudit {
     pub trap_cleanup_ends: usize,
     pub cleanup_landing_pads: usize,
     pub cleanup_releases: usize,
+    pub max_cleanup_operands: usize,
+    pub cold_cleanup_blocks: usize,
     pub capture_stores: usize,
     pub capture_loads: usize,
     pub heap_allocations: usize,
