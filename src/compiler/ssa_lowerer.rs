@@ -389,6 +389,31 @@ pub struct FunctionLoweringContext<'a, 'm> {
 }
 
 impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
+    fn helper_capture_scalar(
+        &self,
+        logical_capture: u16,
+    ) -> Result<(RepresentationId, LirType), LoweringError> {
+        let Some(field) = self
+            .mono
+            .closure_planning
+            .resolve_helper_capture(self.definition, logical_capture)
+        else {
+            // Deliberately malformed signatures can eliminate the helper schema
+            // before call marshalling diagnoses the actual ABI mismatch. Keep
+            // the former scalar recovery shape so that the boundary reports
+            // CallAbiMismatch instead of an incidental missing-capture error.
+            return Ok((self.mono.representations.builtins.machine_i64, LirType::I64));
+        };
+        let representation = field.source_representation;
+        let metadata = &self.mono.representations.entries[representation];
+        let [ty] = metadata.components.as_slice() else {
+            return Err(LoweringError::Internal(format!(
+                "logical capture {logical_capture} is not one semantic LIR value"
+            )));
+        };
+        Ok((representation, *ty))
+    }
+
     fn bundle_representation(&self, values: &[ValueId]) -> RepresentationId {
         if values.is_empty() {
             return self.mono.representations.builtins.zero_sized;
@@ -1283,7 +1308,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             }
             MonoCatNode::CatFst => {
                 if input.values.len() == 1 && self.has_hidden_environment() {
-                    let rep_id = self.mono.representations.builtins.machine_i64;
+                    let (rep_id, ty) = self.helper_capture_scalar(1)?;
                     let res = self.builder.append_instruction(
                         block,
                         Instruction::LoadCapture {
@@ -1291,7 +1316,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             capture: 1, // Outer EnvPtr is at index 1
                         },
                         &[rep_id],
-                        &[LirType::I64],
+                        &[ty],
                         provenance.clone(),
                     );
                     Ok(FlowResult::Continues {
@@ -1326,7 +1351,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             }
             MonoCatNode::CatSnd => {
                 if input.values.len() == 1 && self.has_hidden_environment() {
-                    let rep_id = self.mono.representations.builtins.machine_i64;
+                    let (rep_id, ty) = self.helper_capture_scalar(2)?;
                     let res = self.builder.append_instruction(
                         block,
                         Instruction::LoadCapture {
@@ -1334,7 +1359,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             capture: 2, // Outer Arg is at index 2
                         },
                         &[rep_id],
-                        &[LirType::I64],
+                        &[ty],
                         provenance.clone(),
                     );
                     Ok(FlowResult::Continues {

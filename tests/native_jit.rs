@@ -879,6 +879,126 @@ fn jit_make_adder_uses_owned_heap_root_and_reclaims_it_exactly_once() {
 }
 
 #[test]
+fn jit_packs_and_invokes_a_callable_captured_by_an_outer_closure() {
+    let module = lower("make_adder");
+    let initializer = module
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            matches!(function.origin, FunctionOrigin::Source(_))
+                && function.name == "main"
+                && function.abi_signature.params.is_empty()
+        })
+        .map(|(function, _)| function)
+        .unwrap();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    assert!(legal.physical_layouts.iter().any(|(_, layout)| {
+        layout.fields.windows(2).any(|fields| {
+            legal.representations[fields[0].representation]
+                .components
+                .as_slice()
+                == [Loom::lir::types::LirType::FunctionRef]
+                && legal.representations[fields[1].representation]
+                    .components
+                    .as_slice()
+                    == [Loom::lir::types::LirType::EnvironmentRef]
+        })
+    }));
+    let artifact = native_jit::compile(legal).unwrap();
+    let main = match artifact.create_closure(initializer, &[]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("main initializer trapped: {trap:?}"),
+    };
+    let applied = match main.invoke_closure(&[NativeScalar::I64(5)]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("outer application trapped: {trap:?}"),
+    };
+    assert_eq!(
+        applied.invoke(&[NativeScalar::I64(3)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(8)])
+    );
+    drop(applied);
+    drop(main);
+    let state = artifact.runtime_state();
+    assert_eq!(
+        state
+            .events
+            .iter()
+            .filter(|event| matches!(event, NormalizedOwnershipEvent::Retain { .. }))
+            .count(),
+        0,
+        "a consumed callable must move without retaining its environment"
+    );
+    assert_eq!(
+        state
+            .events
+            .iter()
+            .filter(|event| matches!(event, NormalizedOwnershipEvent::TransferField { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(state.live_objects, 0);
+    assert_eq!(state.live_roots, 0);
+}
+
+#[test]
+fn jit_oom_branches_before_callable_capture_move() {
+    let module = lower("make_adder");
+    let initializer = module
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            matches!(function.origin, FunctionOrigin::Source(_))
+                && function.name == "main"
+                && function.abi_signature.params.is_empty()
+        })
+        .map(|(function, _)| function)
+        .unwrap();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    let main = match artifact.create_closure(initializer, &[]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("main initializer trapped: {trap:?}"),
+    };
+    artifact.fail_next_allocation();
+    match main.invoke_closure(&[NativeScalar::I64(5)]).unwrap() {
+        NativeClosureOutcome::Trapped(NativeTrapCode::OutOfMemory) => {}
+        NativeClosureOutcome::Trapped(trap) => panic!("unexpected trap: {trap:?}"),
+        NativeClosureOutcome::Returned(closure) => {
+            drop(closure);
+            panic!(
+                "allocation unexpectedly succeeded: {:?}",
+                artifact.runtime_state()
+            );
+        }
+    }
+    drop(main);
+
+    let state = artifact.runtime_state();
+    assert_eq!(
+        state
+            .events
+            .iter()
+            .filter(|event| matches!(event, NormalizedOwnershipEvent::TransferField { .. }))
+            .count(),
+        0,
+        "OOM must branch before the move-store"
+    );
+    assert_eq!(state.live_objects, 0);
+    assert_eq!(state.live_roots, 0);
+}
+
+#[test]
 fn jit_make_adder_isolates_environments_and_reports_oom_through_status() {
     let module = lower("heap_make_adder");
     let initializer = module

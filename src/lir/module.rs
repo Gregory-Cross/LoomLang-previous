@@ -84,11 +84,20 @@ pub struct RepresentationTable {
 
 #[derive(Clone, Debug)]
 pub struct Representation {
+    pub kind: RepresentationKind,
     pub components: SmallVec<[LirType; 4]>,
     pub size: u32,
     pub alignment: u32,
     pub passing: PassingMode,
     pub ownership: OwnershipClass,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepresentationKind {
+    Plain,
+    Callable {
+        entry_signature: crate::lir::ids::AbiSignatureId,
+    },
 }
 
 impl Representation {
@@ -101,6 +110,7 @@ impl RepresentationTable {
     pub fn bootstrap(target: &TargetDataLayout) -> Result<Self, LayoutError> {
         let mut entries = PrimaryMap::new();
         let zero_sized = entries.push(Representation {
+            kind: RepresentationKind::Plain,
             components: SmallVec::new(),
             size: 0,
             alignment: 1,
@@ -164,6 +174,7 @@ impl RepresentationTable {
     ) -> Result<RepresentationId, LayoutError> {
         let scalar = target.scalar(&ty)?;
         Ok(entries.push(Representation {
+            kind: RepresentationKind::Plain,
             components: smallvec::smallvec![ty],
             size: scalar.size,
             alignment: scalar.alignment,
@@ -224,6 +235,7 @@ impl RepresentationTable {
         alignment = alignment.min(target.maximum_aggregate_alignment);
         size = align_up(size, alignment)?;
         Ok(self.entries.push(Representation {
+            kind: RepresentationKind::Plain,
             components,
             size,
             alignment,
@@ -235,6 +247,31 @@ impl RepresentationTable {
                 PassingMode::Indirect
             },
             ownership,
+        }))
+    }
+
+    pub fn push_callable(
+        &mut self,
+        entry_signature: crate::lir::ids::AbiSignatureId,
+        target: &TargetDataLayout,
+    ) -> Result<RepresentationId, LayoutError> {
+        let function = target.scalar(&LirType::FunctionRef)?;
+        let environment = target.scalar(&LirType::EnvironmentRef)?;
+        let environment_offset = align_up(function.size, environment.alignment)?;
+        let alignment = function.alignment.max(environment.alignment);
+        let size = align_up(
+            environment_offset
+                .checked_add(environment.size)
+                .ok_or(LayoutError::SizeOverflow)?,
+            alignment,
+        )?;
+        Ok(self.entries.push(Representation {
+            kind: RepresentationKind::Callable { entry_signature },
+            components: smallvec::smallvec![LirType::FunctionRef, LirType::EnvironmentRef],
+            size,
+            alignment,
+            passing: PassingMode::DirectPair,
+            ownership: OwnershipClass::Managed,
         }))
     }
 }

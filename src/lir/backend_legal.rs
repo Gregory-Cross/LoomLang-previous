@@ -646,6 +646,8 @@ impl BackendLegalValidator {
                             | BackendInstruction::StoreBorrowedCapture { .. }
                             | BackendInstruction::StoreTrivialCapture { .. }
                             | BackendInstruction::Retain { .. }
+                            | BackendInstruction::CallableCode { .. }
+                            | BackendInstruction::CallableEnvironment { .. }
                             | BackendInstruction::PublishHeapEnvironment { .. }
                             | BackendInstruction::PublishStackEnvironment { .. }
                     );

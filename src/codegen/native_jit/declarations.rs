@@ -20,6 +20,7 @@ pub(crate) struct NativeDeclarations {
     pub(crate) rc_publish: FuncId,
     pub(crate) rc_retain: FuncId,
     pub(crate) rc_release: FuncId,
+    pub(crate) rc_record_transfer_field: FuncId,
     pub(crate) rc_record_release_field: FuncId,
     pub(crate) rc_record_invoke: FuncId,
 }
@@ -57,6 +58,11 @@ impl NativeDeclarations {
             Linkage::Import,
             &release_field_signature,
         )?;
+        let rc_record_transfer_field = module.declare_function(
+            "loom_rc_record_transfer_field",
+            Linkage::Import,
+            &release_field_signature,
+        )?;
         let rc_record_invoke = module.declare_function(
             "loom_rc_record_invoke",
             Linkage::Import,
@@ -72,6 +78,7 @@ impl NativeDeclarations {
             rc_publish,
             rc_retain,
             rc_release,
+            rc_record_transfer_field,
             rc_record_release_field,
             rc_record_invoke,
         };

@@ -32,6 +32,11 @@ pub enum NormalizedOwnershipEvent {
     Retain {
         object: u32,
     },
+    TransferField {
+        parent: u32,
+        field: CaptureFieldId,
+        child: u32,
+    },
     ReleaseField {
         parent: u32,
         field: CaptureFieldId,
@@ -461,6 +466,37 @@ pub(crate) unsafe extern "C" fn record_release_field(
     unsafe { &mut *runtime.state.get() }
         .events
         .push(NormalizedOwnershipEvent::ReleaseField {
+            parent: parent.object,
+            field: CaptureFieldId::from_u32(field),
+            child: child.object,
+        });
+}
+
+pub(crate) unsafe extern "C" fn record_transfer_field(
+    runtime: *mut NativeRuntimeContext,
+    parent: *mut u8,
+    field: u32,
+    child: *mut u8,
+) {
+    if runtime.is_null() || parent.is_null() || child.is_null() {
+        invariant_failure();
+    }
+    let runtime = unsafe { &mut *runtime };
+    if unsafe { &*runtime.immortal_environments.get() }.contains(&(child as usize)) {
+        return;
+    }
+    let objects = unsafe { &*runtime.objects.get() };
+    let parent = objects
+        .get(&(parent as usize))
+        .filter(|record| record.state == ObjectState::AllocatedUnpublished)
+        .unwrap_or_else(|| invariant_failure());
+    let child = objects
+        .get(&(child as usize))
+        .filter(|record| record.state == ObjectState::Published)
+        .unwrap_or_else(|| invariant_failure());
+    unsafe { &mut *runtime.state.get() }
+        .events
+        .push(NormalizedOwnershipEvent::TransferField {
             parent: parent.object,
             field: CaptureFieldId::from_u32(field),
             child: child.object,

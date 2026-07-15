@@ -70,7 +70,11 @@ impl OwnershipPlanning {
                                             == crate::lir::types::ParameterOwnership::Consumed
                                     });
                                 if consumes_source {
-                                    CaptureOwnershipAction::RetainTransferAndReleaseSource
+                                    // The consumed ABI parameter is already an owned token and
+                                    // the prior retain+release convention proved that no source
+                                    // ownership survives construction. Transfer that token
+                                    // directly; MakeEnvironment remains the atomic ownership sink.
+                                    CaptureOwnershipAction::TransferOwned
                                 } else {
                                     CaptureOwnershipAction::RetainAndTransfer
                                 }

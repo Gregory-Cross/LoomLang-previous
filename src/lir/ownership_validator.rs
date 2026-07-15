@@ -112,8 +112,12 @@ impl OwnershipValidator {
                     }
                     Instruction::MakeEnvironment { plan, captures } => {
                         let closure_plan = &module.closure_planning.plans[*plan];
-                        let layout = &module.closure_planning.layouts[closure_plan.layout];
-                        for (index, field) in layout.fields.iter().enumerate() {
+                        for (index, capture) in closure_plan
+                            .captures
+                            .iter()
+                            .filter(|capture| !capture.components.is_empty())
+                            .enumerate()
+                        {
                             let value = captures[index + 1];
                             if matches!(
                                 function.values[value].environment_origin,
@@ -124,7 +128,11 @@ impl OwnershipValidator {
                                     value.as_u32()
                                 ));
                             }
-                            if field.ownership == FieldOwnership::Owned {
+                            if capture
+                                .components
+                                .iter()
+                                .any(|component| component.ownership == FieldOwnership::Owned)
+                            {
                                 require_owned(function, value)?;
                                 consume(value, &mut consumed, &mut block_sinks)?;
                             }
@@ -347,9 +355,17 @@ impl OwnershipValidator {
                     Instruction::Release { value } => remove_live(&mut live, *value)?,
                     Instruction::MakeEnvironment { plan, captures } => {
                         let closure_plan = &module.closure_planning.plans[*plan];
-                        let layout = &module.closure_planning.layouts[closure_plan.layout];
-                        for (index, field) in layout.fields.iter().enumerate() {
-                            if field.ownership == FieldOwnership::Owned {
+                        for (index, capture) in closure_plan
+                            .captures
+                            .iter()
+                            .filter(|capture| !capture.components.is_empty())
+                            .enumerate()
+                        {
+                            if capture
+                                .components
+                                .iter()
+                                .any(|component| component.ownership == FieldOwnership::Owned)
+                            {
                                 remove_live(&mut live, captures[index + 1])?;
                             }
                         }
@@ -660,7 +676,10 @@ fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compiler::closure_plan::{CallableKind, ClosurePlan, EnvironmentStorageClass};
+    use crate::compiler::closure_plan::{
+        CallableKind, CaptureComponentPlan, CaptureMode, CapturePlan, ClosurePlan,
+        EnvironmentStorageClass,
+    };
     use crate::lir::builder::LirFunctionBuilder;
     use crate::lir::function::{EnvironmentOrigin, LirFunction, OwnedOrigin, ValueOwnership};
     use crate::lir::ids::{CaptureFieldId, ClosurePlanId, LirFunctionId, StackEnvironmentSlot};
@@ -685,7 +704,7 @@ mod tests {
                 capture: CaptureFieldId::from_u32(0),
                 offset: 0,
                 representation,
-                ownership,
+                ownership: ownership.clone(),
             }],
             payload_size: 8,
             payload_alignment: 8,
@@ -702,7 +721,24 @@ mod tests {
             storage: EnvironmentStorageClass::RcHeap,
             environment_representation: module.representations.builtins.managed_environment,
             layout,
-            captures: Vec::new(),
+            captures: vec![CapturePlan {
+                binder: crate::pcg::ids::MonoBinderId::from_u32(0),
+                source_component: 0,
+                source_representation: representation,
+                stored_representation: representation,
+                mode: CaptureMode::Move,
+                location: crate::lir::types::CaptureLocation::EnvironmentField {
+                    field: CaptureFieldId::from_u32(0),
+                    offset: 0,
+                },
+                components: vec![CaptureComponentPlan {
+                    source_component: 0,
+                    field: CaptureFieldId::from_u32(0),
+                    offset: 0,
+                    representation,
+                    ownership,
+                }],
+            }],
         })
     }
 

@@ -36,8 +36,6 @@ pub enum LegalizationError {
     },
     #[error("stack environment lifetime crosses a block or terminator")]
     InvalidStackLifetime,
-    #[error("capturing a complete callable requires callable-pair scalarization")]
-    CallableCaptureRequiresScalarization,
     #[error("storage legalization invariant failed: {0}")]
     Internal(String),
     #[error(transparent)]
@@ -574,61 +572,103 @@ fn translate_instruction(
                             BackendInstruction::PublishHeapEnvironment { raw, descriptor },
                         )
                     };
-                    for (index, field) in layout.fields.iter().enumerate() {
-                        let old_capture = captures[index + 1];
-                        let mut value = get(old_capture, maps)?;
-                        if plan_data.storage == EnvironmentStorageClass::RcHeap
-                            && maps.deferred_heap_retains.contains(&old_capture)
-                        {
-                            let retained_origin = match output.values[value].kind {
-                                BackendValueKind::PublishedEnvironment { origin } => origin,
-                                _ => {
-                                    return Err(LegalizationError::Internal(
-                                        "deferred heap retain is not an environment".into(),
-                                    ));
+                    for (capture_index, capture_plan) in plan_data.captures.iter().enumerate() {
+                        if capture_plan.components.is_empty() {
+                            continue;
+                        }
+                        let old_capture = captures[capture_index + 1];
+                        let mapped = get(old_capture, maps)?;
+                        let callable = matches!(
+                            output.values[mapped].kind,
+                            BackendValueKind::Callable { .. }
+                        );
+                        for component in &capture_plan.components {
+                            let field = &layout.fields[component.field.as_u32() as usize];
+                            let mut value = match (callable, component.source_component) {
+                                (true, 0) => code_operand(
+                                    module,
+                                    source,
+                                    output,
+                                    block,
+                                    old_capture,
+                                    maps,
+                                    p.clone(),
+                                )?,
+                                (true, 1) => environment_operand(
+                                    module,
+                                    source,
+                                    output,
+                                    block,
+                                    old_capture,
+                                    maps,
+                                    p.clone(),
+                                )?,
+                                (true, component) => {
+                                    return Err(LegalizationError::Internal(format!(
+                                        "callable capture has unsupported component {component}"
+                                    )));
+                                }
+                                (false, 0) => mapped,
+                                (false, component) => {
+                                    return Err(LegalizationError::Internal(format!(
+                                        "scalar capture has unsupported component {component}"
+                                    )));
                                 }
                             };
-                            value = append_instruction(
-                                output,
-                                block,
-                                BackendInstruction::Retain { value },
-                                &[(
-                                    module.representations.builtins.managed_environment,
-                                    BackendValueKind::PublishedEnvironment {
-                                        origin: retained_origin,
-                                    },
-                                )],
-                                p.clone(),
-                            )[0];
-                            maps.values[old_capture] = Some(value);
+                            if component.source_component == 1
+                                && plan_data.storage == EnvironmentStorageClass::RcHeap
+                                && maps.deferred_heap_retains.contains(&old_capture)
+                            {
+                                let retained_origin = match output.values[value].kind {
+                                    BackendValueKind::PublishedEnvironment { origin } => origin,
+                                    _ => {
+                                        return Err(LegalizationError::Internal(
+                                            "deferred heap retain is not an environment".into(),
+                                        ));
+                                    }
+                                };
+                                value = append_instruction(
+                                    output,
+                                    block,
+                                    BackendInstruction::Retain { value },
+                                    &[(
+                                        module.representations.builtins.managed_environment,
+                                        BackendValueKind::PublishedEnvironment {
+                                            origin: retained_origin,
+                                        },
+                                    )],
+                                    p.clone(),
+                                )[0];
+                            }
+                            let operation = match field.ownership {
+                                FieldOwnership::Owned => BackendInstruction::StoreOwnedCapture {
+                                    raw,
+                                    field: field.capture,
+                                    offset: field.offset,
+                                    representation: field.representation,
+                                    value,
+                                },
+                                FieldOwnership::Borrowed => {
+                                    BackendInstruction::StoreBorrowedCapture {
+                                        raw,
+                                        field: field.capture,
+                                        offset: field.offset,
+                                        representation: field.representation,
+                                        value,
+                                    }
+                                }
+                                FieldOwnership::Trivial => {
+                                    BackendInstruction::StoreTrivialCapture {
+                                        raw,
+                                        field: field.capture,
+                                        offset: field.offset,
+                                        representation: field.representation,
+                                        value,
+                                    }
+                                }
+                            };
+                            append_instruction(output, block, operation, &[], p.clone());
                         }
-                        if matches!(output.values[value].kind, BackendValueKind::Callable { .. }) {
-                            return Err(LegalizationError::CallableCaptureRequiresScalarization);
-                        }
-                        let operation = match field.ownership {
-                            FieldOwnership::Owned => BackendInstruction::StoreOwnedCapture {
-                                raw,
-                                field: field.capture,
-                                offset: field.offset,
-                                representation: field.representation,
-                                value,
-                            },
-                            FieldOwnership::Borrowed => BackendInstruction::StoreBorrowedCapture {
-                                raw,
-                                field: field.capture,
-                                offset: field.offset,
-                                representation: field.representation,
-                                value,
-                            },
-                            FieldOwnership::Trivial => BackendInstruction::StoreTrivialCapture {
-                                raw,
-                                field: field.capture,
-                                offset: field.offset,
-                                representation: field.representation,
-                                value,
-                            },
-                        };
-                        append_instruction(output, block, operation, &[], p.clone());
                     }
                     append_instruction(
                         output,
@@ -703,13 +743,15 @@ fn translate_instruction(
                 .closure_planning
                 .helper_schema(helper)
                 .ok_or(LegalizationError::MissingHelperSchema(helper))?;
-            let schema_field = module
+            let schema_fields = module
                 .closure_planning
-                .resolve_helper_capture(helper, *capture)
-                .ok_or(LegalizationError::MissingLogicalCapture {
+                .resolve_helper_capture_components(helper, *capture);
+            if schema_fields.is_empty() {
+                return Err(LegalizationError::MissingLogicalCapture {
                     helper,
                     capture: *capture,
-                })?;
+                });
+            }
             let plan = module
                 .closure_planning
                 .plans
@@ -719,24 +761,76 @@ fn translate_instruction(
                 .ok_or(LegalizationError::MissingHelperSchema(helper))?;
             let environment =
                 environment_operand(module, source, output, block, *environment, maps, p.clone())?;
-            let kind = if source.values[data.results[0]].lir_type == LirType::EnvironmentRef {
-                BackendValueKind::PublishedEnvironment { origin: None }
-            } else {
-                value_kind(source, data.results[0], None)?
+            let mut loaded = SmallVec::<[BackendValueId; 2]>::new();
+            for schema_field in schema_fields {
+                let representation =
+                    &module.representations.entries[schema_field.stored_representation];
+                let [ty] = representation.components.as_slice() else {
+                    return Err(LegalizationError::Internal(
+                        "capture component is not one direct scalar".into(),
+                    ));
+                };
+                let kind = match ty {
+                    LirType::FunctionRef => BackendValueKind::FunctionRef,
+                    LirType::EnvironmentRef => {
+                        let field = &module.closure_planning.layouts[plan.layout].fields
+                            [schema_field.field.as_u32() as usize];
+                        BackendValueKind::PublishedEnvironment {
+                            origin: (field.ownership == FieldOwnership::Owned)
+                                .then_some(crate::lir::function::NativeEnvironmentOrigin::RcHeap),
+                        }
+                    }
+                    ty => BackendValueKind::Scalar(*ty),
+                };
+                loaded.push(
+                    append_instruction(
+                        output,
+                        block,
+                        BackendInstruction::LoadEnvironmentField {
+                            environment,
+                            layout: plan.layout,
+                            field: schema_field.field,
+                            offset: schema_field.offset,
+                            representation: schema_field.stored_representation,
+                        },
+                        &[(schema_field.stored_representation, kind)],
+                        p.clone(),
+                    )[0],
+                );
+            }
+            let value = match loaded.as_slice() {
+                [value] => *value,
+                [function, environment] => {
+                    let environment_field = module.closure_planning.layouts[plan.layout]
+                        .fields
+                        .get(last_capture_layout_field_index(module, helper, *capture)?)
+                        .ok_or_else(|| {
+                            LegalizationError::Internal(
+                                "callable environment field is absent from its layout".into(),
+                            )
+                        })?;
+                    let origin = (environment_field.ownership == FieldOwnership::Owned)
+                        .then_some(crate::lir::function::NativeEnvironmentOrigin::RcHeap);
+                    append_instruction(
+                        output,
+                        block,
+                        BackendInstruction::AssembleCallable {
+                            function: *function,
+                            environment: *environment,
+                        },
+                        &[(
+                            source.values[data.results[0]].representation,
+                            BackendValueKind::Callable { origin },
+                        )],
+                        p.clone(),
+                    )[0]
+                }
+                _ => {
+                    return Err(LegalizationError::Internal(
+                        "capture reconstructs an unsupported component bundle".into(),
+                    ));
+                }
             };
-            let value = append_instruction(
-                output,
-                block,
-                BackendInstruction::LoadEnvironmentField {
-                    environment,
-                    layout: plan.layout,
-                    field: schema_field.field,
-                    offset: schema_field.offset,
-                    representation: schema_field.stored_representation,
-                },
-                &[(source.values[data.results[0]].representation, kind)],
-                p.clone(),
-            )[0];
             maps.values[data.results[0]] = Some(value);
         }
         Instruction::Retain { value } => {
@@ -751,10 +845,8 @@ fn translate_instruction(
             let environment =
                 environment_operand(module, source, output, block, *value, maps, p.clone())?;
             if maps.deferred_heap_retains.contains(&data.results[0]) {
-                if was_callable {
-                    return Err(LegalizationError::CallableCaptureRequiresScalarization);
-                }
-                maps.values[data.results[0]] = Some(environment);
+                maps.values[data.results[0]] =
+                    Some(if was_callable { mapped } else { environment });
                 return Ok(());
             }
             let retained_origin = match output.values[environment].kind {
@@ -841,6 +933,23 @@ fn translate_instruction(
     }
     maps.instructions[old_instruction] = output.blocks[block].instructions.last().copied();
     Ok(())
+}
+
+fn last_capture_layout_field_index(
+    module: &LirModule,
+    helper: crate::pcg::ids::DefId,
+    logical_capture: u16,
+) -> Result<usize, LegalizationError> {
+    let fields = module
+        .closure_planning
+        .resolve_helper_capture_components(helper, logical_capture);
+    let field = fields
+        .last()
+        .ok_or(LegalizationError::MissingLogicalCapture {
+            helper,
+            capture: logical_capture,
+        })?;
+    Ok(field.field.as_u32() as usize)
 }
 
 fn deferred_heap_retain_results(

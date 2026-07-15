@@ -380,7 +380,13 @@ impl<'a> Interpreter<'a> {
             for action in actions {
                 match action {
                     crate::lir::types::DropAction::ReleaseField { field } => {
-                        let runtime_index = 1 + field.as_u32() as usize;
+                        let runtime_index = self
+                            .module
+                            .closure_planning
+                            .logical_capture_for_field(layout, field)
+                            .ok_or_else(|| {
+                                format!("drop field {} has no logical capture", field.as_u32())
+                            })? as usize;
                         let value = captures.get(runtime_index).ok_or_else(|| {
                             format!(
                                 "drop plan field {} is absent from environment {handle:?}",
@@ -677,20 +683,28 @@ impl<'a> Interpreter<'a> {
                     .get(*plan)
                     .cloned()
                     .ok_or_else(|| format!("Missing closure plan {}", plan.as_u32()))?;
-                let layout = self
+                if self
                     .module
                     .closure_planning
                     .layouts
                     .get(closure_plan.layout)
-                    .cloned()
-                    .ok_or_else(|| {
-                        format!("Missing closure layout {}", closure_plan.layout.as_u32())
-                    })?;
-                if env.len() != layout.fields.len() + 1 {
+                    .is_none()
+                {
                     return Err(format!(
-                        "Environment plan {} expects code plus {} fields, got {} values",
+                        "Missing closure layout {}",
+                        closure_plan.layout.as_u32()
+                    ));
+                }
+                let material_captures = closure_plan
+                    .captures
+                    .iter()
+                    .filter(|capture| !capture.components.is_empty())
+                    .count();
+                if env.len() != material_captures + 1 {
+                    return Err(format!(
+                        "Environment plan {} expects code plus {} logical captures, got {} values",
                         plan.as_u32(),
-                        layout.fields.len(),
+                        material_captures,
                         env.len()
                     ));
                 }
@@ -797,14 +811,21 @@ impl<'a> Interpreter<'a> {
                                 site: closure_plan.site,
                                 object: handle,
                             });
-                        for (field_index, field) in layout.fields.iter().enumerate() {
-                            if field.ownership == crate::lir::types::FieldOwnership::Owned {
-                                let operand = captures[field_index + 1];
+                        for (capture_index, capture) in closure_plan
+                            .captures
+                            .iter()
+                            .filter(|capture| !capture.components.is_empty())
+                            .enumerate()
+                        {
+                            if let Some(component) = capture.components.iter().find(|component| {
+                                component.ownership == crate::lir::types::FieldOwnership::Owned
+                            }) {
+                                let operand = captures[capture_index + 1];
                                 frame.values[operand] = None;
                                 self.ownership_events
                                     .push(OwnershipEvent::CaptureTransferred {
                                         object: handle,
-                                        field: field.capture,
+                                        field: component.field,
                                     });
                             }
                         }
@@ -1083,6 +1104,13 @@ mod tests {
                     field: crate::lir::ids::CaptureFieldId::from_u32(0),
                     offset: 0,
                 },
+                components: vec![crate::compiler::closure_plan::CaptureComponentPlan {
+                    source_component: 0,
+                    field: crate::lir::ids::CaptureFieldId::from_u32(0),
+                    offset: 0,
+                    representation: module.representations.builtins.managed_environment,
+                    ownership: FieldOwnership::Owned,
+                }],
             }],
         });
         module.closure_planning.plan_by_node[inner_node] = Some(inner_plan);

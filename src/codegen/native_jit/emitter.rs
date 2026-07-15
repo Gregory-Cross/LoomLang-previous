@@ -156,6 +156,10 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
     jit_builder.symbol("loom_rc_retain", runtime::retain as *const u8);
     jit_builder.symbol("loom_rc_release", runtime::release as *const u8);
     jit_builder.symbol(
+        "loom_rc_record_transfer_field",
+        runtime::record_transfer_field as *const u8,
+    );
+    jit_builder.symbol(
         "loom_rc_record_release_field",
         runtime::record_release_field as *const u8,
     );
@@ -886,21 +890,21 @@ fn emit_instruction(
             offset,
             representation,
             value,
-            ..
+            field,
         }
         | BackendInstruction::StoreBorrowedCapture {
             raw,
             offset,
             representation,
             value,
-            ..
+            field,
         }
         | BackendInstruction::StoreTrivialCapture {
             raw,
             offset,
             representation,
             value,
-            ..
+            field,
         } => {
             match environment_state(values, *raw)? {
                 NativeEnvironmentState::RawStack { slot } => {
@@ -925,6 +929,27 @@ fn emit_instruction(
                 ));
             }
             let address = scalar(values, *raw)?;
+            if matches!(
+                &instruction.operation,
+                BackendInstruction::StoreOwnedCapture { .. }
+            ) {
+                let [ty] = component_types.as_slice() else {
+                    return Err(NativeJitError::UnsupportedValueShape(
+                        "owned field is not one direct component".into(),
+                    ));
+                };
+                if *ty != LirType::EnvironmentRef {
+                    return Err(NativeJitError::UnsupportedValueShape(
+                        "owned field is not an environment".into(),
+                    ));
+                }
+                let record = module
+                    .declare_func_in_func(declarations.rc_record_transfer_field, builder.func);
+                let field = builder.ins().iconst(types::I32, i64::from(field.as_u32()));
+                builder
+                    .ins()
+                    .call(record, &[runtime_context, address, field, stored[0]]);
+            }
             let trusted = MemFlagsData::trusted();
             let mut component_offset = *offset;
             for (component, ty) in stored.iter().zip(component_types) {
@@ -1370,12 +1395,22 @@ fn environment_state(
     values: &NativeValueState,
     value: BackendValueId,
 ) -> NativeJitResult<NativeEnvironmentState> {
-    values.environment_states[value].ok_or_else(|| {
-        NativeJitError::InvalidControlFlow(format!(
-            "value {} has no native environment capability state",
-            value.as_u32()
-        ))
-    })
+    values.environment_states[value]
+        .or_else(|| {
+            values.environment_origins[value].map(|origin| match origin {
+                NativeEnvironmentOrigin::Stack { slot, .. } => {
+                    NativeEnvironmentState::PublishedStack { slot }
+                }
+                NativeEnvironmentOrigin::RcHeap => NativeEnvironmentState::PublishedHeap,
+                NativeEnvironmentOrigin::ImmortalStatic => NativeEnvironmentState::ImmortalStatic,
+            })
+        })
+        .ok_or_else(|| {
+            NativeJitError::InvalidControlFlow(format!(
+                "value {} has no native environment capability state",
+                value.as_u32()
+            ))
+        })
 }
 
 fn assign_results(

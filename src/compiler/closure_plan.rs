@@ -54,6 +54,19 @@ pub struct CapturePlan {
     pub stored_representation: RepresentationId,
     pub mode: CaptureMode,
     pub location: CaptureLocation,
+    /// Finalized physical components for this one logical capture. Callable
+    /// values contribute code and environment fields while remaining one
+    /// indivisible source value.
+    pub components: Vec<CaptureComponentPlan>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CaptureComponentPlan {
+    pub source_component: u16,
+    pub field: CaptureFieldId,
+    pub offset: u32,
+    pub representation: RepresentationId,
+    pub ownership: FieldOwnership,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -263,6 +276,40 @@ impl ClosurePlanning {
             .find(|field| field.logical_capture == logical_capture)
     }
 
+    pub fn resolve_helper_capture_components(
+        &self,
+        helper: DefId,
+        logical_capture: u16,
+    ) -> Vec<&EnvironmentSchemaField> {
+        self.helper_schema(helper)
+            .map(|schema| {
+                schema
+                    .fields
+                    .iter()
+                    .filter(|field| field.logical_capture == logical_capture)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn logical_capture_for_field(
+        &self,
+        layout: ClosureLayoutId,
+        field: CaptureFieldId,
+    ) -> Option<u16> {
+        let plan_id = self
+            .plans
+            .iter()
+            .find_map(|(plan_id, plan)| (plan.layout == layout).then_some(plan_id))?;
+        let schema =
+            self.schema_by_plan[plan_id].and_then(|schema| self.environment_schemas.get(schema))?;
+        schema
+            .fields
+            .iter()
+            .find(|entry| entry.field == field)
+            .map(|entry| entry.logical_capture)
+    }
+
     /// Conservatively upgrades a provisional stack site after the hidden-
     /// environment effect pass discovers that its borrow can escape. Physical
     /// field representations were frozen independently of storage class, so
@@ -287,9 +334,12 @@ impl ClosurePlanning {
             let metadata = &representations.entries[capture.stored_representation];
             if metadata.ownership == OwnershipClass::Managed {
                 capture.mode = CaptureMode::Retain;
-                if let CaptureLocation::EnvironmentField { field, .. } = capture.location {
-                    self.layouts[layout_id].fields[field.as_u32() as usize].ownership =
-                        FieldOwnership::Owned;
+                for component in &mut capture.components {
+                    if component.representation == representations.builtins.managed_environment {
+                        component.ownership = FieldOwnership::Owned;
+                        self.layouts[layout_id].fields[component.field.as_u32() as usize]
+                            .ownership = FieldOwnership::Owned;
+                    }
                 }
             }
         }
@@ -510,12 +560,13 @@ impl ClosurePlanner {
                         stored_representation,
                         mode: CaptureMode::Elided,
                         location: CaptureLocation::Elided,
+                        components: Vec::new(),
                     });
                     continue;
                 }
 
-                offset = align_up(offset, representation.alignment)?;
-                let field = CaptureFieldId::from_u32(fields.len() as u32);
+                let callable_capture =
+                    source_representation == representations.builtins.managed_environment;
                 let (ownership, mode) = match (preliminary_plan.storage, representation.ownership) {
                     (EnvironmentStorageClass::RcHeap, OwnershipClass::Managed) => {
                         (FieldOwnership::Owned, CaptureMode::Retain)
@@ -526,24 +577,60 @@ impl ClosurePlanner {
                     }
                     _ => (FieldOwnership::Trivial, CaptureMode::Copy),
                 };
-                fields.push(ClosureField {
-                    capture: field,
-                    representation: stored_representation,
-                    offset,
-                    ownership,
-                });
+                let physical_components = if callable_capture {
+                    vec![
+                        (
+                            representations.builtins.function_ref,
+                            FieldOwnership::Trivial,
+                        ),
+                        (stored_representation, ownership.clone()),
+                    ]
+                } else {
+                    vec![(stored_representation, ownership.clone())]
+                };
+                let mut components = Vec::with_capacity(physical_components.len());
+                for (source_component, (component_representation, component_ownership)) in
+                    physical_components.into_iter().enumerate()
+                {
+                    let metadata = representations.get(component_representation).ok_or(
+                        ClosurePlanError::MissingRepresentation(component_representation),
+                    )?;
+                    offset = align_up(offset, metadata.alignment)?;
+                    let field = CaptureFieldId::from_u32(fields.len() as u32);
+                    fields.push(ClosureField {
+                        capture: field,
+                        representation: component_representation,
+                        offset,
+                        ownership: component_ownership.clone(),
+                    });
+                    components.push(CaptureComponentPlan {
+                        source_component: source_component as u16,
+                        field,
+                        offset,
+                        representation: component_representation,
+                        ownership: component_ownership,
+                    });
+                    offset = offset
+                        .checked_add(metadata.size)
+                        .ok_or(LayoutError::SizeOverflow)?;
+                    layout_alignment = layout_alignment.max(metadata.alignment);
+                }
+                let location = components
+                    .first()
+                    .map(|component| CaptureLocation::EnvironmentField {
+                        field: component.field,
+                        offset: component.offset,
+                    })
+                    .unwrap_or(CaptureLocation::Elided);
                 captures.push(CapturePlan {
                     binder,
                     source_component: source.input_component,
                     source_representation,
                     stored_representation,
                     mode,
-                    location: CaptureLocation::EnvironmentField { field, offset },
+                    location,
+                    components,
                 });
-                offset = offset
-                    .checked_add(representation.size)
-                    .ok_or(LayoutError::SizeOverflow)?;
-                layout_alignment = layout_alignment.max(representation.alignment);
             }
 
             layout_alignment = layout_alignment.min(target.maximum_aggregate_alignment);
@@ -601,18 +688,20 @@ fn finalize_helper_schemas(planning: &mut ClosurePlanning) -> Result<(), Closure
         let mut logical_capture = 1u16;
         let mut fields = Vec::new();
         for capture in &plan.captures {
-            let CaptureLocation::EnvironmentField { field, offset } = capture.location else {
+            if capture.components.is_empty() {
                 continue;
-            };
-            fields.push(EnvironmentSchemaField {
-                logical_capture,
-                binder: capture.binder,
-                source_component: capture.source_component,
-                source_representation: capture.source_representation,
-                stored_representation: capture.stored_representation,
-                field,
-                offset,
-            });
+            }
+            for component in &capture.components {
+                fields.push(EnvironmentSchemaField {
+                    logical_capture,
+                    binder: capture.binder,
+                    source_component: component.source_component,
+                    source_representation: capture.source_representation,
+                    stored_representation: component.representation,
+                    field: component.field,
+                    offset: component.offset,
+                });
+            }
             logical_capture = logical_capture
                 .checked_add(1)
                 .expect("a closure cannot have more than u16::MAX physical captures");

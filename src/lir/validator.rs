@@ -94,11 +94,15 @@ impl LirValidator {
                             closure_plan.layout
                         ));
                     }
-                    let layout = &module.closure_planning.layouts[closure_plan.layout];
-                    if captures.len() != layout.fields.len() + 1 {
+                    let material_captures = closure_plan
+                        .captures
+                        .iter()
+                        .filter(|capture| !capture.components.is_empty())
+                        .count();
+                    if captures.len() != material_captures + 1 {
                         return Err(anyhow!(
-                            "MakeEnvironment {plan:?} expects code plus {} fields, found {} operands",
-                            layout.fields.len(),
+                            "MakeEnvironment {plan:?} expects code plus {} logical captures, found {} operands",
+                            material_captures,
                             captures.len()
                         ));
                     }
@@ -107,11 +111,16 @@ impl LirValidator {
                     {
                         return Err(anyhow!("MakeEnvironment code operand is not FunctionRef"));
                     }
-                    for (&capture, field) in captures.iter().skip(1).zip(&layout.fields) {
-                        if func.values[capture].representation != field.representation {
+                    for (&capture, capture_plan) in captures.iter().skip(1).zip(
+                        closure_plan
+                            .captures
+                            .iter()
+                            .filter(|capture| !capture.components.is_empty()),
+                    ) {
+                        if func.values[capture].representation != capture_plan.stored_representation
+                        {
                             return Err(anyhow!(
-                                "MakeEnvironment field {} representation mismatch",
-                                field.capture.as_u32()
+                                "MakeEnvironment logical capture representation mismatch"
                             ));
                         }
                     }
@@ -166,12 +175,16 @@ impl LirValidator {
                         .is_zero_sized(capture.stored_representation)
                 })
                 .collect::<Vec<_>>();
-            if material_captures.len() != layout.fields.len() {
+            let planned_components = material_captures
+                .iter()
+                .flat_map(|capture| capture.components.iter())
+                .collect::<Vec<_>>();
+            if planned_components.len() != layout.fields.len() {
                 return Err(anyhow!(
                     "closure plan {plan_id:?} capture/field count mismatch"
                 ));
             }
-            for (capture, field) in material_captures.iter().zip(&layout.fields) {
+            for (component, field) in planned_components.iter().zip(&layout.fields) {
                 let representation = module
                     .representations
                     .get(field.representation)
@@ -192,14 +205,12 @@ impl LirValidator {
                 if end > layout.payload_size {
                     return Err(anyhow!("closure field exceeds its payload"));
                 }
-                match capture.location {
-                    crate::lir::types::CaptureLocation::EnvironmentField {
-                        field: capture_field,
-                        offset,
-                    } if capture_field == field.capture
-                        && offset == field.offset
-                        && capture.stored_representation == field.representation => {}
-                    _ => return Err(anyhow!("closure capture metadata disagrees with layout")),
+                if component.field != field.capture
+                    || component.offset != field.offset
+                    || component.representation != field.representation
+                    || component.ownership != field.ownership
+                {
+                    return Err(anyhow!("closure capture metadata disagrees with layout"));
                 }
                 cursor = end;
             }
@@ -267,20 +278,17 @@ impl LirValidator {
                 .collect::<Vec<_>>();
             let plan_fields = material_captures
                 .iter()
-                .map(|capture| {
-                    let crate::lir::types::CaptureLocation::EnvironmentField { field, offset } =
-                        capture.location
-                    else {
-                        unreachable!("material capture location was checked above")
-                    };
-                    (
-                        capture.binder,
-                        capture.source_component,
-                        capture.source_representation,
-                        capture.stored_representation,
-                        field,
-                        offset,
-                    )
+                .flat_map(|capture| {
+                    capture.components.iter().map(|component| {
+                        (
+                            capture.binder,
+                            component.source_component,
+                            capture.source_representation,
+                            component.representation,
+                            component.field,
+                            component.offset,
+                        )
+                    })
                 })
                 .collect::<Vec<_>>();
             if schema_fields != plan_fields {
