@@ -57,12 +57,25 @@ pub fn legalize_storage(
         return Err(LegalizationError::TargetMismatch);
     }
     let source = validated.into_inner();
-    let mut output =
-        BackendLegalLirModule::new(target.clone(), source.representations.builtins.function_ref);
+    let mut output = BackendLegalLirModule::new(
+        target.clone(),
+        source.representations.builtins.function_ref,
+        source.representations.builtins.managed_environment,
+    );
     output.entry_point = source.entry_point;
     for (expected, signature) in source.abi_signatures.iter() {
         let actual = output.abi_signatures.push(signature.clone());
         debug_assert_eq!(actual, expected);
+        let actual_physical = output.physical_abi_signatures.push(
+            crate::lir::backend_legal::BackendAbiSignature::from_logical(
+                signature,
+                source.representations.builtins.function_ref,
+                source.representations.builtins.managed_environment,
+                &source.representations.entries,
+                target,
+            )?,
+        );
+        debug_assert_eq!(actual_physical, expected);
     }
     for (expected, layout) in source.closure_planning.layouts.iter() {
         let actual = output.physical_layouts.push(layout.clone());
@@ -83,6 +96,7 @@ pub fn legalize_storage(
         let actual = output.functions.push(BackendLegalFunction::new_from(
             function,
             source.representations.builtins.function_ref,
+            source.representations.builtins.managed_environment,
             &output.representations,
             target,
         )?);
@@ -175,6 +189,7 @@ fn lower_function(
     let mut output = BackendLegalFunction::new_from(
         source,
         module.representations.builtins.function_ref,
+        module.representations.builtins.managed_environment,
         &declarations.representations,
         &declarations.selected_target,
     )?;
@@ -1037,8 +1052,8 @@ fn value_kind(
 }
 
 fn environment_operand(
-    _module: &LirModule,
-    source: &crate::lir::function::LirFunction,
+    module: &LirModule,
+    _source: &crate::lir::function::LirFunction,
     output: &mut BackendLegalFunction,
     block: BackendBlockId,
     old: ValueId,
@@ -1054,7 +1069,7 @@ fn environment_operand(
             block,
             BackendInstruction::CallableEnvironment { callable: value },
             &[(
-                source.values[old].representation,
+                module.representations.builtins.managed_environment,
                 BackendValueKind::PublishedEnvironment { origin },
             )],
             provenance,

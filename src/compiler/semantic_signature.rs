@@ -1,4 +1,7 @@
 use crate::lir::types::ConcreteMorphismSignature;
+use crate::pcg::callable_signature::{
+    CallableEntrySignature, CallableSignatureTable, OwnershipConvention, SemanticObject,
+};
 use crate::pcg::ids::{DefId, MonoCatId, StructureId};
 use crate::pcg::module::{DefinitionKind, MonoCatModule};
 use crate::pcg::mono_cat_node::MonoCatNode;
@@ -6,9 +9,9 @@ use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph}
 use anyhow::{Result, anyhow, bail};
 use cranelift_entity::SecondaryMap;
 use smallvec::SmallVec;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum SemanticType {
     Variable(usize),
     Unit,
@@ -16,6 +19,11 @@ enum SemanticType {
     Bool,
     /// Captured semantic values stored behind one physical EnvironmentRef.
     Environment(Box<SemanticType>),
+    /// A callable protocol, independent of implementation and capture layout.
+    Callable {
+        domain: Box<SemanticType>,
+        codomain: Box<SemanticType>,
+    },
     Product(Vec<SemanticType>),
     Sum(Vec<SemanticType>),
 }
@@ -63,6 +71,10 @@ impl TypeSolver {
             SemanticType::Environment(captures) => {
                 SemanticType::Environment(Box::new(self.resolve(*captures)))
             }
+            SemanticType::Callable { domain, codomain } => SemanticType::Callable {
+                domain: Box::new(self.resolve(*domain)),
+                codomain: Box::new(self.resolve(*codomain)),
+            },
             concrete => concrete,
         }
     }
@@ -79,6 +91,19 @@ impl TypeSolver {
             | (SemanticType::Bool, SemanticType::Bool) => Ok(()),
             (SemanticType::Environment(left), SemanticType::Environment(right)) => {
                 self.unify(*left, *right)
+            }
+            (
+                SemanticType::Callable {
+                    domain: left_domain,
+                    codomain: left_codomain,
+                },
+                SemanticType::Callable {
+                    domain: right_domain,
+                    codomain: right_codomain,
+                },
+            ) => {
+                self.unify(*left_domain, *right_domain)?;
+                self.unify(*left_codomain, *right_codomain)
             }
             (SemanticType::Product(left), SemanticType::Product(right))
             | (SemanticType::Sum(left), SemanticType::Sum(right)) => {
@@ -116,7 +141,10 @@ impl TypeSolver {
                 fields.into_iter().any(|field| self.occurs(variable, field))
             }
             SemanticType::Environment(captures) => self.occurs(variable, *captures),
-            _ => false,
+            SemanticType::Callable { domain, codomain } => {
+                self.occurs(variable, *domain) || self.occurs(variable, *codomain)
+            }
+            SemanticType::Unit | SemanticType::I64 | SemanticType::Bool => false,
         }
     }
 
@@ -136,7 +164,10 @@ fn contains_variable(ty: &SemanticType) -> bool {
             fields.iter().any(contains_variable)
         }
         SemanticType::Environment(captures) => contains_variable(captures),
-        _ => false,
+        SemanticType::Callable { domain, codomain } => {
+            contains_variable(domain) || contains_variable(codomain)
+        }
+        SemanticType::Unit | SemanticType::I64 | SemanticType::Bool => false,
     }
 }
 
@@ -148,10 +179,19 @@ fn contains_variable(ty: &SemanticType) -> bool {
 /// count from a flattened ABI layout.
 pub fn derive(module: &mut MonoCatModule, structures: &mut StructureGraph) -> Result<()> {
     let signatures = {
-        let mut derivation = Derivation::new(module);
+        let mut derivation = Derivation::new(module, structures)?;
         derivation.derive_all()?
     };
 
+    module.callable_signatures = build_callable_signatures(module, &signatures)?;
+    if !module.callable_signatures.entries.is_empty()
+        && !structures
+            .nodes
+            .values()
+            .any(|structure| matches!(structure, ConcreteStructure::Closure))
+    {
+        structures.nodes.push(ConcreteStructure::Closure);
+    }
     for (definition, input, output) in signatures {
         let source = materialize_structure(structures, input);
         let target = materialize_structure(structures, output);
@@ -169,7 +209,7 @@ struct Derivation<'a> {
 }
 
 impl<'a> Derivation<'a> {
-    fn new(module: &'a MonoCatModule) -> Self {
+    fn new(module: &'a MonoCatModule, structures: &StructureGraph) -> Result<Self> {
         let mut derivation = Self {
             module,
             solver: TypeSolver::default(),
@@ -200,7 +240,79 @@ impl<'a> Derivation<'a> {
             let output = derivation.solver.fresh();
             derivation.definitions[definition] = Some(DefinitionTypes { input, output });
         }
-        derivation
+
+        // Hand-authored bootstrap fixtures may supply concrete scalar/product
+        // signatures to ground otherwise-polymorphic categorical terms. These
+        // are only shape constraints: ConcreteStructure::Closure is an erased
+        // physical carrier and must never manufacture callable identity.
+        for (definition, data) in module.definitions.iter() {
+            let Some(signature) = data.signature.as_ref() else {
+                continue;
+            };
+            let types = derivation.definition_types(definition)?;
+            derivation.constrain_from_structure(types.input, signature.source, structures)?;
+            derivation.constrain_from_structure(types.output, signature.target, structures)?;
+        }
+
+        Ok(derivation)
+    }
+
+    fn constrain_from_structure(
+        &mut self,
+        semantic: SemanticType,
+        structure: StructureId,
+        structures: &StructureGraph,
+    ) -> Result<()> {
+        let Some(concrete) = structures.nodes.get(structure) else {
+            // Earlier front-end phases may still carry provisional structure
+            // IDs from a graph that has not been materialized yet. Such IDs
+            // are not semantic annotations and therefore provide no hint.
+            return Ok(());
+        };
+        match concrete {
+            ConcreteStructure::Unit => self.solver.unify(semantic, SemanticType::Unit),
+            ConcreteStructure::Scalar(ScalarStructure::I64 | ScalarStructure::MachineI64) => {
+                self.solver.unify(semantic, SemanticType::I64)
+            }
+            ConcreteStructure::Scalar(ScalarStructure::Bool) => {
+                self.solver.unify(semantic, SemanticType::Bool)
+            }
+            ConcreteStructure::Product { fields } => {
+                let semantic_fields = flatten_product(self.solver.resolve(semantic));
+                if semantic_fields.len() != fields.len() {
+                    bail!(
+                        "signature shape mismatch: semantic value has {} fields but concrete structure has {}",
+                        semantic_fields.len(),
+                        fields.len()
+                    );
+                }
+                for (semantic, structure) in semantic_fields.into_iter().zip(fields) {
+                    self.constrain_from_structure(semantic, *structure, structures)?;
+                }
+                Ok(())
+            }
+            ConcreteStructure::Sum { variants } => {
+                let semantic = self.solver.resolve(semantic);
+                let SemanticType::Sum(semantic_variants) = semantic else {
+                    bail!("signature shape mismatch: expected semantic sum, got {semantic:?}");
+                };
+                if semantic_variants.len() != variants.len() {
+                    bail!(
+                        "signature shape mismatch: semantic sum has {} variants but concrete structure has {}",
+                        semantic_variants.len(),
+                        variants.len()
+                    );
+                }
+                for (semantic, structure) in semantic_variants.into_iter().zip(variants) {
+                    self.constrain_from_structure(semantic, *structure, structures)?;
+                }
+                Ok(())
+            }
+            ConcreteStructure::Closure => Ok(()),
+            ConcreteStructure::Scalar(other) => {
+                bail!("unsupported scalar signature hint {other:?}")
+            }
+        }
     }
 
     fn derive_all(&mut self) -> Result<Vec<(DefId, SemanticType, SemanticType)>> {
@@ -342,7 +454,7 @@ impl<'a> Derivation<'a> {
                     {
                         self.infer_definition(definition)?
                     } else {
-                        SemanticType::Environment(Box::new(SemanticType::Unit))
+                        self.callable_type(definition)?
                     }
                 } else {
                     bail!("unsupported non-numeric constant '{value}'")
@@ -352,7 +464,7 @@ impl<'a> Derivation<'a> {
                 let capture_type = self.closure_capture_type(func)?;
                 self.solver.unify(capture_type, input.clone())?;
                 self.infer_definition(func)?;
-                SemanticType::Environment(Box::new(input))
+                self.callable_type(func)?
             }
             MonoCatNode::CatUncurry { .. } => {
                 bail!("uncurry lacks a concrete semantic rule in the bootstrap language")
@@ -419,6 +531,29 @@ impl<'a> Derivation<'a> {
         }
     }
 
+    fn callable_type(&self, definition: DefId) -> Result<SemanticType> {
+        let data = &self.module.definitions[definition];
+        let types = self.definition_types(definition)?;
+        let domain = if data.kind == DefinitionKind::Closure {
+            let mut components = flatten_product(types.input);
+            match components.first() {
+                Some(SemanticType::Environment(_)) => {
+                    components.remove(0);
+                    parameter_tuple(components)
+                }
+                other => bail!(
+                    "closure definition {definition:?} has no hidden environment in {other:?}"
+                ),
+            }
+        } else {
+            types.input
+        };
+        Ok(SemanticType::Callable {
+            domain: Box::new(domain),
+            codomain: Box::new(types.output),
+        })
+    }
+
     fn infer_primitive(
         &mut self,
         name: &str,
@@ -444,47 +579,33 @@ impl<'a> Derivation<'a> {
         stack: &mut HashSet<MonoCatId>,
     ) -> Result<SemanticType> {
         let closure_type = self.infer_node(closure, input.clone(), stack)?;
-        let unknown_captures = self.solver.fresh();
-        self.solver.unify(
-            closure_type,
-            SemanticType::Environment(Box::new(unknown_captures)),
-        )?;
         let argument_types = arguments
             .iter()
             .map(|argument| self.infer_node(*argument, input.clone(), stack))
             .collect::<Result<Vec<_>>>()?;
 
-        let mut callable = resolve_callable_definition(self.module, closure).ok_or_else(|| {
-            anyhow!(
-                "dynamic callable at {closure:?} has no exact semantic ABI; callable type annotations are required"
-            )
-        })?;
-
-        if self.module.definitions[callable].kind == DefinitionKind::Function {
+        if let Some(callable) = resolve_callable_definition(self.module, closure)
+            && self.module.definitions[callable].kind == DefinitionKind::Function
+        {
+            self.solver
+                .unify(closure_type, self.callable_type(callable)?)?;
             self.constrain_call(callable, argument_types)?;
             return self.infer_definition(callable);
         }
 
-        let mut result = SemanticType::Environment(Box::new(self.solver.fresh()));
-        for (index, argument) in argument_types.into_iter().enumerate() {
-            self.constrain_call(callable, vec![argument])?;
-            result = self.infer_definition(callable)?;
-            if index + 1 < arguments.len() {
-                let captures = self.solver.fresh();
-                self.solver.unify(
-                    result.clone(),
-                    SemanticType::Environment(Box::new(captures)),
-                )?;
-                callable = callable_return_target(self.module, callable).ok_or_else(|| {
-                    anyhow!(
-                        "definition {:?} does not return a statically known closure for application {}",
-                        callable,
-                        index + 2
-                    )
-                })?;
-            }
+        let mut current = closure_type;
+        for argument in argument_types {
+            let result = self.solver.fresh();
+            self.solver.unify(
+                current,
+                SemanticType::Callable {
+                    domain: Box::new(argument),
+                    codomain: Box::new(result.clone()),
+                },
+            )?;
+            current = result;
         }
-        Ok(result)
+        Ok(current)
     }
 
     fn constrain_call(&mut self, callable: DefId, arguments: Vec<SemanticType>) -> Result<()> {
@@ -588,6 +709,134 @@ fn resolve_callable_definition(module: &MonoCatModule, morphism: MonoCatId) -> O
     }
 }
 
+fn build_callable_signatures(
+    module: &MonoCatModule,
+    signatures: &[(DefId, SemanticType, SemanticType)],
+) -> Result<CallableSignatureTable> {
+    let mut table = CallableSignatureTable::new();
+    let mut callable_interner = HashMap::new();
+
+    for (definition, _, output) in signatures {
+        table.outputs_by_definition[*definition] = Some(materialize_semantic_object(
+            &mut table,
+            output.clone(),
+            &mut callable_interner,
+        )?);
+    }
+
+    for (definition, input, output) in signatures {
+        let kind = module.definitions[*definition].kind;
+        if !matches!(kind, DefinitionKind::Function | DefinitionKind::Closure) {
+            continue;
+        }
+        let domain_type = if kind == DefinitionKind::Closure {
+            let mut components = flatten_product(input.clone());
+            let hidden = components
+                .first()
+                .ok_or_else(|| anyhow!("closure {definition:?} has no hidden environment"))?;
+            if !matches!(hidden, SemanticType::Environment(_)) {
+                bail!("closure {definition:?} has a non-environment hidden parameter");
+            }
+            components.remove(0);
+            parameter_tuple(components)
+        } else {
+            input.clone()
+        };
+        let callable = SemanticType::Callable {
+            domain: Box::new(domain_type),
+            codomain: Box::new(output.clone()),
+        };
+        let object = materialize_semantic_object(&mut table, callable, &mut callable_interner)?;
+        let SemanticObject::Callable(signature) = table.objects[object] else {
+            unreachable!("callable semantic type produced a non-callable object")
+        };
+        table.by_definition[*definition] = Some(signature);
+    }
+    Ok(table)
+}
+
+fn materialize_semantic_object(
+    table: &mut CallableSignatureTable,
+    semantic: SemanticType,
+    callable_interner: &mut HashMap<SemanticType, crate::pcg::ids::CallableEntrySignatureId>,
+) -> Result<crate::pcg::ids::SemanticObjectId> {
+    let object = match semantic {
+        SemanticType::Variable(variable) => {
+            bail!("unresolved semantic variable {variable} entered callable identity")
+        }
+        SemanticType::Unit => SemanticObject::Unit,
+        SemanticType::I64 => SemanticObject::I64,
+        SemanticType::Bool => SemanticObject::Bool,
+        SemanticType::Environment(_) => {
+            bail!("hidden environment entered a source-visible callable object")
+        }
+        SemanticType::Callable { domain, codomain } => {
+            let callable = SemanticType::Callable {
+                domain: domain.clone(),
+                codomain: codomain.clone(),
+            };
+            if let Some(signature) = callable_interner.get(&callable).copied() {
+                return Ok(table.objects.push(SemanticObject::Callable(signature)));
+            }
+            // Reserve the identity before descending into higher-order domain
+            // and codomain objects. Recursive protocols can therefore refer to
+            // this stable ID once recursive semantic types are admitted.
+            let signature = table.reserve_anonymous();
+            callable_interner.insert(callable, signature);
+            let domain = materialize_semantic_object(table, *domain, callable_interner)?;
+            let codomain = materialize_semantic_object(table, *codomain, callable_interner)?;
+            let parameter_ownership = if semantic_contains_callable(table, domain) {
+                OwnershipConvention::Consumed
+            } else {
+                OwnershipConvention::Trivial
+            };
+            let result_ownership = if semantic_contains_callable(table, codomain) {
+                OwnershipConvention::Produced
+            } else {
+                OwnershipConvention::Trivial
+            };
+            let effects = table.pure_effects;
+            table.declare_reserved(
+                signature,
+                CallableEntrySignature {
+                    domain,
+                    codomain,
+                    parameter_ownership,
+                    result_ownership,
+                    effects,
+                },
+            )?;
+            SemanticObject::Callable(signature)
+        }
+        SemanticType::Product(fields) => SemanticObject::Product(
+            fields
+                .into_iter()
+                .map(|field| materialize_semantic_object(table, field, callable_interner))
+                .collect::<Result<SmallVec<_>>>()?,
+        ),
+        SemanticType::Sum(variants) => SemanticObject::Sum(
+            variants
+                .into_iter()
+                .map(|variant| materialize_semantic_object(table, variant, callable_interner))
+                .collect::<Result<SmallVec<_>>>()?,
+        ),
+    };
+    Ok(table.objects.push(object))
+}
+
+fn semantic_contains_callable(
+    table: &CallableSignatureTable,
+    object: crate::pcg::ids::SemanticObjectId,
+) -> bool {
+    match &table.objects[object] {
+        SemanticObject::Callable(_) => true,
+        SemanticObject::Product(fields) | SemanticObject::Sum(fields) => fields
+            .iter()
+            .any(|field| semantic_contains_callable(table, *field)),
+        SemanticObject::Unit | SemanticObject::I64 | SemanticObject::Bool => false,
+    }
+}
+
 fn materialize_structure(structures: &mut StructureGraph, semantic: SemanticType) -> StructureId {
     let structure = match semantic {
         SemanticType::Variable(variable) => {
@@ -596,7 +845,7 @@ fn materialize_structure(structures: &mut StructureGraph, semantic: SemanticType
         SemanticType::Unit => ConcreteStructure::Unit,
         SemanticType::I64 => ConcreteStructure::Scalar(ScalarStructure::I64),
         SemanticType::Bool => ConcreteStructure::Scalar(ScalarStructure::Bool),
-        SemanticType::Environment(_) => ConcreteStructure::Closure,
+        SemanticType::Environment(_) | SemanticType::Callable { .. } => ConcreteStructure::Closure,
         SemanticType::Product(fields) => ConcreteStructure::Product {
             fields: fields
                 .into_iter()
@@ -610,5 +859,14 @@ fn materialize_structure(structures: &mut StructureGraph, semantic: SemanticType
                 .collect::<SmallVec<[StructureId; 4]>>(),
         },
     };
-    structures.nodes.push(structure)
+    if matches!(structure, ConcreteStructure::Closure)
+        && let Some(existing) = structures
+            .nodes
+            .iter()
+            .find_map(|(id, node)| matches!(node, ConcreteStructure::Closure).then_some(id))
+    {
+        existing
+    } else {
+        structures.nodes.push(structure)
+    }
 }

@@ -26,6 +26,16 @@ pub struct ValueBundle {
     pub representation: RepresentationId,
 }
 
+fn callable_entry_signature(
+    representations: &crate::lir::module::RepresentationTable,
+    representation: RepresentationId,
+) -> Result<crate::pcg::ids::CallableEntrySignatureId, LoweringError> {
+    representations.entries[representation]
+        .kind
+        .callable_signature()
+        .ok_or(LoweringError::ExpectedCallable { representation })
+}
+
 pub enum FlowResult {
     Continues { block: BlockId, value: ValueBundle },
     Terminated,
@@ -34,6 +44,8 @@ pub enum FlowResult {
 pub struct FunctionDeclarations {
     pub by_def: SecondaryMap<DefId, Option<LirFunctionId>>,
     pub abi_by_def: SecondaryMap<DefId, Option<AbiSignatureId>>,
+    pub abi_by_callable:
+        SecondaryMap<crate::pcg::ids::CallableEntrySignatureId, Option<AbiSignatureId>>,
 }
 
 pub struct SSALowerer {
@@ -47,6 +59,7 @@ impl SSALowerer {
             declarations: FunctionDeclarations {
                 by_def: SecondaryMap::new(),
                 abi_by_def: SecondaryMap::new(),
+                abi_by_callable: SecondaryMap::new(),
             },
             source,
         }
@@ -107,6 +120,7 @@ impl SSALowerer {
         module.closure_planning = lowerer.source.closure_planning.clone();
         module.binder_representations = lowerer.source.binder_representations.clone();
         module.ownership_planning = lowerer.source.ownership_planning.clone();
+        module.callable_signatures = lowerer.source.module.callable_signatures.clone();
         lowerer.lower_module(&mut module)?;
         materialize_drop_glue(&mut module)?;
         Ok(module)
@@ -132,15 +146,25 @@ impl SSALowerer {
                 .get(def_id)
                 .and_then(|abi_opt| abi_opt.clone())
                 .ok_or_else(|| LoweringError::MissingAbiSignature(def_id))?;
-            // ABI signature IDs identify physical calling conventions, not
-            // definitions. Intern structurally equal signatures so a dynamic
-            // closure can carry the same canonical ID regardless of which
-            // function implements it.
-            let abi_id = output
-                .abi_signatures
-                .iter()
-                .find_map(|(id, existing)| (existing == &abi_signature).then_some(id))
-                .unwrap_or_else(|| output.abi_signatures.push(abi_signature.clone()));
+            // Callable ABI identity follows the declared semantic protocol.
+            // Never discover it by searching for a structurally similar ABI.
+            let callable = output.callable_signatures.by_definition[def_id];
+            let abi_id = if let Some(callable) = callable {
+                if let Some(existing) = self.declarations.abi_by_callable[callable] {
+                    if output.abi_signatures[existing] != abi_signature {
+                        return Err(LoweringError::Internal(format!(
+                            "callable protocol {callable:?} has incompatible physical ABIs"
+                        )));
+                    }
+                    existing
+                } else {
+                    let abi_id = output.abi_signatures.push(abi_signature.clone());
+                    self.declarations.abi_by_callable[callable] = Some(abi_id);
+                    abi_id
+                }
+            } else {
+                output.abi_signatures.push(abi_signature.clone())
+            };
 
             let mut function = LirFunction::new_declared(
                 def_id,
@@ -156,6 +180,12 @@ impl SSALowerer {
             let lir_id = output.functions.push(function);
             self.declarations.by_def[def_id] = Some(lir_id);
             self.declarations.abi_by_def[def_id] = Some(abi_id);
+            if let Some(callable) = callable {
+                output
+                    .callable_signatures
+                    .resolve(callable, abi_id)
+                    .map_err(|error| LoweringError::Internal(error.to_string()))?;
+            }
         }
 
         for (_, plan) in output.closure_planning.plans.iter_mut() {
@@ -406,6 +436,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         };
         let representation = field.source_representation;
         let metadata = &self.mono.representations.entries[representation];
+        if metadata.kind.callable_signature().is_some() {
+            return Ok((representation, LirType::EnvironmentRef));
+        }
         let [ty] = metadata.components.as_slice() else {
             return Err(LoweringError::Internal(format!(
                 "logical capture {logical_capture} is not one semantic LIR value"
@@ -430,7 +463,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             .entries
             .iter()
             .find_map(|(representation, data)| {
-                (data.components.as_slice() == component_types.as_slice()).then_some(representation)
+                (data.kind.is_plain() && data.components.as_slice() == component_types.as_slice())
+                    .then_some(representation)
             })
             .unwrap_or(self.builder.function().values[values[0]].representation)
     }
@@ -595,14 +629,15 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 let mut captures = smallvec::smallvec![res_f[0]];
                 let mut release_after_transfer = SmallVec::<[ValueId; 2]>::new();
                 for (capture, action) in closure_plan.captures.iter().zip(actions) {
-                    let component_count = self.mono.representations.entries
-                        [capture.source_representation]
-                        .components
-                        .len();
+                    let capture_representation =
+                        &self.mono.representations.entries[capture.source_representation];
+                    let component_count = capture_representation.components.len();
                     if component_count == 0 {
                         continue;
                     }
-                    if component_count != 1 {
+                    if component_count != 1
+                        && capture_representation.kind.callable_signature().is_none()
+                    {
                         return Err(LoweringError::Internal(format!(
                             "capture {:?} has {} direct components; aggregate capture storage is not yet legalized",
                             capture.binder, component_count
@@ -644,7 +679,14 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     }
                 }
 
-                let rep_id = closure_plan.environment_representation;
+                let callable_signature = self.mono.module.callable_signatures.by_definition
+                    [closure_plan.helper]
+                    .ok_or(LoweringError::MissingCallableIdentity(closure_plan.helper))?;
+                let rep_id = self
+                    .mono
+                    .representations
+                    .callable_representation(callable_signature)
+                    .ok_or(LoweringError::UnresolvedCallable(callable_signature))?;
                 let res_env = self.builder.append_instruction(
                     block,
                     Instruction::MakeEnvironment { plan, captures },
@@ -721,7 +763,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 })
             }
             MonoCatNode::CatEval { closure, arguments } => {
-                let mut callable_definition = self.resolve_callable_definition(*closure);
+                let callable_definition = self.resolve_callable_definition(*closure);
 
                 // A direct function is a static callable, not a zero-argument
                 // initializer and not a closure environment. Lower its complete
@@ -800,7 +842,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 let mut current_env = *closure_val.values.first().ok_or_else(|| {
                     LoweringError::Internal("callable expression produced no value".into())
                 })?;
-                let rep_id = self.builder.function().values[current_env].representation;
+                let mut current_representation = closure_val.representation;
                 let mut final_values = closure_val.values;
                 self.builder
                     .set_value_type(current_env, LirType::EnvironmentRef);
@@ -815,61 +857,29 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     };
                     current_block = argument_block;
 
-                    if callable_definition.is_none() {
-                        // A dynamic environment does not carry source identity,
-                        // but its indirect-call ABI must still be exact. Select
-                        // only a structurally matching closure ABI; canonical ABI
-                        // interning makes definitions with that shape equivalent
-                        // for this call site.
-                        let mut parameter_types = vec![LirType::EnvironmentRef];
-                        parameter_types.extend(
-                            argument_value.values.iter().map(|value| {
-                                self.builder.function().values[*value].lir_type.clone()
-                            }),
-                        );
-                        let expected_returns = if argument_index + 1 < arguments.len() {
-                            vec![LirType::EnvironmentRef]
-                        } else {
-                            self.mono.function_abis[self.definition]
-                                .as_ref()
-                                .ok_or(LoweringError::MissingAbiSignature(self.definition))?
-                                .returns
-                                .iter()
-                                .map(|result| result.ty)
-                                .collect()
-                        };
-                        callable_definition =
-                            self.mono
-                                .module
-                                .definitions
-                                .iter()
-                                .find_map(|(definition, data)| {
-                                    let abi = self.mono.function_abis[definition].as_ref()?;
-                                    let matches_params =
-                                        abi.params.len() == parameter_types.len()
-                                            && abi.params.iter().zip(parameter_types.iter()).all(
-                                                |(parameter, expected)| parameter.ty == *expected,
-                                            );
-                                    (data.kind == DefinitionKind::Closure
-                                        && matches_params
-                                        && abi
-                                            .returns
-                                            .iter()
-                                            .map(|result| result.ty)
-                                            .eq(expected_returns.iter().copied()))
-                                    .then_some(definition)
-                                });
-                    }
-
-                    let current_definition =
-                        callable_definition.ok_or(LoweringError::UnsupportedMorphism(*closure))?;
+                    let entry_signature = callable_entry_signature(
+                        &self.mono.representations,
+                        current_representation,
+                    )?;
+                    let signature = self.declarations.abi_by_callable[entry_signature]
+                        .ok_or(LoweringError::UnresolvedCallable(entry_signature))?;
+                    let current_definition = self
+                        .mono
+                        .module
+                        .callable_signatures
+                        .by_definition
+                        .iter()
+                        .find_map(|(definition, candidate)| {
+                            (*candidate == Some(entry_signature)).then_some(definition)
+                        })
+                        .ok_or(LoweringError::UnresolvedCallable(entry_signature))?;
                     let res_load = self.builder.append_instruction(
                         current_block,
                         Instruction::LoadCapture {
                             environment: current_env,
                             capture: 0,
                         },
-                        &[rep_id],
+                        &[self.mono.representations.builtins.function_ref],
                         &[LirType::FunctionRef],
                         provenance.clone(),
                     );
@@ -888,8 +898,6 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         current_block,
                         provenance.clone(),
                     )?;
-                    let signature = self.declarations.abi_by_def[current_definition]
-                        .ok_or(LoweringError::MissingAbiSignature(current_definition))?;
                     let abi = self.mono.function_abis[current_definition]
                         .as_ref()
                         .ok_or(LoweringError::MissingAbiSignature(current_definition))?;
@@ -937,20 +945,20 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         LoweringError::Internal("indirect call produced no result".into())
                     })?;
                     final_values = res_call.into_iter().collect();
+                    current_representation = self.bundle_representation(&final_values);
                     if argument_index + 1 < arguments.len() && final_values.len() != 1 {
                         return Err(LoweringError::Internal(format!(
                             "intermediate curried application produced {} values instead of one environment",
                             final_values.len()
                         )));
                     }
-                    callable_definition = self.callable_return_target(current_definition);
                 }
 
                 Ok(FlowResult::Continues {
                     block: current_block,
                     value: ValueBundle {
                         values: final_values,
-                        representation: rep_id,
+                        representation: current_representation,
                     },
                 })
             }
@@ -2043,7 +2051,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         for (index, (&val_id, expected_param)) in
             input.values.iter().zip(abi.params.iter()).enumerate()
         {
-            let found = self.builder.function().values[val_id].lir_type.clone();
+            let value = &self.builder.function().values[val_id];
+            let found = value.lir_type;
             if found != expected_param.ty {
                 return Err(LoweringError::CallAbiTypeMismatch {
                     caller,
@@ -2051,6 +2060,15 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     index,
                     expected: expected_param.ty.clone(),
                     found,
+                    provenance,
+                });
+            }
+            if expected_param.role == AbiParameterRole::User
+                && value.representation != expected_param.representation
+            {
+                return Err(LoweringError::RepresentationMismatch {
+                    expected: expected_param.representation,
+                    found: value.representation,
                     provenance,
                 });
             }
@@ -2068,9 +2086,63 @@ mod tests {
     };
     use crate::lir::interpreter::{Interpreter, OwnershipEvent, RuntimeValue};
     use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
-    use crate::pcg::ids::BoundId;
+    use crate::pcg::callable_signature::{
+        CallableEntrySignature, OwnershipConvention, SemanticObject,
+    };
+    use crate::pcg::ids::{BoundId, DefId};
     use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
     use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
+
+    fn declare_i64_callable_protocol(
+        module: &mut MonoCatModule,
+        definition: DefId,
+        arity: usize,
+    ) -> crate::pcg::ids::CallableEntrySignatureId {
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let domain = if arity == 1 {
+            i64_object
+        } else {
+            module
+                .callable_signatures
+                .objects
+                .push(SemanticObject::Product(
+                    std::iter::repeat_n(i64_object, arity).collect(),
+                ))
+        };
+        let signature = module.callable_signatures.declare(CallableEntrySignature {
+            domain,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[definition] = Some(signature);
+        module.callable_signatures.outputs_by_definition[definition] = Some(i64_object);
+        signature
+    }
+
+    #[test]
+    fn plain_pointer_pair_is_not_a_callable_protocol() {
+        let target = crate::compiler::target_layout::TargetDataLayout::bootstrap_64();
+        let mut representations =
+            crate::lir::module::RepresentationTable::bootstrap(&target).unwrap();
+        let plain_pair = representations
+            .push_aggregate(
+                smallvec::smallvec![LirType::FunctionRef, LirType::EnvironmentRef],
+                &[
+                    representations.builtins.function_ref,
+                    representations.builtins.managed_environment,
+                ],
+                crate::lir::module::OwnershipClass::Managed,
+                &target,
+            )
+            .unwrap();
+
+        assert!(matches!(
+            callable_entry_signature(&representations, plain_pair),
+            Err(LoweringError::ExpectedCallable { representation }) if representation == plain_pair
+        ));
+    }
 
     fn lower_single_root(graph: MonoCatGraph, root: MonoCatId) -> LirModule {
         let mut structures = StructureGraph::new();
@@ -2457,6 +2529,7 @@ mod tests {
             }),
             provenance: SourceAnchor::default(),
         });
+        declare_i64_callable_protocol(&mut module, closure_definition, 2);
         let closure = module.graph.add_node(
             MonoCatNode::CatCurry {
                 func: closure_definition,
@@ -2494,14 +2567,17 @@ mod tests {
         let error = SSALowerer::lower(lowerable)
             .err()
             .expect("wrong indirect-call arity must be rejected");
-        assert!(matches!(
-            error,
-            LoweringError::CallAbiMismatch {
-                expected_components: 3,
-                found_components: 2,
-                ..
-            }
-        ));
+        assert!(
+            matches!(
+                error,
+                LoweringError::CallAbiMismatch {
+                    expected_components: 3,
+                    found_components: 2,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -2530,6 +2606,7 @@ mod tests {
             }),
             provenance: SourceAnchor::default(),
         });
+        declare_i64_callable_protocol(&mut module, closure_definition, 1);
         let closure = module.graph.add_node(
             MonoCatNode::CatCurry {
                 func: closure_definition,
@@ -2592,15 +2669,18 @@ mod tests {
         let error = SSALowerer::lower(lowerable)
             .err()
             .expect("wrong indirect-call physical type must be rejected");
-        assert!(matches!(
-            error,
-            LoweringError::CallAbiTypeMismatch {
-                index: 1,
-                expected: LirType::I64,
-                found: LirType::Bool,
-                ..
-            }
-        ));
+        assert!(
+            matches!(
+                error,
+                LoweringError::CallAbiTypeMismatch {
+                    index: 1,
+                    expected: LirType::I64,
+                    found: LirType::Bool,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -2658,6 +2738,7 @@ mod tests {
             }),
             provenance: SourceAnchor::default(),
         });
+        declare_i64_callable_protocol(&mut module, helper, 1);
         let closure_site = module.graph.add_node(
             MonoCatNode::CatCurry {
                 func: helper,
@@ -2802,6 +2883,7 @@ mod tests {
             }),
             provenance: SourceAnchor::default(),
         });
+        let inner_signature = declare_i64_callable_protocol(&mut module, inner_helper, 1);
         let escaping_inner = module.graph.add_node(
             MonoCatNode::CatCurry {
                 func: inner_helper,
@@ -2820,6 +2902,20 @@ mod tests {
             }),
             provenance: SourceAnchor::default(),
         });
+        let returned_callable = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(inner_signature));
+        let outer_domain = module.callable_signatures.objects.push(SemanticObject::I64);
+        let outer_signature = module.callable_signatures.declare(CallableEntrySignature {
+            domain: outer_domain,
+            codomain: returned_callable,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[outer_helper] = Some(outer_signature);
+        module.callable_signatures.outputs_by_definition[outer_helper] = Some(returned_callable);
         let direct_site = module.graph.add_node(
             MonoCatNode::CatCurry {
                 func: outer_helper,
@@ -2838,7 +2934,7 @@ mod tests {
             },
             SourceAnchor::default(),
         );
-        module.definitions.push(MonoCatDefinition {
+        let caller = module.definitions.push(MonoCatDefinition {
             name: "promoted.caller".into(),
             kind: DefinitionKind::Function,
             user_parameter_count: 1,
@@ -2849,6 +2945,7 @@ mod tests {
             }),
             provenance: SourceAnchor::default(),
         });
+        module.callable_signatures.outputs_by_definition[caller] = Some(returned_callable);
 
         let signed = UnclassifiedMonoCatModule { module, structures }
             .into_signed()
@@ -2861,6 +2958,19 @@ mod tests {
             crate::compiler::closure_plan::EnvironmentStorageClass::StackCandidate
         );
         let lir = SSALowerer::lower(lowerable).unwrap();
+        let outer_function = lir
+            .functions
+            .iter()
+            .find(|(_, function)| function.source_def_id() == Some(outer_helper))
+            .map(|(_, function)| function)
+            .unwrap();
+        assert_eq!(
+            lir.representations.entries[outer_function.abi_signature.returns[0].representation]
+                .kind
+                .callable_signature(),
+            Some(inner_signature),
+            "a higher-order return must retain the returned callable's protocol identity"
+        );
         let plan =
             &lir.closure_planning.plans[lir.closure_planning.plan_by_node[direct_site].unwrap()];
         assert_eq!(

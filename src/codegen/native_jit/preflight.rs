@@ -449,6 +449,7 @@ fn validate_value_representations(
             )));
         }
 
+        let callable = matches!(value.kind, BackendValueKind::Callable { .. });
         let expected_logical = match value.kind {
             BackendValueKind::Scalar(ty) => ty,
             BackendValueKind::FunctionRef => LirType::FunctionRef,
@@ -459,9 +460,16 @@ fn validate_value_representations(
             | BackendValueKind::RawHeapEnvironment { .. } => LirType::EnvironmentRef,
             BackendValueKind::DroppingEnvironment { .. } => LirType::DroppingEnvironmentRef,
         };
-        if representation.passing != PassingMode::Direct
-            || representation.components.as_slice() != [expected_logical]
-        {
+        let representation_matches = if callable {
+            representation.passing == PassingMode::DirectPair
+                && representation.components.as_slice()
+                    == [LirType::FunctionRef, LirType::EnvironmentRef]
+                && representation.kind.callable_signature().is_some()
+        } else {
+            representation.passing == PassingMode::Direct
+                && representation.components.as_slice() == [expected_logical]
+        };
+        if !representation_matches {
             return Err(NativeJitError::UnsupportedValueShape(format!(
                 "{context} kind {:?} disagrees with representation {} ({:?}, {:?})",
                 value.kind,
@@ -654,27 +662,22 @@ fn validate_instruction(
             arguments,
         } => {
             expect_value_types(source, function, *callee, &[LirType::FunctionRef], &context)?;
-            let logical = source.abi_signatures.get(*signature).ok_or_else(|| {
+            source.abi_signatures.get(*signature).ok_or_else(|| {
                 NativeJitError::MissingDeclaration(format!(
                     "{context} references indirect signature {}",
                     signature.as_u32()
                 ))
             })?;
-            let helper = source
-                .functions
-                .iter()
-                .find(|(_, candidate)| {
-                    candidate.calling_convention == LirCallingConvention::ClosureEntry
-                        && candidate.abi_signature == *logical
-                })
-                .map(|(_, function)| function)
+            let physical = source
+                .physical_abi_signatures
+                .get(*signature)
                 .ok_or_else(|| {
                     NativeJitError::MissingDeclaration(format!(
-                        "{context} has no exact closure-entry ABI"
+                        "{context} has no target-legal ABI for signature {}",
+                        signature.as_u32()
                     ))
                 })?;
-            let expected_arguments = helper
-                .physical_abi
+            let expected_arguments = physical
                 .params
                 .iter()
                 .map(|parameter| component_types(&parameter.components))
@@ -686,8 +689,7 @@ fn validate_instruction(
                 &expected_arguments,
                 &format!("{context} arguments"),
             )?;
-            let expected_results = helper
-                .physical_abi
+            let expected_results = physical
                 .returns
                 .iter()
                 .map(|result| component_types(&result.components))

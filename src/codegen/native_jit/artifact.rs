@@ -5,6 +5,7 @@ use crate::compiler::target_layout::SelectedTarget;
 use crate::lir::backend_legal::FlatMemoryPlan;
 use crate::lir::ids::LirFunctionId;
 use crate::lir::types::LirType;
+use crate::pcg::ids::CallableEntrySignatureId;
 use cranelift_entity::SecondaryMap;
 use cranelift_jit::JITModule;
 use std::collections::HashMap;
@@ -143,6 +144,9 @@ pub(crate) struct NativeExport {
     pub address: usize,
     pub parameters: FlatMemoryPlan,
     pub results: FlatMemoryPlan,
+    /// Present only when the sole logical result was explicitly classified as
+    /// a callable. A physical pointer pair alone never grants callability.
+    pub callable_result: Option<CallableEntrySignatureId>,
 }
 
 impl JitArtifact {
@@ -328,7 +332,9 @@ impl JitArtifact {
             .iter()
             .map(|component| component.ty)
             .collect::<Vec<_>>();
-        if result_types != [LirType::FunctionRef, LirType::EnvironmentRef] {
+        if export.callable_result.is_none()
+            || result_types != [LirType::FunctionRef, LirType::EnvironmentRef]
+        {
             return Err(NativeJitError::InvalidInvocation(format!(
                 "function {function:?} does not return one callable pair: {result_types:?}"
             )));
@@ -381,7 +387,11 @@ impl JitArtifact {
         arguments: &[NativeScalar],
     ) -> NativeJitResult<NativeClosureOutcome> {
         let (export, output, status) = self.call_closure_wrapper(closure, arguments)?;
-        validate_callable_result(&export.results, "closure invocation")?;
+        validate_callable_result(
+            &export.results,
+            export.callable_result,
+            "closure invocation",
+        )?;
         if status != 0 {
             return Ok(NativeClosureOutcome::Trapped(decode_status(status)));
         }
@@ -453,7 +463,7 @@ impl JitArtifact {
         export: &NativeExport,
         output: &AlignedBuffer,
     ) -> NativeJitResult<NativeClosureHandle> {
-        validate_callable_result(&export.results, "closure result")?;
+        validate_callable_result(&export.results, export.callable_result, "closure result")?;
         let function_pointer =
             output.read_pointer(LirType::FunctionRef, export.results.components[0].offset)?;
         let environment =
@@ -496,14 +506,18 @@ impl JitArtifact {
     }
 }
 
-fn validate_callable_result(layout: &FlatMemoryPlan, context: &str) -> NativeJitResult<()> {
+fn validate_callable_result(
+    layout: &FlatMemoryPlan,
+    callable: Option<CallableEntrySignatureId>,
+    context: &str,
+) -> NativeJitResult<()> {
     validate_memory_layout(layout)?;
     let result_types = layout
         .components
         .iter()
         .map(|component| component.ty)
         .collect::<Vec<_>>();
-    if result_types != [LirType::FunctionRef, LirType::EnvironmentRef] {
+    if callable.is_none() || result_types != [LirType::FunctionRef, LirType::EnvironmentRef] {
         return Err(NativeJitError::InvalidInvocation(format!(
             "{context} is not one callable pair: {result_types:?}"
         )));
@@ -779,5 +793,36 @@ mod tests {
         };
         let mut buffer = AlignedBuffer::new(&layout).unwrap();
         assert!(buffer.write(LirType::I64, 0, NativeScalar::I64(1)).is_err());
+    }
+
+    #[test]
+    fn pointer_pair_requires_explicit_callable_result_identity() {
+        let component = |index, ty, offset| FlatMemoryComponent {
+            component: index,
+            ty,
+            offset,
+            alignment: 8,
+            path: smallvec::smallvec![index],
+            ownership: MemoryComponentOwnership::Trivial,
+        };
+        let layout = FlatMemoryPlan {
+            target: SelectedTarget::bootstrap_host().fingerprint,
+            components: vec![
+                component(0, LirType::FunctionRef, 0),
+                component(1, LirType::EnvironmentRef, 8),
+            ],
+            payload_size: 16,
+            payload_alignment: 8,
+        };
+
+        assert!(validate_callable_result(&layout, None, "test result").is_err());
+        assert!(
+            validate_callable_result(
+                &layout,
+                Some(CallableEntrySignatureId::from_u32(0)),
+                "test result"
+            )
+            .is_ok()
+        );
     }
 }

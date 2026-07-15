@@ -13,6 +13,15 @@ pub enum LoweringError {
     #[error("definition {0:?} has no declared LIR function")]
     MissingFunctionDeclaration(DefId),
 
+    #[error("callable definition {0:?} has no semantic entry-signature identity")]
+    MissingCallableIdentity(DefId),
+
+    #[error("representation {representation:?} is not a callable protocol")]
+    ExpectedCallable { representation: RepresentationId },
+
+    #[error("callable signature {0:?} has no ABI resolution")]
+    UnresolvedCallable(crate::pcg::ids::CallableEntrySignatureId),
+
     #[error(
         "call ABI mismatch in {caller:?} calling {callee:?}: \
          expected {expected_components} components, found {found_components}"
@@ -90,6 +99,9 @@ pub enum LoweringError {
 #[derive(Debug, thiserror::Error)]
 pub enum ClassificationError {
     #[error(transparent)]
+    CallableSignature(#[from] crate::pcg::callable_signature::CallableSignatureError),
+
+    #[error(transparent)]
     ClosurePlan(#[from] crate::compiler::closure_plan::ClosurePlanError),
 
     #[error(transparent)]
@@ -109,4 +121,7 @@ pub enum ClassificationError {
 
     #[error("signature references missing structure {0:?}")]
     MissingStructure(StructureId),
+
+    #[error("semantic callable signatures exist without a physical closure carrier")]
+    MissingClosureCarrier,
 }

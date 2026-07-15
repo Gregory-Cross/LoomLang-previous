@@ -58,6 +58,9 @@ pub enum LayoutError {
         "selected target fingerprint does not match its triple, layout, and calling convention"
     )]
     CorruptTargetFingerprint,
+
+    #[error("callable signature arena exceeds the compact representation tag capacity")]
+    TooManyCallableSignatures,
 }
 
 impl TargetDataLayout {

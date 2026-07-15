@@ -39,11 +39,24 @@ impl LirValidator {
                     parameter_type
                 ));
             }
+            let argument_representation = func.values[argument].representation;
+            let parameter_representation = func.values[parameter].representation;
+            if argument_representation != parameter_representation {
+                return Err(anyhow!(
+                    "{} to block {} has representation {:?} at component {}, expected {:?}",
+                    edge,
+                    target.as_u32(),
+                    argument_representation,
+                    index,
+                    parameter_representation
+                ));
+            }
         }
         Ok(())
     }
 
     pub fn validate(module: &LirModule) -> Result<()> {
+        Self::validate_callable_representations(module)?;
         Self::validate_closure_metadata(module)?;
         for (_func_id, func) in module.functions.iter() {
             for (_, instruction) in func.instructions.iter() {
@@ -146,6 +159,41 @@ impl LirValidator {
             Self::validate_function(func).map_err(|e| anyhow!("Function %{}: {}", func.name, e))?;
         }
         crate::lir::ownership_validator::OwnershipValidator::validate(module)?;
+        Ok(())
+    }
+
+    fn validate_callable_representations(module: &LirModule) -> Result<()> {
+        use crate::compiler::lowering_plan::PassingMode;
+        use crate::lir::module::{OwnershipClass, RepresentationKind};
+        use crate::lir::types::LirType;
+
+        for (representation_id, representation) in module.representations.entries.iter() {
+            let Some(signature) = representation.kind.callable_signature() else {
+                continue;
+            };
+            if representation.components.as_slice()
+                != [LirType::FunctionRef, LirType::EnvironmentRef]
+                || representation.passing != PassingMode::DirectPair
+                || representation.ownership != OwnershipClass::Managed
+            {
+                return Err(anyhow!(
+                    "callable representation {representation_id:?} has an invalid pointer-pair shape"
+                ));
+            }
+            if representation.kind == RepresentationKind::PLAIN {
+                unreachable!("a callable signature cannot have the plain tag");
+            }
+            let abi = module.callable_signatures.abi(signature).map_err(|error| {
+                anyhow!(
+                    "callable representation {representation_id:?} has no finalized entry ABI: {error}"
+                )
+            })?;
+            if module.abi_signatures.get(abi).is_none() {
+                return Err(anyhow!(
+                    "callable representation {representation_id:?} references missing ABI {abi:?}"
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -506,9 +554,11 @@ impl LirValidator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lir::function::LirBlock;
+    use crate::compiler::lowering_plan::{PassingMode, RepresentationId};
+    use crate::lir::function::{LirBlock, ValueData, ValueOwnership};
     use crate::lir::inst::{Terminator, TerminatorData};
-    use crate::lir::types::{AbiSignature, ConcreteMorphismSignature};
+    use crate::lir::module::{OwnershipClass, Representation, RepresentationKind};
+    use crate::lir::types::{AbiSignature, ConcreteMorphismSignature, LirType};
     use crate::pcg::arena::SourceAnchor;
     use crate::pcg::ids::{DefId, StructureId};
 
@@ -555,5 +605,78 @@ mod tests {
         let bid = func.blocks.push(b);
         func.entry_block = Some(bid);
         assert!(LirValidator::validate_function(&func).is_ok());
+    }
+
+    #[test]
+    fn branch_join_rejects_distinct_callable_representations() {
+        let mut func = create_empty_function();
+        let source = func.blocks.push(LirBlock::new());
+        let target = func.blocks.push(LirBlock::new());
+        let argument = func.values.push(ValueData {
+            representation: RepresentationId::from_u32(8),
+            lir_type: LirType::EnvironmentRef,
+            ownership: ValueOwnership::Static,
+            environment_origin: None,
+            definition: crate::lir::function::ValueDefinition::BlockParameter {
+                block: source,
+                index: 0,
+            },
+            provenance: SourceAnchor::default(),
+        });
+        let parameter = func.values.push(ValueData {
+            representation: RepresentationId::from_u32(9),
+            lir_type: LirType::EnvironmentRef,
+            ownership: ValueOwnership::Static,
+            environment_origin: None,
+            definition: crate::lir::function::ValueDefinition::BlockParameter {
+                block: target,
+                index: 0,
+            },
+            provenance: SourceAnchor::default(),
+        });
+        func.blocks[target].params.push(parameter);
+
+        let error = LirValidator::validate_edge(&func, target, &[argument], "test edge")
+            .expect_err("different callable protocols must not join");
+        assert!(error.to_string().contains("representation"));
+    }
+
+    #[test]
+    fn callable_representation_rejects_swapped_pointer_fields() {
+        let mut module = LirModule::new();
+        let abi = module.abi_signatures.push(AbiSignature {
+            params: smallvec::SmallVec::new(),
+            returns: smallvec::SmallVec::new(),
+        });
+        let domain = module
+            .callable_signatures
+            .objects
+            .push(crate::pcg::callable_signature::SemanticObject::Unit);
+        let codomain = module
+            .callable_signatures
+            .objects
+            .push(crate::pcg::callable_signature::SemanticObject::Unit);
+        let signature = module.callable_signatures.declare(
+            crate::pcg::callable_signature::CallableEntrySignature {
+                domain,
+                codomain,
+                parameter_ownership: crate::pcg::callable_signature::OwnershipConvention::Trivial,
+                result_ownership: crate::pcg::callable_signature::OwnershipConvention::Trivial,
+                effects: module.callable_signatures.pure_effects,
+            },
+        );
+        module.callable_signatures.resolve(signature, abi).unwrap();
+        module.representations.entries.push(Representation {
+            kind: RepresentationKind::callable(signature).unwrap(),
+            components: smallvec::smallvec![LirType::EnvironmentRef, LirType::FunctionRef],
+            size: 16,
+            alignment: 8,
+            passing: PassingMode::DirectPair,
+            ownership: OwnershipClass::Managed,
+        });
+
+        let error = LirValidator::validate_callable_representations(&module)
+            .expect_err("swapped callable fields must be rejected");
+        assert!(error.to_string().contains("invalid pointer-pair shape"));
     }
 }

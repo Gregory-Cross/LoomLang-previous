@@ -13,12 +13,13 @@ use Loom::lir::backend_legal::{
     BackendTerminator, BackendValueData, BackendValueDefinition,
 };
 use Loom::lir::function::FunctionOrigin;
-use Loom::lir::inst::IntCondition;
+use Loom::lir::inst::{Instruction, IntCondition};
 use Loom::lir::interpreter::{Interpreter, OwnershipEvent, RuntimeValue};
 use Loom::lir::types::ConcreteMorphismSignature;
 use Loom::lir::validated::OwnershipValidatedLirModule;
 use Loom::pcg::arena::{MonoCatGraph, SourceAnchor};
-use Loom::pcg::ids::{BoundId, StructureId};
+use Loom::pcg::callable_signature::{CallableEntrySignature, OwnershipConvention, SemanticObject};
+use Loom::pcg::ids::{BoundId, DefId, StructureId};
 use Loom::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
 use Loom::pcg::mono_cat_node::MonoCatNode;
 use Loom::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
@@ -33,6 +34,19 @@ struct Structures {
     closure_and_closure: StructureId,
     pair_i64_i64: StructureId,
     tuple_i64_i64_i64: StructureId,
+}
+
+fn declare_i64_callable_protocol(module: &mut MonoCatModule, definition: DefId) {
+    let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+    let signature = module.callable_signatures.declare(CallableEntrySignature {
+        domain: i64_object,
+        codomain: i64_object,
+        parameter_ownership: OwnershipConvention::Consumed,
+        result_ownership: OwnershipConvention::Produced,
+        effects: module.callable_signatures.pure_effects,
+    });
+    module.callable_signatures.by_definition[definition] = Some(signature);
+    module.callable_signatures.outputs_by_definition[definition] = Some(i64_object);
 }
 
 fn structures() -> Structures {
@@ -129,6 +143,11 @@ fn lower(case: &str) -> Loom::lir::LirModule {
         });
     }
     unclassified.structures = fixture.graph;
+    Loom::compiler::semantic_signature::derive(
+        &mut unclassified.module,
+        &mut unclassified.structures,
+    )
+    .expect("native fixture callable identity derivation");
     let signed = unclassified.into_signed().unwrap();
     let classified = RepresentationClassifier::classify(signed).unwrap();
     SSALowerer::lower(classified).unwrap()
@@ -369,6 +388,7 @@ fn lower_apply_immediately(
         }),
         provenance: SourceAnchor::default(),
     });
+    declare_i64_callable_protocol(&mut module, helper);
     let closure_site = module.graph.add_node(
         MonoCatNode::CatCurry {
             func: helper,
@@ -479,6 +499,7 @@ fn lower_apply_two_captures() -> (Loom::lir::LirModule, Loom::lir::ids::LirFunct
         }),
         provenance: SourceAnchor::default(),
     });
+    declare_i64_callable_protocol(&mut module, helper);
     let closure_site = module.graph.add_node(
         MonoCatNode::CatCurry {
             func: helper,
@@ -881,6 +902,29 @@ fn jit_make_adder_uses_owned_heap_root_and_reclaims_it_exactly_once() {
 #[test]
 fn jit_packs_and_invokes_a_callable_captured_by_an_outer_closure() {
     let module = lower("make_adder");
+    let captured_callable_representations = module
+        .closure_planning
+        .plans
+        .values()
+        .flat_map(|plan| plan.captures.iter())
+        .filter_map(|capture| {
+            module.representations.entries[capture.source_representation]
+                .kind
+                .callable_signature()
+                .map(|_| capture.source_representation)
+        })
+        .collect::<Vec<_>>();
+    assert!(!captured_callable_representations.is_empty());
+    for representation in captured_callable_representations {
+        assert!(module.functions.values().any(|function| {
+            function.instructions.values().any(|instruction| {
+                matches!(instruction.operation, Instruction::LoadCapture { capture, .. } if capture > 0)
+                    && instruction.results.iter().any(|result| {
+                        function.values[*result].representation == representation
+                    })
+            })
+        }), "captured callable load must reconstruct its original representation");
+    }
     let initializer = module
         .functions
         .iter()

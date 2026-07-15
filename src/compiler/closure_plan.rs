@@ -539,6 +539,7 @@ impl ClosurePlanner {
                 let source_metadata = representations.get(source_representation).ok_or(
                     ClosurePlanError::MissingRepresentation(source_representation),
                 )?;
+                let callable_capture = source_metadata.kind.callable_signature().is_some();
                 let stored_representation = if source_metadata.ownership
                     == OwnershipClass::BorrowableReference
                     && source_metadata.components.as_slice()
@@ -565,8 +566,6 @@ impl ClosurePlanner {
                     continue;
                 }
 
-                let callable_capture =
-                    source_representation == representations.builtins.managed_environment;
                 let (ownership, mode) = match (preliminary_plan.storage, representation.ownership) {
                     (EnvironmentStorageClass::RcHeap, OwnershipClass::Managed) => {
                         (FieldOwnership::Owned, CaptureMode::Retain)
@@ -583,7 +582,10 @@ impl ClosurePlanner {
                             representations.builtins.function_ref,
                             FieldOwnership::Trivial,
                         ),
-                        (stored_representation, ownership.clone()),
+                        (
+                            representations.builtins.managed_environment,
+                            ownership.clone(),
+                        ),
                     ]
                 } else {
                     vec![(stored_representation, ownership.clone())]

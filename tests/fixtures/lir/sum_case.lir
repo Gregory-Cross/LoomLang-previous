@@ -5,7 +5,7 @@
 def: def0
 function: lir_func0
 linkage: internal
-semantic: struct0 -> struct1
+semantic: struct8 -> struct9
 abi: () -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial })
 function %main() -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial }) {
 block0():

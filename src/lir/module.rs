@@ -16,6 +16,7 @@ pub struct LirModule {
     pub representations: RepresentationTable,
     pub constants: PrimaryMap<ConstantId, ConstantData>,
     pub abi_signatures: PrimaryMap<AbiSignatureId, AbiSignature>,
+    pub callable_signatures: crate::pcg::callable_signature::CallableSignatureTable,
     pub functions: PrimaryMap<LirFunctionId, LirFunction>,
     pub drop_glue_by_layout: cranelift_entity::SecondaryMap<ClosureLayoutId, Option<LirFunctionId>>,
     pub entry_point: Option<LirFunctionId>,
@@ -46,6 +47,7 @@ impl LirModule {
             representations,
             constants: PrimaryMap::new(),
             abi_signatures: PrimaryMap::new(),
+            callable_signatures: crate::pcg::callable_signature::CallableSignatureTable::new(),
             functions: PrimaryMap::new(),
             drop_glue_by_layout: cranelift_entity::SecondaryMap::new(),
             entry_point: None,
@@ -92,13 +94,45 @@ pub struct Representation {
     pub ownership: OwnershipClass,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RepresentationKind {
-    Plain,
-    Callable {
-        entry_signature: crate::lir::ids::AbiSignatureId,
-    },
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub struct RepresentationKind(u32);
+
+impl RepresentationKind {
+    const CALLABLE_TAG: u32 = 1 << 31;
+    const ID_MASK: u32 = !Self::CALLABLE_TAG;
+
+    pub const PLAIN: Self = Self(0);
+
+    pub fn callable(
+        signature: crate::pcg::ids::CallableEntrySignatureId,
+    ) -> Result<Self, LayoutError> {
+        let raw = signature.as_u32();
+        if raw > Self::ID_MASK {
+            return Err(LayoutError::TooManyCallableSignatures);
+        }
+        Ok(Self(Self::CALLABLE_TAG | raw))
+    }
+
+    pub fn callable_signature(self) -> Option<crate::pcg::ids::CallableEntrySignatureId> {
+        (self.0 & Self::CALLABLE_TAG != 0)
+            .then(|| crate::pcg::ids::CallableEntrySignatureId::from_u32(self.0 & Self::ID_MASK))
+    }
+
+    pub const fn is_plain(self) -> bool {
+        self.0 == 0
+    }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(C)]
+pub struct RepresentationKey {
+    pub structure: crate::pcg::ids::StructureId,
+    pub kind: RepresentationKind,
+}
+
+const _: () = assert!(std::mem::size_of::<RepresentationKind>() == 4);
+const _: () = assert!(std::mem::size_of::<RepresentationKey>() == 8);
 
 impl Representation {
     pub fn is_zero_sized(&self) -> bool {
@@ -110,7 +144,7 @@ impl RepresentationTable {
     pub fn bootstrap(target: &TargetDataLayout) -> Result<Self, LayoutError> {
         let mut entries = PrimaryMap::new();
         let zero_sized = entries.push(Representation {
-            kind: RepresentationKind::Plain,
+            kind: RepresentationKind::PLAIN,
             components: SmallVec::new(),
             size: 0,
             alignment: 1,
@@ -174,7 +208,7 @@ impl RepresentationTable {
     ) -> Result<RepresentationId, LayoutError> {
         let scalar = target.scalar(&ty)?;
         Ok(entries.push(Representation {
-            kind: RepresentationKind::Plain,
+            kind: RepresentationKind::PLAIN,
             components: smallvec::smallvec![ty],
             size: scalar.size,
             alignment: scalar.alignment,
@@ -191,6 +225,15 @@ impl RepresentationTable {
         self.entries
             .get(id)
             .is_some_and(Representation::is_zero_sized)
+    }
+
+    pub fn callable_representation(
+        &self,
+        signature: crate::pcg::ids::CallableEntrySignatureId,
+    ) -> Option<RepresentationId> {
+        self.entries.iter().find_map(|(id, representation)| {
+            (representation.kind.callable_signature() == Some(signature)).then_some(id)
+        })
     }
 
     pub fn for_lir_type(&self, ty: LirType) -> RepresentationId {
@@ -235,7 +278,7 @@ impl RepresentationTable {
         alignment = alignment.min(target.maximum_aggregate_alignment);
         size = align_up(size, alignment)?;
         Ok(self.entries.push(Representation {
-            kind: RepresentationKind::Plain,
+            kind: RepresentationKind::PLAIN,
             components,
             size,
             alignment,
@@ -252,7 +295,7 @@ impl RepresentationTable {
 
     pub fn push_callable(
         &mut self,
-        entry_signature: crate::lir::ids::AbiSignatureId,
+        entry_signature: crate::pcg::ids::CallableEntrySignatureId,
         target: &TargetDataLayout,
     ) -> Result<RepresentationId, LayoutError> {
         let function = target.scalar(&LirType::FunctionRef)?;
@@ -266,7 +309,7 @@ impl RepresentationTable {
             alignment,
         )?;
         Ok(self.entries.push(Representation {
-            kind: RepresentationKind::Callable { entry_signature },
+            kind: RepresentationKind::callable(entry_signature)?,
             components: smallvec::smallvec![LirType::FunctionRef, LirType::EnvironmentRef],
             size,
             alignment,
@@ -279,4 +322,31 @@ impl RepresentationTable {
 pub enum ConstantData {
     Integer(i64),
     String(String),
+}
+
+#[cfg(test)]
+mod callable_representation_tests {
+    use super::*;
+    use crate::pcg::ids::CallableEntrySignatureId;
+
+    #[test]
+    fn physically_equal_callable_protocols_have_distinct_representations() {
+        let target = TargetDataLayout::bootstrap_64();
+        let mut table = RepresentationTable::bootstrap(&target).unwrap();
+        let first = table
+            .push_callable(CallableEntrySignatureId::from_u32(0), &target)
+            .unwrap();
+        let second = table
+            .push_callable(CallableEntrySignatureId::from_u32(1), &target)
+            .unwrap();
+
+        assert_ne!(first, second);
+        assert_eq!(
+            table.entries[first].components,
+            table.entries[second].components
+        );
+        assert_eq!(table.entries[first].size, table.entries[second].size);
+        assert_eq!(std::mem::size_of::<RepresentationKind>(), 4);
+        assert_eq!(std::mem::size_of::<RepresentationKey>(), 8);
+    }
 }

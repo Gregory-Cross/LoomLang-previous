@@ -1,5 +1,6 @@
 pub mod arena;
 pub mod bound_node;
+pub mod callable_signature;
 pub mod cat_node;
 pub mod ids;
 pub mod module;

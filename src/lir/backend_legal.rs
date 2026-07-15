@@ -26,7 +26,12 @@ pub struct BackendLegalLirModule {
     pub physical_layouts: PrimaryMap<ClosureLayoutId, crate::lir::types::PhysicalClosureLayout>,
     pub representations: PrimaryMap<RepresentationId, crate::lir::module::Representation>,
     pub abi_signatures: PrimaryMap<AbiSignatureId, AbiSignature>,
+    /// Target-legal physical contracts indexed by the exact semantic ABI ID.
+    /// Indirect calls consult this table directly; they never search for a
+    /// function whose shape happens to resemble the requested protocol.
+    pub physical_abi_signatures: PrimaryMap<AbiSignatureId, BackendAbiSignature>,
     pub function_ref_representation: RepresentationId,
+    pub managed_environment_representation: RepresentationId,
     pub entry_point: Option<LirFunctionId>,
 }
 
@@ -34,6 +39,7 @@ impl BackendLegalLirModule {
     pub(crate) fn new(
         selected_target: SelectedTarget,
         function_ref_representation: RepresentationId,
+        managed_environment_representation: RepresentationId,
     ) -> Self {
         Self {
             selected_target,
@@ -45,7 +51,9 @@ impl BackendLegalLirModule {
             physical_layouts: PrimaryMap::new(),
             representations: PrimaryMap::new(),
             abi_signatures: PrimaryMap::new(),
+            physical_abi_signatures: PrimaryMap::new(),
             function_ref_representation,
+            managed_environment_representation,
             entry_point: None,
         }
     }
@@ -117,6 +125,7 @@ impl BackendLegalFunction {
     pub(crate) fn new_from(
         source: &crate::lir::function::LirFunction,
         function_ref_representation: RepresentationId,
+        managed_environment_representation: RepresentationId,
         representations: &PrimaryMap<RepresentationId, crate::lir::module::Representation>,
         target: &SelectedTarget,
     ) -> anyhow::Result<Self> {
@@ -128,6 +137,7 @@ impl BackendLegalFunction {
             physical_abi: BackendAbiSignature::from_logical(
                 &source.abi_signature,
                 function_ref_representation,
+                managed_environment_representation,
                 representations,
                 target,
             )?,
@@ -180,9 +190,10 @@ pub enum MemoryComponentOwnership {
 }
 
 impl BackendAbiSignature {
-    fn from_logical(
+    pub(crate) fn from_logical(
         signature: &AbiSignature,
         function_ref: RepresentationId,
+        managed_environment: RepresentationId,
         representations: &PrimaryMap<RepresentationId, crate::lir::module::Representation>,
         target: &SelectedTarget,
     ) -> anyhow::Result<Self> {
@@ -193,8 +204,12 @@ impl BackendAbiSignature {
                 components: physical_components(
                     parameter.ty,
                     parameter.representation,
-                    parameter.role == AbiParameterRole::User,
+                    representations[parameter.representation]
+                        .kind
+                        .callable_signature()
+                        .is_some(),
                     function_ref,
+                    managed_environment,
                 ),
                 role: parameter.role.clone(),
                 ownership: parameter.ownership,
@@ -207,8 +222,12 @@ impl BackendAbiSignature {
                 components: physical_components(
                     result.ty,
                     result.representation,
-                    result.ty == LirType::EnvironmentRef,
+                    representations[result.representation]
+                        .kind
+                        .callable_signature()
+                        .is_some(),
                     function_ref,
+                    managed_environment,
                 ),
                 ownership: result.ownership,
             })
@@ -298,14 +317,19 @@ fn physical_components(
     representation: RepresentationId,
     callable: bool,
     function_ref: RepresentationId,
+    managed_environment: RepresentationId,
 ) -> SmallVec<[BackendAbiComponent; 2]> {
     if ty == LirType::EnvironmentRef && callable {
+        let environment_representation = managed_environment;
         smallvec::smallvec![
             BackendAbiComponent {
                 ty: LirType::FunctionRef,
                 representation: function_ref,
             },
-            BackendAbiComponent { ty, representation },
+            BackendAbiComponent {
+                ty,
+                representation: environment_representation,
+            },
         ]
     } else {
         smallvec::smallvec![BackendAbiComponent { ty, representation }]
@@ -613,6 +637,7 @@ impl BackendLegalValidator {
                     == BackendAbiSignature::from_logical(
                         &function.abi_signature,
                         module.function_ref_representation,
+                        module.managed_environment_representation,
                         &module.representations,
                         &module.selected_target,
                     )?,

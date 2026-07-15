@@ -1,4 +1,5 @@
 use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+use crate::pcg::callable_signature::CallableSignatureTable;
 use crate::pcg::ids::{DefId, MonoCatId};
 use cranelift_entity::PrimaryMap;
 
@@ -16,6 +17,10 @@ pub struct MonoCatModule {
 
     /// Optional entry point (e.g. `main`)
     pub entry_point: Option<DefId>,
+
+    /// Semantic callable protocols declared before representation and ABI
+    /// classification. Physical closure carriers deliberately live elsewhere.
+    pub callable_signatures: CallableSignatureTable,
 }
 
 impl MonoCatModule {
@@ -25,6 +30,7 @@ impl MonoCatModule {
             definitions: PrimaryMap::new(),
             exports: Vec::new(),
             entry_point: None,
+            callable_signatures: CallableSignatureTable::new(),
         }
     }
 }

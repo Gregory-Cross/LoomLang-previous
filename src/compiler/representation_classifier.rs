@@ -6,12 +6,15 @@ use crate::compiler::errors::ClassificationError;
 use crate::compiler::lowering_plan::RepresentationId;
 use crate::compiler::ownership::OwnershipPlanning;
 use crate::compiler::target_layout::{SelectedTarget, TargetDataLayout};
-use crate::lir::module::{OwnershipClass, RepresentationTable};
+use crate::lir::module::{
+    OwnershipClass, RepresentationKey, RepresentationKind, RepresentationTable,
+};
 use crate::lir::types::{
     AbiParameter, AbiParameterRole, AbiResult, AbiSignature, LirType, ParameterOwnership,
     ResultOwnership,
 };
-use crate::pcg::ids::{DefId, StructureId};
+use crate::pcg::callable_signature::SemanticObject;
+use crate::pcg::ids::{DefId, SemanticObjectId, StructureId};
 use crate::pcg::module::{DefinitionKind, MonoCatModule};
 use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
 use cranelift_entity::SecondaryMap;
@@ -140,6 +143,7 @@ pub enum ClassificationState {
 pub struct RepresentationClassifier {
     states: HashMap<StructureId, ClassificationState>,
     components: SecondaryMap<StructureId, Option<Vec<(LirType, RepresentationId)>>>,
+    representations_by_key: HashMap<RepresentationKey, RepresentationId>,
 }
 
 impl RepresentationClassifier {
@@ -147,6 +151,7 @@ impl RepresentationClassifier {
         Self {
             states: HashMap::new(),
             components: SecondaryMap::new(),
+            representations_by_key: HashMap::new(),
         }
     }
 
@@ -164,12 +169,38 @@ impl RepresentationClassifier {
         let mut source_components: SecondaryMap<DefId, Option<Vec<CaptureSource>>> =
             SecondaryMap::new();
 
+        // Callable values need a protocol representation even when neither the
+        // helper's domain nor its codomain is itself callable. Declare every
+        // semantic callable carrier before classifying function ABIs so Curry,
+        // static references, and recursive/higher-order edges can reuse the
+        // exact identity without reconstructing it from pointer components.
+        if !module.callable_signatures.entries.is_empty() {
+            let closure_structure = structures
+                .nodes
+                .iter()
+                .find_map(|(id, structure)| {
+                    matches!(structure, ConcreteStructure::Closure).then_some(id)
+                })
+                .ok_or(ClassificationError::MissingClosureCarrier)?;
+            for (signature, _) in module.callable_signatures.entries.iter() {
+                let key = RepresentationKey {
+                    structure: closure_structure,
+                    kind: RepresentationKind::callable(signature)?,
+                };
+                let representation =
+                    representations.push_callable(signature, target_data_layout)?;
+                classifier
+                    .representations_by_key
+                    .insert(key, representation);
+            }
+        }
+
         for (def_id, def) in module.definitions.iter() {
             let signature = def
                 .signature
                 .as_ref()
                 .ok_or(ClassificationError::MissingSignature(def_id))?;
-            let params = classifier.classify_structure(
+            let mut params = classifier.classify_structure(
                 signature.source,
                 &structures,
                 &mut structure_representations,
@@ -177,7 +208,7 @@ impl RepresentationClassifier {
                 target_data_layout,
                 &mut sums,
             )?;
-            let returns = classifier.classify_structure(
+            let mut returns = classifier.classify_structure(
                 signature.target,
                 &structures,
                 &mut structure_representations,
@@ -185,6 +216,35 @@ impl RepresentationClassifier {
                 target_data_layout,
                 &mut sums,
             )?;
+            if let Some(callable) = module.callable_signatures.by_definition[def_id] {
+                let semantic = module.callable_signatures.semantic(callable)?;
+                let user_params = classifier.classify_semantic_object(
+                    semantic.domain,
+                    &module,
+                    &structures,
+                    &mut representations,
+                    target_data_layout,
+                )?;
+                params = if def.kind == DefinitionKind::Closure {
+                    std::iter::once((
+                        LirType::EnvironmentRef,
+                        representations.builtins.borrowed_environment,
+                    ))
+                    .chain(user_params)
+                    .collect()
+                } else {
+                    user_params
+                };
+            }
+            if let Some(output) = module.callable_signatures.outputs_by_definition[def_id] {
+                returns = classifier.classify_semantic_object(
+                    output,
+                    &module,
+                    &structures,
+                    &mut representations,
+                    target_data_layout,
+                )?;
+            }
             source_components[def_id] = Some(
                 params
                     .iter()
@@ -265,7 +325,6 @@ impl RepresentationClassifier {
             {
                 for result in &mut abi.returns {
                     if result.ty == LirType::EnvironmentRef {
-                        result.representation = representations.builtins.static_environment;
                         result.ownership = ResultOwnership::Trivial;
                     }
                 }
@@ -288,6 +347,57 @@ impl RepresentationClassifier {
             function_abis,
             structure_representations,
             sums,
+        })
+    }
+
+    fn classify_semantic_object(
+        &mut self,
+        object: SemanticObjectId,
+        module: &MonoCatModule,
+        structures: &StructureGraph,
+        representations: &mut RepresentationTable,
+        target: &TargetDataLayout,
+    ) -> Result<Vec<(LirType, RepresentationId)>, ClassificationError> {
+        Ok(match &module.callable_signatures.objects[object] {
+            SemanticObject::Unit => Vec::new(),
+            SemanticObject::I64 => vec![(LirType::I64, representations.builtins.machine_i64)],
+            SemanticObject::Bool => vec![(LirType::Bool, representations.builtins.boolean)],
+            SemanticObject::Callable(signature) => {
+                let closure_structure = structures
+                    .nodes
+                    .iter()
+                    .find_map(|(id, structure)| {
+                        matches!(structure, ConcreteStructure::Closure).then_some(id)
+                    })
+                    .ok_or(ClassificationError::MissingClosureCarrier)?;
+                let key = RepresentationKey {
+                    structure: closure_structure,
+                    kind: RepresentationKind::callable(*signature)?,
+                };
+                let representation =
+                    if let Some(representation) = self.representations_by_key.get(&key).copied() {
+                        representation
+                    } else {
+                        let representation = representations.push_callable(*signature, target)?;
+                        self.representations_by_key.insert(key, representation);
+                        representation
+                    };
+                vec![(LirType::EnvironmentRef, representation)]
+            }
+            SemanticObject::Product(fields) => {
+                let mut components = Vec::new();
+                for field in fields {
+                    components.extend(self.classify_semantic_object(
+                        *field,
+                        module,
+                        structures,
+                        representations,
+                        target,
+                    )?);
+                }
+                components
+            }
+            SemanticObject::Sum(_) => return Err(ClassificationError::UnsupportedSum),
         })
     }
 

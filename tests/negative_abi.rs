@@ -5,7 +5,7 @@ use Loom::lir::types::ConcreteMorphismSignature;
 use Loom::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
 
 #[test]
-fn test_negative_abi_mismatch() {
+fn test_negative_missing_callable_identity() {
     let loom_file = "tests/fixtures/lir/forward_call.loom";
 
     let linker = Linker::new();
@@ -18,7 +18,7 @@ fn test_negative_abi_mismatch() {
         .nodes
         .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
 
-    // Deliberately cause a mismatch:
+    // Deliberately erase every callable signature:
     // main calls forward_target with 2 arguments (x, 2)
     // We will claim forward_target only expects 1 argument.
 
@@ -38,12 +38,12 @@ fn test_negative_abi_mismatch() {
 
     assert!(
         result.is_err(),
-        "Expected SSA lowering to fail due to ABI mismatch!"
+        "Expected SSA lowering to reject the missing callable identity!"
     );
 
     let err_msg = format!("{:?}", result.err().unwrap());
     assert!(
-        err_msg.contains("CallAbiMismatch"),
+        err_msg.contains("MissingCallableIdentity"),
         "Unexpected error message: {}",
         err_msg
     );

@@ -65,6 +65,11 @@ fn compile(case: &str) -> Loom::lir::LirModule {
         });
     }
     unclassified.structures = fixture.graph;
+    Loom::compiler::semantic_signature::derive(
+        &mut unclassified.module,
+        &mut unclassified.structures,
+    )
+    .expect("storage fixture callable identity derivation");
     let signed = unclassified.into_signed().unwrap();
     let classified = RepresentationClassifier::classify(signed).unwrap();
     SSALowerer::lower(classified).unwrap()
@@ -97,8 +102,15 @@ fn escaping_adder_uses_heap_publication_and_generated_drop_glue() {
         .closure_planning
         .plans
         .iter()
-        .find(|(_, plan)| {
-            plan.storage == EnvironmentStorageClass::RcHeap && !plan.captures.is_empty()
+        .find(|(plan_id, plan)| {
+            plan.storage == EnvironmentStorageClass::RcHeap
+                && module.ownership_planning.actions(*plan_id).iter().any(|action| {
+                    matches!(
+                        action,
+                        Loom::compiler::ownership::CaptureOwnershipAction::RetainAndTransfer
+                            | Loom::compiler::ownership::CaptureOwnershipAction::RetainTransferAndReleaseSource
+                    )
+                })
         })
         .map(|(_, plan)| plan.clone())
         .expect("returned captured closure should escape to the RC heap");
@@ -140,12 +152,12 @@ fn escaping_adder_uses_heap_publication_and_generated_drop_glue() {
         .iter()
         .position(|op| matches!(op, BackendInstruction::AllocateEnvironment { .. }))
         .unwrap();
-    let retained_capture = operations
+    let ownership_acquisition = operations
         .iter()
-        .position(|op| matches!(op, BackendInstruction::Retain { .. }))
-        .unwrap();
+        .position(|op| matches!(op, BackendInstruction::StoreOwnedCapture { .. }))
+        .expect("heap environment must acquire an owned capture");
     assert!(
-        allocation < retained_capture,
+        allocation < ownership_acquisition,
         "heap allocation must precede capture ownership acquisition"
     );
     let descriptor = legalized.descriptor_by_layout[plan.layout].expect("heap descriptor");

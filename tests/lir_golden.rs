@@ -234,6 +234,11 @@ fn assert_lir_golden(case: &str) {
         unclassified.module.definitions[definition_id].signature = Some(sig);
     }
     unclassified.structures = fixture.graph;
+    Loom::compiler::semantic_signature::derive(
+        &mut unclassified.module,
+        &mut unclassified.structures,
+    )
+    .expect("callable identity derivation");
 
     let signed_module = unclassified
         .into_signed()

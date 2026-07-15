@@ -43,3 +43,17 @@ entity_impl!(DefId, "def");
 )]
 pub struct StructureId(u32);
 entity_impl!(StructureId, "struct");
+
+/// Stable semantic identity for a callable protocol. It exists before either
+/// representation classification or physical ABI resolution.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CallableEntrySignatureId(u32);
+entity_impl!(CallableEntrySignatureId, "callable_sig");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SemanticObjectId(u32);
+entity_impl!(SemanticObjectId, "semantic_object");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EffectSignatureId(u32);
+entity_impl!(EffectSignatureId, "effect_sig");

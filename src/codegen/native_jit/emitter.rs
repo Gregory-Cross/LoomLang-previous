@@ -234,6 +234,7 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
             address: pending.get_mut().get_finalized_function(export) as usize,
             parameters,
             results,
+            callable_result: callable_result_signature(&source, &source.functions[function_id]),
         });
     }
     let mut closure_invokers = SecondaryMap::new();
@@ -251,6 +252,7 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
             address: pending.get_mut().get_finalized_function(invoke) as usize,
             parameters,
             results,
+            callable_result: callable_result_signature(&source, &source.functions[function_id]),
         });
     }
     let mut functions_by_address = std::collections::HashMap::new();
@@ -295,6 +297,18 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
         audits,
         source.selected_target,
     ))
+}
+
+fn callable_result_signature(
+    source: &BackendLegalLirModule,
+    function: &BackendLegalFunction,
+) -> Option<crate::pcg::ids::CallableEntrySignatureId> {
+    let [result] = function.abi_signature.returns.as_slice() else {
+        return None;
+    };
+    source.representations[result.representation]
+        .kind
+        .callable_signature()
 }
 
 fn emit_function(
@@ -1931,6 +1945,11 @@ mod tests {
                 });
         }
         unclassified.structures = structures;
+        crate::compiler::semantic_signature::derive(
+            &mut unclassified.module,
+            &mut unclassified.structures,
+        )
+        .unwrap();
         let signed = unclassified.into_signed().unwrap();
         let classified = RepresentationClassifier::classify(signed).unwrap();
         let lir = SSALowerer::lower(classified).unwrap();
