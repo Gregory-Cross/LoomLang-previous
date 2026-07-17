@@ -1,7 +1,10 @@
-use crate::lir::function::{EnvironmentOrigin, FunctionOrigin, LirFunction, ValueOwnership};
-use crate::lir::ids::ValueId;
+use crate::lir::function::{
+    BlockOrigin, EnvironmentOrigin, FunctionOrigin, LirFunction, ValueDefinition, ValueOwnership,
+};
+use crate::lir::ids::{BlockId, ValueId};
 use crate::lir::inst::{Instruction, Terminator};
 use crate::lir::module::{LirModule, OwnershipClass};
+use crate::lir::provenance::{EdgeOwnershipAction, OwnershipAtomOrigin};
 use crate::lir::types::{AbiParameterRole, FieldOwnership, ResultOwnership};
 use anyhow::{Result, anyhow};
 use std::collections::{HashSet, VecDeque};
@@ -21,6 +24,7 @@ impl OwnershipValidator {
         function
             .ownership_provenance
             .validate_bundle_shapes(&module.representations)?;
+        Self::validate_edge_plans(function)?;
         if matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
             Self::validate_drop_glue(module, function)?;
         }
@@ -230,6 +234,271 @@ impl OwnershipValidator {
             }
         }
         Self::validate_cfg_ownership(module, function)?;
+        Ok(())
+    }
+
+    pub(crate) fn validate_edge_plans(function: &LirFunction) -> Result<()> {
+        let mut planned_edges = HashSet::new();
+        let mut predecessor_counts = std::collections::HashMap::<BlockId, usize>::new();
+        for (_, block) in function.blocks.iter() {
+            if let Some(terminator) = &block.terminator {
+                for (successor, _) in semantic_successor_edges(&terminator.operation) {
+                    *predecessor_counts.entry(successor).or_default() += 1;
+                }
+            }
+        }
+        for plan in &function.ownership_provenance.edge_plans {
+            if !planned_edges.insert(plan.edge) {
+                return Err(anyhow!(
+                    "CFG edge {:?} has more than one ownership plan",
+                    plan.edge
+                ));
+            }
+            let source = function
+                .blocks
+                .get(plan.edge.source)
+                .ok_or_else(|| anyhow!("ownership edge plan names a missing source block"))?;
+            let terminator = source
+                .terminator
+                .as_ref()
+                .ok_or_else(|| anyhow!("ownership edge-plan source is unterminated"))?;
+            let source_edges = semantic_successor_edges(&terminator.operation);
+            let (physical_target, source_arguments) = source_edges
+                .get(usize::from(plan.edge.successor_ordinal))
+                .copied()
+                .ok_or_else(|| anyhow!("ownership edge plan has an invalid successor ordinal"))?;
+            let promotions = plan
+                .actions
+                .iter()
+                .filter(|action| matches!(action, EdgeOwnershipAction::PromoteBorrowToOwned { .. }))
+                .count();
+            if !plan
+                .actions
+                .windows(2)
+                .all(|pair| edge_action_key(&pair[0]) <= edge_action_key(&pair[1]))
+            {
+                return Err(anyhow!(
+                    "ownership edge actions are not in canonical deterministic order"
+                ));
+            }
+            let (forwarding_parameters, destination_arguments) = if promotions == 0 {
+                if physical_target != plan.destination {
+                    return Err(anyhow!(
+                        "move-only ownership edge plan does not target its destination"
+                    ));
+                }
+                (source_arguments, source_arguments)
+            } else {
+                let trampoline = function
+                    .blocks
+                    .get(physical_target)
+                    .ok_or_else(|| anyhow!("ownership edge plan targets a missing trampoline"))?;
+                if trampoline.origin
+                    != (BlockOrigin::OwnershipTrampoline {
+                        original_edge: plan.edge,
+                        destination: plan.destination,
+                    })
+                {
+                    return Err(anyhow!(
+                        "ownership trampoline origin disagrees with its semantic edge plan"
+                    ));
+                }
+                if predecessor_counts
+                    .get(&physical_target)
+                    .copied()
+                    .unwrap_or(0)
+                    != 1
+                {
+                    return Err(anyhow!(
+                        "ownership trampoline must have exactly one predecessor"
+                    ));
+                }
+                if trampoline.instructions.iter().any(|instruction| {
+                    !matches!(
+                        function.instructions[*instruction].operation,
+                        Instruction::Retain { .. }
+                    )
+                }) {
+                    return Err(anyhow!(
+                        "ownership trampoline contains an unrelated semantic instruction"
+                    ));
+                }
+                let trampoline_terminator = trampoline
+                    .terminator
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("ownership trampoline is unterminated"))?;
+                let trampoline_edges = semantic_successor_edges(&trampoline_terminator.operation);
+                let [(destination, arguments)] = trampoline_edges.as_slice() else {
+                    return Err(anyhow!(
+                        "ownership trampoline must have exactly one successor"
+                    ));
+                };
+                if *destination != plan.destination
+                    || source_arguments.len() != trampoline.params.len()
+                    || arguments.len() != function.blocks[plan.destination].params.len()
+                {
+                    return Err(anyhow!(
+                        "ownership trampoline does not preserve the complete edge argument shape"
+                    ));
+                }
+                (trampoline.params.as_slice(), *arguments)
+            };
+
+            let mut promoted_parameters = HashSet::new();
+            for action in &plan.actions {
+                match *action {
+                    EdgeOwnershipAction::PromoteBorrowToOwned {
+                        source_bundle,
+                        source_atom,
+                        source_region,
+                        result_atom,
+                        destination_parameter,
+                    } => {
+                        let parameter = usize::from(destination_parameter);
+                        if !promoted_parameters.insert(parameter) {
+                            return Err(anyhow!(
+                                "ownership edge promotes one destination parameter twice"
+                            ));
+                        }
+                        let bundle = function
+                            .ownership_provenance
+                            .bundles
+                            .get(source_bundle)
+                            .ok_or_else(|| {
+                                anyhow!("edge promotion names a missing source bundle")
+                            })?;
+                        let source_value =
+                            bundle.values.get(parameter).copied().ok_or_else(|| {
+                                anyhow!(
+                                    "edge promotion has an invalid destination-parameter mapping"
+                                )
+                            })?;
+                        if bundle.ownership_atom.expand() != Some(source_atom)
+                            || source_arguments.get(parameter).copied() != Some(source_value)
+                            || function.values[source_value].ownership_atom.expand()
+                                != Some(source_atom)
+                            || !matches!(
+                                function.ownership_provenance.atoms[source_atom].origin,
+                                OwnershipAtomOrigin::Borrowed { region } if region == source_region
+                            )
+                        {
+                            return Err(anyhow!(
+                                "edge promotion source does not match its borrowed bundle"
+                            ));
+                        }
+                        let retained_value = destination_arguments
+                            .get(parameter)
+                            .copied()
+                            .ok_or_else(|| {
+                                anyhow!(
+                                    "edge promotion has an invalid destination-parameter mapping"
+                                )
+                            })?;
+                        let ValueDefinition::OwnershipAlias { retain, source } =
+                            function.values[retained_value].definition
+                        else {
+                            return Err(anyhow!("edge promotion result is not a Retain alias"));
+                        };
+                        if forwarding_parameters.get(parameter).copied() != Some(source)
+                            || function.values[retained_value].ownership_atom.expand()
+                                != Some(result_atom)
+                            || !matches!(
+                                function.ownership_provenance.atoms[result_atom].origin,
+                                OwnershipAtomOrigin::Owned {
+                                    source: crate::lir::provenance::OwnershipAtomSource::Retain,
+                                    ..
+                                }
+                            )
+                            || !function.blocks[physical_target]
+                                .instructions
+                                .contains(&retain)
+                            || !matches!(
+                                function.instructions[retain].operation,
+                                Instruction::Retain { value } if value == source
+                            )
+                        {
+                            return Err(anyhow!(
+                                "edge promotion Retain does not realize its declared action"
+                            ));
+                        }
+                        let matching_phi = plan.actions.iter().any(|candidate| {
+                            matches!(
+                                candidate,
+                                EdgeOwnershipAction::MoveOwnedIntoPhi {
+                                    source_atom: candidate_source,
+                                    destination_parameter: candidate_parameter,
+                                    ..
+                                } if *candidate_source == result_atom
+                                    && *candidate_parameter == destination_parameter
+                            )
+                        });
+                        if !matching_phi {
+                            return Err(anyhow!(
+                                "edge promotion has no matching transfer into an ownership phi"
+                            ));
+                        }
+                    }
+                    EdgeOwnershipAction::MoveOwnedIntoPhi {
+                        source_atom,
+                        result_phi,
+                        destination_parameter,
+                    } => {
+                        let parameter = usize::from(destination_parameter);
+                        let source_value = destination_arguments
+                            .get(parameter)
+                            .copied()
+                            .ok_or_else(|| {
+                                anyhow!("ownership phi has an invalid destination parameter")
+                            })?;
+                        let destination_value = function.blocks[plan.destination]
+                            .params
+                            .get(parameter)
+                            .copied()
+                            .ok_or_else(|| {
+                                anyhow!("ownership phi has an invalid destination parameter")
+                            })?;
+                        if function.values[source_value].ownership_atom.expand()
+                            != Some(source_atom)
+                            || function.values[destination_value].ownership_atom.expand()
+                                != Some(result_phi)
+                        {
+                            return Err(anyhow!(
+                                "ownership-phi transfer disagrees with its edge payload"
+                            ));
+                        }
+                    }
+                }
+            }
+            if promotions != 0 {
+                for (index, (parameter, argument)) in forwarding_parameters
+                    .iter()
+                    .zip(destination_arguments.iter())
+                    .enumerate()
+                {
+                    if !promoted_parameters.contains(&index) && parameter != argument {
+                        return Err(anyhow!(
+                            "ownership trampoline changed an unrelated SSA argument"
+                        ));
+                    }
+                }
+            }
+        }
+
+        for (block, data) in function.blocks.iter() {
+            if let BlockOrigin::OwnershipTrampoline { original_edge, .. } = data.origin
+                && !function.ownership_provenance.edge_plans.iter().any(|plan| {
+                    plan.edge == original_edge
+                        && plan.actions.iter().any(|action| {
+                            matches!(action, EdgeOwnershipAction::PromoteBorrowToOwned { .. })
+                        })
+                })
+            {
+                return Err(anyhow!(
+                    "ownership trampoline block {} has no promotion plan",
+                    block.as_u32()
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -520,6 +789,48 @@ fn remove_live(live: &mut HashSet<ValueId>, value: ValueId) -> Result<()> {
             "owned token {} is consumed while unavailable",
             value.as_u32()
         ))
+    }
+}
+
+fn edge_action_key(action: &EdgeOwnershipAction) -> (u16, u8, u32) {
+    match action {
+        EdgeOwnershipAction::PromoteBorrowToOwned {
+            source_atom,
+            destination_parameter,
+            ..
+        } => (*destination_parameter, 0, source_atom.as_u32()),
+        EdgeOwnershipAction::MoveOwnedIntoPhi {
+            source_atom,
+            destination_parameter,
+            ..
+        } => (*destination_parameter, 1, source_atom.as_u32()),
+    }
+}
+
+fn semantic_successor_edges(terminator: &Terminator) -> Vec<(BlockId, &[ValueId])> {
+    match terminator {
+        Terminator::Jump { target, args } => vec![(*target, args.as_slice())],
+        Terminator::Branch {
+            then_target,
+            then_args,
+            else_target,
+            else_args,
+            ..
+        } => vec![
+            (*then_target, then_args.as_slice()),
+            (*else_target, else_args.as_slice()),
+        ],
+        Terminator::Switch {
+            arms,
+            default_target,
+            default_args,
+            ..
+        } => arms
+            .iter()
+            .map(|arm| (arm.target, arm.args.as_slice()))
+            .chain(std::iter::once((*default_target, default_args.as_slice())))
+            .collect(),
+        Terminator::Return { .. } | Terminator::Trap { .. } | Terminator::Unreachable => Vec::new(),
     }
 }
 

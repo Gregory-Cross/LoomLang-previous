@@ -116,6 +116,35 @@ pub struct OwnershipPhi {
     pub incoming: SmallVec<[(BlockId, OwnershipAtomId); 2]>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CfgEdgeId {
+    pub source: BlockId,
+    pub successor_ordinal: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EdgeOwnershipAction {
+    PromoteBorrowToOwned {
+        source_bundle: ValueBundleId,
+        source_atom: OwnershipAtomId,
+        source_region: BorrowRegionId,
+        result_atom: OwnershipAtomId,
+        destination_parameter: u16,
+    },
+    MoveOwnedIntoPhi {
+        source_atom: OwnershipAtomId,
+        result_phi: OwnershipAtomId,
+        destination_parameter: u16,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProvenanceEdgePlan {
+    pub edge: CfgEdgeId,
+    pub destination: BlockId,
+    pub actions: Vec<EdgeOwnershipAction>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CleanupAction {
     ReleaseAtom(OwnershipAtomId),
@@ -227,6 +256,7 @@ pub struct OwnershipProvenance {
     pub tokens: PrimaryMap<OwnershipTokenId, OwnershipToken>,
     pub regions: PrimaryMap<BorrowRegionId, BorrowRegion>,
     pub phis: PrimaryMap<OwnershipPhiId, OwnershipPhi>,
+    pub edge_plans: Vec<ProvenanceEdgePlan>,
     pub cleanup_plans: CleanupPlanTable,
     immortal_static: OwnershipAtomId,
 }
@@ -244,6 +274,7 @@ impl OwnershipProvenance {
             tokens: PrimaryMap::new(),
             regions: PrimaryMap::new(),
             phis: PrimaryMap::new(),
+            edge_plans: Vec::new(),
             cleanup_plans: CleanupPlanTable::default(),
             immortal_static,
         }
@@ -322,6 +353,61 @@ impl OwnershipProvenance {
         let actual = self.phis.push(OwnershipPhi { result, incoming });
         debug_assert_eq!(actual, phi);
         result
+    }
+
+    pub fn record_edge_action(
+        &mut self,
+        edge: CfgEdgeId,
+        destination: BlockId,
+        action: EdgeOwnershipAction,
+    ) -> Result<(), ProvenanceError> {
+        if let Some(existing) = self
+            .edge_plans
+            .iter()
+            .find(|plan| plan.edge == edge && plan.destination != destination)
+        {
+            return Err(ProvenanceError::ConflictingEdgeDestination {
+                edge,
+                existing: existing.destination,
+                requested: destination,
+            });
+        }
+        let plan = self
+            .edge_plans
+            .iter_mut()
+            .find(|plan| plan.edge == edge && plan.destination == destination);
+        if let Some(plan) = plan {
+            if !plan.actions.contains(&action) {
+                plan.actions.push(action);
+            }
+            Self::sort_edge_actions(&mut plan.actions);
+        } else {
+            let mut actions = vec![action];
+            Self::sort_edge_actions(&mut actions);
+            self.edge_plans.push(ProvenanceEdgePlan {
+                edge,
+                destination,
+                actions,
+            });
+            self.edge_plans
+                .sort_by_key(|plan| (plan.edge, plan.destination.as_u32()));
+        }
+        Ok(())
+    }
+
+    fn sort_edge_actions(actions: &mut [EdgeOwnershipAction]) {
+        actions.sort_by_key(|action| match action {
+            EdgeOwnershipAction::PromoteBorrowToOwned {
+                source_atom,
+                destination_parameter,
+                ..
+            } => (*destination_parameter, 0_u8, source_atom.as_u32()),
+            EdgeOwnershipAction::MoveOwnedIntoPhi {
+                source_atom,
+                destination_parameter,
+                ..
+            } => (*destination_parameter, 1_u8, source_atom.as_u32()),
+        });
     }
 
     pub fn validate_borrow_live(
@@ -409,6 +495,14 @@ pub enum ProvenanceError {
     BundleAtomRepresentationMismatch {
         bundle: ValueBundleId,
         atom: OwnershipAtomId,
+    },
+    #[error(
+        "CFG edge {edge:?} already targets {existing:?}, not requested destination {requested:?}"
+    )]
+    ConflictingEdgeDestination {
+        edge: CfgEdgeId,
+        existing: BlockId,
+        requested: BlockId,
     },
 }
 
@@ -536,5 +630,89 @@ mod tests {
         ]);
         assert_eq!(first, same);
         assert_ne!(first, reversed);
+    }
+
+    #[test]
+    fn edge_actions_group_deterministically_and_deduplicate() {
+        let mut provenance = OwnershipProvenance::new();
+        let edge = CfgEdgeId {
+            source: BlockId::from_u32(4),
+            successor_ordinal: 1,
+        };
+        let destination = BlockId::from_u32(9);
+        let first = EdgeOwnershipAction::PromoteBorrowToOwned {
+            source_bundle: ValueBundleId::from_u32(2),
+            source_atom: OwnershipAtomId::from_u32(7),
+            source_region: BorrowRegionId::from_u32(3),
+            result_atom: OwnershipAtomId::from_u32(8),
+            destination_parameter: 3,
+        };
+        let second = EdgeOwnershipAction::MoveOwnedIntoPhi {
+            source_atom: OwnershipAtomId::from_u32(8),
+            result_phi: OwnershipAtomId::from_u32(12),
+            destination_parameter: 3,
+        };
+        let earlier = EdgeOwnershipAction::MoveOwnedIntoPhi {
+            source_atom: OwnershipAtomId::from_u32(5),
+            result_phi: OwnershipAtomId::from_u32(11),
+            destination_parameter: 1,
+        };
+        let later_promotion = EdgeOwnershipAction::PromoteBorrowToOwned {
+            source_bundle: ValueBundleId::from_u32(6),
+            source_atom: OwnershipAtomId::from_u32(13),
+            source_region: BorrowRegionId::from_u32(5),
+            result_atom: OwnershipAtomId::from_u32(14),
+            destination_parameter: 5,
+        };
+
+        provenance
+            .record_edge_action(edge, destination, second)
+            .unwrap();
+        provenance
+            .record_edge_action(edge, destination, earlier)
+            .unwrap();
+        provenance
+            .record_edge_action(edge, destination, first)
+            .unwrap();
+        provenance
+            .record_edge_action(edge, destination, later_promotion)
+            .unwrap();
+        provenance
+            .record_edge_action(edge, destination, first)
+            .unwrap();
+
+        assert_eq!(provenance.edge_plans.len(), 1);
+        assert_eq!(
+            provenance.edge_plans[0].actions,
+            vec![earlier, first, second, later_promotion]
+        );
+    }
+
+    #[test]
+    fn one_semantic_edge_cannot_name_two_destinations() {
+        let mut provenance = OwnershipProvenance::new();
+        let edge = CfgEdgeId {
+            source: BlockId::from_u32(2),
+            successor_ordinal: 0,
+        };
+        let action = EdgeOwnershipAction::MoveOwnedIntoPhi {
+            source_atom: OwnershipAtomId::from_u32(3),
+            result_phi: OwnershipAtomId::from_u32(4),
+            destination_parameter: 1,
+        };
+        provenance
+            .record_edge_action(edge, BlockId::from_u32(5), action)
+            .unwrap();
+
+        assert!(matches!(
+            provenance.record_edge_action(edge, BlockId::from_u32(6), action),
+            Err(ProvenanceError::ConflictingEdgeDestination {
+                edge: found,
+                existing,
+                requested,
+            }) if found == edge
+                && existing == BlockId::from_u32(5)
+                && requested == BlockId::from_u32(6)
+        ));
     }
 }

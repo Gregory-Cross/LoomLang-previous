@@ -116,6 +116,19 @@ impl<'a> LirFunctionBuilder<'a> {
         self.func.blocks.push(crate::lir::function::LirBlock::new())
     }
 
+    pub fn create_ownership_trampoline(
+        &mut self,
+        original_edge: crate::lir::provenance::CfgEdgeId,
+        destination: BlockId,
+    ) -> BlockId {
+        let mut block = crate::lir::function::LirBlock::new();
+        block.origin = crate::lir::function::BlockOrigin::OwnershipTrampoline {
+            original_edge,
+            destination,
+        };
+        self.func.blocks.push(block)
+    }
+
     pub fn set_entry_block(&mut self, block: BlockId) -> anyhow::Result<()> {
         self.func.entry_block = Some(block);
         Ok(())

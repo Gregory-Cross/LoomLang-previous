@@ -6,9 +6,9 @@ use crate::lir::function::{
     FunctionOrigin, LirCallingConvention, NativeEnvironmentOrigin, ValueOwnership,
 };
 use crate::lir::ids::{
-    AbiSignatureId, BackendBlockId, BackendInstId, BackendValueId, CaptureFieldId, CleanupPlanId,
-    ClosureLayoutId, LirFunctionId, OwnershipAtomId, OwnershipFrameId, RcAllocationDescriptorId,
-    StackEnvironmentSlot, StaticEnvironmentId,
+    AbiSignatureId, BackendBlockId, BackendInstId, BackendValueId, BorrowRegionId, CaptureFieldId,
+    CleanupPlanId, ClosureLayoutId, LirFunctionId, OwnershipAtomId, OwnershipFrameId,
+    RcAllocationDescriptorId, StackEnvironmentSlot, StaticEnvironmentId,
 };
 use crate::lir::inst::{IntCondition, PoisonReason};
 use crate::lir::types::{
@@ -125,6 +125,10 @@ pub struct BackendLegalFunction {
     /// backend consumes these tables; it never reconstructs ownership by
     /// walking already-emitted Cranelift values.
     pub provenance_dataflow: BackendProvenanceDataflow,
+    /// Explicit ownership intent copied from semantic LIR. Generated retain
+    /// placement is validated against this table rather than inferred from
+    /// use-def shape.
+    pub declared_edge_plans: Vec<BackendDeclaredEdgePlan>,
     pub entry_block: Option<BackendBlockId>,
 }
 
@@ -153,9 +157,36 @@ impl BackendLegalFunction {
             instructions: PrimaryMap::new(),
             values: PrimaryMap::new(),
             provenance_dataflow: BackendProvenanceDataflow::default(),
+            declared_edge_plans: Vec::new(),
             entry_block: None,
         })
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackendDeclaredEdgeAction {
+    PromoteBorrowToOwned {
+        source_value: BackendValueId,
+        source_atom: OwnershipAtomId,
+        source_region: BorrowRegionId,
+        retained_value: BackendValueId,
+        result_atom: OwnershipAtomId,
+        destination_parameter: u16,
+    },
+    MoveOwnedIntoPhi {
+        source_atom: OwnershipAtomId,
+        result_phi: OwnershipAtomId,
+        destination_parameter: u16,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackendDeclaredEdgePlan {
+    pub original_source: BackendBlockId,
+    pub successor_ordinal: u16,
+    pub trampoline: Option<BackendBlockId>,
+    pub destination: BackendBlockId,
+    pub actions: Box<[BackendDeclaredEdgeAction]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -429,6 +460,7 @@ pub struct BackendAbiResult {
 }
 
 pub struct BackendBlock {
+    pub origin: BackendBlockOrigin,
     pub params: SmallVec<[BackendValueId; 4]>,
     pub instructions: Vec<BackendInstId>,
     pub terminator: Option<BackendTerminator>,
@@ -437,11 +469,25 @@ pub struct BackendBlock {
 impl BackendBlock {
     pub(crate) fn new() -> Self {
         Self {
+            origin: BackendBlockOrigin::Semantic,
             params: SmallVec::new(),
             instructions: Vec::new(),
             terminator: None,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackendBlockOrigin {
+    Semantic,
+    OwnershipTrampoline {
+        original_source: BackendBlockId,
+        successor_ordinal: u16,
+        destination: BackendBlockId,
+    },
+    CleanupPad {
+        plan: CleanupPlanId,
+    },
 }
 
 pub struct BackendInstructionData {

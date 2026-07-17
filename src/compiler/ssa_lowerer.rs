@@ -10,7 +10,10 @@ use crate::lir::ids::{
 };
 use crate::lir::inst::Instruction;
 use crate::lir::module::{LirModule, OwnershipShape};
-use crate::lir::provenance::{BorrowOrigin, BorrowRoot, OwnershipAtomOrigin, OwnershipAtomSource};
+use crate::lir::provenance::{
+    BorrowOrigin, BorrowRoot, CfgEdgeId, EdgeOwnershipAction, OwnershipAtomOrigin,
+    OwnershipAtomSource,
+};
 use crate::lir::types::{
     AbiParameter, AbiParameterRole, AbiResult, AbiSignature, BorrowSource, DropAction, LirType,
     ParameterOwnership, ResultOwnership,
@@ -593,31 +596,110 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         &mut self,
         block: BlockId,
         source: ValueBundle,
+        destination: BlockId,
         provenance: SourceAnchor,
-    ) -> Result<ValueBundle, LoweringError> {
-        let [value] = source.values.as_slice() else {
+    ) -> Result<(BlockId, ValueBundle, u16), LoweringError> {
+        if source.values.is_empty() {
             return Err(LoweringError::Internal(
-                "borrowed join promotion currently requires one logical callable value".into(),
-            ));
-        };
-        if self.mono.representations.entries[source.representation]
-            .kind
-            .callable_signature()
-            .is_none()
-        {
-            return Err(LoweringError::Internal(
-                "borrowed join promotion is currently limited to callable values".into(),
+                "borrowed join promotion requires at least one physical value".into(),
             ));
         }
-        let ty = self.builder.function().values[*value].lir_type;
+        let source_atom = source.ownership_atom.expand().ok_or_else(|| {
+            LoweringError::Internal("borrow promotion has no source ownership atom".into())
+        })?;
+        let managed_components = source
+            .values
+            .iter()
+            .enumerate()
+            .filter_map(|(index, value)| {
+                (self.builder.function().values[*value]
+                    .ownership_atom
+                    .expand()
+                    == Some(source_atom))
+                .then_some(index)
+            })
+            .collect::<Vec<_>>();
+        let [managed_component] = managed_components.as_slice() else {
+            return Err(LoweringError::Internal(
+                "borrowed join promotion requires exactly one ownership-bearing component".into(),
+            ));
+        };
+        let OwnershipAtomOrigin::Borrowed {
+            region: source_region,
+        } = self.builder.function().ownership_provenance.atoms[source_atom].origin
+        else {
+            return Err(LoweringError::Internal(
+                "edge promotion source is not borrowed".into(),
+            ));
+        };
+        let original_edge = CfgEdgeId {
+            source: block,
+            successor_ordinal: 0,
+        };
+        let trampoline = self
+            .builder
+            .create_ownership_trampoline(original_edge, destination);
+        let forwarded = source
+            .values
+            .iter()
+            .copied()
+            .map(|source_value| {
+                self.append_block_parameter_like(trampoline, source_value, provenance.clone())
+            })
+            .collect::<SmallVec<_>>();
+        let forwarded_bundle =
+            self.new_bundle_with_atom(forwarded, source.representation, Some(source_atom));
+        self.builder
+            .terminate(
+                block,
+                crate::lir::inst::Terminator::Jump {
+                    target: trampoline,
+                    args: source.values.clone(),
+                },
+                provenance.clone(),
+            )
+            .map_err(|_| {
+                LoweringError::Internal("failed to terminate ownership-promotion edge".into())
+            })?;
+
+        let forwarded_value = forwarded_bundle.values[*managed_component];
+        let forwarded_data = &self.builder.function().values[forwarded_value];
+        let ty = forwarded_data.lir_type;
+        let managed_representation = forwarded_data.representation;
+        let result_atom = self
+            .builder
+            .function_mut()
+            .ownership_provenance
+            .create_owned_atom(source.representation, OwnershipAtomSource::Retain);
+        self.builder
+            .function_mut()
+            .ownership_provenance
+            .record_edge_action(
+                original_edge,
+                destination,
+                EdgeOwnershipAction::PromoteBorrowToOwned {
+                    source_bundle: source.id,
+                    source_atom,
+                    source_region,
+                    result_atom,
+                    destination_parameter: *managed_component as u16,
+                },
+            )
+            .map_err(|error| LoweringError::Internal(error.to_string()))?;
         let retained = self.builder.append_instruction(
-            block,
-            Instruction::Retain { value: *value },
-            &[source.representation],
+            trampoline,
+            Instruction::Retain {
+                value: forwarded_value,
+            },
+            &[managed_representation],
             &[ty],
             provenance,
         );
-        Ok(self.new_bundle(retained.into_iter().collect(), source.representation))
+        let mut promoted_values = forwarded_bundle.values.clone();
+        promoted_values[*managed_component] = retained[0];
+        let result =
+            self.new_bundle_with_atom(promoted_values, source.representation, Some(result_atom));
+        Ok((trampoline, result, *managed_component as u16))
     }
 
     fn normalize_join_bundles(
@@ -626,8 +708,18 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         mut left: ValueBundle,
         right_block: BlockId,
         mut right: ValueBundle,
+        destination: BlockId,
         provenance: SourceAnchor,
-    ) -> Result<(ValueBundle, ValueBundle, Option<OwnershipAtomId>), LoweringError> {
+    ) -> Result<
+        (
+            BlockId,
+            ValueBundle,
+            BlockId,
+            ValueBundle,
+            Option<OwnershipAtomId>,
+        ),
+        LoweringError,
+    > {
         if left.representation != right.representation {
             return Err(LoweringError::RepresentationMismatch {
                 expected: left.representation,
@@ -639,14 +731,14 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             (left.ownership_atom.expand(), right.ownership_atom.expand())
         else {
             if left.ownership_atom.is_none() && right.ownership_atom.is_none() {
-                return Ok((left, right, None));
+                return Ok((left_block, left, right_block, right, None));
             }
             return Err(LoweringError::Internal(
                 "managed and trivial ownership states cannot share a CFG join".into(),
             ));
         };
         if left_atom == right_atom {
-            return Ok((left, right, Some(left_atom)));
+            return Ok((left_block, left, right_block, right, Some(left_atom)));
         }
 
         let left_origin = self.builder.function().ownership_provenance.atoms[left_atom].origin;
@@ -665,11 +757,17 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     .function_mut()
                     .ownership_provenance
                     .create_borrowed_atom_for_region(left.representation, left_region);
-                Ok((left, right, Some(result)))
+                Ok((left_block, left, right_block, right, Some(result)))
             }
             (OwnershipAtomOrigin::Borrowed { .. }, OwnershipAtomOrigin::Borrowed { .. }) => {
-                left = self.retain_bundle_on_edge(left_block, left, provenance.clone())?;
-                right = self.retain_bundle_on_edge(right_block, right, provenance)?;
+                let left_original = left_block;
+                let right_original = right_block;
+                let (left_block, promoted_left, left_parameter) =
+                    self.retain_bundle_on_edge(left_block, left, destination, provenance.clone())?;
+                left = promoted_left;
+                let (right_block, promoted_right, right_parameter) =
+                    self.retain_bundle_on_edge(right_block, right, destination, provenance)?;
+                right = promoted_right;
                 let left_owner = left.ownership_atom.unwrap();
                 let right_owner = right.ownership_atom.unwrap();
                 let result = self
@@ -680,9 +778,58 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         left.representation,
                         smallvec::smallvec![(left_block, left_owner), (right_block, right_owner)],
                     );
-                Ok((left, right, Some(result)))
+                for (source, owner, destination_parameter) in [
+                    (left_original, left_owner, left_parameter),
+                    (right_original, right_owner, right_parameter),
+                ] {
+                    self.builder
+                        .function_mut()
+                        .ownership_provenance
+                        .record_edge_action(
+                            CfgEdgeId {
+                                source,
+                                successor_ordinal: 0,
+                            },
+                            destination,
+                            EdgeOwnershipAction::MoveOwnedIntoPhi {
+                                source_atom: owner,
+                                result_phi: result,
+                                destination_parameter,
+                            },
+                        )
+                        .map_err(|error| LoweringError::Internal(error.to_string()))?;
+                }
+                Ok((left_block, left, right_block, right, Some(result)))
             }
             (OwnershipAtomOrigin::Owned { .. }, OwnershipAtomOrigin::Owned { .. }) => {
+                let left_parameter = left
+                    .values
+                    .iter()
+                    .position(|value| {
+                        self.builder.function().values[*value]
+                            .ownership_atom
+                            .expand()
+                            == Some(left_atom)
+                    })
+                    .ok_or_else(|| {
+                        LoweringError::Internal(
+                            "owned join input has no ownership-bearing component".into(),
+                        )
+                    })? as u16;
+                let right_parameter = right
+                    .values
+                    .iter()
+                    .position(|value| {
+                        self.builder.function().values[*value]
+                            .ownership_atom
+                            .expand()
+                            == Some(right_atom)
+                    })
+                    .ok_or_else(|| {
+                        LoweringError::Internal(
+                            "owned join input has no ownership-bearing component".into(),
+                        )
+                    })? as u16;
                 let result = self
                     .builder
                     .function_mut()
@@ -691,7 +838,28 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         left.representation,
                         smallvec::smallvec![(left_block, left_atom), (right_block, right_atom)],
                     );
-                Ok((left, right, Some(result)))
+                for (source, owner, destination_parameter) in [
+                    (left_block, left_atom, left_parameter),
+                    (right_block, right_atom, right_parameter),
+                ] {
+                    self.builder
+                        .function_mut()
+                        .ownership_provenance
+                        .record_edge_action(
+                            CfgEdgeId {
+                                source,
+                                successor_ordinal: 0,
+                            },
+                            destination,
+                            EdgeOwnershipAction::MoveOwnedIntoPhi {
+                                source_atom: owner,
+                                result_phi: result,
+                                destination_parameter,
+                            },
+                        )
+                        .map_err(|error| LoweringError::Internal(error.to_string()))?;
+                }
+                Ok((left_block, left, right_block, right, Some(result)))
             }
             (OwnershipAtomOrigin::ImmortalStatic, OwnershipAtomOrigin::ImmortalStatic) => {
                 let result = self
@@ -699,7 +867,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     .function_mut()
                     .ownership_provenance
                     .create_static_atom(left.representation);
-                Ok((left, right, Some(result)))
+                Ok((left_block, left, right_block, right, Some(result)))
             }
             _ => Err(LoweringError::OwnershipJoinMismatch {
                 left: left_atom,
@@ -1796,13 +1964,15 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                                 "case branches produce different physical arities".into(),
                             ));
                         }
-                        let (left_value, right_value, join_atom) = self.normalize_join_bundles(
-                            left_exit,
-                            left_value,
-                            right_exit,
-                            right_value,
-                            provenance.clone(),
-                        )?;
+                        let (left_exit, left_value, right_exit, right_value, join_atom) = self
+                            .normalize_join_bundles(
+                                left_exit,
+                                left_value,
+                                right_exit,
+                                right_value,
+                                merge_block,
+                                provenance.clone(),
+                            )?;
                         let mut merge_args = SmallVec::new();
                         for source in &left_value.values {
                             merge_args.push(self.append_block_parameter_like(
@@ -1966,13 +2136,15 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                                 "managed conditional branches cannot be arity-padded".into(),
                             ));
                         }
-                        let (then_value, else_value, atom) = self.normalize_join_bundles(
-                            then_exit,
-                            then_value,
-                            else_exit,
-                            else_value,
-                            provenance.clone(),
-                        )?;
+                        let (then_exit, then_value, else_exit, else_value, atom) = self
+                            .normalize_join_bundles(
+                                then_exit,
+                                then_value,
+                                else_exit,
+                                else_value,
+                                merge_block,
+                                provenance.clone(),
+                            )?;
                         out_rep = then_value.representation;
                         join_atom = atom;
                         then_exit_data = Some((then_exit, then_value));
@@ -2517,6 +2689,331 @@ mod tests {
             callable_entry_signature(&representations, plain_pair),
             Err(LoweringError::ExpectedCallable { representation }) if representation == plain_pair
         ));
+    }
+
+    #[test]
+    fn different_borrow_regions_materialize_edge_plans_without_changing_other_components() {
+        let mut structures = StructureGraph::new();
+        let i64_structure = structures
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
+        let closure_source = structures.nodes.push(ConcreteStructure::Product {
+            fields: smallvec::smallvec![closure_structure, i64_structure],
+        });
+        let mut graph = MonoCatGraph::new();
+        let helper_root = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::default());
+        let mut module = MonoCatModule::new(graph);
+        let helper = module.definitions.push(MonoCatDefinition {
+            name: "edge.helper".into(),
+            kind: DefinitionKind::Closure,
+            user_parameter_count: 1,
+            root: helper_root,
+            signature: Some(crate::lir::types::ConcreteMorphismSignature {
+                source: closure_source,
+                target: i64_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+        let callable_signature = declare_i64_callable_protocol(&mut module, helper, 1);
+        let closure_site = module.graph.add_node(
+            MonoCatNode::CatCurry {
+                func: helper,
+                captures: smallvec::smallvec![BoundId::from_u32(0)],
+            },
+            SourceAnchor::default(),
+        );
+        let caller = module.definitions.push(MonoCatDefinition {
+            name: "edge.caller".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 1,
+            root: closure_site,
+            signature: Some(crate::lir::types::ConcreteMorphismSignature {
+                source: i64_structure,
+                target: closure_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+        let callable_output = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(callable_signature));
+        module.callable_signatures.outputs_by_definition[caller] = Some(callable_output);
+
+        let signed = UnclassifiedMonoCatModule { module, structures }
+            .into_signed()
+            .unwrap();
+        let mut mono = RepresentationClassifier::classify(signed).unwrap();
+        let component_representations = [
+            mono.representations.builtins.machine_i64,
+            mono.representations.builtins.boolean,
+            mono.representations.builtins.function_ref,
+            mono.representations.builtins.managed_environment,
+        ];
+        let aggregate = mono
+            .representations
+            .push_aggregate(
+                smallvec::smallvec![
+                    LirType::I64,
+                    LirType::Bool,
+                    LirType::FunctionRef,
+                    LirType::EnvironmentRef,
+                ],
+                &component_representations,
+                crate::lir::module::OwnershipClass::Managed,
+                &mono.selected_target.layout,
+            )
+            .unwrap();
+        let signature = mono.module.definitions[helper].signature.clone().unwrap();
+        let abi = mono.function_abis[helper].clone().unwrap();
+        let mut function = LirFunction::new_declared(
+            helper,
+            "edge.test".into(),
+            signature,
+            abi,
+            SourceAnchor::default(),
+        );
+        let declarations = FunctionDeclarations {
+            by_def: SecondaryMap::new(),
+            abi_by_def: SecondaryMap::new(),
+            abi_by_callable: SecondaryMap::new(),
+        };
+        let mut context = FunctionLoweringContext {
+            mono: &mono,
+            definition: helper,
+            declarations: &declarations,
+            builder: LirFunctionBuilder::new(&mut function),
+        };
+        let left_block = context.builder.create_block();
+        let right_block = context.builder.create_block();
+        let destination = context.builder.create_block();
+
+        let left_atom = context
+            .builder
+            .function_mut()
+            .ownership_provenance
+            .create_borrowed_atom(
+                aggregate,
+                BorrowRoot::ExternalParameter { parameter: 0 },
+                None,
+                BorrowOrigin::Parameter { parameter: 0 },
+            );
+        let right_atom = context
+            .builder
+            .function_mut()
+            .ownership_provenance
+            .create_borrowed_atom(
+                aggregate,
+                BorrowRoot::ExternalParameter { parameter: 1 },
+                None,
+                BorrowOrigin::Parameter { parameter: 1 },
+            );
+        let append_bundle = |context: &mut FunctionLoweringContext<'_, '_>, block, atom| {
+            let values = component_representations
+                .iter()
+                .copied()
+                .zip([
+                    LirType::I64,
+                    LirType::Bool,
+                    LirType::FunctionRef,
+                    LirType::EnvironmentRef,
+                ])
+                .map(|(representation, ty)| {
+                    context.builder.append_block_parameter(
+                        block,
+                        representation,
+                        ty,
+                        SourceAnchor::default(),
+                    )
+                })
+                .collect::<SmallVec<_>>();
+            context.new_bundle_with_atom(values, aggregate, Some(atom))
+        };
+        let left = append_bundle(&mut context, left_block, left_atom);
+        let right = append_bundle(&mut context, right_block, right_atom);
+        let original_left = left.values.clone();
+        let original_right = right.values.clone();
+        let (left_exit, left, right_exit, right, phi) = context
+            .normalize_join_bundles(
+                left_block,
+                left,
+                right_block,
+                right,
+                destination,
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        let phi = phi.unwrap();
+        let join_values = left
+            .values
+            .iter()
+            .copied()
+            .map(|value| {
+                context.append_block_parameter_like(destination, value, SourceAnchor::default())
+            })
+            .collect::<SmallVec<_>>();
+        let _join = context.new_bundle_with_atom(join_values, aggregate, Some(phi));
+        for (block, value) in [(left_exit, &left), (right_exit, &right)] {
+            context
+                .builder
+                .terminate(
+                    block,
+                    crate::lir::inst::Terminator::Jump {
+                        target: destination,
+                        args: value.values.clone(),
+                    },
+                    SourceAnchor::default(),
+                )
+                .unwrap();
+        }
+
+        let OwnershipAtomOrigin::Borrowed {
+            region: shared_region,
+        } = context.builder.function().ownership_provenance.atoms[left_atom].origin
+        else {
+            unreachable!()
+        };
+        let shared_left_atom = context
+            .builder
+            .function_mut()
+            .ownership_provenance
+            .create_borrowed_atom_for_region(aggregate, shared_region);
+        let shared_right_atom = context
+            .builder
+            .function_mut()
+            .ownership_provenance
+            .create_borrowed_atom_for_region(aggregate, shared_region);
+        let shared_left_block = context.builder.create_block();
+        let shared_right_block = context.builder.create_block();
+        let shared_destination = context.builder.create_block();
+        let shared_left = append_bundle(&mut context, shared_left_block, shared_left_atom);
+        let shared_right = append_bundle(&mut context, shared_right_block, shared_right_atom);
+        let plans_before_same_region = context
+            .builder
+            .function()
+            .ownership_provenance
+            .edge_plans
+            .len();
+        let (same_left_exit, _, same_right_exit, _, same_atom) = context
+            .normalize_join_bundles(
+                shared_left_block,
+                shared_left,
+                shared_right_block,
+                shared_right,
+                shared_destination,
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        assert_eq!(same_left_exit, shared_left_block);
+        assert_eq!(same_right_exit, shared_right_block);
+        assert!(matches!(
+            context
+                .builder
+                .function()
+                .ownership_provenance
+                .atoms[same_atom.unwrap()]
+                .origin,
+            OwnershipAtomOrigin::Borrowed { region } if region == shared_region
+        ));
+        assert_eq!(
+            context
+                .builder
+                .function()
+                .ownership_provenance
+                .edge_plans
+                .len(),
+            plans_before_same_region
+        );
+
+        let function = context.builder.function();
+        assert_eq!(function.ownership_provenance.edge_plans.len(), 2);
+        assert_eq!(
+            function
+                .blocks
+                .iter()
+                .filter(|(_, block)| matches!(
+                    block.origin,
+                    crate::lir::function::BlockOrigin::OwnershipTrampoline { .. }
+                ))
+                .count(),
+            2
+        );
+        for (original_block, original, trampoline, promoted) in [
+            (left_block, &original_left, left_exit, &left.values),
+            (right_block, &original_right, right_exit, &right.values),
+        ] {
+            assert!(function.blocks[original_block].instructions.is_empty());
+            let retain_count = function.blocks[trampoline]
+                .instructions
+                .iter()
+                .filter(|instruction| {
+                    matches!(
+                        function.instructions[**instruction].operation,
+                        Instruction::Retain { .. }
+                    )
+                })
+                .count();
+            assert_eq!(retain_count, 1);
+            let trampoline_parameters = &function.blocks[trampoline].params;
+            assert_eq!(trampoline_parameters.len(), original.len());
+            assert_eq!(&promoted[..3], &trampoline_parameters[..3]);
+            assert_ne!(promoted[3], trampoline_parameters[3]);
+            let crate::lir::inst::Terminator::Jump { target, args } = &function.blocks
+                [original_block]
+                .terminator
+                .as_ref()
+                .unwrap()
+                .operation
+            else {
+                panic!("original edge did not target its trampoline")
+            };
+            assert_eq!(*target, trampoline);
+            assert_eq!(args, original);
+        }
+        for plan in &function.ownership_provenance.edge_plans {
+            assert_eq!(plan.destination, destination);
+            assert!(matches!(
+                plan.actions.as_slice(),
+                [
+                    EdgeOwnershipAction::PromoteBorrowToOwned {
+                        destination_parameter: 3,
+                        ..
+                    },
+                    EdgeOwnershipAction::MoveOwnedIntoPhi {
+                        destination_parameter: 3,
+                        result_phi,
+                        ..
+                    }
+                ] if *result_phi == phi
+            ));
+        }
+        crate::lir::ownership_validator::OwnershipValidator::validate_edge_plans(function).unwrap();
+
+        let function = context.builder.function_mut();
+        let EdgeOwnershipAction::PromoteBorrowToOwned {
+            destination_parameter,
+            ..
+        } = &mut function.ownership_provenance.edge_plans[0].actions[0]
+        else {
+            unreachable!()
+        };
+        *destination_parameter = u16::MAX;
+        let EdgeOwnershipAction::MoveOwnedIntoPhi {
+            destination_parameter,
+            ..
+        } = &mut function.ownership_provenance.edge_plans[0].actions[1]
+        else {
+            unreachable!()
+        };
+        *destination_parameter = u16::MAX;
+        let error =
+            crate::lir::ownership_validator::OwnershipValidator::validate_edge_plans(function)
+                .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("invalid destination-parameter mapping")
+        );
     }
 
     fn lower_single_root(graph: MonoCatGraph, root: MonoCatId) -> LirModule {

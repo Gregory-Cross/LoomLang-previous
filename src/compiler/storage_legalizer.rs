@@ -8,7 +8,7 @@ use crate::lir::backend_legal::{
     StackEnvironmentSlotLayout, StaticEnvironment,
 };
 use crate::lir::function::{
-    FunctionOrigin, NativeEnvironmentOrigin, ValueDefinition, ValueOwnership,
+    BlockOrigin, FunctionOrigin, NativeEnvironmentOrigin, ValueDefinition, ValueOwnership,
 };
 use crate::lir::ids::{
     AbiSignatureId, BackendBlockId, BackendInstId, BackendValueId, BlockId, InstId, LirFunctionId,
@@ -130,7 +130,252 @@ pub fn legalize_backend_ownership_cfg(
 ) -> Result<(), LegalizationError> {
     refresh_backend_provenance(module)?;
     for (_, function) in module.functions.iter() {
+        validate_declared_edge_plans(function)?;
         validate_existing_retain_placement(function)?;
+    }
+    Ok(())
+}
+
+fn validate_declared_edge_plans(function: &BackendLegalFunction) -> Result<(), LegalizationError> {
+    use crate::lir::backend_legal::{BackendBlockOrigin, BackendDeclaredEdgeAction};
+
+    let mut predecessor_counts = HashMap::<BackendBlockId, usize>::new();
+    for (_, block) in function.blocks.iter() {
+        if let Some(terminator) = &block.terminator {
+            for (successor, _) in backend_successor_edges(terminator) {
+                *predecessor_counts.entry(successor).or_default() += 1;
+            }
+        }
+    }
+
+    let mut planned_edges = HashSet::new();
+    for plan in &function.declared_edge_plans {
+        if !planned_edges.insert((plan.original_source, plan.successor_ordinal)) {
+            return Err(LegalizationError::Internal(
+                "one original CFG edge has more than one declared ownership plan".into(),
+            ));
+        }
+        let promotions = plan
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                BackendDeclaredEdgeAction::PromoteBorrowToOwned { .. } => Some(action),
+                BackendDeclaredEdgeAction::MoveOwnedIntoPhi { .. } => None,
+            })
+            .collect::<Vec<_>>();
+        if promotions.is_empty() {
+            if plan.trampoline.is_some() {
+                return Err(LegalizationError::Internal(
+                    "move-only edge plan unexpectedly owns a trampoline".into(),
+                ));
+            }
+            let source_terminator = function.blocks[plan.original_source]
+                .terminator
+                .as_ref()
+                .ok_or_else(|| {
+                    LegalizationError::Internal("edge-plan source is unterminated".into())
+                })?;
+            let source_edges = backend_successor_edges(source_terminator);
+            let (target, arguments) = source_edges
+                .get(usize::from(plan.successor_ordinal))
+                .copied()
+                .ok_or_else(|| {
+                    LegalizationError::Internal("edge plan has an invalid successor ordinal".into())
+                })?;
+            if target != plan.destination
+                || arguments.len() != function.blocks[plan.destination].params.len()
+            {
+                return Err(LegalizationError::Internal(
+                    "move-only edge plan does not match its destination payload".into(),
+                ));
+            }
+            for action in plan.actions.iter() {
+                let BackendDeclaredEdgeAction::MoveOwnedIntoPhi {
+                    source_atom,
+                    result_phi,
+                    destination_parameter,
+                } = *action
+                else {
+                    unreachable!()
+                };
+                let parameter = usize::from(destination_parameter);
+                let source = arguments.get(parameter).copied().ok_or_else(|| {
+                    LegalizationError::Internal(
+                        "ownership phi has an invalid destination parameter".into(),
+                    )
+                })?;
+                let destination = function.blocks[plan.destination]
+                    .params
+                    .get(parameter)
+                    .copied()
+                    .ok_or_else(|| {
+                        LegalizationError::Internal(
+                            "ownership phi has an invalid destination parameter".into(),
+                        )
+                    })?;
+                if function.values[source].ownership_atom.expand() != Some(source_atom)
+                    || function.values[destination].ownership_atom.expand() != Some(result_phi)
+                {
+                    return Err(LegalizationError::Internal(
+                        "move-only ownership phi disagrees with its edge payload".into(),
+                    ));
+                }
+            }
+            continue;
+        }
+        let trampoline = plan.trampoline.ok_or_else(|| {
+            LegalizationError::Internal("borrow-promotion edge plan has no trampoline".into())
+        })?;
+        if function.blocks[trampoline].origin
+            != (BackendBlockOrigin::OwnershipTrampoline {
+                original_source: plan.original_source,
+                successor_ordinal: plan.successor_ordinal,
+                destination: plan.destination,
+            })
+        {
+            return Err(LegalizationError::Internal(
+                "ownership trampoline origin disagrees with its edge plan".into(),
+            ));
+        }
+        if predecessor_counts.get(&trampoline).copied().unwrap_or(0) != 1 {
+            return Err(LegalizationError::Internal(
+                "ownership trampoline must have exactly one predecessor".into(),
+            ));
+        }
+        let source_terminator = function.blocks[plan.original_source]
+            .terminator
+            .as_ref()
+            .ok_or_else(|| {
+                LegalizationError::Internal("edge-plan source is unterminated".into())
+            })?;
+        let source_edges = backend_successor_edges(source_terminator);
+        let (source_target, source_arguments) = source_edges
+            .get(usize::from(plan.successor_ordinal))
+            .copied()
+            .ok_or_else(|| {
+                LegalizationError::Internal("edge plan has an invalid successor ordinal".into())
+            })?;
+        if source_target != trampoline {
+            return Err(LegalizationError::Internal(
+                "planned source edge does not target its ownership trampoline".into(),
+            ));
+        }
+        let trampoline_terminator =
+            function.blocks[trampoline]
+                .terminator
+                .as_ref()
+                .ok_or_else(|| {
+                    LegalizationError::Internal("ownership trampoline is unterminated".into())
+                })?;
+        let trampoline_edges = backend_successor_edges(trampoline_terminator);
+        let [(destination, destination_arguments)] = trampoline_edges.as_slice() else {
+            return Err(LegalizationError::Internal(
+                "ownership trampoline must have exactly one successor".into(),
+            ));
+        };
+        if *destination != plan.destination
+            || destination_arguments.len() != function.blocks[plan.destination].params.len()
+            || source_arguments.len() != function.blocks[trampoline].params.len()
+        {
+            return Err(LegalizationError::Internal(
+                "ownership trampoline does not preserve the complete edge argument shape".into(),
+            ));
+        }
+
+        let mut promoted_parameters = HashSet::new();
+        for promotion in promotions {
+            let BackendDeclaredEdgeAction::PromoteBorrowToOwned {
+                source_value,
+                source_atom,
+                retained_value,
+                result_atom,
+                destination_parameter,
+                ..
+            } = *promotion
+            else {
+                unreachable!()
+            };
+            let parameter = usize::from(destination_parameter);
+            if !promoted_parameters.insert(parameter)
+                || source_arguments.get(parameter).copied() != Some(source_value)
+                || function.values[source_value].ownership_atom.expand() != Some(source_atom)
+                || destination_arguments.get(parameter).copied() != Some(retained_value)
+                || function.values[retained_value].ownership_atom.expand() != Some(result_atom)
+            {
+                return Err(LegalizationError::Internal(
+                    "edge promotion does not replace exactly its planned destination parameter"
+                        .into(),
+                ));
+            }
+            let instruction = match function.values[retained_value].definition {
+                BackendValueDefinition::InstructionResult { instruction, .. } => instruction,
+                BackendValueDefinition::BlockParameter { .. } => {
+                    return Err(LegalizationError::Internal(
+                        "edge retain result is not an instruction result".into(),
+                    ));
+                }
+            };
+            if !function.blocks[trampoline]
+                .instructions
+                .contains(&instruction)
+                || !matches!(
+                    function.instructions[instruction].operation,
+                    BackendInstruction::Retain { value }
+                        if function.blocks[trampoline].params.get(parameter).copied() == Some(value)
+                )
+            {
+                return Err(LegalizationError::Internal(
+                    "planned edge retain is not materialized in its trampoline".into(),
+                ));
+            }
+            let phi = plan.actions.iter().find_map(|action| match action {
+                BackendDeclaredEdgeAction::MoveOwnedIntoPhi {
+                    source_atom,
+                    result_phi,
+                    destination_parameter: phi_parameter,
+                } if *source_atom == result_atom && *phi_parameter == destination_parameter => {
+                    Some(*result_phi)
+                }
+                _ => None,
+            });
+            let phi = phi.ok_or_else(|| {
+                LegalizationError::Internal(
+                    "edge retain has no matching transfer into an ownership phi".into(),
+                )
+            })?;
+            let destination_value = function.blocks[plan.destination].params[parameter];
+            if function.values[destination_value].ownership_atom.expand() != Some(phi) {
+                return Err(LegalizationError::Internal(
+                    "join parameter does not own the planned ownership-phi atom".into(),
+                ));
+            }
+        }
+
+        for (index, (parameter, argument)) in function.blocks[trampoline]
+            .params
+            .iter()
+            .zip(destination_arguments.iter())
+            .enumerate()
+        {
+            if !promoted_parameters.contains(&index) && parameter != argument {
+                return Err(LegalizationError::Internal(
+                    "ownership trampoline changed an unrelated SSA argument".into(),
+                ));
+            }
+        }
+    }
+
+    for (block, data) in function.blocks.iter() {
+        if matches!(data.origin, BackendBlockOrigin::OwnershipTrampoline { .. })
+            && !function
+                .declared_edge_plans
+                .iter()
+                .any(|plan| plan.trampoline == Some(block))
+        {
+            return Err(LegalizationError::Internal(
+                "ownership trampoline has no explicit edge-promotion plan".into(),
+            ));
+        }
     }
     Ok(())
 }
@@ -183,14 +428,16 @@ fn validate_existing_retain_placement(
                 .any(|binding| binding.operands.contains(&result));
             let planned_edge_promotion = edges.len() == 1
                 && result_atom.is_some_and(|result_atom| {
-                    function.provenance_dataflow.edge_plans.iter().any(|plan| {
-                        plan.predecessor == block_id
-                            && plan.successor_ordinal == 0
+                    function.declared_edge_plans.iter().any(|plan| {
+                        plan.trampoline == Some(block_id)
                             && plan.actions.iter().any(|action| {
                                 matches!(
                                     action,
-                                    crate::lir::backend_legal::BackendEdgeOwnershipAction::MoveIntoPhi { source, .. }
-                                        if *source == result_atom
+                                    crate::lir::backend_legal::BackendDeclaredEdgeAction::PromoteBorrowToOwned {
+                                        retained_value,
+                                        result_atom: planned_atom,
+                                        ..
+                                    } if *retained_value == result && *planned_atom == result_atom
                                 )
                             })
                     })
@@ -319,6 +566,25 @@ fn lower_function(
     for (old_block, _) in source.blocks.iter() {
         maps.blocks[old_block] = Some(output.blocks.push(BackendBlock::new()));
     }
+    for (old_block, block) in source.blocks.iter() {
+        let new_block = maps.blocks[old_block].expect("all blocks are declared");
+        output.blocks[new_block].origin = match block.origin {
+            BlockOrigin::Semantic => crate::lir::backend_legal::BackendBlockOrigin::Semantic,
+            BlockOrigin::OwnershipTrampoline {
+                original_edge,
+                destination,
+            } => crate::lir::backend_legal::BackendBlockOrigin::OwnershipTrampoline {
+                original_source: maps.blocks[original_edge.source]
+                    .expect("trampoline source block is declared"),
+                successor_ordinal: original_edge.successor_ordinal,
+                destination: maps.blocks[destination]
+                    .expect("trampoline destination block is declared"),
+            },
+            BlockOrigin::CleanupPad { plan } => {
+                crate::lir::backend_legal::BackendBlockOrigin::CleanupPad { plan }
+            }
+        };
+    }
     output.entry_block = source.entry_block.and_then(|entry| maps.blocks[entry]);
 
     for (old_block, block) in source.blocks.iter() {
@@ -371,7 +637,118 @@ fn lower_function(
             .map(|terminator| translate_terminator(&terminator.operation, &maps))
             .transpose()?;
     }
+    materialize_declared_edge_plans(source, &maps, &mut output)?;
     Ok(output)
+}
+
+fn materialize_declared_edge_plans(
+    source: &crate::lir::function::LirFunction,
+    maps: &FunctionMaps,
+    output: &mut BackendLegalFunction,
+) -> Result<(), LegalizationError> {
+    use crate::lir::provenance::EdgeOwnershipAction;
+
+    for plan in &source.ownership_provenance.edge_plans {
+        let original_source = maps.blocks[plan.edge.source].ok_or_else(|| {
+            LegalizationError::Internal("edge plan source block was not lowered".into())
+        })?;
+        let destination = maps.blocks[plan.destination].ok_or_else(|| {
+            LegalizationError::Internal("edge plan destination block was not lowered".into())
+        })?;
+        let trampoline = output.blocks.iter().find_map(|(block, data)| {
+            matches!(
+                data.origin,
+                crate::lir::backend_legal::BackendBlockOrigin::OwnershipTrampoline {
+                    original_source: source,
+                    successor_ordinal,
+                    destination: target,
+                } if source == original_source
+                    && successor_ordinal == plan.edge.successor_ordinal
+                    && target == destination
+            )
+            .then_some(block)
+        });
+        let actions = plan
+            .actions
+            .iter()
+            .map(|action| match *action {
+                EdgeOwnershipAction::PromoteBorrowToOwned {
+                    source_bundle,
+                    source_atom,
+                    source_region,
+                    result_atom,
+                    destination_parameter,
+                } => {
+                    let source_value = source.ownership_provenance.bundles[source_bundle]
+                        .values
+                        .get(usize::from(destination_parameter))
+                        .and_then(|value| maps.values[*value])
+                        .ok_or_else(|| {
+                            LegalizationError::Internal(
+                                "edge promotion source component was not lowered".into(),
+                            )
+                        })?;
+                    let trampoline = trampoline.ok_or_else(|| {
+                        LegalizationError::Internal(
+                            "edge promotion has no generated ownership trampoline".into(),
+                        )
+                    })?;
+                    let retained_values = output.blocks[trampoline]
+                        .instructions
+                        .iter()
+                        .flat_map(|instruction| output.instructions[*instruction].results.iter())
+                        .copied()
+                        .filter(|value| {
+                            output.values[*value].ownership_atom.expand() == Some(result_atom)
+                        })
+                        .collect::<Vec<_>>();
+                    let [retained_value] = retained_values.as_slice() else {
+                        return Err(LegalizationError::Internal(
+                            "edge promotion must materialize exactly one retained value".into(),
+                        ));
+                    };
+                    Ok(
+                        crate::lir::backend_legal::BackendDeclaredEdgeAction::PromoteBorrowToOwned {
+                            source_value,
+                            source_atom,
+                            source_region,
+                            retained_value: *retained_value,
+                            result_atom,
+                            destination_parameter,
+                        },
+                    )
+                }
+                EdgeOwnershipAction::MoveOwnedIntoPhi {
+                    source_atom,
+                    result_phi,
+                    destination_parameter,
+                } => Ok(
+                    crate::lir::backend_legal::BackendDeclaredEdgeAction::MoveOwnedIntoPhi {
+                        source_atom,
+                        result_phi,
+                        destination_parameter,
+                    },
+                ),
+            })
+            .collect::<Result<Vec<_>, LegalizationError>>()?;
+        output
+            .declared_edge_plans
+            .push(crate::lir::backend_legal::BackendDeclaredEdgePlan {
+                original_source,
+                successor_ordinal: plan.edge.successor_ordinal,
+                trampoline,
+                destination,
+                actions: actions.into_boxed_slice(),
+            });
+    }
+    output.declared_edge_plans.sort_by_key(|plan| {
+        (
+            plan.original_source.as_u32(),
+            plan.successor_ordinal,
+            plan.destination.as_u32(),
+        )
+    });
+    Ok(())
 }
 
 pub fn refresh_backend_provenance(

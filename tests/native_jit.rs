@@ -1374,6 +1374,7 @@ fn ownership_legalizer_rejects_unplanned_edge_retain_and_preserves_block_wide_re
     assert_eq!(condition_instruction, actual_condition);
 
     let then_block = function.blocks.push(BackendBlock {
+        origin: Loom::lir::backend_legal::BackendBlockOrigin::Semantic,
         params: smallvec::smallvec![],
         instructions: vec![],
         terminator: Some(BackendTerminator::Unreachable),
@@ -1391,6 +1392,7 @@ fn ownership_legalizer_rejects_unplanned_edge_retain_and_preserves_block_wide_re
     });
     function.blocks[then_block].params.push(retained_parameter);
     let else_block = function.blocks.push(BackendBlock {
+        origin: Loom::lir::backend_legal::BackendBlockOrigin::Semantic,
         params: smallvec::smallvec![],
         instructions: vec![],
         terminator: Some(BackendTerminator::Unreachable),
@@ -1661,6 +1663,7 @@ fn jit_propagates_trap_status_through_recursive_call_static() {
     );
 
     let base_block = function.blocks.push(BackendBlock {
+        origin: Loom::lir::backend_legal::BackendBlockOrigin::Semantic,
         params: smallvec::smallvec![],
         instructions: vec![base_one_inst, base_zero_inst, divide_inst],
         terminator: Some(BackendTerminator::Return {
@@ -1668,6 +1671,7 @@ fn jit_propagates_trap_status_through_recursive_call_static() {
         }),
     });
     let recursive_block = function.blocks.push(BackendBlock {
+        origin: Loom::lir::backend_legal::BackendBlockOrigin::Semantic,
         params: smallvec::smallvec![],
         instructions: vec![step_one_inst, decrement_inst, recursive_call_inst],
         terminator: Some(BackendTerminator::Return {

@@ -104,6 +104,7 @@ pub enum LirCallingConvention {
 }
 
 pub struct LirBlock {
+    pub origin: BlockOrigin,
     pub params: SmallVec<[ValueId; 4]>,
     pub instructions: Vec<InstId>,
     pub terminator: Option<TerminatorData>,
@@ -112,11 +113,24 @@ pub struct LirBlock {
 impl LirBlock {
     pub fn new() -> Self {
         Self {
+            origin: BlockOrigin::Semantic,
             params: SmallVec::new(),
             instructions: Vec::new(),
             terminator: None,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockOrigin {
+    Semantic,
+    OwnershipTrampoline {
+        original_edge: crate::lir::provenance::CfgEdgeId,
+        destination: BlockId,
+    },
+    CleanupPad {
+        plan: crate::lir::ids::CleanupPlanId,
+    },
 }
 
 pub struct ValueData {
