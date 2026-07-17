@@ -857,6 +857,13 @@ impl<'a> Interpreter<'a> {
                     return Err("Environment is not a RuntimeValue::Environment".to_string());
                 }
             }
+            Instruction::BorrowProjection { value } => {
+                frame.values[inst_data.results[0]] = Some(
+                    frame.values[*value]
+                        .clone()
+                        .ok_or_else(|| "Uninitialized borrow projection".to_string())?,
+                );
+            }
             Instruction::TakeOwnedCaptureForDrop { .. } => {
                 return Err(
                     "drop glue is executed by the RC runtime, not the LIR interpreter".into(),
@@ -1115,11 +1122,14 @@ mod tests {
         });
         module.closure_planning.plan_by_node[inner_node] = Some(inner_plan);
         module.closure_planning.plan_by_node[outer_node] = Some(outer_plan);
+        let schema_target =
+            crate::compiler::target_layout::fingerprint_layout(module.target_data_layout());
         let inner_schema = module
             .closure_planning
             .environment_schemas
             .push(EnvironmentSchema {
                 helper: helper_def,
+                target: schema_target,
                 payload_size: 0,
                 payload_alignment: 1,
                 fields: vec![],
@@ -1131,6 +1141,7 @@ mod tests {
             .environment_schemas
             .push(EnvironmentSchema {
                 helper: outer_helper_def,
+                target: schema_target,
                 payload_size: 8,
                 payload_alignment: 8,
                 fields: vec![EnvironmentSchemaField {

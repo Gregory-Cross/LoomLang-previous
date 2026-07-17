@@ -1,5 +1,7 @@
 use crate::compiler::lowering_plan::RepresentationId;
-use crate::compiler::target_layout::{LayoutError, TargetDataLayout, align_up};
+use crate::compiler::target_layout::{
+    LayoutError, TargetDataLayout, TargetLayoutFingerprint, align_up, fingerprint_layout,
+};
 use crate::lir::ids::{
     AbiSignatureId, CaptureFieldId, ClosureLayoutId, ClosurePlanId, ClosureSiteId, DropPlanId,
     EnvironmentSchemaId, StackEnvironmentSlot,
@@ -12,7 +14,7 @@ use crate::pcg::ids::{BoundId, DefId, MonoBinderId, MonoCatId};
 use crate::pcg::module::MonoCatModule;
 use crate::pcg::mono_cat_node::MonoCatNode;
 use cranelift_entity::{PrimaryMap, SecondaryMap};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallableKind {
@@ -76,6 +78,23 @@ pub struct CaptureSource {
     pub ownership: crate::lir::types::ParameterOwnership,
 }
 
+#[derive(Clone, Debug)]
+struct PendingLayoutComponent {
+    source_component: u16,
+    relative_offset: u32,
+    representation: RepresentationId,
+    ownership: FieldOwnership,
+}
+
+#[derive(Clone, Debug)]
+struct PendingLayoutUnit {
+    capture_index: usize,
+    logical_ordinal: u16,
+    alignment: u32,
+    stored_size: u32,
+    components: Vec<PendingLayoutComponent>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClosurePlan {
     pub site: ClosureSiteId,
@@ -105,6 +124,7 @@ pub struct EnvironmentSchemaField {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnvironmentSchema {
     pub helper: DefId,
+    pub target: TargetLayoutFingerprint,
     pub payload_size: u32,
     pub payload_alignment: u32,
     pub fields: Vec<EnvironmentSchemaField>,
@@ -387,6 +407,15 @@ pub enum ClosurePlanError {
     #[error(transparent)]
     Layout(#[from] LayoutError),
 
+    #[error("physical layout unit alignment {alignment} exceeds target maximum {maximum}")]
+    UnsupportedUnitAlignment { alignment: u32, maximum: u32 },
+
+    #[error("a closure cannot contain more than u16::MAX logical captures")]
+    TooManyLogicalCaptures,
+
+    #[error("invalid finalized environment schema: {0}")]
+    InvalidEnvironmentSchema(String),
+
     #[error("construction sites for helper {helper:?} disagree on the physical environment schema")]
     InconsistentHelperSchema { helper: DefId },
 }
@@ -513,9 +542,8 @@ impl ClosurePlanner {
                 owner_components
             };
             let mut captures = Vec::with_capacity(capture_sources.len());
+            let mut units = Vec::with_capacity(capture_sources.len());
             let mut fields = Vec::new();
-            let mut offset = 0;
-            let mut layout_alignment = 1;
 
             if preliminary_plan.binders.len() > capture_sources.len() {
                 return Err(ClosurePlanError::MissingCaptureRepresentation {
@@ -597,52 +625,100 @@ impl ClosurePlanner {
                 } else {
                     vec![(stored_representation, ownership.clone())]
                 };
-                let mut components = Vec::with_capacity(physical_components.len());
+                let mut unit_components = Vec::with_capacity(physical_components.len());
+                let mut unit_offset = 0u32;
+                let mut unit_alignment = 1u32;
                 for (source_component, (component_representation, component_ownership)) in
                     physical_components.into_iter().enumerate()
                 {
                     let metadata = representations.get(component_representation).ok_or(
                         ClosurePlanError::MissingRepresentation(component_representation),
                     )?;
-                    offset = align_up(offset, metadata.alignment)?;
-                    let field = CaptureFieldId::from_u32(fields.len() as u32);
-                    fields.push(ClosureField {
-                        capture: field,
-                        representation: component_representation,
-                        offset,
-                        ownership: component_ownership.clone(),
-                    });
-                    components.push(CaptureComponentPlan {
+                    unit_offset = align_up(unit_offset, metadata.alignment)?;
+                    unit_components.push(PendingLayoutComponent {
                         source_component: source_component as u16,
-                        field,
-                        offset,
+                        relative_offset: unit_offset,
                         representation: component_representation,
                         ownership: component_ownership,
                     });
-                    offset = offset
+                    unit_offset = unit_offset
                         .checked_add(metadata.size)
                         .ok_or(LayoutError::SizeOverflow)?;
-                    layout_alignment = layout_alignment.max(metadata.alignment);
+                    unit_alignment = unit_alignment.max(metadata.alignment);
                 }
-                let location = components
-                    .first()
-                    .map(|component| CaptureLocation::EnvironmentField {
-                        field: component.field,
-                        offset: component.offset,
-                    })
-                    .unwrap_or(CaptureLocation::Elided);
+                if unit_alignment > target.maximum_aggregate_alignment {
+                    return Err(ClosurePlanError::UnsupportedUnitAlignment {
+                        alignment: unit_alignment,
+                        maximum: target.maximum_aggregate_alignment,
+                    });
+                }
+                let stored_size = align_up(unit_offset, unit_alignment)?;
+                let capture_index = captures.len();
                 captures.push(CapturePlan {
                     binder,
                     source_component: source.input_component,
                     source_representation,
                     stored_representation,
                     mode,
-                    location,
-                    components,
+                    location: CaptureLocation::Elided,
+                    components: Vec::new(),
+                });
+                units.push(PendingLayoutUnit {
+                    capture_index,
+                    logical_ordinal: u16::try_from(index)
+                        .map_err(|_| ClosurePlanError::TooManyLogicalCaptures)?,
+                    alignment: unit_alignment,
+                    stored_size,
+                    components: unit_components,
                 });
             }
 
-            layout_alignment = layout_alignment.min(target.maximum_aggregate_alignment);
+            units.sort_by(|left, right| {
+                right
+                    .alignment
+                    .cmp(&left.alignment)
+                    .then_with(|| right.stored_size.cmp(&left.stored_size))
+                    .then_with(|| left.logical_ordinal.cmp(&right.logical_ordinal))
+            });
+            let mut offset = 0u32;
+            let mut layout_alignment = 1u32;
+            for unit in units {
+                offset = align_up(offset, unit.alignment)?;
+                let unit_base = offset;
+                let capture = &mut captures[unit.capture_index];
+                for component in unit.components {
+                    let component_offset = unit_base
+                        .checked_add(component.relative_offset)
+                        .ok_or(LayoutError::SizeOverflow)?;
+                    let field = CaptureFieldId::from_u32(fields.len() as u32);
+                    fields.push(ClosureField {
+                        capture: field,
+                        representation: component.representation,
+                        offset: component_offset,
+                        ownership: component.ownership.clone(),
+                    });
+                    capture.components.push(CaptureComponentPlan {
+                        source_component: component.source_component,
+                        field,
+                        offset: component_offset,
+                        representation: component.representation,
+                        ownership: component.ownership,
+                    });
+                }
+                capture.location = capture
+                    .components
+                    .first()
+                    .map(|component| CaptureLocation::EnvironmentField {
+                        field: component.field,
+                        offset: component.offset,
+                    })
+                    .unwrap_or(CaptureLocation::Elided);
+                offset = unit_base
+                    .checked_add(unit.stored_size)
+                    .ok_or(LayoutError::SizeOverflow)?;
+                layout_alignment = layout_alignment.max(unit.alignment);
+            }
+
             let payload_size = align_up(offset, layout_alignment)?;
             let layout = planning.layouts.push(PhysicalClosureLayout {
                 fields: fields.clone(),
@@ -686,20 +762,25 @@ impl ClosurePlanner {
             debug_assert_eq!(actual_id, expected_id);
         }
 
-        finalize_helper_schemas(&mut planning)?;
+        finalize_helper_schemas(&mut planning, representations, target)?;
         Ok((planning, binders))
     }
 }
 
-fn finalize_helper_schemas(planning: &mut ClosurePlanning) -> Result<(), ClosurePlanError> {
+fn finalize_helper_schemas(
+    planning: &mut ClosurePlanning,
+    representations: &RepresentationTable,
+    target: &TargetDataLayout,
+) -> Result<(), ClosurePlanError> {
     for (plan_id, plan) in planning.plans.iter() {
         let layout = &planning.layouts[plan.layout];
-        let mut logical_capture = 1u16;
         let mut fields = Vec::new();
-        for capture in &plan.captures {
+        for (index, capture) in plan.captures.iter().enumerate() {
             if capture.components.is_empty() {
                 continue;
             }
+            let logical_capture =
+                u16::try_from(index + 1).map_err(|_| ClosurePlanError::TooManyLogicalCaptures)?;
             for component in &capture.components {
                 fields.push(EnvironmentSchemaField {
                     logical_capture,
@@ -711,16 +792,15 @@ fn finalize_helper_schemas(planning: &mut ClosurePlanning) -> Result<(), Closure
                     offset: component.offset,
                 });
             }
-            logical_capture = logical_capture
-                .checked_add(1)
-                .expect("a closure cannot have more than u16::MAX physical captures");
         }
         let candidate = EnvironmentSchema {
             helper: plan.helper,
+            target: fingerprint_layout(target),
             payload_size: layout.payload_size,
             payload_alignment: layout.payload_alignment,
             fields,
         };
+        validate_environment_schema(&candidate, layout, representations, target)?;
         let schema_id = if let Some(existing_id) = planning.schema_by_helper[plan.helper] {
             if planning.environment_schemas[existing_id] != candidate {
                 return Err(ClosurePlanError::InconsistentHelperSchema {
@@ -734,6 +814,200 @@ fn finalize_helper_schemas(planning: &mut ClosurePlanning) -> Result<(), Closure
             id
         };
         planning.schema_by_plan[plan_id] = Some(schema_id);
+    }
+    Ok(())
+}
+
+/// Verifies the finalized, target-specific byte contract independently of the
+/// construction pass. Padding has no logical identity: every referenced byte
+/// belongs to exactly one typed field inside one physical capture unit.
+pub fn validate_environment_schema(
+    schema: &EnvironmentSchema,
+    layout: &PhysicalClosureLayout,
+    representations: &RepresentationTable,
+    target: &TargetDataLayout,
+) -> Result<(), ClosurePlanError> {
+    let invalid = |message: String| ClosurePlanError::InvalidEnvironmentSchema(message);
+    if schema.target != fingerprint_layout(target) {
+        return Err(invalid("target fingerprint mismatch".into()));
+    }
+    if schema.payload_size != layout.payload_size
+        || schema.payload_alignment != layout.payload_alignment
+    {
+        return Err(invalid("schema and physical layout disagree".into()));
+    }
+    crate::compiler::target_layout::validate_alignment(layout.payload_alignment)?;
+    if layout.payload_alignment > target.maximum_aggregate_alignment
+        || layout.payload_size % layout.payload_alignment != 0
+    {
+        return Err(invalid("invalid aggregate size or alignment".into()));
+    }
+
+    let mut layout_fields = HashMap::new();
+    let mut ranges = Vec::with_capacity(layout.fields.len());
+    for (index, field) in layout.fields.iter().enumerate() {
+        if field.capture.as_u32() != index as u32 {
+            return Err(invalid(
+                "capture field IDs are not dense physical ordinals".into(),
+            ));
+        }
+        let representation = representations.get(field.representation).ok_or(
+            ClosurePlanError::MissingRepresentation(field.representation),
+        )?;
+        if representation.is_zero_sized() || field.offset % representation.alignment != 0 {
+            return Err(invalid(format!(
+                "field {} has an invalid offset or zero-sized representation",
+                index
+            )));
+        }
+        let end = field
+            .offset
+            .checked_add(representation.size)
+            .ok_or(LayoutError::SizeOverflow)?;
+        if end > layout.payload_size {
+            return Err(invalid(format!("field {} exceeds the payload", index)));
+        }
+        ranges.push((field.offset, end));
+        layout_fields.insert(field.capture, field);
+    }
+    ranges.sort_unstable();
+    if ranges.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+        return Err(invalid("physical fields overlap".into()));
+    }
+
+    if schema.fields.len() != layout.fields.len() {
+        return Err(invalid("logical and physical field counts differ".into()));
+    }
+    let mut referenced = HashSet::new();
+    let mut grouped = BTreeMap::<u16, Vec<&EnvironmentSchemaField>>::new();
+    for field in &schema.fields {
+        let physical = layout_fields
+            .get(&field.field)
+            .ok_or_else(|| invalid("schema references a missing physical field".into()))?;
+        if !referenced.insert(field.field) {
+            return Err(invalid(
+                "schema references a physical field more than once".into(),
+            ));
+        }
+        if physical.representation != field.stored_representation || physical.offset != field.offset
+        {
+            return Err(invalid(
+                "schema field metadata disagrees with layout".into(),
+            ));
+        }
+        grouped
+            .entry(field.logical_capture)
+            .or_default()
+            .push(field);
+    }
+
+    #[derive(Clone, Copy)]
+    struct RecomputedUnit {
+        logical_capture: u16,
+        actual_base: u32,
+        alignment: u32,
+        stored_size: u32,
+    }
+
+    let mut units = Vec::with_capacity(grouped.len());
+    for (logical_capture, mut fields) in grouped {
+        fields.sort_by_key(|field| field.source_component);
+        if fields
+            .windows(2)
+            .any(|pair| pair[0].source_component == pair[1].source_component)
+        {
+            return Err(invalid("capture component paths are not unique".into()));
+        }
+        let source_representation = fields[0].source_representation;
+        if fields
+            .iter()
+            .any(|field| field.source_representation != source_representation)
+        {
+            return Err(invalid(
+                "one layout unit has multiple source representations".into(),
+            ));
+        }
+        let source = representations.get(source_representation).ok_or(
+            ClosurePlanError::MissingRepresentation(source_representation),
+        )?;
+        if source.kind.callable_signature().is_some() {
+            if fields.len() != 2
+                || fields[0].source_component != 0
+                || fields[1].source_component != 1
+                || fields[0].stored_representation != representations.builtins.function_ref
+                || fields[1].stored_representation != representations.builtins.managed_environment
+            {
+                return Err(invalid(
+                    "callable layout unit is not [FunctionRef, EnvironmentRef]".into(),
+                ));
+            }
+        } else if fields.len() != 1 || fields[0].source_component != 0 {
+            return Err(invalid(
+                "non-callable captures must remain one contiguous representation unit".into(),
+            ));
+        }
+
+        let mut relative = 0u32;
+        let mut alignment = 1u32;
+        let actual_base = fields
+            .iter()
+            .map(|field| field.offset)
+            .min()
+            .expect("a grouped capture has a field");
+        for field in fields {
+            let component = representations.get(field.stored_representation).ok_or(
+                ClosurePlanError::MissingRepresentation(field.stored_representation),
+            )?;
+            relative = align_up(relative, component.alignment)?;
+            if field.offset != actual_base + relative {
+                return Err(invalid(
+                    "capture components are not contiguous in representation order".into(),
+                ));
+            }
+            relative = relative
+                .checked_add(component.size)
+                .ok_or(LayoutError::SizeOverflow)?;
+            alignment = alignment.max(component.alignment);
+        }
+        let stored_size = align_up(relative, alignment)?;
+        if stored_size % alignment != 0 {
+            return Err(invalid(
+                "layout unit size is not alignment-normalized".into(),
+            ));
+        }
+        units.push(RecomputedUnit {
+            logical_capture,
+            actual_base,
+            alignment,
+            stored_size,
+        });
+    }
+
+    units.sort_by(|left, right| {
+        right
+            .alignment
+            .cmp(&left.alignment)
+            .then_with(|| right.stored_size.cmp(&left.stored_size))
+            .then_with(|| left.logical_capture.cmp(&right.logical_capture))
+    });
+    let mut cursor = 0u32;
+    let mut schema_alignment = 1u32;
+    for unit in units {
+        cursor = align_up(cursor, unit.alignment)?;
+        if cursor != unit.actual_base {
+            return Err(invalid(
+                "physical layout units are not canonically sorted".into(),
+            ));
+        }
+        cursor = cursor
+            .checked_add(unit.stored_size)
+            .ok_or(LayoutError::SizeOverflow)?;
+        schema_alignment = schema_alignment.max(unit.alignment);
+    }
+    if schema_alignment != layout.payload_alignment
+        || align_up(cursor, schema_alignment)? != layout.payload_size
+    {
+        return Err(invalid("schema tail padding is not canonical".into()));
     }
     Ok(())
 }
@@ -807,6 +1081,185 @@ mod tests {
     use crate::lir::module::RepresentationTable;
     use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
     use crate::pcg::module::{DefinitionKind, MonoCatDefinition};
+
+    fn finalized_capture_layout(
+        target: &TargetDataLayout,
+        representations: &RepresentationTable,
+        sources: Vec<CaptureSource>,
+    ) -> (ClosurePlanning, ClosurePlanId) {
+        let mut graph = MonoCatGraph::new();
+        let identity = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
+        let mut module = MonoCatModule::new(graph);
+        let helper = module.definitions.push(MonoCatDefinition {
+            name: "layout_helper".into(),
+            kind: DefinitionKind::Closure,
+            user_parameter_count: 1,
+            root: identity,
+            signature: None,
+            provenance: SourceAnchor::default(),
+        });
+        let captures = (0..sources.len())
+            .map(|index| BoundId::from_u32(index as u32))
+            .collect();
+        let site = module.graph.add_node(
+            MonoCatNode::CatCurry {
+                func: helper,
+                captures,
+            },
+            SourceAnchor::default(),
+        );
+        let owner = module.definitions.push(MonoCatDefinition {
+            name: "layout_owner".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: sources.len() as u16,
+            root: site,
+            signature: None,
+            provenance: SourceAnchor::default(),
+        });
+        let preliminary = ClosurePlanner::analyze(&module).unwrap();
+        let mut source_components = SecondaryMap::new();
+        source_components[owner] = Some(sources);
+        let (planning, _) =
+            ClosurePlanner::finalize(preliminary, &source_components, representations, target)
+                .unwrap();
+        let plan = planning.plan_by_node[site].unwrap();
+        (planning, plan)
+    }
+
+    #[test]
+    fn private_capture_units_sort_by_alignment_size_and_logical_ordinal() {
+        let target = TargetDataLayout::bootstrap_64();
+        let representations = RepresentationTable::bootstrap(&target).unwrap();
+        let sources = vec![
+            CaptureSource {
+                representation: representations.builtins.boolean,
+                input_component: 0,
+                ownership: crate::lir::types::ParameterOwnership::Trivial,
+            },
+            CaptureSource {
+                representation: representations.builtins.machine_i64,
+                input_component: 1,
+                ownership: crate::lir::types::ParameterOwnership::Trivial,
+            },
+            CaptureSource {
+                representation: representations.builtins.boolean,
+                input_component: 2,
+                ownership: crate::lir::types::ParameterOwnership::Trivial,
+            },
+        ];
+        let (first, first_plan) =
+            finalized_capture_layout(&target, &representations, sources.clone());
+        let (second, second_plan) = finalized_capture_layout(&target, &representations, sources);
+        let first_layout = &first.layouts[first.plans[first_plan].layout];
+        let second_layout = &second.layouts[second.plans[second_plan].layout];
+        assert_eq!(first_layout, second_layout);
+        assert_eq!(first_layout.payload_alignment, 8);
+        assert_eq!(first_layout.payload_size, 16);
+        assert_eq!(
+            first_layout
+                .fields
+                .iter()
+                .map(|field| field.offset)
+                .collect::<Vec<_>>(),
+            [0, 8, 9]
+        );
+        assert_eq!(first.plans[first_plan].captures[0].components[0].offset, 8);
+        assert_eq!(first.plans[first_plan].captures[1].components[0].offset, 0);
+        assert_eq!(first.plans[first_plan].captures[2].components[0].offset, 9);
+    }
+
+    #[test]
+    fn callable_capture_units_remain_contiguous_and_receive_tail_padding() {
+        let target = TargetDataLayout::bootstrap_64();
+        let mut representations = RepresentationTable::bootstrap(&target).unwrap();
+        let callable = representations
+            .push_callable(
+                crate::pcg::ids::CallableEntrySignatureId::from_u32(0),
+                &target,
+            )
+            .unwrap();
+        let sources = vec![
+            CaptureSource {
+                representation: representations.builtins.boolean,
+                input_component: 0,
+                ownership: crate::lir::types::ParameterOwnership::Trivial,
+            },
+            CaptureSource {
+                representation: callable,
+                input_component: 1,
+                ownership: crate::lir::types::ParameterOwnership::Borrowed,
+            },
+        ];
+        let (planning, plan_id) = finalized_capture_layout(&target, &representations, sources);
+        let plan = &planning.plans[plan_id];
+        let layout = &planning.layouts[plan.layout];
+        let callable = &plan.captures[1].components;
+        assert_eq!(callable.len(), 2);
+        assert_eq!(callable[0].offset, 0);
+        assert_eq!(callable[1].offset, target.pointer_size);
+        assert_eq!(plan.captures[0].components[0].offset, 16);
+        assert_eq!(layout.payload_size, 24);
+        assert_eq!(layout.payload_alignment, 8);
+        assert_eq!(planning.environment_schemas.len(), 1);
+        validate_environment_schema(
+            &planning.environment_schemas[planning.schema_by_plan[plan_id].unwrap()],
+            layout,
+            &representations,
+            &target,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn two_callable_units_sort_as_indivisible_pairs() {
+        let target = TargetDataLayout::bootstrap_64();
+        let mut representations = RepresentationTable::bootstrap(&target).unwrap();
+        let callable = representations
+            .push_callable(
+                crate::pcg::ids::CallableEntrySignatureId::from_u32(0),
+                &target,
+            )
+            .unwrap();
+        let sources = vec![
+            CaptureSource {
+                representation: callable,
+                input_component: 0,
+                ownership: crate::lir::types::ParameterOwnership::Borrowed,
+            },
+            CaptureSource {
+                representation: representations.builtins.boolean,
+                input_component: 1,
+                ownership: crate::lir::types::ParameterOwnership::Trivial,
+            },
+            CaptureSource {
+                representation: callable,
+                input_component: 2,
+                ownership: crate::lir::types::ParameterOwnership::Borrowed,
+            },
+        ];
+        let (planning, plan) = finalized_capture_layout(&target, &representations, sources);
+        let plan = &planning.plans[plan];
+        assert_eq!(
+            plan.captures[0]
+                .components
+                .iter()
+                .map(|component| component.offset)
+                .collect::<Vec<_>>(),
+            [0, 8]
+        );
+        assert_eq!(
+            plan.captures[2]
+                .components
+                .iter()
+                .map(|component| component.offset)
+                .collect::<Vec<_>>(),
+            [16, 24]
+        );
+        assert_eq!(plan.captures[1].components[0].offset, 32);
+        let layout = &planning.layouts[plan.layout];
+        assert_eq!(layout.payload_size, 40);
+        assert_eq!(layout.payload_alignment, 8);
+    }
 
     #[test]
     fn zst_capture_remains_logical_but_has_no_physical_field() {
@@ -968,13 +1421,19 @@ mod tests {
             provenance: SourceAnchor::default(),
         });
         let target = TargetDataLayout::bootstrap_64();
-        let representations = RepresentationTable::bootstrap(&target).unwrap();
+        let mut representations = RepresentationTable::bootstrap(&target).unwrap();
+        let callable = representations
+            .push_callable(
+                crate::pcg::ids::CallableEntrySignatureId::from_u32(0),
+                &target,
+            )
+            .unwrap();
         let preliminary = ClosurePlanner::analyze(&module).unwrap();
         let mut source_components = SecondaryMap::new();
         source_components[caller] = Some(vec![CaptureSource {
-            representation: representations.builtins.machine_i64,
+            representation: callable,
             input_component: 0,
-            ownership: crate::lir::types::ParameterOwnership::Trivial,
+            ownership: crate::lir::types::ParameterOwnership::Borrowed,
         }]);
         let (planning, _) =
             ClosurePlanner::finalize(preliminary, &source_components, &representations, &target)
@@ -986,6 +1445,30 @@ mod tests {
         assert_eq!(
             planning.schema_by_plan[planning.plan_by_node[direct_site].unwrap()],
             planning.schema_by_plan[planning.plan_by_node[escaping_site].unwrap()]
+        );
+        assert_ne!(direct_plan.layout, escaping_plan.layout);
+        assert_eq!(
+            planning.layouts[direct_plan.layout]
+                .fields
+                .iter()
+                .map(|field| (field.representation, field.offset))
+                .collect::<Vec<_>>(),
+            planning.layouts[escaping_plan.layout]
+                .fields
+                .iter()
+                .map(|field| (field.representation, field.offset))
+                .collect::<Vec<_>>()
+        );
+        assert!(planning.drop_plan(direct_plan.layout).is_none());
+        assert!(
+            planning
+                .drop_plan(escaping_plan.layout)
+                .is_some_and(|drop_plan| {
+                    matches!(
+                        drop_plan.actions.as_slice(),
+                        [DropAction::ReleaseField { .. }]
+                    )
+                })
         );
         assert!(planning.stack_slot(caller, direct_plan.site).is_some());
         assert_eq!(planning.layouts[direct_plan.layout].fields[0].offset, 0);

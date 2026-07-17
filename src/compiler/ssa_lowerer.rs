@@ -33,6 +33,7 @@ pub struct ValueBundle {
     pub values: SmallVec<[ValueId; 4]>,
     pub representation: RepresentationId,
     pub ownership_atom: PackedOption<OwnershipAtomId>,
+    pub field_atoms: SmallVec<[PackedOption<OwnershipAtomId>; 4]>,
 }
 
 fn callable_entry_signature(
@@ -535,16 +536,26 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 }
             }
         }
+        let field_atoms = values
+            .iter()
+            .map(|value| self.builder.function().values[*value].ownership_atom)
+            .collect::<SmallVec<_>>();
         let id = self
             .builder
             .function_mut()
             .ownership_provenance
-            .record_bundle(values.clone(), representation, ownership_atom);
+            .record_bundle_with_field_atoms(
+                values.clone(),
+                representation,
+                ownership_atom,
+                field_atoms.clone(),
+            );
         ValueBundle {
             id,
             values,
             representation,
             ownership_atom: ownership_atom.into(),
+            field_atoms,
         }
     }
 
@@ -565,6 +576,89 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         } else {
             self.new_bundle(values, representation)
         }
+    }
+
+    /// Projects a field from an aggregate without partially moving the
+    /// aggregate's ownership obligation. Managed results are borrows rooted
+    /// in the complete parent value; callers that need an independent owner
+    /// must retain that borrow explicitly.
+    fn project_bundle(
+        &mut self,
+        block: BlockId,
+        source: &ValueBundle,
+        mut values: SmallVec<[ValueId; 4]>,
+        representation: RepresentationId,
+        component: u16,
+    ) -> ValueBundle {
+        let shape = self.mono.representations.ownership_shape(representation);
+        if matches!(shape, OwnershipShape::Trivial) {
+            return self.new_bundle(values, representation);
+        }
+        if matches!(shape, OwnershipShape::ImmortalOnly) {
+            let atom = self
+                .builder
+                .function_mut()
+                .ownership_provenance
+                .create_static_atom(representation);
+            return self.new_bundle_with_atom(values, representation, Some(atom));
+        }
+        if matches!(shape, OwnershipShape::Composite { .. }) {
+            // A flattened aggregate may contain independently rooted fields.
+            // Preserve those exact identities until a whole-aggregate owner
+            // is explicitly constructed; do not invent one borrow root.
+            return self.new_bundle(values, representation);
+        }
+        let owner_atom = source
+            .field_atoms
+            .get(component as usize)
+            .and_then(|atom| atom.expand())
+            .or_else(|| source.ownership_atom.expand());
+        let Some(owner_atom) = owner_atom else {
+            return self.new_bundle(values, representation);
+        };
+        let owner_origin = self.builder.function().ownership_provenance.atoms[owner_atom].origin;
+        let inherited_root = match owner_origin {
+            OwnershipAtomOrigin::Borrowed { region } => {
+                Some(self.builder.function().ownership_provenance.regions[region].root)
+            }
+            _ => None,
+        };
+        let provenance = &mut self.builder.function_mut().ownership_provenance;
+        let atom = match owner_origin {
+            OwnershipAtomOrigin::ImmortalStatic => provenance.create_static_atom(representation),
+            OwnershipAtomOrigin::Owned { .. } => provenance.create_projection_borrowed_atom(
+                representation,
+                BorrowRoot::OwnedAtom(owner_atom),
+                None,
+                source.id,
+                component,
+            ),
+            OwnershipAtomOrigin::Borrowed { region } => provenance.create_projection_borrowed_atom(
+                representation,
+                inherited_root.expect("borrowed owner has a root"),
+                Some(region),
+                source.id,
+                component,
+            ),
+        };
+        for value in &mut values {
+            let data = &self.builder.function().values[*value];
+            if !matches!(
+                data.lir_type,
+                LirType::EnvironmentRef | LirType::DroppingEnvironmentRef
+            ) {
+                continue;
+            }
+            let aliases = self.builder.append_instruction(
+                block,
+                Instruction::BorrowProjection { value: *value },
+                &[data.representation],
+                &[data.lir_type],
+                SourceAnchor::default(),
+            );
+            *value = aliases[0];
+        }
+        self.new_bundle_with_atom(values, representation, Some(atom))
     }
 
     fn capture_bundle(
@@ -597,27 +691,23 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 provenance.create_static_atom(representation)
             }
             crate::lir::provenance::OwnershipAtomOrigin::Owned { .. } => provenance
-                .create_borrowed_atom(
+                .create_environment_field_borrowed_atom(
                     representation,
                     BorrowRoot::OwnedAtom(owner_atom),
                     None,
-                    BorrowOrigin::EnvironmentField {
-                        owner_atom,
-                        capture,
-                        component,
-                    },
+                    owner_atom,
+                    capture,
+                    component,
                 ),
             crate::lir::provenance::OwnershipAtomOrigin::Borrowed { region } => {
                 let root = provenance.regions[region].root;
-                provenance.create_borrowed_atom(
+                provenance.create_environment_field_borrowed_atom(
                     representation,
                     root,
                     Some(region),
-                    BorrowOrigin::EnvironmentField {
-                        owner_atom,
-                        capture,
-                        component,
-                    },
+                    owner_atom,
+                    capture,
+                    component,
                 )
             }
         };
@@ -1024,13 +1114,32 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             .iter()
             .map(|value| self.builder.function().values[*value].lir_type)
             .collect::<Vec<_>>();
+        let component_representations = values
+            .iter()
+            .map(|value| self.builder.function().values[*value].representation)
+            .collect::<Vec<_>>();
         self.mono
             .representations
             .entries
             .iter()
             .find_map(|(representation, data)| {
-                (data.kind.is_plain() && data.components.as_slice() == component_types.as_slice())
-                    .then_some(representation)
+                (data.kind.is_plain()
+                    && data.components.as_slice() == component_types.as_slice()
+                    && data.aggregate.as_ref().is_some_and(|aggregate| {
+                        aggregate.fields.as_slice() == component_representations.as_slice()
+                    }))
+                .then_some(representation)
+            })
+            .or_else(|| {
+                self.mono
+                    .representations
+                    .entries
+                    .iter()
+                    .find_map(|(representation, data)| {
+                        (data.kind.is_plain()
+                            && data.components.as_slice() == component_types.as_slice())
+                        .then_some(representation)
+                    })
             })
             .unwrap_or(self.builder.function().values[values[0]].representation)
     }
@@ -1855,7 +1964,14 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         .copied()
                         .collect();
                     let rep_id = self.bundle_representation(&fst_vals);
-                    let value = self.transport_bundle(&input, fst_vals, rep_id);
+                    let value = if self.mono.representations.entries[input.representation]
+                        .aggregate
+                        .is_some()
+                    {
+                        self.project_bundle(block, &input, fst_vals, rep_id, 0)
+                    } else {
+                        self.transport_bundle(&input, fst_vals, rep_id)
+                    };
                     Ok(FlowResult::Continues { block, value })
                 } else {
                     Err(LoweringError::Internal(
@@ -1881,7 +1997,16 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 } else if let Some(&last) = input.values.last() {
                     let snd_vals = smallvec::smallvec![last];
                     let rep_id = self.builder.function().values[last].representation;
-                    let value = self.transport_bundle(&input, snd_vals, rep_id);
+                    let component = self.mono.representations.entries[input.representation]
+                        .aggregate
+                        .as_ref()
+                        .and_then(|aggregate| aggregate.fields.len().checked_sub(1))
+                        .and_then(|component| u16::try_from(component).ok());
+                    let value = if let Some(component) = component {
+                        self.project_bundle(block, &input, snd_vals, rep_id, component)
+                    } else {
+                        self.transport_bundle(&input, snd_vals, rep_id)
+                    };
                     Ok(FlowResult::Continues { block, value })
                 } else {
                     Err(LoweringError::Internal(

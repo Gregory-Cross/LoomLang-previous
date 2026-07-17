@@ -100,10 +100,29 @@ pub struct RepresentationTable {
 pub struct Representation {
     pub kind: RepresentationKind,
     pub components: SmallVec<[LirType; 4]>,
+    /// Present for internal products. This retains semantic field identity and
+    /// a target-specific flat byte map even when the register form is a flat
+    /// list of SSA components.
+    pub aggregate: Option<AggregateRepresentation>,
     pub size: u32,
     pub alignment: u32,
     pub passing: PassingMode,
     pub ownership: OwnershipClass,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AggregateRepresentation {
+    pub fields: SmallVec<[RepresentationId; 4]>,
+    pub memory: Vec<RepresentationMemoryComponent>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepresentationMemoryComponent {
+    pub path: SmallVec<[u16; 4]>,
+    pub representation: RepresentationId,
+    pub ty: LirType,
+    pub offset: u32,
+    pub alignment: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -158,6 +177,7 @@ impl RepresentationTable {
         let zero_sized = entries.push(Representation {
             kind: RepresentationKind::PLAIN,
             components: SmallVec::new(),
+            aggregate: None,
             size: 0,
             alignment: 1,
             passing: PassingMode::ZeroSized,
@@ -222,6 +242,7 @@ impl RepresentationTable {
         Ok(entries.push(Representation {
             kind: RepresentationKind::PLAIN,
             components: smallvec::smallvec![ty],
+            aggregate: None,
             size: scalar.size,
             alignment: scalar.alignment,
             passing: PassingMode::Direct,
@@ -281,6 +302,152 @@ impl RepresentationTable {
         })
     }
 
+    /// Recomputes and verifies the target-specific byte contract for one
+    /// internal aggregate. Semantic component paths stay in source order even
+    /// when their indivisible physical units are sorted for alignment.
+    pub fn validate_aggregate(
+        &self,
+        id: RepresentationId,
+        target: &TargetDataLayout,
+    ) -> Result<(), LayoutError> {
+        let representation = self.entries.get(id).ok_or_else(|| {
+            LayoutError::InvalidAggregateLayout(format!("missing representation {id:?}"))
+        })?;
+        let Some(aggregate) = &representation.aggregate else {
+            return Err(LayoutError::InvalidAggregateLayout(format!(
+                "representation {id:?} is not an aggregate"
+            )));
+        };
+        let invalid = |message: &str| {
+            LayoutError::InvalidAggregateLayout(format!("representation {id:?}: {message}"))
+        };
+        if aggregate.fields.len() != representation.components.len()
+            || representation.alignment == 0
+            || !representation.alignment.is_power_of_two()
+            || representation.alignment > target.maximum_aggregate_alignment
+            || representation.size % representation.alignment != 0
+        {
+            return Err(invalid("invalid field shape, alignment, or tail padding"));
+        }
+
+        let mut paths = std::collections::HashSet::new();
+        let mut ranges = Vec::with_capacity(aggregate.memory.len());
+        for component in &aggregate.memory {
+            let Some(&field) = component.path.first() else {
+                return Err(invalid("empty memory path"));
+            };
+            if field as usize >= aggregate.fields.len() || !paths.insert(component.path.clone()) {
+                return Err(invalid("invalid or duplicate memory path"));
+            }
+            let scalar = self
+                .entries
+                .get(component.representation)
+                .ok_or_else(|| invalid("missing memory-component representation"))?;
+            if scalar.aggregate.is_some()
+                || scalar.kind.callable_signature().is_some()
+                || scalar.components.as_slice() != [component.ty]
+                || component.alignment != scalar.alignment
+                || component.offset % component.alignment != 0
+            {
+                return Err(invalid("non-scalar or misaligned memory component"));
+            }
+            let end = component
+                .offset
+                .checked_add(scalar.size)
+                .ok_or(LayoutError::SizeOverflow)?;
+            if end > representation.size {
+                return Err(invalid("memory component exceeds aggregate payload"));
+            }
+            ranges.push((component.offset, end));
+        }
+        ranges.sort_unstable();
+        if ranges.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+            return Err(invalid("memory components overlap"));
+        }
+
+        #[derive(Clone, Copy)]
+        struct Unit {
+            ordinal: u16,
+            base: u32,
+            size: u32,
+            alignment: u32,
+        }
+        let mut units = Vec::with_capacity(aggregate.fields.len());
+        for (field_index, field_representation) in aggregate.fields.iter().copied().enumerate() {
+            let field = &self.entries[field_representation];
+            let mut components = aggregate
+                .memory
+                .iter()
+                .filter(|component| component.path[0] as usize == field_index)
+                .collect::<Vec<_>>();
+            components.sort_by_key(|component| component.path.clone());
+            if field.is_zero_sized() {
+                if !components.is_empty() {
+                    return Err(invalid("zero-sized field has physical memory components"));
+                }
+                continue;
+            }
+            if components.is_empty() {
+                return Err(invalid("material field is absent from the memory map"));
+            }
+            if field.kind.callable_signature().is_some()
+                && !(components.len() == 2
+                    && components[0].path.as_slice() == [field_index as u16, 0]
+                    && components[1].path.as_slice() == [field_index as u16, 1]
+                    && components[0].representation == self.builtins.function_ref
+                    && components[1].representation == self.builtins.managed_environment
+                    && components[0].offset.checked_add(target.pointer_size)
+                        == Some(components[1].offset))
+            {
+                return Err(invalid(
+                    "callable field is not contiguous [FunctionRef, EnvironmentRef]",
+                ));
+            }
+            let base = components
+                .iter()
+                .map(|component| component.offset)
+                .min()
+                .expect("material aggregate field has components");
+            if components
+                .iter()
+                .any(|component| component.offset - base >= field.size)
+            {
+                return Err(invalid("component lies outside its representation unit"));
+            }
+            units.push(Unit {
+                ordinal: field_index as u16,
+                base,
+                size: align_up(field.size, field.alignment)?,
+                alignment: field.alignment,
+            });
+        }
+        units.sort_by(|left, right| {
+            right
+                .alignment
+                .cmp(&left.alignment)
+                .then_with(|| right.size.cmp(&left.size))
+                .then_with(|| left.ordinal.cmp(&right.ordinal))
+        });
+        let mut cursor = 0;
+        let mut aggregate_alignment = 1;
+        for unit in units {
+            cursor = align_up(cursor, unit.alignment)?;
+            if cursor != unit.base {
+                return Err(invalid("physical units are not canonically sorted"));
+            }
+            cursor = cursor
+                .checked_add(unit.size)
+                .ok_or(LayoutError::SizeOverflow)?;
+            aggregate_alignment = aggregate_alignment.max(unit.alignment);
+        }
+        if aggregate_alignment != representation.alignment
+            || align_up(cursor, aggregate_alignment)? != representation.size
+        {
+            return Err(invalid("aggregate tail padding is not canonical"));
+        }
+        Ok(())
+    }
+
     pub fn for_lir_type(&self, ty: LirType) -> RepresentationId {
         match ty {
             LirType::I64 => self.builtins.machine_i64,
@@ -307,24 +474,114 @@ impl RepresentationTable {
         if components.is_empty() {
             return Ok(self.builtins.zero_sized);
         }
+        if components.len() != component_representations.len() {
+            return Err(LayoutError::InvalidAggregateShape(
+                "logical component and representation counts differ",
+            ));
+        }
+
+        #[derive(Clone)]
+        struct PendingUnit {
+            ordinal: u16,
+            size: u32,
+            alignment: u32,
+            components: Vec<RepresentationMemoryComponent>,
+        }
+
+        let mut units = Vec::with_capacity(component_representations.len());
+        for (ordinal, component) in component_representations.iter().copied().enumerate() {
+            let representation =
+                self.entries
+                    .get(component)
+                    .ok_or(LayoutError::InvalidAggregateShape(
+                        "component representation is missing",
+                    ))?;
+            if representation.alignment > target.maximum_aggregate_alignment {
+                return Err(LayoutError::InvalidAggregateShape(
+                    "component alignment exceeds the target aggregate maximum",
+                ));
+            }
+            let ordinal = u16::try_from(ordinal)
+                .map_err(|_| LayoutError::InvalidAggregateShape("too many aggregate fields"))?;
+            let memory = if representation.kind.callable_signature().is_some() {
+                let function = target.scalar(&LirType::FunctionRef)?;
+                let environment = target.scalar(&LirType::EnvironmentRef)?;
+                let environment_offset = align_up(function.size, environment.alignment)?;
+                vec![
+                    RepresentationMemoryComponent {
+                        path: smallvec::smallvec![ordinal, 0],
+                        representation: self.builtins.function_ref,
+                        ty: LirType::FunctionRef,
+                        offset: 0,
+                        alignment: function.alignment,
+                    },
+                    RepresentationMemoryComponent {
+                        path: smallvec::smallvec![ordinal, 1],
+                        representation: self.builtins.managed_environment,
+                        ty: LirType::EnvironmentRef,
+                        offset: environment_offset,
+                        alignment: environment.alignment,
+                    },
+                ]
+            } else if let Some(aggregate) = &representation.aggregate {
+                aggregate
+                    .memory
+                    .iter()
+                    .cloned()
+                    .map(|mut field| {
+                        field.path.insert(0, ordinal);
+                        field
+                    })
+                    .collect()
+            } else {
+                vec![RepresentationMemoryComponent {
+                    path: smallvec::smallvec![ordinal],
+                    representation: component,
+                    ty: components[ordinal as usize],
+                    offset: 0,
+                    alignment: representation.alignment,
+                }]
+            };
+            units.push(PendingUnit {
+                ordinal,
+                size: align_up(representation.size, representation.alignment)?,
+                alignment: representation.alignment,
+                components: memory,
+            });
+        }
+        units.sort_by(|left, right| {
+            right
+                .alignment
+                .cmp(&left.alignment)
+                .then_with(|| right.size.cmp(&left.size))
+                .then_with(|| left.ordinal.cmp(&right.ordinal))
+        });
         let mut size = 0u32;
         let mut alignment = 1u32;
-        for component in component_representations {
-            let representation = self
-                .entries
-                .get(*component)
+        let mut memory = Vec::new();
+        for unit in units {
+            size = align_up(size, unit.alignment)?;
+            let base = size;
+            for mut component in unit.components {
+                component.offset = base
+                    .checked_add(component.offset)
+                    .ok_or(LayoutError::SizeOverflow)?;
+                memory.push(component);
+            }
+            size = base
+                .checked_add(unit.size)
                 .ok_or(LayoutError::SizeOverflow)?;
-            size = align_up(size, representation.alignment)?;
-            size = size
-                .checked_add(representation.size)
-                .ok_or(LayoutError::SizeOverflow)?;
-            alignment = alignment.max(representation.alignment);
+            alignment = alignment.max(unit.alignment);
         }
-        alignment = alignment.min(target.maximum_aggregate_alignment);
         size = align_up(size, alignment)?;
-        Ok(self.entries.push(Representation {
+        memory.sort_by_key(|component| component.path.clone());
+        let id = self.entries.push(Representation {
             kind: RepresentationKind::PLAIN,
             components,
+            aggregate: Some(AggregateRepresentation {
+                fields: component_representations.iter().copied().collect(),
+                memory,
+            }),
             size,
             alignment,
             passing: if component_representations.len() == 2 {
@@ -335,7 +592,9 @@ impl RepresentationTable {
                 PassingMode::Indirect
             },
             ownership,
-        }))
+        });
+        self.validate_aggregate(id, target)?;
+        Ok(id)
     }
 
     pub fn push_callable(
@@ -356,6 +615,7 @@ impl RepresentationTable {
         Ok(self.entries.push(Representation {
             kind: RepresentationKind::callable(entry_signature)?,
             components: smallvec::smallvec![LirType::FunctionRef, LirType::EnvironmentRef],
+            aggregate: None,
             size,
             alignment,
             passing: PassingMode::DirectPair,
@@ -393,5 +653,113 @@ mod callable_representation_tests {
         assert_eq!(table.entries[first].size, table.entries[second].size);
         assert_eq!(std::mem::size_of::<RepresentationKind>(), 4);
         assert_eq!(std::mem::size_of::<RepresentationKey>(), 8);
+    }
+
+    #[test]
+    fn callable_products_preserve_field_identity_and_flat_memory_paths() {
+        let target = TargetDataLayout::bootstrap_64();
+        let mut table = RepresentationTable::bootstrap(&target).unwrap();
+        let callable = table
+            .push_callable(CallableEntrySignatureId::from_u32(0), &target)
+            .unwrap();
+        let product = table
+            .push_aggregate(
+                smallvec::smallvec![LirType::EnvironmentRef, LirType::I64],
+                &[callable, table.builtins.machine_i64],
+                OwnershipClass::Managed,
+                &target,
+            )
+            .unwrap();
+        let representation = &table.entries[product];
+        let aggregate = representation.aggregate.as_ref().unwrap();
+        assert_eq!(
+            aggregate.fields.as_slice(),
+            [callable, table.builtins.machine_i64]
+        );
+        assert_eq!(representation.size, 24);
+        assert_eq!(representation.alignment, 8);
+        assert_eq!(
+            aggregate
+                .memory
+                .iter()
+                .map(|component| (component.path.clone(), component.ty, component.offset))
+                .collect::<Vec<_>>(),
+            [
+                (smallvec::smallvec![0, 0], LirType::FunctionRef, 0),
+                (smallvec::smallvec![0, 1], LirType::EnvironmentRef, 8),
+                (smallvec::smallvec![1], LirType::I64, 16),
+            ]
+        );
+    }
+
+    #[test]
+    fn small_scalar_before_callable_is_physically_sorted_without_changing_paths() {
+        let target = TargetDataLayout::bootstrap_64();
+        let mut table = RepresentationTable::bootstrap(&target).unwrap();
+        let i8_layout = target.scalar(&LirType::I8).unwrap();
+        let i8_representation = table.entries.push(Representation {
+            kind: RepresentationKind::PLAIN,
+            components: smallvec::smallvec![LirType::I8],
+            aggregate: None,
+            size: i8_layout.size,
+            alignment: i8_layout.alignment,
+            passing: PassingMode::Direct,
+            ownership: OwnershipClass::Trivial,
+        });
+        let callable = table
+            .push_callable(CallableEntrySignatureId::from_u32(0), &target)
+            .unwrap();
+        let product = table
+            .push_aggregate(
+                smallvec::smallvec![LirType::I8, LirType::EnvironmentRef],
+                &[i8_representation, callable],
+                OwnershipClass::Managed,
+                &target,
+            )
+            .unwrap();
+        let aggregate = table.entries[product].aggregate.as_ref().unwrap();
+        assert_eq!(
+            aggregate
+                .memory
+                .iter()
+                .map(|component| (component.path.clone(), component.offset))
+                .collect::<Vec<_>>(),
+            [
+                (smallvec::smallvec![0], 16),
+                (smallvec::smallvec![1, 0], 0),
+                (smallvec::smallvec![1, 1], 8),
+            ]
+        );
+        assert_eq!(table.entries[product].size, 24);
+    }
+
+    #[test]
+    fn product_fields_keep_distinct_callable_protocols() {
+        let target = TargetDataLayout::bootstrap_64();
+        let mut table = RepresentationTable::bootstrap(&target).unwrap();
+        let first = table
+            .push_callable(CallableEntrySignatureId::from_u32(0), &target)
+            .unwrap();
+        let second = table
+            .push_callable(CallableEntrySignatureId::from_u32(1), &target)
+            .unwrap();
+        let product = table
+            .push_aggregate(
+                smallvec::smallvec![LirType::EnvironmentRef, LirType::EnvironmentRef],
+                &[first, second],
+                OwnershipClass::Managed,
+                &target,
+            )
+            .unwrap();
+        assert_eq!(
+            table.entries[product]
+                .aggregate
+                .as_ref()
+                .unwrap()
+                .fields
+                .as_slice(),
+            [first, second]
+        );
+        assert_eq!(table.entries[product].size, 32);
     }
 }

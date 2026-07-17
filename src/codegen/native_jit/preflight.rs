@@ -113,7 +113,26 @@ fn validate_representations(source: &BackendLegalLirModule) -> NativeJitResult<(
             )));
         }
 
-        let (expected_size, expected_alignment) = if representation.components.is_empty() {
+        let (expected_size, expected_alignment) = if representation.aggregate.is_some() {
+            if representation.alignment == 0
+                || !representation.alignment.is_power_of_two()
+                || representation.alignment
+                    > source.selected_target.layout.maximum_aggregate_alignment
+                || representation.size % representation.alignment != 0
+            {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "aggregate representation {} has invalid size/alignment {}/{}",
+                    id.as_u32(),
+                    representation.size,
+                    representation.alignment
+                )));
+            }
+            // Aggregate memory maps include hidden callable code components
+            // that are not present in the logical LIR value list. Their size
+            // is therefore validated from the finalized map before backend
+            // legalization, not reconstructed from `components` here.
+            (representation.size, representation.alignment)
+        } else if representation.components.is_empty() {
             (0, 1)
         } else if representation.components.len() == 1 {
             let scalar = source
@@ -607,6 +626,17 @@ fn validate_instruction(
         instruction_id.as_u32()
     );
     match &instruction.operation {
+        BackendInstruction::BorrowProjection { value } => {
+            let expected = value_types(source, function, *value)?;
+            validate_single_result(source, function, instruction, &expected, &context)?;
+            if function.values[*value].representation
+                != function.values[instruction.results[0]].representation
+            {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} changes representation across a borrow projection"
+                )));
+            }
+        }
         BackendInstruction::IConst { .. } => {
             validate_single_result(source, function, instruction, &[LirType::I64], &context)?;
         }

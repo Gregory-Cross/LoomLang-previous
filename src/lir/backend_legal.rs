@@ -649,6 +649,9 @@ pub enum BackendInstruction {
     CallableEnvironment {
         callable: BackendValueId,
     },
+    BorrowProjection {
+        value: BackendValueId,
+    },
     LoadEnvironmentField {
         environment: BackendValueId,
         layout: ClosureLayoutId,
@@ -1427,6 +1430,7 @@ pub(crate) fn backend_operands(instruction: &BackendInstruction) -> Vec<BackendV
         } => vec![*function, *environment],
         BackendInstruction::CallableCode { callable }
         | BackendInstruction::CallableEnvironment { callable } => vec![*callable],
+        BackendInstruction::BorrowProjection { value } => vec![*value],
         BackendInstruction::LoadEnvironmentField { environment, .. }
         | BackendInstruction::TakeOwnedCaptureForDrop { environment, .. } => vec![*environment],
         BackendInstruction::Retain { value } | BackendInstruction::Release { value } => {

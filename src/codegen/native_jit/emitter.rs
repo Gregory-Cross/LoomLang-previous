@@ -866,6 +866,7 @@ fn emit_instruction(
     cleanup_landing_pads: &mut CleanupLandingPads,
 ) -> NativeJitResult<()> {
     let produced: SmallVec<[Value; 4]> = match &instruction.operation {
+        BackendInstruction::BorrowProjection { value } => direct(values, *value)?.into(),
         BackendInstruction::IConst { value } => {
             smallvec::smallvec![builder.ins().iconst(types::I64, *value)]
         }
@@ -1421,6 +1422,7 @@ fn update_environment_results(
             Some(environment_state(values, *callable)?)
         }
         BackendInstruction::Retain { value } => Some(environment_state(values, *value)?),
+        BackendInstruction::BorrowProjection { value } => Some(environment_state(values, *value)?),
         BackendInstruction::LoadEnvironmentField { .. }
             if matches!(
                 values.environment_origins[result],

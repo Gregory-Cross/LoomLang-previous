@@ -192,6 +192,9 @@ impl LirPrinter {
                             } => {
                                 format!("load_capture %val{}, {}", environment.as_u32(), capture)
                             }
+                            Instruction::BorrowProjection { value } => {
+                                format!("borrow_projection %val{}", value.as_u32())
+                            }
                             Instruction::TakeOwnedCaptureForDrop { environment, field } => {
                                 format!(
                                     "take_owned_capture_for_drop %val{}, field{}",

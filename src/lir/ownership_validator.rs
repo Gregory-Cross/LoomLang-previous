@@ -741,7 +741,8 @@ impl OwnershipValidator {
             return Ok(());
         }
         let permitted = match operation {
-            Instruction::LoadCapture { environment, .. } => *environment == value,
+            Instruction::LoadCapture { environment, .. }
+            | Instruction::BorrowProjection { value: environment } => *environment == value,
             Instruction::CallIndirect {
                 signature,
                 arguments,
@@ -981,7 +982,8 @@ fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
             .chain(arguments.iter().copied())
             .collect(),
         Instruction::MakeEnvironment { captures, .. } => captures.to_vec(),
-        Instruction::LoadCapture { environment, .. } => vec![*environment],
+        Instruction::LoadCapture { environment, .. }
+        | Instruction::BorrowProjection { value: environment } => vec![*environment],
         Instruction::TakeOwnedCaptureForDrop { environment, .. } => vec![*environment],
         Instruction::Retain { value } | Instruction::Release { value } => vec![*value],
     }

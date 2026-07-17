@@ -77,7 +77,7 @@ function %closure_22(AbiParameter { ty: EnvironmentRef, representation: repr5, r
 block0(%val0, %val1):
     %val2 = function_ref 6
     %val3 = retain %val0
-    %val4 = make_environment plan(4) layout(4; size=24, align=8, fields=[field0@0:Owned, field1@8:Trivial, field2@16:Owned]) storage(RcHeap) captures(%val2, %val3, %val1)
+    %val4 = make_environment plan(4) layout(4; size=24, align=8, fields=[field0@0:Trivial, field1@8:Owned, field2@16:Owned]) storage(RcHeap) captures(%val2, %val3, %val1)
     return %val4
 
 }
@@ -151,7 +151,7 @@ semantic: generated
 abi: (AbiParameter { ty: DroppingEnvironmentRef, representation: repr7, role: User, ownership: Borrowed }) -> ()
 function %drop.environment.4(AbiParameter { ty: DroppingEnvironmentRef, representation: repr7, role: User, ownership: Borrowed }) -> () {
 block0(%val0):
-    %val1 = take_owned_capture_for_drop %val0, field0
+    %val1 = take_owned_capture_for_drop %val0, field1
     release %val1
     %val2 = take_owned_capture_for_drop %val0, field2
     release %val2

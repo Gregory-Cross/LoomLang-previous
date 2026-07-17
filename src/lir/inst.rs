@@ -90,6 +90,12 @@ pub enum Instruction {
         environment: ValueId,
         capture: u16,
     },
+    /// SSA alias created by a managed aggregate projection. It has no runtime
+    /// effect; the fresh result exists so borrowed provenance never rewrites
+    /// the ownership identity of the parent aggregate's physical value.
+    BorrowProjection {
+        value: ValueId,
+    },
     /// Destructively extracts one owned field while an environment is being
     /// exclusively destroyed. Legal only in generated drop glue.
     TakeOwnedCaptureForDrop {

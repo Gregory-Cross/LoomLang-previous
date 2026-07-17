@@ -2525,6 +2525,90 @@ fn jit_borrowed_callable_join_retains_only_the_selected_edge() {
 }
 
 #[test]
+fn managed_callable_product_projection_borrows_from_the_complete_parent() {
+    let (module, _, _, _, _, _, _) = lower_borrowed_callable_joins();
+    let mut found = false;
+    for function in module.functions.values() {
+        for (region, data) in function.ownership_provenance.regions.iter() {
+            let Loom::lir::provenance::BorrowOrigin::Projection { source, .. } = data.origin else {
+                continue;
+            };
+            let source_bundle = &function.ownership_provenance.bundles[source];
+            if module.representations.entries[source_bundle.representation]
+                .aggregate
+                .is_none()
+            {
+                continue;
+            }
+            assert!(matches!(
+                data.root,
+                Loom::lir::provenance::BorrowRoot::OwnedAtom(_)
+                    | Loom::lir::provenance::BorrowRoot::ExternalParameter { .. }
+            ));
+            assert!(
+                function
+                    .ownership_provenance
+                    .atoms
+                    .values()
+                    .any(|atom| matches!(
+                        atom.origin,
+                        Loom::lir::provenance::OwnershipAtomOrigin::Borrowed {
+                            region: atom_region
+                        } if atom_region == region
+                    ))
+            );
+            found = true;
+        }
+    }
+    assert!(
+        found,
+        "managed aggregate projection must create explicit borrowed provenance"
+    );
+}
+
+#[test]
+fn multiple_callable_capture_units_remain_adjacent_after_layout_sorting() {
+    let (module, _, _, _, _, _, _) = lower_borrowed_callable_joins();
+    let layout = module
+        .closure_planning
+        .plans
+        .values()
+        .filter(|plan| {
+            plan.captures.len() == 2
+                && plan.captures.iter().all(|capture| {
+                    module.representations.entries[capture.source_representation]
+                        .kind
+                        .callable_signature()
+                        .is_some()
+                })
+        })
+        .map(|plan| &module.closure_planning.layouts[plan.layout])
+        .next()
+        .expect("fixture must contain an environment with two callable captures");
+    let fields = layout
+        .fields
+        .iter()
+        .map(|field| {
+            (
+                module.representations.entries[field.representation].components[0],
+                field.offset,
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        fields,
+        [
+            (Loom::lir::types::LirType::FunctionRef, 0),
+            (Loom::lir::types::LirType::EnvironmentRef, 8),
+            (Loom::lir::types::LirType::FunctionRef, 16),
+            (Loom::lir::types::LirType::EnvironmentRef, 24),
+        ]
+    );
+    assert_eq!(layout.payload_size, 32);
+    assert_eq!(layout.payload_alignment, 8);
+}
+
+#[test]
 fn ownership_phi_rejects_a_still_live_temporary_edge_owner() {
     let (module, _, _, _, _, _, _) = lower_borrowed_callable_joins();
     let selector = module
@@ -2583,7 +2667,10 @@ fn jit_same_region_callable_join_has_no_rc_traffic() {
         module.functions[selector]
             .ownership_provenance
             .edge_plans
-            .is_empty()
+            .is_empty(),
+        "edge plans: {:#?}; regions: {:#?}",
+        module.functions[selector].ownership_provenance.edge_plans,
+        module.functions[selector].ownership_provenance.regions,
     );
     assert!(
         !module.functions[selector]

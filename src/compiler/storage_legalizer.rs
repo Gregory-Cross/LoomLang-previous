@@ -1709,6 +1709,22 @@ fn translate_instruction(
             output.values[value].ownership_atom = source.values[data.results[0]].ownership_atom;
             maps.values[data.results[0]] = Some(value);
         }
+        Instruction::BorrowProjection { value } => {
+            let value = get(*value, maps)?;
+            let result = append_instruction(
+                output,
+                block,
+                BackendInstruction::BorrowProjection { value },
+                &[(
+                    source.values[data.results[0]].representation,
+                    output.values[value].kind,
+                )],
+                p.clone(),
+            )[0];
+            output.values[result].ownership = source.values[data.results[0]].ownership;
+            output.values[result].ownership_atom = source.values[data.results[0]].ownership_atom;
+            maps.values[data.results[0]] = Some(result);
+        }
         Instruction::LoadCapture {
             environment,
             capture,
@@ -2265,6 +2281,7 @@ fn old_operands(instruction: &Instruction) -> Vec<ValueId> {
             .collect(),
         Instruction::MakeEnvironment { captures, .. } => captures.to_vec(),
         Instruction::LoadCapture { environment, .. }
+        | Instruction::BorrowProjection { value: environment }
         | Instruction::TakeOwnedCaptureForDrop { environment, .. } => vec![*environment],
         Instruction::Retain { value } | Instruction::Release { value } => vec![*value],
     }

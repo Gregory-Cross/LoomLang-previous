@@ -5,9 +5,10 @@ use crate::compiler::closure_plan::{
 use crate::compiler::errors::ClassificationError;
 use crate::compiler::lowering_plan::RepresentationId;
 use crate::compiler::ownership::OwnershipPlanning;
-use crate::compiler::target_layout::{SelectedTarget, TargetDataLayout};
+use crate::compiler::target_layout::{SelectedTarget, TargetDataLayout, align_up};
 use crate::lir::module::{
-    OwnershipClass, RepresentationKey, RepresentationKind, RepresentationTable,
+    OwnershipClass, RepresentationKey, RepresentationKind, RepresentationMemoryComponent,
+    RepresentationTable,
 };
 use crate::lir::types::{
     AbiParameter, AbiParameterRole, AbiResult, AbiSignature, LirType, ParameterOwnership,
@@ -26,6 +27,22 @@ pub struct SumRepresentation {
     pub tag_type: LirType,
     pub payload_components: SmallVec<[LirType; 4]>,
     pub variant_layouts: SmallVec<[SmallVec<[LirType; 4]>; 2]>,
+    /// Private materialized sums use variant-disjoint byte regions. Control-
+    /// oriented cases may bypass this storage entirely and pass only the
+    /// selected payload through CFG edges.
+    pub variant_regions: SmallVec<[SumVariantRegion; 2]>,
+    pub size: u32,
+    pub alignment: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SumVariantRegion {
+    pub representation: RepresentationId,
+    pub base: u32,
+    pub size: u32,
+    pub alignment: u32,
+    /// Typed fields only. Padding has no path or poison identity.
+    pub memory: Vec<RepresentationMemoryComponent>,
 }
 
 pub struct UnclassifiedMonoCatModule {
@@ -411,6 +428,26 @@ impl RepresentationClassifier {
                         target,
                     )?);
                 }
+                let component_representations = components
+                    .iter()
+                    .map(|(_, representation)| *representation)
+                    .collect::<Vec<_>>();
+                if !component_representations.is_empty()
+                    && !representations.entries.iter().any(|(_, representation)| {
+                        representation.aggregate.as_ref().is_some_and(|aggregate| {
+                            aggregate.fields.as_slice() == component_representations.as_slice()
+                        })
+                    })
+                {
+                    let ownership =
+                        aggregate_ownership(&component_representations, representations);
+                    representations.push_aggregate(
+                        components.iter().map(|(ty, _)| *ty).collect(),
+                        &component_representations,
+                        ownership,
+                        target,
+                    )?;
+                }
                 components
             }
             SemanticObject::Sum(_) => return Err(ClassificationError::UnsupportedSum),
@@ -495,6 +532,7 @@ impl RepresentationClassifier {
             }
             ConcreteStructure::Sum { variants } => {
                 let mut variant_layouts = SmallVec::new();
+                let mut variant_representations = SmallVec::<[RepresentationId; 2]>::new();
                 let mut max_payload_len = 0usize;
                 for &variant in variants {
                     let variant_components = self.classify_structure(
@@ -512,6 +550,10 @@ impl RepresentationClassifier {
                             .map(|(ty, _)| *ty)
                             .collect::<SmallVec<[LirType; 4]>>(),
                     );
+                    variant_representations.push(
+                        structure_representations[variant]
+                            .ok_or(ClassificationError::MissingStructure(variant))?,
+                    );
                 }
                 let mut components = vec![(LirType::I64, representations.builtins.machine_i64)];
                 components.extend(std::iter::repeat_n(
@@ -528,11 +570,77 @@ impl RepresentationClassifier {
                     OwnershipClass::Trivial,
                     target,
                 )?;
+                let tag = target.scalar(&LirType::I64)?;
+                let mut cursor = tag.size;
+                let mut sum_alignment = tag.alignment;
+                let mut variant_regions = SmallVec::new();
+                for (variant_ordinal, variant) in variant_representations.into_iter().enumerate() {
+                    let variant_layout = &representations.entries[variant];
+                    cursor = align_up(cursor, variant_layout.alignment)?;
+                    let base = cursor;
+                    let size = align_up(variant_layout.size, variant_layout.alignment)?;
+                    let mut memory = if let Some(aggregate) = &variant_layout.aggregate {
+                        aggregate.memory.clone()
+                    } else if variant_layout.kind.callable_signature().is_some() {
+                        vec![
+                            RepresentationMemoryComponent {
+                                path: smallvec::smallvec![0],
+                                representation: representations.builtins.function_ref,
+                                ty: LirType::FunctionRef,
+                                offset: 0,
+                                alignment: target.pointer_alignment,
+                            },
+                            RepresentationMemoryComponent {
+                                path: smallvec::smallvec![1],
+                                representation: representations.builtins.managed_environment,
+                                ty: LirType::EnvironmentRef,
+                                offset: target.pointer_size,
+                                alignment: target.pointer_alignment,
+                            },
+                        ]
+                    } else if variant_layout.is_zero_sized() {
+                        Vec::new()
+                    } else {
+                        vec![RepresentationMemoryComponent {
+                            path: smallvec::smallvec![0],
+                            representation: variant,
+                            ty: variant_layout.components[0],
+                            offset: 0,
+                            alignment: variant_layout.alignment,
+                        }]
+                    };
+                    let variant_ordinal = u16::try_from(variant_ordinal).map_err(|_| {
+                        crate::compiler::target_layout::LayoutError::InvalidAggregateShape(
+                            "too many sum variants",
+                        )
+                    })?;
+                    for field in &mut memory {
+                        field.path.insert(0, variant_ordinal);
+                        field.offset = field
+                            .offset
+                            .checked_add(base)
+                            .ok_or(crate::compiler::target_layout::LayoutError::SizeOverflow)?;
+                    }
+                    variant_regions.push(SumVariantRegion {
+                        representation: variant,
+                        base,
+                        size,
+                        alignment: variant_layout.alignment,
+                        memory,
+                    });
+                    cursor = cursor
+                        .checked_add(size)
+                        .ok_or(crate::compiler::target_layout::LayoutError::SizeOverflow)?;
+                    sum_alignment = sum_alignment.max(variant_layout.alignment);
+                }
                 sums[id] = Some(SumRepresentation {
                     tag_type: LirType::I64,
                     payload_components: std::iter::repeat_n(LirType::I64, max_payload_len)
                         .collect(),
                     variant_layouts,
+                    variant_regions,
+                    size: align_up(cursor, sum_alignment)?,
+                    alignment: sum_alignment,
                 });
                 (components, representation)
             }
@@ -560,5 +668,60 @@ fn aggregate_ownership(
         OwnershipClass::BorrowableReference
     } else {
         OwnershipClass::Trivial
+    }
+}
+
+#[cfg(test)]
+mod sum_layout_tests {
+    use super::*;
+    use crate::lir::types::ConcreteMorphismSignature;
+    use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+    use crate::pcg::module::{DefinitionKind, MonoCatDefinition};
+    use crate::pcg::mono_cat_node::MonoCatNode;
+
+    #[test]
+    fn materialized_sum_regions_are_independently_aligned_and_tail_padded() {
+        let mut structures = StructureGraph::new();
+        let boolean = structures
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::Bool));
+        let integer = structures
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        let sum = structures.nodes.push(ConcreteStructure::Sum {
+            variants: smallvec::smallvec![boolean, integer],
+        });
+        let mut graph = MonoCatGraph::new();
+        let root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
+        let mut module = MonoCatModule::new(graph);
+        module.definitions.push(MonoCatDefinition {
+            name: "sum_layout".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 1,
+            root,
+            signature: Some(ConcreteMorphismSignature {
+                source: sum,
+                target: sum,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+
+        let classified = RepresentationClassifier::classify(
+            UnclassifiedMonoCatModule { module, structures }
+                .into_signed_with_layout(TargetDataLayout::bootstrap_64())
+                .unwrap(),
+        )
+        .unwrap();
+        let layout = classified.sums[sum].as_ref().unwrap();
+        assert_eq!(layout.alignment, 8);
+        assert_eq!(layout.size, 24);
+        assert_eq!(layout.variant_regions[0].base, 8);
+        assert_eq!(layout.variant_regions[0].size, 1);
+        assert_eq!(layout.variant_regions[0].memory[0].offset, 8);
+        assert_eq!(layout.variant_regions[0].memory[0].path.as_slice(), [0, 0]);
+        assert_eq!(layout.variant_regions[1].base, 16);
+        assert_eq!(layout.variant_regions[1].size, 8);
+        assert_eq!(layout.variant_regions[1].memory[0].offset, 16);
+        assert_eq!(layout.variant_regions[1].memory[0].path.as_slice(), [1, 0]);
     }
 }

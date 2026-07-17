@@ -13,6 +13,10 @@ pub struct ValueBundleRecord {
     pub values: SmallVec<[ValueId; 4]>,
     pub representation: RepresentationId,
     pub ownership_atom: PackedOption<OwnershipAtomId>,
+    /// Exact ownership identity of each logical SSA component. Aggregates may
+    /// carry independently borrowed fields even when `ownership_atom` records
+    /// a convenient whole-bundle summary.
+    pub field_atoms: SmallVec<[PackedOption<OwnershipAtomId>; 4]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -290,10 +294,23 @@ impl OwnershipProvenance {
         representation: RepresentationId,
         ownership_atom: Option<OwnershipAtomId>,
     ) -> ValueBundleId {
+        let field_atoms = std::iter::repeat_n(ownership_atom.into(), values.len()).collect();
+        self.record_bundle_with_field_atoms(values, representation, ownership_atom, field_atoms)
+    }
+
+    pub fn record_bundle_with_field_atoms(
+        &mut self,
+        values: SmallVec<[ValueId; 4]>,
+        representation: RepresentationId,
+        ownership_atom: Option<OwnershipAtomId>,
+        field_atoms: SmallVec<[PackedOption<OwnershipAtomId>; 4]>,
+    ) -> ValueBundleId {
+        debug_assert_eq!(values.len(), field_atoms.len());
         self.bundles.push(ValueBundleRecord {
             values,
             representation,
             ownership_atom: ownership_atom.into(),
+            field_atoms,
         })
     }
 
@@ -342,6 +359,89 @@ impl OwnershipProvenance {
             representation: Some(representation),
             origin: OwnershipAtomOrigin::Borrowed { region },
         })
+    }
+
+    /// Creates a projection borrow while canonicalizing repeated projections
+    /// of the same component from bundles governed by the same parent atom.
+    /// `ValueBundleId` remains diagnostic provenance; it does not split one
+    /// semantic borrow region merely because the same expression was lowered
+    /// on two sibling paths.
+    pub fn create_projection_borrowed_atom(
+        &mut self,
+        representation: RepresentationId,
+        root: BorrowRoot,
+        parent: Option<BorrowRegionId>,
+        source: ValueBundleId,
+        component: u16,
+    ) -> OwnershipAtomId {
+        let region = self
+            .regions
+            .iter()
+            .find_map(|(region, existing)| {
+                let BorrowOrigin::Projection {
+                    source: _,
+                    component: existing_component,
+                } = existing.origin
+                else {
+                    return None;
+                };
+                (existing.root == root
+                    && existing.parent.expand() == parent
+                    && existing_component == component)
+                    .then_some(region)
+            })
+            .unwrap_or_else(|| {
+                self.regions.push(BorrowRegion {
+                    root,
+                    parent: parent.into(),
+                    origin: BorrowOrigin::Projection { source, component },
+                })
+            });
+        self.create_borrowed_atom_for_region(representation, region)
+    }
+
+    /// Canonicalizes repeated loads of the same environment field. The owner
+    /// atom embedded in `BorrowOrigin` is diagnostic; region identity follows
+    /// the stable root/parent chain plus the logical capture path.
+    pub fn create_environment_field_borrowed_atom(
+        &mut self,
+        representation: RepresentationId,
+        root: BorrowRoot,
+        parent: Option<BorrowRegionId>,
+        owner_atom: OwnershipAtomId,
+        capture: u16,
+        component: u16,
+    ) -> OwnershipAtomId {
+        let region = self
+            .regions
+            .iter()
+            .find_map(|(region, existing)| {
+                let BorrowOrigin::EnvironmentField {
+                    capture: existing_capture,
+                    component: existing_component,
+                    ..
+                } = existing.origin
+                else {
+                    return None;
+                };
+                (existing.root == root
+                    && existing.parent.expand() == parent
+                    && existing_capture == capture
+                    && existing_component == component)
+                    .then_some(region)
+            })
+            .unwrap_or_else(|| {
+                self.regions.push(BorrowRegion {
+                    root,
+                    parent: parent.into(),
+                    origin: BorrowOrigin::EnvironmentField {
+                        owner_atom,
+                        capture,
+                        component,
+                    },
+                })
+            });
+        self.create_borrowed_atom_for_region(representation, region)
     }
 
     pub fn create_static_atom(&mut self, _representation: RepresentationId) -> OwnershipAtomId {
@@ -447,6 +547,18 @@ impl OwnershipProvenance {
         values: &PrimaryMap<ValueId, crate::lir::function::ValueData>,
     ) -> Result<(), ProvenanceError> {
         for (bundle, data) in self.bundles.iter() {
+            if data.field_atoms.len() != data.values.len() {
+                return Err(ProvenanceError::BundleFieldAtomArityMismatch {
+                    bundle,
+                    values: data.values.len(),
+                    field_atoms: data.field_atoms.len(),
+                });
+            }
+            for atom in data.field_atoms.iter().filter_map(|atom| atom.expand()) {
+                if self.atoms.get(atom).is_none() {
+                    return Err(ProvenanceError::UnknownBundleFieldAtom { bundle, atom });
+                }
+            }
             let atom = data.ownership_atom.expand();
             match representations.ownership_shape(data.representation) {
                 crate::lir::module::OwnershipShape::Trivial if atom.is_some() => {
@@ -511,6 +623,17 @@ pub enum ProvenanceError {
     TrivialBundleHasAtom(ValueBundleId),
     #[error("managed value bundle {0:?} has no ownership atom")]
     ManagedBundleHasNoAtom(ValueBundleId),
+    #[error("value bundle {bundle:?} records {field_atoms} field atoms for {values} SSA values")]
+    BundleFieldAtomArityMismatch {
+        bundle: ValueBundleId,
+        values: usize,
+        field_atoms: usize,
+    },
+    #[error("value bundle {bundle:?} references unknown field ownership atom {atom:?}")]
+    UnknownBundleFieldAtom {
+        bundle: ValueBundleId,
+        atom: OwnershipAtomId,
+    },
     #[error("value bundle {bundle:?} and ownership atom {atom:?} disagree on representation")]
     BundleAtomRepresentationMismatch {
         bundle: ValueBundleId,

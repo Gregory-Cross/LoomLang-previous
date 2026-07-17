@@ -56,6 +56,7 @@ impl LirValidator {
     }
 
     pub fn validate(module: &LirModule) -> Result<()> {
+        Self::validate_aggregate_representations(module)?;
         Self::validate_callable_representations(module)?;
         Self::validate_closure_metadata(module)?;
         for (_func_id, func) in module.functions.iter() {
@@ -162,6 +163,19 @@ impl LirValidator {
         Ok(())
     }
 
+    fn validate_aggregate_representations(module: &LirModule) -> Result<()> {
+        for (representation_id, representation) in module.representations.entries.iter() {
+            if representation.aggregate.is_none() {
+                continue;
+            }
+            module
+                .representations
+                .validate_aggregate(representation_id, &module.selected_target.layout)
+                .map_err(|error| anyhow!(error))?;
+        }
+        Ok(())
+    }
+
     fn validate_callable_representations(module: &LirModule) -> Result<()> {
         use crate::compiler::lowering_plan::PassingMode;
         use crate::lir::module::{OwnershipClass, RepresentationKind};
@@ -213,7 +227,6 @@ impl LirValidator {
                     plan.layout
                 ));
             }
-            let mut cursor = 0;
             let material_captures = plan
                 .captures
                 .iter()
@@ -232,15 +245,16 @@ impl LirValidator {
                     "closure plan {plan_id:?} capture/field count mismatch"
                 ));
             }
-            for (component, field) in planned_components.iter().zip(&layout.fields) {
+            for component in planned_components {
+                let field = layout
+                    .fields
+                    .get(component.field.as_u32() as usize)
+                    .ok_or_else(|| anyhow!("closure capture references a missing field"))?;
                 let representation = module
                     .representations
                     .get(field.representation)
                     .ok_or_else(|| anyhow!("closure field has missing representation"))?;
-                if representation.is_zero_sized()
-                    || field.offset % representation.alignment != 0
-                    || field.offset < cursor
-                {
+                if representation.is_zero_sized() || field.offset % representation.alignment != 0 {
                     return Err(anyhow!(
                         "closure layout {:?} has an invalid field offset",
                         plan.layout
@@ -260,7 +274,6 @@ impl LirValidator {
                 {
                     return Err(anyhow!("closure capture metadata disagrees with layout"));
                 }
-                cursor = end;
             }
             for capture in &plan.captures {
                 if module
@@ -302,6 +315,12 @@ impl LirValidator {
                 .environment_schemas
                 .get(schema_id)
                 .ok_or_else(|| anyhow!("closure plan {plan_id:?} references a missing schema"))?;
+            crate::compiler::closure_plan::validate_environment_schema(
+                schema,
+                layout,
+                &module.representations,
+                module.target_data_layout(),
+            )?;
             if schema.helper != plan.helper
                 || schema.payload_size != layout.payload_size
                 || schema.payload_alignment != layout.payload_alignment
@@ -671,6 +690,7 @@ mod tests {
         module.representations.entries.push(Representation {
             kind: RepresentationKind::callable(signature).unwrap(),
             components: smallvec::smallvec![LirType::EnvironmentRef, LirType::FunctionRef],
+            aggregate: None,
             size: 16,
             alignment: 8,
             passing: PassingMode::DirectPair,

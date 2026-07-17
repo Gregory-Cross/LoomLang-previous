@@ -61,6 +61,12 @@ pub enum LayoutError {
 
     #[error("callable signature arena exceeds the compact representation tag capacity")]
     TooManyCallableSignatures,
+
+    #[error("invalid aggregate representation shape: {0}")]
+    InvalidAggregateShape(&'static str),
+
+    #[error("invalid aggregate layout: {0}")]
+    InvalidAggregateLayout(String),
 }
 
 impl TargetDataLayout {
