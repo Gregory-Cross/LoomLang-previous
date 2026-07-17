@@ -17,6 +17,18 @@ pub struct NativeRcDescriptor {
 
 pub(crate) type NativeDropGlue = unsafe extern "C" fn(*mut NativeRuntimeContext, *mut u8);
 
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn abort_invalid_sum_tag(
+    _runtime: *mut NativeRuntimeContext,
+    descriptor: u32,
+    observed_tag: u32,
+) -> ! {
+    eprintln!(
+        "fatal Loom runtime invariant: materialized sum descriptor {descriptor} has invalid tag {observed_tag}"
+    );
+    std::process::abort()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NormalizedOwnershipEvent {
     Allocate {

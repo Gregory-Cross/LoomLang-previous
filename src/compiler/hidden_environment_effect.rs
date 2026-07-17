@@ -174,7 +174,10 @@ fn terminator_edges(terminator: &Terminator) -> Vec<(crate::lir::ids::BlockId, &
             .map(|arm| (arm.target, arm.args.as_slice()))
             .chain(std::iter::once((*default_target, default_args.as_slice())))
             .collect(),
-        Terminator::Return { .. } | Terminator::Trap { .. } | Terminator::Unreachable => Vec::new(),
+        Terminator::Return { .. }
+        | Terminator::AbortInvalidSumTag { .. }
+        | Terminator::Trap { .. }
+        | Terminator::Unreachable => Vec::new(),
     }
 }
 

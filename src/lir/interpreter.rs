@@ -3,7 +3,7 @@ use crate::lir::function::LirFunction;
 use crate::lir::ids::{
     BlockId, ClosurePlanId, ClosureSiteId, InstId, LirFunctionId, StackEnvironmentSlot, ValueId,
 };
-use crate::lir::inst::{Instruction, IntCondition, PoisonReason, Terminator};
+use crate::lir::inst::{Instruction, PoisonReason, Terminator};
 use crate::lir::module::LirModule;
 use cranelift_entity::SecondaryMap;
 use smallvec::SmallVec;
@@ -516,11 +516,53 @@ impl<'a> Interpreter<'a> {
                 Terminator::Trap { code } => {
                     return Err(format!("Trap {}", code));
                 }
+                Terminator::AbortInvalidSumTag {
+                    layout,
+                    observed_tag,
+                } => {
+                    let tag = frame.values[*observed_tag]
+                        .clone()
+                        .ok_or_else(|| "Uninitialized corrupt sum tag".to_string())?
+                        .as_i64()?;
+                    return Err(format!(
+                        "CorruptedRuntimeInvariant: materialized sum {layout:?} has tag {tag}"
+                    ));
+                }
                 Terminator::Unreachable => {
                     return Err("Reached unreachable code".to_string());
                 }
-                Terminator::Switch { .. } => {
-                    return Err("Switch terminator not supported".to_string());
+                Terminator::Switch {
+                    discriminant,
+                    arms,
+                    default_target,
+                    default_args,
+                } => {
+                    let tag = frame.values[*discriminant]
+                        .clone()
+                        .ok_or_else(|| "Uninitialized switch discriminant".to_string())?
+                        .as_i64()?;
+                    let selected = u64::try_from(tag)
+                        .ok()
+                        .and_then(|tag| arms.iter().find(|arm| arm.value == tag));
+                    let (target, args) = selected
+                        .map(|arm| (&arm.target, &arm.args))
+                        .unwrap_or((default_target, default_args));
+                    let target_params = &function.blocks[*target].params;
+                    if args.len() != target_params.len() {
+                        return Err("Switch argument count mismatch".to_string());
+                    }
+                    let resolved = args
+                        .iter()
+                        .map(|argument| {
+                            frame.values[*argument]
+                                .clone()
+                                .ok_or_else(|| "Uninitialized switch argument".to_string())
+                        })
+                        .collect::<Result<SmallVec<[RuntimeValue; 4]>, _>>()?;
+                    for (parameter, value) in target_params.iter().zip(resolved) {
+                        frame.values[*parameter] = Some(value);
+                    }
+                    current_block = *target;
                 }
             }
         }
@@ -542,6 +584,42 @@ impl<'a> Interpreter<'a> {
             Instruction::Poison { reason, .. } => {
                 let res = inst_data.results[0];
                 frame.values[res] = Some(RuntimeValue::Poison(reason.clone()));
+            }
+            Instruction::ConstructSum {
+                layout,
+                variant,
+                payload,
+            } => {
+                let layout = self
+                    .module
+                    .materialized_sum_layouts
+                    .get(*layout)
+                    .ok_or_else(|| format!("missing materialized sum layout {layout:?}"))?;
+                if inst_data.results.len() != layout.variant_regions[1].component_range.end {
+                    return Err("ConstructSum result shape mismatch".into());
+                }
+                frame.values[inst_data.results[0]] =
+                    Some(RuntimeValue::I64(i64::from(variant.tag())));
+                let active = &layout.variant_regions[variant.ordinal()];
+                if payload.len() != active.component_range.len() {
+                    return Err("ConstructSum payload shape mismatch".into());
+                }
+                for (result_index, result) in inst_data.results.iter().copied().enumerate().skip(1)
+                {
+                    if active.component_range.contains(&result_index) {
+                        let payload_index = result_index - active.component_range.start;
+                        frame.values[result] = frame.values[payload[payload_index]].clone();
+                    } else {
+                        let inactive = 1 - variant.ordinal();
+                        let slot = result_index
+                            .saturating_sub(layout.variant_regions[inactive].component_range.start);
+                        frame.values[result] =
+                            Some(RuntimeValue::Poison(PoisonReason::InactiveSumPayload {
+                                variant: inactive as u32,
+                                slot: slot as u16,
+                            }));
+                    }
+                }
             }
             Instruction::IConst { value } => {
                 let res = inst_data.results[0];
@@ -893,7 +971,27 @@ impl<'a> Interpreter<'a> {
                     }
                 }
             }
-            Instruction::TakeOwnedCaptureForDrop { .. } => {
+            Instruction::ConsumeSumVariant { values, .. } => {
+                if values.len() != inst_data.results.len() {
+                    return Err("Sum consume result arity mismatch".into());
+                }
+                let transferred = values
+                    .iter()
+                    .map(|value| {
+                        frame.values[*value]
+                            .clone()
+                            .ok_or_else(|| "Uninitialized active sum field".to_string())
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                for (&result, value) in inst_data.results.iter().zip(transferred) {
+                    frame.values[result] = Some(value);
+                }
+                for value in values {
+                    frame.values[*value] = None;
+                }
+            }
+            Instruction::TakeOwnedCaptureForDrop { .. }
+            | Instruction::TakeOwnedSumFieldForDrop { .. } => {
                 return Err(
                     "drop glue is executed by the RC runtime, not the LIR interpreter".into(),
                 );

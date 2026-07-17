@@ -1,7 +1,7 @@
 use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
 use crate::pcg::callable_signature::CallableSignatureTable;
 use crate::pcg::ids::{DefId, MonoCatId};
-use cranelift_entity::PrimaryMap;
+use cranelift_entity::{PrimaryMap, SecondaryMap};
 
 /// Represents a fully resolved, point-free module of definitions.
 #[derive(Clone, Debug)]
@@ -21,6 +21,13 @@ pub struct MonoCatModule {
     /// Semantic callable protocols declared before representation and ABI
     /// classification. Physical closure carriers deliberately live elsewhere.
     pub callable_signatures: CallableSignatureTable,
+
+    /// Exact monomorphic input/output shapes for every categorical node.
+    /// Lowering uses these identities for sums and higher-order aggregates;
+    /// it never reconstructs a node's semantic shape from flattened values.
+    pub node_signatures: SecondaryMap<MonoCatId, Option<ConcreteMorphismSignature>>,
+    pub node_semantic_signatures:
+        SecondaryMap<MonoCatId, Option<crate::pcg::callable_signature::SemanticMorphismSignature>>,
 }
 
 impl MonoCatModule {
@@ -31,6 +38,8 @@ impl MonoCatModule {
             exports: Vec::new(),
             entry_point: None,
             callable_signatures: CallableSignatureTable::new(),
+            node_signatures: SecondaryMap::new(),
+            node_semantic_signatures: SecondaryMap::new(),
         }
     }
 }

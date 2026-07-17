@@ -1,8 +1,8 @@
 use crate::compiler::lowering_plan::RepresentationId;
 use crate::lir::ids::{
     AggregateConsumeId, BlockId, BorrowRegionId, CleanupPlanId, InstId, OwnershipAtomId,
-    OwnershipPhiId, OwnershipTokenId, RawEnvironmentId, StackEnvironmentSlot, ValueBundleId,
-    ValueId,
+    OwnershipPhiId, OwnershipTokenId, RawEnvironmentId, StackEnvironmentSlot, SumConsumeId,
+    ValueBundleId, ValueId,
 };
 use cranelift_entity::packed_option::PackedOption;
 use cranelift_entity::{PrimaryMap, SecondaryMap};
@@ -30,9 +30,23 @@ pub enum OwnershipAtomSource {
         layout: crate::lir::ids::ClosureLayoutId,
         field: crate::lir::ids::CaptureFieldId,
     },
+    SumDropField {
+        layout: crate::lir::ids::MaterializedSumLayoutId,
+        variant: crate::lir::inst::SumVariant,
+        field: crate::lir::ids::CaptureFieldId,
+    },
     OwnershipPhi(OwnershipPhiId),
     AggregateDestructure {
         source: OwnershipAtomId,
+        field: u16,
+    },
+    SumConstruction {
+        layout: crate::lir::ids::MaterializedSumLayoutId,
+        variant: crate::lir::inst::SumVariant,
+    },
+    SumCase {
+        source: OwnershipAtomId,
+        variant: crate::lir::inst::SumVariant,
         field: u16,
     },
 }
@@ -76,6 +90,7 @@ pub enum OwnershipUseSite {
     },
     Cleanup(CleanupPlanId),
     AggregateDestructure(AggregateConsumeId),
+    SumCase(SumConsumeId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +120,15 @@ pub struct AggregateResultPlan {
 pub struct AggregateConsumeRecord {
     pub source_bundle: ValueBundleId,
     pub plan: crate::compiler::aggregate_consume::AggregateConsumePlan,
+    pub results: Box<[AggregateResultPlan]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SumConsumeRecord {
+    pub source_bundle: ValueBundleId,
+    pub layout: crate::lir::ids::MaterializedSumLayoutId,
+    pub variant: crate::lir::inst::SumVariant,
+    pub parent_atom: OwnershipAtomId,
     pub results: Box<[AggregateResultPlan]>,
 }
 
@@ -297,6 +321,7 @@ pub struct OwnershipProvenance {
     pub regions: PrimaryMap<BorrowRegionId, BorrowRegion>,
     pub phis: PrimaryMap<OwnershipPhiId, OwnershipPhi>,
     pub aggregate_consumes: PrimaryMap<AggregateConsumeId, AggregateConsumeRecord>,
+    pub sum_consumes: PrimaryMap<SumConsumeId, SumConsumeRecord>,
     pub edge_plans: Vec<ProvenanceEdgePlan>,
     pub cleanup_plans: CleanupPlanTable,
     immortal_static: OwnershipAtomId,
@@ -316,6 +341,7 @@ impl OwnershipProvenance {
             regions: PrimaryMap::new(),
             phis: PrimaryMap::new(),
             aggregate_consumes: PrimaryMap::new(),
+            sum_consumes: PrimaryMap::new(),
             edge_plans: Vec::new(),
             cleanup_plans: CleanupPlanTable::default(),
             immortal_static,
@@ -720,6 +746,139 @@ impl OwnershipProvenance {
         Ok(())
     }
 
+    pub fn declare_sum_consume(
+        &mut self,
+        source_bundle: ValueBundleId,
+        layout: crate::lir::ids::MaterializedSumLayoutId,
+        variant: crate::lir::inst::SumVariant,
+        parent_atom: OwnershipAtomId,
+        result_representations: &[RepresentationId],
+        representations: &crate::lir::module::RepresentationTable,
+    ) -> Result<SumConsumeId, ProvenanceError> {
+        let source = self
+            .bundles
+            .get(source_bundle)
+            .ok_or(ProvenanceError::UnknownBundle(source_bundle))?;
+        if source.ownership_atom.expand() != Some(parent_atom) {
+            return Err(ProvenanceError::SumParentMismatch {
+                sum: source_bundle,
+                parent: parent_atom,
+            });
+        }
+        if !matches!(
+            self.atoms[parent_atom].origin,
+            OwnershipAtomOrigin::Owned { .. }
+        ) {
+            return Err(ProvenanceError::NotOwned(parent_atom));
+        }
+        let mut results = Vec::with_capacity(result_representations.len());
+        for (field, representation) in result_representations.iter().copied().enumerate() {
+            let ownership = match representations.ownership_shape(representation) {
+                crate::lir::module::OwnershipShape::Trivial => AggregateResultOwnership::Trivial,
+                crate::lir::module::OwnershipShape::ImmortalOnly => {
+                    AggregateResultOwnership::Immortal {
+                        atom: self.immortal_static,
+                    }
+                }
+                _ => {
+                    let field = u16::try_from(field)
+                        .map_err(|_| ProvenanceError::TooManyAggregateFields(source_bundle))?;
+                    let result_atom = self.create_owned_atom(
+                        representation,
+                        OwnershipAtomSource::SumCase {
+                            source: parent_atom,
+                            variant,
+                            field,
+                        },
+                    );
+                    AggregateResultOwnership::Transferred {
+                        source_atom: parent_atom,
+                        result_atom,
+                    }
+                }
+            };
+            results.push(AggregateResultPlan {
+                field: field as u16,
+                representation,
+                ownership,
+            });
+        }
+        Ok(self.sum_consumes.push(SumConsumeRecord {
+            source_bundle,
+            layout,
+            variant,
+            parent_atom,
+            results: results.into_boxed_slice(),
+        }))
+    }
+
+    pub fn apply_sum_consume(
+        &mut self,
+        frame: &mut OwnershipFrame,
+        consume: SumConsumeId,
+    ) -> Result<(), ProvenanceError> {
+        let record = self
+            .sum_consumes
+            .get(consume)
+            .ok_or(ProvenanceError::UnknownSumConsume(consume))?
+            .clone();
+        if !matches!(
+            frame.state(record.parent_atom)?,
+            OwnershipAtomState::Owned { .. }
+        ) {
+            return Err(ProvenanceError::NotOwned(record.parent_atom));
+        }
+        let children = record
+            .results
+            .iter()
+            .filter_map(|result| match result.ownership {
+                AggregateResultOwnership::Transferred { result_atom, .. } => Some(result_atom),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let mut replacement = frame.clone();
+        replacement.consume(record.parent_atom, OwnershipUseSite::SumCase(consume))?;
+        for child in &children {
+            if replacement
+                .states
+                .get(*child)
+                .and_then(|state| *state)
+                .is_some()
+            {
+                return Err(ProvenanceError::SumChildAlreadyLive {
+                    sum: record.source_bundle,
+                    atom: *child,
+                });
+            }
+            let OwnershipAtomOrigin::Owned { token, .. } = self.atoms[*child].origin else {
+                unreachable!("sum case child is owned")
+            };
+            replacement.states[*child] = Some(OwnershipAtomState::Owned { token });
+        }
+        if let Some(cleanup) = frame.active_cleanup.expand() {
+            let old = &self.cleanup_plans.entries[cleanup];
+            let mut replaced = false;
+            let mut actions = Vec::new();
+            for action in old.actions.iter().copied() {
+                if action == CleanupAction::ReleaseAtom(record.parent_atom) {
+                    replaced = true;
+                    actions.extend(children.iter().copied().map(CleanupAction::ReleaseAtom));
+                } else {
+                    actions.push(action);
+                }
+            }
+            if !replaced {
+                return Err(ProvenanceError::SumParentMissingCleanup {
+                    sum: record.source_bundle,
+                    atom: record.parent_atom,
+                });
+            }
+            replacement.active_cleanup = Some(self.cleanup_plans.intern(actions)).into();
+        }
+        *frame = replacement;
+        Ok(())
+    }
+
     pub fn create_owned_phi(
         &mut self,
         representation: RepresentationId,
@@ -878,6 +1037,23 @@ pub enum ProvenanceError {
     UnknownBundle(ValueBundleId),
     #[error("unknown aggregate-consume operation {0:?}")]
     UnknownAggregateConsume(AggregateConsumeId),
+    #[error("unknown sum-consume operation {0:?}")]
+    UnknownSumConsume(SumConsumeId),
+    #[error("sum bundle {sum:?} does not carry parent atom {parent:?}")]
+    SumParentMismatch {
+        sum: ValueBundleId,
+        parent: OwnershipAtomId,
+    },
+    #[error("sum bundle {sum:?} parent atom {atom:?} is absent from active cleanup")]
+    SumParentMissingCleanup {
+        sum: ValueBundleId,
+        atom: OwnershipAtomId,
+    },
+    #[error("sum bundle {sum:?} child atom {atom:?} is already live")]
+    SumChildAlreadyLive {
+        sum: ValueBundleId,
+        atom: OwnershipAtomId,
+    },
     #[error("unknown cleanup plan {0:?}")]
     UnknownCleanupPlan(CleanupPlanId),
     #[error("representation {0:?} is missing")]
@@ -1243,6 +1419,57 @@ mod tests {
             frame.state(left).unwrap(),
             OwnershipAtomState::Owned { .. }
         ));
+    }
+
+    #[test]
+    fn consuming_sum_case_atomically_replaces_only_the_active_obligation() {
+        let (representations, callable, pair) = aggregate_representations();
+        let mut provenance = OwnershipProvenance::new();
+        let parent = provenance.create_owned_atom(pair, OwnershipAtomSource::Parameter(0));
+        let bundle = provenance.record_bundle_with_field_atoms(
+            smallvec::smallvec![ValueId::from_u32(0), ValueId::from_u32(1)],
+            pair,
+            Some(parent),
+            smallvec::smallvec![Some(parent).into(), None.into()],
+        );
+        let cleanup = provenance
+            .cleanup_plans
+            .intern([CleanupAction::ReleaseAtom(parent)]);
+        let mut frame = OwnershipFrame::from_provenance(&provenance);
+        frame.active_cleanup = Some(cleanup).into();
+        let consume = provenance
+            .declare_sum_consume(
+                bundle,
+                crate::lir::ids::MaterializedSumLayoutId::from_u32(0),
+                crate::lir::inst::SumVariant::Left,
+                parent,
+                &[callable],
+                &representations,
+            )
+            .unwrap();
+        let child = match provenance.sum_consumes[consume].results[0].ownership {
+            AggregateResultOwnership::Transferred { result_atom, .. } => result_atom,
+            _ => panic!("active callable payload must transfer"),
+        };
+
+        provenance.apply_sum_consume(&mut frame, consume).unwrap();
+
+        assert!(matches!(
+            frame.state(parent).unwrap(),
+            OwnershipAtomState::Consumed {
+                site: OwnershipUseSite::SumCase(id)
+            } if id == consume
+        ));
+        assert!(matches!(
+            frame.state(child).unwrap(),
+            OwnershipAtomState::Owned { .. }
+        ));
+        assert_eq!(
+            provenance.cleanup_plans.entries[frame.active_cleanup.unwrap()]
+                .actions
+                .as_slice(),
+            &[CleanupAction::ReleaseAtom(child)]
+        );
     }
 
     #[test]

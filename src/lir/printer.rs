@@ -89,6 +89,20 @@ impl LirPrinter {
                                     )
                                 }
                             },
+                            Instruction::ConstructSum {
+                                layout,
+                                variant,
+                                payload,
+                            } => format!(
+                                "construct_sum {:?} sum_layout{} ({})",
+                                variant,
+                                layout.as_u32(),
+                                payload
+                                    .iter()
+                                    .map(|value| format!("%val{}", value.as_u32()))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ),
                             Instruction::IConst { value } => format!("iconst {}", value),
                             Instruction::IAdd { lhs, rhs } => {
                                 format!("iadd %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
@@ -204,6 +218,15 @@ impl LirPrinter {
                                     .collect::<Vec<_>>()
                                     .join(", ")
                             ),
+                            Instruction::ConsumeSumVariant { consume, values } => format!(
+                                "consume_sum_variant {:?} ({})",
+                                consume,
+                                values
+                                    .iter()
+                                    .map(|value| format!("%val{}", value.as_u32()))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ),
                             Instruction::TakeOwnedCaptureForDrop { environment, field } => {
                                 format!(
                                     "take_owned_capture_for_drop %val{}, field{}",
@@ -211,6 +234,20 @@ impl LirPrinter {
                                     field.as_u32()
                                 )
                             }
+                            Instruction::TakeOwnedSumFieldForDrop {
+                                environment,
+                                layout,
+                                variant,
+                                field,
+                                component,
+                            } => format!(
+                                "take_owned_sum_field_for_drop %val{}, sum_layout{}, {:?}, field{}, component{}",
+                                environment.as_u32(),
+                                layout.as_u32(),
+                                variant,
+                                field.as_u32(),
+                                component
+                            ),
                             Instruction::Release { value } => {
                                 format!("release %val{}", value.as_u32())
                             }
@@ -307,6 +344,14 @@ impl LirPrinter {
                         Terminator::Trap { code } => {
                             out.push_str(&format!("    trap {}\n", code));
                         }
+                        Terminator::AbortInvalidSumTag {
+                            layout,
+                            observed_tag,
+                        } => out.push_str(&format!(
+                            "    abort_invalid_sum_tag sum_layout{}, %val{}\n",
+                            layout.as_u32(),
+                            observed_tag.as_u32()
+                        )),
                         Terminator::Unreachable => {
                             out.push_str("    unreachable\n");
                         }

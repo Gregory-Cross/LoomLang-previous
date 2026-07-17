@@ -1,4 +1,6 @@
-use crate::lir::ids::{AggregateConsumeId, BlockId, LirFunctionId, ValueId};
+use crate::lir::ids::{
+    AggregateConsumeId, BlockId, LirFunctionId, MaterializedSumLayoutId, SumConsumeId, ValueId,
+};
 use crate::lir::types::LirType;
 use crate::pcg::arena::SourceAnchor;
 use smallvec::SmallVec;
@@ -24,11 +26,38 @@ pub enum PoisonReason {
     InactiveSumPayload { variant: u32, slot: u16 },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SumVariant {
+    Left,
+    Right,
+}
+
+impl SumVariant {
+    pub const fn ordinal(self) -> usize {
+        match self {
+            Self::Left => 0,
+            Self::Right => 1,
+        }
+    }
+
+    pub const fn tag(self) -> u8 {
+        self.ordinal() as u8
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Instruction {
     Poison {
         ty: LirType,
         reason: PoisonReason,
+    },
+    /// Constructs a semantic variant-disjoint sum. Results are the tag
+    /// followed by both variant regions; inactive typed results are Poison in
+    /// semantic execution and are never materialized as backend stores.
+    ConstructSum {
+        layout: MaterializedSumLayoutId,
+        variant: SumVariant,
+        payload: SmallVec<[ValueId; 4]>,
     },
     IConst {
         value: i64,
@@ -103,11 +132,26 @@ pub enum Instruction {
         consume: AggregateConsumeId,
         values: SmallVec<[ValueId; 4]>,
     },
+    /// Tag-directed total consumption of one active materialized-sum payload.
+    /// It is emitted only inside the matching Case branch.
+    ConsumeSumVariant {
+        consume: SumConsumeId,
+        values: SmallVec<[ValueId; 4]>,
+    },
     /// Destructively extracts one owned field while an environment is being
     /// exclusively destroyed. Legal only in generated drop glue.
     TakeOwnedCaptureForDrop {
         environment: ValueId,
         field: crate::lir::ids::CaptureFieldId,
+    },
+    /// Loads one managed EnvironmentRef from the active region of a
+    /// materialized sum while generated tag-sensitive drop glue runs.
+    TakeOwnedSumFieldForDrop {
+        environment: ValueId,
+        layout: MaterializedSumLayoutId,
+        variant: SumVariant,
+        field: crate::lir::ids::CaptureFieldId,
+        component: u16,
     },
 
     Retain {
@@ -154,6 +198,10 @@ pub enum Terminator {
     },
     Trap {
         code: u32,
+    },
+    AbortInvalidSumTag {
+        layout: MaterializedSumLayoutId,
+        observed_tag: ValueId,
     },
     Unreachable,
 }

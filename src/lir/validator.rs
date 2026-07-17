@@ -396,6 +396,35 @@ impl LirValidator {
                 return Err(anyhow!("drop glue origin disagrees with its plan/layout"));
             }
         }
+        for (layout, schema) in module.materialized_sum_layouts.iter() {
+            let needs_glue = !schema.ownership.left.managed_components.is_empty()
+                || !schema.ownership.right.managed_components.is_empty();
+            match module.sum_drop_glue_by_layout[layout] {
+                Some(glue) if needs_glue => {
+                    if !matches!(
+                        module.functions[glue].origin,
+                        crate::lir::function::FunctionOrigin::SumDropGlue {
+                            layout: origin_layout
+                        } if origin_layout == layout
+                    ) {
+                        return Err(anyhow!(
+                            "materialized-sum drop glue origin disagrees with its layout"
+                        ));
+                    }
+                }
+                None if !needs_glue => {}
+                Some(_) => {
+                    return Err(anyhow!(
+                        "trivial materialized sum unexpectedly has generated drop glue"
+                    ));
+                }
+                None => {
+                    return Err(anyhow!(
+                        "managed materialized sum has no generated drop glue"
+                    ));
+                }
+            }
+        }
         Ok(())
     }
 

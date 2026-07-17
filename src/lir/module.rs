@@ -1,7 +1,9 @@
 use crate::compiler::lowering_plan::{PassingMode, RepresentationId};
 use crate::compiler::target_layout::{LayoutError, SelectedTarget, TargetDataLayout, align_up};
 use crate::lir::function::LirFunction;
-use crate::lir::ids::{AbiSignatureId, ClosureLayoutId, ConstantId, LirFunctionId};
+use crate::lir::ids::{
+    AbiSignatureId, ClosureLayoutId, ConstantId, LirFunctionId, MaterializedSumLayoutId,
+};
 use crate::lir::types::{AbiSignature, LirType};
 use cranelift_entity::PrimaryMap;
 use smallvec::SmallVec;
@@ -17,8 +19,22 @@ pub struct LirModule {
     pub constants: PrimaryMap<ConstantId, ConstantData>,
     pub abi_signatures: PrimaryMap<AbiSignatureId, AbiSignature>,
     pub callable_signatures: crate::pcg::callable_signature::CallableSignatureTable,
+    pub materialized_sum_layouts: PrimaryMap<
+        MaterializedSumLayoutId,
+        crate::compiler::representation_classifier::MaterializedSumLayout,
+    >,
+    pub sum_layout_by_structure: cranelift_entity::SecondaryMap<
+        crate::pcg::ids::StructureId,
+        Option<MaterializedSumLayoutId>,
+    >,
+    pub sum_layout_by_semantic: cranelift_entity::SecondaryMap<
+        crate::pcg::ids::SemanticObjectId,
+        Option<MaterializedSumLayoutId>,
+    >,
     pub functions: PrimaryMap<LirFunctionId, LirFunction>,
     pub drop_glue_by_layout: cranelift_entity::SecondaryMap<ClosureLayoutId, Option<LirFunctionId>>,
+    pub sum_drop_glue_by_layout:
+        cranelift_entity::SecondaryMap<MaterializedSumLayoutId, Option<LirFunctionId>>,
     pub entry_point: Option<LirFunctionId>,
 }
 
@@ -48,8 +64,12 @@ impl LirModule {
             constants: PrimaryMap::new(),
             abi_signatures: PrimaryMap::new(),
             callable_signatures: crate::pcg::callable_signature::CallableSignatureTable::new(),
+            materialized_sum_layouts: PrimaryMap::new(),
+            sum_layout_by_structure: cranelift_entity::SecondaryMap::new(),
+            sum_layout_by_semantic: cranelift_entity::SecondaryMap::new(),
             functions: PrimaryMap::new(),
             drop_glue_by_layout: cranelift_entity::SecondaryMap::new(),
+            sum_drop_glue_by_layout: cranelift_entity::SecondaryMap::new(),
             entry_point: None,
         }
     }
@@ -82,6 +102,7 @@ pub enum OwnershipShape {
 pub struct BuiltinRepresentations {
     pub zero_sized: RepresentationId,
     pub machine_i64: RepresentationId,
+    pub sum_tag: RepresentationId,
     pub boolean: RepresentationId,
     pub function_ref: RepresentationId,
     pub managed_environment: RepresentationId,
@@ -217,11 +238,16 @@ impl RepresentationTable {
             OwnershipClass::BorrowableReference,
             target,
         )?;
+        // I8 is materialized lazily after semantic callable identities have
+        // been declared. Programs without sums therefore preserve the stable
+        // representation numbering used by existing serialized LIR.
+        let sum_tag = zero_sized;
         Ok(Self {
             entries,
             builtins: BuiltinRepresentations {
                 zero_sized,
                 machine_i64,
+                sum_tag,
                 boolean,
                 function_ref,
                 managed_environment,
@@ -248,6 +274,27 @@ impl RepresentationTable {
             passing: PassingMode::Direct,
             ownership,
         }))
+    }
+
+    pub fn ensure_sum_tag(
+        &mut self,
+        target: &TargetDataLayout,
+    ) -> Result<RepresentationId, LayoutError> {
+        if self
+            .entries
+            .get(self.builtins.sum_tag)
+            .is_some_and(|representation| representation.components.as_slice() == [LirType::I8])
+        {
+            return Ok(self.builtins.sum_tag);
+        }
+        let tag = Self::push_scalar(
+            &mut self.entries,
+            LirType::I8,
+            OwnershipClass::Trivial,
+            target,
+        )?;
+        self.builtins.sum_tag = tag;
+        Ok(tag)
     }
 
     pub fn get(&self, id: RepresentationId) -> Option<&Representation> {
@@ -451,6 +498,7 @@ impl RepresentationTable {
     pub fn for_lir_type(&self, ty: LirType) -> RepresentationId {
         match ty {
             LirType::I64 => self.builtins.machine_i64,
+            LirType::I8 => self.builtins.sum_tag,
             LirType::Bool => self.builtins.boolean,
             LirType::FunctionRef => self.builtins.function_ref,
             LirType::EnvironmentRef => self.builtins.managed_environment,

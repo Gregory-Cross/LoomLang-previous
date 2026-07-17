@@ -7,10 +7,10 @@ use crate::lir::function::{
 };
 use crate::lir::ids::{
     AbiSignatureId, BackendBlockId, BackendInstId, BackendValueId, BorrowRegionId, CaptureFieldId,
-    CleanupPlanId, ClosureLayoutId, LirFunctionId, OwnershipAtomId, OwnershipFrameId,
-    RcAllocationDescriptorId, StackEnvironmentSlot, StaticEnvironmentId,
+    CleanupPlanId, ClosureLayoutId, LirFunctionId, MaterializedSumLayoutId, OwnershipAtomId,
+    OwnershipFrameId, RcAllocationDescriptorId, StackEnvironmentSlot, StaticEnvironmentId,
 };
-use crate::lir::inst::{IntCondition, PoisonReason};
+use crate::lir::inst::{IntCondition, PoisonReason, SumVariant};
 use crate::lir::types::{
     AbiParameterRole, AbiSignature, LirType, ParameterOwnership, ResultOwnership,
 };
@@ -28,6 +28,10 @@ pub struct BackendLegalLirModule {
     pub static_environments: StaticEnvironmentTable,
     pub physical_layouts: PrimaryMap<ClosureLayoutId, crate::lir::types::PhysicalClosureLayout>,
     pub representations: PrimaryMap<RepresentationId, crate::lir::module::Representation>,
+    pub materialized_sum_layouts: PrimaryMap<
+        MaterializedSumLayoutId,
+        crate::compiler::representation_classifier::MaterializedSumLayout,
+    >,
     pub abi_signatures: PrimaryMap<AbiSignatureId, AbiSignature>,
     /// Target-legal physical contracts indexed by the exact semantic ABI ID.
     /// Indirect calls consult this table directly; they never search for a
@@ -53,6 +57,7 @@ impl BackendLegalLirModule {
             static_environments: PrimaryMap::new(),
             physical_layouts: PrimaryMap::new(),
             representations: PrimaryMap::new(),
+            materialized_sum_layouts: PrimaryMap::new(),
             abi_signatures: PrimaryMap::new(),
             physical_abi_signatures: PrimaryMap::new(),
             function_ref_representation,
@@ -517,6 +522,9 @@ pub enum BackendValueKind {
     DroppingEnvironment {
         layout: ClosureLayoutId,
     },
+    SumDroppingEnvironment {
+        layout: MaterializedSumLayoutId,
+    },
 }
 
 pub struct BackendValueData {
@@ -546,6 +554,14 @@ pub enum BackendInstruction {
     Poison {
         ty: LirType,
         reason: PoisonReason,
+    },
+    /// Backend-legal direct carrier construction. The operation contains only
+    /// the active semantic payload; inactive variant regions have no store
+    /// operands and cannot be materialized accidentally.
+    ConstructSum {
+        layout: MaterializedSumLayoutId,
+        variant: SumVariant,
+        payload: SmallVec<[BackendValueId; 4]>,
     },
     IConst {
         value: i64,
@@ -656,6 +672,10 @@ pub enum BackendInstruction {
         values: SmallVec<[BackendValueId; 4]>,
         consumed_atoms: Box<[OwnershipAtomId]>,
     },
+    ConsumeSumVariant {
+        values: SmallVec<[BackendValueId; 4]>,
+        parent_atom: OwnershipAtomId,
+    },
     LoadEnvironmentField {
         environment: BackendValueId,
         layout: ClosureLayoutId,
@@ -666,6 +686,14 @@ pub enum BackendInstruction {
     TakeOwnedCaptureForDrop {
         environment: BackendValueId,
         layout: ClosureLayoutId,
+        field: CaptureFieldId,
+        offset: u32,
+        representation: RepresentationId,
+    },
+    TakeOwnedSumFieldForDrop {
+        environment: BackendValueId,
+        layout: MaterializedSumLayoutId,
+        variant: SumVariant,
         field: CaptureFieldId,
         offset: u32,
         representation: RepresentationId,
@@ -702,6 +730,10 @@ pub enum BackendTerminator {
     },
     Trap {
         code: u32,
+    },
+    AbortInvalidSumTag {
+        layout: MaterializedSumLayoutId,
+        observed_tag: BackendValueId,
     },
     Unreachable,
 }
@@ -1115,6 +1147,38 @@ impl BackendLegalValidator {
                             "destructive field take has the wrong representation/capability"
                         );
                     }
+                    BackendInstruction::TakeOwnedSumFieldForDrop {
+                        environment,
+                        layout,
+                        variant,
+                        offset,
+                        representation,
+                        ..
+                    } => {
+                        anyhow::ensure!(
+                            matches!(
+                                function.origin,
+                                FunctionOrigin::SumDropGlue { layout: origin_layout }
+                                    if origin_layout == *layout
+                            ),
+                            "sum destructive field take appears outside matching drop glue"
+                        );
+                        let region = &module.materialized_sum_layouts[*layout].variant_regions
+                            [variant.ordinal()];
+                        anyhow::ensure!(
+                            region.memory.iter().any(|field| {
+                                field.offset == *offset
+                                    && field.representation == *representation
+                                    && field.ty == crate::lir::types::LirType::EnvironmentRef
+                            }) && matches!(
+                                function.values[*environment].kind,
+                                BackendValueKind::SumDroppingEnvironment {
+                                    layout: dropping_layout
+                                } if dropping_layout == *layout
+                            ),
+                            "sum destructive field take has the wrong layout/capability"
+                        );
+                    }
                     BackendInstruction::LoadEnvironmentField {
                         environment,
                         layout,
@@ -1168,7 +1232,10 @@ impl BackendLegalValidator {
                 }
             }
         }
-        if !matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
+        if !matches!(
+            function.origin,
+            FunctionOrigin::DropGlue { .. } | FunctionOrigin::SumDropGlue { .. }
+        ) {
             Self::validate_provenance_dataflow(function)?;
         }
         Ok(())
@@ -1436,8 +1503,11 @@ pub(crate) fn backend_operands(instruction: &BackendInstruction) -> Vec<BackendV
         | BackendInstruction::CallableEnvironment { callable } => vec![*callable],
         BackendInstruction::BorrowProjection { value } => vec![*value],
         BackendInstruction::ConsumeAggregate { values, .. } => values.to_vec(),
+        BackendInstruction::ConstructSum { payload, .. } => payload.to_vec(),
+        BackendInstruction::ConsumeSumVariant { values, .. } => values.to_vec(),
         BackendInstruction::LoadEnvironmentField { environment, .. }
-        | BackendInstruction::TakeOwnedCaptureForDrop { environment, .. } => vec![*environment],
+        | BackendInstruction::TakeOwnedCaptureForDrop { environment, .. }
+        | BackendInstruction::TakeOwnedSumFieldForDrop { environment, .. } => vec![*environment],
         BackendInstruction::Retain { value } | BackendInstruction::Release { value } => {
             vec![*value]
         }
@@ -1466,6 +1536,7 @@ fn backend_terminator_operands(terminator: &BackendTerminator) -> Vec<BackendVal
             .chain(arms.iter().flat_map(|arm| arm.args.iter().copied()))
             .chain(default_args.iter().copied())
             .collect(),
+        BackendTerminator::AbortInvalidSumTag { observed_tag, .. } => vec![*observed_tag],
         BackendTerminator::Trap { .. } | BackendTerminator::Unreachable => Vec::new(),
     }
 }
@@ -1493,6 +1564,7 @@ fn backend_successor_arguments(
             .chain(std::iter::once((*default_target, default_args.as_slice())))
             .collect(),
         BackendTerminator::Return { .. }
+        | BackendTerminator::AbortInvalidSumTag { .. }
         | BackendTerminator::Trap { .. }
         | BackendTerminator::Unreachable => Vec::new(),
     }

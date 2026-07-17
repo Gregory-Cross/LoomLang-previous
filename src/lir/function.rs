@@ -1,5 +1,7 @@
 use crate::compiler::lowering_plan::RepresentationId;
-use crate::lir::ids::{BlockId, ClosureLayoutId, DropPlanId, InstId, OwnershipAtomId, ValueId};
+use crate::lir::ids::{
+    BlockId, ClosureLayoutId, DropPlanId, InstId, MaterializedSumLayoutId, OwnershipAtomId, ValueId,
+};
 use crate::lir::inst::{InstructionData, TerminatorData};
 use crate::lir::types::{AbiSignature, ConcreteMorphismSignature, LirType};
 use crate::pcg::arena::SourceAnchor;
@@ -73,11 +75,34 @@ impl LirFunction {
         }
     }
 
+    pub fn new_sum_drop_glue(
+        layout: MaterializedSumLayoutId,
+        name: String,
+        abi_signature: AbiSignature,
+        provenance: SourceAnchor,
+    ) -> Self {
+        Self {
+            origin: FunctionOrigin::SumDropGlue { layout },
+            calling_convention: LirCallingConvention::RuntimeCallback,
+            name,
+            semantic_signature: None,
+            abi_signature,
+            provenance,
+            blocks: PrimaryMap::new(),
+            instructions: PrimaryMap::new(),
+            values: PrimaryMap::new(),
+            ownership_provenance: crate::lir::provenance::OwnershipProvenance::new(),
+            entry_block: None,
+        }
+    }
+
     pub fn source_def_id(&self) -> Option<DefId> {
         match self.origin {
             FunctionOrigin::Source(definition) => Some(definition),
             FunctionOrigin::ClosureHelper { helper } => Some(helper),
-            FunctionOrigin::DropGlue { .. } | FunctionOrigin::RuntimeShim => None,
+            FunctionOrigin::DropGlue { .. }
+            | FunctionOrigin::SumDropGlue { .. }
+            | FunctionOrigin::RuntimeShim => None,
         }
     }
 }
@@ -91,6 +116,9 @@ pub enum FunctionOrigin {
     DropGlue {
         drop_plan: DropPlanId,
         layout: ClosureLayoutId,
+    },
+    SumDropGlue {
+        layout: MaterializedSumLayoutId,
     },
     RuntimeShim,
 }
@@ -158,8 +186,22 @@ pub enum OwnedOrigin {
         layout: ClosureLayoutId,
         field: crate::lir::ids::CaptureFieldId,
     },
+    SumDropField {
+        layout: MaterializedSumLayoutId,
+        variant: crate::lir::inst::SumVariant,
+        field: crate::lir::ids::CaptureFieldId,
+    },
     AggregateDestructure {
         source: OwnershipAtomId,
+        field: u16,
+    },
+    SumConstruction {
+        layout: crate::lir::ids::MaterializedSumLayoutId,
+        variant: crate::lir::inst::SumVariant,
+    },
+    SumCase {
+        source: OwnershipAtomId,
+        variant: crate::lir::inst::SumVariant,
         field: u16,
     },
 }

@@ -23,6 +23,7 @@ pub(crate) struct NativeDeclarations {
     pub(crate) rc_record_transfer_field: FuncId,
     pub(crate) rc_record_release_field: FuncId,
     pub(crate) rc_record_invoke: FuncId,
+    pub(crate) abort_invalid_sum_tag: FuncId,
 }
 
 impl NativeDeclarations {
@@ -68,6 +69,15 @@ impl NativeDeclarations {
             Linkage::Import,
             &environment_signature,
         )?;
+        let mut invalid_sum_signature = module.make_signature();
+        invalid_sum_signature.params.push(AbiParam::new(pointer));
+        invalid_sum_signature.params.push(AbiParam::new(types::I32));
+        invalid_sum_signature.params.push(AbiParam::new(types::I32));
+        let abort_invalid_sum_tag = module.declare_function(
+            "loom_abort_invalid_sum_tag",
+            Linkage::Import,
+            &invalid_sum_signature,
+        )?;
         let mut declarations = Self {
             functions: SecondaryMap::new(),
             abis: SecondaryMap::new(),
@@ -81,6 +91,7 @@ impl NativeDeclarations {
             rc_record_transfer_field,
             rc_record_release_field,
             rc_record_invoke,
+            abort_invalid_sum_tag,
         };
 
         for (function_id, function) in source.functions.iter() {
@@ -89,7 +100,10 @@ impl NativeDeclarations {
                 function_id.as_u32(),
                 sanitize(&function.name)
             );
-            if matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
+            if matches!(
+                function.origin,
+                FunctionOrigin::DropGlue { .. } | FunctionOrigin::SumDropGlue { .. }
+            ) {
                 declarations.functions[function_id] = Some(module.declare_function(
                     &name,
                     Linkage::Local,

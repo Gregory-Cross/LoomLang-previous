@@ -1,6 +1,7 @@
 use crate::lir::types::ConcreteMorphismSignature;
 use crate::pcg::callable_signature::{
-    CallableEntrySignature, CallableSignatureTable, OwnershipConvention, SemanticObject,
+    CallableEntrySignature, CallableSignatureTable, OwnershipConvention, SemanticMorphismSignature,
+    SemanticObject,
 };
 use crate::pcg::ids::{DefId, MonoCatId, StructureId};
 use crate::pcg::module::{DefinitionKind, MonoCatModule};
@@ -178,12 +179,15 @@ fn contains_variable(ty: &SemanticType) -> bool {
 /// It never defaults an unconstrained value to an integer or infers application
 /// count from a flattened ABI layout.
 pub fn derive(module: &mut MonoCatModule, structures: &mut StructureGraph) -> Result<()> {
-    let signatures = {
+    let (signatures, node_types) = {
         let mut derivation = Derivation::new(module, structures)?;
         derivation.derive_all()?
     };
 
-    module.callable_signatures = build_callable_signatures(module, &signatures)?;
+    let (callable_signatures, node_semantic_signatures) =
+        build_callable_signatures(module, &signatures, &node_types)?;
+    module.callable_signatures = callable_signatures;
+    module.node_semantic_signatures = node_semantic_signatures;
     if !module.callable_signatures.entries.is_empty()
         && !structures
             .nodes
@@ -198,6 +202,11 @@ pub fn derive(module: &mut MonoCatModule, structures: &mut StructureGraph) -> Re
         module.definitions[definition].signature =
             Some(ConcreteMorphismSignature { source, target });
     }
+    for (node, types) in node_types {
+        let source = materialize_structure(structures, types.input);
+        let target = materialize_structure(structures, types.output);
+        module.node_signatures[node] = Some(ConcreteMorphismSignature { source, target });
+    }
     Ok(())
 }
 
@@ -205,6 +214,7 @@ struct Derivation<'a> {
     module: &'a MonoCatModule,
     solver: TypeSolver,
     definitions: SecondaryMap<DefId, Option<DefinitionTypes>>,
+    nodes: SecondaryMap<MonoCatId, Option<DefinitionTypes>>,
     visiting_definitions: HashSet<DefId>,
 }
 
@@ -214,6 +224,7 @@ impl<'a> Derivation<'a> {
             module,
             solver: TypeSolver::default(),
             definitions: SecondaryMap::new(),
+            nodes: SecondaryMap::new(),
             visiting_definitions: HashSet::new(),
         };
 
@@ -315,13 +326,18 @@ impl<'a> Derivation<'a> {
         }
     }
 
-    fn derive_all(&mut self) -> Result<Vec<(DefId, SemanticType, SemanticType)>> {
+    fn derive_all(
+        &mut self,
+    ) -> Result<(
+        Vec<(DefId, SemanticType, SemanticType)>,
+        Vec<(MonoCatId, DefinitionTypes)>,
+    )> {
         let definitions = self.module.definitions.keys().collect::<Vec<_>>();
         for definition in &definitions {
             self.infer_definition(*definition)?;
         }
 
-        definitions
+        let definitions = definitions
             .into_iter()
             .map(|definition| {
                 let types = self.definition_types(definition)?;
@@ -334,7 +350,26 @@ impl<'a> Derivation<'a> {
                     .concrete(types.output, &format!("output of '{name}'"))?;
                 Ok((definition, input, output))
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        let nodes = self
+            .nodes
+            .iter()
+            .filter_map(|(node, types)| types.clone().map(|types| (node, types)))
+            .map(|(node, types)| {
+                Ok((
+                    node,
+                    DefinitionTypes {
+                        input: self
+                            .solver
+                            .concrete(types.input, &format!("input of node {node:?}"))?,
+                        output: self
+                            .solver
+                            .concrete(types.output, &format!("output of node {node:?}"))?,
+                    },
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok((definitions, nodes))
     }
 
     fn definition_types(&self, definition: DefId) -> Result<DefinitionTypes> {
@@ -372,6 +407,7 @@ impl<'a> Derivation<'a> {
         if !stack.insert(node_id) {
             bail!("cyclic categorical graph at {node_id:?}");
         }
+        let node_input = input.clone();
         let node = self
             .module
             .graph
@@ -509,6 +545,15 @@ impl<'a> Derivation<'a> {
         };
 
         stack.remove(&node_id);
+        if let Some(existing) = self.nodes[node_id].clone() {
+            self.solver.unify(existing.input, node_input.clone())?;
+            self.solver.unify(existing.output, result.clone())?;
+        } else {
+            self.nodes[node_id] = Some(DefinitionTypes {
+                input: node_input,
+                output: result.clone(),
+            });
+        }
         Ok(result)
     }
 
@@ -712,7 +757,11 @@ fn resolve_callable_definition(module: &MonoCatModule, morphism: MonoCatId) -> O
 fn build_callable_signatures(
     module: &MonoCatModule,
     signatures: &[(DefId, SemanticType, SemanticType)],
-) -> Result<CallableSignatureTable> {
+    node_types: &[(MonoCatId, DefinitionTypes)],
+) -> Result<(
+    CallableSignatureTable,
+    SecondaryMap<MonoCatId, Option<SemanticMorphismSignature>>,
+)> {
     let mut table = CallableSignatureTable::new();
     let mut callable_interner = HashMap::new();
 
@@ -752,7 +801,33 @@ fn build_callable_signatures(
         };
         table.by_definition[*definition] = Some(signature);
     }
-    Ok(table)
+    let mut node_signatures = SecondaryMap::new();
+    for (node, types) in node_types {
+        if contains_environment(&types.input) || contains_environment(&types.output) {
+            continue;
+        }
+        let source =
+            materialize_semantic_object(&mut table, types.input.clone(), &mut callable_interner)?;
+        let target =
+            materialize_semantic_object(&mut table, types.output.clone(), &mut callable_interner)?;
+        node_signatures[*node] = Some(SemanticMorphismSignature { source, target });
+    }
+    Ok((table, node_signatures))
+}
+
+fn contains_environment(semantic: &SemanticType) -> bool {
+    match semantic {
+        SemanticType::Environment(_) => true,
+        SemanticType::Callable { domain, codomain } => {
+            contains_environment(domain) || contains_environment(codomain)
+        }
+        SemanticType::Product(fields) | SemanticType::Sum(fields) => {
+            fields.iter().any(contains_environment)
+        }
+        SemanticType::Variable(_) | SemanticType::Unit | SemanticType::I64 | SemanticType::Bool => {
+            false
+        }
+    }
 }
 
 fn materialize_semantic_object(

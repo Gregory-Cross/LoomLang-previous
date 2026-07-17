@@ -17,7 +17,7 @@ use crate::lir::types::{AbiParameterRole, LirType};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
     Block, BlockArg, FuncRef, Function, InstBuilder, MemFlagsData, SigRef, StackSlot,
-    StackSlotData, StackSlotKind, UserFuncName, Value, types,
+    StackSlotData, StackSlotKind, TrapCode, UserFuncName, Value, types,
 };
 use cranelift_entity::SecondaryMap;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
@@ -168,6 +168,7 @@ impl NativeValueState {
                     })
                 }
                 BackendValueKind::DroppingEnvironment { .. }
+                | BackendValueKind::SumDroppingEnvironment { .. }
                 | BackendValueKind::Scalar(_)
                 | BackendValueKind::FunctionRef => None,
             };
@@ -196,6 +197,7 @@ impl NativeValueState {
                         Some(NativeEnvironmentState::RawHeap)
                     }
                     BackendValueKind::DroppingEnvironment { .. }
+                    | BackendValueKind::SumDroppingEnvironment { .. }
                     | BackendValueKind::Scalar(_)
                     | BackendValueKind::FunctionRef => None,
                 }
@@ -265,6 +267,10 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
         runtime::record_release_field as *const u8,
     );
     jit_builder.symbol("loom_rc_record_invoke", runtime::record_invoke as *const u8);
+    jit_builder.symbol(
+        "loom_abort_invalid_sum_tag",
+        runtime::abort_invalid_sum_tag as *const u8,
+    );
     let mut pending = PendingJitModule::new(JITModule::new(jit_builder));
     let declarations = NativeDeclarations::declare(&source, pending.get_mut())?;
     declarations.define_static_data(pending.get_mut())?;
@@ -275,22 +281,28 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
         if declarations.functions[function_id].is_none() {
             continue;
         }
-        let (text, audit) = if matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
-            emit_drop_glue(
+        let (text, audit) = match function.origin {
+            FunctionOrigin::DropGlue { .. } => emit_drop_glue(
                 &source,
                 function_id,
                 function,
                 &declarations,
                 pending.get_mut(),
-            )?
-        } else {
-            emit_function(
+            )?,
+            FunctionOrigin::SumDropGlue { .. } => emit_sum_drop_glue(
                 &source,
                 function_id,
                 function,
                 &declarations,
                 pending.get_mut(),
-            )?
+            )?,
+            _ => emit_function(
+                &source,
+                function_id,
+                function,
+                &declarations,
+                pending.get_mut(),
+            )?,
         };
         clif[function_id] = Some(text);
         audits[function_id] = Some(audit);
@@ -513,6 +525,8 @@ fn emit_function(
             emit_terminator(
                 terminator,
                 function,
+                declarations,
+                module,
                 &blocks,
                 &values,
                 &mut builder,
@@ -520,6 +534,7 @@ fn emit_function(
                 trap_exit,
                 result_pointer,
                 native_abi,
+                runtime_context,
                 function.provenance_dataflow.terminator_cleanup[old_block].as_ref(),
                 &mut cleanup_landing_pads,
             )?;
@@ -713,6 +728,225 @@ fn emit_drop_glue(
     Ok((text, audit))
 }
 
+fn emit_sum_drop_glue(
+    source: &BackendLegalLirModule,
+    function_id: LirFunctionId,
+    function: &BackendLegalFunction,
+    declarations: &NativeDeclarations,
+    module: &mut JITModule,
+) -> NativeJitResult<(String, NativeFunctionAudit)> {
+    let FunctionOrigin::SumDropGlue { layout } = function.origin else {
+        unreachable!()
+    };
+    if function.blocks.len() != 5 {
+        return Err(NativeJitError::InvalidControlFlow(format!(
+            "sum drop glue {} must contain exactly five blocks",
+            function_id.as_u32()
+        )));
+    }
+    let declared = declarations.functions[function_id].ok_or_else(|| {
+        NativeJitError::MissingDeclaration(format!("sum drop glue {}", function_id.as_u32()))
+    })?;
+    let mut context = module.make_context();
+    context.func = Function::with_name_signature(
+        UserFuncName::user(0, declared.as_u32()),
+        abi::drop_glue_signature(module),
+    );
+    let mut builder_context = FunctionBuilderContext::new();
+    let mut audit = NativeFunctionAudit {
+        block_count: function.blocks.len(),
+        ..NativeFunctionAudit::default()
+    };
+    {
+        let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let mut blocks = SecondaryMap::new();
+        for (block_id, _) in function.blocks.iter() {
+            blocks[block_id] = Some(builder.create_block());
+        }
+        let entry = function.entry_block.ok_or_else(|| {
+            NativeJitError::InvalidControlFlow("sum drop glue has no entry block".into())
+        })?;
+        let native_entry = block_for(&blocks, entry)?;
+        builder.append_block_params_for_function_params(native_entry);
+        let parameters = builder.block_params(native_entry);
+        let runtime_context = parameters[0];
+        let environment = parameters[1];
+        let trusted = MemFlagsData::trusted();
+        let record_release =
+            module.declare_func_in_func(declarations.rc_record_release_field, builder.func);
+        let release = module.declare_func_in_func(declarations.rc_release, builder.func);
+        let abort = module.declare_func_in_func(declarations.abort_invalid_sum_tag, builder.func);
+        let mut values: SecondaryMap<BackendValueId, Option<Value>> = SecondaryMap::new();
+        let entry_parameter = function.blocks[entry]
+            .params
+            .first()
+            .copied()
+            .ok_or_else(|| {
+                NativeJitError::InvalidControlFlow(
+                    "sum drop glue has no environment parameter".into(),
+                )
+            })?;
+        values[entry_parameter] = Some(environment);
+
+        for (block_id, source_block) in function.blocks.iter() {
+            builder.switch_to_block(block_for(&blocks, block_id)?);
+            let mut taken = HashMap::new();
+            for instruction_id in &source_block.instructions {
+                let instruction = &function.instructions[*instruction_id];
+                match &instruction.operation {
+                    BackendInstruction::Load {
+                        address,
+                        offset,
+                        ty: LirType::I8,
+                    } => {
+                        let address = values[*address].ok_or_else(|| {
+                            NativeJitError::InvalidControlFlow(
+                                "sum tag address is unavailable".into(),
+                            )
+                        })?;
+                        let tag = builder.ins().uload8(types::I32, trusted, address, *offset);
+                        let result = instruction.results.first().copied().ok_or_else(|| {
+                            NativeJitError::InvalidControlFlow("sum tag load has no result".into())
+                        })?;
+                        values[result] = Some(tag);
+                    }
+                    BackendInstruction::TakeOwnedSumFieldForDrop {
+                        field,
+                        offset,
+                        representation,
+                        ..
+                    } => {
+                        if representation_components(source, *representation)?.as_slice()
+                            != [LirType::EnvironmentRef]
+                        {
+                            return Err(NativeJitError::UnsupportedValueShape(
+                                "sum drop field is not one managed environment pointer".into(),
+                            ));
+                        }
+                        let child = builder.ins().load(
+                            module.target_config().pointer_type(),
+                            trusted,
+                            environment,
+                            *offset as i32,
+                        );
+                        let result = instruction.results.first().copied().ok_or_else(|| {
+                            NativeJitError::InvalidControlFlow("sum drop take has no result".into())
+                        })?;
+                        values[result] = Some(child);
+                        taken.insert(result, (*field, child));
+                        audit.capture_loads += 1;
+                    }
+                    BackendInstruction::Release { value } => {
+                        let (field, child) = taken.remove(value).ok_or_else(|| {
+                            NativeJitError::InvalidControlFlow(
+                                "sum drop release does not consume an active preloaded field"
+                                    .into(),
+                            )
+                        })?;
+                        let field = builder.ins().iconst(types::I32, i64::from(field.as_u32()));
+                        builder.ins().call(
+                            record_release,
+                            &[runtime_context, environment, field, child],
+                        );
+                        builder.ins().call(release, &[runtime_context, child]);
+                        audit.releases += 1;
+                    }
+                    unsupported => {
+                        return Err(NativeJitError::UnsupportedInstruction(format!(
+                            "sum drop glue contains {unsupported:?}"
+                        )));
+                    }
+                }
+            }
+            if !taken.is_empty() {
+                return Err(NativeJitError::InvalidControlFlow(
+                    "sum drop glue leaves a preloaded field unreleased".into(),
+                ));
+            }
+            let terminator = source_block.terminator.as_ref().ok_or_else(|| {
+                NativeJitError::InvalidControlFlow("sum drop glue block has no terminator".into())
+            })?;
+            match terminator {
+                BackendTerminator::Switch {
+                    discriminant,
+                    arms,
+                    default_target,
+                    default_args,
+                } => {
+                    if !default_args.is_empty() || arms.len() != 2 {
+                        return Err(NativeJitError::InvalidControlFlow(
+                            "sum drop switch must have two argument-free arms".into(),
+                        ));
+                    }
+                    let discriminant = values[*discriminant].ok_or_else(|| {
+                        NativeJitError::InvalidControlFlow("sum tag is unavailable".into())
+                    })?;
+                    for arm in arms {
+                        if !arm.args.is_empty() {
+                            return Err(NativeJitError::InvalidControlFlow(
+                                "sum drop switch arm carries arguments".into(),
+                            ));
+                        }
+                        let next = builder.create_block();
+                        let is_arm = builder.ins().icmp_imm(
+                            IntCC::Equal,
+                            discriminant,
+                            i64::try_from(arm.value).map_err(|_| {
+                                NativeJitError::InvalidControlFlow("sum tag exceeds i64".into())
+                            })?,
+                        );
+                        builder
+                            .ins()
+                            .brif(is_arm, block_for(&blocks, arm.target)?, &[], next, &[]);
+                        builder.switch_to_block(next);
+                        audit.branch_edges += 2;
+                    }
+                    builder
+                        .ins()
+                        .jump(block_for(&blocks, *default_target)?, &[]);
+                    audit.jump_edges += 1;
+                }
+                BackendTerminator::Jump { target, args } if args.is_empty() => {
+                    builder.ins().jump(block_for(&blocks, *target)?, &[]);
+                    audit.jump_edges += 1;
+                }
+                BackendTerminator::Return { values } if values.is_empty() => {
+                    builder.ins().return_(&[]);
+                }
+                BackendTerminator::AbortInvalidSumTag {
+                    layout: abort_layout,
+                    observed_tag,
+                } if *abort_layout == layout => {
+                    let tag = values[*observed_tag].ok_or_else(|| {
+                        NativeJitError::InvalidControlFlow(
+                            "corrupted sum tag is unavailable".into(),
+                        )
+                    })?;
+                    let descriptor = builder.ins().iconst(types::I32, i64::from(layout.as_u32()));
+                    builder
+                        .ins()
+                        .call(abort, &[runtime_context, descriptor, tag]);
+                    builder.ins().trap(TrapCode::unwrap_user(2));
+                }
+                unsupported => {
+                    return Err(NativeJitError::InvalidControlFlow(format!(
+                        "sum drop glue has unsupported terminator {unsupported:?}"
+                    )));
+                }
+            }
+        }
+        builder.seal_all_blocks();
+        builder.finalize();
+    }
+    context
+        .verify(module.isa())
+        .map_err(|error| NativeJitError::Cranelift(error.to_string()))?;
+    audit.verified = true;
+    let text = context.func.display().to_string();
+    module.define_function(declared, &mut context)?;
+    Ok((text, audit))
+}
+
 fn declare_native_frame(
     source: &BackendLegalLirModule,
     function: LirFunctionId,
@@ -845,7 +1079,8 @@ fn native_environment_component(
         | BackendValueKind::FunctionRef
         | BackendValueKind::RawHeapEnvironment { .. }
         | BackendValueKind::RawStackEnvironment { .. }
-        | BackendValueKind::DroppingEnvironment { .. } => None,
+        | BackendValueKind::DroppingEnvironment { .. }
+        | BackendValueKind::SumDroppingEnvironment { .. } => None,
     })
 }
 
@@ -874,6 +1109,60 @@ fn emit_instruction(
             let mut produced = SmallVec::new();
             for value in aggregate_values {
                 produced.extend_from_slice(direct(values, *value)?);
+            }
+            produced
+        }
+        BackendInstruction::ConsumeSumVariant {
+            values: active_values,
+            ..
+        } => {
+            let mut produced = SmallVec::new();
+            for value in active_values {
+                produced.extend_from_slice(direct(values, *value)?);
+            }
+            produced
+        }
+        BackendInstruction::ConstructSum {
+            layout,
+            variant,
+            payload,
+        } => {
+            let layout = source
+                .materialized_sum_layouts
+                .get(*layout)
+                .ok_or_else(|| {
+                    NativeJitError::UnsupportedValueShape(format!(
+                        "missing materialized sum layout {layout:?}"
+                    ))
+                })?;
+            let active = &layout.variant_regions[variant.ordinal()];
+            let mut flattened_active = Vec::new();
+            for value in payload {
+                flattened_active.extend_from_slice(direct(values, *value)?);
+            }
+            let mut active_components = flattened_active.into_iter();
+            let mut produced = SmallVec::new();
+            produced.push(builder.ins().iconst(types::I8, i64::from(variant.tag())));
+            for (logical_index, result) in instruction.results.iter().copied().enumerate().skip(1) {
+                let component_types = abi::value_component_types(source, &function.values[result])?;
+                if active.component_range.contains(&logical_index) {
+                    for _ in component_types {
+                        produced.push(active_components.next().ok_or_else(|| {
+                            NativeJitError::UnsupportedValueShape(
+                                "active sum payload is shorter than its layout".into(),
+                            )
+                        })?);
+                    }
+                } else {
+                    for ty in component_types {
+                        produced.push(zero_value(builder, abi::clif_type(module, ty)?)?);
+                    }
+                }
+            }
+            if active_components.next().is_some() {
+                return Err(NativeJitError::UnsupportedValueShape(
+                    "active sum payload is longer than its layout".into(),
+                ));
             }
             produced
         }
@@ -1722,6 +2011,8 @@ fn assign_results(
 fn emit_terminator(
     terminator: &BackendTerminator,
     function: &BackendLegalFunction,
+    declarations: &NativeDeclarations,
+    module: &mut JITModule,
     blocks: &SecondaryMap<BackendBlockId, Option<Block>>,
     values: &NativeValueState,
     builder: &mut FunctionBuilder<'_>,
@@ -1729,6 +2020,7 @@ fn emit_terminator(
     trap_exit: Block,
     result_pointer: Value,
     native_abi: &abi::NativeFunctionAbi,
+    runtime_context: Value,
     cleanup: Option<&CleanupBinding>,
     cleanup_landing_pads: &mut CleanupLandingPads,
 ) -> NativeJitResult<()> {
@@ -1800,6 +2092,27 @@ fn emit_terminator(
                 .target(builder, function, values, cleanup, trap_exit, status)?;
             builder.ins().jump(failure, &failure_arguments);
         }
+        BackendTerminator::AbortInvalidSumTag {
+            layout,
+            observed_tag,
+        } => {
+            let tag = scalar(values, *observed_tag)?;
+            let tag_type = builder.func.dfg.value_type(tag);
+            let tag = if tag_type == types::I32 {
+                tag
+            } else if tag_type.bits() < 32 {
+                builder.ins().uextend(types::I32, tag)
+            } else {
+                builder.ins().ireduce(types::I32, tag)
+            };
+            let descriptor = builder.ins().iconst(types::I32, i64::from(layout.as_u32()));
+            let abort =
+                module.declare_func_in_func(declarations.abort_invalid_sum_tag, builder.func);
+            builder
+                .ins()
+                .call(abort, &[runtime_context, descriptor, tag]);
+            builder.ins().trap(TrapCode::unwrap_user(2));
+        }
         BackendTerminator::Unreachable => {
             let status = builder
                 .ins()
@@ -1808,10 +2121,40 @@ fn emit_terminator(
                 .target(builder, function, values, cleanup, trap_exit, status)?;
             builder.ins().jump(failure, &failure_arguments);
         }
-        BackendTerminator::Switch { .. } => {
-            return Err(NativeJitError::UnsupportedInstruction(
-                "Switch terminator".into(),
-            ));
+        BackendTerminator::Switch {
+            discriminant,
+            arms,
+            default_target,
+            default_args,
+        } => {
+            let discriminant = scalar(values, *discriminant)?;
+            for arm in arms {
+                let next = builder.create_block();
+                let condition = builder.ins().icmp_imm(
+                    IntCC::Equal,
+                    discriminant,
+                    i64::try_from(arm.value).map_err(|_| {
+                        NativeJitError::InvalidControlFlow("switch tag exceeds i64".into())
+                    })?,
+                );
+                let arm_values = flatten(values, &arm.args)?;
+                let arm_arguments = block_arguments(arm_values);
+                builder.ins().brif(
+                    condition,
+                    block_for(blocks, arm.target)?,
+                    &arm_arguments,
+                    next,
+                    &[],
+                );
+                builder.switch_to_block(next);
+                audit.branch_edges += 2;
+            }
+            let default_values = flatten(values, default_args)?;
+            let default_arguments = block_arguments(default_values);
+            builder
+                .ins()
+                .jump(block_for(blocks, *default_target)?, &default_arguments);
+            audit.jump_edges += 1;
         }
     }
     Ok(())

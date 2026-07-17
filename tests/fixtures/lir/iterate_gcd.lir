@@ -33,19 +33,11 @@ block2(%val6):
     return %val6
 
 block3():
-    %val9 = iconst 0
-    %val15 = iconst 0
-    jump block5(%val9, %val4, %val15)
+    jump block2(%val4)
 
 block4():
-    %val10 = imod %val4, %val5
-    %val11 = iconst 1
-    jump block5(%val11, %val5, %val10)
-
-block5(%val12, %val13, %val14):
-    %val16 = iconst 1
-    %val17 = icmp Eq %val12, %val16
-    branch %val17, block1(%val3, %val13, %val14), block2(%val13)
+    %val9 = imod %val4, %val5
+    jump block1(%val3, %val5, %val9)
 
 }
 

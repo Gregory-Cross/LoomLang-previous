@@ -6,9 +6,10 @@ use crate::compiler::representation_classifier::LowerableMonoCatModule;
 use crate::lir::builder::LirFunctionBuilder;
 use crate::lir::function::{EnvironmentOrigin, LirFunction, OwnedOrigin, ValueOwnership};
 use crate::lir::ids::{
-    AbiSignatureId, BlockId, LirFunctionId, OwnershipAtomId, ValueBundleId, ValueId,
+    AbiSignatureId, BlockId, LirFunctionId, MaterializedSumLayoutId, OwnershipAtomId,
+    ValueBundleId, ValueId,
 };
-use crate::lir::inst::Instruction;
+use crate::lir::inst::{Instruction, SumVariant};
 use crate::lir::module::{LirModule, OwnershipShape};
 use crate::lir::provenance::{
     BorrowOrigin, BorrowRoot, CfgEdgeId, EdgeOwnershipAction, OwnershipAtomOrigin,
@@ -131,6 +132,9 @@ impl SSALowerer {
         module.binder_representations = lowerer.source.binder_representations.clone();
         module.ownership_planning = lowerer.source.ownership_planning.clone();
         module.callable_signatures = lowerer.source.module.callable_signatures.clone();
+        module.materialized_sum_layouts = lowerer.source.materialized_sum_layouts.clone();
+        module.sum_layout_by_structure = lowerer.source.sum_layout_by_structure.clone();
+        module.sum_layout_by_semantic = lowerer.source.sum_layout_by_semantic.clone();
         lowerer.lower_module(&mut module)?;
         materialize_drop_glue(&mut module)?;
         Ok(module)
@@ -451,6 +455,177 @@ pub(crate) fn materialize_drop_glue(module: &mut LirModule) -> Result<(), Loweri
             .finish()
             .map_err(|error| LoweringError::Internal(error.to_string()))?;
     }
+
+    let sum_work = module
+        .materialized_sum_layouts
+        .iter()
+        .filter(|(_, layout)| {
+            !layout.ownership.left.managed_components.is_empty()
+                || !layout.ownership.right.managed_components.is_empty()
+        })
+        .map(|(id, layout)| (id, layout.clone()))
+        .collect::<Vec<_>>();
+    for (layout_id, layout) in sum_work {
+        materialize_sum_drop_glue(module, layout_id, &layout)?;
+    }
+    Ok(())
+}
+
+fn materialize_sum_drop_glue(
+    module: &mut LirModule,
+    layout_id: MaterializedSumLayoutId,
+    layout: &crate::compiler::representation_classifier::MaterializedSumLayout,
+) -> Result<(), LoweringError> {
+    let abi = AbiSignature {
+        params: smallvec::smallvec![AbiParameter {
+            ty: LirType::DroppingEnvironmentRef,
+            representation: module.representations.builtins.dropping_environment,
+            role: AbiParameterRole::User,
+            ownership: ParameterOwnership::Borrowed,
+        }],
+        returns: SmallVec::new(),
+    };
+    let function = LirFunction::new_sum_drop_glue(
+        layout_id,
+        format!("drop.sum.{}", layout_id.as_u32()),
+        abi,
+        SourceAnchor::default(),
+    );
+    let function_id = module.functions.push(function);
+    module.sum_drop_glue_by_layout[layout_id] = Some(function_id);
+    let mut builder = LirFunctionBuilder::new(&mut module.functions[function_id]);
+    let entry = builder.create_block();
+    let left = builder.create_block();
+    let right = builder.create_block();
+    let corrupted = builder.create_block();
+    let exit = builder.create_block();
+    builder
+        .set_entry_block(entry)
+        .map_err(|error| LoweringError::Internal(error.to_string()))?;
+    let environment = builder.append_block_parameter(
+        entry,
+        module.representations.builtins.dropping_environment,
+        LirType::DroppingEnvironmentRef,
+        SourceAnchor::default(),
+    );
+    builder.set_value_ownership(
+        environment,
+        ValueOwnership::Borrowed {
+            source: BorrowSource::Parameter(0),
+        },
+    );
+    let tag = builder.append_instruction(
+        entry,
+        Instruction::Load {
+            address: environment,
+            offset: layout.tag.offset as i32,
+            ty: LirType::I8,
+        },
+        &[layout.tag.representation],
+        &[LirType::I8],
+        SourceAnchor::default(),
+    )[0];
+    builder
+        .terminate(
+            entry,
+            crate::lir::inst::Terminator::Switch {
+                discriminant: tag,
+                arms: vec![
+                    crate::lir::inst::SwitchArm {
+                        value: u64::from(layout.tag.left),
+                        target: left,
+                        args: SmallVec::new(),
+                    },
+                    crate::lir::inst::SwitchArm {
+                        value: u64::from(layout.tag.right),
+                        target: right,
+                        args: SmallVec::new(),
+                    },
+                ],
+                default_target: corrupted,
+                default_args: SmallVec::new(),
+            },
+            SourceAnchor::default(),
+        )
+        .map_err(|error| LoweringError::Internal(error.to_string()))?;
+
+    let mut trace_field = 0u32;
+    for (variant, block) in [(SumVariant::Left, left), (SumVariant::Right, right)] {
+        let region = &layout.variant_regions[variant.ordinal()];
+        for (component, memory) in region.memory.iter().enumerate() {
+            if memory.ty != LirType::EnvironmentRef
+                || module.representations.entries[memory.representation].ownership
+                    != crate::lir::module::OwnershipClass::Managed
+            {
+                continue;
+            }
+            let field = crate::lir::ids::CaptureFieldId::from_u32(trace_field);
+            trace_field += 1;
+            let result = builder.append_instruction(
+                block,
+                Instruction::TakeOwnedSumFieldForDrop {
+                    environment,
+                    layout: layout_id,
+                    variant,
+                    field,
+                    component: component as u16,
+                },
+                &[module.representations.builtins.managed_environment],
+                &[LirType::EnvironmentRef],
+                SourceAnchor::default(),
+            )[0];
+            builder.set_value_ownership(
+                result,
+                ValueOwnership::Owned {
+                    origin: OwnedOrigin::SumDropField {
+                        layout: layout_id,
+                        variant,
+                        field,
+                    },
+                },
+            );
+            builder.set_environment_origin(result, Some(EnvironmentOrigin::RcHeap));
+            builder.append_instruction(
+                block,
+                Instruction::Release { value: result },
+                &[],
+                &[],
+                SourceAnchor::default(),
+            );
+        }
+        builder
+            .terminate(
+                block,
+                crate::lir::inst::Terminator::Jump {
+                    target: exit,
+                    args: SmallVec::new(),
+                },
+                SourceAnchor::default(),
+            )
+            .map_err(|error| LoweringError::Internal(error.to_string()))?;
+    }
+    builder
+        .terminate(
+            corrupted,
+            crate::lir::inst::Terminator::AbortInvalidSumTag {
+                layout: layout_id,
+                observed_tag: tag,
+            },
+            SourceAnchor::default(),
+        )
+        .map_err(|error| LoweringError::Internal(error.to_string()))?;
+    builder
+        .terminate(
+            exit,
+            crate::lir::inst::Terminator::Return {
+                values: SmallVec::new(),
+            },
+            SourceAnchor::default(),
+        )
+        .map_err(|error| LoweringError::Internal(error.to_string()))?;
+    builder
+        .finish()
+        .map_err(|error| LoweringError::Internal(error.to_string()))?;
     Ok(())
 }
 
@@ -625,6 +800,450 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         self.new_bundle_with_atom(values, representation, ownership_atom)
     }
 
+    fn representation_bundle_specs(
+        &self,
+        representation: RepresentationId,
+    ) -> Result<Vec<(RepresentationId, LirType)>, LoweringError> {
+        let metadata = &self.mono.representations.entries[representation];
+        if metadata.is_zero_sized() {
+            return Ok(Vec::new());
+        }
+        if metadata.kind.callable_signature().is_some() {
+            return Ok(vec![(representation, LirType::EnvironmentRef)]);
+        }
+        if let Some(aggregate) = &metadata.aggregate {
+            if aggregate.fields.len() != metadata.components.len() {
+                return Err(LoweringError::Internal(
+                    "aggregate logical field/type arity mismatch".into(),
+                ));
+            }
+            return Ok(aggregate
+                .fields
+                .iter()
+                .copied()
+                .zip(metadata.components.iter().copied())
+                .collect());
+        }
+        let [ty] = metadata.components.as_slice() else {
+            return Err(LoweringError::Internal(format!(
+                "plain representation {representation:?} is not scalar"
+            )));
+        };
+        Ok(vec![(representation, *ty)])
+    }
+
+    fn sum_layout_for_node(
+        &self,
+        node: MonoCatId,
+        use_target: bool,
+    ) -> Result<
+        (
+            MaterializedSumLayoutId,
+            crate::compiler::representation_classifier::MaterializedSumLayout,
+        ),
+        LoweringError,
+    > {
+        if let Some(semantic) = self.mono.module.node_semantic_signatures[node] {
+            let object = if use_target {
+                semantic.target
+            } else {
+                semantic.source
+            };
+            if let Some(layout) = self.mono.sum_layout_by_semantic[object] {
+                return Ok((layout, self.mono.materialized_sum_layouts[layout].clone()));
+            }
+        }
+        let concrete = self.mono.module.node_signatures[node]
+            .as_ref()
+            .ok_or_else(|| {
+                LoweringError::Internal(format!(
+                    "sum node {node:?} has neither semantic nor concrete signature"
+                ))
+            })?;
+        let structure = if use_target {
+            concrete.target
+        } else {
+            concrete.source
+        };
+        let layout = self.mono.sum_layout_by_structure[structure].ok_or_else(|| {
+            LoweringError::Internal(format!("sum node {node:?} has no materialized layout"))
+        })?;
+        Ok((layout, self.mono.materialized_sum_layouts[layout].clone()))
+    }
+
+    fn sum_layout_for_representation(
+        &self,
+        representation: RepresentationId,
+    ) -> Result<
+        (
+            MaterializedSumLayoutId,
+            crate::compiler::representation_classifier::MaterializedSumLayout,
+        ),
+        LoweringError,
+    > {
+        self.mono
+            .materialized_sum_layouts
+            .iter()
+            .find(|(_, layout)| layout.representation == representation)
+            .map(|(id, layout)| (id, layout.clone()))
+            .ok_or_else(|| {
+                LoweringError::Internal(format!(
+                    "representation {representation:?} has no materialized sum layout"
+                ))
+            })
+    }
+
+    fn construct_materialized_sum(
+        &mut self,
+        node: MonoCatId,
+        block: BlockId,
+        input: ValueBundle,
+        variant: SumVariant,
+        provenance: SourceAnchor,
+    ) -> Result<FlowResult, LoweringError> {
+        let (layout_id, layout) = self.sum_layout_for_node(node, true)?;
+        let active = &layout.variant_regions[variant.ordinal()];
+        if input.representation != active.representation {
+            return Err(LoweringError::RepresentationMismatch {
+                expected: active.representation,
+                found: input.representation,
+                provenance,
+            });
+        }
+        let active_specs = self.representation_bundle_specs(active.representation)?;
+        if input.values.len() != active_specs.len() {
+            return Err(LoweringError::Internal(
+                "sum payload physical arity disagrees with its active variant".into(),
+            ));
+        }
+        let mut result_specs = vec![(layout.tag.representation, layout.tag.ty)];
+        for region in &layout.variant_regions {
+            result_specs.extend(self.representation_bundle_specs(region.representation)?);
+        }
+        let representations = result_specs
+            .iter()
+            .map(|(representation, _)| *representation)
+            .collect::<Vec<_>>();
+        let types = result_specs.iter().map(|(_, ty)| *ty).collect::<Vec<_>>();
+        let results = self.builder.append_instruction(
+            block,
+            Instruction::ConstructSum {
+                layout: layout_id,
+                variant,
+                payload: input.values.clone(),
+            },
+            &representations,
+            &types,
+            provenance,
+        );
+        let managed_sources = input
+            .field_atoms
+            .iter()
+            .filter_map(|atom| atom.expand())
+            .collect::<Vec<_>>();
+        let parent_atom = if managed_sources.is_empty() {
+            None
+        } else if managed_sources.iter().all(|atom| {
+            matches!(
+                self.builder.function().ownership_provenance.atoms[*atom].origin,
+                OwnershipAtomOrigin::ImmortalStatic
+            )
+        }) {
+            Some(
+                self.builder
+                    .function_mut()
+                    .ownership_provenance
+                    .create_static_atom(layout.representation),
+            )
+        } else if managed_sources.iter().all(|atom| {
+            matches!(
+                self.builder.function().ownership_provenance.atoms[*atom].origin,
+                OwnershipAtomOrigin::Owned { .. }
+            )
+        }) {
+            Some(
+                self.builder
+                    .function_mut()
+                    .ownership_provenance
+                    .create_owned_atom(
+                        layout.representation,
+                        OwnershipAtomSource::SumConstruction {
+                            layout: layout_id,
+                            variant,
+                        },
+                    ),
+            )
+        } else if managed_sources.len() == 1 {
+            let source = managed_sources[0];
+            let OwnershipAtomOrigin::Borrowed { region } =
+                self.builder.function().ownership_provenance.atoms[source].origin
+            else {
+                return Err(LoweringError::Internal(
+                    "sum construction mixes incompatible ownership modes".into(),
+                ));
+            };
+            Some(
+                self.builder
+                    .function_mut()
+                    .ownership_provenance
+                    .create_borrowed_atom_for_region(layout.representation, region),
+            )
+        } else {
+            return Err(LoweringError::Internal(
+                "borrowed sum payload requires one stable parent region".into(),
+            ));
+        };
+
+        if let Some(parent) = parent_atom {
+            let origin = self.builder.function().ownership_provenance.atoms[parent].origin;
+            let tag = results[0];
+            match origin {
+                OwnershipAtomOrigin::Owned { .. } => self.builder.set_value_ownership(
+                    tag,
+                    ValueOwnership::Owned {
+                        origin: OwnedOrigin::SumConstruction {
+                            layout: layout_id,
+                            variant,
+                        },
+                    },
+                ),
+                OwnershipAtomOrigin::Borrowed { .. } => self.builder.set_value_ownership(
+                    tag,
+                    ValueOwnership::Borrowed {
+                        source: BorrowSource::Projection,
+                    },
+                ),
+                OwnershipAtomOrigin::ImmortalStatic => self
+                    .builder
+                    .set_value_ownership(tag, ValueOwnership::Static),
+            }
+            self.builder.function_mut().values[tag].ownership_atom = Some(parent).into();
+        }
+        for (payload_index, result_index) in active.component_range.clone().enumerate() {
+            let source = input.values[payload_index];
+            let result = results[result_index];
+            let source_representation = self.builder.function().values[source].representation;
+            let source_origin = self.builder.function().values[source].environment_origin;
+            self.builder.set_environment_origin(result, source_origin);
+            if !matches!(
+                self.mono
+                    .representations
+                    .ownership_shape(source_representation),
+                OwnershipShape::Trivial
+            ) && let Some(parent) = parent_atom
+            {
+                let parent_origin =
+                    self.builder.function().ownership_provenance.atoms[parent].origin;
+                let child = match parent_origin {
+                    OwnershipAtomOrigin::Owned { .. } => self
+                        .builder
+                        .function_mut()
+                        .ownership_provenance
+                        .create_projection_borrowed_atom(
+                            source_representation,
+                            BorrowRoot::OwnedAtom(parent),
+                            None,
+                            input.id,
+                            payload_index as u16,
+                        ),
+                    OwnershipAtomOrigin::Borrowed { region } => {
+                        let root =
+                            self.builder.function().ownership_provenance.regions[region].root;
+                        self.builder
+                            .function_mut()
+                            .ownership_provenance
+                            .create_projection_borrowed_atom(
+                                source_representation,
+                                root,
+                                Some(region),
+                                input.id,
+                                payload_index as u16,
+                            )
+                    }
+                    OwnershipAtomOrigin::ImmortalStatic => self
+                        .builder
+                        .function_mut()
+                        .ownership_provenance
+                        .create_static_atom(source_representation),
+                };
+                let ownership = match parent_origin {
+                    OwnershipAtomOrigin::ImmortalStatic => ValueOwnership::Static,
+                    _ => ValueOwnership::Borrowed {
+                        source: BorrowSource::Projection,
+                    },
+                };
+                self.builder.set_value_ownership(result, ownership);
+                self.builder.function_mut().values[result].ownership_atom = Some(child).into();
+            }
+        }
+        for (index, result) in results.iter().copied().enumerate().skip(1) {
+            if !active.component_range.contains(&index) {
+                self.builder
+                    .set_value_ownership(result, ValueOwnership::Consumed);
+            }
+        }
+        let field_atoms = results
+            .iter()
+            .map(|result| self.builder.function().values[*result].ownership_atom)
+            .collect::<SmallVec<_>>();
+        let summary = parent_atom;
+        if let Some(parent) = parent_atom {
+            // The complete sum obligation is carried by the tag/result bundle,
+            // not by either variant's conditional payload fields.
+            let mut field_atoms = field_atoms;
+            field_atoms[0] = Some(parent).into();
+            let id = self
+                .builder
+                .function_mut()
+                .ownership_provenance
+                .record_bundle_with_field_atoms(
+                    results.clone().into_iter().collect(),
+                    layout.representation,
+                    summary,
+                    field_atoms.clone(),
+                );
+            return Ok(FlowResult::Continues {
+                block,
+                value: ValueBundle {
+                    id,
+                    values: results.into_iter().collect(),
+                    representation: layout.representation,
+                    ownership_atom: summary.into(),
+                    field_atoms,
+                },
+            });
+        }
+        let id = self
+            .builder
+            .function_mut()
+            .ownership_provenance
+            .record_bundle_with_field_atoms(
+                results.clone().into_iter().collect(),
+                layout.representation,
+                summary,
+                field_atoms.clone(),
+            );
+        Ok(FlowResult::Continues {
+            block,
+            value: ValueBundle {
+                id,
+                values: results.into_iter().collect(),
+                representation: layout.representation,
+                ownership_atom: summary.into(),
+                field_atoms,
+            },
+        })
+    }
+
+    fn case_payload_bundle(
+        &mut self,
+        block: BlockId,
+        source: &ValueBundle,
+        layout_id: MaterializedSumLayoutId,
+        variant: SumVariant,
+        consume_parent: bool,
+        provenance: SourceAnchor,
+    ) -> Result<ValueBundle, LoweringError> {
+        let layout = self.mono.materialized_sum_layouts[layout_id].clone();
+        let region = &layout.variant_regions[variant.ordinal()];
+        let values = source.values[region.component_range.clone()]
+            .iter()
+            .copied()
+            .collect::<SmallVec<_>>();
+        if !consume_parent {
+            let summary = values.iter().find_map(|value| {
+                self.builder.function().values[*value]
+                    .ownership_atom
+                    .expand()
+            });
+            return Ok(self.new_bundle_with_atom(values, region.representation, summary));
+        }
+        let parent = source.ownership_atom.expand().ok_or_else(|| {
+            LoweringError::Internal("consuming Case has no sum parent atom".into())
+        })?;
+        let specs = self.representation_bundle_specs(region.representation)?;
+        let result_representations = specs
+            .iter()
+            .map(|(representation, _)| *representation)
+            .collect::<Vec<_>>();
+        let consume = self
+            .builder
+            .function_mut()
+            .ownership_provenance
+            .declare_sum_consume(
+                source.id,
+                layout_id,
+                variant,
+                parent,
+                &result_representations,
+                &self.mono.representations,
+            )
+            .map_err(|error| LoweringError::Internal(error.to_string()))?;
+        let plans = self.builder.function().ownership_provenance.sum_consumes[consume]
+            .results
+            .to_vec();
+        let result_types = specs.iter().map(|(_, ty)| *ty).collect::<Vec<_>>();
+        let results = self.builder.append_instruction(
+            block,
+            Instruction::ConsumeSumVariant {
+                consume,
+                values: values.clone(),
+            },
+            &result_representations,
+            &result_types,
+            provenance,
+        );
+        for ((result, source_value), plan) in results
+            .iter()
+            .copied()
+            .zip(values.iter().copied())
+            .zip(plans)
+        {
+            self.builder.set_environment_origin(
+                result,
+                self.builder.function().values[source_value].environment_origin,
+            );
+            match plan.ownership {
+                crate::lir::provenance::AggregateResultOwnership::Trivial => {}
+                crate::lir::provenance::AggregateResultOwnership::Immortal { atom } => {
+                    self.builder
+                        .set_value_ownership(result, ValueOwnership::Static);
+                    self.builder.function_mut().values[result].ownership_atom = Some(atom).into();
+                }
+                crate::lir::provenance::AggregateResultOwnership::Transferred {
+                    result_atom,
+                    ..
+                } => {
+                    self.builder.set_value_ownership(
+                        result,
+                        ValueOwnership::Owned {
+                            origin: OwnedOrigin::SumCase {
+                                source: parent,
+                                variant,
+                                field: plan.field,
+                            },
+                        },
+                    );
+                    self.builder.function_mut().values[result].ownership_atom =
+                        Some(result_atom).into();
+                }
+                crate::lir::provenance::AggregateResultOwnership::Borrowed { .. } => {
+                    unreachable!("consuming sum Case never produces borrowed children")
+                }
+            }
+        }
+        let summary = results.iter().find_map(|result| {
+            self.builder.function().values[*result]
+                .ownership_atom
+                .expand()
+        });
+        Ok(self.new_bundle_with_atom(
+            results.into_iter().collect(),
+            region.representation,
+            summary,
+        ))
+    }
+
     fn new_bundle_with_atom(
         &mut self,
         values: SmallVec<[ValueId; 4]>,
@@ -673,9 +1292,30 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                                     OwnershipAtomSource::DropField { layout, field } => {
                                         OwnedOrigin::DropField { layout, field }
                                     }
+                                    OwnershipAtomSource::SumDropField {
+                                        layout,
+                                        variant,
+                                        field,
+                                    } => OwnedOrigin::SumDropField {
+                                        layout,
+                                        variant,
+                                        field,
+                                    },
                                     OwnershipAtomSource::AggregateDestructure { source, field } => {
                                         OwnedOrigin::AggregateDestructure { source, field }
                                     }
+                                    OwnershipAtomSource::SumConstruction { layout, variant } => {
+                                        OwnedOrigin::SumConstruction { layout, variant }
+                                    }
+                                    OwnershipAtomSource::SumCase {
+                                        source,
+                                        variant,
+                                        field,
+                                    } => OwnedOrigin::SumCase {
+                                        source,
+                                        variant,
+                                        field,
+                                    },
                                 },
                             },
                             OwnershipAtomOrigin::Borrowed { .. } => ValueOwnership::Borrowed {
@@ -1202,9 +1842,30 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     OwnedOrigin::DropField { layout, field } => {
                         OwnershipAtomSource::DropField { layout, field }
                     }
+                    OwnedOrigin::SumDropField {
+                        layout,
+                        variant,
+                        field,
+                    } => OwnershipAtomSource::SumDropField {
+                        layout,
+                        variant,
+                        field,
+                    },
                     OwnedOrigin::AggregateDestructure { source, field } => {
                         OwnershipAtomSource::AggregateDestructure { source, field }
                     }
+                    OwnedOrigin::SumConstruction { layout, variant } => {
+                        OwnershipAtomSource::SumConstruction { layout, variant }
+                    }
+                    OwnedOrigin::SumCase {
+                        source,
+                        variant,
+                        field,
+                    } => OwnershipAtomSource::SumCase {
+                        source,
+                        variant,
+                        field,
+                    },
                 };
                 Some(provenance.create_owned_atom(representation, source))
             }
@@ -1213,6 +1874,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     BorrowSource::Parameter(parameter) => parameter,
                     BorrowSource::HiddenEnvironment => u16::MAX,
                     BorrowSource::StackEnvironment { .. } => u16::MAX - 1,
+                    BorrowSource::Projection => u16::MAX - 2,
                     BorrowSource::Static => {
                         return Some(provenance.create_static_atom(representation));
                     }
@@ -2185,100 +2847,107 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     ))
                 }
             }
-            MonoCatNode::CatInl => {
-                // A -> A + B.
-                // We don't strictly know B's length here just from the node.
-                // However, in a real compiler the morphism signature tells us the target sum type layout.
-                // For this prototype, we'll assume A and B are the same size, or we just pad with 0.
-                let mut sum_vals = smallvec::SmallVec::new();
-                let rep_id = self.mono.representations.builtins.machine_i64;
-
-                // Tag = 0 for Inl
-                let tag_res = self.builder.append_instruction(
-                    block,
-                    crate::lir::inst::Instruction::IConst { value: 0 },
-                    &[rep_id],
-                    &[LirType::I64],
-                    provenance.clone(),
-                );
-                sum_vals.push(tag_res[0]);
-
-                // Then the payload (A)
-                for &v in &input.values {
-                    sum_vals.push(v);
-                }
-
-                // We assume max_len is just the payload length for the test cases we'll run
-                let value = self.new_bundle(sum_vals, rep_id);
-                Ok(FlowResult::Continues { block, value })
-            }
-            MonoCatNode::CatInr => {
-                // B -> A + B.
-                let mut sum_vals = smallvec::SmallVec::new();
-                let rep_id = self.mono.representations.builtins.machine_i64;
-
-                // Tag = 1 for Inr
-                let tag_res = self.builder.append_instruction(
-                    block,
-                    crate::lir::inst::Instruction::IConst { value: 1 },
-                    &[rep_id],
-                    &[LirType::I64],
-                    provenance.clone(),
-                );
-                sum_vals.push(tag_res[0]);
-
-                // Then the payload (B)
-                for &v in &input.values {
-                    sum_vals.push(v);
-                }
-
-                let value = self.new_bundle(sum_vals, rep_id);
-                Ok(FlowResult::Continues { block, value })
-            }
+            MonoCatNode::CatInl => self.construct_materialized_sum(
+                morphism,
+                block,
+                input,
+                SumVariant::Left,
+                provenance,
+            ),
+            MonoCatNode::CatInr => self.construct_materialized_sum(
+                morphism,
+                block,
+                input,
+                SumVariant::Right,
+                provenance,
+            ),
             MonoCatNode::CatCase { left, right } => {
-                // Input is `A + B`. `[tag, payload...]`
                 if input.values.is_empty() {
                     return Err(LoweringError::Internal(
                         "Case input has no values (missing tag)".to_string(),
                     ));
                 }
                 let tag_val = input.values[0];
-
-                let mut payload = smallvec::SmallVec::new();
-                for &v in input.values.iter().skip(1) {
-                    payload.push(v);
+                let (layout_id, layout) = self.sum_layout_for_node(morphism, false)?;
+                if input.representation != layout.representation {
+                    return Err(LoweringError::RepresentationMismatch {
+                        expected: layout.representation,
+                        found: input.representation,
+                        provenance,
+                    });
                 }
-                let payload_representation = self.bundle_representation(&payload);
-                let payload_bundle = self.transport_bundle(&input, payload, payload_representation);
+                let consume_parent = input.ownership_atom.expand().is_some_and(|atom| {
+                    matches!(
+                        self.builder.function().ownership_provenance.atoms[atom].origin,
+                        OwnershipAtomOrigin::Owned { .. }
+                    )
+                });
 
                 // Create blocks
                 let left_block = self.builder.create_block();
                 let right_block = self.builder.create_block();
+                let corrupted_block = self.builder.create_block();
                 let merge_block = self.builder.create_block();
 
-                // Emit Branch terminator in current block
                 self.builder
                     .terminate(
                         block,
-                        crate::lir::inst::Terminator::Branch {
-                            condition: tag_val, // tag is 0 for left (false), 1 for right (true)
-                            // Wait, Branch condition: if true, goes to then_target.
-                            // Since tag == 1 for Inr (right), then_target should be right_block
-                            then_target: right_block,
-                            then_args: smallvec::SmallVec::new(),
-                            else_target: left_block,
-                            else_args: smallvec::SmallVec::new(),
+                        crate::lir::inst::Terminator::Switch {
+                            discriminant: tag_val,
+                            arms: vec![
+                                crate::lir::inst::SwitchArm {
+                                    value: u64::from(layout.tag.left),
+                                    target: left_block,
+                                    args: SmallVec::new(),
+                                },
+                                crate::lir::inst::SwitchArm {
+                                    value: u64::from(layout.tag.right),
+                                    target: right_block,
+                                    args: SmallVec::new(),
+                                },
+                            ],
+                            default_target: corrupted_block,
+                            default_args: SmallVec::new(),
                         },
                         provenance.clone(),
                     )
                     .map_err(|_| {
                         LoweringError::Internal("Failed to terminate case block".to_string())
                     })?;
+                self.builder
+                    .terminate(
+                        corrupted_block,
+                        crate::lir::inst::Terminator::AbortInvalidSumTag {
+                            layout: layout_id,
+                            observed_tag: tag_val,
+                        },
+                        provenance.clone(),
+                    )
+                    .map_err(|_| {
+                        LoweringError::Internal("Failed to terminate corrupted sum tag".into())
+                    })?;
+
+                let left_payload = self.case_payload_bundle(
+                    left_block,
+                    &input,
+                    layout_id,
+                    SumVariant::Left,
+                    consume_parent,
+                    provenance.clone(),
+                )?;
+                let right_payload = self.case_payload_bundle(
+                    right_block,
+                    &input,
+                    layout_id,
+                    SumVariant::Right,
+                    consume_parent,
+                    provenance.clone(),
+                )?;
 
                 // Lower left branch
-                let left_res = self.lower_morphism(*left, payload_bundle.clone(), left_block)?;
+                let left_res = self.lower_morphism(*left, left_payload, left_block)?;
                 // Lower right branch
-                let right_res = self.lower_morphism(*right, payload_bundle, right_block)?;
+                let right_res = self.lower_morphism(*right, right_payload, right_block)?;
 
                 match (left_res, right_res) {
                     (
@@ -2762,6 +3431,62 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     ),
                 }
             }
+            MonoCatNode::CatIf {
+                cond,
+                then_branch,
+                else_branch,
+            }
+            | MonoCatNode::CatSelect {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                let condition = match self.lower_morphism(*cond, input.clone(), block)? {
+                    FlowResult::Terminated => return Ok(()),
+                    FlowResult::Continues { block, value } => (block, value),
+                };
+                let Some(&condition_value) = condition.1.values.first() else {
+                    return Err(LoweringError::Internal(
+                        "phantom sum condition has no value".into(),
+                    ));
+                };
+                if self.builder.function().values[condition_value].lir_type != LirType::Bool {
+                    return Err(LoweringError::Internal(
+                        "phantom sum condition is not Bool".into(),
+                    ));
+                }
+                let then_block = self.builder.create_block();
+                let else_block = self.builder.create_block();
+                self.builder
+                    .terminate(
+                        condition.0,
+                        crate::lir::inst::Terminator::Branch {
+                            condition: condition_value,
+                            then_target: then_block,
+                            then_args: SmallVec::new(),
+                            else_target: else_block,
+                            else_args: SmallVec::new(),
+                        },
+                        provenance.clone(),
+                    )
+                    .map_err(|_| LoweringError::Internal("Failed to branch phantom sum".into()))?;
+                self.lower_sum_to_continuations_with_right_prefix(
+                    *then_branch,
+                    input.clone(),
+                    then_block,
+                    left_cont,
+                    right_cont,
+                    right_prefix,
+                )?;
+                self.lower_sum_to_continuations_with_right_prefix(
+                    *else_branch,
+                    input,
+                    else_block,
+                    left_cont,
+                    right_cont,
+                    right_prefix,
+                )
+            }
             // Add `CatCase`, `CatApplyStatic`, etc. later if needed.
             _ => {
                 // Fallback: evaluate fully, then branch on tag.
@@ -2774,12 +3499,16 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         if sum_val.values.is_empty() {
                             return Err(LoweringError::Internal("Sum value has no tag".into()));
                         }
+                        let (layout_id, layout) =
+                            self.sum_layout_for_representation(sum_val.representation)?;
+                        if sum_val.representation != layout.representation {
+                            return Err(LoweringError::RepresentationMismatch {
+                                expected: layout.representation,
+                                found: sum_val.representation,
+                                provenance,
+                            });
+                        }
                         let tag = sum_val.values[0];
-                        let payload = sum_val
-                            .values
-                            .into_iter()
-                            .skip(1)
-                            .collect::<SmallVec<[ValueId; 4]>>();
                         let right_len = self.builder.block_params(right_cont).len();
                         let left_len = self.builder.block_params(left_cont).len();
                         if right_prefix.len() > right_len {
@@ -2790,32 +3519,34 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             )));
                         }
                         let right_payload_len = right_len - right_prefix.len();
-                        let physical_payload_len = std::cmp::max(left_len, right_payload_len);
-
-                        if payload.len() != physical_payload_len {
-                            let target = if right_len >= left_len {
-                                right_cont
-                            } else {
-                                left_cont
-                            };
+                        let left_region = &layout.variant_regions[SumVariant::Left.ordinal()];
+                        let right_region = &layout.variant_regions[SumVariant::Right.ordinal()];
+                        if left_region.component_range.len() != left_len {
                             return Err(LoweringError::ContinuationPayloadMismatch {
-                                target,
-                                expected_components: physical_payload_len,
-                                found_components: payload.len(),
+                                target: left_cont,
+                                expected_components: left_len,
+                                found_components: left_region.component_range.len(),
                                 provenance,
                             });
                         }
-
-                        // The physical sum payload has the maximum variant width.
-                        // Each edge receives the exact prefix described by its
-                        // continuation layout only after the physical width has
-                        // been checked above.
+                        if right_region.component_range.len() != right_payload_len {
+                            return Err(LoweringError::ContinuationPayloadMismatch {
+                                target: right_cont,
+                                expected_components: right_payload_len,
+                                found_components: right_region.component_range.len(),
+                                provenance,
+                            });
+                        }
                         let then_args = right_prefix
                             .iter()
                             .copied()
-                            .chain(payload[..right_payload_len].iter().copied())
+                            .chain(
+                                sum_val.values[right_region.component_range.clone()]
+                                    .iter()
+                                    .copied(),
+                            )
                             .collect::<SmallVec<[ValueId; 4]>>();
-                        let else_args = payload[..left_len]
+                        let else_args = sum_val.values[left_region.component_range.clone()]
                             .iter()
                             .copied()
                             .collect::<SmallVec<[ValueId; 4]>>();
@@ -2830,42 +3561,43 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             provenance.clone(),
                         )?;
 
-                        // A sum tag is an integer discriminant, not a Bool. Make
-                        // the conversion explicit before using the Bool-only
-                        // branch terminator: tag 1 is right, tag 0 is left.
-                        let one = self.builder.append_instruction(
-                            exit_block,
-                            Instruction::IConst { value: 1 },
-                            &[self.mono.representations.builtins.machine_i64],
-                            &[LirType::I64],
-                            provenance.clone(),
-                        )[0];
-                        let is_right = self.builder.append_instruction(
-                            exit_block,
-                            Instruction::ICmp {
-                                cond: crate::lir::inst::IntCondition::Eq,
-                                lhs: tag,
-                                rhs: one,
-                            },
-                            &[self.mono.representations.builtins.boolean],
-                            &[LirType::Bool],
-                            provenance.clone(),
-                        )[0];
-
+                        let corrupted = self.builder.create_block();
                         self.builder
                             .terminate(
                                 exit_block,
-                                crate::lir::inst::Terminator::Branch {
-                                    condition: is_right,
-                                    then_target: right_cont,
-                                    then_args,
-                                    else_target: left_cont,
-                                    else_args,
+                                crate::lir::inst::Terminator::Switch {
+                                    discriminant: tag,
+                                    arms: vec![
+                                        crate::lir::inst::SwitchArm {
+                                            value: u64::from(layout.tag.left),
+                                            target: left_cont,
+                                            args: else_args,
+                                        },
+                                        crate::lir::inst::SwitchArm {
+                                            value: u64::from(layout.tag.right),
+                                            target: right_cont,
+                                            args: then_args,
+                                        },
+                                    ],
+                                    default_target: corrupted,
+                                    default_args: SmallVec::new(),
+                                },
+                                provenance.clone(),
+                            )
+                            .map_err(|_| {
+                                LoweringError::Internal("Failed to branch on tag".into())
+                            })?;
+                        self.builder
+                            .terminate(
+                                corrupted,
+                                crate::lir::inst::Terminator::AbortInvalidSumTag {
+                                    layout: layout_id,
+                                    observed_tag: tag,
                                 },
                                 provenance,
                             )
                             .map_err(|_| {
-                                LoweringError::Internal("Failed to branch on tag".into())
+                                LoweringError::Internal("Failed to abort on invalid tag".into())
                             })?;
                         Ok(())
                     }
@@ -3368,6 +4100,8 @@ mod tests {
             provenance: SourceAnchor::default(),
         });
 
+        crate::compiler::semantic_signature::derive(&mut module, &mut structures)
+            .expect("test semantic signatures should derive");
         let signed = UnclassifiedMonoCatModule { module, structures }
             .into_signed()
             .expect("test module should be signed");
@@ -3628,6 +4362,21 @@ mod tests {
             .into_vec()
     }
 
+    fn execute_native_root(module: LirModule) -> crate::codegen::native_jit::ExecutionOutcome {
+        let target = module.selected_target.clone();
+        let legal = crate::compiler::storage_legalizer::legalize_storage(
+            crate::lir::validated::OwnershipValidatedLirModule::validate(module)
+                .expect("materialized-sum LIR should validate"),
+            &target,
+        )
+        .expect("materialized-sum storage should legalize");
+        let artifact = crate::codegen::native_jit::compile(legal)
+            .expect("materialized-sum native compilation should succeed");
+        artifact
+            .invoke(LirFunctionId::from_u32(0), &[])
+            .expect("materialized-sum native execution should succeed")
+    }
+
     fn conditional_module(condition: i64) -> LirModule {
         let mut graph = MonoCatGraph::new();
         let one = graph.add_node(
@@ -3699,12 +4448,55 @@ mod tests {
             },
             SourceAnchor::default(),
         );
-        let left_branch = graph.add_node(
+        // Force both Case domains to I64 while preserving the constant-result
+        // behavior under test. The semantic signature phase deliberately does
+        // not guess an unused branch parameter's type.
+        let identity = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
+        let zero = graph.add_node(
+            MonoCatNode::CatConstant("0".into()),
+            SourceAnchor::default(),
+        );
+        let add_args = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: identity,
+                right: zero,
+            },
+            SourceAnchor::default(),
+        );
+        let add = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                name: "add".into(),
+                arity: 2,
+            },
+            SourceAnchor::default(),
+        );
+        let force_i64 = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: add,
+                inner: add_args,
+            },
+            SourceAnchor::default(),
+        );
+        let left_constant = graph.add_node(
             MonoCatNode::CatConstant("10".into()),
             SourceAnchor::default(),
         );
-        let right_branch = graph.add_node(
+        let left_branch = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: left_constant,
+                inner: force_i64,
+            },
+            SourceAnchor::default(),
+        );
+        let right_constant = graph.add_node(
             MonoCatNode::CatConstant("20".into()),
+            SourceAnchor::default(),
+        );
+        let right_branch = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: right_constant,
+                inner: force_i64,
+            },
             SourceAnchor::default(),
         );
         let case = graph.add_node(
@@ -3754,6 +4546,194 @@ mod tests {
             execute_root(&case_module(false)),
             vec![RuntimeValue::I64(20)]
         );
+    }
+
+    #[test]
+    fn materialized_sum_case_matches_native_for_both_variants() {
+        use crate::codegen::native_jit::{ExecutionOutcome, NativeScalar};
+
+        assert_eq!(
+            execute_native_root(case_module(true)),
+            ExecutionOutcome::Returned(vec![NativeScalar::I64(10)])
+        );
+        assert_eq!(
+            execute_native_root(case_module(false)),
+            ExecutionOutcome::Returned(vec![NativeScalar::I64(20)])
+        );
+    }
+
+    #[test]
+    fn callable_sum_drop_glue_is_tag_sensitive_and_native() {
+        let mut structures = StructureGraph::new();
+        let unit = structures.nodes.push(ConcreteStructure::Unit);
+        structures.nodes.push(ConcreteStructure::Closure);
+        let mut graph = MonoCatGraph::new();
+        let root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
+        let mut module = MonoCatModule::new(graph);
+        module.definitions.push(MonoCatDefinition {
+            name: "callable_sum_drop_glue".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 0,
+            root,
+            signature: Some(crate::lir::types::ConcreteMorphismSignature {
+                source: unit,
+                target: unit,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let callable = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(callable));
+        let sum_object =
+            module
+                .callable_signatures
+                .objects
+                .push(SemanticObject::Sum(smallvec::smallvec![
+                    callable_object,
+                    i64_object,
+                ]));
+        module.node_semantic_signatures[root] =
+            Some(crate::pcg::callable_signature::SemanticMorphismSignature {
+                source: sum_object,
+                target: sum_object,
+            });
+        let classified = RepresentationClassifier::classify(
+            UnclassifiedMonoCatModule { module, structures }
+                .into_signed()
+                .unwrap(),
+        )
+        .unwrap();
+        let mut lir = LirModule::with_selected_target(classified.selected_target.clone());
+        lir.representations = classified.representations.clone();
+        lir.callable_signatures = classified.module.callable_signatures.clone();
+        lir.materialized_sum_layouts = classified.materialized_sum_layouts.clone();
+        lir.sum_layout_by_structure = classified.sum_layout_by_structure.clone();
+        lir.sum_layout_by_semantic = classified.sum_layout_by_semantic.clone();
+        let callable_abi = lir.abi_signatures.push(AbiSignature {
+            params: smallvec::smallvec![
+                AbiParameter {
+                    ty: LirType::EnvironmentRef,
+                    representation: lir.representations.builtins.borrowed_environment,
+                    role: AbiParameterRole::HiddenEnvironment,
+                    ownership: ParameterOwnership::Borrowed,
+                },
+                AbiParameter {
+                    ty: LirType::I64,
+                    representation: lir.representations.builtins.machine_i64,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Trivial,
+                },
+            ],
+            returns: smallvec::smallvec![AbiResult {
+                ty: LirType::I64,
+                representation: lir.representations.builtins.machine_i64,
+                ownership: ResultOwnership::Trivial,
+            }],
+        });
+        lir.callable_signatures
+            .resolve(callable, callable_abi)
+            .unwrap();
+        materialize_drop_glue(&mut lir).unwrap();
+
+        let (layout, _) = lir
+            .materialized_sum_layouts
+            .iter()
+            .find(|(_, layout)| !layout.ownership.left.managed_components.is_empty())
+            .unwrap();
+        let glue = lir.sum_drop_glue_by_layout[layout].unwrap();
+        let function = &lir.functions[glue];
+        assert!(matches!(
+            function.origin,
+            crate::lir::function::FunctionOrigin::SumDropGlue { layout: origin }
+                if origin == layout
+        ));
+        assert_eq!(function.blocks.len(), 5);
+        assert_eq!(
+            function
+                .instructions
+                .values()
+                .filter(|instruction| matches!(
+                    instruction.operation,
+                    Instruction::TakeOwnedSumFieldForDrop {
+                        variant: SumVariant::Left,
+                        ..
+                    }
+                ))
+                .count(),
+            1
+        );
+        assert!(!function.instructions.values().any(|instruction| matches!(
+            instruction.operation,
+            Instruction::TakeOwnedSumFieldForDrop {
+                variant: SumVariant::Right,
+                ..
+            }
+        )));
+
+        let target = lir.selected_target.clone();
+        let legal = crate::compiler::storage_legalizer::legalize_storage(
+            crate::lir::validated::OwnershipValidatedLirModule::validate(lir).unwrap(),
+            &target,
+        )
+        .unwrap();
+        let artifact = crate::codegen::native_jit::compile(legal).unwrap();
+        let audit = artifact.audit(glue).unwrap();
+        assert!(audit.verified);
+        assert_eq!(audit.block_count, 5);
+        assert_eq!(audit.capture_loads, 1);
+        assert_eq!(audit.releases, 1);
+        let clif = artifact.clif(glue).unwrap();
+        assert!(clif.contains("uload8"));
+        assert!(clif.contains("trap user2"));
+    }
+
+    #[test]
+    fn sum_storage_legalization_contains_no_poison_instruction() {
+        let module = case_module(true);
+        let target = module.selected_target.clone();
+        let legal = crate::compiler::storage_legalizer::legalize_storage(
+            crate::lir::validated::OwnershipValidatedLirModule::validate(module).unwrap(),
+            &target,
+        )
+        .unwrap();
+        assert!(legal.functions.iter().all(|(_, function)| {
+            function.instructions.iter().all(|(_, instruction)| {
+                !matches!(
+                    instruction.operation,
+                    crate::lir::backend_legal::BackendInstruction::Poison { .. }
+                )
+            })
+        }));
+    }
+
+    #[test]
+    fn corrupted_materialized_tag_is_a_runtime_invariant_failure() {
+        let mut module = case_module(true);
+        let function = &mut module.functions[LirFunctionId::from_u32(0)];
+        let construct = function
+            .instructions
+            .iter()
+            .find_map(|(id, instruction)| {
+                matches!(instruction.operation, Instruction::ConstructSum { .. }).then_some(id)
+            })
+            .unwrap();
+        // Bypass validation deliberately: this models memory corruption after
+        // construction and exercises the interpreter's fatal default edge.
+        function.instructions[construct].operation = Instruction::IConst { value: 2 };
+        let error = Interpreter::new(&module)
+            .call(LirFunctionId::from_u32(0), &[])
+            .unwrap_err();
+        assert!(error.contains("CorruptedRuntimeInvariant"));
+        assert!(error.contains("tag 2"));
     }
 
     #[test]

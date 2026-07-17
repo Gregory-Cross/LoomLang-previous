@@ -87,6 +87,14 @@ pub struct AggregateConsumeId(u32);
 entity_impl!(AggregateConsumeId, "aggregate_consume");
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SumConsumeId(u32);
+entity_impl!(SumConsumeId, "sum_consume");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MaterializedSumLayoutId(u32);
+entity_impl!(MaterializedSumLayoutId, "sum_layout");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OwnershipAtomId(u32);
 entity_impl!(OwnershipAtomId, "ownership_atom");
 

@@ -28,6 +28,9 @@ impl OwnershipValidator {
         if matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
             Self::validate_drop_glue(module, function)?;
         }
+        if matches!(function.origin, FunctionOrigin::SumDropGlue { .. }) {
+            Self::validate_sum_drop_glue(module, function)?;
+        }
         let straight_line = function.blocks.len() == 1;
         let mut function_sinks = HashSet::new();
 
@@ -47,6 +50,55 @@ impl OwnershipValidator {
                 }
 
                 match &instruction.operation {
+                    Instruction::ConstructSum {
+                        layout,
+                        variant,
+                        payload,
+                    } => {
+                        let sum = module
+                            .materialized_sum_layouts
+                            .get(*layout)
+                            .ok_or_else(|| anyhow!("ConstructSum has no finalized layout"))?;
+                        let active = &sum.variant_regions[variant.ordinal()];
+                        if instruction.results.len() != sum.variant_regions[1].component_range.end
+                            || payload.len() != active.component_range.len()
+                            || function.values[instruction.results[0]].representation
+                                != sum.tag.representation
+                        {
+                            return Err(anyhow!("ConstructSum shape disagrees with its layout"));
+                        }
+                        for (payload_index, result_index) in
+                            active.component_range.clone().enumerate()
+                        {
+                            let source = payload[payload_index];
+                            let result = instruction.results[result_index];
+                            if function.values[source].representation
+                                != function.values[result].representation
+                            {
+                                return Err(anyhow!(
+                                    "ConstructSum active payload representation mismatch"
+                                ));
+                            }
+                            if matches!(
+                                function.values[source].ownership,
+                                ValueOwnership::Owned { .. }
+                            ) {
+                                consume(source, &mut consumed, &mut block_sinks)?;
+                            }
+                        }
+                        for (index, result) in instruction.results.iter().enumerate().skip(1) {
+                            if !active.component_range.contains(&index)
+                                && !matches!(
+                                    function.values[*result].ownership,
+                                    ValueOwnership::Consumed
+                                )
+                            {
+                                return Err(anyhow!(
+                                    "inactive materialized-sum result is not semantic poison"
+                                ));
+                            }
+                        }
+                    }
                     Instruction::ConsumeAggregate {
                         consume: consume_id,
                         values,
@@ -140,6 +192,60 @@ impl OwnershipValidator {
                             }
                         }
                     }
+                    Instruction::ConsumeSumVariant { consume, values } => {
+                        let record = function
+                            .ownership_provenance
+                            .sum_consumes
+                            .get(*consume)
+                            .ok_or_else(|| anyhow!("sum consume record is missing"))?;
+                        if record.results.len() != instruction.results.len()
+                            || values.len() != instruction.results.len()
+                        {
+                            return Err(anyhow!("sum consume result arity mismatch"));
+                        }
+                        for (result, plan) in instruction.results.iter().zip(record.results.iter())
+                        {
+                            let data = &function.values[*result];
+                            if data.representation != plan.representation {
+                                return Err(anyhow!("sum consume result representation mismatch"));
+                            }
+                            match plan.ownership {
+                                crate::lir::provenance::AggregateResultOwnership::Trivial => {
+                                    if !matches!(data.ownership, ValueOwnership::Trivial) {
+                                        return Err(anyhow!(
+                                            "trivial sum result acquired ownership"
+                                        ));
+                                    }
+                                }
+                                crate::lir::provenance::AggregateResultOwnership::Immortal {
+                                    atom,
+                                } => {
+                                    if !matches!(data.ownership, ValueOwnership::Static)
+                                        || data.ownership_atom.expand() != Some(atom)
+                                    {
+                                        return Err(anyhow!("immortal sum result lost provenance"));
+                                    }
+                                }
+                                crate::lir::provenance::AggregateResultOwnership::Transferred {
+                                    result_atom,
+                                    ..
+                                } => {
+                                    if !matches!(data.ownership, ValueOwnership::Owned { .. })
+                                        || data.ownership_atom.expand() != Some(result_atom)
+                                    {
+                                        return Err(anyhow!(
+                                            "sum transfer result has wrong ownership"
+                                        ));
+                                    }
+                                }
+                                crate::lir::provenance::AggregateResultOwnership::Borrowed {
+                                    ..
+                                } => {
+                                    return Err(anyhow!("consuming Case produced borrowed result"));
+                                }
+                            }
+                        }
+                    }
                     Instruction::TakeOwnedCaptureForDrop { environment, field } => {
                         let FunctionOrigin::DropGlue { layout, .. } = function.origin else {
                             return Err(anyhow!(
@@ -171,6 +277,48 @@ impl OwnershipValidator {
                         {
                             return Err(anyhow!(
                                 "TakeOwnedCaptureForDrop must produce one owned token"
+                            ));
+                        }
+                    }
+                    Instruction::TakeOwnedSumFieldForDrop {
+                        environment,
+                        layout,
+                        variant,
+                        component,
+                        ..
+                    } => {
+                        if !matches!(
+                            function.origin,
+                            FunctionOrigin::SumDropGlue { layout: origin } if origin == *layout
+                        ) {
+                            return Err(anyhow!(
+                                "TakeOwnedSumFieldForDrop is legal only in matching sum drop glue"
+                            ));
+                        }
+                        if function.values[*environment].lir_type
+                            != crate::lir::types::LirType::DroppingEnvironmentRef
+                        {
+                            return Err(anyhow!(
+                                "TakeOwnedSumFieldForDrop requires DroppingEnvironmentRef"
+                            ));
+                        }
+                        let region = &module.materialized_sum_layouts[*layout].variant_regions
+                            [variant.ordinal()];
+                        let memory = region
+                            .memory
+                            .get(usize::from(*component))
+                            .ok_or_else(|| anyhow!("sum drop glue takes a missing field"))?;
+                        if memory.ty != crate::lir::types::LirType::EnvironmentRef
+                            || module.representations.entries[memory.representation].ownership
+                                != OwnershipClass::Managed
+                            || instruction.results.len() != 1
+                            || !matches!(
+                                function.values[instruction.results[0]].ownership,
+                                ValueOwnership::Owned { .. }
+                            )
+                        {
+                            return Err(anyhow!(
+                                "sum drop glue can take only one active managed environment field"
                             ));
                         }
                     }
@@ -677,6 +825,162 @@ impl OwnershipValidator {
         Ok(())
     }
 
+    fn validate_sum_drop_glue(module: &LirModule, function: &LirFunction) -> Result<()> {
+        let FunctionOrigin::SumDropGlue { layout } = function.origin else {
+            unreachable!()
+        };
+        let entry = function
+            .entry_block
+            .ok_or_else(|| anyhow!("sum drop glue has no entry block"))?;
+        if function.blocks.len() != 5
+            || function.blocks[entry].params.len() != 1
+            || function.values[function.blocks[entry].params[0]].lir_type
+                != crate::lir::types::LirType::DroppingEnvironmentRef
+        {
+            return Err(anyhow!(
+                "sum drop glue must have five blocks and one dropping parameter"
+            ));
+        }
+        if module.sum_drop_glue_by_layout[layout]
+            != module
+                .functions
+                .iter()
+                .find_map(|(id, candidate)| std::ptr::eq(candidate, function).then_some(id))
+        {
+            return Err(anyhow!(
+                "sum drop glue layout map disagrees with its function"
+            ));
+        }
+        let schema = &module.materialized_sum_layouts[layout];
+        let entry_block = &function.blocks[entry];
+        if entry_block.instructions.len() != 1 {
+            return Err(anyhow!("sum drop glue entry must load exactly one tag"));
+        }
+        let tag = &function.instructions[entry_block.instructions[0]];
+        if !matches!(
+            tag.operation,
+            Instruction::Load { address, offset, ty: crate::lir::types::LirType::I8 }
+                if address == entry_block.params[0] && offset == schema.tag.offset as i32
+        ) || tag.results.len() != 1
+        {
+            return Err(anyhow!("sum drop glue entry has an invalid tag load"));
+        }
+        let (left, right, corrupted) = match entry_block
+            .terminator
+            .as_ref()
+            .map(|terminator| &terminator.operation)
+        {
+            Some(Terminator::Switch {
+                discriminant,
+                arms,
+                default_target,
+                default_args,
+            }) if *discriminant == tag.results[0]
+                && arms.len() == 2
+                && arms[0].value == u64::from(schema.tag.left)
+                && arms[1].value == u64::from(schema.tag.right)
+                && arms.iter().all(|arm| arm.args.is_empty())
+                && default_args.is_empty() =>
+            {
+                (arms[0].target, arms[1].target, *default_target)
+            }
+            _ => return Err(anyhow!("sum drop glue must dispatch exact left/right tags")),
+        };
+        let environment = entry_block.params[0];
+        let mut exit = None;
+        for (variant, block_id) in [
+            (crate::lir::inst::SumVariant::Left, left),
+            (crate::lir::inst::SumVariant::Right, right),
+        ] {
+            let block = &function.blocks[block_id];
+            let expected = module.materialized_sum_layouts[layout].variant_regions
+                [variant.ordinal()]
+            .memory
+            .iter()
+            .enumerate()
+            .filter(|(_, field)| {
+                field.ty == crate::lir::types::LirType::EnvironmentRef
+                    && module.representations.entries[field.representation].ownership
+                        == OwnershipClass::Managed
+            })
+            .map(|(index, _)| index as u16)
+            .collect::<Vec<_>>();
+            let taken = block
+                .instructions
+                .iter()
+                .filter_map(
+                    |instruction| match &function.instructions[*instruction].operation {
+                        Instruction::TakeOwnedSumFieldForDrop {
+                            environment: used,
+                            layout: used_layout,
+                            variant: used_variant,
+                            component,
+                            ..
+                        } if *used == environment
+                            && *used_layout == layout
+                            && *used_variant == variant =>
+                        {
+                            Some(*component)
+                        }
+                        _ => None,
+                    },
+                )
+                .collect::<Vec<_>>();
+            if taken != expected || block.instructions.len() != expected.len() * 2 {
+                return Err(anyhow!(
+                    "sum drop branch does not take exactly its active managed fields"
+                ));
+            }
+            for pair in block.instructions.chunks_exact(2) {
+                let take = &function.instructions[pair[0]];
+                let release = &function.instructions[pair[1]];
+                if !matches!(
+                    release.operation,
+                    Instruction::Release { value } if take.results.as_slice() == [value]
+                ) {
+                    return Err(anyhow!("sum drop field is not released exactly once"));
+                }
+            }
+            let target = match block
+                .terminator
+                .as_ref()
+                .map(|terminator| &terminator.operation)
+            {
+                Some(Terminator::Jump { target, args }) if args.is_empty() => *target,
+                _ => return Err(anyhow!("sum drop variant must jump to a shared exit")),
+            };
+            if exit
+                .replace(target)
+                .is_some_and(|previous| previous != target)
+            {
+                return Err(anyhow!("sum drop variants do not share one exit"));
+            }
+        }
+        if !matches!(
+            function.blocks[corrupted]
+                .terminator
+                .as_ref()
+                .map(|terminator| &terminator.operation),
+            Some(Terminator::AbortInvalidSumTag { layout: bad_layout, observed_tag })
+                if *bad_layout == layout && *observed_tag == tag.results[0]
+        ) {
+            return Err(anyhow!("sum drop glue has no fatal invalid-tag path"));
+        }
+        let exit = exit.ok_or_else(|| anyhow!("sum drop glue has no exit"))?;
+        if !function.blocks[exit].instructions.is_empty()
+            || !matches!(
+                function.blocks[exit]
+                    .terminator
+                    .as_ref()
+                    .map(|terminator| &terminator.operation),
+                Some(Terminator::Return { values }) if values.is_empty()
+            )
+        {
+            return Err(anyhow!("sum drop glue exit must return without results"));
+        }
+        Ok(())
+    }
+
     fn validate_cfg_ownership(module: &LirModule, function: &LirFunction) -> Result<()> {
         let entry = function
             .entry_block
@@ -717,6 +1021,16 @@ impl OwnershipValidator {
                     }
                 }
                 match &instruction.operation {
+                    Instruction::ConstructSum { payload, .. } => {
+                        for value in payload {
+                            if matches!(
+                                function.values[*value].ownership,
+                                ValueOwnership::Owned { .. }
+                            ) {
+                                remove_live(&mut live, *value)?;
+                            }
+                        }
+                    }
                     Instruction::ConsumeAggregate { consume, values } => {
                         let record = &function.ownership_provenance.aggregate_consumes[*consume];
                         if !matches!(
@@ -732,6 +1046,12 @@ impl OwnershipValidator {
                                 }
                             }
                         }
+                    }
+                    Instruction::ConsumeSumVariant { consume, .. } => {
+                        let record = &function.ownership_provenance.sum_consumes[*consume];
+                        let source = &function.ownership_provenance.bundles[record.source_bundle];
+                        let carrier = source.values[0];
+                        remove_live(&mut live, carrier)?;
                     }
                     Instruction::Release { value } => remove_live(&mut live, *value)?,
                     Instruction::MakeEnvironment { plan, captures } => {
@@ -831,7 +1151,9 @@ impl OwnershipValidator {
                     let state = transfer_edge(function, &live, *default_target, default_args)?;
                     merge_entry(*default_target, state, &mut entries, &mut worklist)?;
                 }
-                Terminator::Trap { .. } | Terminator::Unreachable => {}
+                Terminator::AbortInvalidSumTag { .. }
+                | Terminator::Trap { .. }
+                | Terminator::Unreachable => {}
             }
         }
         Ok(())
@@ -944,6 +1266,7 @@ fn semantic_successor_edges(terminator: &Terminator) -> Vec<(BlockId, &[ValueId]
             .map(|arm| (arm.target, arm.args.as_slice()))
             .chain(std::iter::once((*default_target, default_args.as_slice())))
             .collect(),
+        Terminator::AbortInvalidSumTag { .. } => Vec::new(),
         Terminator::Return { .. } | Terminator::Trap { .. } | Terminator::Unreachable => Vec::new(),
     }
 }
@@ -1080,6 +1403,7 @@ fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
         Instruction::Poison { .. }
         | Instruction::IConst { .. }
         | Instruction::FunctionRef { .. } => Vec::new(),
+        Instruction::ConstructSum { payload, .. } => payload.to_vec(),
         Instruction::IAdd { lhs, rhs }
         | Instruction::ISub { lhs, rhs }
         | Instruction::IMul { lhs, rhs }
@@ -1098,7 +1422,9 @@ fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
         Instruction::LoadCapture { environment, .. }
         | Instruction::BorrowProjection { value: environment } => vec![*environment],
         Instruction::ConsumeAggregate { values, .. } => values.to_vec(),
+        Instruction::ConsumeSumVariant { values, .. } => values.to_vec(),
         Instruction::TakeOwnedCaptureForDrop { environment, .. } => vec![*environment],
+        Instruction::TakeOwnedSumFieldForDrop { environment, .. } => vec![*environment],
         Instruction::Retain { value } | Instruction::Release { value } => vec![*value],
     }
 }

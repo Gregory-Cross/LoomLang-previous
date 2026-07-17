@@ -40,6 +40,16 @@ pub(crate) fn validate(source: &BackendLegalLirModule) -> NativeJitResult<()> {
 }
 
 fn validate_module_scope(source: &BackendLegalLirModule) -> NativeJitResult<()> {
+    for (layout_id, layout) in source.materialized_sum_layouts.iter() {
+        layout
+            .validate(&source.representations, &source.selected_target.layout)
+            .map_err(|error| {
+                NativeJitError::UnsupportedValueShape(format!(
+                    "materialized sum layout {} failed validation: {error}",
+                    layout_id.as_u32()
+                ))
+            })?;
+    }
     for (descriptor_id, descriptor) in source.descriptors.iter() {
         let layout = source
             .physical_layouts
@@ -113,7 +123,16 @@ fn validate_representations(source: &BackendLegalLirModule) -> NativeJitResult<(
             )));
         }
 
-        let (expected_size, expected_alignment) = if representation.aggregate.is_some() {
+        let materialized_sum = source
+            .materialized_sum_layouts
+            .values()
+            .find(|layout| layout.representation == id);
+        let (expected_size, expected_alignment) = if let Some(layout) = materialized_sum {
+            layout
+                .validate(&source.representations, &source.selected_target.layout)
+                .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
+            (layout.size, layout.alignment)
+        } else if representation.aggregate.is_some() {
             if representation.alignment == 0
                 || !representation.alignment.is_power_of_two()
                 || representation.alignment
@@ -249,6 +268,9 @@ fn validate_function_kind(
         ) | (
             FunctionOrigin::DropGlue { .. },
             LirCallingConvention::RuntimeCallback
+        ) | (
+            FunctionOrigin::SumDropGlue { .. },
+            LirCallingConvention::RuntimeCallback
         )
     );
     if supported {
@@ -268,7 +290,10 @@ fn validate_function_abi(
     function_id: LirFunctionId,
     function: &BackendLegalFunction,
 ) -> NativeJitResult<()> {
-    if matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
+    if matches!(
+        function.origin,
+        FunctionOrigin::DropGlue { .. } | FunctionOrigin::SumDropGlue { .. }
+    ) {
         let valid = function.physical_abi.params.len() == 1
             && function.physical_abi.params[0].components.len() == 1
             && function.physical_abi.params[0].components[0].ty == LirType::DroppingEnvironmentRef
@@ -477,7 +502,8 @@ fn validate_value_representations(
             }
             BackendValueKind::RawStackEnvironment { .. }
             | BackendValueKind::RawHeapEnvironment { .. } => LirType::EnvironmentRef,
-            BackendValueKind::DroppingEnvironment { .. } => LirType::DroppingEnvironmentRef,
+            BackendValueKind::DroppingEnvironment { .. }
+            | BackendValueKind::SumDroppingEnvironment { .. } => LirType::DroppingEnvironmentRef,
         };
         let representation_matches = if callable {
             representation.passing == PassingMode::DirectPair
@@ -652,6 +678,74 @@ fn validate_instruction(
                 {
                     return Err(NativeJitError::UnsupportedValueShape(format!(
                         "{context} changes an aggregate field's physical representation"
+                    )));
+                }
+            }
+        }
+        BackendInstruction::ConsumeSumVariant { values, .. } => {
+            if instruction.results.len() != values.len() {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} must preserve one result per active sum field"
+                )));
+            }
+            for (&source_value, &result_value) in values.iter().zip(&instruction.results) {
+                if value_types(source, function, source_value)?
+                    != value_types(source, function, result_value)?
+                    || function.values[source_value].representation
+                        != function.values[result_value].representation
+                {
+                    return Err(NativeJitError::UnsupportedValueShape(format!(
+                        "{context} changes an active sum field representation"
+                    )));
+                }
+            }
+        }
+        BackendInstruction::ConstructSum {
+            layout,
+            variant,
+            payload,
+        } => {
+            let layout = source
+                .materialized_sum_layouts
+                .get(*layout)
+                .ok_or_else(|| {
+                    NativeJitError::UnsupportedValueShape(format!(
+                        "{context} references a missing materialized sum layout"
+                    ))
+                })?;
+            let active = &layout.variant_regions[variant.ordinal()];
+            if instruction.results.len() != layout.variant_regions[1].component_range.end
+                || payload.len() != active.component_range.len()
+            {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} has an invalid materialized sum arity"
+                )));
+            }
+            expect_value_types(
+                source,
+                function,
+                instruction.results[0],
+                &[LirType::I8],
+                &context,
+            )?;
+            for (payload_index, result_index) in active.component_range.clone().enumerate() {
+                if value_types(source, function, payload[payload_index])?
+                    != value_types(source, function, instruction.results[result_index])?
+                {
+                    return Err(NativeJitError::UnsupportedValueShape(format!(
+                        "{context} active store plan changes field type"
+                    )));
+                }
+            }
+            for (index, result) in instruction.results.iter().copied().enumerate().skip(1) {
+                if !active.component_range.contains(&index)
+                    && !matches!(
+                        function.values[result].ownership,
+                        crate::lir::function::ValueOwnership::Consumed
+                    )
+                {
+                    return Err(NativeJitError::UnsupportedValueShape(format!(
+                        "{context} exposes an inactive sum field"
                     )));
                 }
             }
@@ -940,6 +1034,20 @@ fn validate_instruction(
                 .clone();
             validate_single_result(source, function, instruction, &expected, &context)?;
         }
+        BackendInstruction::Load {
+            address,
+            ty: LirType::I8,
+            ..
+        } if matches!(function.origin, FunctionOrigin::SumDropGlue { .. }) => {
+            expect_value_types(
+                source,
+                function,
+                *address,
+                &[LirType::DroppingEnvironmentRef],
+                &context,
+            )?;
+            validate_single_result(source, function, instruction, &[LirType::I8], &context)?;
+        }
         BackendInstruction::Retain { value } => {
             expect_value_types(
                 source,
@@ -986,6 +1094,61 @@ fn validate_instruction(
             if components != [LirType::EnvironmentRef] {
                 return Err(NativeJitError::UnsupportedValueShape(format!(
                     "{context} drop field is not one managed environment pointer"
+                )));
+            }
+            validate_single_result(
+                source,
+                function,
+                instruction,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+        }
+        BackendInstruction::TakeOwnedSumFieldForDrop {
+            environment,
+            layout,
+            variant,
+            offset,
+            representation,
+            ..
+        } => {
+            if !matches!(
+                function.origin,
+                FunctionOrigin::SumDropGlue { layout: origin } if origin == *layout
+            ) {
+                return Err(NativeJitError::UnsupportedInstruction(format!(
+                    "{context} takes a sum field outside matching drop glue"
+                )));
+            }
+            expect_value_types(
+                source,
+                function,
+                *environment,
+                &[LirType::DroppingEnvironmentRef],
+                &context,
+            )?;
+            let components = source
+                .representations
+                .get(*representation)
+                .ok_or_else(|| {
+                    NativeJitError::UnsupportedValueShape(format!(
+                        "{context} references a missing representation"
+                    ))
+                })?
+                .components
+                .as_slice();
+            if components != [LirType::EnvironmentRef]
+                || !source.materialized_sum_layouts[*layout].variant_regions[variant.ordinal()]
+                    .memory
+                    .iter()
+                    .any(|field| {
+                        field.offset == *offset
+                            && field.representation == *representation
+                            && field.ty == LirType::EnvironmentRef
+                    })
+            {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} sum drop field is outside the active managed region"
                 )));
             }
             validate_single_result(
@@ -1071,11 +1234,44 @@ fn validate_terminator(
                 )));
             }
         }
+        BackendTerminator::AbortInvalidSumTag {
+            layout,
+            observed_tag,
+        } => {
+            if source.materialized_sum_layouts.get(*layout).is_none() {
+                return Err(NativeJitError::InvalidControlFlow(format!(
+                    "{context} references a missing materialized sum layout"
+                )));
+            }
+            expect_value_types(source, function, *observed_tag, &[LirType::I8], &context)?;
+        }
         BackendTerminator::Unreachable => {}
-        BackendTerminator::Switch { .. } => {
-            return Err(NativeJitError::UnsupportedInstruction(format!(
-                "{context}: Switch"
-            )));
+        BackendTerminator::Switch {
+            discriminant,
+            arms,
+            default_target,
+            default_args,
+        } => {
+            let ty = value_types(source, function, *discriminant)?;
+            if ty.as_slice() != [LirType::I8]
+                && ty.as_slice() != [LirType::I32]
+                && ty.as_slice() != [LirType::I64]
+            {
+                return Err(NativeJitError::InvalidControlFlow(format!(
+                    "{context} has a non-integer discriminant"
+                )));
+            }
+            let mut values = std::collections::HashSet::new();
+            for arm in arms {
+                if !values.insert(arm.value) {
+                    return Err(NativeJitError::InvalidControlFlow(format!(
+                        "{context} has duplicate switch tag {}",
+                        arm.value
+                    )));
+                }
+                validate_edge(source, function, arm.target, &arm.args, &context)?;
+            }
+            validate_edge(source, function, *default_target, default_args, &context)?;
         }
     }
     Ok(())

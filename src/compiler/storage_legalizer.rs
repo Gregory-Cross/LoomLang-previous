@@ -77,6 +77,10 @@ pub fn legalize_storage(
         source.representations.builtins.managed_environment,
     );
     output.entry_point = source.entry_point;
+    for (expected, layout) in source.materialized_sum_layouts.iter() {
+        let actual = output.materialized_sum_layouts.push(layout.clone());
+        debug_assert_eq!(actual, expected);
+    }
     for (expected, signature) in source.abi_signatures.iter() {
         let actual = output.abi_signatures.push(signature.clone());
         debug_assert_eq!(actual, expected);
@@ -830,7 +834,10 @@ pub fn refresh_backend_provenance(
     let indirect_abis = module.physical_abi_signatures.clone();
     for (_, function) in module.functions.iter_mut() {
         function.provenance_dataflow = Default::default();
-        if !matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
+        if !matches!(
+            function.origin,
+            FunctionOrigin::DropGlue { .. } | FunctionOrigin::SumDropGlue { .. }
+        ) {
             if let Err(error) =
                 finalize_backend_provenance(function, &function_parameters, &indirect_abis)
             {
@@ -898,6 +905,19 @@ fn finalize_backend_provenance(
                     for atom in consumed_atoms.iter().copied() {
                         consume_backend_atom(function, &mut frame, atom)?;
                     }
+                }
+                BackendInstruction::ConstructSum { payload, .. } => {
+                    for value in payload {
+                        if matches!(
+                            function.values[value].ownership,
+                            ValueOwnership::Owned { .. }
+                        ) {
+                            consume_backend_value(function, &mut frame, value)?;
+                        }
+                    }
+                }
+                BackendInstruction::ConsumeSumVariant { parent_atom, .. } => {
+                    consume_backend_atom(function, &mut frame, parent_atom)?;
                 }
                 _ => {}
             }
@@ -1154,6 +1174,7 @@ fn backend_successor_edges(
             .chain(std::iter::once((*default_target, default_args.as_slice())))
             .collect(),
         BackendTerminator::Return { .. }
+        | BackendTerminator::AbortInvalidSumTag { .. }
         | BackendTerminator::Trap { .. }
         | BackendTerminator::Unreachable => Vec::new(),
     }
@@ -1333,6 +1354,22 @@ fn translate_instruction(
             BackendInstruction::Poison {
                 ty: *ty,
                 reason: *reason,
+            },
+            output,
+            maps,
+        )?,
+        Instruction::ConstructSum {
+            layout,
+            variant,
+            payload,
+        } => direct(
+            BackendInstruction::ConstructSum {
+                layout: *layout,
+                variant: *variant,
+                payload: payload
+                    .iter()
+                    .map(|value| get(*value, maps))
+                    .collect::<Result<SmallVec<_>, _>>()?,
             },
             output,
             maps,
@@ -1784,6 +1821,29 @@ fn translate_instruction(
                 maps,
             )?;
         }
+        Instruction::ConsumeSumVariant { consume, values } => {
+            let record = source
+                .ownership_provenance
+                .sum_consumes
+                .get(*consume)
+                .ok_or_else(|| {
+                    LegalizationError::Internal(format!(
+                        "sum consume {consume:?} is missing its provenance record"
+                    ))
+                })?;
+            let values = values
+                .iter()
+                .map(|value| get(*value, maps))
+                .collect::<Result<SmallVec<[_; 4]>, _>>()?;
+            direct(
+                BackendInstruction::ConsumeSumVariant {
+                    values,
+                    parent_atom: record.parent_atom,
+                },
+                output,
+                maps,
+            )?;
+        }
         Instruction::LoadCapture {
             environment,
             capture,
@@ -2000,6 +2060,53 @@ fn translate_instruction(
             output.values[result].ownership_atom = source.values[data.results[0]].ownership_atom;
             maps.values[data.results[0]] = Some(result);
         }
+        Instruction::TakeOwnedSumFieldForDrop {
+            environment,
+            layout,
+            variant,
+            field,
+            component,
+        } => {
+            let sum = module
+                .materialized_sum_layouts
+                .get(*layout)
+                .ok_or_else(|| {
+                    LegalizationError::Internal("sum drop glue references missing layout".into())
+                })?;
+            let memory = sum.variant_regions[variant.ordinal()]
+                .memory
+                .get(usize::from(*component))
+                .ok_or_else(|| {
+                    LegalizationError::Internal("sum drop field is outside its variant".into())
+                })?;
+            if memory.ty != LirType::EnvironmentRef {
+                return Err(LegalizationError::Internal(
+                    "sum drop field is not a managed environment".into(),
+                ));
+            }
+            let result = append_instruction(
+                output,
+                block,
+                BackendInstruction::TakeOwnedSumFieldForDrop {
+                    environment: get(*environment, maps)?,
+                    layout: *layout,
+                    variant: *variant,
+                    field: *field,
+                    offset: memory.offset,
+                    representation: memory.representation,
+                },
+                &[((
+                    source.values[data.results[0]].representation,
+                    BackendValueKind::PublishedEnvironment {
+                        origin: Some(crate::lir::function::NativeEnvironmentOrigin::RcHeap),
+                    },
+                ))],
+                p.clone(),
+            )[0];
+            output.values[result].ownership = source.values[data.results[0]].ownership;
+            output.values[result].ownership_atom = source.values[data.results[0]].ownership_atom;
+            maps.values[data.results[0]] = Some(result);
+        }
     }
     maps.instructions[old_instruction] = output.blocks[block].instructions.last().copied();
     Ok(())
@@ -2107,14 +2214,19 @@ fn value_kind(
                 }
             }
         }
-        LirType::DroppingEnvironmentRef => {
-            let FunctionOrigin::DropGlue { layout, .. } = function.origin else {
+        LirType::DroppingEnvironmentRef => match function.origin {
+            FunctionOrigin::DropGlue { layout, .. } => {
+                BackendValueKind::DroppingEnvironment { layout }
+            }
+            FunctionOrigin::SumDropGlue { layout } => {
+                BackendValueKind::SumDroppingEnvironment { layout }
+            }
+            _ => {
                 return Err(LegalizationError::Internal(
                     "dropping capability outside drop glue".into(),
                 ));
-            };
-            BackendValueKind::DroppingEnvironment { layout }
-        }
+            }
+        },
         ty => BackendValueKind::Scalar(ty),
     })
 }
@@ -2131,7 +2243,8 @@ fn environment_operand(
     let value = maps.values[old].ok_or(LegalizationError::MissingValue(old))?;
     match output.values[value].kind {
         BackendValueKind::PublishedEnvironment { .. }
-        | BackendValueKind::DroppingEnvironment { .. } => Ok(value),
+        | BackendValueKind::DroppingEnvironment { .. }
+        | BackendValueKind::SumDroppingEnvironment { .. } => Ok(value),
         BackendValueKind::Callable { origin } => {
             let environment = append_instruction(
                 output,
@@ -2264,6 +2377,13 @@ fn translate_terminator(
             default_args: values(default_args)?,
         },
         Terminator::Trap { code } => BackendTerminator::Trap { code: *code },
+        Terminator::AbortInvalidSumTag {
+            layout,
+            observed_tag,
+        } => BackendTerminator::AbortInvalidSumTag {
+            layout: *layout,
+            observed_tag: value(*observed_tag)?,
+        },
         Terminator::Unreachable => BackendTerminator::Unreachable,
     })
 }
@@ -2324,6 +2444,7 @@ fn old_operands(instruction: &Instruction) -> Vec<ValueId> {
         Instruction::Poison { .. }
         | Instruction::IConst { .. }
         | Instruction::FunctionRef { .. } => Vec::new(),
+        Instruction::ConstructSum { payload, .. } => payload.to_vec(),
         Instruction::IAdd { lhs, rhs }
         | Instruction::ISub { lhs, rhs }
         | Instruction::IMul { lhs, rhs }
@@ -2341,8 +2462,10 @@ fn old_operands(instruction: &Instruction) -> Vec<ValueId> {
         Instruction::MakeEnvironment { captures, .. } => captures.to_vec(),
         Instruction::LoadCapture { environment, .. }
         | Instruction::BorrowProjection { value: environment }
-        | Instruction::TakeOwnedCaptureForDrop { environment, .. } => vec![*environment],
+        | Instruction::TakeOwnedCaptureForDrop { environment, .. }
+        | Instruction::TakeOwnedSumFieldForDrop { environment, .. } => vec![*environment],
         Instruction::ConsumeAggregate { values, .. } => values.to_vec(),
+        Instruction::ConsumeSumVariant { values, .. } => values.to_vec(),
         Instruction::Retain { value } | Instruction::Release { value } => vec![*value],
     }
 }
@@ -2369,6 +2492,7 @@ fn old_terminator_operands(terminator: &Terminator) -> Vec<ValueId> {
             .chain(arms.iter().flat_map(|arm| arm.args.iter().copied()))
             .chain(default_args.iter().copied())
             .collect(),
+        Terminator::AbortInvalidSumTag { observed_tag, .. } => vec![*observed_tag],
         Terminator::Trap { .. } | Terminator::Unreachable => Vec::new(),
     }
 }

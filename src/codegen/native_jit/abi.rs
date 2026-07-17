@@ -203,7 +203,8 @@ pub(crate) fn value_component_types(
         | BackendValueKind::PublishedEnvironment { .. } => {
             smallvec::smallvec![LirType::EnvironmentRef]
         }
-        BackendValueKind::DroppingEnvironment { .. } => {
+        BackendValueKind::DroppingEnvironment { .. }
+        | BackendValueKind::SumDroppingEnvironment { .. } => {
             smallvec::smallvec![LirType::DroppingEnvironmentRef]
         }
     })

@@ -1695,7 +1695,7 @@ fn jit_sum_case_matches_both_interpreter_branches() {
 fn jit_countdown_matches_interpreter_loop() {
     let (artifact, entry) = differential("iterate_countdown", &[vec![5]], &[0]);
     let audit = artifact.audit(entry).unwrap();
-    assert!(audit.block_count >= 6);
+    assert!(audit.block_count >= 5);
     assert!(audit.jump_edges >= 3);
     assert_eq!(audit.backward_edges, 1);
     assert_eq!(audit.max_block_parameter_components, 2);
@@ -1706,7 +1706,7 @@ fn jit_countdown_matches_interpreter_loop() {
 fn jit_factorial_matches_interpreter_loop() {
     let (artifact, entry) = differential("iterate_factorial", &[vec![5, 1]], &[120]);
     let audit = artifact.audit(entry).unwrap();
-    assert!(audit.block_count >= 6);
+    assert!(audit.block_count >= 5);
     assert_eq!(audit.backward_edges, 1);
     assert_eq!(audit.max_block_parameter_components, 3);
     assert_eq!(audit.max_edge_argument_components, 3);

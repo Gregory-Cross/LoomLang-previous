@@ -129,6 +129,12 @@ pub enum ClassificationError {
     #[error("sums are not yet supported in ABI classifier")]
     UnsupportedSum,
 
+    #[error("materialized sums are binary; found {0} variants")]
+    UnsupportedSumArity(usize),
+
+    #[error("missing representation for semantic object {0:?}")]
+    MissingSemanticObject(crate::pcg::ids::SemanticObjectId),
+
     #[error("missing signature for {0:?}")]
     MissingSignature(DefId),
 

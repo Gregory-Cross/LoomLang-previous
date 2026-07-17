@@ -35,6 +35,12 @@ pub struct CallableEntrySignature {
     pub effects: EffectSignatureId,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SemanticMorphismSignature {
+    pub source: SemanticObjectId,
+    pub target: SemanticObjectId,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallableSignatureState {
     Reserved {

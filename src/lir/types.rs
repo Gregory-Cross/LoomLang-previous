@@ -35,6 +35,7 @@ pub enum BorrowSource {
     Static,
     Parameter(u16),
     HiddenEnvironment,
+    Projection,
     StackEnvironment {
         owner: crate::pcg::ids::DefId,
         slot: crate::lir::ids::StackEnvironmentSlot,
