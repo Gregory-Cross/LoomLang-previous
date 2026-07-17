@@ -117,7 +117,10 @@ pub fn legalize_storage(
         debug_assert_eq!(actual, expected);
     }
     for (function_id, function) in source.functions.iter() {
-        let lowered = lower_function(&source, function_id, function, &output, static_environment)?;
+        let lowered = lower_function(&source, function_id, function, &output, static_environment)
+            .map_err(|error| {
+            LegalizationError::Internal(format!("function %{}: {error}", function.name))
+        })?;
         output.functions[function_id] = lowered;
     }
     legalize_backend_ownership_cfg(&mut output)?;
@@ -129,6 +132,12 @@ pub fn legalize_backend_ownership_cfg(
     module: &mut BackendLegalLirModule,
 ) -> Result<(), LegalizationError> {
     refresh_backend_provenance(module)?;
+    validate_backend_ownership_cfg(module)
+}
+
+pub fn validate_backend_ownership_cfg(
+    module: &BackendLegalLirModule,
+) -> Result<(), LegalizationError> {
     for (_, function) in module.functions.iter() {
         validate_declared_edge_plans(function)?;
         validate_existing_retain_placement(function)?;
@@ -315,14 +324,47 @@ fn validate_declared_edge_plans(function: &BackendLegalFunction) -> Result<(), L
                     ));
                 }
             };
+            let trampoline_parameter = function.blocks[trampoline].params[parameter];
+            let retained_from_parameter = match function.instructions[instruction].operation {
+                BackendInstruction::Retain { value } => value == trampoline_parameter,
+                BackendInstruction::AssembleCallable { environment, .. } => {
+                    let BackendValueDefinition::InstructionResult {
+                        instruction: retain,
+                        ..
+                    } = function.values[environment].definition
+                    else {
+                        return Err(LegalizationError::Internal(
+                            "promoted callable environment is not an instruction result".into(),
+                        ));
+                    };
+                    let BackendInstruction::Retain { value: extracted } =
+                        function.instructions[retain].operation
+                    else {
+                        return Err(LegalizationError::Internal(
+                            "promoted callable environment is not retained".into(),
+                        ));
+                    };
+                    let BackendValueDefinition::InstructionResult {
+                        instruction: extraction,
+                        ..
+                    } = function.values[extracted].definition
+                    else {
+                        return Err(LegalizationError::Internal(
+                            "promoted callable environment source is not extracted".into(),
+                        ));
+                    };
+                    matches!(
+                        function.instructions[extraction].operation,
+                        BackendInstruction::CallableEnvironment { callable }
+                            if callable == trampoline_parameter
+                    )
+                }
+                _ => false,
+            };
             if !function.blocks[trampoline]
                 .instructions
                 .contains(&instruction)
-                || !matches!(
-                    function.instructions[instruction].operation,
-                    BackendInstruction::Retain { value }
-                        if function.blocks[trampoline].params.get(parameter).copied() == Some(value)
-                )
+                || !retained_from_parameter
             {
                 return Err(LegalizationError::Internal(
                     "planned edge retain is not materialized in its trampoline".into(),
@@ -347,6 +389,23 @@ fn validate_declared_edge_plans(function: &BackendLegalFunction) -> Result<(), L
             if function.values[destination_value].ownership_atom.expand() != Some(phi) {
                 return Err(LegalizationError::Internal(
                     "join parameter does not own the planned ownership-phi atom".into(),
+                ));
+            }
+            let entry =
+                function.provenance_dataflow.block_entries[plan.destination].ok_or_else(|| {
+                    LegalizationError::Internal(
+                        "ownership-phi destination has no entry provenance frame".into(),
+                    )
+                })?;
+            let active = &function.provenance_dataflow.frames[entry].active;
+            if active.iter().any(|binding| binding.atom == result_atom) {
+                return Err(LegalizationError::Internal(
+                    "temporary edge-owned atom remains live beside its ownership phi".into(),
+                ));
+            }
+            if active.iter().filter(|binding| binding.atom == phi).count() != 1 {
+                return Err(LegalizationError::Internal(
+                    "ownership-phi destination does not contain exactly one live phi atom".into(),
                 ));
             }
         }
@@ -599,7 +658,7 @@ fn lower_function(
                         .map(|parameter| &parameter.role)
                 })
                 .flatten();
-            let value = append_parameter(&mut output, new_block, source, old_value, role)?;
+            let value = append_parameter(module, &mut output, new_block, source, old_value, role)?;
             maps.values[old_value] = Some(value);
         }
     }
@@ -700,6 +759,11 @@ fn materialize_declared_edge_plans(
                         .copied()
                         .filter(|value| {
                             output.values[*value].ownership_atom.expand() == Some(result_atom)
+                                && source.ownership_provenance.atoms[result_atom]
+                                    .representation
+                                    .is_some_and(|representation| {
+                                        output.values[*value].representation == representation
+                                    })
                         })
                         .collect::<Vec<_>>();
                     let [retained_value] = retained_values.as_slice() else {
@@ -767,7 +831,14 @@ pub fn refresh_backend_provenance(
     for (_, function) in module.functions.iter_mut() {
         function.provenance_dataflow = Default::default();
         if !matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
-            finalize_backend_provenance(function, &function_parameters, &indirect_abis)?;
+            if let Err(error) =
+                finalize_backend_provenance(function, &function_parameters, &indirect_abis)
+            {
+                return Err(LegalizationError::Internal(format!(
+                    "function %{}: {error}",
+                    function.name
+                )));
+            }
         }
     }
     Ok(())
@@ -1138,6 +1209,7 @@ fn normalize_backend_edge(
 }
 
 fn append_parameter(
+    module: &LirModule,
     output: &mut BackendLegalFunction,
     block: BackendBlockId,
     source: &crate::lir::function::LirFunction,
@@ -1146,7 +1218,7 @@ fn append_parameter(
 ) -> Result<BackendValueId, LegalizationError> {
     let index = output.blocks[block].params.len() as u16;
     let data = &source.values[old_value];
-    let kind = value_kind(source, old_value, role)?;
+    let kind = value_kind(module, source, old_value, role)?;
     let value = output.values.push(BackendValueData {
         representation: data.representation,
         kind,
@@ -1223,7 +1295,7 @@ fn translate_instruction(
             .map(|value| {
                 Ok((
                     source.values[*value].representation,
-                    value_kind(source, *value, None)?,
+                    value_kind(module, source, *value, None)?,
                 ))
             })
             .collect::<Result<Vec<_>, LegalizationError>>()?;
@@ -1834,7 +1906,7 @@ fn translate_instruction(
             {
                 BackendValueKind::PublishedEnvironment { origin: None }
             } else {
-                value_kind(source, data.results[0], None)?
+                value_kind(module, source, data.results[0], None)?
             };
             let result = append_instruction(
                 output,
@@ -1925,6 +1997,7 @@ fn map_results(
 }
 
 fn value_kind(
+    module: &LirModule,
     function: &crate::lir::function::LirFunction,
     value: ValueId,
     role: Option<&AbiParameterRole>,
@@ -1933,7 +2006,15 @@ fn value_kind(
     Ok(match data.lir_type {
         LirType::FunctionRef => BackendValueKind::FunctionRef,
         LirType::EnvironmentRef => {
-            if role == Some(&AbiParameterRole::HiddenEnvironment)
+            if module.representations.entries[data.representation]
+                .kind
+                .callable_signature()
+                .is_some()
+            {
+                BackendValueKind::Callable {
+                    origin: data.environment_origin,
+                }
+            } else if role == Some(&AbiParameterRole::HiddenEnvironment)
                 || matches!(
                     data.ownership,
                     ValueOwnership::Borrowed {

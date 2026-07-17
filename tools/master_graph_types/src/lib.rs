@@ -60,10 +60,20 @@ pub enum MasterGraphNode {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum MasterGraphEdge {
-    ContractHasOperation { operation: OperationId },
-    ContractHasRelation { relation: RelationId },
-    ImplementationOf { implementation: StructureId, contract: StructureId },
-    ImplementationMapsOp { contract_op: OperationId, impl_op: OperationId },
+    ContractHasOperation {
+        operation: OperationId,
+    },
+    ContractHasRelation {
+        relation: RelationId,
+    },
+    ImplementationOf {
+        implementation: StructureId,
+        contract: StructureId,
+    },
+    ImplementationMapsOp {
+        contract_op: OperationId,
+        impl_op: OperationId,
+    },
     Dummy,
 }
 

@@ -23,7 +23,7 @@ impl OwnershipValidator {
     fn validate_function(module: &LirModule, function: &LirFunction) -> Result<()> {
         function
             .ownership_provenance
-            .validate_bundle_shapes(&module.representations)?;
+            .validate_bundle_shapes(&module.representations, &function.values)?;
         Self::validate_edge_plans(function)?;
         if matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
             Self::validate_drop_glue(module, function)?;

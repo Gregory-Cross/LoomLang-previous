@@ -73,6 +73,7 @@ pub struct CaptureComponentPlan {
 pub struct CaptureSource {
     pub representation: RepresentationId,
     pub input_component: u16,
+    pub ownership: crate::lir::types::ParameterOwnership,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -566,15 +567,21 @@ impl ClosurePlanner {
                     continue;
                 }
 
-                let (ownership, mode) = match (preliminary_plan.storage, representation.ownership) {
-                    (EnvironmentStorageClass::RcHeap, OwnershipClass::Managed) => {
-                        (FieldOwnership::Owned, CaptureMode::Retain)
+                let immortal_callable = callable_capture
+                    && source.ownership == crate::lir::types::ParameterOwnership::Trivial;
+                let (ownership, mode) = if immortal_callable {
+                    (FieldOwnership::Trivial, CaptureMode::Copy)
+                } else {
+                    match (preliminary_plan.storage, representation.ownership) {
+                        (EnvironmentStorageClass::RcHeap, OwnershipClass::Managed) => {
+                            (FieldOwnership::Owned, CaptureMode::Retain)
+                        }
+                        (EnvironmentStorageClass::StackCandidate, OwnershipClass::Managed)
+                        | (_, OwnershipClass::BorrowableReference) => {
+                            (FieldOwnership::Borrowed, CaptureMode::Borrow)
+                        }
+                        _ => (FieldOwnership::Trivial, CaptureMode::Copy),
                     }
-                    (EnvironmentStorageClass::StackCandidate, OwnershipClass::Managed)
-                    | (_, OwnershipClass::BorrowableReference) => {
-                        (FieldOwnership::Borrowed, CaptureMode::Borrow)
-                    }
-                    _ => (FieldOwnership::Trivial, CaptureMode::Copy),
                 };
                 let physical_components = if callable_capture {
                     vec![
@@ -836,6 +843,7 @@ mod tests {
         source_components[owner] = Some(vec![CaptureSource {
             representation: representations.builtins.zero_sized,
             input_component: 0,
+            ownership: crate::lir::types::ParameterOwnership::Trivial,
         }]);
         let (planning, _) =
             ClosurePlanner::finalize(preliminary, &source_components, &representations, &target)
@@ -893,6 +901,7 @@ mod tests {
         source_components[owner] = Some(vec![CaptureSource {
             representation: representations.builtins.managed_environment,
             input_component: 0,
+            ownership: crate::lir::types::ParameterOwnership::Consumed,
         }]);
         let (planning, _) =
             ClosurePlanner::finalize(preliminary, &source_components, &representations, &target)
@@ -965,6 +974,7 @@ mod tests {
         source_components[caller] = Some(vec![CaptureSource {
             representation: representations.builtins.machine_i64,
             input_component: 0,
+            ownership: crate::lir::types::ParameterOwnership::Trivial,
         }]);
         let (planning, _) =
             ClosurePlanner::finalize(preliminary, &source_components, &representations, &target)

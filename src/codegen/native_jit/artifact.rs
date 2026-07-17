@@ -4,7 +4,7 @@ use super::{NativeJitError, NativeJitResult};
 use crate::compiler::target_layout::SelectedTarget;
 use crate::lir::backend_legal::FlatMemoryPlan;
 use crate::lir::ids::LirFunctionId;
-use crate::lir::types::LirType;
+use crate::lir::types::{LirType, ParameterOwnership};
 use crate::pcg::ids::CallableEntrySignatureId;
 use cranelift_entity::SecondaryMap;
 use cranelift_jit::JITModule;
@@ -18,6 +18,12 @@ use std::sync::Arc;
 pub enum NativeScalar {
     I64(i64),
     Bool(bool),
+}
+
+#[derive(Clone, Copy)]
+pub enum NativeArgument<'a> {
+    Scalar(NativeScalar),
+    Closure(&'a NativeClosureHandle),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +153,7 @@ pub(crate) struct JitArtifactInner {
 pub(crate) struct NativeExport {
     pub address: usize,
     pub parameters: FlatMemoryPlan,
+    pub parameter_ownership: Box<[ParameterOwnership]>,
     pub results: FlatMemoryPlan,
     /// Present only when the sole logical result was explicitly classified as
     /// a callable. A physical pointer pair alone never grants callability.
@@ -261,6 +268,109 @@ impl JitArtifact {
         self.invoke_into(function, arguments, &mut output)
     }
 
+    /// Invoke a host wrapper whose logical parameters may contain callable
+    /// pairs. Callable handles are packed into the wrapper's explicit flat
+    /// memory plan without exposing their raw pointers to the caller.
+    pub fn invoke_with_arguments(
+        &self,
+        function: LirFunctionId,
+        arguments: &[NativeArgument<'_>],
+    ) -> NativeJitResult<ExecutionOutcome> {
+        let _call_lifetime = Arc::clone(&self.inner);
+        let export = self
+            .inner
+            .exports
+            .get(function)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| {
+                NativeJitError::InvalidInvocation(format!(
+                    "function {function:?} has no host export wrapper"
+                ))
+            })?;
+        validate_memory_layout(&export.parameters)?;
+        validate_scalar_components(&export.results)?;
+        if arguments.len() != export.parameter_ownership.len() {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "function {function:?} expects {} logical arguments, received {}",
+                export.parameter_ownership.len(),
+                arguments.len()
+            )));
+        }
+        let mut input = AlignedBuffer::new(&export.parameters)?;
+        let mut component_index = 0usize;
+        for (argument_index, argument) in arguments.iter().enumerate() {
+            match *argument {
+                NativeArgument::Scalar(value) => {
+                    let component = export
+                        .parameters
+                        .components
+                        .get(component_index)
+                        .ok_or_else(|| {
+                            NativeJitError::InvalidInvocation(
+                                "too many logical host arguments".into(),
+                            )
+                        })?;
+                    input.write(component.ty, component.offset, value)?;
+                    component_index += 1;
+                }
+                NativeArgument::Closure(closure) => {
+                    validate_closure_argument_ownership(export, argument_index, closure)?;
+                    if !Arc::ptr_eq(&self.inner, &closure.artifact) {
+                        return Err(NativeJitError::InvalidInvocation(
+                            "closure argument belongs to a different JIT artifact".into(),
+                        ));
+                    }
+                    let components = export
+                        .parameters
+                        .components
+                        .get(component_index..component_index + 2)
+                        .ok_or_else(|| {
+                            NativeJitError::InvalidInvocation(
+                                "callable argument exceeds the host parameter layout".into(),
+                            )
+                        })?;
+                    if components[0].ty != LirType::FunctionRef
+                        || components[1].ty != LirType::EnvironmentRef
+                    {
+                        return Err(NativeJitError::InvalidInvocation(
+                            "callable argument does not align with a callable parameter pair"
+                                .into(),
+                        ));
+                    }
+                    input.write_pointer(
+                        LirType::FunctionRef,
+                        components[0].offset,
+                        closure.representation.function as usize,
+                    )?;
+                    input.write_pointer(
+                        LirType::EnvironmentRef,
+                        components[1].offset,
+                        closure.representation.environment as usize,
+                    )?;
+                    component_index += 2;
+                }
+            }
+        }
+        if component_index != export.parameters.components.len() {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "function {function:?} expects {} physical components, received {component_index}",
+                export.parameters.components.len()
+            )));
+        }
+        let mut output = AlignedBuffer::new(&export.results)?;
+        let status = call_export(&self.inner.runtime, export, &mut output, &input);
+        if status != 0 {
+            return Ok(ExecutionOutcome::Trapped(decode_status(status)));
+        }
+        let values = export
+            .results
+            .components
+            .iter()
+            .map(|component| output.read(component.ty, component.offset))
+            .collect::<NativeJitResult<Vec<_>>>()?;
+        Ok(ExecutionOutcome::Returned(values))
+    }
+
     /// Invoke while preserving the caller's output buffer exactly when the
     /// generated function reports a trap status.
     pub fn invoke_into(
@@ -361,6 +471,103 @@ impl JitArtifact {
         let mut input = AlignedBuffer::new(&export.parameters)?;
         for (argument, component) in arguments.iter().zip(&export.parameters.components) {
             input.write(component.ty, component.offset, *argument)?;
+        }
+        let mut output = AlignedBuffer::new(&export.results)?;
+        let status = call_export(&self.inner.runtime, export, &mut output, &input);
+        if status != 0 {
+            return Ok(NativeClosureOutcome::Trapped(decode_status(status)));
+        }
+        Ok(NativeClosureOutcome::Returned(
+            self.closure_from_output(export, &output)?,
+        ))
+    }
+
+    /// Callable-producing counterpart to `invoke_with_arguments`.
+    pub fn create_closure_with_arguments(
+        &self,
+        function: LirFunctionId,
+        arguments: &[NativeArgument<'_>],
+    ) -> NativeJitResult<NativeClosureOutcome> {
+        let _call_lifetime = Arc::clone(&self.inner);
+        let export = self
+            .inner
+            .exports
+            .get(function)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| {
+                NativeJitError::InvalidInvocation(format!(
+                    "function {function:?} has no host export wrapper"
+                ))
+            })?;
+        validate_memory_layout(&export.parameters)?;
+        validate_callable_result(&export.results, export.callable_result, "closure factory")?;
+        if arguments.len() != export.parameter_ownership.len() {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "function {function:?} expects {} logical arguments, received {}",
+                export.parameter_ownership.len(),
+                arguments.len()
+            )));
+        }
+        let mut input = AlignedBuffer::new(&export.parameters)?;
+        let mut component_index = 0usize;
+        for (argument_index, argument) in arguments.iter().enumerate() {
+            match *argument {
+                NativeArgument::Scalar(value) => {
+                    let component = export
+                        .parameters
+                        .components
+                        .get(component_index)
+                        .ok_or_else(|| {
+                            NativeJitError::InvalidInvocation(
+                                "too many logical host arguments".into(),
+                            )
+                        })?;
+                    input.write(component.ty, component.offset, value)?;
+                    component_index += 1;
+                }
+                NativeArgument::Closure(closure) => {
+                    validate_closure_argument_ownership(export, argument_index, closure)?;
+                    if !Arc::ptr_eq(&self.inner, &closure.artifact) {
+                        return Err(NativeJitError::InvalidInvocation(
+                            "closure argument belongs to a different JIT artifact".into(),
+                        ));
+                    }
+                    let components = export
+                        .parameters
+                        .components
+                        .get(component_index..component_index + 2)
+                        .ok_or_else(|| {
+                            NativeJitError::InvalidInvocation(
+                                "callable argument exceeds the host parameter layout".into(),
+                            )
+                        })?;
+                    if components[0].ty != LirType::FunctionRef
+                        || components[1].ty != LirType::EnvironmentRef
+                    {
+                        return Err(NativeJitError::InvalidInvocation(
+                            "callable argument does not align with a callable parameter pair"
+                                .into(),
+                        ));
+                    }
+                    input.write_pointer(
+                        LirType::FunctionRef,
+                        components[0].offset,
+                        closure.representation.function as usize,
+                    )?;
+                    input.write_pointer(
+                        LirType::EnvironmentRef,
+                        components[1].offset,
+                        closure.representation.environment as usize,
+                    )?;
+                    component_index += 2;
+                }
+            }
+        }
+        if component_index != export.parameters.components.len() {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "function {function:?} expects {} physical components, received {component_index}",
+                export.parameters.components.len()
+            )));
         }
         let mut output = AlignedBuffer::new(&export.results)?;
         let status = call_export(&self.inner.runtime, export, &mut output, &input);
@@ -516,6 +723,27 @@ impl JitArtifact {
             _not_send_sync: PhantomData,
         })
     }
+}
+
+fn validate_closure_argument_ownership(
+    export: &NativeExport,
+    argument_index: usize,
+    closure: &NativeClosureHandle,
+) -> NativeJitResult<()> {
+    let ownership = export
+        .parameter_ownership
+        .get(argument_index)
+        .ok_or_else(|| {
+            NativeJitError::InvalidInvocation("too many logical host arguments".into())
+        })?;
+    if *ownership == ParameterOwnership::Trivial
+        && closure.disposition() != NativeRootDisposition::ImmortalStatic
+    {
+        return Err(NativeJitError::InvalidInvocation(format!(
+            "logical argument {argument_index} requires an immortal callable"
+        )));
+    }
+    Ok(())
 }
 
 fn validate_callable_result(

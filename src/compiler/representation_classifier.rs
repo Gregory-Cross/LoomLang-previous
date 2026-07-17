@@ -216,6 +216,14 @@ impl RepresentationClassifier {
                 target_data_layout,
                 &mut sums,
             )?;
+            let semantic_parameter_ownership = module.callable_signatures.by_definition[def_id]
+                .map(|callable| {
+                    module
+                        .callable_signatures
+                        .semantic(callable)
+                        .map(|signature| signature.parameter_ownership)
+                })
+                .transpose()?;
             if let Some(callable) = module.callable_signatures.by_definition[def_id] {
                 let semantic = module.callable_signatures.semantic(callable)?;
                 let user_params = classifier.classify_semantic_object(
@@ -245,22 +253,7 @@ impl RepresentationClassifier {
                     target_data_layout,
                 )?;
             }
-            source_components[def_id] = Some(
-                params
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (_, representation))| CaptureSource {
-                        representation: if def.kind == DefinitionKind::Closure && index == 0 {
-                            representations.builtins.borrowed_environment
-                        } else {
-                            *representation
-                        },
-                        input_component: index as u16,
-                    })
-                    .collect(),
-            );
-
-            let params_abi = params
+            let params_abi: smallvec::SmallVec<[AbiParameter; 4]> = params
                 .into_iter()
                 .enumerate()
                 .map(|(index, (ty, mut representation))| {
@@ -274,7 +267,19 @@ impl RepresentationClassifier {
                         AbiParameterRole::HiddenEnvironment => ParameterOwnership::Borrowed,
                         AbiParameterRole::User => {
                             match representations.entries[representation].ownership {
-                                OwnershipClass::Managed => ParameterOwnership::Consumed,
+                                OwnershipClass::Managed => match semantic_parameter_ownership {
+                                    Some(
+                                        crate::pcg::callable_signature::OwnershipConvention::Borrowed,
+                                    ) => ParameterOwnership::Borrowed,
+                                    Some(
+                                        crate::pcg::callable_signature::OwnershipConvention::Trivial,
+                                    ) => ParameterOwnership::Trivial,
+                                    Some(
+                                        crate::pcg::callable_signature::OwnershipConvention::Consumed
+                                        | crate::pcg::callable_signature::OwnershipConvention::Produced,
+                                    )
+                                    | None => ParameterOwnership::Consumed,
+                                },
                                 OwnershipClass::Trivial | OwnershipClass::BorrowableReference => {
                                     ParameterOwnership::Trivial
                                 }
@@ -289,6 +294,17 @@ impl RepresentationClassifier {
                     }
                 })
                 .collect();
+            source_components[def_id] = Some(
+                params_abi
+                    .iter()
+                    .enumerate()
+                    .map(|(index, parameter)| CaptureSource {
+                        representation: parameter.representation,
+                        input_component: index as u16,
+                        ownership: parameter.ownership,
+                    })
+                    .collect(),
+            );
             let returns_abi = returns
                 .into_iter()
                 .map(|(ty, representation)| AbiResult {

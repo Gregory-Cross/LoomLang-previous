@@ -334,6 +334,13 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
         exports[function_id] = Some(NativeExport {
             address: pending.get_mut().get_finalized_function(export) as usize,
             parameters,
+            parameter_ownership: source.functions[function_id]
+                .abi_signature
+                .params
+                .iter()
+                .filter(|parameter| parameter.role == AbiParameterRole::User)
+                .map(|parameter| parameter.ownership)
+                .collect(),
             results,
             callable_result: callable_result_signature(&source, &source.functions[function_id]),
         });
@@ -352,6 +359,13 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
         closure_invokers[function_id] = Some(NativeExport {
             address: pending.get_mut().get_finalized_function(invoke) as usize,
             parameters,
+            parameter_ownership: source.functions[function_id]
+                .abi_signature
+                .params
+                .iter()
+                .filter(|parameter| parameter.role == AbiParameterRole::User)
+                .map(|parameter| parameter.ownership)
+                .collect(),
             results,
             callable_result: callable_result_signature(&source, &source.functions[function_id]),
         });
@@ -1245,17 +1259,18 @@ fn emit_instruction(
             function,
             environment,
         } => {
-            if values
-                .environment_origins
-                .get(*environment)
-                .copied()
-                .flatten()
-                .is_none()
-            {
-                return Err(NativeJitError::UnsupportedValueShape(format!(
-                    "environment value {} has no preserved native origin",
-                    environment.as_u32()
-                )));
+            match environment_state(values, *environment)? {
+                NativeEnvironmentState::PublishedHeap
+                | NativeEnvironmentState::PublishedStack { .. }
+                | NativeEnvironmentState::ImmortalStatic
+                | NativeEnvironmentState::PublishedExternal => {}
+                NativeEnvironmentState::RawHeap
+                | NativeEnvironmentState::RawStack { .. }
+                | NativeEnvironmentState::EndedStack { .. } => {
+                    return Err(NativeJitError::InvalidControlFlow(
+                        "callable assembly requires a published environment".into(),
+                    ));
+                }
             }
             let mut components = SmallVec::new();
             components.extend_from_slice(direct(values, *function)?);

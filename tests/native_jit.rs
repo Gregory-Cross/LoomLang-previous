@@ -1,6 +1,6 @@
 use Loom::codegen::native_jit::{
-    self, ExecutionOutcome, NativeClosureOutcome, NativeRootDisposition, NativeScalar,
-    NativeTrapCode, NormalizedOwnershipEvent,
+    self, ExecutionOutcome, NativeArgument, NativeClosureOutcome, NativeRootDisposition,
+    NativeScalar, NativeTrapCode, NormalizedOwnershipEvent,
 };
 use Loom::compiler::linker::Linker;
 use Loom::compiler::representation_classifier::{
@@ -9,12 +9,13 @@ use Loom::compiler::representation_classifier::{
 use Loom::compiler::ssa_lowerer::SSALowerer;
 use Loom::compiler::storage_legalizer::{
     legalize_backend_ownership_cfg, legalize_storage, refresh_backend_provenance,
+    validate_backend_ownership_cfg,
 };
 use Loom::lir::backend_legal::{
     BackendBlock, BackendInstruction, BackendInstructionData, BackendLegalFunction,
-    BackendTerminator, BackendValueData, BackendValueDefinition,
+    BackendOwnershipBinding, BackendTerminator, BackendValueData, BackendValueDefinition,
 };
-use Loom::lir::function::FunctionOrigin;
+use Loom::lir::function::{FunctionOrigin, ValueDefinition};
 use Loom::lir::inst::{Instruction, IntCondition};
 use Loom::lir::interpreter::{Interpreter, OwnershipEvent, RuntimeValue};
 use Loom::lir::types::ConcreteMorphismSignature;
@@ -458,6 +459,1079 @@ fn lower_apply_immediately(
         .map(|(function, _)| function)
         .unwrap();
     (lir, caller)
+}
+
+fn lower_borrowed_callable_joins() -> (
+    Loom::lir::LirModule,
+    Loom::lir::ids::LirFunctionId,
+    Loom::lir::ids::LirFunctionId,
+    Loom::lir::ids::LirFunctionId,
+    Loom::lir::ids::LirFunctionId,
+    Loom::lir::ids::LirFunctionId,
+    Loom::lir::ids::LirFunctionId,
+) {
+    let mut structures = StructureGraph::new();
+    let i64_structure = structures
+        .nodes
+        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+    let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
+    let closure_source = structures.nodes.push(ConcreteStructure::Product {
+        fields: smallvec::smallvec![closure_structure, i64_structure],
+    });
+    let closure_and_two_i64 = structures.nodes.push(ConcreteStructure::Product {
+        fields: smallvec::smallvec![closure_structure, i64_structure, i64_structure,],
+    });
+    let closure_and_closure = structures.nodes.push(ConcreteStructure::Product {
+        fields: smallvec::smallvec![closure_structure, closure_structure],
+    });
+    let two_closures_and_i64 = structures.nodes.push(ConcreteStructure::Product {
+        fields: smallvec::smallvec![closure_structure, closure_structure, i64_structure],
+    });
+    let eight_closures = structures.nodes.push(ConcreteStructure::Product {
+        fields: smallvec::smallvec![closure_structure; 8],
+    });
+
+    let mut graph = MonoCatGraph::new();
+    let first_projection = graph.add_node(MonoCatNode::CatFst, SourceAnchor::default());
+    let captured_x = graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: first_projection,
+            inner: first_projection,
+        },
+        SourceAnchor::default(),
+    );
+    let argument_y = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::default());
+    let add_arguments = graph.add_node(
+        MonoCatNode::CatFanout {
+            left: captured_x,
+            right: argument_y,
+        },
+        SourceAnchor::default(),
+    );
+    let add = graph.add_node(
+        MonoCatNode::CatPrimitive {
+            name: "add".into(),
+            arity: 2,
+        },
+        SourceAnchor::default(),
+    );
+    let helper_root = graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: add,
+            inner: add_arguments,
+        },
+        SourceAnchor::default(),
+    );
+    let mut module = MonoCatModule::new(graph);
+    let helper = module.definitions.push(MonoCatDefinition {
+        name: "borrowed_join.adder".into(),
+        kind: DefinitionKind::Closure,
+        user_parameter_count: 1,
+        root: helper_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: closure_source,
+            target: i64_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+    let adder_signature = module.callable_signatures.declare(CallableEntrySignature {
+        domain: i64_object,
+        codomain: i64_object,
+        parameter_ownership: OwnershipConvention::Trivial,
+        result_ownership: OwnershipConvention::Trivial,
+        effects: module.callable_signatures.pure_effects,
+    });
+    module.callable_signatures.by_definition[helper] = Some(adder_signature);
+    module.callable_signatures.outputs_by_definition[helper] = Some(i64_object);
+    let adder_object = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Callable(adder_signature));
+
+    let factory_root = module.graph.add_node(
+        MonoCatNode::CatCurry {
+            func: helper,
+            captures: smallvec::smallvec![BoundId::from_u32(0)],
+        },
+        SourceAnchor::default(),
+    );
+    let factory_definition = module.definitions.push(MonoCatDefinition {
+        name: "borrowed_join.make_adder".into(),
+        kind: DefinitionKind::Function,
+        user_parameter_count: 1,
+        root: factory_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: i64_structure,
+            target: closure_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let factory_signature = module.callable_signatures.declare(CallableEntrySignature {
+        domain: i64_object,
+        codomain: adder_object,
+        parameter_ownership: OwnershipConvention::Trivial,
+        result_ownership: OwnershipConvention::Produced,
+        effects: module.callable_signatures.pure_effects,
+    });
+    module.callable_signatures.by_definition[factory_definition] = Some(factory_signature);
+    module.callable_signatures.outputs_by_definition[factory_definition] = Some(adder_object);
+
+    let environment_and_condition = module
+        .graph
+        .add_node(MonoCatNode::CatFst, SourceAnchor::default());
+    let argument = module
+        .graph
+        .add_node(MonoCatNode::CatSnd, SourceAnchor::default());
+    let condition_projection = module
+        .graph
+        .add_node(MonoCatNode::CatSnd, SourceAnchor::default());
+    let condition_value = module.graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: condition_projection,
+            inner: environment_and_condition,
+        },
+        SourceAnchor::default(),
+    );
+    let environment_projection = module
+        .graph
+        .add_node(MonoCatNode::CatFst, SourceAnchor::default());
+    let environment = module.graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: environment_projection,
+            inner: environment_and_condition,
+        },
+        SourceAnchor::default(),
+    );
+    let left_projection = module
+        .graph
+        .add_node(MonoCatNode::CatFst, SourceAnchor::default());
+    let left = module.graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: left_projection,
+            inner: environment,
+        },
+        SourceAnchor::default(),
+    );
+    let right_projection = module
+        .graph
+        .add_node(MonoCatNode::CatSnd, SourceAnchor::default());
+    let right = module.graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: right_projection,
+            inner: environment,
+        },
+        SourceAnchor::default(),
+    );
+    let zero = module.graph.add_node(
+        MonoCatNode::CatConstant("0".into()),
+        SourceAnchor::default(),
+    );
+    let comparison_arguments = module.graph.add_node(
+        MonoCatNode::CatFanout {
+            left: condition_value,
+            right: zero,
+        },
+        SourceAnchor::default(),
+    );
+    let equals = module.graph.add_node(
+        MonoCatNode::CatPrimitive {
+            name: "eq".into(),
+            arity: 2,
+        },
+        SourceAnchor::default(),
+    );
+    let condition = module.graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: equals,
+            inner: comparison_arguments,
+        },
+        SourceAnchor::default(),
+    );
+    let selected = module.graph.add_node(
+        MonoCatNode::CatIf {
+            cond: condition,
+            then_branch: left,
+            else_branch: right,
+        },
+        SourceAnchor::default(),
+    );
+    let selector_root = module.graph.add_node(
+        MonoCatNode::CatEval {
+            closure: selected,
+            arguments: smallvec::smallvec![argument],
+        },
+        SourceAnchor::default(),
+    );
+    let selector_helper = module.definitions.push(MonoCatDefinition {
+        name: "borrowed_join.selector".into(),
+        kind: DefinitionKind::Closure,
+        user_parameter_count: 2,
+        root: selector_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: closure_and_two_i64,
+            target: i64_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+
+    let same_selected = module.graph.add_node(
+        MonoCatNode::CatIf {
+            cond: condition,
+            then_branch: left,
+            else_branch: left,
+        },
+        SourceAnchor::default(),
+    );
+    let same_selector_root = module.graph.add_node(
+        MonoCatNode::CatEval {
+            closure: same_selected,
+            arguments: smallvec::smallvec![argument],
+        },
+        SourceAnchor::default(),
+    );
+    let same_selector_helper = module.definitions.push(MonoCatDefinition {
+        name: "borrowed_join.same_selector".into(),
+        kind: DefinitionKind::Closure,
+        user_parameter_count: 2,
+        root: same_selector_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: closure_and_two_i64,
+            target: i64_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let selector_domain = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Product(smallvec::smallvec![
+            i64_object, i64_object,
+        ]));
+    let selector_signature = module.callable_signatures.declare(CallableEntrySignature {
+        domain: selector_domain,
+        codomain: i64_object,
+        parameter_ownership: OwnershipConvention::Trivial,
+        result_ownership: OwnershipConvention::Trivial,
+        effects: module.callable_signatures.pure_effects,
+    });
+    for helper in [selector_helper, same_selector_helper] {
+        module.callable_signatures.by_definition[helper] = Some(selector_signature);
+        module.callable_signatures.outputs_by_definition[helper] = Some(i64_object);
+    }
+    let selector_object = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Callable(selector_signature));
+
+    let selector_factory_root = module.graph.add_node(
+        MonoCatNode::CatCurry {
+            func: selector_helper,
+            captures: smallvec::smallvec![BoundId::from_u32(0), BoundId::from_u32(1)],
+        },
+        SourceAnchor::default(),
+    );
+    let selector_factory_definition = module.definitions.push(MonoCatDefinition {
+        name: "borrowed_join.make_selector".into(),
+        kind: DefinitionKind::Function,
+        user_parameter_count: 2,
+        root: selector_factory_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: closure_and_closure,
+            target: closure_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let selector_factory_domain = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Product(smallvec::smallvec![
+            adder_object,
+            adder_object,
+        ]));
+    let selector_factory_signature = module.callable_signatures.declare(CallableEntrySignature {
+        domain: selector_factory_domain,
+        codomain: selector_object,
+        parameter_ownership: OwnershipConvention::Borrowed,
+        result_ownership: OwnershipConvention::Produced,
+        effects: module.callable_signatures.pure_effects,
+    });
+    module.callable_signatures.by_definition[selector_factory_definition] =
+        Some(selector_factory_signature);
+    module.callable_signatures.outputs_by_definition[selector_factory_definition] =
+        Some(selector_object);
+
+    let same_selector_factory_root = module.graph.add_node(
+        MonoCatNode::CatCurry {
+            func: same_selector_helper,
+            captures: smallvec::smallvec![BoundId::from_u32(0)],
+        },
+        SourceAnchor::default(),
+    );
+    let same_selector_factory_definition = module.definitions.push(MonoCatDefinition {
+        name: "borrowed_join.make_same_selector".into(),
+        kind: DefinitionKind::Function,
+        user_parameter_count: 1,
+        root: same_selector_factory_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: closure_structure,
+            target: closure_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let same_selector_factory_signature =
+        module.callable_signatures.declare(CallableEntrySignature {
+            domain: adder_object,
+            codomain: selector_object,
+            parameter_ownership: OwnershipConvention::Borrowed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+    module.callable_signatures.by_definition[same_selector_factory_definition] =
+        Some(same_selector_factory_signature);
+    module.callable_signatures.outputs_by_definition[same_selector_factory_definition] =
+        Some(selector_object);
+
+    let projector_environment = module
+        .graph
+        .add_node(MonoCatNode::CatFst, SourceAnchor::default());
+    let projector_capture = module
+        .graph
+        .add_node(MonoCatNode::CatFst, SourceAnchor::default());
+    let projector_root = module.graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: projector_capture,
+            inner: projector_environment,
+        },
+        SourceAnchor::default(),
+    );
+    let projector_helper = module.definitions.push(MonoCatDefinition {
+        name: "borrowed_join.projector".into(),
+        kind: DefinitionKind::Closure,
+        user_parameter_count: 1,
+        root: projector_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: closure_source,
+            target: closure_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let projector_signature = module.callable_signatures.declare(CallableEntrySignature {
+        domain: i64_object,
+        codomain: adder_object,
+        parameter_ownership: OwnershipConvention::Trivial,
+        result_ownership: OwnershipConvention::Produced,
+        effects: module.callable_signatures.pure_effects,
+    });
+    module.callable_signatures.by_definition[projector_helper] = Some(projector_signature);
+    module.callable_signatures.outputs_by_definition[projector_helper] = Some(adder_object);
+    let projector_object = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Callable(projector_signature));
+    let projector_factory_root = module.graph.add_node(
+        MonoCatNode::CatCurry {
+            func: projector_helper,
+            captures: smallvec::smallvec![BoundId::from_u32(0)],
+        },
+        SourceAnchor::default(),
+    );
+    let projector_factory_definition = module.definitions.push(MonoCatDefinition {
+        name: "borrowed_join.make_projector".into(),
+        kind: DefinitionKind::Function,
+        user_parameter_count: 1,
+        root: projector_factory_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: closure_structure,
+            target: closure_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let projector_factory_signature = module.callable_signatures.declare(CallableEntrySignature {
+        domain: adder_object,
+        codomain: projector_object,
+        parameter_ownership: OwnershipConvention::Borrowed,
+        result_ownership: OwnershipConvention::Produced,
+        effects: module.callable_signatures.pure_effects,
+    });
+    module.callable_signatures.by_definition[projector_factory_definition] =
+        Some(projector_factory_signature);
+    module.callable_signatures.outputs_by_definition[projector_factory_definition] =
+        Some(projector_object);
+
+    let cleanup_root = module.graph.add_node(
+        MonoCatNode::CatConstant("1".into()),
+        SourceAnchor::default(),
+    );
+    let cleanup_definition = module.definitions.push(MonoCatDefinition {
+        name: "borrowed_join.large_cleanup".into(),
+        kind: DefinitionKind::Function,
+        user_parameter_count: 8,
+        root: cleanup_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: eight_closures,
+            target: i64_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let cleanup_domain = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Product(
+            smallvec::smallvec![adder_object; 8],
+        ));
+    let cleanup_signature = module.callable_signatures.declare(CallableEntrySignature {
+        domain: cleanup_domain,
+        codomain: i64_object,
+        parameter_ownership: OwnershipConvention::Borrowed,
+        result_ownership: OwnershipConvention::Trivial,
+        effects: module.callable_signatures.pure_effects,
+    });
+    module.callable_signatures.by_definition[cleanup_definition] = Some(cleanup_signature);
+    module.callable_signatures.outputs_by_definition[cleanup_definition] = Some(i64_object);
+
+    let loop_root = module.graph.add_node(
+        MonoCatNode::CatConstant("0".into()),
+        SourceAnchor::default(),
+    );
+    let loop_definition = module.definitions.push(MonoCatDefinition {
+        name: "borrowed_join.loop_owner".into(),
+        kind: DefinitionKind::Function,
+        user_parameter_count: 3,
+        root: loop_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: two_closures_and_i64,
+            target: i64_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let loop_domain = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Product(smallvec::smallvec![
+            adder_object,
+            adder_object,
+            i64_object,
+        ]));
+    let loop_signature = module.callable_signatures.declare(CallableEntrySignature {
+        domain: loop_domain,
+        codomain: i64_object,
+        parameter_ownership: OwnershipConvention::Borrowed,
+        result_ownership: OwnershipConvention::Trivial,
+        effects: module.callable_signatures.pure_effects,
+    });
+    module.callable_signatures.by_definition[loop_definition] = Some(loop_signature);
+    module.callable_signatures.outputs_by_definition[loop_definition] = Some(i64_object);
+
+    let signed = UnclassifiedMonoCatModule { module, structures }
+        .into_signed()
+        .unwrap();
+    let classified = RepresentationClassifier::classify(signed).unwrap();
+    let mut lir = SSALowerer::lower(classified).unwrap();
+    let find = |definition| {
+        lir.functions
+            .iter()
+            .find(|(_, function)| function.source_def_id() == Some(definition))
+            .map(|(function, _)| function)
+            .unwrap()
+    };
+    let factory = find(factory_definition);
+    let selector_factory = find(selector_factory_definition);
+    let same_selector_factory = find(same_selector_factory_definition);
+    let projector_factory = find(projector_factory_definition);
+    let cleanup = find(cleanup_definition);
+    let loop_owner = find(loop_definition);
+    let entry = lir.functions[cleanup].entry_block.unwrap();
+    let parameters = lir.functions[cleanup].blocks[entry].params.clone();
+    let numerator = lir.functions[cleanup].blocks[entry]
+        .instructions
+        .iter()
+        .flat_map(|instruction| {
+            lir.functions[cleanup].instructions[*instruction]
+                .results
+                .iter()
+        })
+        .copied()
+        .find(|value| {
+            lir.functions[cleanup].values[*value].lir_type == Loom::lir::types::LirType::I64
+        })
+        .unwrap();
+    lir.functions[cleanup].blocks[entry].terminator = None;
+    let mut retained = Vec::new();
+    {
+        let function = &mut lir.functions[cleanup];
+        let mut builder = Loom::lir::builder::LirFunctionBuilder::new(function);
+        for parameter in parameters {
+            let representation = builder.function().values[parameter].representation;
+            let value = builder.append_instruction(
+                entry,
+                Instruction::Retain { value: parameter },
+                &[representation],
+                &[Loom::lir::types::LirType::EnvironmentRef],
+                SourceAnchor::default(),
+            )[0];
+            retained.push(value);
+        }
+        let zero = builder.append_instruction(
+            entry,
+            Instruction::IConst { value: 0 },
+            &[builder.function().values[numerator].representation],
+            &[Loom::lir::types::LirType::I64],
+            SourceAnchor::default(),
+        )[0];
+        let quotient = builder.append_instruction(
+            entry,
+            Instruction::IDiv {
+                lhs: numerator,
+                rhs: zero,
+            },
+            &[builder.function().values[numerator].representation],
+            &[Loom::lir::types::LirType::I64],
+            SourceAnchor::default(),
+        )[0];
+        for value in &retained {
+            builder.append_instruction(
+                entry,
+                Instruction::Release { value: *value },
+                &[],
+                &[],
+                SourceAnchor::default(),
+            );
+        }
+        builder
+            .terminate(
+                entry,
+                Loom::lir::inst::Terminator::Return {
+                    values: smallvec::smallvec![quotient],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+    }
+    for value in retained {
+        let representation = lir.functions[cleanup].values[value].representation;
+        let atom = lir.functions[cleanup]
+            .ownership_provenance
+            .create_owned_atom(
+                representation,
+                Loom::lir::provenance::OwnershipAtomSource::Retain,
+            );
+        lir.functions[cleanup].values[value].ownership_atom = Some(atom).into();
+        lir.functions[cleanup].ownership_provenance.record_bundle(
+            smallvec::smallvec![value],
+            representation,
+            Some(atom),
+        );
+    }
+    let loop_entry = lir.functions[loop_owner].entry_block.unwrap();
+    let loop_parameters = lir.functions[loop_owner].blocks[loop_entry].params.clone();
+    let callable_a = loop_parameters[0];
+    let callable_b = loop_parameters[1];
+    let initial_count = loop_parameters[2];
+    let zero = lir.functions[loop_owner].blocks[loop_entry]
+        .instructions
+        .iter()
+        .flat_map(|instruction| {
+            lir.functions[loop_owner].instructions[*instruction]
+                .results
+                .iter()
+        })
+        .copied()
+        .find(|value| {
+            lir.functions[loop_owner].values[*value].lir_type == Loom::lir::types::LirType::I64
+        })
+        .unwrap();
+    let callable_representation = lir.functions[loop_owner].values[callable_a].representation;
+    assert_eq!(
+        callable_representation,
+        lir.functions[loop_owner].values[callable_b].representation
+    );
+    let i64_representation = lir.functions[loop_owner].values[initial_count].representation;
+    let bool_representation = lir.representations.builtins.boolean;
+    lir.functions[loop_owner].blocks[loop_entry].terminator = None;
+    let (
+        retained_a,
+        retained_b,
+        header,
+        header_a,
+        header_b,
+        header_count,
+        body,
+        body_a,
+        body_b,
+        exit,
+        exit_a,
+        exit_b,
+    );
+    {
+        let function = &mut lir.functions[loop_owner];
+        let mut builder = Loom::lir::builder::LirFunctionBuilder::new(function);
+        retained_a = builder.append_instruction(
+            loop_entry,
+            Instruction::Retain { value: callable_a },
+            &[callable_representation],
+            &[Loom::lir::types::LirType::EnvironmentRef],
+            SourceAnchor::default(),
+        )[0];
+        retained_b = builder.append_instruction(
+            loop_entry,
+            Instruction::Retain { value: callable_b },
+            &[callable_representation],
+            &[Loom::lir::types::LirType::EnvironmentRef],
+            SourceAnchor::default(),
+        )[0];
+        header = builder.create_block();
+        header_a = builder.append_block_parameter(
+            header,
+            callable_representation,
+            Loom::lir::types::LirType::EnvironmentRef,
+            SourceAnchor::default(),
+        );
+        header_b = builder.append_block_parameter(
+            header,
+            callable_representation,
+            Loom::lir::types::LirType::EnvironmentRef,
+            SourceAnchor::default(),
+        );
+        header_count = builder.append_block_parameter(
+            header,
+            i64_representation,
+            Loom::lir::types::LirType::I64,
+            SourceAnchor::default(),
+        );
+        body = builder.create_block();
+        body_a = builder.append_block_parameter(
+            body,
+            callable_representation,
+            Loom::lir::types::LirType::EnvironmentRef,
+            SourceAnchor::default(),
+        );
+        body_b = builder.append_block_parameter(
+            body,
+            callable_representation,
+            Loom::lir::types::LirType::EnvironmentRef,
+            SourceAnchor::default(),
+        );
+        let body_count = builder.append_block_parameter(
+            body,
+            i64_representation,
+            Loom::lir::types::LirType::I64,
+            SourceAnchor::default(),
+        );
+        exit = builder.create_block();
+        exit_a = builder.append_block_parameter(
+            exit,
+            callable_representation,
+            Loom::lir::types::LirType::EnvironmentRef,
+            SourceAnchor::default(),
+        );
+        exit_b = builder.append_block_parameter(
+            exit,
+            callable_representation,
+            Loom::lir::types::LirType::EnvironmentRef,
+            SourceAnchor::default(),
+        );
+        for parameter in [header_a, header_b, body_a, body_b, exit_a, exit_b] {
+            builder.set_value_ownership(
+                parameter,
+                Loom::lir::function::ValueOwnership::Owned {
+                    origin: Loom::lir::function::OwnedOrigin::Retain,
+                },
+            );
+        }
+        builder
+            .terminate(
+                loop_entry,
+                Loom::lir::inst::Terminator::Jump {
+                    target: header,
+                    args: smallvec::smallvec![retained_a, retained_b, initial_count],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        let done = builder.append_instruction(
+            header,
+            Instruction::ICmp {
+                cond: IntCondition::Eq,
+                lhs: header_count,
+                rhs: zero,
+            },
+            &[bool_representation],
+            &[Loom::lir::types::LirType::Bool],
+            SourceAnchor::default(),
+        )[0];
+        builder
+            .terminate(
+                header,
+                Loom::lir::inst::Terminator::Branch {
+                    condition: done,
+                    then_target: exit,
+                    then_args: smallvec::smallvec![header_a, header_b],
+                    else_target: body,
+                    else_args: smallvec::smallvec![header_a, header_b, header_count],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        let one = builder.append_instruction(
+            body,
+            Instruction::IConst { value: 1 },
+            &[i64_representation],
+            &[Loom::lir::types::LirType::I64],
+            SourceAnchor::default(),
+        )[0];
+        let next = builder.append_instruction(
+            body,
+            Instruction::ISub {
+                lhs: body_count,
+                rhs: one,
+            },
+            &[i64_representation],
+            &[Loom::lir::types::LirType::I64],
+            SourceAnchor::default(),
+        )[0];
+        builder
+            .terminate(
+                body,
+                Loom::lir::inst::Terminator::Jump {
+                    target: header,
+                    args: smallvec::smallvec![body_a, body_b, next],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.append_instruction(
+            exit,
+            Instruction::Release { value: exit_a },
+            &[],
+            &[],
+            SourceAnchor::default(),
+        );
+        builder.append_instruction(
+            exit,
+            Instruction::Release { value: exit_b },
+            &[],
+            &[],
+            SourceAnchor::default(),
+        );
+        builder
+            .terminate(
+                exit,
+                Loom::lir::inst::Terminator::Return {
+                    values: smallvec::smallvec![zero],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+    }
+    let entry_atom_a = lir.functions[loop_owner]
+        .ownership_provenance
+        .create_owned_atom(
+            callable_representation,
+            Loom::lir::provenance::OwnershipAtomSource::Retain,
+        );
+    let entry_atom_b = lir.functions[loop_owner]
+        .ownership_provenance
+        .create_owned_atom(
+            callable_representation,
+            Loom::lir::provenance::OwnershipAtomSource::Retain,
+        );
+    lir.functions[loop_owner].values[retained_a].ownership_atom = Some(entry_atom_a).into();
+    lir.functions[loop_owner].values[retained_b].ownership_atom = Some(entry_atom_b).into();
+    lir.functions[loop_owner]
+        .ownership_provenance
+        .record_bundle(
+            smallvec::smallvec![retained_a],
+            callable_representation,
+            Some(entry_atom_a),
+        );
+    lir.functions[loop_owner]
+        .ownership_provenance
+        .record_bundle(
+            smallvec::smallvec![retained_b],
+            callable_representation,
+            Some(entry_atom_b),
+        );
+    let phi_atom_a = lir.functions[loop_owner]
+        .ownership_provenance
+        .create_owned_phi(
+            callable_representation,
+            smallvec::smallvec![(loop_entry, entry_atom_a)],
+        );
+    let phi_atom_b = lir.functions[loop_owner]
+        .ownership_provenance
+        .create_owned_phi(
+            callable_representation,
+            smallvec::smallvec![(loop_entry, entry_atom_b)],
+        );
+    let phi_a = match lir.functions[loop_owner].ownership_provenance.atoms[phi_atom_a].origin {
+        Loom::lir::provenance::OwnershipAtomOrigin::Owned {
+            source: Loom::lir::provenance::OwnershipAtomSource::OwnershipPhi(phi),
+            ..
+        } => phi,
+        _ => unreachable!(),
+    };
+    let phi_b = match lir.functions[loop_owner].ownership_provenance.atoms[phi_atom_b].origin {
+        Loom::lir::provenance::OwnershipAtomOrigin::Owned {
+            source: Loom::lir::provenance::OwnershipAtomSource::OwnershipPhi(phi),
+            ..
+        } => phi,
+        _ => unreachable!(),
+    };
+    lir.functions[loop_owner].ownership_provenance.phis[phi_a]
+        .incoming
+        .push((body, phi_atom_a));
+    lir.functions[loop_owner].ownership_provenance.phis[phi_b]
+        .incoming
+        .push((body, phi_atom_b));
+    for (value, atom) in [
+        (header_a, phi_atom_a),
+        (body_a, phi_atom_a),
+        (exit_a, phi_atom_a),
+        (header_b, phi_atom_b),
+        (body_b, phi_atom_b),
+        (exit_b, phi_atom_b),
+    ] {
+        lir.functions[loop_owner].values[value].ownership_atom = Some(atom).into();
+        lir.functions[loop_owner]
+            .ownership_provenance
+            .record_bundle(
+                smallvec::smallvec![value],
+                callable_representation,
+                Some(atom),
+            );
+    }
+    lir.functions[loop_owner]
+        .ownership_provenance
+        .record_edge_action(
+            Loom::lir::provenance::CfgEdgeId {
+                source: loop_entry,
+                successor_ordinal: 0,
+            },
+            header,
+            Loom::lir::provenance::EdgeOwnershipAction::MoveOwnedIntoPhi {
+                source_atom: entry_atom_a,
+                result_phi: phi_atom_a,
+                destination_parameter: 0,
+            },
+        )
+        .unwrap();
+    lir.functions[loop_owner]
+        .ownership_provenance
+        .record_edge_action(
+            Loom::lir::provenance::CfgEdgeId {
+                source: loop_entry,
+                successor_ordinal: 0,
+            },
+            header,
+            Loom::lir::provenance::EdgeOwnershipAction::MoveOwnedIntoPhi {
+                source_atom: entry_atom_b,
+                result_phi: phi_atom_b,
+                destination_parameter: 1,
+            },
+        )
+        .unwrap();
+    (
+        lir,
+        factory,
+        selector_factory,
+        same_selector_factory,
+        projector_factory,
+        cleanup,
+        loop_owner,
+    )
+}
+
+fn lower_static_callable_capture() -> (
+    Loom::lir::LirModule,
+    Loom::lir::ids::LirFunctionId,
+    Loom::lir::ids::LirFunctionId,
+) {
+    let mut structures = StructureGraph::new();
+    let unit_structure = structures.nodes.push(ConcreteStructure::Unit);
+    let i64_structure = structures
+        .nodes
+        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+    let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
+    let closure_source = structures.nodes.push(ConcreteStructure::Product {
+        fields: smallvec::smallvec![closure_structure, i64_structure],
+    });
+
+    let mut graph = MonoCatGraph::new();
+    let argument = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::default());
+    let one = graph.add_node(
+        MonoCatNode::CatConstant("1".into()),
+        SourceAnchor::default(),
+    );
+    let add_arguments = graph.add_node(
+        MonoCatNode::CatFanout {
+            left: argument,
+            right: one,
+        },
+        SourceAnchor::default(),
+    );
+    let add = graph.add_node(
+        MonoCatNode::CatPrimitive {
+            name: "add".into(),
+            arity: 2,
+        },
+        SourceAnchor::default(),
+    );
+    let increment_root = graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: add,
+            inner: add_arguments,
+        },
+        SourceAnchor::default(),
+    );
+    let mut module = MonoCatModule::new(graph);
+    let increment_helper = module.definitions.push(MonoCatDefinition {
+        name: "static_capture.increment".into(),
+        kind: DefinitionKind::Closure,
+        user_parameter_count: 1,
+        root: increment_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: closure_source,
+            target: i64_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let unit_object = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Unit);
+    let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+    let increment_signature = module.callable_signatures.declare(CallableEntrySignature {
+        domain: i64_object,
+        codomain: i64_object,
+        parameter_ownership: OwnershipConvention::Trivial,
+        result_ownership: OwnershipConvention::Trivial,
+        effects: module.callable_signatures.pure_effects,
+    });
+    module.callable_signatures.by_definition[increment_helper] = Some(increment_signature);
+    module.callable_signatures.outputs_by_definition[increment_helper] = Some(i64_object);
+    let increment_object = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Callable(increment_signature));
+
+    let increment_factory_root = module.graph.add_node(
+        MonoCatNode::CatCurry {
+            func: increment_helper,
+            captures: smallvec::smallvec![],
+        },
+        SourceAnchor::default(),
+    );
+    let increment_factory_definition = module.definitions.push(MonoCatDefinition {
+        name: "static_capture.make_increment".into(),
+        kind: DefinitionKind::Function,
+        user_parameter_count: 0,
+        root: increment_factory_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: unit_structure,
+            target: closure_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let increment_factory_signature = module.callable_signatures.declare(CallableEntrySignature {
+        domain: unit_object,
+        codomain: increment_object,
+        parameter_ownership: OwnershipConvention::Trivial,
+        result_ownership: OwnershipConvention::Trivial,
+        effects: module.callable_signatures.pure_effects,
+    });
+    module.callable_signatures.by_definition[increment_factory_definition] =
+        Some(increment_factory_signature);
+    module.callable_signatures.outputs_by_definition[increment_factory_definition] =
+        Some(increment_object);
+
+    let wrapper_environment = module
+        .graph
+        .add_node(MonoCatNode::CatFst, SourceAnchor::default());
+    let first_capture = module
+        .graph
+        .add_node(MonoCatNode::CatFst, SourceAnchor::default());
+    let captured_increment = module.graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: first_capture,
+            inner: wrapper_environment,
+        },
+        SourceAnchor::default(),
+    );
+    let wrapper_argument = module
+        .graph
+        .add_node(MonoCatNode::CatSnd, SourceAnchor::default());
+    let wrapper_root = module.graph.add_node(
+        MonoCatNode::CatEval {
+            closure: captured_increment,
+            arguments: smallvec::smallvec![wrapper_argument],
+        },
+        SourceAnchor::default(),
+    );
+    let wrapper_helper = module.definitions.push(MonoCatDefinition {
+        name: "static_capture.wrapper".into(),
+        kind: DefinitionKind::Closure,
+        user_parameter_count: 1,
+        root: wrapper_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: closure_source,
+            target: i64_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    module.callable_signatures.by_definition[wrapper_helper] = Some(increment_signature);
+    module.callable_signatures.outputs_by_definition[wrapper_helper] = Some(i64_object);
+    let wrapper_object = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Callable(increment_signature));
+
+    let wrapper_factory_root = module.graph.add_node(
+        MonoCatNode::CatCurry {
+            func: wrapper_helper,
+            captures: smallvec::smallvec![BoundId::from_u32(0)],
+        },
+        SourceAnchor::default(),
+    );
+    let wrapper_factory_definition = module.definitions.push(MonoCatDefinition {
+        name: "static_capture.generic_wrap".into(),
+        kind: DefinitionKind::Function,
+        user_parameter_count: 1,
+        root: wrapper_factory_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: closure_structure,
+            target: closure_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let wrapper_factory_signature = module.callable_signatures.declare(CallableEntrySignature {
+        domain: increment_object,
+        codomain: wrapper_object,
+        parameter_ownership: OwnershipConvention::Trivial,
+        result_ownership: OwnershipConvention::Produced,
+        effects: module.callable_signatures.pure_effects,
+    });
+    module.callable_signatures.by_definition[wrapper_factory_definition] =
+        Some(wrapper_factory_signature);
+    module.callable_signatures.outputs_by_definition[wrapper_factory_definition] =
+        Some(wrapper_object);
+
+    let signed = UnclassifiedMonoCatModule { module, structures }
+        .into_signed()
+        .unwrap();
+    let classified = RepresentationClassifier::classify(signed).unwrap();
+    let lir = SSALowerer::lower(classified).unwrap();
+    let find = |definition| {
+        lir.functions
+            .iter()
+            .find(|(_, function)| function.source_def_id() == Some(definition))
+            .map(|(function, _)| function)
+            .unwrap()
+    };
+    let increment_factory = find(increment_factory_definition);
+    let wrapper_factory = find(wrapper_factory_definition);
+    (lir, increment_factory, wrapper_factory)
 }
 
 fn lower_apply_two_captures() -> (Loom::lir::LirModule, Loom::lir::ids::LirFunctionId) {
@@ -1304,6 +2378,704 @@ fn jit_two_shared_wrappers_create_two_independent_alias_obligations() {
 }
 
 #[test]
+fn jit_borrowed_callable_join_retains_only_the_selected_edge() {
+    let (module, factory, selector_factory, _, _, _, _) = lower_borrowed_callable_joins();
+    let selector = module
+        .functions
+        .iter()
+        .find(|(_, function)| function.name == "borrowed_join.selector")
+        .map(|(function, _)| function)
+        .unwrap();
+    let selector_function = &module.functions[selector];
+    assert_eq!(selector_function.ownership_provenance.edge_plans.len(), 2);
+    for plan in &selector_function.ownership_provenance.edge_plans {
+        assert!(matches!(
+            plan.actions.as_slice(),
+            [
+                Loom::lir::provenance::EdgeOwnershipAction::PromoteBorrowToOwned { .. },
+                Loom::lir::provenance::EdgeOwnershipAction::MoveOwnedIntoPhi { .. },
+            ]
+        ));
+    }
+
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let selector_data = &legal.functions[selector];
+    for plan in &selector_data.declared_edge_plans {
+        let temporary = plan.actions.iter().find_map(|action| match action {
+            Loom::lir::backend_legal::BackendDeclaredEdgeAction::PromoteBorrowToOwned {
+                result_atom,
+                ..
+            } => Some(*result_atom),
+            _ => None,
+        });
+        let phi = plan.actions.iter().find_map(|action| match action {
+            Loom::lir::backend_legal::BackendDeclaredEdgeAction::MoveOwnedIntoPhi {
+                result_phi,
+                ..
+            } => Some(*result_phi),
+            _ => None,
+        });
+        let entry = selector_data.provenance_dataflow.block_entries[plan.destination].unwrap();
+        let active = &selector_data.provenance_dataflow.frames[entry].active;
+        assert!(active.iter().any(|binding| Some(binding.atom) == phi));
+        assert!(!active.iter().any(|binding| Some(binding.atom) == temporary));
+    }
+    let artifact = native_jit::compile(legal).unwrap();
+    let before_left = artifact.runtime_state();
+    let left = match artifact
+        .create_closure(factory, &[NativeScalar::I64(5)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("left factory trapped: {trap:?}"),
+    };
+    let after_left = artifact.runtime_state();
+    let left_object = after_left.events[before_left.events.len()..]
+        .iter()
+        .find_map(|event| match event {
+            NormalizedOwnershipEvent::Allocate { object, .. } => Some(*object),
+            _ => None,
+        })
+        .unwrap();
+    let right = match artifact
+        .create_closure(factory, &[NativeScalar::I64(10)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("right factory trapped: {trap:?}"),
+    };
+    let after_right = artifact.runtime_state();
+    let right_object = after_right.events[after_left.events.len()..]
+        .iter()
+        .find_map(|event| match event {
+            NormalizedOwnershipEvent::Allocate { object, .. } => Some(*object),
+            _ => None,
+        })
+        .unwrap();
+    assert_ne!(left_object, right_object);
+    let selector_closure = match artifact
+        .create_closure_with_arguments(
+            selector_factory,
+            &[
+                NativeArgument::Closure(&left),
+                NativeArgument::Closure(&right),
+            ],
+        )
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("selector factory trapped: {trap:?}"),
+    };
+
+    for (condition, expected, selected, inactive) in [
+        (0_i64, 8_i64, left_object, right_object),
+        (1_i64, 13_i64, right_object, left_object),
+    ] {
+        let before = artifact.runtime_state();
+        assert_eq!(
+            selector_closure
+                .invoke(&[NativeScalar::I64(condition), NativeScalar::I64(3)])
+                .unwrap(),
+            ExecutionOutcome::Returned(vec![NativeScalar::I64(expected)])
+        );
+        let after = artifact.runtime_state();
+        let events = &after.events[before.events.len()..];
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    NormalizedOwnershipEvent::Retain { object } if *object == selected
+                ))
+                .count(),
+            1
+        );
+        assert!(!events.iter().any(|event| matches!(
+            event,
+            NormalizedOwnershipEvent::Retain { object } if *object == inactive
+        )));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    NormalizedOwnershipEvent::Release { object } if *object == selected
+                ))
+                .count(),
+            1,
+            "the join-owned alias must be released exactly once"
+        );
+        assert_eq!(after.live_objects, 3);
+        assert_eq!(after.live_roots, 3);
+    }
+
+    drop(selector_closure);
+    assert_eq!(artifact.runtime_state().live_objects, 2);
+    drop(left);
+    assert_eq!(artifact.runtime_state().live_objects, 1);
+    drop(right);
+    let final_state = artifact.runtime_state();
+    assert_eq!(final_state.live_objects, 0);
+    assert_eq!(final_state.live_roots, 0);
+}
+
+#[test]
+fn ownership_phi_rejects_a_still_live_temporary_edge_owner() {
+    let (module, _, _, _, _, _, _) = lower_borrowed_callable_joins();
+    let selector = module
+        .functions
+        .iter()
+        .find(|(_, function)| function.name == "borrowed_join.selector")
+        .map(|(function, _)| function)
+        .unwrap();
+    let target = module.selected_target.clone();
+    let mut legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let function = &mut legal.functions[selector];
+    let plan = &function.declared_edge_plans[0];
+    let (temporary, retained_value) = plan
+        .actions
+        .iter()
+        .find_map(|action| match action {
+            Loom::lir::backend_legal::BackendDeclaredEdgeAction::PromoteBorrowToOwned {
+                result_atom,
+                retained_value,
+                ..
+            } => Some((*result_atom, *retained_value)),
+            _ => None,
+        })
+        .unwrap();
+    let destination = plan.destination;
+    let entry = function.provenance_dataflow.block_entries[destination].unwrap();
+    function.provenance_dataflow.frames[entry]
+        .active
+        .push(BackendOwnershipBinding {
+            atom: temporary,
+            value: retained_value,
+        });
+
+    let error = validate_backend_ownership_cfg(&legal).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("temporary edge-owned atom remains live")
+    );
+}
+
+#[test]
+fn jit_same_region_callable_join_has_no_rc_traffic() {
+    let (module, factory, _, selector_factory, _, _, _) = lower_borrowed_callable_joins();
+    let selector = module
+        .functions
+        .iter()
+        .find(|(_, function)| function.name == "borrowed_join.same_selector")
+        .map(|(function, _)| function)
+        .unwrap();
+    assert!(
+        module.functions[selector]
+            .ownership_provenance
+            .edge_plans
+            .is_empty()
+    );
+    assert!(
+        !module.functions[selector]
+            .blocks
+            .iter()
+            .any(|(_, block)| matches!(
+                block.origin,
+                Loom::lir::function::BlockOrigin::OwnershipTrampoline { .. }
+            ))
+    );
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    assert!(
+        legal.functions[selector]
+            .provenance_dataflow
+            .edge_plans
+            .iter()
+            .all(|plan| plan.actions.is_empty())
+    );
+    let artifact = native_jit::compile(legal).unwrap();
+    let left = match artifact
+        .create_closure(factory, &[NativeScalar::I64(5)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("factory trapped: {trap:?}"),
+    };
+    let right = match artifact
+        .create_closure(factory, &[NativeScalar::I64(10)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("factory trapped: {trap:?}"),
+    };
+    let selector_closure = match artifact
+        .create_closure_with_arguments(selector_factory, &[NativeArgument::Closure(&left)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("selector factory trapped: {trap:?}"),
+    };
+    for condition in [0_i64, 1_i64] {
+        let before = artifact.runtime_state();
+        assert_eq!(
+            selector_closure
+                .invoke(&[NativeScalar::I64(condition), NativeScalar::I64(3)])
+                .unwrap(),
+            ExecutionOutcome::Returned(vec![NativeScalar::I64(8)])
+        );
+        let after = artifact.runtime_state();
+        assert!(
+            !after.events[before.events.len()..]
+                .iter()
+                .any(|event| matches!(
+                    event,
+                    NormalizedOwnershipEvent::Retain { .. }
+                        | NormalizedOwnershipEvent::Release { .. }
+                        | NormalizedOwnershipEvent::TransferField { .. }
+                ))
+        );
+    }
+    drop(selector_closure);
+    drop(left);
+    drop(right);
+    assert_eq!(artifact.runtime_state().live_objects, 0);
+    assert_eq!(artifact.runtime_state().live_roots, 0);
+}
+
+#[test]
+fn jit_shared_callable_oom_precedes_retain_and_preserves_caller_roots() {
+    let (module, factory, selector_factory, _, _, _, _) = lower_borrowed_callable_joins();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    let left = match artifact
+        .create_closure(factory, &[NativeScalar::I64(5)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("left factory trapped: {trap:?}"),
+    };
+    let right = match artifact
+        .create_closure(factory, &[NativeScalar::I64(10)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("right factory trapped: {trap:?}"),
+    };
+    let before = artifact.runtime_state();
+
+    artifact.fail_next_allocation();
+    let outcome = artifact
+        .create_closure_with_arguments(
+            selector_factory,
+            &[
+                NativeArgument::Closure(&left),
+                NativeArgument::Closure(&right),
+            ],
+        )
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        NativeClosureOutcome::Trapped(NativeTrapCode::OutOfMemory)
+    ));
+    let after = artifact.runtime_state();
+    let events = &after.events[before.events.len()..];
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        NormalizedOwnershipEvent::Allocate { .. }
+            | NormalizedOwnershipEvent::Retain { .. }
+            | NormalizedOwnershipEvent::TransferField { .. }
+            | NormalizedOwnershipEvent::Release { .. }
+    )));
+    assert_eq!(after.live_objects, 2);
+    assert_eq!(after.live_roots, 2);
+    assert_eq!(
+        left.invoke(&[NativeScalar::I64(3)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(8)])
+    );
+    assert_eq!(
+        right.invoke(&[NativeScalar::I64(3)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(13)])
+    );
+
+    drop(left);
+    drop(right);
+    assert_eq!(artifact.runtime_state().live_objects, 0);
+    assert_eq!(artifact.runtime_state().live_roots, 0);
+}
+
+#[test]
+fn jit_borrow_escape_retains_the_returned_callable() {
+    let (mut malformed, _, _, _, _, _, _) = lower_borrowed_callable_joins();
+    let projector = malformed
+        .functions
+        .iter()
+        .find(|(_, function)| function.name == "borrowed_join.projector")
+        .map(|(function, _)| function)
+        .unwrap();
+    let return_block = malformed.functions[projector]
+        .blocks
+        .iter()
+        .find_map(|(block, data)| {
+            matches!(
+                data.terminator
+                    .as_ref()
+                    .map(|terminator| &terminator.operation),
+                Some(Loom::lir::inst::Terminator::Return { .. })
+            )
+            .then_some(block)
+        })
+        .unwrap();
+    let retained = match &malformed.functions[projector].blocks[return_block]
+        .terminator
+        .as_ref()
+        .unwrap()
+        .operation
+    {
+        Loom::lir::inst::Terminator::Return { values } => values[0],
+        _ => unreachable!(),
+    };
+    let borrowed = match malformed.functions[projector].values[retained].definition {
+        ValueDefinition::OwnershipAlias { source, .. } => source,
+        ref definition => panic!("projected return was not retained: {definition:?}"),
+    };
+    match &mut malformed.functions[projector].blocks[return_block]
+        .terminator
+        .as_mut()
+        .unwrap()
+        .operation
+    {
+        Loom::lir::inst::Terminator::Return { values } => values[0] = borrowed,
+        _ => unreachable!(),
+    }
+    let error = OwnershipValidatedLirModule::validate(malformed)
+        .err()
+        .expect("unretained borrow escape must fail ownership validation");
+    assert!(
+        error.to_string().contains("not an owned token"),
+        "unexpected validation error: {error}"
+    );
+
+    let (module, factory, _, _, projector_factory, _, _) = lower_borrowed_callable_joins();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    let before_inner = artifact.runtime_state();
+    let inner = match artifact
+        .create_closure(factory, &[NativeScalar::I64(5)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("inner factory trapped: {trap:?}"),
+    };
+    let after_inner = artifact.runtime_state();
+    let inner_object = after_inner.events[before_inner.events.len()..]
+        .iter()
+        .find_map(|event| match event {
+            NormalizedOwnershipEvent::Allocate { object, .. } => Some(*object),
+            _ => None,
+        })
+        .unwrap();
+    let outer = match artifact
+        .create_closure_with_arguments(projector_factory, &[NativeArgument::Closure(&inner)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("projector factory trapped: {trap:?}"),
+    };
+    let before_projection = artifact.runtime_state();
+    let returned = match outer.invoke_closure(&[NativeScalar::I64(0)]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("projection trapped: {trap:?}"),
+    };
+    let after_projection = artifact.runtime_state();
+    let projection_events = &after_projection.events[before_projection.events.len()..];
+    assert_eq!(
+        projection_events
+            .iter()
+            .filter(|event| matches!(
+                event,
+                NormalizedOwnershipEvent::Retain { object } if *object == inner_object
+            ))
+            .count(),
+        1
+    );
+
+    drop(outer);
+    drop(inner);
+    assert_eq!(
+        returned.invoke(&[NativeScalar::I64(3)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(8)])
+    );
+    assert_eq!(artifact.runtime_state().live_objects, 1);
+    assert_eq!(artifact.runtime_state().live_roots, 1);
+    drop(returned);
+    assert_eq!(artifact.runtime_state().live_objects, 0);
+    assert_eq!(artifact.runtime_state().live_roots, 0);
+}
+
+#[test]
+fn jit_large_cleanup_pad_releases_eight_dynamic_operands_in_order() {
+    let (module, factory, _, _, _, cleanup, _) = lower_borrowed_callable_joins();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let division = legal.functions[cleanup]
+        .instructions
+        .iter()
+        .find_map(|(instruction, data)| {
+            matches!(data.operation, BackendInstruction::IDiv { .. }).then_some(instruction)
+        })
+        .unwrap();
+    let binding = legal.functions[cleanup]
+        .provenance_dataflow
+        .instruction_cleanup[division]
+        .as_ref()
+        .unwrap();
+    assert_eq!(binding.operands.len(), 8);
+    assert_eq!(
+        legal.functions[cleanup].provenance_dataflow.cleanup_plans[binding.plan]
+            .actions
+            .len(),
+        8
+    );
+    let artifact = native_jit::compile(legal).unwrap();
+    let mut roots = Vec::new();
+    let mut objects = Vec::new();
+    for captured in 0..8_i64 {
+        let before = artifact.runtime_state();
+        let root = match artifact
+            .create_closure(factory, &[NativeScalar::I64(captured)])
+            .unwrap()
+        {
+            NativeClosureOutcome::Returned(closure) => closure,
+            NativeClosureOutcome::Trapped(trap) => panic!("factory trapped: {trap:?}"),
+        };
+        let after = artifact.runtime_state();
+        objects.push(
+            after.events[before.events.len()..]
+                .iter()
+                .find_map(|event| match event {
+                    NormalizedOwnershipEvent::Allocate { object, .. } => Some(*object),
+                    _ => None,
+                })
+                .unwrap(),
+        );
+        roots.push(root);
+    }
+
+    for reverse in [false, true] {
+        let before = artifact.runtime_state();
+        let arguments = if reverse {
+            roots
+                .iter()
+                .rev()
+                .map(NativeArgument::Closure)
+                .collect::<Vec<_>>()
+        } else {
+            roots
+                .iter()
+                .map(NativeArgument::Closure)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            artifact.invoke_with_arguments(cleanup, &arguments).unwrap(),
+            ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero)
+        );
+        let after = artifact.runtime_state();
+        let events = &after.events[before.events.len()..];
+        let retains = events
+            .iter()
+            .filter_map(|event| match event {
+                NormalizedOwnershipEvent::Retain { object } => Some(*object),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let releases = events
+            .iter()
+            .filter_map(|event| match event {
+                NormalizedOwnershipEvent::Release { object } => Some(*object),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let expected = if reverse {
+            objects.iter().copied().rev().collect::<Vec<_>>()
+        } else {
+            objects.clone()
+        };
+        assert_eq!(retains, expected);
+        assert_eq!(releases, expected.iter().copied().rev().collect::<Vec<_>>());
+        assert!(!events.iter().any(|event| matches!(
+            event,
+            NormalizedOwnershipEvent::Allocate { .. }
+                | NormalizedOwnershipEvent::TransferField { .. }
+                | NormalizedOwnershipEvent::Free { .. }
+        )));
+        assert_eq!(after.live_objects, 8);
+        assert_eq!(after.live_roots, 8);
+    }
+
+    let audit = artifact.audit(cleanup).unwrap();
+    assert_eq!(audit.max_cleanup_operands, 8);
+    assert_eq!(audit.cleanup_releases, 8);
+    assert_eq!(audit.cleanup_landing_pads, 1);
+    assert_eq!(audit.cold_cleanup_blocks, 1);
+    drop(roots);
+    assert_eq!(artifact.runtime_state().live_objects, 0);
+    assert_eq!(artifact.runtime_state().live_roots, 0);
+}
+
+#[test]
+fn jit_loop_owned_callable_has_zero_reference_count_drift() {
+    let (module, factory, _, _, _, _, loop_owner) = lower_borrowed_callable_joins();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let loop_function = &legal.functions[loop_owner];
+    let move_plan = loop_function
+        .declared_edge_plans
+        .iter()
+        .find(|plan| {
+            plan.actions.iter().any(|action| {
+                matches!(
+                    action,
+                    Loom::lir::backend_legal::BackendDeclaredEdgeAction::MoveOwnedIntoPhi { .. }
+                )
+            })
+        })
+        .unwrap();
+    let phis = move_plan
+        .actions
+        .iter()
+        .filter_map(|action| match action {
+            Loom::lir::backend_legal::BackendDeclaredEdgeAction::MoveOwnedIntoPhi {
+                result_phi,
+                ..
+            } => Some(*result_phi),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let header_entry = loop_function.provenance_dataflow.block_entries[move_plan.destination]
+        .map(|frame| &loop_function.provenance_dataflow.frames[frame])
+        .unwrap();
+    assert_eq!(header_entry.active.len(), 2);
+    assert!(
+        header_entry
+            .active
+            .iter()
+            .all(|binding| phis.contains(&binding.atom))
+    );
+    assert!(
+        loop_function
+            .provenance_dataflow
+            .frames
+            .values()
+            .all(|frame| frame.active.len() <= 2)
+    );
+
+    let artifact = native_jit::compile(legal).unwrap();
+    let before_root = artifact.runtime_state();
+    let root = match artifact
+        .create_closure(factory, &[NativeScalar::I64(5)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("factory trapped: {trap:?}"),
+    };
+    let after_root = artifact.runtime_state();
+    let object = after_root.events[before_root.events.len()..]
+        .iter()
+        .find_map(|event| match event {
+            NormalizedOwnershipEvent::Allocate { object, .. } => Some(*object),
+            _ => None,
+        })
+        .unwrap();
+    let before_loop = artifact.runtime_state();
+    assert_eq!(
+        artifact
+            .invoke_with_arguments(
+                loop_owner,
+                &[
+                    NativeArgument::Closure(&root),
+                    NativeArgument::Closure(&root),
+                    NativeArgument::Scalar(NativeScalar::I64(256)),
+                ],
+            )
+            .unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(0)])
+    );
+    let after_loop = artifact.runtime_state();
+    let events = &after_loop.events[before_loop.events.len()..];
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event,
+                NormalizedOwnershipEvent::Retain { object: retained } if *retained == object
+            ))
+            .count(),
+        2
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event,
+                NormalizedOwnershipEvent::Release { object: released } if *released == object
+            ))
+            .count(),
+        2
+    );
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        NormalizedOwnershipEvent::Allocate { .. }
+            | NormalizedOwnershipEvent::TransferField { .. }
+            | NormalizedOwnershipEvent::Free { .. }
+    )));
+    assert_eq!(after_loop.live_objects, 1);
+    assert_eq!(after_loop.live_roots, 1);
+    let audit = artifact.audit(loop_owner).unwrap();
+    assert_eq!(audit.backward_edges, 1);
+    assert_eq!(audit.retains, 2);
+    assert_eq!(audit.releases, 2);
+    assert_eq!(
+        root.invoke(&[NativeScalar::I64(3)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(8)])
+    );
+    drop(root);
+    assert_eq!(artifact.runtime_state().live_objects, 0);
+    assert_eq!(artifact.runtime_state().live_roots, 0);
+}
+
+#[test]
 fn ownership_legalizer_rejects_unplanned_edge_retain_and_preserves_block_wide_retain() {
     let module = lower("wrap_shared");
     let target = module.selected_target.clone();
@@ -1534,6 +3306,118 @@ fn jit_make_adder_isolates_environments_and_reports_oom_through_status() {
     let state = artifact.runtime_state();
     assert_eq!(state.live_objects, 0);
     assert_eq!(state.live_roots, 0);
+}
+
+#[test]
+fn jit_generic_static_callable_capture_has_immortal_provenance_and_no_field_rc() {
+    let (module, increment_factory, wrapper_factory) = lower_static_callable_capture();
+    let wrapper_definition = module.functions[wrapper_factory].source_def_id().unwrap();
+    let wrapper_plan = module
+        .closure_planning
+        .plans
+        .iter()
+        .find(|(_, plan)| plan.owner == wrapper_definition)
+        .map(|(_, plan)| plan)
+        .expect("generic static wrapper must have a closure plan");
+    assert_eq!(wrapper_plan.captures.len(), 1);
+    assert_eq!(
+        wrapper_plan.captures[0].mode,
+        Loom::compiler::closure_plan::CaptureMode::Copy
+    );
+    assert!(
+        wrapper_plan.captures[0]
+            .components
+            .iter()
+            .all(|component| { component.ownership == Loom::lir::types::FieldOwnership::Trivial })
+    );
+    assert!(
+        module
+            .closure_planning
+            .drop_plan(wrapper_plan.layout)
+            .is_none_or(|drop_plan| drop_plan.actions.is_empty())
+    );
+
+    let entry = module.functions[wrapper_factory].entry_block.unwrap();
+    let callable_parameters = module.functions[wrapper_factory].blocks[entry]
+        .params
+        .iter()
+        .copied()
+        .filter(|value| {
+            module.representations.entries
+                [module.functions[wrapper_factory].values[*value].representation]
+                .kind
+                .callable_signature()
+                .is_some()
+        })
+        .collect::<Vec<_>>();
+    assert!(!callable_parameters.is_empty());
+    let immortal = module.functions[wrapper_factory]
+        .ownership_provenance
+        .immortal_static();
+    assert!(callable_parameters.iter().all(|value| {
+        module.functions[wrapper_factory].values[*value].ownership
+            == Loom::lir::function::ValueOwnership::Static
+            && module.functions[wrapper_factory].values[*value]
+                .ownership_atom
+                .expand()
+                == Some(immortal)
+    }));
+
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    let increment = match artifact.create_closure(increment_factory, &[]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("increment factory trapped: {trap:?}"),
+    };
+    assert_eq!(
+        increment.disposition(),
+        NativeRootDisposition::ImmortalStatic
+    );
+    let wrapper = match artifact
+        .create_closure_with_arguments(wrapper_factory, &[NativeArgument::Closure(&increment)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("static wrapper trapped: {trap:?}"),
+    };
+    assert_eq!(wrapper.disposition(), NativeRootDisposition::OwnedRcHeap);
+    assert!(matches!(
+        artifact.create_closure_with_arguments(
+            wrapper_factory,
+            &[NativeArgument::Closure(&wrapper)],
+        ),
+        Err(native_jit::NativeJitError::InvalidInvocation(message))
+            if message.contains("requires an immortal callable")
+    ));
+    assert_eq!(
+        wrapper.invoke(&[NativeScalar::I64(3)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(4)])
+    );
+    drop(wrapper);
+    drop(increment);
+
+    let state = artifact.runtime_state();
+    assert_eq!(state.live_objects, 0);
+    assert_eq!(state.live_roots, 0);
+    assert_eq!(
+        state
+            .events
+            .iter()
+            .filter(|event| matches!(event, NormalizedOwnershipEvent::Allocate { .. }))
+            .count(),
+        1
+    );
+    assert!(state.events.iter().all(|event| !matches!(
+        event,
+        NormalizedOwnershipEvent::Retain { .. }
+            | NormalizedOwnershipEvent::TransferField { .. }
+            | NormalizedOwnershipEvent::ReleaseField { .. }
+    )));
 }
 
 #[test]

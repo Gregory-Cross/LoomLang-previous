@@ -239,6 +239,7 @@ impl SSALowerer {
             .map_err(|_| LoweringError::MissingFunctionDeclaration(def_id))?;
 
         let parameters = function.abi_signature.params.clone();
+        let returns = function.abi_signature.returns.clone();
         let mut builder = LirFunctionBuilder::new(function);
 
         let entry = builder.create_block();
@@ -256,6 +257,15 @@ impl SSALowerer {
                 SourceAnchor::default(),
             );
             let ownership = match parameter.ownership {
+                ParameterOwnership::Trivial
+                    if output.representations.entries[parameter.representation]
+                        .kind
+                        .callable_signature()
+                        .is_some() =>
+                {
+                    builder.set_environment_origin(val, Some(EnvironmentOrigin::ImmortalStatic));
+                    ValueOwnership::Static
+                }
                 ParameterOwnership::Trivial => ValueOwnership::Trivial,
                 ParameterOwnership::Borrowed => ValueOwnership::Borrowed {
                     source: if parameter.role
@@ -288,13 +298,35 @@ impl SSALowerer {
 
         match context.lower_morphism(definition.root, input, entry)? {
             FlowResult::Continues { block, value } => {
-                let returns = value.values;
+                let mut returned = value.values;
+                for (index, result) in returns.iter().enumerate() {
+                    let Some(source) = returned.get(index).copied() else {
+                        break;
+                    };
+                    if result.ownership == ResultOwnership::Produced
+                        && matches!(
+                            context.builder.function().values[source].ownership,
+                            ValueOwnership::Borrowed { .. }
+                        )
+                    {
+                        let retained = context.builder.append_instruction(
+                            block,
+                            Instruction::Retain { value: source },
+                            &[result.representation],
+                            &[result.ty],
+                            definition.provenance.clone(),
+                        );
+                        let retained = context
+                            .new_bundle(retained.into_iter().collect(), result.representation);
+                        returned[index] = retained.values[0];
+                    }
+                }
 
                 context
                     .builder
                     .terminate(
                         block,
-                        crate::lir::inst::Terminator::Return { values: returns },
+                        crate::lir::inst::Terminator::Return { values: returned },
                         definition.provenance.clone(),
                     )
                     .map_err(|_| LoweringError::Internal("Failed to terminate".to_string()))?;
@@ -1202,7 +1234,11 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                                 &[source_type],
                                 provenance.clone(),
                             );
-                            captures.push(retained[0]);
+                            let retained = self.new_bundle(
+                                retained.into_iter().collect(),
+                                capture.stored_representation,
+                            );
+                            captures.push(retained.values[0]);
                             if *action
                                 == crate::compiler::ownership::CaptureOwnershipAction::RetainTransferAndReleaseSource
                                 && !release_after_transfer.contains(&source)

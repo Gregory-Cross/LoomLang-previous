@@ -316,11 +316,16 @@ impl OwnershipProvenance {
         parent: Option<BorrowRegionId>,
         origin: BorrowOrigin,
     ) -> OwnershipAtomId {
-        let region = self.regions.push(BorrowRegion {
+        let requested = BorrowRegion {
             root,
             parent: parent.into(),
             origin,
-        });
+        };
+        let region = self
+            .regions
+            .iter()
+            .find_map(|(region, existing)| (*existing == requested).then_some(region))
+            .unwrap_or_else(|| self.regions.push(requested));
         self.atoms.push(OwnershipAtom {
             representation: Some(representation),
             origin: OwnershipAtomOrigin::Borrowed { region },
@@ -439,6 +444,7 @@ impl OwnershipProvenance {
     pub fn validate_bundle_shapes(
         &self,
         representations: &crate::lir::module::RepresentationTable,
+        values: &PrimaryMap<ValueId, crate::lir::function::ValueData>,
     ) -> Result<(), ProvenanceError> {
         for (bundle, data) in self.bundles.iter() {
             let atom = data.ownership_atom.expand();
@@ -449,8 +455,22 @@ impl OwnershipProvenance {
                 crate::lir::module::OwnershipShape::Trivial => {}
                 _ => {
                     let atom = atom.ok_or(ProvenanceError::ManagedBundleHasNoAtom(bundle))?;
+                    let atom_representation = self.atoms[atom].representation;
+                    let component_matches = match representations
+                        .ownership_shape(data.representation)
+                    {
+                        crate::lir::module::OwnershipShape::SingleManagedComponent {
+                            component,
+                        } => data
+                            .values
+                            .get(component as usize)
+                            .and_then(|value| values.get(*value))
+                            .is_some_and(|value| Some(value.representation) == atom_representation),
+                        _ => false,
+                    };
                     if !matches!(self.atoms[atom].origin, OwnershipAtomOrigin::ImmortalStatic)
-                        && self.atoms[atom].representation != Some(data.representation)
+                        && atom_representation != Some(data.representation)
+                        && !component_matches
                     {
                         return Err(ProvenanceError::BundleAtomRepresentationMismatch {
                             bundle,
