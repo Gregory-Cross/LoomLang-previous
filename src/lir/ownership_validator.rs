@@ -47,6 +47,99 @@ impl OwnershipValidator {
                 }
 
                 match &instruction.operation {
+                    Instruction::ConsumeAggregate {
+                        consume: consume_id,
+                        values,
+                    } => {
+                        let record = function
+                            .ownership_provenance
+                            .aggregate_consumes
+                            .get(*consume_id)
+                            .ok_or_else(|| {
+                                anyhow!("aggregate consume {consume_id:?} is missing")
+                            })?;
+                        let source = &function.ownership_provenance.bundles[record.source_bundle];
+                        if source.values.as_slice() != values.as_slice()
+                            || record.results.len() != instruction.results.len()
+                            || values.len() != instruction.results.len()
+                        {
+                            return Err(anyhow!(
+                                "aggregate consume {consume_id:?} has inconsistent source/result arity"
+                            ));
+                        }
+                        if matches!(
+                            record.plan,
+                            crate::compiler::aggregate_consume::AggregateConsumePlan::SharedHeapRejected { .. }
+                        ) {
+                            return Err(anyhow!(
+                                "shared RC aggregate extraction reached semantic LIR"
+                            ));
+                        }
+                        for (result, result_plan) in
+                            instruction.results.iter().zip(record.results.iter())
+                        {
+                            let data = &function.values[*result];
+                            if data.representation != result_plan.representation {
+                                return Err(anyhow!(
+                                    "aggregate consume result representation mismatch"
+                                ));
+                            }
+                            match result_plan.ownership {
+                                crate::lir::provenance::AggregateResultOwnership::Trivial => {
+                                    if !matches!(data.ownership, ValueOwnership::Trivial)
+                                        || data.ownership_atom.is_some()
+                                    {
+                                        return Err(anyhow!(
+                                            "trivial aggregate field acquired ownership"
+                                        ));
+                                    }
+                                }
+                                crate::lir::provenance::AggregateResultOwnership::Immortal {
+                                    atom,
+                                } => {
+                                    if !matches!(data.ownership, ValueOwnership::Static)
+                                        || data.ownership_atom.expand() != Some(atom)
+                                    {
+                                        return Err(anyhow!(
+                                            "immortal aggregate field lost static provenance"
+                                        ));
+                                    }
+                                }
+                                crate::lir::provenance::AggregateResultOwnership::Borrowed {
+                                    atom,
+                                    ..
+                                } => {
+                                    if !matches!(data.ownership, ValueOwnership::Borrowed { .. })
+                                        || data.ownership_atom.expand() != Some(atom)
+                                    {
+                                        return Err(anyhow!(
+                                            "borrowed aggregate field changed provenance"
+                                        ));
+                                    }
+                                }
+                                crate::lir::provenance::AggregateResultOwnership::Transferred {
+                                    result_atom,
+                                    ..
+                                } => {
+                                    if !matches!(data.ownership, ValueOwnership::Owned { .. })
+                                        || data.ownership_atom.expand() != Some(result_atom)
+                                    {
+                                        return Err(anyhow!(
+                                            "aggregate transfer result has the wrong ownership atom"
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                        if !matches!(
+                            record.plan,
+                            crate::compiler::aggregate_consume::AggregateConsumePlan::ImmortalCopy
+                        ) {
+                            for value in values {
+                                consume(*value, &mut consumed, &mut block_sinks)?;
+                            }
+                        }
+                    }
                     Instruction::TakeOwnedCaptureForDrop { environment, field } => {
                         let FunctionOrigin::DropGlue { layout, .. } = function.origin else {
                             return Err(anyhow!(
@@ -624,6 +717,22 @@ impl OwnershipValidator {
                     }
                 }
                 match &instruction.operation {
+                    Instruction::ConsumeAggregate { consume, values } => {
+                        let record = &function.ownership_provenance.aggregate_consumes[*consume];
+                        if !matches!(
+                            record.plan,
+                            crate::compiler::aggregate_consume::AggregateConsumePlan::ImmortalCopy
+                        ) {
+                            for value in values {
+                                if matches!(
+                                    function.values[*value].ownership,
+                                    ValueOwnership::Owned { .. }
+                                ) {
+                                    remove_live(&mut live, *value)?;
+                                }
+                            }
+                        }
+                    }
                     Instruction::Release { value } => remove_live(&mut live, *value)?,
                     Instruction::MakeEnvironment { plan, captures } => {
                         let closure_plan = &module.closure_planning.plans[*plan];
@@ -743,6 +852,10 @@ impl OwnershipValidator {
         let permitted = match operation {
             Instruction::LoadCapture { environment, .. }
             | Instruction::BorrowProjection { value: environment } => *environment == value,
+            Instruction::ConsumeAggregate { consume, values } => matches!(
+                function.ownership_provenance.aggregate_consumes[*consume].plan,
+                crate::compiler::aggregate_consume::AggregateConsumePlan::ExclusiveStackTransfer { .. }
+            ) && values.contains(&value),
             Instruction::CallIndirect {
                 signature,
                 arguments,
@@ -984,6 +1097,7 @@ fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
         Instruction::MakeEnvironment { captures, .. } => captures.to_vec(),
         Instruction::LoadCapture { environment, .. }
         | Instruction::BorrowProjection { value: environment } => vec![*environment],
+        Instruction::ConsumeAggregate { values, .. } => values.to_vec(),
         Instruction::TakeOwnedCaptureForDrop { environment, .. } => vec![*environment],
         Instruction::Retain { value } | Instruction::Release { value } => vec![*value],
     }

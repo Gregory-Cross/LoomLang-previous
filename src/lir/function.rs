@@ -158,6 +158,10 @@ pub enum OwnedOrigin {
         layout: ClosureLayoutId,
         field: crate::lir::ids::CaptureFieldId,
     },
+    AggregateDestructure {
+        source: OwnershipAtomId,
+        field: u16,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

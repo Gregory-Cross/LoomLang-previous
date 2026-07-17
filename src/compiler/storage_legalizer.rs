@@ -12,7 +12,7 @@ use crate::lir::function::{
 };
 use crate::lir::ids::{
     AbiSignatureId, BackendBlockId, BackendInstId, BackendValueId, BlockId, InstId, LirFunctionId,
-    OwnershipFrameId, StackEnvironmentSlot, StaticEnvironmentId, ValueId,
+    OwnershipAtomId, OwnershipFrameId, StackEnvironmentSlot, StaticEnvironmentId, ValueId,
 };
 use crate::lir::inst::{Instruction, Terminator};
 use crate::lir::module::LirModule;
@@ -894,6 +894,11 @@ fn finalize_backend_provenance(
                 | BackendInstruction::Release { value } => {
                     consume_backend_value(function, &mut frame, value)?;
                 }
+                BackendInstruction::ConsumeAggregate { consumed_atoms, .. } => {
+                    for atom in consumed_atoms.iter().copied() {
+                        consume_backend_atom(function, &mut frame, atom)?;
+                    }
+                }
                 _ => {}
             }
 
@@ -1024,6 +1029,25 @@ fn consume_backend_value(
     {
         frame.active.remove(position);
     }
+    Ok(())
+}
+
+fn consume_backend_atom(
+    function: &BackendLegalFunction,
+    frame: &mut BackendOwnershipFrame,
+    atom: OwnershipAtomId,
+) -> Result<(), LegalizationError> {
+    let position = frame
+        .active
+        .iter()
+        .rposition(|binding| binding.atom == atom)
+        .ok_or_else(|| {
+            LegalizationError::Internal(format!(
+                "aggregate destructure consumes inactive ownership atom {atom:?} in function %{}",
+                function.name
+            ))
+        })?;
+    frame.active.remove(position);
     Ok(())
 }
 
@@ -1725,6 +1749,41 @@ fn translate_instruction(
             output.values[result].ownership_atom = source.values[data.results[0]].ownership_atom;
             maps.values[data.results[0]] = Some(result);
         }
+        Instruction::ConsumeAggregate { consume, values } => {
+            let record = source
+                .ownership_provenance
+                .aggregate_consumes
+                .get(*consume)
+                .ok_or_else(|| {
+                    LegalizationError::Internal(format!(
+                        "aggregate consume {consume:?} is missing its provenance record"
+                    ))
+                })?;
+            let consumed_atoms = record
+                .results
+                .iter()
+                .filter_map(|result| match result.ownership {
+                    crate::lir::provenance::AggregateResultOwnership::Transferred {
+                        source_atom,
+                        ..
+                    } => Some(source_atom),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .into_boxed_slice();
+            let values = values
+                .iter()
+                .map(|value| get(*value, maps))
+                .collect::<Result<SmallVec<[_; 4]>, _>>()?;
+            direct(
+                BackendInstruction::ConsumeAggregate {
+                    values,
+                    consumed_atoms,
+                },
+                output,
+                maps,
+            )?;
+        }
         Instruction::LoadCapture {
             environment,
             capture,
@@ -2283,6 +2342,7 @@ fn old_operands(instruction: &Instruction) -> Vec<ValueId> {
         Instruction::LoadCapture { environment, .. }
         | Instruction::BorrowProjection { value: environment }
         | Instruction::TakeOwnedCaptureForDrop { environment, .. } => vec![*environment],
+        Instruction::ConsumeAggregate { values, .. } => values.to_vec(),
         Instruction::Retain { value } | Instruction::Release { value } => vec![*value],
     }
 }

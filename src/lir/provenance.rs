@@ -1,7 +1,8 @@
 use crate::compiler::lowering_plan::RepresentationId;
 use crate::lir::ids::{
-    BlockId, BorrowRegionId, CleanupPlanId, InstId, OwnershipAtomId, OwnershipPhiId,
-    OwnershipTokenId, RawEnvironmentId, StackEnvironmentSlot, ValueBundleId, ValueId,
+    AggregateConsumeId, BlockId, BorrowRegionId, CleanupPlanId, InstId, OwnershipAtomId,
+    OwnershipPhiId, OwnershipTokenId, RawEnvironmentId, StackEnvironmentSlot, ValueBundleId,
+    ValueId,
 };
 use cranelift_entity::packed_option::PackedOption;
 use cranelift_entity::{PrimaryMap, SecondaryMap};
@@ -30,6 +31,10 @@ pub enum OwnershipAtomSource {
         field: crate::lir::ids::CaptureFieldId,
     },
     OwnershipPhi(OwnershipPhiId),
+    AggregateDestructure {
+        source: OwnershipAtomId,
+        field: u16,
+    },
 }
 
 /// Immutable metadata for one logical ownership obligation. Liveness is kept
@@ -70,6 +75,37 @@ pub enum OwnershipUseSite {
         capture: u16,
     },
     Cleanup(CleanupPlanId),
+    AggregateDestructure(AggregateConsumeId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AggregateResultOwnership {
+    Trivial,
+    Immortal {
+        atom: OwnershipAtomId,
+    },
+    Borrowed {
+        atom: OwnershipAtomId,
+        region: BorrowRegionId,
+    },
+    Transferred {
+        source_atom: OwnershipAtomId,
+        result_atom: OwnershipAtomId,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AggregateResultPlan {
+    pub field: u16,
+    pub representation: RepresentationId,
+    pub ownership: AggregateResultOwnership,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AggregateConsumeRecord {
+    pub source_bundle: ValueBundleId,
+    pub plan: crate::compiler::aggregate_consume::AggregateConsumePlan,
+    pub results: Box<[AggregateResultPlan]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,6 +296,7 @@ pub struct OwnershipProvenance {
     pub tokens: PrimaryMap<OwnershipTokenId, OwnershipToken>,
     pub regions: PrimaryMap<BorrowRegionId, BorrowRegion>,
     pub phis: PrimaryMap<OwnershipPhiId, OwnershipPhi>,
+    pub aggregate_consumes: PrimaryMap<AggregateConsumeId, AggregateConsumeRecord>,
     pub edge_plans: Vec<ProvenanceEdgePlan>,
     pub cleanup_plans: CleanupPlanTable,
     immortal_static: OwnershipAtomId,
@@ -278,6 +315,7 @@ impl OwnershipProvenance {
             tokens: PrimaryMap::new(),
             regions: PrimaryMap::new(),
             phis: PrimaryMap::new(),
+            aggregate_consumes: PrimaryMap::new(),
             edge_plans: Vec::new(),
             cleanup_plans: CleanupPlanTable::default(),
             immortal_static,
@@ -448,6 +486,240 @@ impl OwnershipProvenance {
         self.immortal_static
     }
 
+    /// Declares the complete ownership replacement performed by a total
+    /// aggregate destructure. This validates every logical field before any
+    /// path-local ownership frame is changed.
+    pub fn declare_aggregate_consume(
+        &mut self,
+        source_bundle: ValueBundleId,
+        plan: crate::compiler::aggregate_consume::AggregateConsumePlan,
+        representations: &crate::lir::module::RepresentationTable,
+    ) -> Result<AggregateConsumeId, ProvenanceError> {
+        if matches!(
+            plan,
+            crate::compiler::aggregate_consume::AggregateConsumePlan::SharedHeapRejected { .. }
+        ) {
+            return Err(ProvenanceError::DestructiveExtractionFromSharedHeap {
+                aggregate: source_bundle,
+            });
+        }
+        let source = self
+            .bundles
+            .get(source_bundle)
+            .ok_or(ProvenanceError::UnknownBundle(source_bundle))?
+            .clone();
+        let representation = representations.get(source.representation).ok_or(
+            ProvenanceError::MissingRepresentation(source.representation),
+        )?;
+        let aggregate = representation
+            .aggregate
+            .as_ref()
+            .ok_or(ProvenanceError::ExpectedAggregate(source.representation))?;
+        if aggregate.fields.len() != source.values.len()
+            || source.field_atoms.len() != source.values.len()
+        {
+            return Err(ProvenanceError::AggregateFieldArityMismatch {
+                aggregate: source_bundle,
+                fields: aggregate.fields.len(),
+                values: source.values.len(),
+            });
+        }
+
+        let mut owned_sources = std::collections::HashSet::new();
+        let mut results = Vec::with_capacity(aggregate.fields.len());
+        for (field, field_representation) in aggregate.fields.iter().copied().enumerate() {
+            let field = u16::try_from(field)
+                .map_err(|_| ProvenanceError::TooManyAggregateFields(source_bundle))?;
+            let shape = representations.ownership_shape(field_representation);
+            let atom = source.field_atoms[field as usize].expand();
+            let ownership = match shape {
+                crate::lir::module::OwnershipShape::Trivial => {
+                    if atom.is_some() {
+                        return Err(ProvenanceError::TrivialAggregateFieldHasAtom {
+                            aggregate: source_bundle,
+                            field,
+                        });
+                    }
+                    AggregateResultOwnership::Trivial
+                }
+                _ => {
+                    let atom = atom.ok_or(ProvenanceError::ManagedAggregateFieldHasNoAtom {
+                        aggregate: source_bundle,
+                        field,
+                    })?;
+                    let origin = self
+                        .atoms
+                        .get(atom)
+                        .ok_or(ProvenanceError::UnknownAtom(atom))?
+                        .origin;
+                    match (plan, origin) {
+                        (
+                            crate::compiler::aggregate_consume::AggregateConsumePlan::ImmortalCopy,
+                            OwnershipAtomOrigin::ImmortalStatic,
+                        ) => AggregateResultOwnership::Immortal { atom },
+                        (
+                            crate::compiler::aggregate_consume::AggregateConsumePlan::ImmortalCopy,
+                            _,
+                        ) => {
+                            return Err(ProvenanceError::NonImmortalFieldInImmortalAggregate {
+                                aggregate: source_bundle,
+                                field,
+                            });
+                        }
+                        (_, OwnershipAtomOrigin::ImmortalStatic) => {
+                            AggregateResultOwnership::Immortal { atom }
+                        }
+                        (_, OwnershipAtomOrigin::Borrowed { region }) => {
+                            AggregateResultOwnership::Borrowed { atom, region }
+                        }
+                        (_, OwnershipAtomOrigin::Owned { .. }) => {
+                            if !owned_sources.insert(atom) {
+                                return Err(ProvenanceError::DuplicateOwnedAggregateField {
+                                    aggregate: source_bundle,
+                                    atom,
+                                });
+                            }
+                            let result_atom = self.create_owned_atom(
+                                field_representation,
+                                OwnershipAtomSource::AggregateDestructure {
+                                    source: atom,
+                                    field,
+                                },
+                            );
+                            AggregateResultOwnership::Transferred {
+                                source_atom: atom,
+                                result_atom,
+                            }
+                        }
+                    }
+                }
+            };
+            results.push(AggregateResultPlan {
+                field,
+                representation: field_representation,
+                ownership,
+            });
+        }
+        Ok(self.aggregate_consumes.push(AggregateConsumeRecord {
+            source_bundle,
+            plan,
+            results: results.into_boxed_slice(),
+        }))
+    }
+
+    /// Applies a declared destructure as one path-local state transition.
+    /// Validation and cleanup-plan construction finish before `frame` is
+    /// replaced, so no observable compiler state owns parent and children at
+    /// the same time.
+    pub fn apply_aggregate_consume(
+        &mut self,
+        frame: &mut OwnershipFrame,
+        consume: AggregateConsumeId,
+    ) -> Result<(), ProvenanceError> {
+        let record = self
+            .aggregate_consumes
+            .get(consume)
+            .ok_or(ProvenanceError::UnknownAggregateConsume(consume))?
+            .clone();
+        let transfers = record
+            .results
+            .iter()
+            .filter_map(|result| match result.ownership {
+                AggregateResultOwnership::Transferred {
+                    source_atom,
+                    result_atom,
+                } => Some((source_atom, result_atom)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        for (source, _) in &transfers {
+            if !matches!(frame.state(*source)?, OwnershipAtomState::Owned { .. }) {
+                return Err(ProvenanceError::NotOwned(*source));
+            }
+        }
+        for (_, result) in &transfers {
+            if frame.states.get(*result).and_then(|state| *state).is_some() {
+                return Err(ProvenanceError::AggregateChildAlreadyLive {
+                    aggregate: record.source_bundle,
+                    atom: *result,
+                });
+            }
+        }
+
+        let mut replacement = frame.clone();
+        for (source, result) in &transfers {
+            replacement.consume(*source, OwnershipUseSite::AggregateDestructure(consume))?;
+            let token = match self.atoms[*result].origin {
+                OwnershipAtomOrigin::Owned { token, .. } => token,
+                _ => unreachable!("aggregate transfer results are owned"),
+            };
+            replacement.states[*result] = Some(OwnershipAtomState::Owned { token });
+        }
+
+        if let Some(cleanup) = frame.active_cleanup.expand() {
+            let old = self
+                .cleanup_plans
+                .entries
+                .get(cleanup)
+                .ok_or(ProvenanceError::UnknownCleanupPlan(cleanup))?;
+            let mut replaced = std::collections::HashSet::new();
+            let mut actions = Vec::with_capacity(old.actions.len());
+            if transfers
+                .iter()
+                .any(|(_, child)| old.actions.contains(&CleanupAction::ReleaseAtom(*child)))
+            {
+                let child = transfers
+                    .iter()
+                    .find_map(|(_, child)| {
+                        old.actions
+                            .contains(&CleanupAction::ReleaseAtom(*child))
+                            .then_some(*child)
+                    })
+                    .expect("a duplicate child cleanup was found");
+                return Err(ProvenanceError::AggregateChildAlreadyLive {
+                    aggregate: record.source_bundle,
+                    atom: child,
+                });
+            }
+            for action in old.actions.iter().copied() {
+                match action {
+                    CleanupAction::ReleaseAtom(atom) => {
+                        if let Some((_, child)) =
+                            transfers.iter().find(|(source, _)| *source == atom)
+                        {
+                            actions.push(CleanupAction::ReleaseAtom(*child));
+                            replaced.insert(atom);
+                        } else {
+                            actions.push(action);
+                        }
+                    }
+                    CleanupAction::EndStackLifetime(slot)
+                        if matches!(
+                            record.plan,
+                            crate::compiler::aggregate_consume::AggregateConsumePlan::ExclusiveStackTransfer {
+                                slot: consumed_slot
+                            } if slot == consumed_slot
+                        ) =>
+                    {
+                        // Total extraction ends the exclusive stack carrier.
+                    }
+                    _ => actions.push(action),
+                }
+            }
+            for (source, _) in &transfers {
+                if !replaced.contains(source) {
+                    return Err(ProvenanceError::AggregateSourceMissingCleanup {
+                        aggregate: record.source_bundle,
+                        atom: *source,
+                    });
+                }
+            }
+            replacement.active_cleanup = Some(self.cleanup_plans.intern(actions)).into();
+        }
+        *frame = replacement;
+        Ok(())
+    }
+
     pub fn create_owned_phi(
         &mut self,
         representation: RepresentationId,
@@ -568,18 +840,14 @@ impl OwnershipProvenance {
                 _ => {
                     let atom = atom.ok_or(ProvenanceError::ManagedBundleHasNoAtom(bundle))?;
                     let atom_representation = self.atoms[atom].representation;
-                    let component_matches = match representations
-                        .ownership_shape(data.representation)
-                    {
-                        crate::lir::module::OwnershipShape::SingleManagedComponent {
-                            component,
-                        } => data
-                            .values
-                            .get(component as usize)
-                            .and_then(|value| values.get(*value))
-                            .is_some_and(|value| Some(value.representation) == atom_representation),
-                        _ => false,
-                    };
+                    let component_matches = data.field_atoms.iter().zip(data.values.iter()).any(
+                        |(field_atom, value)| {
+                            field_atom.expand() == Some(atom)
+                                && values.get(*value).is_some_and(|value| {
+                                    Some(value.representation) == atom_representation
+                                })
+                        },
+                    );
                     if !matches!(self.atoms[atom].origin, OwnershipAtomOrigin::ImmortalStatic)
                         && atom_representation != Some(data.representation)
                         && !component_matches
@@ -606,6 +874,56 @@ impl Default for OwnershipProvenance {
 pub enum ProvenanceError {
     #[error("unknown ownership atom {0:?}")]
     UnknownAtom(OwnershipAtomId),
+    #[error("unknown logical value bundle {0:?}")]
+    UnknownBundle(ValueBundleId),
+    #[error("unknown aggregate-consume operation {0:?}")]
+    UnknownAggregateConsume(AggregateConsumeId),
+    #[error("unknown cleanup plan {0:?}")]
+    UnknownCleanupPlan(CleanupPlanId),
+    #[error("representation {0:?} is missing")]
+    MissingRepresentation(RepresentationId),
+    #[error("representation {0:?} is not an aggregate")]
+    ExpectedAggregate(RepresentationId),
+    #[error("aggregate bundle {aggregate:?} has {fields} fields but {values} SSA values")]
+    AggregateFieldArityMismatch {
+        aggregate: ValueBundleId,
+        fields: usize,
+        values: usize,
+    },
+    #[error("aggregate bundle {0:?} exceeds the supported field ordinal range")]
+    TooManyAggregateFields(ValueBundleId),
+    #[error("trivial field {field} of aggregate {aggregate:?} carries an ownership atom")]
+    TrivialAggregateFieldHasAtom {
+        aggregate: ValueBundleId,
+        field: u16,
+    },
+    #[error("managed field {field} of aggregate {aggregate:?} has no ownership atom")]
+    ManagedAggregateFieldHasNoAtom {
+        aggregate: ValueBundleId,
+        field: u16,
+    },
+    #[error("immortal aggregate {aggregate:?} contains non-immortal field {field}")]
+    NonImmortalFieldInImmortalAggregate {
+        aggregate: ValueBundleId,
+        field: u16,
+    },
+    #[error("aggregate {aggregate:?} contains duplicate owned atom {atom:?}")]
+    DuplicateOwnedAggregateField {
+        aggregate: ValueBundleId,
+        atom: OwnershipAtomId,
+    },
+    #[error("destructive extraction from shared heap aggregate {aggregate:?} is forbidden")]
+    DestructiveExtractionFromSharedHeap { aggregate: ValueBundleId },
+    #[error("aggregate {aggregate:?} source atom {atom:?} is absent from active cleanup")]
+    AggregateSourceMissingCleanup {
+        aggregate: ValueBundleId,
+        atom: OwnershipAtomId,
+    },
+    #[error("aggregate {aggregate:?} child atom {atom:?} is already live before destructure")]
+    AggregateChildAlreadyLive {
+        aggregate: ValueBundleId,
+        atom: OwnershipAtomId,
+    },
     #[error("ownership atom {0:?} is not owned")]
     NotOwned(OwnershipAtomId),
     #[error("ownership atom {0:?} has already been consumed")]
@@ -655,9 +973,276 @@ const _: () = assert!(std::mem::size_of::<PackedOption<BorrowRegionId>>() == 4);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compiler::aggregate_consume::AggregateConsumePlan;
+    use crate::compiler::target_layout::TargetDataLayout;
+    use crate::lir::module::{OwnershipClass, RepresentationTable};
+    use crate::lir::types::LirType;
+    use crate::pcg::ids::CallableEntrySignatureId;
 
     fn representation() -> RepresentationId {
         RepresentationId::from_u32(9)
+    }
+
+    fn aggregate_representations() -> (RepresentationTable, RepresentationId, RepresentationId) {
+        let target = TargetDataLayout::bootstrap_64();
+        let mut representations = RepresentationTable::bootstrap(&target).unwrap();
+        let callable = representations
+            .push_callable(CallableEntrySignatureId::from_u32(0), &target)
+            .unwrap();
+        let pair = representations
+            .push_aggregate(
+                smallvec::smallvec![LirType::EnvironmentRef, LirType::EnvironmentRef],
+                &[callable, callable],
+                OwnershipClass::Managed,
+                &target,
+            )
+            .unwrap();
+        (representations, callable, pair)
+    }
+
+    #[test]
+    fn aggregate_consume_atomically_replaces_cleanup_obligations() {
+        let (representations, callable, pair) = aggregate_representations();
+        let mut provenance = OwnershipProvenance::new();
+        let left = provenance.create_owned_atom(callable, OwnershipAtomSource::Parameter(0));
+        let right = provenance.create_owned_atom(callable, OwnershipAtomSource::Retain);
+        let bundle = provenance.record_bundle_with_field_atoms(
+            smallvec::smallvec![ValueId::from_u32(0), ValueId::from_u32(1)],
+            pair,
+            Some(left),
+            smallvec::smallvec![Some(left).into(), Some(right).into()],
+        );
+        let cleanup = provenance.cleanup_plans.intern([
+            CleanupAction::ReleaseAtom(left),
+            CleanupAction::ReleaseAtom(right),
+        ]);
+        let mut frame = OwnershipFrame::from_provenance(&provenance);
+        frame.active_cleanup = Some(cleanup).into();
+
+        let consume = provenance
+            .declare_aggregate_consume(
+                bundle,
+                AggregateConsumePlan::DirectTransfer,
+                &representations,
+            )
+            .unwrap();
+        let children = provenance.aggregate_consumes[consume]
+            .results
+            .iter()
+            .map(|result| match result.ownership {
+                AggregateResultOwnership::Transferred { result_atom, .. } => result_atom,
+                _ => panic!("owned callable field must transfer"),
+            })
+            .collect::<Vec<_>>();
+        assert_ne!(children[0], children[1]);
+        provenance
+            .apply_aggregate_consume(&mut frame, consume)
+            .unwrap();
+
+        assert!(matches!(
+            frame.state(left).unwrap(),
+            OwnershipAtomState::Consumed {
+                site: OwnershipUseSite::AggregateDestructure(id)
+            } if id == consume
+        ));
+        assert!(matches!(
+            frame.state(right).unwrap(),
+            OwnershipAtomState::Consumed { .. }
+        ));
+        assert!(children.iter().all(|child| matches!(
+            frame.state(*child).unwrap(),
+            OwnershipAtomState::Owned { .. }
+        )));
+        assert_eq!(
+            provenance.cleanup_plans.entries[frame.active_cleanup.unwrap()]
+                .actions
+                .as_slice(),
+            &[
+                CleanupAction::ReleaseAtom(children[0]),
+                CleanupAction::ReleaseAtom(children[1]),
+            ]
+        );
+    }
+
+    #[test]
+    fn aggregate_consume_rejects_one_owned_obligation_in_two_fields() {
+        let (representations, callable, pair) = aggregate_representations();
+        let mut provenance = OwnershipProvenance::new();
+        let alias_without_retain =
+            provenance.create_owned_atom(callable, OwnershipAtomSource::Parameter(0));
+        let bundle = provenance.record_bundle_with_field_atoms(
+            smallvec::smallvec![ValueId::from_u32(0), ValueId::from_u32(1)],
+            pair,
+            Some(alias_without_retain),
+            smallvec::smallvec![
+                Some(alias_without_retain).into(),
+                Some(alias_without_retain).into(),
+            ],
+        );
+        assert_eq!(
+            provenance.declare_aggregate_consume(
+                bundle,
+                AggregateConsumePlan::DirectTransfer,
+                &representations,
+            ),
+            Err(ProvenanceError::DuplicateOwnedAggregateField {
+                aggregate: bundle,
+                atom: alias_without_retain,
+            })
+        );
+    }
+
+    #[test]
+    fn immortal_aggregate_copy_preserves_the_source() {
+        let (representations, _, pair) = aggregate_representations();
+        let mut provenance = OwnershipProvenance::new();
+        let immortal = provenance.immortal_static();
+        let bundle = provenance.record_bundle_with_field_atoms(
+            smallvec::smallvec![ValueId::from_u32(0), ValueId::from_u32(1)],
+            pair,
+            Some(immortal),
+            smallvec::smallvec![Some(immortal).into(), Some(immortal).into()],
+        );
+        let mut frame = OwnershipFrame::from_provenance(&provenance);
+        let consume = provenance
+            .declare_aggregate_consume(bundle, AggregateConsumePlan::ImmortalCopy, &representations)
+            .unwrap();
+        provenance
+            .apply_aggregate_consume(&mut frame, consume)
+            .unwrap();
+        assert_eq!(
+            frame.state(immortal).unwrap(),
+            OwnershipAtomState::ImmortalStatic
+        );
+        assert!(
+            provenance.aggregate_consumes[consume]
+                .results
+                .iter()
+                .all(|result| matches!(
+                    result.ownership,
+                    AggregateResultOwnership::Immortal { atom } if atom == immortal
+                ))
+        );
+    }
+
+    #[test]
+    fn aggregate_consume_leaves_trivial_fields_atom_free() {
+        let target = TargetDataLayout::bootstrap_64();
+        let mut representations = RepresentationTable::bootstrap(&target).unwrap();
+        let callable = representations
+            .push_callable(CallableEntrySignatureId::from_u32(0), &target)
+            .unwrap();
+        let pair = representations
+            .push_aggregate(
+                smallvec::smallvec![LirType::EnvironmentRef, LirType::I64],
+                &[callable, representations.builtins.machine_i64],
+                OwnershipClass::Managed,
+                &target,
+            )
+            .unwrap();
+        let mut provenance = OwnershipProvenance::new();
+        let owner = provenance.create_owned_atom(callable, OwnershipAtomSource::Parameter(0));
+        let bundle = provenance.record_bundle_with_field_atoms(
+            smallvec::smallvec![ValueId::from_u32(0), ValueId::from_u32(1)],
+            pair,
+            Some(owner),
+            smallvec::smallvec![Some(owner).into(), None.into()],
+        );
+        let consume = provenance
+            .declare_aggregate_consume(
+                bundle,
+                AggregateConsumePlan::DirectTransfer,
+                &representations,
+            )
+            .unwrap();
+        assert!(matches!(
+            provenance.aggregate_consumes[consume].results[0].ownership,
+            AggregateResultOwnership::Transferred { .. }
+        ));
+        assert_eq!(
+            provenance.aggregate_consumes[consume].results[1].ownership,
+            AggregateResultOwnership::Trivial
+        );
+    }
+
+    #[test]
+    fn exclusive_stack_consume_ends_carrier_lifetime_in_the_same_transition() {
+        let (representations, callable, pair) = aggregate_representations();
+        let mut provenance = OwnershipProvenance::new();
+        let left = provenance.create_owned_atom(callable, OwnershipAtomSource::Parameter(0));
+        let right = provenance.create_owned_atom(callable, OwnershipAtomSource::Parameter(1));
+        let bundle = provenance.record_bundle_with_field_atoms(
+            smallvec::smallvec![ValueId::from_u32(0), ValueId::from_u32(1)],
+            pair,
+            Some(left),
+            smallvec::smallvec![Some(left).into(), Some(right).into()],
+        );
+        let slot = StackEnvironmentSlot::from_u32(3);
+        let cleanup = provenance.cleanup_plans.intern([
+            CleanupAction::ReleaseAtom(left),
+            CleanupAction::ReleaseAtom(right),
+            CleanupAction::EndStackLifetime(slot),
+        ]);
+        let mut frame = OwnershipFrame::from_provenance(&provenance);
+        frame.active_cleanup = Some(cleanup).into();
+        let consume = provenance
+            .declare_aggregate_consume(
+                bundle,
+                AggregateConsumePlan::ExclusiveStackTransfer { slot },
+                &representations,
+            )
+            .unwrap();
+        provenance
+            .apply_aggregate_consume(&mut frame, consume)
+            .unwrap();
+        assert!(
+            !provenance.cleanup_plans.entries[frame.active_cleanup.unwrap()]
+                .actions
+                .contains(&CleanupAction::EndStackLifetime(slot))
+        );
+    }
+
+    #[test]
+    fn aggregate_consume_rejects_parent_and_child_cleanup_overlap() {
+        let (representations, callable, pair) = aggregate_representations();
+        let mut provenance = OwnershipProvenance::new();
+        let left = provenance.create_owned_atom(callable, OwnershipAtomSource::Parameter(0));
+        let right = provenance.create_owned_atom(callable, OwnershipAtomSource::Parameter(1));
+        let bundle = provenance.record_bundle_with_field_atoms(
+            smallvec::smallvec![ValueId::from_u32(0), ValueId::from_u32(1)],
+            pair,
+            Some(left),
+            smallvec::smallvec![Some(left).into(), Some(right).into()],
+        );
+        let mut frame = OwnershipFrame::from_provenance(&provenance);
+        let consume = provenance
+            .declare_aggregate_consume(
+                bundle,
+                AggregateConsumePlan::DirectTransfer,
+                &representations,
+            )
+            .unwrap();
+        let child = match provenance.aggregate_consumes[consume].results[0].ownership {
+            AggregateResultOwnership::Transferred { result_atom, .. } => result_atom,
+            _ => unreachable!(),
+        };
+        frame.active_cleanup = Some(provenance.cleanup_plans.intern([
+            CleanupAction::ReleaseAtom(left),
+            CleanupAction::ReleaseAtom(right),
+            CleanupAction::ReleaseAtom(child),
+        ]))
+        .into();
+        assert_eq!(
+            provenance.apply_aggregate_consume(&mut frame, consume),
+            Err(ProvenanceError::AggregateChildAlreadyLive {
+                aggregate: bundle,
+                atom: child,
+            })
+        );
+        assert!(matches!(
+            frame.state(left).unwrap(),
+            OwnershipAtomState::Owned { .. }
+        ));
     }
 
     #[test]

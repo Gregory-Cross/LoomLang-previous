@@ -637,6 +637,25 @@ fn validate_instruction(
                 )));
             }
         }
+        BackendInstruction::ConsumeAggregate { values, .. } => {
+            if instruction.results.len() != values.len() {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} must preserve one result per aggregate field"
+                )));
+            }
+            for (&source_value, &result_value) in values.iter().zip(&instruction.results) {
+                let expected = value_types(source, function, source_value)?;
+                let found = value_types(source, function, result_value)?;
+                if expected != found
+                    || function.values[source_value].representation
+                        != function.values[result_value].representation
+                {
+                    return Err(NativeJitError::UnsupportedValueShape(format!(
+                        "{context} changes an aggregate field's physical representation"
+                    )));
+                }
+            }
+        }
         BackendInstruction::IConst { .. } => {
             validate_single_result(source, function, instruction, &[LirType::I64], &context)?;
         }

@@ -195,6 +195,15 @@ impl LirPrinter {
                             Instruction::BorrowProjection { value } => {
                                 format!("borrow_projection %val{}", value.as_u32())
                             }
+                            Instruction::ConsumeAggregate { consume, values } => format!(
+                                "consume_aggregate {:?} ({})",
+                                consume,
+                                values
+                                    .iter()
+                                    .map(|value| format!("%val{}", value.as_u32()))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ),
                             Instruction::TakeOwnedCaptureForDrop { environment, field } => {
                                 format!(
                                     "take_owned_capture_for_drop %val{}, field{}",

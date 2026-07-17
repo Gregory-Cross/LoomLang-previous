@@ -61,6 +61,12 @@ pub enum LoweringError {
         provenance: SourceAnchor,
     },
 
+    #[error("cannot destructively extract shared heap aggregate {representation:?}")]
+    DestructiveExtractionFromSharedHeap {
+        representation: RepresentationId,
+        provenance: SourceAnchor,
+    },
+
     #[error(
         "continuation payload mismatch for {target:?}: expected {expected_components} components, \
          found {found_components}"

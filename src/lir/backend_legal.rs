@@ -652,6 +652,10 @@ pub enum BackendInstruction {
     BorrowProjection {
         value: BackendValueId,
     },
+    ConsumeAggregate {
+        values: SmallVec<[BackendValueId; 4]>,
+        consumed_atoms: Box<[OwnershipAtomId]>,
+    },
     LoadEnvironmentField {
         environment: BackendValueId,
         layout: ClosureLayoutId,
@@ -1431,6 +1435,7 @@ pub(crate) fn backend_operands(instruction: &BackendInstruction) -> Vec<BackendV
         BackendInstruction::CallableCode { callable }
         | BackendInstruction::CallableEnvironment { callable } => vec![*callable],
         BackendInstruction::BorrowProjection { value } => vec![*value],
+        BackendInstruction::ConsumeAggregate { values, .. } => values.to_vec(),
         BackendInstruction::LoadEnvironmentField { environment, .. }
         | BackendInstruction::TakeOwnedCaptureForDrop { environment, .. } => vec![*environment],
         BackendInstruction::Retain { value } | BackendInstruction::Release { value } => {

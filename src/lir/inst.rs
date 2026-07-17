@@ -1,4 +1,4 @@
-use crate::lir::ids::{BlockId, LirFunctionId, ValueId};
+use crate::lir::ids::{AggregateConsumeId, BlockId, LirFunctionId, ValueId};
 use crate::lir::types::LirType;
 use crate::pcg::arena::SourceAnchor;
 use smallvec::SmallVec;
@@ -95,6 +95,13 @@ pub enum Instruction {
     /// the ownership identity of the parent aggregate's physical value.
     BorrowProjection {
         value: ValueId,
+    },
+    /// Infallibly decomposes every field of a direct or proven-exclusive
+    /// aggregate. The referenced provenance record atomically replaces all
+    /// owned source obligations with the result obligations.
+    ConsumeAggregate {
+        consume: AggregateConsumeId,
+        values: SmallVec<[ValueId; 4]>,
     },
     /// Destructively extracts one owned field while an environment is being
     /// exclusively destroyed. Legal only in generated drop glue.

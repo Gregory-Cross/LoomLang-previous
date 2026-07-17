@@ -11,6 +11,7 @@ pub mod monomorphization;
 pub mod value;
 
 // New Modules
+pub mod aggregate_consume;
 pub mod callable_materialization;
 pub mod closure_plan;
 pub mod effect_audit;

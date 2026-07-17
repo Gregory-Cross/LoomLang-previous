@@ -462,6 +462,160 @@ pub struct FunctionLoweringContext<'a, 'm> {
 }
 
 impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
+    fn try_total_pair_destructure(
+        &mut self,
+        block: BlockId,
+        input: ValueBundle,
+        provenance: SourceAnchor,
+    ) -> Result<Option<FlowResult>, LoweringError> {
+        if input.values.len() != 2 {
+            return Ok(None);
+        }
+        let representation = self.bundle_representation(&input.values);
+        let Some(aggregate) = self.mono.representations.entries[representation]
+            .aggregate
+            .as_ref()
+        else {
+            return Ok(None);
+        };
+        if aggregate.fields.len() != input.values.len() {
+            return Ok(None);
+        }
+        let all_immortal = input.values.iter().all(|value| {
+            matches!(
+                self.builder.function().values[*value].ownership,
+                ValueOwnership::Static
+            )
+        });
+        let has_owned = input.values.iter().any(|value| {
+            matches!(
+                self.builder.function().values[*value].ownership,
+                ValueOwnership::Owned { .. }
+            )
+        });
+        if !all_immortal && !has_owned {
+            return Ok(None);
+        }
+        let storage = if all_immortal {
+            crate::compiler::aggregate_consume::AggregateStorage::Immortal
+        } else {
+            crate::compiler::aggregate_consume::AggregateStorage::Direct
+        };
+        let plan = crate::compiler::aggregate_consume::classify_aggregate_consume(
+            &self.mono.representations,
+            representation,
+            storage,
+        )
+        .map_err(|error| LoweringError::Internal(error.to_string()))?;
+        if matches!(
+            plan,
+            crate::compiler::aggregate_consume::AggregateConsumePlan::SharedHeapRejected { .. }
+        ) {
+            return Err(LoweringError::DestructiveExtractionFromSharedHeap {
+                representation,
+                provenance,
+            });
+        }
+
+        let source_summary = input
+            .field_atoms
+            .iter()
+            .find_map(|atom| atom.expand())
+            .or_else(|| input.ownership_atom.expand());
+        let source_bundle = self
+            .builder
+            .function_mut()
+            .ownership_provenance
+            .record_bundle_with_field_atoms(
+                input.values.clone(),
+                representation,
+                source_summary,
+                input.field_atoms.clone(),
+            );
+        let consume = self
+            .builder
+            .function_mut()
+            .ownership_provenance
+            .declare_aggregate_consume(source_bundle, plan, &self.mono.representations)
+            .map_err(|error| LoweringError::Internal(error.to_string()))?;
+        let result_plans = self
+            .builder
+            .function()
+            .ownership_provenance
+            .aggregate_consumes[consume]
+            .results
+            .to_vec();
+        let result_representations = result_plans
+            .iter()
+            .map(|result| result.representation)
+            .collect::<Vec<_>>();
+        let result_types = input
+            .values
+            .iter()
+            .map(|value| self.builder.function().values[*value].lir_type)
+            .collect::<Vec<_>>();
+        let results = self.builder.append_instruction(
+            block,
+            Instruction::ConsumeAggregate {
+                consume,
+                values: input.values.clone(),
+            },
+            &result_representations,
+            &result_types,
+            provenance,
+        );
+        for ((result, source), result_plan) in results
+            .iter()
+            .copied()
+            .zip(input.values.iter().copied())
+            .zip(result_plans)
+        {
+            self.builder.set_environment_origin(
+                result,
+                self.builder.function().values[source].environment_origin,
+            );
+            match result_plan.ownership {
+                crate::lir::provenance::AggregateResultOwnership::Trivial => {}
+                crate::lir::provenance::AggregateResultOwnership::Immortal { atom } => {
+                    self.builder
+                        .set_value_ownership(result, ValueOwnership::Static);
+                    self.builder.function_mut().values[result].ownership_atom = Some(atom).into();
+                }
+                crate::lir::provenance::AggregateResultOwnership::Borrowed { atom, .. } => {
+                    self.builder.set_value_ownership(
+                        result,
+                        self.builder.function().values[source].ownership,
+                    );
+                    self.builder.function_mut().values[result].ownership_atom = Some(atom).into();
+                }
+                crate::lir::provenance::AggregateResultOwnership::Transferred {
+                    source_atom,
+                    result_atom,
+                } => {
+                    self.builder.set_value_ownership(
+                        result,
+                        ValueOwnership::Owned {
+                            origin: OwnedOrigin::AggregateDestructure {
+                                source: source_atom,
+                                field: result_plan.field,
+                            },
+                        },
+                    );
+                    self.builder.function_mut().values[result].ownership_atom =
+                        Some(result_atom).into();
+                }
+            }
+        }
+        let summary = results.iter().find_map(|result| {
+            self.builder.function().values[*result]
+                .ownership_atom
+                .expand()
+        });
+        let value =
+            self.new_bundle_with_atom(results.into_iter().collect(), representation, summary);
+        Ok(Some(FlowResult::Continues { block, value }))
+    }
+
     fn new_bundle(
         &mut self,
         values: SmallVec<[ValueId; 4]>,
@@ -518,6 +672,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                                     OwnershipAtomSource::CallResult => OwnedOrigin::CallResult,
                                     OwnershipAtomSource::DropField { layout, field } => {
                                         OwnedOrigin::DropField { layout, field }
+                                    }
+                                    OwnershipAtomSource::AggregateDestructure { source, field } => {
+                                        OwnedOrigin::AggregateDestructure { source, field }
                                     }
                                 },
                             },
@@ -1044,6 +1201,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     OwnedOrigin::Parameter(parameter) => OwnershipAtomSource::Parameter(parameter),
                     OwnedOrigin::DropField { layout, field } => {
                         OwnershipAtomSource::DropField { layout, field }
+                    }
+                    OwnedOrigin::AggregateDestructure { source, field } => {
+                        OwnershipAtomSource::AggregateDestructure { source, field }
                     }
                 };
                 Some(provenance.create_owned_atom(representation, source))
@@ -1827,6 +1987,17 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 }
             }
             MonoCatNode::CatFanout { left, right } => {
+                if matches!(
+                    self.mono.module.graph.get_node(*left),
+                    Some(MonoCatNode::CatFst)
+                ) && matches!(
+                    self.mono.module.graph.get_node(*right),
+                    Some(MonoCatNode::CatSnd)
+                ) && let Some(result) =
+                    self.try_total_pair_destructure(block, input.clone(), provenance.clone())?
+                {
+                    return Ok(result);
+                }
                 let left_res = self.lower_morphism(*left, input.clone(), block)?;
                 let FlowResult::Continues {
                     block: left_exit,
@@ -3240,6 +3411,213 @@ mod tests {
         let lowerable =
             RepresentationClassifier::classify(signed).expect("test module should classify");
         SSALowerer::lower(lowerable)
+    }
+
+    #[test]
+    fn total_callable_pair_destructure_transfers_without_rc_instructions() {
+        let mut structures = StructureGraph::new();
+        let closure = structures.nodes.push(ConcreteStructure::Closure);
+        let pair = structures.nodes.push(ConcreteStructure::Product {
+            fields: smallvec::smallvec![closure, closure],
+        });
+        let mut graph = MonoCatGraph::new();
+        let fst = graph.add_node(MonoCatNode::CatFst, SourceAnchor::default());
+        let snd = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::default());
+        let root = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: fst,
+                right: snd,
+            },
+            SourceAnchor::default(),
+        );
+        let mut module = MonoCatModule::new(graph);
+        let definition = module.definitions.push(MonoCatDefinition {
+            name: "consume_callable_pair".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 2,
+            root,
+            signature: Some(crate::lir::types::ConcreteMorphismSignature {
+                source: pair,
+                target: pair,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let callable_signature = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Trivial,
+            result_ownership: OwnershipConvention::Trivial,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(callable_signature));
+        let pair_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec::smallvec![
+                callable_object,
+                callable_object,
+            ]));
+        let function_signature = module.callable_signatures.declare(CallableEntrySignature {
+            domain: pair_object,
+            codomain: pair_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[definition] = Some(function_signature);
+        module.callable_signatures.outputs_by_definition[definition] = Some(pair_object);
+
+        let signed = UnclassifiedMonoCatModule { module, structures }
+            .into_signed()
+            .unwrap();
+        let classified = RepresentationClassifier::classify(signed).unwrap();
+        let mut lir = SSALowerer::lower(classified).unwrap();
+        let (function_id, function) = lir
+            .functions
+            .iter()
+            .find(|(_, function)| function.source_def_id() == Some(definition))
+            .unwrap();
+        assert_eq!(function.ownership_provenance.aggregate_consumes.len(), 1);
+        assert_eq!(
+            function
+                .instructions
+                .values()
+                .filter(|instruction| matches!(
+                    instruction.operation,
+                    Instruction::ConsumeAggregate { .. }
+                ))
+                .count(),
+            1
+        );
+        assert!(!function.instructions.values().any(|instruction| matches!(
+            instruction.operation,
+            Instruction::Retain { .. } | Instruction::Release { .. }
+        )));
+        crate::lir::ownership_validator::OwnershipValidator::validate(&lir).unwrap();
+        let (consume_block, consumed_parent) = {
+            let function = &lir.functions[function_id];
+            function
+                .blocks
+                .iter()
+                .find_map(|(block, data)| {
+                    data.instructions.iter().find_map(|instruction| {
+                        let Instruction::ConsumeAggregate { values, .. } =
+                            &function.instructions[*instruction].operation
+                        else {
+                            return None;
+                        };
+                        Some((block, values[0]))
+                    })
+                })
+                .unwrap()
+        };
+        {
+            let function = &mut lir.functions[function_id];
+            let mut builder = LirFunctionBuilder::new(function);
+            builder.append_instruction(
+                consume_block,
+                Instruction::Release {
+                    value: consumed_parent,
+                },
+                &[],
+                &[],
+                SourceAnchor::default(),
+            );
+        }
+        let error = crate::lir::ownership_validator::OwnershipValidator::validate(&lir)
+            .expect_err("the complete source bundle is poisoned after destructure");
+        assert!(error.to_string().contains("used after"));
+        lir.functions[function_id].blocks[consume_block]
+            .instructions
+            .pop();
+        crate::lir::ownership_validator::OwnershipValidator::validate(&lir).unwrap();
+        let callable_abi = lir.abi_signatures.push(AbiSignature {
+            params: smallvec::smallvec![
+                AbiParameter {
+                    ty: LirType::EnvironmentRef,
+                    representation: lir.representations.builtins.borrowed_environment,
+                    role: AbiParameterRole::HiddenEnvironment,
+                    ownership: ParameterOwnership::Borrowed,
+                },
+                AbiParameter {
+                    ty: LirType::I64,
+                    representation: lir.representations.builtins.machine_i64,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Trivial,
+                },
+            ],
+            returns: smallvec::smallvec![AbiResult {
+                ty: LirType::I64,
+                representation: lir.representations.builtins.machine_i64,
+                ownership: ResultOwnership::Trivial,
+            }],
+        });
+        lir.callable_signatures
+            .resolve(callable_signature, callable_abi)
+            .unwrap();
+        let target = lir.selected_target.clone();
+        let legal = crate::compiler::storage_legalizer::legalize_storage(
+            crate::lir::validated::OwnershipValidatedLirModule::validate(lir).unwrap(),
+            &target,
+        )
+        .unwrap();
+        let function = legal
+            .functions
+            .values()
+            .find(|function| {
+                matches!(
+                    function.origin,
+                    crate::lir::function::FunctionOrigin::Source(source) if source == definition
+                )
+            })
+            .unwrap();
+        assert!(function.instructions.values().any(|instruction| matches!(
+            instruction.operation,
+            crate::lir::backend_legal::BackendInstruction::ConsumeAggregate { .. }
+        )));
+        assert!(!function.instructions.values().any(|instruction| matches!(
+            instruction.operation,
+            crate::lir::backend_legal::BackendInstruction::Retain { .. }
+                | crate::lir::backend_legal::BackendInstruction::Release { .. }
+        )));
+        let consume_instruction = function
+            .instructions
+            .values()
+            .find(|instruction| {
+                matches!(
+                    instruction.operation,
+                    crate::lir::backend_legal::BackendInstruction::ConsumeAggregate { .. }
+                )
+            })
+            .unwrap();
+        let crate::lir::backend_legal::BackendInstruction::ConsumeAggregate {
+            consumed_atoms, ..
+        } = &consume_instruction.operation
+        else {
+            unreachable!()
+        };
+        let result_atoms = consume_instruction
+            .results
+            .iter()
+            .filter_map(|result| function.values[*result].ownership_atom.expand())
+            .collect::<Vec<_>>();
+        let exit = &function.provenance_dataflow.frames
+            [function.provenance_dataflow.block_exits[function.entry_block.unwrap()].unwrap()];
+        assert!(
+            consumed_atoms
+                .iter()
+                .all(|source| !exit.active.iter().any(|binding| binding.atom == *source))
+        );
+        assert!(
+            result_atoms
+                .iter()
+                .all(|child| exit.active.iter().any(|binding| binding.atom == *child))
+        );
+        crate::codegen::native_jit::compile(legal).unwrap();
     }
 
     fn execute_root(module: &LirModule) -> Vec<RuntimeValue> {

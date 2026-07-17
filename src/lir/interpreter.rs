@@ -864,6 +864,35 @@ impl<'a> Interpreter<'a> {
                         .ok_or_else(|| "Uninitialized borrow projection".to_string())?,
                 );
             }
+            Instruction::ConsumeAggregate { consume, values } => {
+                let consume = function
+                    .ownership_provenance
+                    .aggregate_consumes
+                    .get(*consume)
+                    .ok_or_else(|| "Missing aggregate-consume provenance record".to_string())?;
+                if values.len() != inst_data.results.len() {
+                    return Err("Aggregate consume result arity mismatch".into());
+                }
+                let transferred = values
+                    .iter()
+                    .map(|value| {
+                        frame.values[*value]
+                            .clone()
+                            .ok_or_else(|| "Uninitialized aggregate field".to_string())
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                for (&result, value) in inst_data.results.iter().zip(transferred) {
+                    frame.values[result] = Some(value);
+                }
+                if !matches!(
+                    consume.plan,
+                    crate::compiler::aggregate_consume::AggregateConsumePlan::ImmortalCopy
+                ) {
+                    for value in values {
+                        frame.values[*value] = None;
+                    }
+                }
+            }
             Instruction::TakeOwnedCaptureForDrop { .. } => {
                 return Err(
                     "drop glue is executed by the RC runtime, not the LIR interpreter".into(),

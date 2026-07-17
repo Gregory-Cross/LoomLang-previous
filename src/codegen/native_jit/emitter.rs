@@ -867,6 +867,16 @@ fn emit_instruction(
 ) -> NativeJitResult<()> {
     let produced: SmallVec<[Value; 4]> = match &instruction.operation {
         BackendInstruction::BorrowProjection { value } => direct(values, *value)?.into(),
+        BackendInstruction::ConsumeAggregate {
+            values: aggregate_values,
+            ..
+        } => {
+            let mut produced = SmallVec::new();
+            for value in aggregate_values {
+                produced.extend_from_slice(direct(values, *value)?);
+            }
+            produced
+        }
         BackendInstruction::IConst { value } => {
             smallvec::smallvec![builder.ins().iconst(types::I64, *value)]
         }

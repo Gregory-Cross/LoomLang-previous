@@ -83,6 +83,10 @@ pub struct ValueBundleId(u32);
 entity_impl!(ValueBundleId, "value_bundle");
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AggregateConsumeId(u32);
+entity_impl!(AggregateConsumeId, "aggregate_consume");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OwnershipAtomId(u32);
 entity_impl!(OwnershipAtomId, "ownership_atom");
 
