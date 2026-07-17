@@ -95,8 +95,15 @@ pub trait Matroid<E: Eq + Hash + Clone>: Greedoid<E> {
     ///
     /// # Example
     ///
-    /// ```rust,ignore
-    /// let matroid = PartitionMatroid::new(...);
+    /// ```rust
+    /// use Loom::greedoid::matroid::{Matroid, PartitionMatroid};
+    /// use std::collections::HashSet;
+    ///
+    /// let matroid = PartitionMatroid::new(
+    ///     vec![1, 2, 3],
+    ///     vec![(HashSet::from([1, 2, 3]), 3)],
+    ///     Box::new(|value| f64::from(*value)),
+    /// );
     /// let set = HashSet::from([1, 2, 3]);
     /// assert!(matroid.verify_hereditary(&set));
     /// ```
@@ -137,7 +144,15 @@ pub trait Matroid<E: Eq + Hash + Clone>: Greedoid<E> {
     ///
     /// # Example
     ///
-    /// ```rust,ignore
+    /// ```rust
+    /// use Loom::greedoid::matroid::{Matroid, PartitionMatroid};
+    /// use std::collections::HashSet;
+    ///
+    /// let matroid = PartitionMatroid::new(
+    ///     vec![1, 2, 3, 4, 5],
+    ///     vec![(HashSet::from([1, 2, 3, 4, 5]), 5)],
+    ///     Box::new(|value| f64::from(*value)),
+    /// );
     /// let set_a = HashSet::from([1, 2]);
     /// let set_b = HashSet::from([3, 4, 5]);
     /// assert!(matroid.verify_exchange(&set_a, &set_b));
@@ -298,14 +313,19 @@ impl<E: Eq + Hash + Clone> PartitionMatroid<E> {
     ///
     /// # Example
     ///
-    /// ```rust,ignore
+    /// ```rust
+    /// use Loom::greedoid::matroid::PartitionMatroid;
+    /// use std::collections::HashSet;
+    ///
     /// let matroid = PartitionMatroid::new(
-    ///     vec![transform_a, transform_b, transform_c],
-    ///     vec![
-    ///         (HashSet::from([transform_a, transform_b]), 1), // Node 0
-    ///         (HashSet::from([transform_c]), 1),             // Node 1
-    ///     ],
-    ///     Box::new(|t| t.weight),
+    ///     vec!['a', 'b', 'c'],
+    ///     vec![(HashSet::from(['a', 'b']), 1), (HashSet::from(['c']), 1)],
+    ///     Box::new(|value| match value {
+    ///         'a' => 1.0,
+    ///         'b' => 2.0,
+    ///         'c' => 3.0,
+    ///         _ => 0.0,
+    ///     }),
     /// );
     /// ```
     pub fn new(
