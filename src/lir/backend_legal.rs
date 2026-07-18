@@ -8,7 +8,8 @@ use crate::lir::function::{
 use crate::lir::ids::{
     AbiSignatureId, BackendBlockId, BackendInstId, BackendValueId, BorrowRegionId, CaptureFieldId,
     CleanupPlanId, ClosureLayoutId, LirFunctionId, MaterializedSumLayoutId, OwnershipAtomId,
-    OwnershipFrameId, RcAllocationDescriptorId, StackEnvironmentSlot, StaticEnvironmentId,
+    OwnershipFrameId, RcAllocationDescriptorId, StackEnvironmentSlot, StaticDictionaryId,
+    StaticEnvironmentId,
 };
 use crate::lir::inst::{IntCondition, PoisonReason, SumVariant};
 use crate::lir::types::{
@@ -26,6 +27,12 @@ pub struct BackendLegalLirModule {
     pub descriptors: RcAllocationDescriptorTable,
     pub descriptor_by_layout: SecondaryMap<ClosureLayoutId, Option<RcAllocationDescriptorId>>,
     pub static_environments: StaticEnvironmentTable,
+    pub static_dictionaries:
+        PrimaryMap<StaticDictionaryId, crate::compiler::dictionary::MaterializedStaticDictionary>,
+    pub dictionary_layouts: PrimaryMap<
+        crate::pcg::ids::DictionarySchemaId,
+        crate::compiler::dictionary::DictionaryLayout,
+    >,
     pub physical_layouts: PrimaryMap<ClosureLayoutId, crate::lir::types::PhysicalClosureLayout>,
     pub representations: PrimaryMap<RepresentationId, crate::lir::module::Representation>,
     pub materialized_sum_layouts: PrimaryMap<
@@ -55,6 +62,8 @@ impl BackendLegalLirModule {
             descriptors: PrimaryMap::new(),
             descriptor_by_layout: SecondaryMap::new(),
             static_environments: PrimaryMap::new(),
+            static_dictionaries: PrimaryMap::new(),
+            dictionary_layouts: PrimaryMap::new(),
             physical_layouts: PrimaryMap::new(),
             representations: PrimaryMap::new(),
             materialized_sum_layouts: PrimaryMap::new(),
@@ -529,6 +538,7 @@ pub struct BackendInstructionData {
 pub enum BackendValueKind {
     Scalar(LirType),
     FunctionRef,
+    DictionaryRef,
     Callable {
         origin: Option<NativeEnvironmentOrigin>,
     },
@@ -636,6 +646,15 @@ pub enum BackendInstruction {
     },
     FunctionRef {
         function: LirFunctionId,
+    },
+    StaticDictionaryRef {
+        dictionary: StaticDictionaryId,
+    },
+    LoadDictionaryMethod {
+        dictionary: BackendValueId,
+        function_offset: u32,
+        environment_offset: u32,
+        load_policy: crate::compiler::dictionary::DictionaryLoadPolicy,
     },
     ImmortalStaticEnvironment {
         static_environment: StaticEnvironmentId,
@@ -1092,6 +1111,43 @@ impl BackendLegalValidator {
                                     }
                                 ),
                             "immortal environment reference has no artifact-owned singleton"
+                        );
+                    }
+                    BackendInstruction::StaticDictionaryRef { dictionary } => {
+                        let dictionary =
+                            module.static_dictionaries.get(*dictionary).ok_or_else(|| {
+                                anyhow::anyhow!("static dictionary reference is undeclared")
+                            })?;
+                        let layout = module
+                            .dictionary_layouts
+                            .get(dictionary.layout)
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("static dictionary has no finalized layout")
+                            })?;
+                        anyhow::ensure!(
+                            dictionary.size == layout.size
+                                && dictionary.alignment == layout.alignment,
+                            "static dictionary bytes disagree with finalized layout"
+                        );
+                    }
+                    BackendInstruction::LoadDictionaryMethod {
+                        function_offset,
+                        environment_offset,
+                        load_policy,
+                        ..
+                    } => {
+                        let pointer = module.selected_target.layout.pointer_size;
+                        anyhow::ensure!(
+                            instruction.results.len() == 2
+                                && function_offset % pointer == 0
+                                && environment_offset % pointer == 0
+                                && function_offset != environment_offset,
+                            "dictionary projection is not one aligned callable pair"
+                        );
+                        anyhow::ensure!(
+                            (!load_policy.readonly || load_policy.trusted)
+                                && (!load_policy.can_move || load_policy.readonly),
+                            "dictionary projection carries an invalid memory proof"
                         );
                     }
                     BackendInstruction::PublishStackEnvironment { raw, slot } => {
@@ -1551,6 +1607,7 @@ pub(crate) fn backend_operands(instruction: &BackendInstruction) -> Vec<BackendV
         BackendInstruction::Poison { .. }
         | BackendInstruction::IConst { .. }
         | BackendInstruction::FunctionRef { .. }
+        | BackendInstruction::StaticDictionaryRef { .. }
         | BackendInstruction::ImmortalStaticEnvironment { .. }
         | BackendInstruction::BeginStackEnvironment { .. }
         | BackendInstruction::AllocateEnvironment { .. }
@@ -1585,6 +1642,10 @@ pub(crate) fn backend_operands(instruction: &BackendInstruction) -> Vec<BackendV
         BackendInstruction::ConstructSum { payload, .. } => payload.to_vec(),
         BackendInstruction::ConsumeSumVariant { values, .. } => values.to_vec(),
         BackendInstruction::LoadEnvironmentField { environment, .. }
+        | BackendInstruction::LoadDictionaryMethod {
+            dictionary: environment,
+            ..
+        }
         | BackendInstruction::TakeOwnedCaptureForDrop { environment, .. }
         | BackendInstruction::TakeOwnedSumFieldForDrop { environment, .. } => vec![*environment],
         BackendInstruction::Retain { value } | BackendInstruction::Release { value } => {

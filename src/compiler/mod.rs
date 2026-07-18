@@ -14,6 +14,7 @@ pub mod value;
 pub mod aggregate_consume;
 pub mod callable_materialization;
 pub mod closure_plan;
+pub mod dictionary;
 pub mod effect_audit;
 pub mod errors;
 pub mod evidence;

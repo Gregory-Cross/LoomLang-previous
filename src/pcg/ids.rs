@@ -72,3 +72,8 @@ entity_impl!(ModelId, "model");
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EvidenceId(u32);
 entity_impl!(EvidenceId, "evidence");
+
+/// Stable identity for the logical runtime representation of one theory.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DictionarySchemaId(u32);
+entity_impl!(DictionarySchemaId, "dictionary_schema");

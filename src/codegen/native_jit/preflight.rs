@@ -497,9 +497,9 @@ fn validate_value_representations(
         let expected_logical = match value.kind {
             BackendValueKind::Scalar(ty) => ty,
             BackendValueKind::FunctionRef => LirType::FunctionRef,
-            BackendValueKind::Callable { .. } | BackendValueKind::PublishedEnvironment { .. } => {
-                LirType::EnvironmentRef
-            }
+            BackendValueKind::Callable { .. }
+            | BackendValueKind::PublishedEnvironment { .. }
+            | BackendValueKind::DictionaryRef => LirType::EnvironmentRef,
             BackendValueKind::RawStackEnvironment { .. }
             | BackendValueKind::RawHeapEnvironment { .. } => LirType::EnvironmentRef,
             BackendValueKind::DroppingEnvironment { .. }
@@ -854,6 +854,70 @@ fn validate_instruction(
                 &[LirType::FunctionRef],
                 &context,
             )?;
+        }
+        BackendInstruction::StaticDictionaryRef { dictionary } => {
+            source.static_dictionaries.get(*dictionary).ok_or_else(|| {
+                NativeJitError::MissingDeclaration(format!(
+                    "{context} references static dictionary {}",
+                    dictionary.as_u32()
+                ))
+            })?;
+            validate_single_result(
+                source,
+                function,
+                instruction,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+        }
+        BackendInstruction::LoadDictionaryMethod {
+            dictionary,
+            function_offset,
+            environment_offset,
+            load_policy,
+        } => {
+            expect_value_types(
+                source,
+                function,
+                *dictionary,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+            if instruction.results.len() != 2 {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} must produce one callable pointer pair"
+                )));
+            }
+            expect_value_types(
+                source,
+                function,
+                instruction.results[0],
+                &[LirType::FunctionRef],
+                &context,
+            )?;
+            expect_value_types(
+                source,
+                function,
+                instruction.results[1],
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+            let pointer = source.selected_target.layout.pointer_size;
+            if function_offset % pointer != 0
+                || environment_offset % pointer != 0
+                || function_offset == environment_offset
+            {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} has invalid callable component offsets"
+                )));
+            }
+            if load_policy.readonly && !load_policy.trusted
+                || load_policy.can_move && !load_policy.readonly
+            {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} has an unproved dictionary load policy"
+                )));
+            }
         }
         BackendInstruction::ImmortalStaticEnvironment { static_environment } => {
             source

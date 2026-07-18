@@ -1,5 +1,6 @@
 use crate::lir::ids::{
-    AggregateConsumeId, BlockId, LirFunctionId, MaterializedSumLayoutId, SumConsumeId, ValueId,
+    AggregateConsumeId, BlockId, LirFunctionId, MaterializedSumLayoutId, StaticDictionaryId,
+    SumConsumeId, ValueId,
 };
 use crate::lir::types::LirType;
 use crate::pcg::arena::SourceAnchor;
@@ -110,6 +111,17 @@ pub enum Instruction {
     },
     FunctionRef {
         function: LirFunctionId,
+    },
+    StaticDictionaryRef {
+        dictionary: StaticDictionaryId,
+    },
+    /// Reconstructs one complete callable pair from a represented dictionary.
+    /// The result is borrowed from the dictionary's lifetime region.
+    LoadDictionaryMethod {
+        dictionary: ValueId,
+        schema: crate::pcg::ids::DictionarySchemaId,
+        method: u16,
+        guarantee: crate::compiler::dictionary::DictionaryMemoryGuarantee,
     },
     MakeEnvironment {
         plan: crate::lir::ids::ClosurePlanId,

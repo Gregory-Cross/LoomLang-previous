@@ -26,6 +26,26 @@ pub struct LirFunction {
 }
 
 impl LirFunction {
+    pub fn new_runtime_shim(
+        name: String,
+        abi_signature: AbiSignature,
+        provenance: SourceAnchor,
+    ) -> Self {
+        Self {
+            origin: FunctionOrigin::RuntimeShim,
+            calling_convention: LirCallingConvention::ClosureEntry,
+            name,
+            semantic_signature: None,
+            abi_signature,
+            provenance,
+            blocks: PrimaryMap::new(),
+            instructions: PrimaryMap::new(),
+            values: PrimaryMap::new(),
+            ownership_provenance: crate::lir::provenance::OwnershipProvenance::new(),
+            entry_block: None,
+        }
+    }
+
     pub fn new_declared(
         def_id: DefId,
         name: String,

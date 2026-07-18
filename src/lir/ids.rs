@@ -95,6 +95,10 @@ pub struct MaterializedSumLayoutId(u32);
 entity_impl!(MaterializedSumLayoutId, "sum_layout");
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct StaticDictionaryId(u32);
+entity_impl!(StaticDictionaryId, "static_dictionary");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OwnershipAtomId(u32);
 entity_impl!(OwnershipAtomId, "ownership_atom");
 

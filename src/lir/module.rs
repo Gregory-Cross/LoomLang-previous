@@ -23,6 +23,11 @@ pub struct LirModule {
         MaterializedSumLayoutId,
         crate::compiler::representation_classifier::MaterializedSumLayout,
     >,
+    pub dictionary_layouts: PrimaryMap<
+        crate::pcg::ids::DictionarySchemaId,
+        crate::compiler::dictionary::DictionaryLayout,
+    >,
+    pub static_dictionaries: crate::compiler::dictionary::StaticDictionaryTable,
     pub sum_layout_by_structure: cranelift_entity::SecondaryMap<
         crate::pcg::ids::StructureId,
         Option<MaterializedSumLayoutId>,
@@ -65,6 +70,8 @@ impl LirModule {
             abi_signatures: PrimaryMap::new(),
             callable_signatures: crate::pcg::callable_signature::CallableSignatureTable::new(),
             materialized_sum_layouts: PrimaryMap::new(),
+            dictionary_layouts: PrimaryMap::new(),
+            static_dictionaries: crate::compiler::dictionary::StaticDictionaryTable::default(),
             sum_layout_by_structure: cranelift_entity::SecondaryMap::new(),
             sum_layout_by_semantic: cranelift_entity::SecondaryMap::new(),
             functions: PrimaryMap::new(),

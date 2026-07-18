@@ -81,6 +81,14 @@ pub fn legalize_storage(
         let actual = output.materialized_sum_layouts.push(layout.clone());
         debug_assert_eq!(actual, expected);
     }
+    for (expected, layout) in source.dictionary_layouts.iter() {
+        let actual = output.dictionary_layouts.push(layout.clone());
+        debug_assert_eq!(actual, expected);
+    }
+    for (expected, dictionary) in source.static_dictionaries.entries.iter() {
+        let actual = output.static_dictionaries.push(dictionary.clone());
+        debug_assert_eq!(actual, expected);
+    }
     for (expected, signature) in source.abi_signatures.iter() {
         let actual = output.abi_signatures.push(signature.clone());
         debug_assert_eq!(actual, expected);
@@ -1493,6 +1501,47 @@ fn translate_instruction(
             output,
             maps,
         )?,
+        Instruction::StaticDictionaryRef { dictionary } => direct(
+            BackendInstruction::StaticDictionaryRef {
+                dictionary: *dictionary,
+            },
+            output,
+            maps,
+        )?,
+        Instruction::LoadDictionaryMethod {
+            dictionary,
+            schema,
+            method,
+            guarantee,
+        } => {
+            let layout = module.dictionary_layouts.get(*schema).ok_or_else(|| {
+                LegalizationError::Internal(format!(
+                    "missing dictionary layout {}",
+                    schema.as_u32()
+                ))
+            })?;
+            let mapping = layout
+                .methods
+                .iter()
+                .find(|mapping| mapping.logical_ordinal == *method)
+                .ok_or_else(|| {
+                    LegalizationError::Internal(format!(
+                        "dictionary method {} is absent from schema {}",
+                        method,
+                        schema.as_u32()
+                    ))
+                })?;
+            direct(
+                BackendInstruction::LoadDictionaryMethod {
+                    dictionary: get(*dictionary, maps)?,
+                    function_offset: mapping.function_offset,
+                    environment_offset: mapping.environment_offset,
+                    load_policy: guarantee.load_policy(),
+                },
+                output,
+                maps,
+            )?;
+        }
         Instruction::CallStatic { function, args } => {
             let abi = &module.functions[*function].abi_signature;
             let args = lower_call_arguments(
@@ -2222,7 +2271,35 @@ fn value_kind(
     Ok(match data.lir_type {
         LirType::FunctionRef => BackendValueKind::FunctionRef,
         LirType::EnvironmentRef => {
-            if module.representations.entries[data.representation]
+            if function.instructions.values().any(|instruction| {
+                matches!(
+                    instruction.operation,
+                    Instruction::LoadDictionaryMethod { dictionary, .. }
+                        if dictionary == value
+                )
+            }) || matches!(
+                data.definition,
+                ValueDefinition::InstructionResult { instruction, .. }
+                    if matches!(
+                        function.instructions[instruction].operation,
+                        Instruction::StaticDictionaryRef { .. }
+                    )
+            ) {
+                BackendValueKind::DictionaryRef
+            } else if matches!(
+                data.definition,
+                ValueDefinition::InstructionResult {
+                    instruction,
+                    index: 1,
+                } if matches!(
+                    function.instructions[instruction].operation,
+                    Instruction::LoadDictionaryMethod { .. }
+                )
+            ) {
+                BackendValueKind::PublishedEnvironment {
+                    origin: data.environment_origin,
+                }
+            } else if module.representations.entries[data.representation]
                 .kind
                 .callable_signature()
                 .is_some()
@@ -2477,7 +2554,8 @@ fn old_operands(instruction: &Instruction) -> Vec<ValueId> {
     match instruction {
         Instruction::Poison { .. }
         | Instruction::IConst { .. }
-        | Instruction::FunctionRef { .. } => Vec::new(),
+        | Instruction::FunctionRef { .. }
+        | Instruction::StaticDictionaryRef { .. } => Vec::new(),
         Instruction::ConstructSum { payload, .. } => payload.to_vec(),
         Instruction::IAdd { lhs, rhs }
         | Instruction::ISub { lhs, rhs }
@@ -2495,6 +2573,10 @@ fn old_operands(instruction: &Instruction) -> Vec<ValueId> {
             .collect(),
         Instruction::MakeEnvironment { captures, .. } => captures.to_vec(),
         Instruction::LoadCapture { environment, .. }
+        | Instruction::LoadDictionaryMethod {
+            dictionary: environment,
+            ..
+        }
         | Instruction::BorrowProjection { value: environment }
         | Instruction::TakeOwnedCaptureForDrop { environment, .. }
         | Instruction::TakeOwnedSumFieldForDrop { environment, .. } => vec![*environment],

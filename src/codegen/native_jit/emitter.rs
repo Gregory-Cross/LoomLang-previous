@@ -169,6 +169,7 @@ impl NativeValueState {
                 }
                 BackendValueKind::DroppingEnvironment { .. }
                 | BackendValueKind::SumDroppingEnvironment { .. }
+                | BackendValueKind::DictionaryRef
                 | BackendValueKind::Scalar(_)
                 | BackendValueKind::FunctionRef => None,
             };
@@ -198,6 +199,7 @@ impl NativeValueState {
                     }
                     BackendValueKind::DroppingEnvironment { .. }
                     | BackendValueKind::SumDroppingEnvironment { .. }
+                    | BackendValueKind::DictionaryRef
                     | BackendValueKind::Scalar(_)
                     | BackendValueKind::FunctionRef => None,
                 }
@@ -273,7 +275,7 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
     );
     let mut pending = PendingJitModule::new(JITModule::new(jit_builder));
     let declarations = NativeDeclarations::declare(&source, pending.get_mut())?;
-    declarations.define_static_data(pending.get_mut())?;
+    declarations.define_static_data(&source, pending.get_mut())?;
 
     let mut clif = SecondaryMap::new();
     let mut audits = SecondaryMap::new();
@@ -1227,6 +1229,7 @@ fn native_environment_component(
         }
         BackendValueKind::Scalar(_)
         | BackendValueKind::FunctionRef
+        | BackendValueKind::DictionaryRef
         | BackendValueKind::RawHeapEnvironment { .. }
         | BackendValueKind::RawStackEnvironment { .. }
         | BackendValueKind::DroppingEnvironment { .. }
@@ -1510,6 +1513,51 @@ fn emit_instruction(
                 builder
                     .ins()
                     .func_addr(module.target_config().pointer_type(), target)
+            ]
+        }
+        BackendInstruction::StaticDictionaryRef { dictionary } => {
+            let data = declarations.static_dictionaries[*dictionary].ok_or_else(|| {
+                NativeJitError::MissingDeclaration(format!(
+                    "static dictionary {}",
+                    dictionary.as_u32()
+                ))
+            })?;
+            let global = module.declare_data_in_func(data, builder.func);
+            audit.static_dictionary_references += 1;
+            smallvec::smallvec![
+                builder
+                    .ins()
+                    .global_value(module.target_config().pointer_type(), global)
+            ]
+        }
+        BackendInstruction::LoadDictionaryMethod {
+            dictionary,
+            function_offset,
+            environment_offset,
+            load_policy,
+        } => {
+            let dictionary = scalar(values, *dictionary)?;
+            let mut flags = if load_policy.trusted {
+                MemFlagsData::trusted()
+            } else {
+                MemFlagsData::new()
+            };
+            if load_policy.readonly {
+                flags.set_readonly();
+            }
+            if load_policy.can_move {
+                flags.set_can_move();
+            }
+            let pointer = module.target_config().pointer_type();
+            audit.dictionary_bundle_projections += 1;
+            audit.dictionary_component_loads += 2;
+            smallvec::smallvec![
+                builder
+                    .ins()
+                    .load(pointer, flags, dictionary, *function_offset as i32),
+                builder
+                    .ins()
+                    .load(pointer, flags, dictionary, *environment_offset as i32),
             ]
         }
         BackendInstruction::ImmortalStaticEnvironment { static_environment } => {
@@ -1847,6 +1895,18 @@ fn update_environment_results(
     instruction: &crate::lir::backend_legal::BackendInstructionData,
     values: &mut NativeValueState,
 ) -> NativeJitResult<()> {
+    if matches!(
+        instruction.operation,
+        BackendInstruction::LoadDictionaryMethod { .. }
+    ) {
+        let environment = instruction.results.get(1).copied().ok_or_else(|| {
+            NativeJitError::UnsupportedValueShape(
+                "dictionary projection has no environment component".into(),
+            )
+        })?;
+        values.environment_states[environment] = Some(NativeEnvironmentState::PublishedExternal);
+        return Ok(());
+    }
     let Some(result) = instruction.results.first().copied() else {
         return Ok(());
     };

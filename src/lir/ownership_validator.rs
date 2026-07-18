@@ -386,6 +386,40 @@ impl OwnershipValidator {
                             }
                         }
                     }
+                    Instruction::LoadDictionaryMethod { dictionary, .. } => {
+                        if instruction.results.len() != 2 {
+                            return Err(anyhow!(
+                                "dictionary method projection must produce a callable pair"
+                            ));
+                        }
+                        let projected_environment = &function.values[instruction.results[1]];
+                        match function.values[*dictionary].ownership {
+                            ValueOwnership::Static => {
+                                if projected_environment.ownership != ValueOwnership::Static {
+                                    return Err(anyhow!(
+                                        "static dictionary method environment is not static"
+                                    ));
+                                }
+                            }
+                            ValueOwnership::Borrowed { .. } | ValueOwnership::Owned { .. } => {
+                                if !matches!(
+                                    projected_environment.ownership,
+                                    ValueOwnership::Borrowed {
+                                        source: crate::lir::types::BorrowSource::Projection
+                                    }
+                                ) {
+                                    return Err(anyhow!(
+                                        "runtime dictionary method projection is not borrowed from the dictionary"
+                                    ));
+                                }
+                            }
+                            ValueOwnership::Trivial | ValueOwnership::Consumed => {
+                                return Err(anyhow!(
+                                    "dictionary method projection requires a live dictionary capability"
+                                ));
+                            }
+                        }
+                    }
                     Instruction::CallStatic {
                         function: callee,
                         args,
@@ -1402,7 +1436,8 @@ fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
     match instruction {
         Instruction::Poison { .. }
         | Instruction::IConst { .. }
-        | Instruction::FunctionRef { .. } => Vec::new(),
+        | Instruction::FunctionRef { .. }
+        | Instruction::StaticDictionaryRef { .. } => Vec::new(),
         Instruction::ConstructSum { payload, .. } => payload.to_vec(),
         Instruction::IAdd { lhs, rhs }
         | Instruction::ISub { lhs, rhs }
@@ -1420,6 +1455,10 @@ fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
             .collect(),
         Instruction::MakeEnvironment { captures, .. } => captures.to_vec(),
         Instruction::LoadCapture { environment, .. }
+        | Instruction::LoadDictionaryMethod {
+            dictionary: environment,
+            ..
+        }
         | Instruction::BorrowProjection { value: environment } => vec![*environment],
         Instruction::ConsumeAggregate { values, .. } => values.to_vec(),
         Instruction::ConsumeSumVariant { values, .. } => values.to_vec(),

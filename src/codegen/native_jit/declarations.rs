@@ -2,7 +2,7 @@ use super::NativeJitResult;
 use super::abi;
 use crate::lir::backend_legal::BackendLegalLirModule;
 use crate::lir::function::FunctionOrigin;
-use crate::lir::ids::{LirFunctionId, StaticEnvironmentId};
+use crate::lir::ids::{LirFunctionId, StaticDictionaryId, StaticEnvironmentId};
 use cranelift_codegen::ir::{AbiParam, types};
 use cranelift_entity::SecondaryMap;
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
@@ -14,6 +14,7 @@ pub(crate) struct NativeDeclarations {
     pub(crate) functions: SecondaryMap<LirFunctionId, Option<FuncId>>,
     pub(crate) abis: SecondaryMap<LirFunctionId, Option<abi::NativeFunctionAbi>>,
     pub(crate) static_environments: SecondaryMap<StaticEnvironmentId, Option<DataId>>,
+    pub(crate) static_dictionaries: SecondaryMap<StaticDictionaryId, Option<DataId>>,
     pub(crate) exports: SecondaryMap<LirFunctionId, Option<FuncId>>,
     pub(crate) closure_invokers: SecondaryMap<LirFunctionId, Option<FuncId>>,
     pub(crate) rc_allocate: FuncId,
@@ -82,6 +83,7 @@ impl NativeDeclarations {
             functions: SecondaryMap::new(),
             abis: SecondaryMap::new(),
             static_environments: SecondaryMap::new(),
+            static_dictionaries: SecondaryMap::new(),
             exports: SecondaryMap::new(),
             closure_invokers: SecondaryMap::new(),
             rc_allocate,
@@ -111,7 +113,7 @@ impl NativeDeclarations {
                 )?);
                 continue;
             }
-            if !exportable(function.origin) {
+            if !compilable(function.origin) {
                 continue;
             }
             let native_abi = abi::function_abi(module, function_id, &function.physical_abi)?;
@@ -150,10 +152,19 @@ impl NativeDeclarations {
             declarations.static_environments[environment] =
                 Some(module.declare_data(&name, Linkage::Local, false, false)?);
         }
+        for (dictionary, _) in source.static_dictionaries.iter() {
+            let name = format!("loom_static_dictionary_{}", dictionary.as_u32());
+            declarations.static_dictionaries[dictionary] =
+                Some(module.declare_data(&name, Linkage::Local, false, false)?);
+        }
         Ok(declarations)
     }
 
-    pub(crate) fn define_static_data(&self, module: &mut impl Module) -> NativeJitResult<()> {
+    pub(crate) fn define_static_data(
+        &self,
+        source: &BackendLegalLirModule,
+        module: &mut impl Module,
+    ) -> NativeJitResult<()> {
         for (_, data) in self.static_environments.iter() {
             let Some(data) = data else { continue };
             // A one-byte sentinel gives every zero-payload immortal environment
@@ -162,6 +173,46 @@ impl NativeDeclarations {
             description.define(vec![0].into_boxed_slice());
             description.set_align(1);
             module.define_data(*data, &description)?;
+        }
+        let canonical_environment = self.static_environments.values().flatten().next().copied();
+        for (dictionary_id, dictionary) in source.static_dictionaries.iter() {
+            let data = self.static_dictionaries[dictionary_id].ok_or_else(|| {
+                crate::codegen::native_jit::NativeJitError::MissingDeclaration(format!(
+                    "static dictionary {}",
+                    dictionary_id.as_u32()
+                ))
+            })?;
+            let mut bytes = vec![0_u8; dictionary.size as usize];
+            for (offset, value) in dictionary.values_i64.iter().copied() {
+                let value = match source.selected_target.layout.endianness {
+                    crate::compiler::target_layout::Endianness::Little => value.to_le_bytes(),
+                    crate::compiler::target_layout::Endianness::Big => value.to_be_bytes(),
+                };
+                let start = offset as usize;
+                let end = start + value.len();
+                bytes[start..end].copy_from_slice(&value);
+            }
+            let mut description = DataDescription::new();
+            description.define(bytes.into_boxed_slice());
+            description.set_align(u64::from(dictionary.alignment));
+            for method in &dictionary.methods {
+                let function = self.functions[method.function].ok_or_else(|| {
+                    crate::codegen::native_jit::NativeJitError::MissingDeclaration(format!(
+                        "dictionary method function {}",
+                        method.function.as_u32()
+                    ))
+                })?;
+                let function = module.declare_func_in_data(function, &mut description);
+                description.write_function_addr(method.function_offset, function);
+                let environment = canonical_environment.ok_or_else(|| {
+                    crate::codegen::native_jit::NativeJitError::MissingDeclaration(
+                        "canonical static environment".into(),
+                    )
+                })?;
+                let environment = module.declare_data_in_data(environment, &mut description);
+                description.write_data_addr(method.environment_offset, environment, 0);
+            }
+            module.define_data(data, &description)?;
         }
         Ok(())
     }
@@ -172,6 +223,10 @@ fn exportable(origin: FunctionOrigin) -> bool {
         origin,
         FunctionOrigin::Source(_) | FunctionOrigin::ClosureHelper { .. }
     )
+}
+
+fn compilable(origin: FunctionOrigin) -> bool {
+    exportable(origin) || matches!(origin, FunctionOrigin::RuntimeShim)
 }
 
 fn sanitize(name: &str) -> String {

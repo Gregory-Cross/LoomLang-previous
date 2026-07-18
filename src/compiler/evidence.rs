@@ -2,7 +2,8 @@ use crate::compiler::lowering_plan::RepresentationId;
 use crate::lir::types::ConcreteMorphismSignature;
 use crate::pcg::arena::SourceAnchor;
 use crate::pcg::ids::{
-    AlgebraicTheoryId, CallableEntrySignatureId, DefId, EvidenceId, ModelId, StructureId,
+    AlgebraicTheoryId, CallableEntrySignatureId, DefId, DictionarySchemaId, EvidenceId, ModelId,
+    StructureId,
 };
 use crate::pcg::module::MonoCatModule;
 use crate::pcg::mono_cat_node::MonoCatNode;
@@ -124,6 +125,18 @@ pub enum EvidenceResolution {
     },
     Runtime {
         representation: RepresentationId,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvidenceDisposition {
+    Static {
+        model: ModelId,
+        evidence: EvidenceId,
+    },
+    Runtime {
+        theory: AlgebraicTheoryId,
+        dictionary_schema: DictionarySchemaId,
     },
 }
 
@@ -391,6 +404,12 @@ impl EvidenceRegistry {
         self.models
             .get(model)
             .ok_or(EvidenceError::UnknownModel(model))
+    }
+
+    pub fn theory(&self, theory: AlgebraicTheoryId) -> Result<&AlgebraicTheory, EvidenceError> {
+        self.theories
+            .get(theory)
+            .ok_or(EvidenceError::UnknownTheory(theory))
     }
 
     pub fn evidence(&self, evidence: EvidenceId) -> Result<&EvidenceRecord, EvidenceError> {

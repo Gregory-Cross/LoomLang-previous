@@ -102,6 +102,7 @@ pub enum RuntimeValue {
     Function(crate::lir::ids::LirFunctionId),
     Environment(EnvironmentHandle),
     Unit,
+    StaticDictionary(crate::lir::ids::StaticDictionaryId),
 }
 
 impl RuntimeValue {
@@ -155,6 +156,8 @@ pub struct Interpreter<'a> {
     pub heap: InterpreterHeap,
     pub ownership_events: Vec<OwnershipEvent>,
     static_environments: SecondaryMap<ClosurePlanId, Option<EnvironmentHandle>>,
+    static_dictionary_environments:
+        SecondaryMap<crate::lir::ids::StaticDictionaryId, Option<EnvironmentHandle>>,
     live_root_tokens: Vec<EnvironmentHandle>,
     next_frame: u32,
     call_depth: u32,
@@ -167,6 +170,7 @@ impl<'a> Interpreter<'a> {
             heap: InterpreterHeap::new(),
             ownership_events: Vec::new(),
             static_environments: SecondaryMap::new(),
+            static_dictionary_environments: SecondaryMap::new(),
             live_root_tokens: Vec::new(),
             next_frame: 0,
             call_depth: 0,
@@ -743,6 +747,64 @@ impl<'a> Interpreter<'a> {
                 function: target_fn,
             } => {
                 frame.values[inst_data.results[0]] = Some(RuntimeValue::Function(*target_fn));
+            }
+            Instruction::StaticDictionaryRef { dictionary } => {
+                frame.values[inst_data.results[0]] =
+                    Some(RuntimeValue::StaticDictionary(*dictionary));
+            }
+            Instruction::LoadDictionaryMethod {
+                dictionary,
+                schema,
+                method,
+                ..
+            } => {
+                let RuntimeValue::StaticDictionary(dictionary) = frame.values[*dictionary]
+                    .clone()
+                    .ok_or_else(|| "Uninitialized dictionary".to_string())?
+                else {
+                    return Err("Dictionary method load requires a dictionary value".into());
+                };
+                let layout = self
+                    .module
+                    .dictionary_layouts
+                    .get(*schema)
+                    .ok_or_else(|| "Missing dictionary layout".to_string())?;
+                let mapping = layout
+                    .methods
+                    .iter()
+                    .find(|mapping| mapping.logical_ordinal == *method)
+                    .ok_or_else(|| "Missing dictionary method mapping".to_string())?;
+                let dictionary_data = self
+                    .module
+                    .static_dictionaries
+                    .entries
+                    .get(dictionary)
+                    .ok_or_else(|| "Missing static dictionary data".to_string())?;
+                let method = dictionary_data
+                    .methods
+                    .iter()
+                    .find(|method| method.theory_operation == mapping.theory_operation)
+                    .ok_or_else(|| "Missing static dictionary method".to_string())?;
+                let environment =
+                    if let Some(environment) = self.static_dictionary_environments[dictionary] {
+                        environment
+                    } else {
+                        let environment = self.heap.environments.push(EnvironmentObject {
+                            site: crate::lir::ids::ClosureSiteId::from_u32(0),
+                            layout: crate::lir::ids::ClosureLayoutId::from_u32(0),
+                            storage: EnvironmentStorage::Static,
+                            captures: Vec::new(),
+                            strong_count: u32::MAX,
+                            alive: true,
+                        });
+                        self.static_dictionary_environments[dictionary] = Some(environment);
+                        environment
+                    };
+                if inst_data.results.len() != 2 {
+                    return Err("Dictionary method load must produce a callable pair".into());
+                }
+                frame.values[inst_data.results[0]] = Some(RuntimeValue::Function(method.function));
+                frame.values[inst_data.results[1]] = Some(RuntimeValue::Environment(environment));
             }
             Instruction::MakeEnvironment { plan, captures } => {
                 let mut env = Vec::new();

@@ -169,6 +169,21 @@ impl LirPrinter {
                             Instruction::FunctionRef { function } => {
                                 format!("function_ref {}", function.as_u32())
                             }
+                            Instruction::StaticDictionaryRef { dictionary } => {
+                                format!("static_dictionary {}", dictionary.as_u32())
+                            }
+                            Instruction::LoadDictionaryMethod {
+                                dictionary,
+                                schema,
+                                method,
+                                guarantee,
+                            } => format!(
+                                "load_dictionary_method %val{}, schema{}, method{}, {:?}",
+                                dictionary.as_u32(),
+                                schema.as_u32(),
+                                method,
+                                guarantee
+                            ),
                             Instruction::MakeEnvironment { plan, captures } => {
                                 let mut cap_strs = Vec::new();
                                 for cap in captures {

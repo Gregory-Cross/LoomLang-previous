@@ -1,5 +1,6 @@
 use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
 use crate::pcg::callable_signature::CallableSignatureTable;
+use crate::pcg::dictionary::DictionarySchemaTable;
 use crate::pcg::ids::{DefId, MonoCatId};
 use cranelift_entity::{PrimaryMap, SecondaryMap};
 
@@ -22,6 +23,10 @@ pub struct MonoCatModule {
     /// classification. Physical closure carriers deliberately live elsewhere.
     pub callable_signatures: CallableSignatureTable,
 
+    /// Logical runtime dictionary schemas. Physical offsets are target-specific
+    /// and are derived only after representation classification.
+    pub dictionary_schemas: DictionarySchemaTable,
+
     /// Exact monomorphic input/output shapes for every categorical node.
     /// Lowering uses these identities for sums and higher-order aggregates;
     /// it never reconstructs a node's semantic shape from flattened values.
@@ -38,6 +43,7 @@ impl MonoCatModule {
             exports: Vec::new(),
             entry_point: None,
             callable_signatures: CallableSignatureTable::new(),
+            dictionary_schemas: DictionarySchemaTable::default(),
             node_signatures: SecondaryMap::new(),
             node_semantic_signatures: SecondaryMap::new(),
         }
