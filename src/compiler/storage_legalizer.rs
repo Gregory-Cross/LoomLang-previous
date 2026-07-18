@@ -834,6 +834,7 @@ pub fn refresh_backend_provenance(
     let indirect_abis = module.physical_abi_signatures.clone();
     for (_, function) in module.functions.iter_mut() {
         function.provenance_dataflow = Default::default();
+        function.entry_ownership = Default::default();
         if !matches!(
             function.origin,
             FunctionOrigin::DropGlue { .. } | FunctionOrigin::SumDropGlue { .. }
@@ -867,6 +868,39 @@ fn finalize_backend_provenance(
     for value in function.blocks[entry].params.iter().copied() {
         register_owned_value(function, &mut entry_frame, value)?;
     }
+    let mut entry_parameters = Vec::new();
+    for (parameter_index, (&value, parameter)) in function.blocks[entry]
+        .params
+        .iter()
+        .zip(function.physical_abi.params.iter())
+        .enumerate()
+    {
+        if parameter.ownership != crate::lir::types::ParameterOwnership::Consumed {
+            continue;
+        }
+        let Some(atom) = function.values[value].ownership_atom.expand() else {
+            continue;
+        };
+        let component = match function.values[value].kind {
+            crate::lir::backend_legal::BackendValueKind::Callable { .. } => 1,
+            crate::lir::backend_legal::BackendValueKind::PublishedEnvironment { .. } => 0,
+            _ => continue,
+        };
+        entry_parameters.push(crate::lir::backend_legal::EntryOwnershipBinding {
+            parameter: u16::try_from(parameter_index).map_err(|_| {
+                LegalizationError::Internal("entry parameter ordinal exceeds u16".into())
+            })?,
+            component,
+            atom,
+            convention: parameter.ownership,
+            value,
+        });
+    }
+    let initial_cleanup = cleanup_binding_for_frame(function, &entry_frame);
+    function.entry_ownership = crate::lir::backend_legal::FunctionEntryOwnershipPlan {
+        parameters: entry_parameters.into_boxed_slice(),
+        initial_cleanup,
+    };
     let entry_frame_id = push_backend_frame(function, entry_frame);
     function.provenance_dataflow.block_entries[entry] = Some(entry_frame_id);
 

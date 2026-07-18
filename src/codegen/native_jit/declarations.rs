@@ -24,8 +24,6 @@ pub(crate) struct NativeDeclarations {
     pub(crate) rc_record_release_field: FuncId,
     pub(crate) rc_record_invoke: FuncId,
     pub(crate) abort_invalid_sum_tag: FuncId,
-    pub(crate) recursion_enter: FuncId,
-    pub(crate) recursion_leave: FuncId,
 }
 
 impl NativeDeclarations {
@@ -80,27 +78,6 @@ impl NativeDeclarations {
             Linkage::Import,
             &invalid_sum_signature,
         )?;
-        let mut recursion_enter_signature = module.make_signature();
-        recursion_enter_signature
-            .params
-            .push(AbiParam::new(pointer));
-        recursion_enter_signature
-            .returns
-            .push(AbiParam::new(types::I32));
-        let recursion_enter = module.declare_function(
-            "loom_recursion_enter",
-            Linkage::Import,
-            &recursion_enter_signature,
-        )?;
-        let mut recursion_leave_signature = module.make_signature();
-        recursion_leave_signature
-            .params
-            .push(AbiParam::new(pointer));
-        let recursion_leave = module.declare_function(
-            "loom_recursion_leave",
-            Linkage::Import,
-            &recursion_leave_signature,
-        )?;
         let mut declarations = Self {
             functions: SecondaryMap::new(),
             abis: SecondaryMap::new(),
@@ -115,8 +92,6 @@ impl NativeDeclarations {
             rc_record_release_field,
             rc_record_invoke,
             abort_invalid_sum_tag,
-            recursion_enter,
-            recursion_leave,
         };
 
         for (function_id, function) in source.functions.iter() {

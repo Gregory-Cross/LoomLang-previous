@@ -8,6 +8,7 @@ use crate::lir::types::{LirType, ParameterOwnership};
 use crate::pcg::ids::CallableEntrySignatureId;
 use cranelift_entity::SecondaryMap;
 use cranelift_jit::JITModule;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
 use std::marker::PhantomData;
@@ -24,6 +25,9 @@ pub enum NativeScalar {
 pub enum NativeArgument<'a> {
     Scalar(NativeScalar),
     Closure(&'a NativeClosureHandle),
+    /// Explicit host-to-callee ownership transfer. Borrowed handle arguments
+    /// cannot silently satisfy a consumed ABI parameter.
+    ConsumedClosure(&'a NativeClosureHandle),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +71,7 @@ pub struct NativeClosureHandle {
     representation: NativeClosureRepr,
     entry: LirFunctionId,
     disposition: NativeRootDisposition,
+    owns_root: Cell<bool>,
     _not_send_sync: PhantomData<Rc<()>>,
 }
 
@@ -76,6 +81,7 @@ impl NativeClosureHandle {
     }
 
     pub fn invoke(&self, arguments: &[NativeScalar]) -> NativeJitResult<ExecutionOutcome> {
+        self.ensure_usable()?;
         JitArtifact {
             inner: Arc::clone(&self.artifact),
         }
@@ -86,10 +92,31 @@ impl NativeClosureHandle {
         &self,
         arguments: &[NativeScalar],
     ) -> NativeJitResult<NativeClosureOutcome> {
+        self.ensure_usable()?;
         JitArtifact {
             inner: Arc::clone(&self.artifact),
         }
         .invoke_closure_factory(self, arguments)
+    }
+
+    pub fn invoke_closure_with_arguments(
+        &self,
+        arguments: &[NativeArgument<'_>],
+    ) -> NativeJitResult<NativeClosureOutcome> {
+        self.ensure_usable()?;
+        JitArtifact {
+            inner: Arc::clone(&self.artifact),
+        }
+        .invoke_closure_factory_with_arguments(self, arguments)
+    }
+
+    fn ensure_usable(&self) -> NativeJitResult<()> {
+        if self.disposition == NativeRootDisposition::OwnedRcHeap && !self.owns_root.get() {
+            return Err(NativeJitError::InvalidInvocation(
+                "closure root has already been consumed".into(),
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -317,8 +344,13 @@ impl JitArtifact {
                     input.write(component.ty, component.offset, value)?;
                     component_index += 1;
                 }
-                NativeArgument::Closure(closure) => {
-                    validate_closure_argument_ownership(export, argument_index, closure)?;
+                NativeArgument::Closure(closure) | NativeArgument::ConsumedClosure(closure) => {
+                    validate_closure_argument_ownership(
+                        export,
+                        argument_index,
+                        *argument,
+                        closure,
+                    )?;
                     if !Arc::ptr_eq(&self.inner, &closure.artifact) {
                         return Err(NativeJitError::InvalidInvocation(
                             "closure argument belongs to a different JIT artifact".into(),
@@ -361,6 +393,7 @@ impl JitArtifact {
                 export.parameters.components.len()
             )));
         }
+        transfer_consumed_closure_arguments(export, arguments)?;
         let mut output = AlignedBuffer::new(&export.results)?;
         let status = call_export(&self.inner.runtime, export, &mut output, &input);
         if status != 0 {
@@ -529,8 +562,13 @@ impl JitArtifact {
                     input.write(component.ty, component.offset, value)?;
                     component_index += 1;
                 }
-                NativeArgument::Closure(closure) => {
-                    validate_closure_argument_ownership(export, argument_index, closure)?;
+                NativeArgument::Closure(closure) | NativeArgument::ConsumedClosure(closure) => {
+                    validate_closure_argument_ownership(
+                        export,
+                        argument_index,
+                        *argument,
+                        closure,
+                    )?;
                     if !Arc::ptr_eq(&self.inner, &closure.artifact) {
                         return Err(NativeJitError::InvalidInvocation(
                             "closure argument belongs to a different JIT artifact".into(),
@@ -573,6 +611,7 @@ impl JitArtifact {
                 export.parameters.components.len()
             )));
         }
+        transfer_consumed_closure_arguments(export, arguments)?;
         let mut output = AlignedBuffer::new(&export.results)?;
         let status = call_export(&self.inner.runtime, export, &mut output, &input);
         if status != 0 {
@@ -623,11 +662,150 @@ impl JitArtifact {
         ))
     }
 
+    pub fn invoke_closure_factory_with_arguments(
+        &self,
+        closure: &NativeClosureHandle,
+        arguments: &[NativeArgument<'_>],
+    ) -> NativeJitResult<NativeClosureOutcome> {
+        let (export, output, status) =
+            self.call_closure_wrapper_with_arguments(closure, arguments)?;
+        validate_callable_result(
+            &export.results,
+            export.callable_result,
+            "closure invocation",
+        )?;
+        if status != 0 {
+            return Ok(NativeClosureOutcome::Trapped(decode_status(status)));
+        }
+        Ok(NativeClosureOutcome::Returned(
+            self.closure_from_output(&export, &output)?,
+        ))
+    }
+
+    fn call_closure_wrapper_with_arguments(
+        &self,
+        closure: &NativeClosureHandle,
+        arguments: &[NativeArgument<'_>],
+    ) -> NativeJitResult<(NativeExport, AlignedBuffer, i32)> {
+        closure.ensure_usable()?;
+        if !Arc::ptr_eq(&self.inner, &closure.artifact) {
+            return Err(NativeJitError::InvalidInvocation(
+                "closure belongs to a different JIT artifact".into(),
+            ));
+        }
+        let export = self
+            .inner
+            .closure_invokers
+            .get(closure.entry)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| {
+                NativeJitError::InvalidInvocation(format!(
+                    "closure entry {:?} has no invocation wrapper",
+                    closure.entry
+                ))
+            })?
+            .clone();
+        validate_memory_layout(&export.parameters)?;
+        if export.parameters.components.len() < 2
+            || export.parameters.components[0].ty != LirType::FunctionRef
+            || export.parameters.components[1].ty != LirType::EnvironmentRef
+        {
+            return Err(NativeJitError::InvalidInvocation(
+                "closure invocation wrapper has an invalid callable prefix".into(),
+            ));
+        }
+        if arguments.len() != export.parameter_ownership.len() {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "closure expects {} logical arguments, received {}",
+                export.parameter_ownership.len(),
+                arguments.len()
+            )));
+        }
+        let mut input = AlignedBuffer::new(&export.parameters)?;
+        input.write_pointer(
+            LirType::FunctionRef,
+            export.parameters.components[0].offset,
+            closure.representation.function as usize,
+        )?;
+        input.write_pointer(
+            LirType::EnvironmentRef,
+            export.parameters.components[1].offset,
+            closure.representation.environment as usize,
+        )?;
+        let mut component_index = 2;
+        for (argument_index, argument) in arguments.iter().enumerate() {
+            match *argument {
+                NativeArgument::Scalar(value) => {
+                    let component = export
+                        .parameters
+                        .components
+                        .get(component_index)
+                        .ok_or_else(|| {
+                            NativeJitError::InvalidInvocation("too many closure arguments".into())
+                        })?;
+                    input.write(component.ty, component.offset, value)?;
+                    component_index += 1;
+                }
+                NativeArgument::Closure(argument_closure)
+                | NativeArgument::ConsumedClosure(argument_closure) => {
+                    validate_closure_argument_ownership(
+                        &export,
+                        argument_index,
+                        *argument,
+                        argument_closure,
+                    )?;
+                    if !Arc::ptr_eq(&self.inner, &argument_closure.artifact) {
+                        return Err(NativeJitError::InvalidInvocation(
+                            "closure argument belongs to a different JIT artifact".into(),
+                        ));
+                    }
+                    let components = export
+                        .parameters
+                        .components
+                        .get(component_index..component_index + 2)
+                        .ok_or_else(|| {
+                            NativeJitError::InvalidInvocation(
+                                "callable argument exceeds closure parameter layout".into(),
+                            )
+                        })?;
+                    if components[0].ty != LirType::FunctionRef
+                        || components[1].ty != LirType::EnvironmentRef
+                    {
+                        return Err(NativeJitError::InvalidInvocation(
+                            "closure argument does not align with a callable pair".into(),
+                        ));
+                    }
+                    input.write_pointer(
+                        LirType::FunctionRef,
+                        components[0].offset,
+                        argument_closure.representation.function as usize,
+                    )?;
+                    input.write_pointer(
+                        LirType::EnvironmentRef,
+                        components[1].offset,
+                        argument_closure.representation.environment as usize,
+                    )?;
+                    component_index += 2;
+                }
+            }
+        }
+        if component_index != export.parameters.components.len() {
+            return Err(NativeJitError::InvalidInvocation(
+                "closure argument scalarization mismatch".into(),
+            ));
+        }
+        transfer_consumed_closure_arguments(&export, arguments)?;
+        let mut output = AlignedBuffer::new(&export.results)?;
+        let status = call_export(&self.inner.runtime, &export, &mut output, &input);
+        Ok((export, output, status))
+    }
+
     fn call_closure_wrapper(
         &self,
         closure: &NativeClosureHandle,
         arguments: &[NativeScalar],
     ) -> NativeJitResult<(NativeExport, AlignedBuffer, i32)> {
+        closure.ensure_usable()?;
         if !Arc::ptr_eq(&self.inner, &closure.artifact) {
             return Err(NativeJitError::InvalidInvocation(
                 "closure belongs to a different JIT artifact".into(),
@@ -724,6 +902,7 @@ impl JitArtifact {
             },
             entry,
             disposition,
+            owns_root: Cell::new(disposition == NativeRootDisposition::OwnedRcHeap),
             _not_send_sync: PhantomData,
         })
     }
@@ -732,20 +911,73 @@ impl JitArtifact {
 fn validate_closure_argument_ownership(
     export: &NativeExport,
     argument_index: usize,
+    argument: NativeArgument<'_>,
     closure: &NativeClosureHandle,
 ) -> NativeJitResult<()> {
+    closure.ensure_usable()?;
     let ownership = export
         .parameter_ownership
         .get(argument_index)
         .ok_or_else(|| {
             NativeJitError::InvalidInvocation("too many logical host arguments".into())
         })?;
+    if *ownership == ParameterOwnership::Consumed
+        && !matches!(argument, NativeArgument::ConsumedClosure(_))
+    {
+        return Err(NativeJitError::InvalidInvocation(format!(
+            "logical argument {argument_index} must explicitly transfer its closure root"
+        )));
+    }
+    if *ownership != ParameterOwnership::Consumed
+        && matches!(argument, NativeArgument::ConsumedClosure(_))
+    {
+        return Err(NativeJitError::InvalidInvocation(format!(
+            "logical argument {argument_index} does not consume its closure root"
+        )));
+    }
     if *ownership == ParameterOwnership::Trivial
         && closure.disposition() != NativeRootDisposition::ImmortalStatic
     {
         return Err(NativeJitError::InvalidInvocation(format!(
             "logical argument {argument_index} requires an immortal callable"
         )));
+    }
+    Ok(())
+}
+
+fn transfer_consumed_closure_arguments(
+    export: &NativeExport,
+    arguments: &[NativeArgument<'_>],
+) -> NativeJitResult<()> {
+    let mut roots = Vec::new();
+    let mut handles = std::collections::HashSet::new();
+    for (index, argument) in arguments.iter().copied().enumerate() {
+        let NativeArgument::ConsumedClosure(closure) = argument else {
+            continue;
+        };
+        if export.parameter_ownership[index] != ParameterOwnership::Consumed {
+            continue;
+        }
+        if closure.disposition == NativeRootDisposition::OwnedRcHeap {
+            if !closure.owns_root.get() {
+                return Err(NativeJitError::InvalidInvocation(format!(
+                    "logical argument {index} transfers an already-consumed closure root"
+                )));
+            }
+            if !handles.insert(closure as *const NativeClosureHandle as usize) {
+                return Err(NativeJitError::InvalidInvocation(format!(
+                    "logical argument {index} reuses one closure root for two consumed obligations"
+                )));
+            }
+            roots.push(closure);
+        }
+    }
+    for closure in roots {
+        debug_assert!(closure.owns_root.replace(false));
+        closure
+            .artifact
+            .runtime
+            .transfer_root(closure.representation.environment as usize);
     }
     Ok(())
 }
@@ -820,7 +1052,7 @@ impl Clone for JitArtifact {
 
 impl Drop for NativeClosureHandle {
     fn drop(&mut self) {
-        if self.disposition == NativeRootDisposition::OwnedRcHeap {
+        if self.disposition == NativeRootDisposition::OwnedRcHeap && self.owns_root.get() {
             self.artifact
                 .runtime
                 .release_root(self.representation.environment as usize);

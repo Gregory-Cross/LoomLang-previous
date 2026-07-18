@@ -271,14 +271,6 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
         "loom_abort_invalid_sum_tag",
         runtime::abort_invalid_sum_tag as *const u8,
     );
-    jit_builder.symbol(
-        "loom_recursion_enter",
-        runtime::recursion_enter as *const u8,
-    );
-    jit_builder.symbol(
-        "loom_recursion_leave",
-        runtime::recursion_leave as *const u8,
-    );
     let mut pending = PendingJitModule::new(JITModule::new(jit_builder));
     let declarations = NativeDeclarations::declare(&source, pending.get_mut())?;
     declarations.define_static_data(pending.get_mut())?;
@@ -497,38 +489,80 @@ fn emit_function(
         let runtime_context = builder.block_params(block_for(&blocks, entry)?)[1];
         let trap_exit = builder.create_block();
         builder.append_block_param(trap_exit, types::I32);
-        // A recursion-limit failure occurs before the LIR body acquires any
-        // obligations. Until entry cleanup is representable as an explicit
-        // binding, only functions whose consumed parameters are ownership-
-        // trivial or immortal are eligible for the debug guard.
-        let recursion_guard = cfg!(debug_assertions)
-            && function.abi_signature.params.iter().all(|parameter| {
-                parameter.ownership != crate::lir::types::ParameterOwnership::Consumed
-                    || matches!(
-                        source.representations[parameter.representation].ownership,
-                        crate::lir::module::OwnershipClass::Trivial
-                    )
-            });
+        let recursion_guard = cfg!(debug_assertions);
         let entry_body = recursion_guard.then(|| builder.create_block());
+        let entry_cleanup = function.entry_ownership.initial_cleanup.as_ref();
+        let entry_cleanup_environments = if recursion_guard {
+            entry_cleanup
+                .map(|binding| {
+                    binding
+                        .operands
+                        .iter()
+                        .map(|operand| {
+                            native_environment_component(function, &values, *operand)?.ok_or_else(
+                                || {
+                                    NativeJitError::InvalidControlFlow(format!(
+                                        "entry cleanup operand {} has no native environment component",
+                                        operand.as_u32()
+                                    ))
+                                },
+                            )
+                        })
+                        .collect::<NativeJitResult<Vec<_>>>()
+                })
+                .transpose()?
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let recursion_limit_exit = recursion_guard.then(|| {
             let block = builder.create_block();
             builder.set_cold_block(block);
             builder.append_block_param(block, types::I32);
+            for environment in &entry_cleanup_environments {
+                builder.append_block_param(block, builder.func.dfg.value_type(*environment));
+            }
             block
         });
+        let mut entry_depth = None;
         if let (Some(entry_body), Some(recursion_limit_exit)) = (entry_body, recursion_limit_exit) {
             builder.switch_to_block(block_for(&blocks, entry)?);
-            let enter = module.declare_func_in_func(declarations.recursion_enter, builder.func);
-            let call = builder.ins().call(enter, &[runtime_context]);
-            let status = builder.inst_results(call)[0];
-            let allowed = builder.ins().icmp_imm(IntCC::Equal, status, 0);
+            let trusted = MemFlagsData::trusted();
+            let pointer = module.target_config().pointer_type();
+            let depth = builder.ins().load(
+                pointer,
+                trusted,
+                runtime_context,
+                runtime::recursion_current_depth_offset(),
+            );
+            let limit = builder.ins().load(
+                pointer,
+                trusted,
+                runtime_context,
+                runtime::recursion_limit_offset(),
+            );
+            let exhausted = builder
+                .ins()
+                .icmp(IntCC::UnsignedGreaterThanOrEqual, depth, limit);
+            let status = builder
+                .ins()
+                .iconst(types::I32, i64::from(abi::STATUS_RECURSION_LIMIT));
+            let mut failure_arguments: SmallVec<[BlockArg; 6]> =
+                smallvec::smallvec![BlockArg::Value(status)];
+            failure_arguments.extend(
+                entry_cleanup_environments
+                    .iter()
+                    .copied()
+                    .map(BlockArg::Value),
+            );
             builder.ins().brif(
-                allowed,
+                exhausted,
+                recursion_limit_exit,
+                &failure_arguments,
                 entry_body,
                 &[],
-                recursion_limit_exit,
-                &[BlockArg::Value(status)],
             );
+            entry_depth = Some(depth);
         }
         let mut cleanup_landing_pads = CleanupLandingPads::default();
         let mut emission_order = Vec::with_capacity(function.blocks.len());
@@ -542,6 +576,36 @@ fn emit_function(
                 block_for(&blocks, old_block)?
             };
             builder.switch_to_block(native_block);
+            if old_block == entry
+                && let Some(depth) = entry_depth
+            {
+                let trusted = MemFlagsData::trusted();
+                let pointer = module.target_config().pointer_type();
+                let next_depth = builder.ins().iadd_imm(depth, 1);
+                builder.ins().store(
+                    trusted,
+                    next_depth,
+                    runtime_context,
+                    runtime::recursion_current_depth_offset(),
+                );
+                let maximum = builder.ins().load(
+                    pointer,
+                    trusted,
+                    runtime_context,
+                    runtime::recursion_maximum_depth_offset(),
+                );
+                let is_new_maximum =
+                    builder
+                        .ins()
+                        .icmp(IntCC::UnsignedGreaterThan, next_depth, maximum);
+                let maximum = builder.ins().select(is_new_maximum, next_depth, maximum);
+                builder.ins().store(
+                    trusted,
+                    maximum,
+                    runtime_context,
+                    runtime::recursion_maximum_depth_offset(),
+                );
+            }
             for instruction_id in &block.instructions {
                 let instruction = &function.instructions[*instruction_id];
                 emit_instruction(
@@ -604,8 +668,7 @@ fn emit_function(
         builder.switch_to_block(trap_exit);
         let status = builder.block_params(trap_exit)[0];
         if recursion_guard {
-            let leave = module.declare_func_in_func(declarations.recursion_leave, builder.func);
-            builder.ins().call(leave, &[runtime_context]);
+            emit_recursion_leave(&mut builder, runtime_context, module);
         }
         let trusted = MemFlagsData::trusted();
         builder.ins().store(
@@ -624,7 +687,27 @@ fn emit_function(
         builder.ins().return_(&[]);
         if let Some(recursion_limit_exit) = recursion_limit_exit {
             builder.switch_to_block(recursion_limit_exit);
-            let status = builder.block_params(recursion_limit_exit)[0];
+            let parameters = builder.block_params(recursion_limit_exit).to_vec();
+            let status = parameters[0];
+            if let Some(binding) = entry_cleanup {
+                let plan = &function.provenance_dataflow.cleanup_plans[binding.plan];
+                if plan.actions.len() != parameters.len().saturating_sub(1) {
+                    return Err(NativeJitError::InvalidControlFlow(
+                        "entry cleanup action/operand arity mismatch".into(),
+                    ));
+                }
+                let release = module.declare_func_in_func(declarations.rc_release, builder.func);
+                for (action, environment) in plan.actions.iter().zip(parameters.iter().skip(1)) {
+                    match action {
+                        BackendCleanupAction::ReleaseOwnedEnvironment => {
+                            builder
+                                .ins()
+                                .call(release, &[runtime_context, *environment]);
+                            audit.cleanup_releases += 1;
+                        }
+                    }
+                }
+            }
             builder.ins().store(
                 trusted,
                 status,
@@ -2117,8 +2200,7 @@ fn emit_terminator(
                     .store(trusted, *value, result_pointer, slot.offset);
             }
             if recursion_guard {
-                let leave = module.declare_func_in_func(declarations.recursion_leave, builder.func);
-                builder.ins().call(leave, &[runtime_context]);
+                emit_recursion_leave(builder, runtime_context, module);
             }
             builder.ins().return_(&[]);
         }
@@ -2230,6 +2312,27 @@ fn emit_terminator(
         }
     }
     Ok(())
+}
+
+fn emit_recursion_leave(
+    builder: &mut FunctionBuilder<'_>,
+    runtime_context: Value,
+    module: &JITModule,
+) {
+    let trusted = MemFlagsData::trusted();
+    let depth = builder.ins().load(
+        module.target_config().pointer_type(),
+        trusted,
+        runtime_context,
+        runtime::recursion_current_depth_offset(),
+    );
+    let next_depth = builder.ins().iadd_imm(depth, -1);
+    builder.ins().store(
+        trusted,
+        next_depth,
+        runtime_context,
+        runtime::recursion_current_depth_offset(),
+    );
 }
 
 fn zero_value(

@@ -130,6 +130,10 @@ pub struct BackendLegalFunction {
     /// backend consumes these tables; it never reconstructs ownership by
     /// walking already-emitted Cranelift values.
     pub provenance_dataflow: BackendProvenanceDataflow,
+    /// Ownership acquired from consumed ABI parameters before any fallible
+    /// prologue operation. Native entry guards use this precomputed binding;
+    /// they never infer cleanup obligations from physical parameter shapes.
+    pub entry_ownership: FunctionEntryOwnershipPlan,
     /// Explicit ownership intent copied from semantic LIR. Generated retain
     /// placement is validated against this table rather than inferred from
     /// use-def shape.
@@ -162,6 +166,7 @@ impl BackendLegalFunction {
             instructions: PrimaryMap::new(),
             values: PrimaryMap::new(),
             provenance_dataflow: BackendProvenanceDataflow::default(),
+            entry_ownership: FunctionEntryOwnershipPlan::default(),
             declared_edge_plans: Vec::new(),
             entry_block: None,
         })
@@ -211,6 +216,25 @@ pub struct BackendCleanupPlan {
 pub struct CleanupBinding {
     pub plan: CleanupPlanId,
     pub operands: Box<[BackendValueId]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EntryOwnershipBinding {
+    /// Logical ABI parameter ordinal, excluding native-only result/runtime
+    /// parameters.
+    pub parameter: u16,
+    /// Physical component carrying the managed environment pointer.
+    pub component: u16,
+    pub atom: OwnershipAtomId,
+    pub convention: ParameterOwnership,
+    /// Backend-legal entry value supplying the cleanup operand.
+    pub value: BackendValueId,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FunctionEntryOwnershipPlan {
+    pub parameters: Box<[EntryOwnershipBinding]>,
+    pub initial_cleanup: Option<CleanupBinding>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1250,6 +1274,60 @@ impl BackendLegalValidator {
             "entry block has no finalized provenance frame"
         );
 
+        for binding in function.entry_ownership.parameters.iter() {
+            let parameter = function
+                .physical_abi
+                .params
+                .get(usize::from(binding.parameter))
+                .ok_or_else(|| anyhow::anyhow!("entry ownership parameter is out of range"))?;
+            let component = parameter
+                .components
+                .get(usize::from(binding.component))
+                .ok_or_else(|| anyhow::anyhow!("entry ownership component is out of range"))?;
+            anyhow::ensure!(
+                binding.convention == ParameterOwnership::Consumed
+                    && parameter.ownership == ParameterOwnership::Consumed,
+                "entry ownership binding is not consumed"
+            );
+            anyhow::ensure!(
+                component.ty == LirType::EnvironmentRef,
+                "entry cleanup component is not an environment reference"
+            );
+            anyhow::ensure!(
+                function.blocks[entry]
+                    .params
+                    .get(usize::from(binding.parameter))
+                    .copied()
+                    == Some(binding.value),
+                "entry ownership binding does not reference its ABI parameter"
+            );
+            anyhow::ensure!(
+                function.values[binding.value].ownership_atom.expand() == Some(binding.atom)
+                    && matches!(
+                        function.values[binding.value].ownership,
+                        ValueOwnership::Owned { .. }
+                    ),
+                "entry ownership binding does not identify an owned atom"
+            );
+        }
+        let expected_entry_operands = function
+            .entry_ownership
+            .parameters
+            .iter()
+            .rev()
+            .map(|binding| binding.value)
+            .collect::<Vec<_>>();
+        match &function.entry_ownership.initial_cleanup {
+            Some(binding) => anyhow::ensure!(
+                binding.operands.as_ref() == expected_entry_operands.as_slice(),
+                "initial cleanup binding does not exactly cover consumed entry atoms"
+            ),
+            None => anyhow::ensure!(
+                expected_entry_operands.is_empty(),
+                "consumed managed entry atoms have no initial cleanup binding"
+            ),
+        }
+
         for (plan_id, plan) in function.provenance_dataflow.cleanup_plans.iter() {
             anyhow::ensure!(
                 !plan.actions.is_empty(),
@@ -1269,6 +1347,7 @@ impl BackendLegalValidator {
                     .iter()
                     .map(|(_, binding)| binding),
             )
+            .chain(std::iter::once(&function.entry_ownership.initial_cleanup))
         {
             let Some(binding) = binding else {
                 continue;

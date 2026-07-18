@@ -72,12 +72,29 @@ pub struct NativeRuntimeState {
     pub live_roots: usize,
     pub maximum_observed_drop_depth: usize,
     pub maximum_observed_recursion_depth: usize,
+    pub current_recursion_depth: usize,
     allocations_before_failure: Option<usize>,
     next_object_ordinal: u32,
     current_drop_depth: usize,
     debug_drop_depth_limit: Option<usize>,
-    current_recursion_depth: usize,
-    debug_recursion_limit: Option<usize>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct NativeRecursionState {
+    current_depth: usize,
+    limit: usize,
+    maximum_observed_depth: usize,
+}
+
+impl Default for NativeRecursionState {
+    fn default() -> Self {
+        Self {
+            current_depth: 0,
+            limit: usize::MAX,
+            maximum_observed_depth: 0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +122,12 @@ struct ObjectRecord {
 
 /// Opaque, artifact-owned state passed through the backend-only native ABI.
 /// All mutation occurs on the artifact's single host thread.
+#[repr(C)]
 pub(crate) struct NativeRuntimeContext {
+    /// Fixed-layout fields accessed directly by debug native prologues. Keep
+    /// this first and expose offsets through the accessors below rather than
+    /// duplicating Rust-layout assumptions in the emitter.
+    recursion: UnsafeCell<NativeRecursionState>,
     descriptors: Box<[NativeRcDescriptor]>,
     state: UnsafeCell<NativeRuntimeState>,
     objects: UnsafeCell<HashMap<usize, ObjectRecord>>,
@@ -128,6 +150,7 @@ impl NativeRuntimeContext {
             .collect::<Vec<_>>()
             .into_boxed_slice();
         Self {
+            recursion: UnsafeCell::new(NativeRecursionState::default()),
             descriptors,
             state: UnsafeCell::new(NativeRuntimeState::default()),
             objects: UnsafeCell::new(HashMap::new()),
@@ -138,7 +161,11 @@ impl NativeRuntimeContext {
     }
 
     pub(crate) fn snapshot(&self) -> NativeRuntimeState {
-        unsafe { (&*self.state.get()).clone() }
+        let mut snapshot = unsafe { (&*self.state.get()).clone() };
+        let recursion = unsafe { *self.recursion.get() };
+        snapshot.current_recursion_depth = recursion.current_depth;
+        snapshot.maximum_observed_recursion_depth = recursion.maximum_observed_depth;
+        snapshot
     }
 
     pub(crate) fn fail_next_allocation(&self) {
@@ -173,7 +200,7 @@ impl NativeRuntimeContext {
     }
 
     pub(crate) fn set_debug_recursion_limit(&self, limit: Option<usize>) {
-        unsafe { (*self.state.get()).debug_recursion_limit = limit };
+        unsafe { (*self.recursion.get()).limit = limit.unwrap_or(usize::MAX) };
     }
 
     #[cfg(test)]
@@ -228,6 +255,16 @@ impl NativeRuntimeContext {
             state.live_roots -= 1;
         }
         unsafe { release(self as *const Self as *mut Self, environment as *mut u8) };
+    }
+
+    /// Transfer a host root into a consumed native parameter without changing
+    /// the underlying reference count. The callee now owns that obligation.
+    pub(crate) fn transfer_root(&self, environment: usize) {
+        let state = unsafe { &mut *self.state.get() };
+        if state.live_roots == 0 || !unsafe { &*self.objects.get() }.contains_key(&environment) {
+            invariant_failure();
+        }
+        state.live_roots -= 1;
     }
 
     unsafe fn allocate(&mut self, descriptor_id: u32) -> *mut u8 {
@@ -307,35 +344,28 @@ impl NativeRuntimeContext {
     }
 }
 
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn recursion_enter(runtime: *mut NativeRuntimeContext) -> i32 {
-    let Some(runtime) = (unsafe { runtime.as_mut() }) else {
-        invariant_failure();
-    };
-    let state = unsafe { &mut *runtime.state.get() };
-    if state
-        .debug_recursion_limit
-        .is_some_and(|limit| state.current_recursion_depth >= limit)
-    {
-        return super::abi::STATUS_RECURSION_LIMIT;
-    }
-    state.current_recursion_depth += 1;
-    state.maximum_observed_recursion_depth = state
-        .maximum_observed_recursion_depth
-        .max(state.current_recursion_depth);
-    super::abi::STATUS_OK
+pub(crate) fn recursion_current_depth_offset() -> i32 {
+    i32::try_from(
+        std::mem::offset_of!(NativeRuntimeContext, recursion)
+            + std::mem::offset_of!(NativeRecursionState, current_depth),
+    )
+    .expect("native recursion depth offset exceeds i32")
 }
 
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn recursion_leave(runtime: *mut NativeRuntimeContext) {
-    let Some(runtime) = (unsafe { runtime.as_mut() }) else {
-        invariant_failure();
-    };
-    let state = unsafe { &mut *runtime.state.get() };
-    if state.current_recursion_depth == 0 {
-        invariant_failure();
-    }
-    state.current_recursion_depth -= 1;
+pub(crate) fn recursion_limit_offset() -> i32 {
+    i32::try_from(
+        std::mem::offset_of!(NativeRuntimeContext, recursion)
+            + std::mem::offset_of!(NativeRecursionState, limit),
+    )
+    .expect("native recursion limit offset exceeds i32")
+}
+
+pub(crate) fn recursion_maximum_depth_offset() -> i32 {
+    i32::try_from(
+        std::mem::offset_of!(NativeRuntimeContext, recursion)
+            + std::mem::offset_of!(NativeRecursionState, maximum_observed_depth),
+    )
+    .expect("native recursion maximum offset exceeds i32")
 }
 
 impl Drop for NativeRuntimeContext {
@@ -621,6 +651,7 @@ mod tests {
 
     fn context(descriptors: Vec<NativeRcDescriptor>) -> Box<NativeRuntimeContext> {
         Box::new(NativeRuntimeContext {
+            recursion: UnsafeCell::new(NativeRecursionState::default()),
             descriptors: descriptors.into_boxed_slice(),
             state: UnsafeCell::new(NativeRuntimeState::default()),
             objects: UnsafeCell::new(HashMap::new()),

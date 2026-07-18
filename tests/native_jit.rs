@@ -1965,7 +1965,8 @@ fn lower_mutual_parity() -> (
 fn jit_double_plus_one_matches_interpreter() {
     let (artifact, entry) = differential("double_plus_one", &[vec![4]], &[9]);
     let clif = artifact.clif(entry).unwrap();
-    assert!(clif.find("imul").unwrap() < clif.find("iadd").unwrap());
+    let multiply = clif.find("imul").unwrap();
+    assert!(clif[multiply..].contains("iadd"));
 }
 
 #[test]
@@ -2177,6 +2178,89 @@ fn jit_recursion_limit_returns_status_without_touching_the_host_result() {
         artifact.invoke(even, &[NativeScalar::I64(10)]).unwrap(),
         ExecutionOutcome::Returned(vec![NativeScalar::I64(1)])
     );
+}
+
+#[test]
+fn jit_entry_guard_cleans_an_explicitly_consumed_callable_parameter() {
+    let module = lower("wrap_consume");
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let factory = legal
+        .functions
+        .iter()
+        .find(|(_, function)| function.name == "make_adder")
+        .map(|(function, _)| function)
+        .unwrap();
+    let consumer_initializer = legal
+        .functions
+        .iter()
+        .find(|(_, function)| function.name == "wrap_consume")
+        .map(|(function, _)| function)
+        .unwrap();
+    let plan = legal
+        .functions
+        .values()
+        .map(|function| &function.entry_ownership)
+        .find(|plan| !plan.parameters.is_empty())
+        .expect("wrap_consume lowering has no consumed callable entry plan");
+    assert_eq!(plan.parameters.len(), 1);
+    assert_eq!(plan.parameters[0].component, 1);
+    assert_eq!(
+        plan.parameters[0].convention,
+        Loom::lir::types::ParameterOwnership::Consumed
+    );
+    assert_eq!(plan.initial_cleanup.as_ref().unwrap().operands.len(), 1);
+
+    let artifact = native_jit::compile(legal).unwrap();
+    let factory = match artifact.create_closure(factory, &[]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("factory initializer trapped: {trap:?}"),
+    };
+    let inner = match factory.invoke_closure(&[NativeScalar::I64(5)]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("inner factory trapped: {trap:?}"),
+    };
+    let consumer = match artifact.create_closure(consumer_initializer, &[]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("consumer initializer trapped: {trap:?}"),
+    };
+    assert!(
+        consumer
+            .invoke_closure_with_arguments(&[NativeArgument::Closure(&inner)])
+            .is_err(),
+        "a borrowed host handle must not silently satisfy a consumed parameter"
+    );
+    artifact.set_debug_recursion_limit(Some(0));
+    assert!(matches!(
+        consumer
+            .invoke_closure_with_arguments(&[NativeArgument::ConsumedClosure(&inner)])
+            .unwrap(),
+        NativeClosureOutcome::Trapped(NativeTrapCode::RecursionLimit)
+    ));
+    artifact.set_debug_recursion_limit(None);
+
+    let state = artifact.runtime_state();
+    assert_eq!(
+        state
+            .events
+            .iter()
+            .filter(|event| matches!(event, NormalizedOwnershipEvent::Release { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(state.maximum_observed_recursion_depth, 1);
+    assert_eq!(state.current_recursion_depth, 0);
+    assert_eq!(state.live_objects, 0);
+    assert_eq!(state.live_roots, 0);
+    assert!(inner.invoke(&[NativeScalar::I64(3)]).is_err());
+    drop(inner);
+    drop(consumer);
+    drop(factory);
+    assert_eq!(artifact.runtime_state().live_objects, 0);
 }
 
 #[test]
