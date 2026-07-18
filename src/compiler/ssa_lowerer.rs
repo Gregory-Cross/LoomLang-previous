@@ -2068,6 +2068,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
     fn resolve_callable_definition(&self, morphism: MonoCatId) -> Option<DefId> {
         match self.mono.module.graph.get_node(morphism)? {
             MonoCatNode::CatCurry { func, .. } | MonoCatNode::CatFix { func } => Some(*func),
+            MonoCatNode::CatCurrentClosure => Some(self.definition),
             MonoCatNode::CatConstant(name) => self
                 .mono
                 .module
@@ -2260,17 +2261,30 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             }
             MonoCatNode::CatEval { closure, arguments } => {
                 let callable_definition = self.resolve_callable_definition(*closure);
+                let current_recursive_call = matches!(
+                    self.mono.module.graph.get_node(*closure),
+                    Some(MonoCatNode::CatCurrentClosure)
+                );
 
                 // A direct function is a static callable, not a zero-argument
                 // initializer and not a closure environment. Lower its complete
                 // argument bundle through the same ABI marshaller as every
                 // other direct call.
-                if callable_definition.is_some_and(|definition| {
-                    self.mono.module.definitions[definition].kind == DefinitionKind::Function
-                }) {
+                if current_recursive_call
+                    || callable_definition.is_some_and(|definition| {
+                        self.mono.module.definitions[definition].kind == DefinitionKind::Function
+                    })
+                {
                     let callable_definition = callable_definition.unwrap();
                     let mut args_block = block;
                     let mut argument_values = smallvec::SmallVec::new();
+                    if current_recursive_call {
+                        argument_values.push(*input.values.first().ok_or_else(|| {
+                            LoweringError::Internal(
+                                "recursive closure call has no current environment".into(),
+                            )
+                        })?);
+                    }
                     for argument in arguments {
                         let FlowResult::Continues {
                             block: next_block,
@@ -2282,7 +2296,11 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         args_block = next_block;
                         argument_values.extend(value.values);
                     }
-                    let argument_representation = self.bundle_representation(&argument_values);
+                    let argument_representation = if current_recursive_call {
+                        input.representation
+                    } else {
+                        self.bundle_representation(&argument_values)
+                    };
                     let args_value = self.new_bundle(argument_values, argument_representation);
                     let marshalled = self.marshal_call_arguments(
                         self.definition,
@@ -2457,6 +2475,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     block: current_block,
                     value: final_bundle,
                 })
+            }
+            MonoCatNode::CatCurrentClosure => {
+                Err(LoweringError::UnsupportedDynamicRecursiveClosure)
             }
             MonoCatNode::CatIdentity => Ok(FlowResult::Continues {
                 block,

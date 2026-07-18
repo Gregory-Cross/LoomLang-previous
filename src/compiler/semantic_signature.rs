@@ -417,6 +417,19 @@ impl<'a> Derivation<'a> {
 
         let result = match node {
             MonoCatNode::CatIdentity => input,
+            MonoCatNode::CatCurrentClosure => {
+                let exposed = self.expose_environment(input);
+                let environment = self.solver.fresh();
+                let argument = self.solver.fresh();
+                self.solver.unify(
+                    exposed,
+                    SemanticType::Product(vec![environment, argument.clone()]),
+                )?;
+                SemanticType::Callable {
+                    domain: Box::new(argument),
+                    codomain: Box::new(self.solver.fresh()),
+                }
+            }
             MonoCatNode::CatCompose { outer, inner } => {
                 let intermediate = self.infer_node(inner, input, stack)?;
                 self.infer_node(outer, intermediate, stack)?

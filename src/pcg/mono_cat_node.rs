@@ -80,6 +80,11 @@ pub enum MonoCatNode {
     /// Fixed point / Recursion (fix f)
     CatFix { func: DefId },
 
+    /// The complete callable currently executing this closure definition.
+    /// Lowering reuses the borrowed hidden environment while attaching this
+    /// definition's exact callable representation identity.
+    CatCurrentClosure,
+
     /// Tail recursion / Loop (tailrec f)
     CatTailRec { func: DefId },
 

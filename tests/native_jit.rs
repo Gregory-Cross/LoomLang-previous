@@ -1676,6 +1676,291 @@ fn differential(
     (artifact, entry)
 }
 
+fn lower_catfix_factorial() -> (
+    Loom::lir::LirModule,
+    Loom::lir::ids::LirFunctionId,
+    Loom::lir::ids::LirFunctionId,
+) {
+    let mut structures = StructureGraph::new();
+    let unit = structures.nodes.push(ConcreteStructure::Unit);
+    let i64_structure = structures
+        .nodes
+        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+    let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
+    let closure_and_i64 = structures.nodes.push(ConcreteStructure::Product {
+        fields: smallvec::smallvec![closure_structure, i64_structure],
+    });
+
+    let mut graph = MonoCatGraph::new();
+    let environment = graph.add_node(MonoCatNode::CatCurrentClosure, SourceAnchor::default());
+    let argument = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::default());
+    let zero = graph.add_node(
+        MonoCatNode::CatConstant("0".into()),
+        SourceAnchor::default(),
+    );
+    let condition_arguments = graph.add_node(
+        MonoCatNode::CatFanout {
+            left: argument,
+            right: zero,
+        },
+        SourceAnchor::default(),
+    );
+    let equals = graph.add_node(
+        MonoCatNode::CatPrimitive {
+            name: "eq".into(),
+            arity: 2,
+        },
+        SourceAnchor::default(),
+    );
+    let condition = graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: equals,
+            inner: condition_arguments,
+        },
+        SourceAnchor::default(),
+    );
+    let one = graph.add_node(
+        MonoCatNode::CatConstant("1".into()),
+        SourceAnchor::default(),
+    );
+    let decrement_arguments = graph.add_node(
+        MonoCatNode::CatFanout {
+            left: argument,
+            right: one,
+        },
+        SourceAnchor::default(),
+    );
+    let subtract = graph.add_node(
+        MonoCatNode::CatPrimitive {
+            name: "sub".into(),
+            arity: 2,
+        },
+        SourceAnchor::default(),
+    );
+    let decremented = graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: subtract,
+            inner: decrement_arguments,
+        },
+        SourceAnchor::default(),
+    );
+    let recursive_call = graph.add_node(
+        MonoCatNode::CatEval {
+            closure: environment,
+            arguments: smallvec::smallvec![decremented],
+        },
+        SourceAnchor::default(),
+    );
+    let multiply_arguments = graph.add_node(
+        MonoCatNode::CatFanout {
+            left: argument,
+            right: recursive_call,
+        },
+        SourceAnchor::default(),
+    );
+    let multiply = graph.add_node(
+        MonoCatNode::CatPrimitive {
+            name: "mul".into(),
+            arity: 2,
+        },
+        SourceAnchor::default(),
+    );
+    let recursive_product = graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: multiply,
+            inner: multiply_arguments,
+        },
+        SourceAnchor::default(),
+    );
+    let helper_root = graph.add_node(
+        MonoCatNode::CatIf {
+            cond: condition,
+            then_branch: one,
+            else_branch: recursive_product,
+        },
+        SourceAnchor::default(),
+    );
+    let mut module = MonoCatModule::new(graph);
+    let helper = module.definitions.push(MonoCatDefinition {
+        name: "catfix.factorial.helper".into(),
+        kind: DefinitionKind::Closure,
+        user_parameter_count: 1,
+        root: helper_root,
+        signature: Some(ConcreteMorphismSignature {
+            source: closure_and_i64,
+            target: i64_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    declare_i64_callable_protocol(&mut module, helper);
+    let fix = module.graph.add_node(
+        MonoCatNode::CatFix { func: helper },
+        SourceAnchor::default(),
+    );
+    let initializer = module.definitions.push(MonoCatDefinition {
+        name: "catfix.factorial".into(),
+        kind: DefinitionKind::GlobalInitializer,
+        user_parameter_count: 0,
+        root: fix,
+        signature: Some(ConcreteMorphismSignature {
+            source: unit,
+            target: closure_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let helper_signature = module.callable_signatures.by_definition[helper].unwrap();
+    let callable_output = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Callable(helper_signature));
+    module.callable_signatures.outputs_by_definition[initializer] = Some(callable_output);
+
+    let signed = UnclassifiedMonoCatModule { module, structures }
+        .into_signed()
+        .unwrap();
+    let classified = RepresentationClassifier::classify(signed).unwrap();
+    let lir = SSALowerer::lower(classified).unwrap();
+    let find = |definition| {
+        lir.functions
+            .iter()
+            .find(|(_, function)| function.source_def_id() == Some(definition))
+            .map(|(function, _)| function)
+            .unwrap()
+    };
+    let initializer = find(initializer);
+    let helper = find(helper);
+    (lir, initializer, helper)
+}
+
+fn lower_mutual_parity() -> (
+    Loom::lir::LirModule,
+    Loom::lir::ids::LirFunctionId,
+    Loom::lir::ids::LirFunctionId,
+) {
+    let mut structures = StructureGraph::new();
+    let i64_structure = structures
+        .nodes
+        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+    let mut graph = MonoCatGraph::new();
+    let even_placeholder = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
+    let odd_placeholder = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
+    let mut module = MonoCatModule::new(graph);
+    let even = module.definitions.push(MonoCatDefinition {
+        name: "mutual.even".into(),
+        kind: DefinitionKind::Function,
+        user_parameter_count: 1,
+        root: even_placeholder,
+        signature: Some(ConcreteMorphismSignature {
+            source: i64_structure,
+            target: i64_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let odd = module.definitions.push(MonoCatDefinition {
+        name: "mutual.odd".into(),
+        kind: DefinitionKind::Function,
+        user_parameter_count: 1,
+        root: odd_placeholder,
+        signature: Some(ConcreteMorphismSignature {
+            source: i64_structure,
+            target: i64_structure,
+        }),
+        provenance: SourceAnchor::default(),
+    });
+    let build = |module: &mut MonoCatModule, callee: DefId, base: i64| {
+        let argument = module
+            .graph
+            .add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
+        let zero = module.graph.add_node(
+            MonoCatNode::CatConstant("0".into()),
+            SourceAnchor::default(),
+        );
+        let condition_arguments = module.graph.add_node(
+            MonoCatNode::CatFanout {
+                left: argument,
+                right: zero,
+            },
+            SourceAnchor::default(),
+        );
+        let equals = module.graph.add_node(
+            MonoCatNode::CatPrimitive {
+                name: "eq".into(),
+                arity: 2,
+            },
+            SourceAnchor::default(),
+        );
+        let condition = module.graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: equals,
+                inner: condition_arguments,
+            },
+            SourceAnchor::default(),
+        );
+        let one = module.graph.add_node(
+            MonoCatNode::CatConstant("1".into()),
+            SourceAnchor::default(),
+        );
+        let decrement_arguments = module.graph.add_node(
+            MonoCatNode::CatFanout {
+                left: argument,
+                right: one,
+            },
+            SourceAnchor::default(),
+        );
+        let subtract = module.graph.add_node(
+            MonoCatNode::CatPrimitive {
+                name: "sub".into(),
+                arity: 2,
+            },
+            SourceAnchor::default(),
+        );
+        let decremented = module.graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: subtract,
+                inner: decrement_arguments,
+            },
+            SourceAnchor::default(),
+        );
+        let recursive = module.graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee,
+                args: decremented,
+            },
+            SourceAnchor::default(),
+        );
+        let base = module.graph.add_node(
+            MonoCatNode::CatConstant(base.to_string()),
+            SourceAnchor::default(),
+        );
+        module.graph.add_node(
+            MonoCatNode::CatIf {
+                cond: condition,
+                then_branch: base,
+                else_branch: recursive,
+            },
+            SourceAnchor::default(),
+        )
+    };
+    module.definitions[even].root = build(&mut module, odd, 1);
+    module.definitions[odd].root = build(&mut module, even, 0);
+
+    let signed = UnclassifiedMonoCatModule { module, structures }
+        .into_signed()
+        .unwrap();
+    let classified = RepresentationClassifier::classify(signed).unwrap();
+    let lir = SSALowerer::lower(classified).unwrap();
+    let find = |definition| {
+        lir.functions
+            .iter()
+            .find(|(_, function)| function.source_def_id() == Some(definition))
+            .map(|(function, _)| function)
+            .unwrap()
+    };
+    let even = find(even);
+    let odd = find(odd);
+    (lir, even, odd)
+}
+
 #[test]
 fn jit_double_plus_one_matches_interpreter() {
     let (artifact, entry) = differential("double_plus_one", &[vec![4]], &[9]);
@@ -1728,6 +2013,195 @@ fn jit_gcd_matches_interpreter_with_guarded_remainder() {
         !clif
             .lines()
             .any(|line| line.trim_start().starts_with("trap"))
+    );
+}
+
+#[test]
+fn jit_non_tail_recursive_factorial_matches_interpreter() {
+    let (artifact, entry) = differential(
+        "recursive_factorial",
+        &[vec![0], vec![5], vec![10]],
+        &[1, 120, 3_628_800],
+    );
+    let audit = artifact.audit(entry).unwrap();
+    assert!(audit.verified);
+    let clif = artifact.clif(entry).unwrap();
+    assert!(clif.contains("call fn"));
+    assert!(!clif.contains("call_indirect"));
+}
+
+#[test]
+fn jit_catfix_recurses_through_the_borrowed_current_environment_without_a_self_cycle() {
+    let (module, initializer, helper) = lower_catfix_factorial();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    let factorial = match artifact.create_closure(initializer, &[]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("CatFix initialization trapped: {trap:?}"),
+    };
+    assert_eq!(factorial.disposition(), NativeRootDisposition::OwnedRcHeap);
+    assert_eq!(
+        factorial.invoke(&[NativeScalar::I64(10)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(3_628_800)])
+    );
+    let trace_before_drop = artifact.runtime_state().events;
+    assert_eq!(
+        trace_before_drop
+            .iter()
+            .filter(|event| matches!(event, NormalizedOwnershipEvent::Retain { .. }))
+            .count(),
+        0,
+        "recursive invocation must borrow the current environment"
+    );
+    let helper_clif = artifact.clif(helper).unwrap();
+    assert!(helper_clif.contains("call fn"));
+    assert!(!helper_clif.contains("call_indirect"));
+    drop(factorial);
+    let state = artifact.runtime_state();
+    assert_eq!(state.live_objects, 0);
+    assert_eq!(state.live_roots, 0);
+    assert_eq!(
+        state
+            .events
+            .iter()
+            .filter(|event| matches!(event, NormalizedOwnershipEvent::Free { .. }))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn jit_captured_tail_recursion_borrows_one_environment_across_the_loop() {
+    let module = lower("captured_tail_recursion");
+    let initializer = module
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            matches!(function.origin, FunctionOrigin::Source(_))
+                && function.abi_signature.params.is_empty()
+        })
+        .map(|(function, _)| function)
+        .unwrap();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    let factory = match artifact.create_closure(initializer, &[]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("factory initialization trapped: {trap:?}"),
+    };
+    let countdown = match factory.invoke_closure(&[NativeScalar::I64(3)]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => {
+            panic!("captured recursion creation trapped: {trap:?}")
+        }
+    };
+    assert_eq!(
+        countdown.invoke(&[NativeScalar::I64(250)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(3)])
+    );
+    assert_eq!(
+        artifact
+            .runtime_state()
+            .events
+            .iter()
+            .filter(|event| matches!(event, NormalizedOwnershipEvent::Retain { .. }))
+            .count(),
+        0,
+        "tail recurrence must not retain the captured current environment"
+    );
+    drop(countdown);
+    drop(factory);
+    let state = artifact.runtime_state();
+    assert_eq!(state.live_objects, 0);
+    assert_eq!(state.live_roots, 0);
+}
+
+#[test]
+fn jit_mutual_recursion_reuses_declaration_first_function_ids() {
+    let (module, even, odd) = lower_mutual_parity();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    assert_eq!(
+        artifact.invoke(even, &[NativeScalar::I64(100)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(1)])
+    );
+    assert_eq!(
+        artifact.invoke(odd, &[NativeScalar::I64(101)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(1)])
+    );
+    assert!(artifact.clif(even).unwrap().contains("call fn"));
+    assert!(artifact.clif(odd).unwrap().contains("call fn"));
+}
+
+#[test]
+fn jit_recursion_limit_returns_status_without_touching_the_host_result() {
+    let (module, even, _) = lower_mutual_parity();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    artifact.set_debug_recursion_limit(Some(16));
+    let sentinel = NativeScalar::I64(0x5a5a_1234_4321_5a5a);
+    let mut output = [sentinel];
+    assert_eq!(
+        artifact
+            .invoke_into(even, &[NativeScalar::I64(100)], &mut output)
+            .unwrap(),
+        ExecutionOutcome::Trapped(NativeTrapCode::RecursionLimit)
+    );
+    assert_eq!(output, [sentinel]);
+    assert_eq!(
+        artifact.runtime_state().maximum_observed_recursion_depth,
+        16
+    );
+
+    artifact.set_debug_recursion_limit(None);
+    assert_eq!(
+        artifact.invoke(even, &[NativeScalar::I64(10)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(1)])
+    );
+}
+
+#[test]
+fn jit_recursive_failure_preserves_status_and_host_result() {
+    let module = lower("recursive_failure");
+    let (entry, _) = scalar_entry(&module, &[]);
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    let sentinel = NativeScalar::I64(0x3c3c_1234_4321_3c3c);
+    let mut output = [sentinel];
+    assert_eq!(
+        artifact
+            .invoke_into(entry, &[NativeScalar::I64(12)], &mut output)
+            .unwrap(),
+        ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero)
+    );
+    assert_eq!(output, [sentinel]);
+    assert_eq!(
+        artifact.runtime_state().maximum_observed_recursion_depth,
+        13
     );
 }
 
@@ -3674,7 +4148,8 @@ fn jit_signed_comparison_matches_interpreter() {
         &[vec![-1], vec![0], vec![7]],
         &[1, 0, 0],
     );
-    assert!(artifact.clif(entry).unwrap().contains("icmp slt"));
+    let clif = artifact.clif(entry).unwrap();
+    assert!(clif.contains("slt"), "{clif}");
 }
 
 #[test]

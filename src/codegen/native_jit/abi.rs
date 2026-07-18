@@ -15,6 +15,7 @@ pub(crate) const STATUS_OK: i32 = 0;
 pub(crate) const STATUS_INTEGER_DIVISION_BY_ZERO: i32 = 1;
 pub(crate) const STATUS_SIGNED_DIVISION_OVERFLOW: i32 = 2;
 pub(crate) const STATUS_OUT_OF_MEMORY: i32 = 3;
+pub(crate) const STATUS_RECURSION_LIMIT: i32 = 4;
 pub(crate) const STATUS_USER_BASE: i32 = 0x100;
 
 /// The native-only adaptation of one backend-legal function ABI.

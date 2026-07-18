@@ -71,10 +71,13 @@ pub struct NativeRuntimeState {
     pub live_objects: usize,
     pub live_roots: usize,
     pub maximum_observed_drop_depth: usize,
+    pub maximum_observed_recursion_depth: usize,
     allocations_before_failure: Option<usize>,
     next_object_ordinal: u32,
     current_drop_depth: usize,
     debug_drop_depth_limit: Option<usize>,
+    current_recursion_depth: usize,
+    debug_recursion_limit: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,6 +170,10 @@ impl NativeRuntimeContext {
 
     pub(crate) fn set_debug_drop_depth_limit(&self, limit: Option<usize>) {
         unsafe { (*self.state.get()).debug_drop_depth_limit = limit };
+    }
+
+    pub(crate) fn set_debug_recursion_limit(&self, limit: Option<usize>) {
+        unsafe { (*self.state.get()).debug_recursion_limit = limit };
     }
 
     #[cfg(test)]
@@ -298,6 +305,37 @@ impl NativeRuntimeContext {
         });
         payload
     }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn recursion_enter(runtime: *mut NativeRuntimeContext) -> i32 {
+    let Some(runtime) = (unsafe { runtime.as_mut() }) else {
+        invariant_failure();
+    };
+    let state = unsafe { &mut *runtime.state.get() };
+    if state
+        .debug_recursion_limit
+        .is_some_and(|limit| state.current_recursion_depth >= limit)
+    {
+        return super::abi::STATUS_RECURSION_LIMIT;
+    }
+    state.current_recursion_depth += 1;
+    state.maximum_observed_recursion_depth = state
+        .maximum_observed_recursion_depth
+        .max(state.current_recursion_depth);
+    super::abi::STATUS_OK
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn recursion_leave(runtime: *mut NativeRuntimeContext) {
+    let Some(runtime) = (unsafe { runtime.as_mut() }) else {
+        invariant_failure();
+    };
+    let state = unsafe { &mut *runtime.state.get() };
+    if state.current_recursion_depth == 0 {
+        invariant_failure();
+    }
+    state.current_recursion_depth -= 1;
 }
 
 impl Drop for NativeRuntimeContext {

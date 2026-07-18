@@ -230,6 +230,8 @@ impl Monomorphizer {
                 MonoCatNode::CatFix { func: def_id }
             }
 
+            CatNode::CurrentClosure => MonoCatNode::CatCurrentClosure,
+
             CatNode::Iterate {
                 step,
                 capture_components,

@@ -271,6 +271,14 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
         "loom_abort_invalid_sum_tag",
         runtime::abort_invalid_sum_tag as *const u8,
     );
+    jit_builder.symbol(
+        "loom_recursion_enter",
+        runtime::recursion_enter as *const u8,
+    );
+    jit_builder.symbol(
+        "loom_recursion_leave",
+        runtime::recursion_leave as *const u8,
+    );
     let mut pending = PendingJitModule::new(JITModule::new(jit_builder));
     let declarations = NativeDeclarations::declare(&source, pending.get_mut())?;
     declarations.define_static_data(pending.get_mut())?;
@@ -489,13 +497,50 @@ fn emit_function(
         let runtime_context = builder.block_params(block_for(&blocks, entry)?)[1];
         let trap_exit = builder.create_block();
         builder.append_block_param(trap_exit, types::I32);
+        // A recursion-limit failure occurs before the LIR body acquires any
+        // obligations. Until entry cleanup is representable as an explicit
+        // binding, only functions whose consumed parameters are ownership-
+        // trivial or immortal are eligible for the debug guard.
+        let recursion_guard = cfg!(debug_assertions)
+            && function.abi_signature.params.iter().all(|parameter| {
+                parameter.ownership != crate::lir::types::ParameterOwnership::Consumed
+                    || matches!(
+                        source.representations[parameter.representation].ownership,
+                        crate::lir::module::OwnershipClass::Trivial
+                    )
+            });
+        let entry_body = recursion_guard.then(|| builder.create_block());
+        let recursion_limit_exit = recursion_guard.then(|| {
+            let block = builder.create_block();
+            builder.set_cold_block(block);
+            builder.append_block_param(block, types::I32);
+            block
+        });
+        if let (Some(entry_body), Some(recursion_limit_exit)) = (entry_body, recursion_limit_exit) {
+            builder.switch_to_block(block_for(&blocks, entry)?);
+            let enter = module.declare_func_in_func(declarations.recursion_enter, builder.func);
+            let call = builder.ins().call(enter, &[runtime_context]);
+            let status = builder.inst_results(call)[0];
+            let allowed = builder.ins().icmp_imm(IntCC::Equal, status, 0);
+            builder.ins().brif(
+                allowed,
+                entry_body,
+                &[],
+                recursion_limit_exit,
+                &[BlockArg::Value(status)],
+            );
+        }
         let mut cleanup_landing_pads = CleanupLandingPads::default();
         let mut emission_order = Vec::with_capacity(function.blocks.len());
         emission_order.push(entry);
         emission_order.extend(function.blocks.keys().filter(|block| *block != entry));
         for old_block in emission_order {
             let block = &function.blocks[old_block];
-            let native_block = block_for(&blocks, old_block)?;
+            let native_block = if old_block == entry {
+                entry_body.unwrap_or(block_for(&blocks, old_block)?)
+            } else {
+                block_for(&blocks, old_block)?
+            };
             builder.switch_to_block(native_block);
             for instruction_id in &block.instructions {
                 let instruction = &function.instructions[*instruction_id];
@@ -537,6 +582,7 @@ fn emit_function(
                 runtime_context,
                 function.provenance_dataflow.terminator_cleanup[old_block].as_ref(),
                 &mut cleanup_landing_pads,
+                recursion_guard,
             )?;
         }
         if !frame.active_stack_environments.is_empty() {
@@ -557,6 +603,10 @@ fn emit_function(
         )?;
         builder.switch_to_block(trap_exit);
         let status = builder.block_params(trap_exit)[0];
+        if recursion_guard {
+            let leave = module.declare_func_in_func(declarations.recursion_leave, builder.func);
+            builder.ins().call(leave, &[runtime_context]);
+        }
         let trusted = MemFlagsData::trusted();
         builder.ins().store(
             trusted,
@@ -572,6 +622,23 @@ fn emit_function(
                 .store(trusted, zero, result_pointer, slot.offset);
         }
         builder.ins().return_(&[]);
+        if let Some(recursion_limit_exit) = recursion_limit_exit {
+            builder.switch_to_block(recursion_limit_exit);
+            let status = builder.block_params(recursion_limit_exit)[0];
+            builder.ins().store(
+                trusted,
+                status,
+                result_pointer,
+                native_abi.result_slots[native_abi.status_result].offset,
+            );
+            for slot in &native_abi.result_slots[native_abi.logical_results.clone()] {
+                let zero = zero_value(&mut builder, slot.ty)?;
+                builder
+                    .ins()
+                    .store(trusted, zero, result_pointer, slot.offset);
+            }
+            builder.ins().return_(&[]);
+        }
         builder.seal_all_blocks();
         builder.finalize();
     }
@@ -2023,6 +2090,7 @@ fn emit_terminator(
     runtime_context: Value,
     cleanup: Option<&CleanupBinding>,
     cleanup_landing_pads: &mut CleanupLandingPads,
+    recursion_guard: bool,
 ) -> NativeJitResult<()> {
     match terminator {
         BackendTerminator::Return { values: returned } => {
@@ -2047,6 +2115,10 @@ fn emit_terminator(
                 builder
                     .ins()
                     .store(trusted, *value, result_pointer, slot.offset);
+            }
+            if recursion_guard {
+                let leave = module.declare_func_in_func(declarations.recursion_leave, builder.func);
+                builder.ins().call(leave, &[runtime_context]);
             }
             builder.ins().return_(&[]);
         }

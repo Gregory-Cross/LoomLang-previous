@@ -70,6 +70,11 @@ pub enum CatNode {
     /// Fixed point / General Recursion (fix f)
     Fix { func: CatId },
 
+    /// The complete callable currently executing a recursive closure body.
+    /// Its environment is borrowed from the hidden closure-entry parameter;
+    /// no self-reference is stored in the environment.
+    CurrentClosure,
+
     /// Constant-stack iteration coalgebra: State → Result + State
     /// inl(result) terminates, inr(state) iterates.
     Iterate {

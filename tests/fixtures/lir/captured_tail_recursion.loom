@@ -1,0 +1,8 @@
+fn{make_count_to, {limit},
+    fn{count_to, {n},
+        if{eq{n, limit},
+           n,
+           count_to{sub{n, 1}}
+        }
+    }
+}

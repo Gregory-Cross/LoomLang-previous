@@ -1,0 +1,6 @@
+fn{recursive_failure, {n},
+    if{eq{n, 0},
+       div{1, 0},
+       add{1, recursive_failure{sub{n, 1}}}
+    }
+}

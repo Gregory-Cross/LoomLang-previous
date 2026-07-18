@@ -1060,6 +1060,7 @@ fn child_uses(node: &MonoCatNode) -> Vec<(MonoCatId, UseKind)> {
             .collect(),
         Metadata { target, .. } => vec![(*target, other)],
         CatIdentity
+        | CatCurrentClosure
         | CatFst
         | CatSnd
         | CatUnit

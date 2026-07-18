@@ -31,6 +31,7 @@ pub enum NativeTrapCode {
     IntegerDivisionByZero,
     SignedDivisionOverflow,
     OutOfMemory,
+    RecursionLimit,
     User(u32),
 }
 
@@ -161,6 +162,9 @@ pub(crate) struct NativeExport {
 }
 
 impl JitArtifact {
+    pub fn set_debug_recursion_limit(&self, limit: Option<usize>) {
+        self.inner.runtime.set_debug_recursion_limit(limit);
+    }
     pub(crate) fn from_parts(
         module: JITModule,
         declarations: NativeDeclarations,
@@ -798,6 +802,7 @@ fn decode_status(status: i32) -> NativeTrapCode {
         super::abi::STATUS_INTEGER_DIVISION_BY_ZERO => NativeTrapCode::IntegerDivisionByZero,
         super::abi::STATUS_SIGNED_DIVISION_OVERFLOW => NativeTrapCode::SignedDivisionOverflow,
         super::abi::STATUS_OUT_OF_MEMORY => NativeTrapCode::OutOfMemory,
+        super::abi::STATUS_RECURSION_LIMIT => NativeTrapCode::RecursionLimit,
         status if status >= super::abi::STATUS_USER_BASE => {
             NativeTrapCode::User((status - super::abi::STATUS_USER_BASE) as u32)
         }

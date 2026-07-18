@@ -93,7 +93,7 @@ impl<'a> ElabCtx<'a> {
     }
 
     fn abstract_node(&mut self, node_id: BoundId, env: &BinderEnvironment) -> Result<CatId> {
-        self.abstract_node_with_tail(node_id, env, None)
+        self.abstract_node_with_tail(node_id, env, None, None)
     }
 
     fn abstract_node_with_tail(
@@ -101,6 +101,7 @@ impl<'a> ElabCtx<'a> {
         node_id: BoundId,
         env: &BinderEnvironment,
         tail_context: Option<BoundId>,
+        recursive_context: Option<BoundId>,
     ) -> Result<CatId> {
         let anchor = self.src.provenance[node_id].clone();
         let node = self
@@ -118,8 +119,14 @@ impl<'a> ElabCtx<'a> {
                 is_tail_recursive,
                 ..
             } => {
+                let current_recursive = (is_recursive && name.is_some()).then_some(node_id);
                 if params.is_empty() {
-                    return self.abstract_node_with_tail(body, env, tail_context);
+                    return self.abstract_node_with_tail(
+                        body,
+                        env,
+                        tail_context,
+                        current_recursive,
+                    );
                 }
 
                 let mut current_env = env.clone();
@@ -144,7 +151,12 @@ impl<'a> ElabCtx<'a> {
                 } else {
                     None
                 };
-                let abs_body = self.abstract_node_with_tail(body, &current_env, target_tail_id)?;
+                let abs_body = self.abstract_node_with_tail(
+                    body,
+                    &current_env,
+                    target_tail_id,
+                    current_recursive,
+                )?;
                 if is_recursive && name.is_some() && is_tail_recursive {
                     // Materialize Curry(Iterate(step)): the hidden closure
                     // environment remains constant while the complete user
@@ -208,7 +220,9 @@ impl<'a> ElabCtx<'a> {
             }
 
             BoundNode::Variable(binder_id) => {
-                let mut res = if let Some(path) = env.get(&binder_id) {
+                let mut res = if recursive_context == Some(binder_id) {
+                    self.add_cat(CatNode::CurrentClosure, anchor.clone())
+                } else if let Some(path) = env.get(&binder_id) {
                     if path.steps.is_empty() {
                         self.add_cat(CatNode::Identity, anchor.clone())
                     } else {
@@ -304,13 +318,22 @@ impl<'a> ElabCtx<'a> {
                             let arg_eval = if body.is_empty() {
                                 self.add_cat(CatNode::Unit, anchor.clone())
                             } else if body.len() == 1 {
-                                self.abstract_node(body[0], env)?
+                                self.abstract_node_with_tail(body[0], env, None, recursive_context)?
                             } else {
                                 let last_idx = body.len() - 1;
-                                let mut current_product =
-                                    self.abstract_node(body[last_idx], env)?;
+                                let mut current_product = self.abstract_node_with_tail(
+                                    body[last_idx],
+                                    env,
+                                    None,
+                                    recursive_context,
+                                )?;
                                 for i in (0..last_idx).rev() {
-                                    let left = self.abstract_node(body[i], env)?;
+                                    let left = self.abstract_node_with_tail(
+                                        body[i],
+                                        env,
+                                        None,
+                                        recursive_context,
+                                    )?;
                                     current_product = self.add_cat(
                                         CatNode::Fanout {
                                             left,
@@ -333,7 +356,7 @@ impl<'a> ElabCtx<'a> {
                     }
                 }
 
-                let abs_head = self.abstract_node(head, env)?;
+                let abs_head = self.abstract_node_with_tail(head, env, None, recursive_context)?;
                 let is_primitive = matches!(self.src.get_node(head), Some(BoundNode::HIR(_)));
 
                 let mut res = if body.is_empty() {
@@ -361,7 +384,8 @@ impl<'a> ElabCtx<'a> {
                         )
                     }
                 } else if body.len() == 1 {
-                    let abs_arg = self.abstract_node(body[0], env)?;
+                    let abs_arg =
+                        self.abstract_node_with_tail(body[0], env, None, recursive_context)?;
                     if is_primitive {
                         self.add_cat(
                             CatNode::Compose {
@@ -386,9 +410,11 @@ impl<'a> ElabCtx<'a> {
                     }
                 } else {
                     let last_idx = body.len() - 1;
-                    let mut current_product = self.abstract_node(body[last_idx], env)?;
+                    let mut current_product =
+                        self.abstract_node_with_tail(body[last_idx], env, None, recursive_context)?;
                     for i in (0..last_idx).rev() {
-                        let left = self.abstract_node(body[i], env)?;
+                        let left =
+                            self.abstract_node_with_tail(body[i], env, None, recursive_context)?;
                         current_product = self.add_cat(
                             CatNode::Fanout {
                                 left,
@@ -413,7 +439,14 @@ impl<'a> ElabCtx<'a> {
                         }
                         let arguments = body
                             .iter()
-                            .map(|argument| self.abstract_node(*argument, env))
+                            .map(|argument| {
+                                self.abstract_node_with_tail(
+                                    *argument,
+                                    env,
+                                    None,
+                                    recursive_context,
+                                )
+                            })
                             .collect::<Result<SmallVec<[CatId; 4]>>>()?;
                         self.add_cat(
                             CatNode::Eval {
@@ -444,9 +477,20 @@ impl<'a> ElabCtx<'a> {
                 else_branch,
                 ..
             } => {
-                let abs_cond = self.abstract_node(condition, env)?;
-                let abs_then = self.abstract_node_with_tail(then_branch, env, tail_context)?;
-                let abs_else = self.abstract_node_with_tail(else_branch, env, tail_context)?;
+                let abs_cond =
+                    self.abstract_node_with_tail(condition, env, None, recursive_context)?;
+                let abs_then = self.abstract_node_with_tail(
+                    then_branch,
+                    env,
+                    tail_context,
+                    recursive_context,
+                )?;
+                let abs_else = self.abstract_node_with_tail(
+                    else_branch,
+                    env,
+                    tail_context,
+                    recursive_context,
+                )?;
 
                 Ok(self.add_cat(
                     CatNode::If {
@@ -459,8 +503,10 @@ impl<'a> ElabCtx<'a> {
             }
 
             BoundNode::Let { value, body, .. } => {
-                let abs_value = self.abstract_node(value, env)?;
-                let abs_body = self.abstract_node_with_tail(body, env, tail_context)?;
+                let abs_value =
+                    self.abstract_node_with_tail(value, env, None, recursive_context)?;
+                let abs_body =
+                    self.abstract_node_with_tail(body, env, tail_context, recursive_context)?;
                 let curried_body = self.add_cat(
                     CatNode::Curry {
                         func: abs_body,
@@ -506,9 +552,15 @@ impl<'a> ElabCtx<'a> {
                     );
 
                     let last_idx = fields.len() - 1;
-                    let mut current_product = self.abstract_node(fields[last_idx], env)?;
+                    let mut current_product = self.abstract_node_with_tail(
+                        fields[last_idx],
+                        env,
+                        None,
+                        recursive_context,
+                    )?;
                     for i in (0..last_idx).rev() {
-                        let left = self.abstract_node(fields[i], env)?;
+                        let left =
+                            self.abstract_node_with_tail(fields[i], env, None, recursive_context)?;
                         current_product = self.add_cat(
                             CatNode::Fanout {
                                 left,
@@ -543,7 +595,8 @@ impl<'a> ElabCtx<'a> {
                 if let Some(target_id) = tail_context {
                     if let Some(BoundNode::Variable(v_id)) = self.src.get_node(func) {
                         if *v_id == target_id {
-                            let arg_eval = self.abstract_node(args, env)?;
+                            let arg_eval =
+                                self.abstract_node_with_tail(args, env, None, recursive_context)?;
                             let inr = self.add_cat(CatNode::Inr, anchor.clone());
                             return Ok(self.add_cat(
                                 CatNode::Compose {
@@ -556,8 +609,8 @@ impl<'a> ElabCtx<'a> {
                     }
                 }
 
-                let f = self.abstract_node(func, env)?;
-                let a = self.abstract_node(args, env)?;
+                let f = self.abstract_node_with_tail(func, env, None, recursive_context)?;
+                let a = self.abstract_node_with_tail(args, env, None, recursive_context)?;
                 let is_primitive = matches!(self.src.get_node(func), Some(BoundNode::HIR(_)));
 
                 let mut res = if is_primitive {
