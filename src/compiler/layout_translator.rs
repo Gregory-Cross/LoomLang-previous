@@ -3,6 +3,7 @@
 
 use crate::compiler::callable_materialization::CallableMaterialization;
 use crate::compiler::effect_audit::EffectAudit;
+use crate::compiler::evidence::EvidenceErasedModule;
 use crate::compiler::representation_classifier::{RepresentationClassifier, SignedMonoCatModule};
 use crate::compiler::ssa_lowerer::SSALowerer;
 use crate::lir::module::LirModule;
@@ -13,7 +14,8 @@ use crate::structure_graph::StructureGraph;
 
 pub fn translate(module: MonoCatModule, structures: &StructureGraph) -> Result<LirModule> {
     // 1. Callable Materialization (Phase 7.6)
-    let materialized = CallableMaterialization::run(module)?;
+    let erased = EvidenceErasedModule::validate(module)?;
+    let materialized = CallableMaterialization::run(erased)?;
 
     // 2. Effect, Usage, and Linearity Audit (Phase 7.8)
     let audited = EffectAudit::run(materialized)?;

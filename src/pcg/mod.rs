@@ -6,6 +6,7 @@ pub mod ids;
 pub mod module;
 pub mod mono_cat_node;
 pub mod phases;
+pub mod primitive;
 pub mod surface_node;
 pub mod types;
 

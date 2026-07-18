@@ -3,6 +3,7 @@ use crate::pcg::cat_node::CatNode;
 use crate::pcg::ids::{CatId, DefId, MonoCatId};
 use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
 use crate::pcg::mono_cat_node::MonoCatNode;
+use crate::pcg::primitive::PrimitiveId;
 use crate::structure_graph::StructureGraph;
 use anyhow::{Result, anyhow};
 use cranelift_entity::PrimaryMap;
@@ -146,7 +147,8 @@ impl Monomorphizer {
             }
 
             CatNode::Primitive { name, arity } => MonoCatNode::CatPrimitive {
-                name: name.clone(),
+                primitive: PrimitiveId::from_source_name(name)
+                    .ok_or_else(|| anyhow!("unknown primitive '{name}'"))?,
                 arity: *arity,
             },
 

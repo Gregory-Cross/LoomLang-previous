@@ -1,4 +1,5 @@
-use crate::pcg::ids::{BoundId, DefId, MonoCatId};
+use crate::pcg::ids::{BoundId, DefId, EvidenceId, MonoCatId};
+use crate::pcg::primitive::PrimitiveId;
 use smallvec::SmallVec;
 
 /// A node in the Monomorphic Categorical Graph Phase.
@@ -51,7 +52,17 @@ pub enum MonoCatNode {
     },
 
     /// Builtin primitive function
-    CatPrimitive { name: String, arity: usize },
+    CatPrimitive {
+        primitive: PrimitiveId,
+        arity: usize,
+    },
+
+    /// A compile-time evidence method reference. Evidence erasure must replace
+    /// this node before callable materialization or physical planning.
+    CatEvidenceOperation {
+        evidence: EvidenceId,
+        operation: u16,
+    },
 
     /// Constant function (const x) — stores the literal value directly
     CatConstant(String),

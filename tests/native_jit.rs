@@ -25,6 +25,7 @@ use Loom::pcg::callable_signature::{CallableEntrySignature, OwnershipConvention,
 use Loom::pcg::ids::{BoundId, DefId, StructureId};
 use Loom::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
 use Loom::pcg::mono_cat_node::MonoCatNode;
+use Loom::pcg::primitive::PrimitiveId;
 use Loom::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
 
 struct Structures {
@@ -385,7 +386,11 @@ fn lower_apply_immediately(
     );
     let primitive = graph.add_node(
         MonoCatNode::CatPrimitive {
-            name: if trapping { "div" } else { "add" }.into(),
+            primitive: if trapping {
+                PrimitiveId::I64Div
+            } else {
+                PrimitiveId::I64Add
+            },
             arity: 2,
         },
         SourceAnchor::default(),
@@ -510,7 +515,7 @@ fn lower_borrowed_callable_joins() -> (
     );
     let add = graph.add_node(
         MonoCatNode::CatPrimitive {
-            name: "add".into(),
+            primitive: PrimitiveId::I64Add,
             arity: 2,
         },
         SourceAnchor::default(),
@@ -636,7 +641,7 @@ fn lower_borrowed_callable_joins() -> (
     );
     let equals = module.graph.add_node(
         MonoCatNode::CatPrimitive {
-            name: "eq".into(),
+            primitive: PrimitiveId::I64Eq,
             arity: 2,
         },
         SourceAnchor::default(),
@@ -1373,7 +1378,7 @@ fn lower_static_callable_capture() -> (
     );
     let add = graph.add_node(
         MonoCatNode::CatPrimitive {
-            name: "add".into(),
+            primitive: PrimitiveId::I64Add,
             arity: 2,
         },
         SourceAnchor::default(),
@@ -1573,7 +1578,7 @@ fn lower_apply_two_captures() -> (Loom::lir::LirModule, Loom::lir::ids::LirFunct
     );
     let add = graph.add_node(
         MonoCatNode::CatPrimitive {
-            name: "add".into(),
+            primitive: PrimitiveId::I64Add,
             arity: 2,
         },
         SourceAnchor::default(),
@@ -1707,7 +1712,7 @@ fn lower_catfix_factorial() -> (
     );
     let equals = graph.add_node(
         MonoCatNode::CatPrimitive {
-            name: "eq".into(),
+            primitive: PrimitiveId::I64Eq,
             arity: 2,
         },
         SourceAnchor::default(),
@@ -1732,7 +1737,7 @@ fn lower_catfix_factorial() -> (
     );
     let subtract = graph.add_node(
         MonoCatNode::CatPrimitive {
-            name: "sub".into(),
+            primitive: PrimitiveId::I64Sub,
             arity: 2,
         },
         SourceAnchor::default(),
@@ -1760,7 +1765,7 @@ fn lower_catfix_factorial() -> (
     );
     let multiply = graph.add_node(
         MonoCatNode::CatPrimitive {
-            name: "mul".into(),
+            primitive: PrimitiveId::I64Mul,
             arity: 2,
         },
         SourceAnchor::default(),
@@ -1884,7 +1889,7 @@ fn lower_mutual_parity() -> (
         );
         let equals = module.graph.add_node(
             MonoCatNode::CatPrimitive {
-                name: "eq".into(),
+                primitive: PrimitiveId::I64Eq,
                 arity: 2,
             },
             SourceAnchor::default(),
@@ -1909,7 +1914,7 @@ fn lower_mutual_parity() -> (
         );
         let subtract = module.graph.add_node(
             MonoCatNode::CatPrimitive {
-                name: "sub".into(),
+                primitive: PrimitiveId::I64Sub,
                 arity: 2,
             },
             SourceAnchor::default(),

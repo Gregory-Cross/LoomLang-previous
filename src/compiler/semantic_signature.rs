@@ -486,9 +486,12 @@ impl<'a> Derivation<'a> {
                 self.solver.unify(then_result.clone(), else_result)?;
                 then_result
             }
-            MonoCatNode::CatPrimitive { name, arity } => {
-                self.infer_primitive(&name, arity, input)?
+            MonoCatNode::CatPrimitive { primitive, arity } => {
+                self.infer_primitive(primitive, arity, input)?
             }
+            MonoCatNode::CatEvidenceOperation { .. } => anyhow::bail!(
+                "static evidence operation reached semantic signature inference before erasure"
+            ),
             MonoCatNode::CatConstant(value) => {
                 if value.parse::<i64>().is_ok() {
                     SemanticType::I64
@@ -614,15 +617,27 @@ impl<'a> Derivation<'a> {
 
     fn infer_primitive(
         &mut self,
-        name: &str,
+        primitive: crate::pcg::primitive::PrimitiveId,
         arity: usize,
         input: SemanticType,
     ) -> Result<SemanticType> {
-        let (parameter, result) = match name {
-            "add" | "sub" | "mul" | "div" | "mod" => (SemanticType::I64, SemanticType::I64),
-            "eq" | "neq" | "lt" | "lte" | "gt" | "gte" => (SemanticType::I64, SemanticType::Bool),
-            "and" | "or" | "not" => (SemanticType::Bool, SemanticType::Bool),
-            other => bail!("primitive '{other}' has no supported semantic signature"),
+        use crate::pcg::primitive::PrimitiveId;
+        let (parameter, result) = match primitive {
+            PrimitiveId::I64Add
+            | PrimitiveId::I64Sub
+            | PrimitiveId::I64Mul
+            | PrimitiveId::I64Div
+            | PrimitiveId::I64Mod
+            | PrimitiveId::I64Neg => (SemanticType::I64, SemanticType::I64),
+            PrimitiveId::I64Eq
+            | PrimitiveId::I64Ne
+            | PrimitiveId::I64Lt
+            | PrimitiveId::I64Le
+            | PrimitiveId::I64Gt
+            | PrimitiveId::I64Ge => (SemanticType::I64, SemanticType::Bool),
+            PrimitiveId::BoolAnd | PrimitiveId::BoolOr | PrimitiveId::BoolNot => {
+                (SemanticType::Bool, SemanticType::Bool)
+            }
         };
         let expected = right_associated_tuple(vec![parameter; arity]);
         self.solver.unify(input, expected)?;

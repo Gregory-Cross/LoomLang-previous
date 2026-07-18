@@ -57,3 +57,18 @@ entity_impl!(SemanticObjectId, "semantic_object");
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EffectSignatureId(u32);
 entity_impl!(EffectSignatureId, "effect_sig");
+
+/// Stable identity for an algebraic theory declaration.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AlgebraicTheoryId(u32);
+entity_impl!(AlgebraicTheoryId, "theory");
+
+/// Stable identity for a model interpreting an algebraic theory.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ModelId(u32);
+entity_impl!(ModelId, "model");
+
+/// Stable identity for evidence that a model satisfies its theory.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EvidenceId(u32);
+entity_impl!(EvidenceId, "evidence");

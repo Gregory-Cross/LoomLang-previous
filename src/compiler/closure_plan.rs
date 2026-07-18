@@ -1067,6 +1067,7 @@ fn child_uses(node: &MonoCatNode) -> Vec<(MonoCatId, UseKind)> {
         | CatInl
         | CatInr
         | CatPrimitive { .. }
+        | CatEvidenceOperation { .. }
         | CatConstant(_)
         | CatCurry { .. }
         | CatUncurry { .. }

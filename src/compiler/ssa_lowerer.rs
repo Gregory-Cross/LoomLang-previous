@@ -2563,9 +2563,13 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 let value = self.new_bundle(res.into_iter().collect(), rep_id);
                 Ok(FlowResult::Continues { block, value })
             }
-            MonoCatNode::CatPrimitive { name, arity: _ } => {
+            MonoCatNode::CatPrimitive {
+                primitive,
+                arity: _,
+            } => {
+                use crate::pcg::primitive::PrimitiveId;
                 let rep_id = self.mono.representations.builtins.machine_i64;
-                if name == "add" {
+                if *primitive == PrimitiveId::I64Add {
                     if input.values.len() < 2 {
                         panic!("IAdd expected 2 values, got {:?}", input.values);
                     }
@@ -2581,7 +2585,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     );
                     let value = self.new_bundle(res.into_iter().collect(), rep_id);
                     Ok(FlowResult::Continues { block, value })
-                } else if name == "mul" {
+                } else if *primitive == PrimitiveId::I64Mul {
                     let res = self.builder.append_instruction(
                         block,
                         crate::lir::inst::Instruction::IMul {
@@ -2594,7 +2598,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     );
                     let value = self.new_bundle(res.into_iter().collect(), rep_id);
                     Ok(FlowResult::Continues { block, value })
-                } else if name == "sub" {
+                } else if *primitive == PrimitiveId::I64Sub {
                     let res = self.builder.append_instruction(
                         block,
                         crate::lir::inst::Instruction::ISub {
@@ -2607,7 +2611,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     );
                     let value = self.new_bundle(res.into_iter().collect(), rep_id);
                     Ok(FlowResult::Continues { block, value })
-                } else if name == "div" {
+                } else if *primitive == PrimitiveId::I64Div {
                     let res = self.builder.append_instruction(
                         block,
                         crate::lir::inst::Instruction::IDiv {
@@ -2620,7 +2624,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     );
                     let value = self.new_bundle(res.into_iter().collect(), rep_id);
                     Ok(FlowResult::Continues { block, value })
-                } else if name == "mod" {
+                } else if *primitive == PrimitiveId::I64Mod {
                     let res = self.builder.append_instruction(
                         block,
                         crate::lir::inst::Instruction::IMod {
@@ -2633,13 +2637,33 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     );
                     let value = self.new_bundle(res.into_iter().collect(), rep_id);
                     Ok(FlowResult::Continues { block, value })
-                } else if let Some(cond) = match name.as_str() {
-                    "eq" => Some(crate::lir::inst::IntCondition::Eq),
-                    "neq" => Some(crate::lir::inst::IntCondition::Ne),
-                    "lt" => Some(crate::lir::inst::IntCondition::Lt),
-                    "lte" => Some(crate::lir::inst::IntCondition::Le),
-                    "gt" => Some(crate::lir::inst::IntCondition::Gt),
-                    "gte" => Some(crate::lir::inst::IntCondition::Ge),
+                } else if *primitive == PrimitiveId::I64Neg {
+                    let zero = self.builder.append_instruction(
+                        block,
+                        crate::lir::inst::Instruction::IConst { value: 0 },
+                        &[rep_id],
+                        &[LirType::I64],
+                        provenance.clone(),
+                    )[0];
+                    let res = self.builder.append_instruction(
+                        block,
+                        crate::lir::inst::Instruction::ISub {
+                            lhs: zero,
+                            rhs: input.values[0],
+                        },
+                        &[rep_id],
+                        &[LirType::I64],
+                        provenance,
+                    );
+                    let value = self.new_bundle(res.into_iter().collect(), rep_id);
+                    Ok(FlowResult::Continues { block, value })
+                } else if let Some(cond) = match primitive {
+                    PrimitiveId::I64Eq => Some(crate::lir::inst::IntCondition::Eq),
+                    PrimitiveId::I64Ne => Some(crate::lir::inst::IntCondition::Ne),
+                    PrimitiveId::I64Lt => Some(crate::lir::inst::IntCondition::Lt),
+                    PrimitiveId::I64Le => Some(crate::lir::inst::IntCondition::Le),
+                    PrimitiveId::I64Gt => Some(crate::lir::inst::IntCondition::Gt),
+                    PrimitiveId::I64Ge => Some(crate::lir::inst::IntCondition::Ge),
                     _ => None,
                 } {
                     let bool_representation = self.mono.representations.builtins.boolean;
@@ -2660,6 +2684,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     Err(LoweringError::UnsupportedMorphism(morphism))
                 }
             }
+            MonoCatNode::CatEvidenceOperation { .. } => Err(LoweringError::Internal(
+                "static evidence operation reached SSA lowering".to_string(),
+            )),
             MonoCatNode::CatCompose { outer, inner } => {
                 match self.lower_morphism(*inner, input, block)? {
                     FlowResult::Terminated => Ok(FlowResult::Terminated),
@@ -4417,7 +4444,7 @@ mod tests {
         );
         let equality = graph.add_node(
             MonoCatNode::CatPrimitive {
-                name: "eq".into(),
+                primitive: crate::pcg::primitive::PrimitiveId::I64Eq,
                 arity: 2,
             },
             SourceAnchor::default(),
@@ -4486,7 +4513,7 @@ mod tests {
         );
         let add = graph.add_node(
             MonoCatNode::CatPrimitive {
-                name: "add".into(),
+                primitive: crate::pcg::primitive::PrimitiveId::I64Add,
                 arity: 2,
             },
             SourceAnchor::default(),
@@ -4867,7 +4894,7 @@ mod tests {
         );
         let eq = module.graph.add_node(
             MonoCatNode::CatPrimitive {
-                name: "eq".into(),
+                primitive: crate::pcg::primitive::PrimitiveId::I64Eq,
                 arity: 2,
             },
             SourceAnchor::default(),
@@ -5043,7 +5070,7 @@ mod tests {
         );
         let eq = module.graph.add_node(
             MonoCatNode::CatPrimitive {
-                name: "eq".into(),
+                primitive: crate::pcg::primitive::PrimitiveId::I64Eq,
                 arity: 2,
             },
             SourceAnchor::default(),
@@ -5125,7 +5152,7 @@ mod tests {
         );
         let add = graph.add_node(
             MonoCatNode::CatPrimitive {
-                name: "add".into(),
+                primitive: crate::pcg::primitive::PrimitiveId::I64Add,
                 arity: 2,
             },
             SourceAnchor::default(),

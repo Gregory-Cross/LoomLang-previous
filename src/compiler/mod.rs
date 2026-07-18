@@ -16,6 +16,7 @@ pub mod callable_materialization;
 pub mod closure_plan;
 pub mod effect_audit;
 pub mod errors;
+pub mod evidence;
 pub mod hidden_environment_effect;
 pub mod lowering_plan;
 pub mod ownership;
