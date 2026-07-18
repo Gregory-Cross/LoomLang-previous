@@ -21,6 +21,7 @@ pub mod evidence;
 pub mod hidden_environment_effect;
 pub mod lowering_plan;
 pub mod ownership;
+pub mod primitive_semantics;
 pub mod representation_classifier;
 pub mod semantic_signature;
 pub mod ssa_lowerer;

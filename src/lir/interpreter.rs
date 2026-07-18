@@ -1,4 +1,8 @@
 use crate::compiler::closure_plan::EnvironmentStorageClass;
+use crate::compiler::primitive_semantics::{
+    ConstantEvaluation, FloatSemantics, IntegerSemantics, PrimitiveConstant,
+    PrimitiveEvaluationContext, PrimitiveFailure, evaluate_primitive_constant,
+};
 use crate::lir::function::LirFunction;
 use crate::lir::ids::{
     BlockId, ClosurePlanId, ClosureSiteId, InstId, LirFunctionId, StackEnvironmentSlot, ValueId,
@@ -111,6 +115,32 @@ impl RuntimeValue {
             RuntimeValue::I64(v) => Ok(*v),
             RuntimeValue::Poison(r) => Err(format!("PoisonedRead: {:?}", r)),
             _ => Err("Type mismatch: expected I64".to_string()),
+        }
+    }
+}
+
+fn primitive_result_as_runtime(
+    evaluation: ConstantEvaluation,
+    division_operation: bool,
+) -> Result<RuntimeValue, String> {
+    match evaluation {
+        ConstantEvaluation::Value(PrimitiveConstant::I64(value)) => Ok(RuntimeValue::I64(value)),
+        ConstantEvaluation::Value(PrimitiveConstant::Bool(value)) => {
+            Ok(RuntimeValue::I64(i64::from(value)))
+        }
+        ConstantEvaluation::KnownFailure(PrimitiveFailure::IntegerDivisionByZero) => {
+            Err(if division_operation {
+                "Division by zero"
+            } else {
+                "Modulo by zero"
+            }
+            .to_string())
+        }
+        ConstantEvaluation::KnownFailure(PrimitiveFailure::SignedDivisionOverflow) => {
+            Err("Signed division overflow".to_string())
+        }
+        ConstantEvaluation::NotConstant | ConstantEvaluation::Unsupported => {
+            Err("unsupported primitive interpreter evaluation".to_string())
         }
     }
 }
@@ -572,6 +602,30 @@ impl<'a> Interpreter<'a> {
         }
     }
 
+    fn evaluate_integer_primitive(
+        &self,
+        primitive: crate::pcg::primitive::PrimitiveId,
+        operands: &[i64],
+        division_operation: bool,
+    ) -> Result<RuntimeValue, String> {
+        let operands = operands
+            .iter()
+            .map(|value| Some(PrimitiveConstant::I64(*value)))
+            .collect::<Vec<_>>();
+        primitive_result_as_runtime(
+            evaluate_primitive_constant(
+                primitive,
+                &operands,
+                &PrimitiveEvaluationContext {
+                    target: self.module.selected_target.fingerprint,
+                    integer_semantics: IntegerSemantics::WrappingI64,
+                    float_semantics: FloatSemantics::Unsupported,
+                },
+            ),
+            division_operation,
+        )
+    }
+
     fn execute_instruction(
         &mut self,
         function: &LirFunction,
@@ -638,8 +692,11 @@ impl<'a> Interpreter<'a> {
                     .clone()
                     .ok_or_else(|| "Uninitialized rhs".to_string())?
                     .as_i64()?;
-                frame.values[inst_data.results[0]] =
-                    Some(RuntimeValue::I64(left.wrapping_add(right)));
+                frame.values[inst_data.results[0]] = Some(self.evaluate_integer_primitive(
+                    crate::pcg::primitive::PrimitiveId::I64Add,
+                    &[left, right],
+                    false,
+                )?);
             }
             Instruction::IMul { lhs, rhs } => {
                 let left = frame.values[*lhs]
@@ -650,8 +707,11 @@ impl<'a> Interpreter<'a> {
                     .clone()
                     .ok_or_else(|| "Uninitialized rhs".to_string())?
                     .as_i64()?;
-                frame.values[inst_data.results[0]] =
-                    Some(RuntimeValue::I64(left.wrapping_mul(right)));
+                frame.values[inst_data.results[0]] = Some(self.evaluate_integer_primitive(
+                    crate::pcg::primitive::PrimitiveId::I64Mul,
+                    &[left, right],
+                    false,
+                )?);
             }
             Instruction::IDiv { lhs, rhs } => {
                 let left = frame.values[*lhs]
@@ -662,13 +722,11 @@ impl<'a> Interpreter<'a> {
                     .clone()
                     .ok_or_else(|| "Uninitialized rhs".to_string())?
                     .as_i64()?;
-                if right == 0 {
-                    return Err("Division by zero".to_string());
-                }
-                if left == i64::MIN && right == -1 {
-                    return Err("Signed division overflow".to_string());
-                }
-                frame.values[inst_data.results[0]] = Some(RuntimeValue::I64(left / right));
+                frame.values[inst_data.results[0]] = Some(self.evaluate_integer_primitive(
+                    crate::pcg::primitive::PrimitiveId::I64Div,
+                    &[left, right],
+                    true,
+                )?);
             }
             Instruction::IMod { lhs, rhs } => {
                 let left = frame.values[*lhs]
@@ -679,14 +737,11 @@ impl<'a> Interpreter<'a> {
                     .clone()
                     .ok_or_else(|| "Uninitialized rhs".to_string())?
                     .as_i64()?;
-                if right == 0 {
-                    return Err("Modulo by zero".to_string());
-                }
-                if left == i64::MIN && right == -1 {
-                    frame.values[inst_data.results[0]] = Some(RuntimeValue::I64(0));
-                    return Ok(());
-                }
-                frame.values[inst_data.results[0]] = Some(RuntimeValue::I64(left % right));
+                frame.values[inst_data.results[0]] = Some(self.evaluate_integer_primitive(
+                    crate::pcg::primitive::PrimitiveId::I64Mod,
+                    &[left, right],
+                    false,
+                )?);
             }
             Instruction::ISub { lhs, rhs } => {
                 let left = frame.values[*lhs]
@@ -697,8 +752,11 @@ impl<'a> Interpreter<'a> {
                     .clone()
                     .ok_or_else(|| "Uninitialized rhs".to_string())?
                     .as_i64()?;
-                frame.values[inst_data.results[0]] =
-                    Some(RuntimeValue::I64(left.wrapping_sub(right)));
+                frame.values[inst_data.results[0]] = Some(self.evaluate_integer_primitive(
+                    crate::pcg::primitive::PrimitiveId::I64Sub,
+                    &[left, right],
+                    false,
+                )?);
             }
             Instruction::ICmp { cond, lhs, rhs } => {
                 let left = frame.values[*lhs]
@@ -709,16 +767,16 @@ impl<'a> Interpreter<'a> {
                     .clone()
                     .ok_or_else(|| "Uninitialized rhs".to_string())?
                     .as_i64()?;
-                let res = match cond {
-                    crate::lir::inst::IntCondition::Eq => left == right,
-                    crate::lir::inst::IntCondition::Ne => left != right,
-                    crate::lir::inst::IntCondition::Lt => left < right,
-                    crate::lir::inst::IntCondition::Le => left <= right,
-                    crate::lir::inst::IntCondition::Gt => left > right,
-                    crate::lir::inst::IntCondition::Ge => left >= right,
+                let primitive = match cond {
+                    crate::lir::inst::IntCondition::Eq => crate::pcg::primitive::PrimitiveId::I64Eq,
+                    crate::lir::inst::IntCondition::Ne => crate::pcg::primitive::PrimitiveId::I64Ne,
+                    crate::lir::inst::IntCondition::Lt => crate::pcg::primitive::PrimitiveId::I64Lt,
+                    crate::lir::inst::IntCondition::Le => crate::pcg::primitive::PrimitiveId::I64Le,
+                    crate::lir::inst::IntCondition::Gt => crate::pcg::primitive::PrimitiveId::I64Gt,
+                    crate::lir::inst::IntCondition::Ge => crate::pcg::primitive::PrimitiveId::I64Ge,
                 };
                 frame.values[inst_data.results[0]] =
-                    Some(RuntimeValue::I64(if res { 1 } else { 0 }));
+                    Some(self.evaluate_integer_primitive(primitive, &[left, right], false)?);
             }
             Instruction::CallStatic {
                 function: callee_id,
