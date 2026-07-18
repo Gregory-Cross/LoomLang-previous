@@ -20,6 +20,35 @@ pub enum EvidenceStatus {
     Assumed,
 }
 
+/// Build-session trust policy. Evidence kinds are intentionally classified by
+/// an explicit acceptance table instead of a misleading numeric ordering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvidencePolicy {
+    Bootstrap,
+    Standard,
+    Certified,
+    FullyVerified,
+}
+
+impl EvidencePolicy {
+    pub const fn accepts(self, status: EvidenceStatus) -> bool {
+        match self {
+            Self::Bootstrap => true,
+            Self::Standard => matches!(
+                status,
+                EvidenceStatus::TrustedBuiltin
+                    | EvidenceStatus::CertificateChecked
+                    | EvidenceStatus::FormallyVerified
+            ),
+            Self::Certified => matches!(
+                status,
+                EvidenceStatus::CertificateChecked | EvidenceStatus::FormallyVerified
+            ),
+            Self::FullyVerified => matches!(status, EvidenceStatus::FormallyVerified),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TheoryOperation {
     pub name: String,
@@ -106,6 +135,12 @@ pub enum EvidenceError {
     UnknownModel(ModelId),
     #[error("evidence {0:?} is not registered")]
     UnknownEvidence(EvidenceId),
+    #[error("model '{model}' supplies {actual} law statuses; theory requires {expected}")]
+    LawEvidenceCount {
+        model: String,
+        expected: usize,
+        actual: usize,
+    },
     #[error("model '{model}' has {actual} sort mappings; theory requires {expected}")]
     SortMappingCount {
         model: String,
@@ -136,6 +171,16 @@ pub enum EvidenceError {
     UnknownOperation { model: ModelId, operation: u16 },
     #[error("static evidence node {node} reached callable materialization")]
     StaticEvidenceReachedCallableMaterialization { node: u32 },
+    #[error(
+        "model {model:?} has insufficient evidence for law '{law}' under {required_policy:?}: {actual_status:?}"
+    )]
+    InsufficientEvidenceQuality {
+        theory: AlgebraicTheoryId,
+        model: ModelId,
+        law: String,
+        required_policy: EvidencePolicy,
+        actual_status: EvidenceStatus,
+    },
 }
 
 #[derive(Default)]
@@ -163,6 +208,31 @@ impl EvidenceRegistry {
         canonical: bool,
         status: EvidenceStatus,
     ) -> Result<ModelId, EvidenceError> {
+        let law_count = self
+            .theories
+            .get(theory)
+            .ok_or(EvidenceError::UnknownTheory(theory))?
+            .laws
+            .len();
+        self.register_model_with_law_statuses(
+            name,
+            theory,
+            sort_mapping,
+            operations,
+            canonical,
+            vec![status; law_count].into_boxed_slice(),
+        )
+    }
+
+    pub fn register_model_with_law_statuses(
+        &mut self,
+        name: impl Into<String>,
+        theory: AlgebraicTheoryId,
+        sort_mapping: Box<[StructureId]>,
+        operations: Box<[ResolvedOperation]>,
+        canonical: bool,
+        law_statuses: Box<[EvidenceStatus]>,
+    ) -> Result<ModelId, EvidenceError> {
         let name = name.into();
         let declaration = self
             .theories
@@ -180,6 +250,13 @@ impl EvidenceRegistry {
                 model: name,
                 expected: declaration.operations.len(),
                 actual: operations.len(),
+            });
+        }
+        if law_statuses.len() != declaration.laws.len() {
+            return Err(EvidenceError::LawEvidenceCount {
+                model: name,
+                expected: declaration.laws.len(),
+                actual: law_statuses.len(),
             });
         }
         for (index, (expected, actual)) in declaration
@@ -202,7 +279,7 @@ impl EvidenceRegistry {
         let evidence_id = self.evidence.next_key();
         let pushed_evidence = self.evidence.push(EvidenceRecord {
             model: model_id,
-            law_statuses: vec![status; declaration.laws.len()].into_boxed_slice(),
+            law_statuses,
         });
         debug_assert_eq!(pushed_evidence, evidence_id);
         let pushed_model = self.models.push(AlgebraicModel {
@@ -223,6 +300,16 @@ impl EvidenceRegistry {
         sorts: &[StructureId],
         explicit: Option<ModelId>,
     ) -> Result<EvidenceResolution, EvidenceError> {
+        self.resolve_with_policy(theory, sorts, explicit, EvidencePolicy::Bootstrap)
+    }
+
+    pub fn resolve_with_policy(
+        &self,
+        theory: AlgebraicTheoryId,
+        sorts: &[StructureId],
+        explicit: Option<ModelId>,
+        policy: EvidencePolicy,
+    ) -> Result<EvidenceResolution, EvidenceError> {
         self.theories
             .get(theory)
             .ok_or(EvidenceError::UnknownTheory(theory))?;
@@ -234,6 +321,7 @@ impl EvidenceRegistry {
             if model.theory != theory || model.sort_mapping.as_ref() != sorts {
                 return Err(EvidenceError::ExplicitModelMismatch { model: model_id });
             }
+            self.validate_evidence_policy(theory, model_id, policy)?;
             return Ok(EvidenceResolution::Static {
                 model: model_id,
                 evidence: model.evidence,
@@ -253,15 +341,50 @@ impl EvidenceRegistry {
                 theory,
                 sorts: sorts.into(),
             }),
-            [model] => Ok(EvidenceResolution::Static {
-                model: *model,
-                evidence: self.models[*model].evidence,
-            }),
+            [model] => {
+                self.validate_evidence_policy(theory, *model, policy)?;
+                Ok(EvidenceResolution::Static {
+                    model: *model,
+                    evidence: self.models[*model].evidence,
+                })
+            }
             _ => Err(EvidenceError::AmbiguousModelResolution {
                 theory,
                 candidates: candidates.into_boxed_slice(),
             }),
         }
+    }
+
+    fn validate_evidence_policy(
+        &self,
+        theory_id: AlgebraicTheoryId,
+        model_id: ModelId,
+        policy: EvidencePolicy,
+    ) -> Result<(), EvidenceError> {
+        let theory = self
+            .theories
+            .get(theory_id)
+            .ok_or(EvidenceError::UnknownTheory(theory_id))?;
+        let model = self
+            .models
+            .get(model_id)
+            .ok_or(EvidenceError::UnknownModel(model_id))?;
+        let evidence = self
+            .evidence
+            .get(model.evidence)
+            .ok_or(EvidenceError::UnknownEvidence(model.evidence))?;
+        for (law, status) in theory.laws.iter().zip(evidence.law_statuses.iter()) {
+            if !policy.accepts(*status) {
+                return Err(EvidenceError::InsufficientEvidenceQuality {
+                    theory: theory_id,
+                    model: model_id,
+                    law: law.name.clone(),
+                    required_policy: policy,
+                    actual_status: *status,
+                });
+            }
+        }
+        Ok(())
     }
 
     pub fn model(&self, model: ModelId) -> Result<&AlgebraicModel, EvidenceError> {
@@ -831,6 +954,71 @@ mod tests {
                 EvidenceStatus::TrustedBuiltin,
             ]
         );
+    }
+
+    #[test]
+    fn certified_policy_rejects_the_specific_tested_only_law() {
+        let carrier = StructureId::new(0);
+        let signature = ConcreteMorphismSignature {
+            source: carrier,
+            target: carrier,
+        };
+        let mut registry = EvidenceRegistry::new();
+        let theory = registry.register_theory(AlgebraicTheory {
+            name: "CertifiedExample".into(),
+            sort_count: 1,
+            operations: Box::new([TheoryOperation {
+                name: "operation".into(),
+                signature: signature.clone(),
+            }]),
+            laws: ["first", "tested_gap", "third"]
+                .map(|name| TheoryLaw { name: name.into() })
+                .into(),
+        });
+        let model = registry
+            .register_model_with_law_statuses(
+                "MixedQualityModel",
+                theory,
+                Box::new([carrier]),
+                Box::new([ResolvedOperation::Intrinsic {
+                    primitive: PrimitiveId::I64Neg,
+                    signature,
+                    arity: 1,
+                }]),
+                true,
+                Box::new([
+                    EvidenceStatus::CertificateChecked,
+                    EvidenceStatus::TestedOnly,
+                    EvidenceStatus::FormallyVerified,
+                ]),
+            )
+            .unwrap();
+        assert_eq!(
+            registry
+                .resolve_with_policy(theory, &[carrier], Some(model), EvidencePolicy::Certified,)
+                .unwrap_err(),
+            EvidenceError::InsufficientEvidenceQuality {
+                theory,
+                model,
+                law: "tested_gap".into(),
+                required_policy: EvidencePolicy::Certified,
+                actual_status: EvidenceStatus::TestedOnly,
+            }
+        );
+        assert!(
+            registry
+                .resolve_with_policy(theory, &[carrier], Some(model), EvidencePolicy::Bootstrap,)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn trust_basis_is_classified_by_policy_not_numeric_order() {
+        assert!(EvidencePolicy::Standard.accepts(EvidenceStatus::TrustedBuiltin));
+        assert!(!EvidencePolicy::Certified.accepts(EvidenceStatus::TrustedBuiltin));
+        assert!(!EvidencePolicy::Standard.accepts(EvidenceStatus::TestedOnly));
+        assert!(EvidencePolicy::FullyVerified.accepts(EvidenceStatus::FormallyVerified));
+        assert!(!EvidencePolicy::FullyVerified.accepts(EvidenceStatus::CertificateChecked));
     }
 
     #[test]
