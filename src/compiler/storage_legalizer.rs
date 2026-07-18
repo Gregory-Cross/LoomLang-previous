@@ -89,6 +89,7 @@ pub fn legalize_storage(
         let actual = output.static_dictionaries.push(dictionary.clone());
         debug_assert_eq!(actual, expected);
     }
+    output.dictionary_cleanup_plans = source.dictionary_cleanup_plans.clone();
     for (expected, signature) in source.abi_signatures.iter() {
         let actual = output.abi_signatures.push(signature.clone());
         debug_assert_eq!(actual, expected);
@@ -554,12 +555,51 @@ fn materialize_descriptors(source: &LirModule, output: &mut BackendLegalLirModul
         }
         let layout = &source.closure_planning.layouts[plan.layout];
         let descriptor = output.descriptors.push(RcAllocationDescriptor {
-            layout: plan.layout,
+            payload: crate::lir::backend_legal::RcPayloadLayout::Closure(plan.layout),
             payload_size: layout.payload_size,
             payload_alignment: layout.payload_alignment,
             drop_glue: source.drop_glue_by_layout[plan.layout],
         });
         output.descriptor_by_layout[plan.layout] = Some(descriptor);
+    }
+    for (cleanup, plan) in source.dictionary_cleanup_plans.entries.iter() {
+        let Some(drop_glue) = source.dictionary_drop_glue_by_cleanup[cleanup] else {
+            continue;
+        };
+        let Some(layout) = source.dictionary_layouts.get(plan.schema) else {
+            continue;
+        };
+        let key = crate::compiler::dictionary::DictionaryDescriptorKey {
+            schema: plan.schema,
+            owned_method_environments: plan
+                .actions
+                .iter()
+                .filter_map(|action| match action {
+                    crate::compiler::dictionary::DictionaryCleanupAction::ReleaseOwnedMethodEnvironment { method, .. } => Some(*method),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+            owned_value_fields: plan
+                .actions
+                .iter()
+                .filter_map(|action| match action {
+                    crate::compiler::dictionary::DictionaryCleanupAction::ReleaseOwnedValueField { field, .. } => Some(*field),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+        };
+        if output.dictionary_descriptors.contains_key(&key) {
+            continue;
+        }
+        let descriptor = output.descriptors.push(RcAllocationDescriptor {
+            payload: crate::lir::backend_legal::RcPayloadLayout::Dictionary(plan.schema),
+            payload_size: layout.size,
+            payload_alignment: layout.alignment,
+            drop_glue: Some(drop_glue),
+        });
+        output.dictionary_descriptors.insert(key, descriptor);
     }
 }
 
@@ -603,6 +643,44 @@ fn materialize_frame_plans(
             size: layout.payload_size,
             alignment: layout.payload_alignment,
         });
+    }
+    for (owner, function) in source.functions.iter() {
+        for (_, instruction) in function.instructions.iter() {
+            let Instruction::BeginStackDictionary {
+                slot,
+                schema,
+                cleanup,
+            } = instruction.operation
+            else {
+                continue;
+            };
+            let layout = source.dictionary_layouts.get(schema).ok_or_else(|| {
+                LegalizationError::Internal("stack dictionary has no finalized layout".into())
+            })?;
+            if source
+                .dictionary_cleanup_plans
+                .entries
+                .get(cleanup)
+                .is_none()
+            {
+                return Err(LegalizationError::Internal(
+                    "stack dictionary has no cleanup plan".into(),
+                ));
+            }
+            if output.frame_plans[owner].is_none() {
+                output.frame_plans[owner] = Some(BackendFramePlan::new());
+            }
+            output.frame_plans[owner]
+                .as_mut()
+                .expect("frame plan exists")
+                .dictionary_slots[slot] =
+                Some(crate::compiler::dictionary::StackDictionarySlotLayout {
+                    schema,
+                    size: layout.size,
+                    alignment: layout.alignment,
+                    cleanup,
+                });
+        }
     }
     Ok(())
 }
@@ -943,6 +1021,14 @@ fn finalize_backend_provenance(
                 | BackendInstruction::Release { value } => {
                     consume_backend_value(function, &mut frame, value)?;
                 }
+                BackendInstruction::StoreDictionaryMethod {
+                    environment,
+                    ownership:
+                        crate::compiler::dictionary::DictionaryMethodEnvironmentOwnership::Owned,
+                    ..
+                } => {
+                    consume_backend_value(function, &mut frame, environment)?;
+                }
                 BackendInstruction::ConsumeAggregate { consumed_atoms, .. } => {
                     for atom in consumed_atoms.iter().copied() {
                         consume_backend_atom(function, &mut frame, atom)?;
@@ -1154,6 +1240,7 @@ fn backend_instruction_can_fail(operation: &BackendInstruction) -> bool {
             | BackendInstruction::CallStatic { .. }
             | BackendInstruction::CallIndirect { .. }
             | BackendInstruction::AllocateEnvironment { .. }
+            | BackendInstruction::AllocateHeapDictionary { .. }
     )
 }
 
@@ -1542,6 +1629,184 @@ fn translate_instruction(
                 maps,
             )?;
         }
+        Instruction::BeginStackDictionary { slot, schema, .. } => {
+            let results = append_instruction(
+                output,
+                block,
+                BackendInstruction::BeginStackDictionary {
+                    slot: *slot,
+                    schema: *schema,
+                },
+                &[(
+                    module.representations.builtins.managed_environment,
+                    BackendValueKind::RawStackDictionary {
+                        slot: *slot,
+                        schema: *schema,
+                    },
+                )],
+                p.clone(),
+            );
+            map_results(source, data, &results, output, maps)?;
+        }
+        Instruction::AllocateHeapDictionary { schema, cleanup } => {
+            let plan = module
+                .dictionary_cleanup_plans
+                .entries
+                .get(*cleanup)
+                .ok_or_else(|| {
+                    LegalizationError::Internal("heap dictionary cleanup plan is missing".into())
+                })?;
+            let key = crate::compiler::dictionary::DictionaryDescriptorKey {
+                schema: *schema,
+                owned_method_environments: plan
+                    .actions
+                    .iter()
+                    .filter_map(|action| match action {
+                        crate::compiler::dictionary::DictionaryCleanupAction::ReleaseOwnedMethodEnvironment { method, .. } => Some(*method),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+                owned_value_fields: plan
+                    .actions
+                    .iter()
+                    .filter_map(|action| match action {
+                        crate::compiler::dictionary::DictionaryCleanupAction::ReleaseOwnedValueField { field, .. } => Some(*field),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+            };
+            let descriptor = declarations
+                .dictionary_descriptors
+                .get(&key)
+                .copied()
+                .ok_or_else(|| {
+                    LegalizationError::Internal(
+                        "heap dictionary has no descriptor/drop glue".into(),
+                    )
+                })?;
+            let results = append_instruction(
+                output,
+                block,
+                BackendInstruction::AllocateHeapDictionary {
+                    descriptor,
+                    schema: *schema,
+                },
+                &[(
+                    module.representations.builtins.managed_environment,
+                    BackendValueKind::RawHeapDictionary {
+                        descriptor,
+                        schema: *schema,
+                    },
+                )],
+                p.clone(),
+            );
+            map_results(source, data, &results, output, maps)?;
+        }
+        Instruction::StoreDictionaryMethod {
+            raw,
+            method,
+            function,
+            environment,
+            ownership,
+        } => {
+            let raw_value = get(*raw, maps)?;
+            let schema = match output.values[raw_value].kind {
+                BackendValueKind::RawStackDictionary { schema, .. }
+                | BackendValueKind::RawHeapDictionary { schema, .. } => schema,
+                _ => {
+                    return Err(LegalizationError::Internal(
+                        "dictionary store requires a raw dictionary".into(),
+                    ));
+                }
+            };
+            let layout = module.dictionary_layouts.get(schema).ok_or_else(|| {
+                LegalizationError::Internal("dictionary store has no layout".into())
+            })?;
+            let mapping = layout
+                .methods
+                .iter()
+                .find(|mapping| mapping.logical_ordinal == *method)
+                .ok_or_else(|| {
+                    LegalizationError::Internal("dictionary store names an absent method".into())
+                })?;
+            direct(
+                BackendInstruction::StoreDictionaryMethod {
+                    raw: raw_value,
+                    function_offset: mapping.function_offset,
+                    environment_offset: mapping.environment_offset,
+                    function: get(*function, maps)?,
+                    environment: get(*environment, maps)?,
+                    ownership: *ownership,
+                },
+                output,
+                maps,
+            )?;
+        }
+        Instruction::PublishStackDictionary { raw, slot } => {
+            let results = append_instruction(
+                output,
+                block,
+                BackendInstruction::PublishStackDictionary {
+                    raw: get(*raw, maps)?,
+                    slot: *slot,
+                },
+                &[(
+                    module.representations.builtins.managed_environment,
+                    BackendValueKind::PublishedDictionary {
+                        storage: crate::compiler::dictionary::DictionaryStorage::StackCandidate,
+                        slot: Some(*slot),
+                    },
+                )],
+                p.clone(),
+            );
+            map_results(source, data, &results, output, maps)?;
+        }
+        Instruction::PublishHeapDictionary { raw } => {
+            let raw_value = get(*raw, maps)?;
+            let descriptor = match output.values[raw_value].kind {
+                BackendValueKind::RawHeapDictionary { descriptor, .. } => descriptor,
+                _ => {
+                    return Err(LegalizationError::Internal(
+                        "heap dictionary publication requires a raw heap dictionary".into(),
+                    ));
+                }
+            };
+            let results = append_instruction(
+                output,
+                block,
+                BackendInstruction::PublishHeapDictionary {
+                    raw: raw_value,
+                    descriptor,
+                },
+                &[(
+                    module.representations.builtins.managed_environment,
+                    BackendValueKind::PublishedDictionary {
+                        storage: crate::compiler::dictionary::DictionaryStorage::RcHeap,
+                        slot: None,
+                    },
+                )],
+                p.clone(),
+            );
+            map_results(source, data, &results, output, maps)?;
+        }
+        Instruction::DestroyStackDictionary {
+            dictionary,
+            cleanup,
+        } => direct(
+            BackendInstruction::DestroyStackDictionary {
+                dictionary: get(*dictionary, maps)?,
+                cleanup: *cleanup,
+            },
+            output,
+            maps,
+        )?,
+        Instruction::EndStackDictionaryLifetime { slot } => direct(
+            BackendInstruction::EndStackDictionaryLifetime { slot: *slot },
+            output,
+            maps,
+        )?,
         Instruction::CallStatic { function, args } => {
             let abi = &module.functions[*function].abi_signature;
             let args = lower_call_arguments(
@@ -2190,6 +2455,48 @@ fn translate_instruction(
             output.values[result].ownership_atom = source.values[data.results[0]].ownership_atom;
             maps.values[data.results[0]] = Some(result);
         }
+        Instruction::TakeOwnedDictionaryFieldForDrop {
+            dictionary,
+            cleanup,
+            action,
+        } => {
+            let plan = module
+                .dictionary_cleanup_plans
+                .entries
+                .get(*cleanup)
+                .ok_or_else(|| {
+                    LegalizationError::Internal("dictionary drop glue has no cleanup plan".into())
+                })?;
+            let action = plan.actions.get(usize::from(*action)).ok_or_else(|| {
+                LegalizationError::Internal("dictionary drop action is absent".into())
+            })?;
+            let (field, offset, representation) = match action {
+                crate::compiler::dictionary::DictionaryCleanupAction::ReleaseOwnedMethodEnvironment { method, offset, representation } =>
+                    (crate::lir::ids::CaptureFieldId::from_u32(u32::from(*method)), *offset, *representation),
+                crate::compiler::dictionary::DictionaryCleanupAction::ReleaseOwnedValueField { field, offset, representation } =>
+                    (crate::lir::ids::CaptureFieldId::from_u32(u32::from(*field)), *offset, *representation),
+            };
+            let result = append_instruction(
+                output,
+                block,
+                BackendInstruction::TakeOwnedDictionaryFieldForDrop {
+                    dictionary: get(*dictionary, maps)?,
+                    field,
+                    offset,
+                    representation,
+                },
+                &[(
+                    source.values[data.results[0]].representation,
+                    BackendValueKind::PublishedEnvironment {
+                        origin: Some(crate::lir::function::NativeEnvironmentOrigin::RcHeap),
+                    },
+                )],
+                p.clone(),
+            )[0];
+            output.values[result].ownership = source.values[data.results[0]].ownership;
+            output.values[result].ownership_atom = source.values[data.results[0]].ownership_atom;
+            maps.values[data.results[0]] = Some(result);
+        }
     }
     maps.instructions[old_instruction] = output.blocks[block].instructions.last().copied();
     Ok(())
@@ -2332,6 +2639,9 @@ fn value_kind(
             FunctionOrigin::SumDropGlue { layout } => {
                 BackendValueKind::SumDroppingEnvironment { layout }
             }
+            FunctionOrigin::DictionaryDropGlue { schema, cleanup } => {
+                BackendValueKind::DictionaryDroppingEnvironment { schema, cleanup }
+            }
             _ => {
                 return Err(LegalizationError::Internal(
                     "dropping capability outside drop glue".into(),
@@ -2354,8 +2664,10 @@ fn environment_operand(
     let value = maps.values[old].ok_or(LegalizationError::MissingValue(old))?;
     match output.values[value].kind {
         BackendValueKind::PublishedEnvironment { .. }
+        | BackendValueKind::PublishedDictionary { .. }
         | BackendValueKind::DroppingEnvironment { .. }
-        | BackendValueKind::SumDroppingEnvironment { .. } => Ok(value),
+        | BackendValueKind::SumDroppingEnvironment { .. }
+        | BackendValueKind::DictionaryDroppingEnvironment { .. } => Ok(value),
         BackendValueKind::Callable { origin } => {
             let environment = append_instruction(
                 output,
@@ -2555,7 +2867,10 @@ fn old_operands(instruction: &Instruction) -> Vec<ValueId> {
         Instruction::Poison { .. }
         | Instruction::IConst { .. }
         | Instruction::FunctionRef { .. }
-        | Instruction::StaticDictionaryRef { .. } => Vec::new(),
+        | Instruction::StaticDictionaryRef { .. }
+        | Instruction::BeginStackDictionary { .. }
+        | Instruction::AllocateHeapDictionary { .. }
+        | Instruction::EndStackDictionaryLifetime { .. } => Vec::new(),
         Instruction::ConstructSum { payload, .. } => payload.to_vec(),
         Instruction::IAdd { lhs, rhs }
         | Instruction::ISub { lhs, rhs }
@@ -2580,6 +2895,16 @@ fn old_operands(instruction: &Instruction) -> Vec<ValueId> {
         | Instruction::BorrowProjection { value: environment }
         | Instruction::TakeOwnedCaptureForDrop { environment, .. }
         | Instruction::TakeOwnedSumFieldForDrop { environment, .. } => vec![*environment],
+        Instruction::TakeOwnedDictionaryFieldForDrop { dictionary, .. } => vec![*dictionary],
+        Instruction::StoreDictionaryMethod {
+            raw,
+            function,
+            environment,
+            ..
+        } => vec![*raw, *function, *environment],
+        Instruction::PublishStackDictionary { raw, .. }
+        | Instruction::PublishHeapDictionary { raw } => vec![*raw],
+        Instruction::DestroyStackDictionary { dictionary, .. } => vec![*dictionary],
         Instruction::ConsumeAggregate { values, .. } => values.to_vec(),
         Instruction::ConsumeSumVariant { values, .. } => values.to_vec(),
         Instruction::Retain { value } | Instruction::Release { value } => vec![*value],

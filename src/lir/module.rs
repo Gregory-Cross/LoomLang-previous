@@ -28,6 +28,11 @@ pub struct LirModule {
         crate::compiler::dictionary::DictionaryLayout,
     >,
     pub static_dictionaries: crate::compiler::dictionary::StaticDictionaryTable,
+    pub dictionary_cleanup_plans: crate::compiler::dictionary::StackDictionaryCleanupPlanTable,
+    pub dictionary_drop_glue_by_cleanup: cranelift_entity::SecondaryMap<
+        crate::lir::ids::DictionaryCleanupPlanId,
+        Option<crate::lir::ids::LirFunctionId>,
+    >,
     pub sum_layout_by_structure: cranelift_entity::SecondaryMap<
         crate::pcg::ids::StructureId,
         Option<MaterializedSumLayoutId>,
@@ -72,6 +77,9 @@ impl LirModule {
             materialized_sum_layouts: PrimaryMap::new(),
             dictionary_layouts: PrimaryMap::new(),
             static_dictionaries: crate::compiler::dictionary::StaticDictionaryTable::default(),
+            dictionary_cleanup_plans:
+                crate::compiler::dictionary::StackDictionaryCleanupPlanTable::default(),
+            dictionary_drop_glue_by_cleanup: cranelift_entity::SecondaryMap::new(),
             sum_layout_by_structure: cranelift_entity::SecondaryMap::new(),
             sum_layout_by_semantic: cranelift_entity::SecondaryMap::new(),
             functions: PrimaryMap::new(),

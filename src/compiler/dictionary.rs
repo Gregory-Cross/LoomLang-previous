@@ -5,7 +5,9 @@ use crate::compiler::lowering_plan::RepresentationId;
 use crate::compiler::target_layout::{
     LayoutError, TargetDataLayout, TargetLayoutFingerprint, align_up, fingerprint_layout,
 };
-use crate::lir::ids::{LirFunctionId, StaticDictionaryId};
+use crate::lir::ids::{
+    DictionaryCleanupPlanId, LirFunctionId, StackDictionarySlot, StaticDictionaryId,
+};
 use crate::lir::module::{Representation, RepresentationTable};
 use crate::lir::types::{BorrowSource, LirType, ParameterOwnership};
 use crate::pcg::dictionary::{DictionarySchema, DictionarySchemaTable};
@@ -82,6 +84,7 @@ pub struct DictionarySiteStoragePlan {
 pub struct DictionaryDescriptorKey {
     pub schema: DictionarySchemaId,
     pub owned_method_environments: Box<[u16]>,
+    pub owned_value_fields: Box<[u16]>,
 }
 
 impl DictionarySiteStoragePlan {
@@ -98,6 +101,100 @@ impl DictionarySiteStoragePlan {
                 })
                 .collect::<Vec<_>>()
                 .into_boxed_slice(),
+            // Runtime value-field ownership is introduced independently of
+            // method environments. Keeping it in descriptor identity now
+            // prevents schema-only descriptor reuse when those fields arrive.
+            owned_value_fields: Box::new([]),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackDictionaryState {
+    Raw,
+    Published,
+    Destroyed,
+    Ended,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DictionaryCleanupAction {
+    ReleaseOwnedMethodEnvironment {
+        method: u16,
+        offset: u32,
+        representation: RepresentationId,
+    },
+    ReleaseOwnedValueField {
+        field: u16,
+        offset: u32,
+        representation: RepresentationId,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackDictionaryCleanupPlan {
+    pub schema: DictionarySchemaId,
+    pub actions: Box<[DictionaryCleanupAction]>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct StackDictionaryCleanupPlanTable {
+    pub entries: PrimaryMap<DictionaryCleanupPlanId, StackDictionaryCleanupPlan>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StackDictionarySlotLayout {
+    pub schema: DictionarySchemaId,
+    pub size: u32,
+    pub alignment: u32,
+    pub cleanup: DictionaryCleanupPlanId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StackDictionaryCapability {
+    pub slot: StackDictionarySlot,
+    pub schema: DictionarySchemaId,
+    pub state: StackDictionaryState,
+}
+
+impl StackDictionaryCleanupPlan {
+    pub fn derive(
+        layout: &DictionaryLayout,
+        site: &DictionarySiteStoragePlan,
+        managed_environment_representation: RepresentationId,
+    ) -> Result<Self, DictionaryError> {
+        if site.schema != layout.schema {
+            return Err(DictionaryError::SiteSchemaMismatch {
+                site: site.schema,
+                layout: layout.schema,
+            });
+        }
+        if site.method_environments.len() != layout.methods.len() {
+            return Err(DictionaryError::MethodOwnershipCount {
+                expected: layout.methods.len(),
+                actual: site.method_environments.len(),
+            });
+        }
+        let actions = layout
+            .methods
+            .iter()
+            .zip(site.method_environments.iter())
+            .filter_map(|(method, ownership)| {
+                (*ownership == DictionaryMethodEnvironmentOwnership::Owned).then_some(
+                    DictionaryCleanupAction::ReleaseOwnedMethodEnvironment {
+                        method: method.logical_ordinal,
+                        offset: method.environment_offset,
+                        representation: managed_environment_representation,
+                    },
+                )
+            })
+            // Destruction is the reverse of deterministic initialization.
+            .rev()
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        Ok(Self {
+            schema: layout.schema,
+            actions,
         })
     }
 }
@@ -167,6 +264,11 @@ pub enum DictionaryError {
     UnsupportedStaticMethodEnvironment,
     #[error("dictionary thunk target does not match the active compilation target")]
     TargetMismatch,
+    #[error("dictionary site schema {site:?} does not match layout schema {layout:?}")]
+    SiteSchemaMismatch {
+        site: DictionarySchemaId,
+        layout: DictionarySchemaId,
+    },
 }
 
 pub struct DictionarySchemaBuilder;
@@ -915,6 +1017,195 @@ mod tests {
                 .as_ref(),
             [0]
         );
+        assert!(
+            owned
+                .descriptor_key()
+                .unwrap()
+                .owned_value_fields
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn stack_cleanup_releases_only_owned_method_environments_in_reverse_order() {
+        let fixture = fixture();
+        let layout = DictionarySchemaBuilder::derive_layout(
+            fixture.equality_schema,
+            &fixture.schemas,
+            &fixture.registry,
+            &fixture.representations,
+            &fixture.callable_representations,
+            &fixture.value_representations,
+            &fixture.target,
+        )
+        .unwrap();
+        let site = DictionarySiteStoragePlan {
+            schema: fixture.equality_schema,
+            storage: DictionaryStorage::StackCandidate,
+            memory_guarantee: DictionaryMemoryGuarantee::LocallyImmutable,
+            method_environments: Box::new([
+                DictionaryMethodEnvironmentOwnership::Owned,
+                DictionaryMethodEnvironmentOwnership::Borrowed,
+            ]),
+        };
+        let plan = StackDictionaryCleanupPlan::derive(
+            &layout,
+            &site,
+            fixture.representations.builtins.managed_environment,
+        )
+        .unwrap();
+        assert_eq!(plan.actions.len(), 1);
+        assert!(matches!(
+            plan.actions[0],
+            DictionaryCleanupAction::ReleaseOwnedMethodEnvironment {
+                method: 0,
+                offset,
+                ..
+            } if offset == layout.methods[0].environment_offset
+        ));
+
+        let both_owned = DictionarySiteStoragePlan {
+            method_environments: Box::new([
+                DictionaryMethodEnvironmentOwnership::Owned,
+                DictionaryMethodEnvironmentOwnership::Owned,
+            ]),
+            ..site
+        };
+        let plan = StackDictionaryCleanupPlan::derive(
+            &layout,
+            &both_owned,
+            fixture.representations.builtins.managed_environment,
+        )
+        .unwrap();
+        assert_eq!(plan.actions.len(), 2);
+        assert!(matches!(
+            plan.actions.as_ref(),
+            [
+                DictionaryCleanupAction::ReleaseOwnedMethodEnvironment { method: 1, .. },
+                DictionaryCleanupAction::ReleaseOwnedMethodEnvironment { method: 0, .. }
+            ]
+        ));
+    }
+
+    #[test]
+    fn stack_cleanup_rejects_schema_and_ownership_profile_mismatches() {
+        let fixture = fixture();
+        let layout = DictionarySchemaBuilder::derive_layout(
+            fixture.equality_schema,
+            &fixture.schemas,
+            &fixture.registry,
+            &fixture.representations,
+            &fixture.callable_representations,
+            &fixture.value_representations,
+            &fixture.target,
+        )
+        .unwrap();
+        let wrong_schema = DictionarySiteStoragePlan {
+            schema: fixture.monoid_schema,
+            storage: DictionaryStorage::StackCandidate,
+            memory_guarantee: DictionaryMemoryGuarantee::LocallyImmutable,
+            method_environments: Box::new([
+                DictionaryMethodEnvironmentOwnership::Owned,
+                DictionaryMethodEnvironmentOwnership::Owned,
+            ]),
+        };
+        assert!(matches!(
+            StackDictionaryCleanupPlan::derive(
+                &layout,
+                &wrong_schema,
+                fixture.representations.builtins.managed_environment,
+            ),
+            Err(DictionaryError::SiteSchemaMismatch { .. })
+        ));
+        let short = DictionarySiteStoragePlan {
+            schema: fixture.equality_schema,
+            method_environments: Box::new([DictionaryMethodEnvironmentOwnership::Owned]),
+            ..wrong_schema
+        };
+        assert!(matches!(
+            StackDictionaryCleanupPlan::derive(
+                &layout,
+                &short,
+                fixture.representations.builtins.managed_environment,
+            ),
+            Err(DictionaryError::MethodOwnershipCount { .. })
+        ));
+    }
+
+    #[test]
+    fn owned_dictionary_profile_materializes_exact_native_drop_operations() {
+        let fixture = fixture();
+        let layout = DictionarySchemaBuilder::derive_layout(
+            fixture.equality_schema,
+            &fixture.schemas,
+            &fixture.registry,
+            &fixture.representations,
+            &fixture.callable_representations,
+            &fixture.value_representations,
+            &fixture.target,
+        )
+        .unwrap();
+        let mut module = crate::lir::module::LirModule::new();
+        assert_eq!(
+            module.dictionary_layouts.push(layout.clone()),
+            fixture.equality_schema
+        );
+        let cleanup = module
+            .dictionary_cleanup_plans
+            .entries
+            .push(StackDictionaryCleanupPlan {
+                schema: fixture.equality_schema,
+                actions: Box::new([
+                    DictionaryCleanupAction::ReleaseOwnedMethodEnvironment {
+                        method: 0,
+                        offset: layout.methods[0].environment_offset,
+                        representation: module.representations.builtins.managed_environment,
+                    },
+                    DictionaryCleanupAction::ReleaseOwnedMethodEnvironment {
+                        method: 1,
+                        offset: layout.methods[1].environment_offset,
+                        representation: module.representations.builtins.managed_environment,
+                    },
+                ]),
+            });
+        crate::compiler::ssa_lowerer::materialize_drop_glue(&mut module).unwrap();
+        let glue = module.dictionary_drop_glue_by_cleanup[cleanup].unwrap();
+        let function = &module.functions[glue];
+        assert!(matches!(
+            function.origin,
+            crate::lir::function::FunctionOrigin::DictionaryDropGlue {
+                schema,
+                cleanup: origin_cleanup,
+            } if schema == fixture.equality_schema && origin_cleanup == cleanup
+        ));
+        let entry = function.entry_block.unwrap();
+        assert_eq!(function.blocks[entry].instructions.len(), 4);
+        assert_eq!(
+            function.blocks[entry]
+                .instructions
+                .iter()
+                .filter(|instruction| matches!(
+                    function.instructions[**instruction].operation,
+                    crate::lir::inst::Instruction::TakeOwnedDictionaryFieldForDrop { .. }
+                ))
+                .count(),
+            2
+        );
+        assert_eq!(
+            function.blocks[entry]
+                .instructions
+                .iter()
+                .filter(|instruction| matches!(
+                    function.instructions[**instruction].operation,
+                    crate::lir::inst::Instruction::Release { .. }
+                ))
+                .count(),
+            2
+        );
+        assert!(!function.instructions.values().any(|instruction| matches!(
+            instruction.operation,
+            crate::lir::inst::Instruction::FunctionRef { .. }
+        )));
     }
 
     #[test]

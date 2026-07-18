@@ -35,6 +35,10 @@ pub enum OwnershipAtomSource {
         variant: crate::lir::inst::SumVariant,
         field: crate::lir::ids::CaptureFieldId,
     },
+    DictionaryDropField {
+        schema: crate::pcg::ids::DictionarySchemaId,
+        field: u16,
+    },
     OwnershipPhi(OwnershipPhiId),
     AggregateDestructure {
         source: OwnershipAtomId,

@@ -99,6 +99,14 @@ pub struct StaticDictionaryId(u32);
 entity_impl!(StaticDictionaryId, "static_dictionary");
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct StackDictionarySlot(u32);
+entity_impl!(StackDictionarySlot, "stack_dictionary_slot");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DictionaryCleanupPlanId(u32);
+entity_impl!(DictionaryCleanupPlanId, "dictionary_cleanup_plan");
+
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OwnershipAtomId(u32);
 entity_impl!(OwnershipAtomId, "ownership_atom");
 

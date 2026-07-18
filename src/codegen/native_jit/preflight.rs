@@ -51,17 +51,28 @@ fn validate_module_scope(source: &BackendLegalLirModule) -> NativeJitResult<()> 
             })?;
     }
     for (descriptor_id, descriptor) in source.descriptors.iter() {
-        let layout = source
-            .physical_layouts
-            .get(descriptor.layout)
-            .ok_or_else(|| {
-                NativeJitError::UnsupportedValueShape(format!(
-                    "descriptor {} has no finalized payload layout",
-                    descriptor_id.as_u32()
-                ))
-            })?;
-        if descriptor.payload_size != layout.payload_size
-            || descriptor.payload_alignment != layout.payload_alignment
+        let (size, alignment) = match descriptor.payload {
+            crate::lir::backend_legal::RcPayloadLayout::Closure(layout) => {
+                let layout = source.physical_layouts.get(layout).ok_or_else(|| {
+                    NativeJitError::UnsupportedValueShape(format!(
+                        "descriptor {} has no finalized closure layout",
+                        descriptor_id.as_u32()
+                    ))
+                })?;
+                (layout.payload_size, layout.payload_alignment)
+            }
+            crate::lir::backend_legal::RcPayloadLayout::Dictionary(schema) => {
+                let layout = source.dictionary_layouts.get(schema).ok_or_else(|| {
+                    NativeJitError::UnsupportedValueShape(format!(
+                        "descriptor {} has no finalized dictionary layout",
+                        descriptor_id.as_u32()
+                    ))
+                })?;
+                (layout.size, layout.alignment)
+            }
+        };
+        if descriptor.payload_size != size
+            || descriptor.payload_alignment != alignment
             || !descriptor.payload_alignment.is_power_of_two()
         {
             return Err(NativeJitError::TargetMismatch(format!(
@@ -271,6 +282,9 @@ fn validate_function_kind(
         ) | (
             FunctionOrigin::SumDropGlue { .. },
             LirCallingConvention::RuntimeCallback
+        ) | (
+            FunctionOrigin::DictionaryDropGlue { .. },
+            LirCallingConvention::RuntimeCallback
         )
     );
     if supported {
@@ -292,7 +306,9 @@ fn validate_function_abi(
 ) -> NativeJitResult<()> {
     if matches!(
         function.origin,
-        FunctionOrigin::DropGlue { .. } | FunctionOrigin::SumDropGlue { .. }
+        FunctionOrigin::DropGlue { .. }
+            | FunctionOrigin::SumDropGlue { .. }
+            | FunctionOrigin::DictionaryDropGlue { .. }
     ) {
         let valid = function.physical_abi.params.len() == 1
             && function.physical_abi.params[0].components.len() == 1
@@ -499,11 +515,17 @@ fn validate_value_representations(
             BackendValueKind::FunctionRef => LirType::FunctionRef,
             BackendValueKind::Callable { .. }
             | BackendValueKind::PublishedEnvironment { .. }
+            | BackendValueKind::RawStackDictionary { .. }
+            | BackendValueKind::RawHeapDictionary { .. }
+            | BackendValueKind::PublishedDictionary { .. }
             | BackendValueKind::DictionaryRef => LirType::EnvironmentRef,
             BackendValueKind::RawStackEnvironment { .. }
             | BackendValueKind::RawHeapEnvironment { .. } => LirType::EnvironmentRef,
             BackendValueKind::DroppingEnvironment { .. }
-            | BackendValueKind::SumDroppingEnvironment { .. } => LirType::DroppingEnvironmentRef,
+            | BackendValueKind::SumDroppingEnvironment { .. }
+            | BackendValueKind::DictionaryDroppingEnvironment { .. } => {
+                LirType::DroppingEnvironmentRef
+            }
         };
         let representation_matches = if callable {
             representation.passing == PassingMode::DirectPair
@@ -919,6 +941,102 @@ fn validate_instruction(
                 )));
             }
         }
+        BackendInstruction::BeginStackDictionary { slot, schema } => {
+            source.dictionary_layouts.get(*schema).ok_or_else(|| {
+                NativeJitError::MissingDeclaration(format!("{context} has no dictionary layout"))
+            })?;
+            let frame = source.frame_plans[function_id].as_ref().ok_or_else(|| {
+                NativeJitError::MissingDeclaration(format!("{context} has no frame plan"))
+            })?;
+            let planned = frame.dictionary_slots[*slot].ok_or_else(|| {
+                NativeJitError::MissingDeclaration(format!("{context} has no dictionary slot"))
+            })?;
+            if planned.schema != *schema {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} dictionary slot/schema mismatch"
+                )));
+            }
+            validate_single_result(
+                source,
+                function,
+                instruction,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+        }
+        BackendInstruction::AllocateHeapDictionary { descriptor, schema } => {
+            let descriptor = source.descriptors.get(*descriptor).ok_or_else(|| {
+                NativeJitError::MissingDeclaration(format!(
+                    "{context} has no dictionary descriptor"
+                ))
+            })?;
+            if descriptor.payload != crate::lir::backend_legal::RcPayloadLayout::Dictionary(*schema)
+            {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} dictionary descriptor/schema mismatch"
+                )));
+            }
+            validate_single_result(
+                source,
+                function,
+                instruction,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+        }
+        BackendInstruction::StoreDictionaryMethod {
+            raw,
+            function: code,
+            environment,
+            ..
+        } => {
+            expect_value_types(source, function, *raw, &[LirType::EnvironmentRef], &context)?;
+            expect_value_types(source, function, *code, &[LirType::FunctionRef], &context)?;
+            expect_value_types(
+                source,
+                function,
+                *environment,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+            validate_no_results(instruction, &context)?;
+        }
+        BackendInstruction::PublishStackDictionary { raw, .. }
+        | BackendInstruction::PublishHeapDictionary { raw, .. } => {
+            expect_value_types(source, function, *raw, &[LirType::EnvironmentRef], &context)?;
+            validate_single_result(
+                source,
+                function,
+                instruction,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+        }
+        BackendInstruction::DestroyStackDictionary {
+            dictionary,
+            cleanup,
+        } => {
+            expect_value_types(
+                source,
+                function,
+                *dictionary,
+                &[LirType::EnvironmentRef],
+                &context,
+            )?;
+            source
+                .dictionary_cleanup_plans
+                .entries
+                .get(*cleanup)
+                .ok_or_else(|| {
+                    NativeJitError::MissingDeclaration(format!(
+                        "{context} has no dictionary cleanup plan"
+                    ))
+                })?;
+            validate_no_results(instruction, &context)?;
+        }
+        BackendInstruction::EndStackDictionaryLifetime { .. } => {
+            validate_no_results(instruction, &context)?;
+        }
         BackendInstruction::ImmortalStaticEnvironment { static_environment } => {
             source
                 .static_environments
@@ -1222,6 +1340,28 @@ fn validate_instruction(
                 &[LirType::EnvironmentRef],
                 &context,
             )?;
+        }
+        BackendInstruction::TakeOwnedDictionaryFieldForDrop {
+            dictionary,
+            representation: field_representation,
+            ..
+        } => {
+            if !matches!(function.origin, FunctionOrigin::DictionaryDropGlue { .. }) {
+                return Err(NativeJitError::UnsupportedInstruction(format!(
+                    "{context} appears outside dictionary drop glue"
+                )));
+            }
+            expect_value_types(
+                source,
+                function,
+                *dictionary,
+                &[LirType::DroppingEnvironmentRef],
+                &context,
+            )?;
+            let expected = representation(source, *field_representation, &context)?
+                .components
+                .clone();
+            validate_single_result(source, function, instruction, &expected, &context)?;
         }
         BackendInstruction::Release { value } => {
             expect_value_types(

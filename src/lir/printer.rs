@@ -184,6 +184,54 @@ impl LirPrinter {
                                 method,
                                 guarantee
                             ),
+                            Instruction::BeginStackDictionary {
+                                slot,
+                                schema,
+                                cleanup,
+                            } => format!(
+                                "begin_stack_dictionary slot{} schema{} cleanup{}",
+                                slot.as_u32(),
+                                schema.as_u32(),
+                                cleanup.as_u32()
+                            ),
+                            Instruction::AllocateHeapDictionary { schema, cleanup } => format!(
+                                "allocate_heap_dictionary schema{} cleanup{}",
+                                schema.as_u32(),
+                                cleanup.as_u32()
+                            ),
+                            Instruction::StoreDictionaryMethod {
+                                raw,
+                                method,
+                                function,
+                                environment,
+                                ownership,
+                            } => format!(
+                                "store_dictionary_method %val{}, method{}, %val{}, %val{}, {:?}",
+                                raw.as_u32(),
+                                method,
+                                function.as_u32(),
+                                environment.as_u32(),
+                                ownership
+                            ),
+                            Instruction::PublishStackDictionary { raw, slot } => format!(
+                                "publish_stack_dictionary %val{}, slot{}",
+                                raw.as_u32(),
+                                slot.as_u32()
+                            ),
+                            Instruction::PublishHeapDictionary { raw } => {
+                                format!("publish_heap_dictionary %val{}", raw.as_u32())
+                            }
+                            Instruction::DestroyStackDictionary {
+                                dictionary,
+                                cleanup,
+                            } => format!(
+                                "destroy_stack_dictionary %val{}, cleanup{}",
+                                dictionary.as_u32(),
+                                cleanup.as_u32()
+                            ),
+                            Instruction::EndStackDictionaryLifetime { slot } => {
+                                format!("end_stack_dictionary_lifetime slot{}", slot.as_u32())
+                            }
                             Instruction::MakeEnvironment { plan, captures } => {
                                 let mut cap_strs = Vec::new();
                                 for cap in captures {
@@ -262,6 +310,16 @@ impl LirPrinter {
                                 variant,
                                 field.as_u32(),
                                 component
+                            ),
+                            Instruction::TakeOwnedDictionaryFieldForDrop {
+                                dictionary,
+                                cleanup,
+                                action,
+                            } => format!(
+                                "take_owned_dictionary_field_for_drop %val{}, cleanup{}, action{}",
+                                dictionary.as_u32(),
+                                cleanup.as_u32(),
+                                action
                             ),
                             Instruction::Release { value } => {
                                 format!("release %val{}", value.as_u32())

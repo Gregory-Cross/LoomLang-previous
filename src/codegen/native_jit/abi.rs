@@ -202,11 +202,15 @@ pub(crate) fn value_component_types(
         BackendValueKind::RawHeapEnvironment { .. }
         | BackendValueKind::RawStackEnvironment { .. }
         | BackendValueKind::PublishedEnvironment { .. }
+        | BackendValueKind::RawStackDictionary { .. }
+        | BackendValueKind::RawHeapDictionary { .. }
+        | BackendValueKind::PublishedDictionary { .. }
         | BackendValueKind::DictionaryRef => {
             smallvec::smallvec![LirType::EnvironmentRef]
         }
         BackendValueKind::DroppingEnvironment { .. }
-        | BackendValueKind::SumDroppingEnvironment { .. } => {
+        | BackendValueKind::SumDroppingEnvironment { .. }
+        | BackendValueKind::DictionaryDroppingEnvironment { .. } => {
             smallvec::smallvec![LirType::DroppingEnvironmentRef]
         }
     })

@@ -104,7 +104,9 @@ impl NativeDeclarations {
             );
             if matches!(
                 function.origin,
-                FunctionOrigin::DropGlue { .. } | FunctionOrigin::SumDropGlue { .. }
+                FunctionOrigin::DropGlue { .. }
+                    | FunctionOrigin::SumDropGlue { .. }
+                    | FunctionOrigin::DictionaryDropGlue { .. }
             ) {
                 declarations.functions[function_id] = Some(module.declare_function(
                     &name,

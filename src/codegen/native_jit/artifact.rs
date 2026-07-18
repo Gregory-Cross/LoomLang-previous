@@ -161,6 +161,16 @@ pub struct NativeFunctionAudit {
     pub dictionary_bundle_projections: usize,
     pub dictionary_component_loads: usize,
     pub static_dictionary_references: usize,
+    pub fixed_dictionary_slots: usize,
+    pub stack_dictionary_begins: usize,
+    pub stack_dictionary_publications: usize,
+    pub stack_dictionary_destructions: usize,
+    pub stack_dictionary_ends: usize,
+    pub stack_dictionary_failure_cleanups: usize,
+    pub dictionary_field_releases: usize,
+    pub dictionary_method_stores: usize,
+    pub heap_dictionary_allocations: usize,
+    pub heap_dictionary_publications: usize,
 }
 
 pub struct JitArtifact {

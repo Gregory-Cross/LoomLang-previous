@@ -1,5 +1,7 @@
-use crate::lir::backend_legal::BackendLegalLirModule;
-use crate::lir::ids::{CaptureFieldId, ClosureLayoutId, RcAllocationDescriptorId};
+use crate::lir::backend_legal::{BackendLegalLirModule, RcPayloadLayout};
+#[cfg(test)]
+use crate::lir::ids::ClosureLayoutId;
+use crate::lir::ids::{CaptureFieldId, RcAllocationDescriptorId};
 use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::cell::UnsafeCell;
 use std::collections::{HashMap, HashSet};
@@ -11,7 +13,7 @@ use std::rc::Rc;
 pub struct NativeRcDescriptor {
     pub payload_size: usize,
     pub payload_alignment: usize,
-    pub layout: ClosureLayoutId,
+    pub payload: RcPayloadLayout,
     pub(crate) drop_glue: Option<NativeDropGlue>,
 }
 
@@ -33,7 +35,7 @@ pub(crate) unsafe extern "C" fn abort_invalid_sum_tag(
 pub enum NormalizedOwnershipEvent {
     Allocate {
         object: u32,
-        layout: ClosureLayoutId,
+        payload: RcPayloadLayout,
     },
     Publish {
         object: u32,
@@ -144,7 +146,7 @@ impl NativeRuntimeContext {
             .map(|(_, descriptor)| NativeRcDescriptor {
                 payload_size: descriptor.payload_size as usize,
                 payload_alignment: descriptor.payload_alignment as usize,
-                layout: descriptor.layout,
+                payload: descriptor.payload,
                 drop_glue: None,
             })
             .collect::<Vec<_>>()
@@ -338,7 +340,7 @@ impl NativeRuntimeContext {
         state.live_objects += 1;
         state.events.push(NormalizedOwnershipEvent::Allocate {
             object,
-            layout: descriptor.layout,
+            payload: descriptor.payload,
         });
         payload
     }
@@ -669,13 +671,13 @@ mod tests {
             NativeRcDescriptor {
                 payload_size: 0,
                 payload_alignment: 1,
-                layout: inner_layout,
+                payload: RcPayloadLayout::Closure(inner_layout),
                 drop_glue: Some(empty_drop_glue),
             },
             NativeRcDescriptor {
                 payload_size: std::mem::size_of::<*mut u8>(),
                 payload_alignment: std::mem::align_of::<*mut u8>(),
-                layout: outer_layout,
+                payload: RcPayloadLayout::Closure(outer_layout),
                 drop_glue: Some(one_child_drop_glue),
             },
         ]);
@@ -702,12 +704,12 @@ mod tests {
             vec![
                 NormalizedOwnershipEvent::Allocate {
                     object: 0,
-                    layout: inner_layout,
+                    payload: RcPayloadLayout::Closure(inner_layout),
                 },
                 NormalizedOwnershipEvent::Publish { object: 0 },
                 NormalizedOwnershipEvent::Allocate {
                     object: 1,
-                    layout: outer_layout,
+                    payload: RcPayloadLayout::Closure(outer_layout),
                 },
                 NormalizedOwnershipEvent::Retain { object: 0 },
                 NormalizedOwnershipEvent::Publish { object: 1 },
@@ -737,13 +739,13 @@ mod tests {
             NativeRcDescriptor {
                 payload_size: 0,
                 payload_alignment: 1,
-                layout: leaf_layout,
+                payload: RcPayloadLayout::Closure(leaf_layout),
                 drop_glue: Some(empty_drop_glue),
             },
             NativeRcDescriptor {
                 payload_size: std::mem::size_of::<*mut u8>(),
                 payload_alignment: std::mem::align_of::<*mut u8>(),
-                layout: node_layout,
+                payload: RcPayloadLayout::Closure(node_layout),
                 drop_glue: Some(one_child_drop_glue),
             },
         ]);
@@ -773,13 +775,13 @@ mod tests {
             NativeRcDescriptor {
                 payload_size: 0,
                 payload_alignment: 1,
-                layout: leaf_layout,
+                payload: RcPayloadLayout::Closure(leaf_layout),
                 drop_glue: Some(empty_drop_glue),
             },
             NativeRcDescriptor {
                 payload_size: 2 * std::mem::size_of::<*mut u8>(),
                 payload_alignment: std::mem::align_of::<*mut u8>(),
-                layout: parent_layout,
+                payload: RcPayloadLayout::Closure(parent_layout),
                 drop_glue: Some(two_child_drop_glue),
             },
         ]);

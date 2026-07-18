@@ -7,9 +7,9 @@ use crate::lir::function::{
 };
 use crate::lir::ids::{
     AbiSignatureId, BackendBlockId, BackendInstId, BackendValueId, BorrowRegionId, CaptureFieldId,
-    CleanupPlanId, ClosureLayoutId, LirFunctionId, MaterializedSumLayoutId, OwnershipAtomId,
-    OwnershipFrameId, RcAllocationDescriptorId, StackEnvironmentSlot, StaticDictionaryId,
-    StaticEnvironmentId,
+    CleanupPlanId, ClosureLayoutId, DictionaryCleanupPlanId, LirFunctionId,
+    MaterializedSumLayoutId, OwnershipAtomId, OwnershipFrameId, RcAllocationDescriptorId,
+    StackDictionarySlot, StackEnvironmentSlot, StaticDictionaryId, StaticEnvironmentId,
 };
 use crate::lir::inst::{IntCondition, PoisonReason, SumVariant};
 use crate::lir::types::{
@@ -26,9 +26,12 @@ pub struct BackendLegalLirModule {
     pub frame_plans: FunctionFramePlanTable,
     pub descriptors: RcAllocationDescriptorTable,
     pub descriptor_by_layout: SecondaryMap<ClosureLayoutId, Option<RcAllocationDescriptorId>>,
+    pub dictionary_descriptors:
+        HashMap<crate::compiler::dictionary::DictionaryDescriptorKey, RcAllocationDescriptorId>,
     pub static_environments: StaticEnvironmentTable,
     pub static_dictionaries:
         PrimaryMap<StaticDictionaryId, crate::compiler::dictionary::MaterializedStaticDictionary>,
+    pub dictionary_cleanup_plans: crate::compiler::dictionary::StackDictionaryCleanupPlanTable,
     pub dictionary_layouts: PrimaryMap<
         crate::pcg::ids::DictionarySchemaId,
         crate::compiler::dictionary::DictionaryLayout,
@@ -61,8 +64,11 @@ impl BackendLegalLirModule {
             frame_plans: SecondaryMap::new(),
             descriptors: PrimaryMap::new(),
             descriptor_by_layout: SecondaryMap::new(),
+            dictionary_descriptors: HashMap::new(),
             static_environments: PrimaryMap::new(),
             static_dictionaries: PrimaryMap::new(),
+            dictionary_cleanup_plans:
+                crate::compiler::dictionary::StackDictionaryCleanupPlanTable::default(),
             dictionary_layouts: PrimaryMap::new(),
             physical_layouts: PrimaryMap::new(),
             representations: PrimaryMap::new(),
@@ -91,12 +97,17 @@ pub type StaticEnvironmentTable = PrimaryMap<StaticEnvironmentId, StaticEnvironm
 #[derive(Clone, Debug)]
 pub struct BackendFramePlan {
     pub slots: SecondaryMap<StackEnvironmentSlot, Option<StackEnvironmentSlotLayout>>,
+    pub dictionary_slots: SecondaryMap<
+        StackDictionarySlot,
+        Option<crate::compiler::dictionary::StackDictionarySlotLayout>,
+    >,
 }
 
 impl BackendFramePlan {
     pub fn new() -> Self {
         Self {
             slots: SecondaryMap::new(),
+            dictionary_slots: SecondaryMap::new(),
         }
     }
 }
@@ -110,10 +121,16 @@ pub struct StackEnvironmentSlotLayout {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RcAllocationDescriptor {
-    pub layout: ClosureLayoutId,
+    pub payload: RcPayloadLayout,
     pub payload_size: u32,
     pub payload_alignment: u32,
     pub drop_glue: Option<LirFunctionId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RcPayloadLayout {
+    Closure(ClosureLayoutId),
+    Dictionary(crate::pcg::ids::DictionarySchemaId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -550,6 +567,18 @@ pub enum BackendValueKind {
         slot: StackEnvironmentSlot,
         layout: ClosureLayoutId,
     },
+    RawStackDictionary {
+        slot: StackDictionarySlot,
+        schema: crate::pcg::ids::DictionarySchemaId,
+    },
+    RawHeapDictionary {
+        descriptor: RcAllocationDescriptorId,
+        schema: crate::pcg::ids::DictionarySchemaId,
+    },
+    PublishedDictionary {
+        storage: crate::compiler::dictionary::DictionaryStorage,
+        slot: Option<StackDictionarySlot>,
+    },
     PublishedEnvironment {
         origin: Option<NativeEnvironmentOrigin>,
     },
@@ -558,6 +587,10 @@ pub enum BackendValueKind {
     },
     SumDroppingEnvironment {
         layout: MaterializedSumLayoutId,
+    },
+    DictionaryDroppingEnvironment {
+        schema: crate::pcg::ids::DictionarySchemaId,
+        cleanup: DictionaryCleanupPlanId,
     },
 }
 
@@ -656,6 +689,37 @@ pub enum BackendInstruction {
         environment_offset: u32,
         load_policy: crate::compiler::dictionary::DictionaryLoadPolicy,
     },
+    BeginStackDictionary {
+        slot: StackDictionarySlot,
+        schema: crate::pcg::ids::DictionarySchemaId,
+    },
+    AllocateHeapDictionary {
+        descriptor: RcAllocationDescriptorId,
+        schema: crate::pcg::ids::DictionarySchemaId,
+    },
+    StoreDictionaryMethod {
+        raw: BackendValueId,
+        function_offset: u32,
+        environment_offset: u32,
+        function: BackendValueId,
+        environment: BackendValueId,
+        ownership: crate::compiler::dictionary::DictionaryMethodEnvironmentOwnership,
+    },
+    PublishStackDictionary {
+        raw: BackendValueId,
+        slot: StackDictionarySlot,
+    },
+    PublishHeapDictionary {
+        raw: BackendValueId,
+        descriptor: RcAllocationDescriptorId,
+    },
+    DestroyStackDictionary {
+        dictionary: BackendValueId,
+        cleanup: DictionaryCleanupPlanId,
+    },
+    EndStackDictionaryLifetime {
+        slot: StackDictionarySlot,
+    },
     ImmortalStaticEnvironment {
         static_environment: StaticEnvironmentId,
     },
@@ -741,6 +805,12 @@ pub enum BackendInstruction {
         offset: u32,
         representation: RepresentationId,
     },
+    TakeOwnedDictionaryFieldForDrop {
+        dictionary: BackendValueId,
+        field: CaptureFieldId,
+        offset: u32,
+        representation: RepresentationId,
+    },
     Retain {
         value: BackendValueId,
     },
@@ -805,28 +875,37 @@ impl BackendLegalValidator {
             "backend-legal selected target does not match emission target"
         );
         for (_, descriptor) in module.descriptors.iter() {
-            let layout = module
-                .physical_layouts
-                .get(descriptor.layout)
-                .ok_or_else(|| anyhow::anyhow!("RC descriptor has no physical layout"))?;
+            let (size, alignment) =
+                match descriptor.payload {
+                    RcPayloadLayout::Closure(layout) => {
+                        let layout = module.physical_layouts.get(layout).ok_or_else(|| {
+                            anyhow::anyhow!("RC descriptor has no closure layout")
+                        })?;
+                        (layout.payload_size, layout.payload_alignment)
+                    }
+                    RcPayloadLayout::Dictionary(schema) => {
+                        let layout = module.dictionary_layouts.get(schema).ok_or_else(|| {
+                            anyhow::anyhow!("RC descriptor has no dictionary layout")
+                        })?;
+                        (layout.size, layout.alignment)
+                    }
+                };
             anyhow::ensure!(
-                descriptor.payload_size == layout.payload_size
-                    && descriptor.payload_alignment == layout.payload_alignment,
+                descriptor.payload_size == size && descriptor.payload_alignment == alignment,
                 "RC descriptor size/alignment disagrees with its physical layout"
             );
             let drop_glue = descriptor.drop_glue.ok_or_else(|| {
                 anyhow::anyhow!("bootstrap RC descriptor has no generated drop callback")
             })?;
-            anyhow::ensure!(
-                matches!(
-                    module.functions.get(drop_glue).map(|function| function.origin),
-                    Some(FunctionOrigin::DropGlue {
-                        layout: drop_layout,
-                        ..
-                    }) if drop_layout == descriptor.layout
-                ),
-                "RC descriptor drop callback has the wrong function origin/layout"
-            );
+            if let RcPayloadLayout::Closure(layout) = descriptor.payload {
+                anyhow::ensure!(
+                    matches!(
+                        module.functions.get(drop_glue).map(|function| function.origin),
+                        Some(FunctionOrigin::DropGlue { layout: drop_layout, .. }) if drop_layout == layout
+                    ),
+                    "RC descriptor drop callback has the wrong function origin/layout"
+                );
+            }
         }
         anyhow::ensure!(
             module
@@ -976,7 +1055,8 @@ impl BackendLegalValidator {
                             .get(*descriptor)
                             .ok_or_else(|| anyhow::anyhow!("heap allocation has no descriptor"))?;
                         anyhow::ensure!(
-                            result_descriptor == *descriptor && descriptor_data.layout == layout,
+                            result_descriptor == *descriptor
+                                && descriptor_data.payload == RcPayloadLayout::Closure(layout),
                             "heap raw capability disagrees with its descriptor"
                         );
                         raw_states.insert(
@@ -1087,7 +1167,7 @@ impl BackendLegalValidator {
                             .get(*descriptor)
                             .ok_or_else(|| anyhow::anyhow!("heap publication has no descriptor"))?;
                         anyhow::ensure!(
-                            descriptor_data.layout == state.layout
+                            descriptor_data.payload == RcPayloadLayout::Closure(state.layout)
                                 && matches!(
                                     function.values[instruction.results[0]].kind,
                                     BackendValueKind::PublishedEnvironment {
@@ -1504,9 +1584,9 @@ impl BackendLegalPrinter {
         );
         for (descriptor, data) in module.descriptors.iter() {
             out.push_str(&format!(
-                "descriptor {}: layout={} size={} align={} drop={:?}\n",
+                "descriptor {}: payload={:?} size={} align={} drop={:?}\n",
                 descriptor.as_u32(),
-                data.layout.as_u32(),
+                data.payload,
                 data.payload_size,
                 data.payload_alignment,
                 data.drop_glue.map(|function| function.as_u32())
@@ -1611,7 +1691,10 @@ pub(crate) fn backend_operands(instruction: &BackendInstruction) -> Vec<BackendV
         | BackendInstruction::ImmortalStaticEnvironment { .. }
         | BackendInstruction::BeginStackEnvironment { .. }
         | BackendInstruction::AllocateEnvironment { .. }
-        | BackendInstruction::EndStackEnvironment { .. } => Vec::new(),
+        | BackendInstruction::EndStackEnvironment { .. }
+        | BackendInstruction::BeginStackDictionary { .. }
+        | BackendInstruction::AllocateHeapDictionary { .. }
+        | BackendInstruction::EndStackDictionaryLifetime { .. } => Vec::new(),
         BackendInstruction::IAdd { lhs, rhs }
         | BackendInstruction::ISub { lhs, rhs }
         | BackendInstruction::IMul { lhs, rhs }
@@ -1631,6 +1714,15 @@ pub(crate) fn backend_operands(instruction: &BackendInstruction) -> Vec<BackendV
         | BackendInstruction::StoreTrivialCapture { raw, value, .. } => vec![*raw, *value],
         BackendInstruction::PublishHeapEnvironment { raw, .. }
         | BackendInstruction::PublishStackEnvironment { raw, .. } => vec![*raw],
+        BackendInstruction::StoreDictionaryMethod {
+            raw,
+            function,
+            environment,
+            ..
+        } => vec![*raw, *function, *environment],
+        BackendInstruction::PublishStackDictionary { raw, .. }
+        | BackendInstruction::PublishHeapDictionary { raw, .. } => vec![*raw],
+        BackendInstruction::DestroyStackDictionary { dictionary, .. } => vec![*dictionary],
         BackendInstruction::AssembleCallable {
             function,
             environment,
@@ -1648,6 +1740,7 @@ pub(crate) fn backend_operands(instruction: &BackendInstruction) -> Vec<BackendV
         }
         | BackendInstruction::TakeOwnedCaptureForDrop { environment, .. }
         | BackendInstruction::TakeOwnedSumFieldForDrop { environment, .. } => vec![*environment],
+        BackendInstruction::TakeOwnedDictionaryFieldForDrop { dictionary, .. } => vec![*dictionary],
         BackendInstruction::Retain { value } | BackendInstruction::Release { value } => {
             vec![*value]
         }

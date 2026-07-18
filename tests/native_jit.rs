@@ -3,8 +3,9 @@ use Loom::codegen::native_jit::{
     NativeScalar, NativeTrapCode, NormalizedOwnershipEvent,
 };
 use Loom::compiler::dictionary::{
-    DictionaryLayout, DictionaryMemoryGuarantee, DictionaryMethodMapping,
-    MaterializedStaticDictionary, MaterializedStaticDictionaryMethod,
+    DictionaryCleanupAction, DictionaryLayout, DictionaryMemoryGuarantee,
+    DictionaryMethodEnvironmentOwnership, DictionaryMethodMapping, MaterializedStaticDictionary,
+    MaterializedStaticDictionaryMethod, StackDictionaryCleanupPlan,
 };
 use Loom::compiler::linker::Linker;
 use Loom::compiler::representation_classifier::{
@@ -22,6 +23,7 @@ use Loom::lir::backend_legal::{
 use Loom::lir::builder::LirFunctionBuilder;
 use Loom::lir::function::{FunctionOrigin, ValueDefinition};
 use Loom::lir::function::{LirFunction, NativeEnvironmentOrigin, ValueOwnership};
+use Loom::lir::ids::StackDictionarySlot;
 use Loom::lir::inst::{Instruction, IntCondition};
 use Loom::lir::interpreter::{Interpreter, OwnershipEvent, RuntimeValue};
 use Loom::lir::module::LirModule;
@@ -301,7 +303,10 @@ fn interpreted_heap_adder(
     for event in &interpreter.ownership_events {
         match event {
             OwnershipEvent::HeapEnvironmentAllocated { object, .. } if *object == environment => {
-                normalized.push(NormalizedOwnershipEvent::Allocate { object: 0, layout });
+                normalized.push(NormalizedOwnershipEvent::Allocate {
+                    object: 0,
+                    payload: Loom::lir::backend_legal::RcPayloadLayout::Closure(layout),
+                });
                 normalized.push(NormalizedOwnershipEvent::Publish { object: 0 });
                 normalized.extend(
                     arguments
@@ -4856,6 +4861,686 @@ fn static_dictionary_drives_borrowed_dynamic_equality_with_exact_dispatch_shape(
     assert_eq!(audit.heap_allocations, 0);
     assert_eq!(audit.retains, 0);
     assert_eq!(audit.releases, 0);
+}
+
+#[test]
+fn stack_dictionary_is_published_dispatched_destroyed_and_ended_once() {
+    use Loom::lir::ids::{DictionaryCleanupPlanId, StaticDictionaryId};
+
+    let (mut module, _, dynamic_caller) = runtime_equality_dictionary_module();
+    let schema = DictionarySchemaId::from_u32(0);
+    let method_signature = module.functions[dynamic_caller]
+        .instructions
+        .values()
+        .find_map(|instruction| match instruction.operation {
+            Instruction::CallIndirect { signature, .. } => Some(signature),
+            _ => None,
+        })
+        .unwrap();
+    let cleanup = module
+        .dictionary_cleanup_plans
+        .entries
+        .push(StackDictionaryCleanupPlan {
+            schema,
+            actions: Box::new([]),
+        });
+    assert_eq!(cleanup, DictionaryCleanupPlanId::from_u32(0));
+    let definition = DefId::from_u32(50);
+    let slot = StackDictionarySlot::from_u32(0);
+    let provenance = SourceAnchor::default();
+    let i64_representation = module.representations.builtins.machine_i64;
+    let bool_representation = module.representations.builtins.boolean;
+    let function_representation = module.representations.builtins.function_ref;
+    let environment_representation = module.representations.builtins.managed_environment;
+    let mut function = LirFunction::new_declared(
+        definition,
+        "stack_dynamic_i64_equality".into(),
+        ConcreteMorphismSignature {
+            source: StructureId::from_u32(0),
+            target: StructureId::from_u32(1),
+        },
+        AbiSignature {
+            params: smallvec::smallvec![
+                AbiParameter {
+                    ty: LirType::I64,
+                    representation: i64_representation,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Trivial,
+                },
+                AbiParameter {
+                    ty: LirType::I64,
+                    representation: i64_representation,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Trivial,
+                },
+            ],
+            returns: smallvec::smallvec![AbiResult {
+                ty: LirType::Bool,
+                representation: bool_representation,
+                ownership: ResultOwnership::Trivial,
+            }],
+        },
+        provenance.clone(),
+    );
+    {
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let left = builder.append_block_parameter(
+            entry,
+            i64_representation,
+            LirType::I64,
+            provenance.clone(),
+        );
+        let right = builder.append_block_parameter(
+            entry,
+            i64_representation,
+            LirType::I64,
+            provenance.clone(),
+        );
+        let static_dictionary = builder.append_instruction(
+            entry,
+            Instruction::StaticDictionaryRef {
+                dictionary: StaticDictionaryId::from_u32(0),
+            },
+            &[environment_representation],
+            &[LirType::EnvironmentRef],
+            provenance.clone(),
+        )[0];
+        builder.set_value_ownership(static_dictionary, ValueOwnership::Static);
+        let static_method = builder.append_instruction(
+            entry,
+            Instruction::LoadDictionaryMethod {
+                dictionary: static_dictionary,
+                schema,
+                method: 0,
+                guarantee: DictionaryMemoryGuarantee::ImmortalReadonly,
+            },
+            &[function_representation, environment_representation],
+            &[LirType::FunctionRef, LirType::EnvironmentRef],
+            provenance.clone(),
+        );
+        builder.set_value_ownership(static_method[1], ValueOwnership::Static);
+        let raw = builder.append_instruction(
+            entry,
+            Instruction::BeginStackDictionary {
+                slot,
+                schema,
+                cleanup,
+            },
+            &[environment_representation],
+            &[LirType::EnvironmentRef],
+            provenance.clone(),
+        )[0];
+        builder.set_value_ownership(
+            raw,
+            ValueOwnership::Borrowed {
+                source: Loom::lir::types::BorrowSource::StackDictionary {
+                    owner: definition,
+                    slot,
+                },
+            },
+        );
+        builder.append_instruction(
+            entry,
+            Instruction::StoreDictionaryMethod {
+                raw,
+                method: 0,
+                function: static_method[0],
+                environment: static_method[1],
+                ownership: DictionaryMethodEnvironmentOwnership::Immortal,
+            },
+            &[],
+            &[],
+            provenance.clone(),
+        );
+        let dictionary = builder.append_instruction(
+            entry,
+            Instruction::PublishStackDictionary { raw, slot },
+            &[environment_representation],
+            &[LirType::EnvironmentRef],
+            provenance.clone(),
+        )[0];
+        builder.set_value_ownership(
+            dictionary,
+            ValueOwnership::Borrowed {
+                source: Loom::lir::types::BorrowSource::StackDictionary {
+                    owner: definition,
+                    slot,
+                },
+            },
+        );
+        let method = builder.append_instruction(
+            entry,
+            Instruction::LoadDictionaryMethod {
+                dictionary,
+                schema,
+                method: 0,
+                guarantee: DictionaryMemoryGuarantee::LocallyImmutable,
+            },
+            &[function_representation, environment_representation],
+            &[LirType::FunctionRef, LirType::EnvironmentRef],
+            provenance.clone(),
+        );
+        builder.set_value_ownership(
+            method[1],
+            ValueOwnership::Borrowed {
+                source: Loom::lir::types::BorrowSource::Projection,
+            },
+        );
+        let result = builder.append_instruction(
+            entry,
+            Instruction::CallIndirect {
+                callee: method[0],
+                signature: method_signature,
+                arguments: smallvec::smallvec![method[1], left, right],
+            },
+            &[bool_representation],
+            &[LirType::Bool],
+            provenance.clone(),
+        )[0];
+        builder.append_instruction(
+            entry,
+            Instruction::DestroyStackDictionary {
+                dictionary,
+                cleanup,
+            },
+            &[],
+            &[],
+            provenance.clone(),
+        );
+        builder.append_instruction(
+            entry,
+            Instruction::EndStackDictionaryLifetime { slot },
+            &[],
+            &[],
+            provenance.clone(),
+        );
+        builder
+            .terminate(
+                entry,
+                Loom::lir::inst::Terminator::Return {
+                    values: smallvec::smallvec![result],
+                },
+                provenance,
+            )
+            .unwrap();
+    }
+    let function = module.functions.push(function);
+    module.entry_point = Some(function);
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    assert_eq!(
+        artifact
+            .invoke(function, &[NativeScalar::I64(11), NativeScalar::I64(11)])
+            .unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::Bool(true)])
+    );
+    let audit = artifact.audit(function).unwrap();
+    assert_eq!(audit.fixed_dictionary_slots, 1);
+    assert_eq!(audit.stack_dictionary_begins, 1);
+    assert_eq!(audit.dictionary_method_stores, 1);
+    assert_eq!(audit.stack_dictionary_publications, 1);
+    assert_eq!(audit.stack_dictionary_destructions, 1);
+    assert_eq!(audit.stack_dictionary_ends, 1);
+    assert_eq!(audit.dictionary_field_releases, 0);
+    assert_eq!(audit.dictionary_bundle_projections, 2);
+    assert_eq!(audit.indirect_calls, 1);
+}
+
+#[test]
+fn heap_dictionary_uses_descriptor_publication_drop_glue_and_oom_firewall() {
+    let (mut module, _, dynamic_caller) = runtime_equality_dictionary_module();
+    let schema = DictionarySchemaId::from_u32(0);
+    let cleanup = module
+        .dictionary_cleanup_plans
+        .entries
+        .push(StackDictionaryCleanupPlan {
+            schema,
+            actions: Box::new([]),
+        });
+    let provenance = SourceAnchor::default();
+    let i64_representation = module.representations.builtins.machine_i64;
+    let bool_representation = module.representations.builtins.boolean;
+    let function_representation = module.representations.builtins.function_ref;
+    let environment_representation = module.representations.builtins.managed_environment;
+    let definition = DefId::from_u32(51);
+    let mut wrapper = LirFunction::new_declared(
+        definition,
+        "heap_dynamic_i64_equality".into(),
+        ConcreteMorphismSignature {
+            source: StructureId::from_u32(0),
+            target: StructureId::from_u32(1),
+        },
+        AbiSignature {
+            params: smallvec::smallvec![
+                AbiParameter {
+                    ty: LirType::I64,
+                    representation: i64_representation,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Trivial,
+                },
+                AbiParameter {
+                    ty: LirType::I64,
+                    representation: i64_representation,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Trivial,
+                },
+            ],
+            returns: smallvec::smallvec![AbiResult {
+                ty: LirType::Bool,
+                representation: bool_representation,
+                ownership: ResultOwnership::Trivial,
+            }],
+        },
+        provenance.clone(),
+    );
+    let dictionary;
+    {
+        let mut builder = LirFunctionBuilder::new(&mut wrapper);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let left = builder.append_block_parameter(
+            entry,
+            i64_representation,
+            LirType::I64,
+            provenance.clone(),
+        );
+        let right = builder.append_block_parameter(
+            entry,
+            i64_representation,
+            LirType::I64,
+            provenance.clone(),
+        );
+        let static_dictionary = builder.append_instruction(
+            entry,
+            Instruction::StaticDictionaryRef {
+                dictionary: Loom::lir::ids::StaticDictionaryId::from_u32(0),
+            },
+            &[environment_representation],
+            &[LirType::EnvironmentRef],
+            provenance.clone(),
+        )[0];
+        builder.set_value_ownership(static_dictionary, ValueOwnership::Static);
+        let static_method = builder.append_instruction(
+            entry,
+            Instruction::LoadDictionaryMethod {
+                dictionary: static_dictionary,
+                schema,
+                method: 0,
+                guarantee: DictionaryMemoryGuarantee::ImmortalReadonly,
+            },
+            &[function_representation, environment_representation],
+            &[LirType::FunctionRef, LirType::EnvironmentRef],
+            provenance.clone(),
+        );
+        builder.set_value_ownership(static_method[1], ValueOwnership::Static);
+        let raw = builder.append_instruction(
+            entry,
+            Instruction::AllocateHeapDictionary { schema, cleanup },
+            &[environment_representation],
+            &[LirType::EnvironmentRef],
+            provenance.clone(),
+        )[0];
+        builder.set_value_ownership(
+            raw,
+            ValueOwnership::Borrowed {
+                source: Loom::lir::types::BorrowSource::Projection,
+            },
+        );
+        builder.append_instruction(
+            entry,
+            Instruction::StoreDictionaryMethod {
+                raw,
+                method: 0,
+                function: static_method[0],
+                environment: static_method[1],
+                ownership: DictionaryMethodEnvironmentOwnership::Immortal,
+            },
+            &[],
+            &[],
+            provenance.clone(),
+        );
+        dictionary = builder.append_instruction(
+            entry,
+            Instruction::PublishHeapDictionary { raw },
+            &[environment_representation],
+            &[LirType::EnvironmentRef],
+            provenance.clone(),
+        )[0];
+        builder.set_value_ownership(
+            dictionary,
+            ValueOwnership::Owned {
+                origin: Loom::lir::function::OwnedOrigin::CallResult,
+            },
+        );
+        builder.set_environment_origin(dictionary, Some(NativeEnvironmentOrigin::RcHeap));
+        let result = builder.append_instruction(
+            entry,
+            Instruction::CallStatic {
+                function: dynamic_caller,
+                args: smallvec::smallvec![dictionary, left, right],
+            },
+            &[bool_representation],
+            &[LirType::Bool],
+            provenance.clone(),
+        )[0];
+        builder.append_instruction(
+            entry,
+            Instruction::Release { value: dictionary },
+            &[],
+            &[],
+            provenance.clone(),
+        );
+        builder
+            .terminate(
+                entry,
+                Loom::lir::inst::Terminator::Return {
+                    values: smallvec::smallvec![result],
+                },
+                provenance,
+            )
+            .unwrap();
+    }
+    let dictionary_atom = wrapper.ownership_provenance.create_owned_atom(
+        environment_representation,
+        Loom::lir::provenance::OwnershipAtomSource::CallResult,
+    );
+    wrapper.values[dictionary].ownership_atom = Some(dictionary_atom).into();
+    wrapper.ownership_provenance.record_bundle(
+        smallvec::smallvec![dictionary],
+        environment_representation,
+        Some(dictionary_atom),
+    );
+    let wrapper = module.functions.push(wrapper);
+    module.entry_point = Some(wrapper);
+    Loom::compiler::ssa_lowerer::materialize_drop_glue(&mut module).unwrap();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    assert_eq!(legal.dictionary_descriptors.len(), 1);
+    let artifact = native_jit::compile(legal).unwrap();
+    assert_eq!(
+        artifact
+            .invoke(wrapper, &[NativeScalar::I64(17), NativeScalar::I64(17)])
+            .unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::Bool(true)])
+    );
+    let state = artifact.runtime_state();
+    assert_eq!(state.live_objects, 0);
+    assert_eq!(state.live_roots, 0);
+    let audit = artifact.audit(wrapper).unwrap();
+    assert_eq!(audit.heap_dictionary_allocations, 1);
+    assert_eq!(audit.heap_dictionary_publications, 1);
+    assert_eq!(audit.dictionary_method_stores, 1);
+    assert_eq!(audit.releases, 1);
+
+    artifact.fail_next_allocation();
+    assert_eq!(
+        artifact
+            .invoke(wrapper, &[NativeScalar::I64(1), NativeScalar::I64(1)])
+            .unwrap(),
+        ExecutionOutcome::Trapped(NativeTrapCode::OutOfMemory)
+    );
+    let state = artifact.runtime_state();
+    assert_eq!(state.live_objects, 0);
+    assert_eq!(state.live_roots, 0);
+}
+
+#[test]
+fn stack_dictionary_releases_owned_method_environment_on_status_failure() {
+    let (mut module, _, _) = runtime_equality_dictionary_module();
+    let schema = DictionarySchemaId::from_u32(0);
+    let empty_cleanup = module
+        .dictionary_cleanup_plans
+        .entries
+        .push(StackDictionaryCleanupPlan {
+            schema,
+            actions: Box::new([]),
+        });
+    let owned_cleanup = module
+        .dictionary_cleanup_plans
+        .entries
+        .push(StackDictionaryCleanupPlan {
+            schema,
+            actions: Box::new([DictionaryCleanupAction::ReleaseOwnedMethodEnvironment {
+                method: 0,
+                offset: module.selected_target.layout.pointer_size,
+                representation: module.representations.builtins.managed_environment,
+            }]),
+        });
+    let provenance = SourceAnchor::default();
+    let i64_representation = module.representations.builtins.machine_i64;
+    let function_representation = module.representations.builtins.function_ref;
+    let environment_representation = module.representations.builtins.managed_environment;
+    let definition = DefId::from_u32(52);
+    let slot = StackDictionarySlot::from_u32(0);
+    let mut wrapper = LirFunction::new_declared(
+        definition,
+        "stack_dictionary_failure_cleanup".into(),
+        ConcreteMorphismSignature {
+            source: StructureId::from_u32(0),
+            target: StructureId::from_u32(1),
+        },
+        AbiSignature {
+            params: smallvec::smallvec![],
+            returns: smallvec::smallvec![AbiResult {
+                ty: LirType::I64,
+                representation: i64_representation,
+                ownership: ResultOwnership::Trivial,
+            }],
+        },
+        provenance.clone(),
+    );
+    let owned_environment;
+    {
+        let mut builder = LirFunctionBuilder::new(&mut wrapper);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let static_dictionary = builder.append_instruction(
+            entry,
+            Instruction::StaticDictionaryRef {
+                dictionary: Loom::lir::ids::StaticDictionaryId::from_u32(0),
+            },
+            &[environment_representation],
+            &[LirType::EnvironmentRef],
+            provenance.clone(),
+        )[0];
+        builder.set_value_ownership(static_dictionary, ValueOwnership::Static);
+        let static_method = builder.append_instruction(
+            entry,
+            Instruction::LoadDictionaryMethod {
+                dictionary: static_dictionary,
+                schema,
+                method: 0,
+                guarantee: DictionaryMemoryGuarantee::ImmortalReadonly,
+            },
+            &[function_representation, environment_representation],
+            &[LirType::FunctionRef, LirType::EnvironmentRef],
+            provenance.clone(),
+        );
+        builder.set_value_ownership(static_method[1], ValueOwnership::Static);
+
+        let raw_heap = builder.append_instruction(
+            entry,
+            Instruction::AllocateHeapDictionary {
+                schema,
+                cleanup: empty_cleanup,
+            },
+            &[environment_representation],
+            &[LirType::EnvironmentRef],
+            provenance.clone(),
+        )[0];
+        builder.set_value_ownership(
+            raw_heap,
+            ValueOwnership::Borrowed {
+                source: Loom::lir::types::BorrowSource::Projection,
+            },
+        );
+        builder.append_instruction(
+            entry,
+            Instruction::StoreDictionaryMethod {
+                raw: raw_heap,
+                method: 0,
+                function: static_method[0],
+                environment: static_method[1],
+                ownership: DictionaryMethodEnvironmentOwnership::Immortal,
+            },
+            &[],
+            &[],
+            provenance.clone(),
+        );
+        owned_environment = builder.append_instruction(
+            entry,
+            Instruction::PublishHeapDictionary { raw: raw_heap },
+            &[environment_representation],
+            &[LirType::EnvironmentRef],
+            provenance.clone(),
+        )[0];
+        builder.set_value_ownership(
+            owned_environment,
+            ValueOwnership::Owned {
+                origin: Loom::lir::function::OwnedOrigin::CallResult,
+            },
+        );
+        builder.set_environment_origin(owned_environment, Some(NativeEnvironmentOrigin::RcHeap));
+
+        let raw_stack = builder.append_instruction(
+            entry,
+            Instruction::BeginStackDictionary {
+                slot,
+                schema,
+                cleanup: owned_cleanup,
+            },
+            &[environment_representation],
+            &[LirType::EnvironmentRef],
+            provenance.clone(),
+        )[0];
+        builder.set_value_ownership(
+            raw_stack,
+            ValueOwnership::Borrowed {
+                source: Loom::lir::types::BorrowSource::StackDictionary {
+                    owner: definition,
+                    slot,
+                },
+            },
+        );
+        builder.append_instruction(
+            entry,
+            Instruction::StoreDictionaryMethod {
+                raw: raw_stack,
+                method: 0,
+                function: static_method[0],
+                environment: owned_environment,
+                ownership: DictionaryMethodEnvironmentOwnership::Owned,
+            },
+            &[],
+            &[],
+            provenance.clone(),
+        );
+        let dictionary = builder.append_instruction(
+            entry,
+            Instruction::PublishStackDictionary {
+                raw: raw_stack,
+                slot,
+            },
+            &[environment_representation],
+            &[LirType::EnvironmentRef],
+            provenance.clone(),
+        )[0];
+        builder.set_value_ownership(
+            dictionary,
+            ValueOwnership::Borrowed {
+                source: Loom::lir::types::BorrowSource::StackDictionary {
+                    owner: definition,
+                    slot,
+                },
+            },
+        );
+        let one = builder.append_instruction(
+            entry,
+            Instruction::IConst { value: 1 },
+            &[i64_representation],
+            &[LirType::I64],
+            provenance.clone(),
+        )[0];
+        let zero = builder.append_instruction(
+            entry,
+            Instruction::IConst { value: 0 },
+            &[i64_representation],
+            &[LirType::I64],
+            provenance.clone(),
+        )[0];
+        let result = builder.append_instruction(
+            entry,
+            Instruction::IDiv {
+                lhs: one,
+                rhs: zero,
+            },
+            &[i64_representation],
+            &[LirType::I64],
+            provenance.clone(),
+        )[0];
+        builder
+            .terminate(
+                entry,
+                Loom::lir::inst::Terminator::Return {
+                    values: smallvec::smallvec![result],
+                },
+                provenance,
+            )
+            .unwrap();
+    }
+    let atom = wrapper.ownership_provenance.create_owned_atom(
+        environment_representation,
+        Loom::lir::provenance::OwnershipAtomSource::CallResult,
+    );
+    wrapper.values[owned_environment].ownership_atom = Some(atom).into();
+    wrapper.ownership_provenance.record_bundle(
+        smallvec::smallvec![owned_environment],
+        environment_representation,
+        Some(atom),
+    );
+    let wrapper = module.functions.push(wrapper);
+    module.entry_point = Some(wrapper);
+    Loom::compiler::ssa_lowerer::materialize_drop_glue(&mut module).unwrap();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    assert_eq!(
+        artifact.invoke(wrapper, &[]).unwrap(),
+        ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero)
+    );
+    let state = artifact.runtime_state();
+    assert_eq!(state.live_objects, 0);
+    assert_eq!(state.live_roots, 0);
+    assert_eq!(
+        state
+            .events
+            .iter()
+            .filter(|event| matches!(event, NormalizedOwnershipEvent::Release { .. }))
+            .count(),
+        1
+    );
+    let audit = artifact.audit(wrapper).unwrap();
+    // IDiv has distinct zero and signed-overflow failure edges. Each edge has
+    // its own cold cleanup pad, while exactly one executes at runtime.
+    assert_eq!(audit.stack_dictionary_destructions, 0);
+    assert_eq!(audit.stack_dictionary_ends, 0);
+    assert_eq!(audit.stack_dictionary_failure_cleanups, 2);
+    assert_eq!(audit.dictionary_field_releases, 2);
 }
 
 #[test]

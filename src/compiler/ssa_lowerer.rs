@@ -347,7 +347,7 @@ impl SSALowerer {
     }
 }
 
-pub(crate) fn materialize_drop_glue(module: &mut LirModule) -> Result<(), LoweringError> {
+pub fn materialize_drop_glue(module: &mut LirModule) -> Result<(), LoweringError> {
     let work = module
         .closure_planning
         .drop_plans
@@ -362,6 +362,9 @@ pub(crate) fn materialize_drop_glue(module: &mut LirModule) -> Result<(), Loweri
         .collect::<Vec<_>>();
 
     for (drop_plan_id, drop_plan, layout) in work {
+        if module.drop_glue_by_layout[drop_plan.layout].is_some() {
+            continue;
+        }
         let abi = AbiSignature {
             params: smallvec::smallvec![AbiParameter {
                 ty: LirType::DroppingEnvironmentRef,
@@ -466,7 +469,136 @@ pub(crate) fn materialize_drop_glue(module: &mut LirModule) -> Result<(), Loweri
         .map(|(id, layout)| (id, layout.clone()))
         .collect::<Vec<_>>();
     for (layout_id, layout) in sum_work {
-        materialize_sum_drop_glue(module, layout_id, &layout)?;
+        if module.sum_drop_glue_by_layout[layout_id].is_none() {
+            materialize_sum_drop_glue(module, layout_id, &layout)?;
+        }
+    }
+    materialize_dictionary_drop_glue(module)?;
+    Ok(())
+}
+
+fn materialize_dictionary_drop_glue(module: &mut LirModule) -> Result<(), LoweringError> {
+    let work = module
+        .dictionary_cleanup_plans
+        .entries
+        .iter()
+        .map(|(cleanup, plan)| (cleanup, plan.clone()))
+        .collect::<Vec<_>>();
+    for (cleanup, plan) in work {
+        if module.dictionary_drop_glue_by_cleanup[cleanup].is_some() {
+            continue;
+        }
+        let abi = AbiSignature {
+            params: smallvec::smallvec![AbiParameter {
+                ty: LirType::DroppingEnvironmentRef,
+                representation: module.representations.builtins.dropping_environment,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Borrowed,
+            }],
+            returns: SmallVec::new(),
+        };
+        let function = LirFunction::new_dictionary_drop_glue(
+            plan.schema,
+            cleanup,
+            format!(
+                "drop.dictionary.{}.{}",
+                plan.schema.as_u32(),
+                cleanup.as_u32()
+            ),
+            abi,
+            SourceAnchor::default(),
+        );
+        let function_id = module.functions.push(function);
+        module.dictionary_drop_glue_by_cleanup[cleanup] = Some(function_id);
+        let mut builder = LirFunctionBuilder::new(&mut module.functions[function_id]);
+        let entry = builder.create_block();
+        builder
+            .set_entry_block(entry)
+            .map_err(|error| LoweringError::Internal(error.to_string()))?;
+        let dictionary = builder.append_block_parameter(
+            entry,
+            module.representations.builtins.dropping_environment,
+            LirType::DroppingEnvironmentRef,
+            SourceAnchor::default(),
+        );
+        builder.set_value_ownership(
+            dictionary,
+            ValueOwnership::Borrowed {
+                source: BorrowSource::Parameter(0),
+            },
+        );
+        for (action_index, action) in plan.actions.iter().enumerate() {
+            let (field, representation) = match action {
+                crate::compiler::dictionary::DictionaryCleanupAction::ReleaseOwnedMethodEnvironment {
+                    method,
+                    representation,
+                    ..
+                } => (*method, *representation),
+                crate::compiler::dictionary::DictionaryCleanupAction::ReleaseOwnedValueField {
+                    field,
+                    representation,
+                    ..
+                } => (*field, *representation),
+            };
+            let result = builder.append_instruction(
+                entry,
+                Instruction::TakeOwnedDictionaryFieldForDrop {
+                    dictionary,
+                    cleanup,
+                    action: u16::try_from(action_index).map_err(|_| {
+                        LoweringError::Internal("dictionary cleanup plan exceeds u16".into())
+                    })?,
+                },
+                &[representation],
+                &[LirType::EnvironmentRef],
+                SourceAnchor::default(),
+            )[0];
+            builder.set_value_ownership(
+                result,
+                ValueOwnership::Owned {
+                    origin: OwnedOrigin::DictionaryDropField {
+                        schema: plan.schema,
+                        field,
+                    },
+                },
+            );
+            builder.set_environment_origin(result, Some(EnvironmentOrigin::RcHeap));
+            let atom = builder
+                .function_mut()
+                .ownership_provenance
+                .create_owned_atom(
+                    representation,
+                    OwnershipAtomSource::DictionaryDropField {
+                        schema: plan.schema,
+                        field,
+                    },
+                );
+            builder.function_mut().values[result].ownership_atom = Some(atom).into();
+            builder.function_mut().ownership_provenance.record_bundle(
+                smallvec::smallvec![result],
+                representation,
+                Some(atom),
+            );
+            builder.append_instruction(
+                entry,
+                Instruction::Release { value: result },
+                &[],
+                &[],
+                SourceAnchor::default(),
+            );
+        }
+        builder
+            .terminate(
+                entry,
+                crate::lir::inst::Terminator::Return {
+                    values: SmallVec::new(),
+                },
+                SourceAnchor::default(),
+            )
+            .map_err(|error| LoweringError::Internal(error.to_string()))?;
+        builder
+            .finish()
+            .map_err(|error| LoweringError::Internal(error.to_string()))?;
     }
     Ok(())
 }
@@ -1301,6 +1433,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                                         variant,
                                         field,
                                     },
+                                    OwnershipAtomSource::DictionaryDropField { schema, field } => {
+                                        OwnedOrigin::DictionaryDropField { schema, field }
+                                    }
                                     OwnershipAtomSource::AggregateDestructure { source, field } => {
                                         OwnedOrigin::AggregateDestructure { source, field }
                                     }
@@ -1851,6 +1986,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         variant,
                         field,
                     },
+                    OwnedOrigin::DictionaryDropField { schema, field } => {
+                        OwnershipAtomSource::DictionaryDropField { schema, field }
+                    }
                     OwnedOrigin::AggregateDestructure { source, field } => {
                         OwnershipAtomSource::AggregateDestructure { source, field }
                     }
@@ -1874,6 +2012,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     BorrowSource::Parameter(parameter) => parameter,
                     BorrowSource::HiddenEnvironment => u16::MAX,
                     BorrowSource::StackEnvironment { .. } => u16::MAX - 1,
+                    BorrowSource::StackDictionary { .. } => u16::MAX - 3,
                     BorrowSource::Projection => u16::MAX - 2,
                     BorrowSource::Static => {
                         return Some(provenance.create_static_atom(representation));

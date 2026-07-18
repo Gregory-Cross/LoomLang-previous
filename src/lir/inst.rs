@@ -123,6 +123,36 @@ pub enum Instruction {
         method: u16,
         guarantee: crate::compiler::dictionary::DictionaryMemoryGuarantee,
     },
+    BeginStackDictionary {
+        slot: crate::lir::ids::StackDictionarySlot,
+        schema: crate::pcg::ids::DictionarySchemaId,
+        cleanup: crate::lir::ids::DictionaryCleanupPlanId,
+    },
+    AllocateHeapDictionary {
+        schema: crate::pcg::ids::DictionarySchemaId,
+        cleanup: crate::lir::ids::DictionaryCleanupPlanId,
+    },
+    StoreDictionaryMethod {
+        raw: ValueId,
+        method: u16,
+        function: ValueId,
+        environment: ValueId,
+        ownership: crate::compiler::dictionary::DictionaryMethodEnvironmentOwnership,
+    },
+    PublishStackDictionary {
+        raw: ValueId,
+        slot: crate::lir::ids::StackDictionarySlot,
+    },
+    PublishHeapDictionary {
+        raw: ValueId,
+    },
+    DestroyStackDictionary {
+        dictionary: ValueId,
+        cleanup: crate::lir::ids::DictionaryCleanupPlanId,
+    },
+    EndStackDictionaryLifetime {
+        slot: crate::lir::ids::StackDictionarySlot,
+    },
     MakeEnvironment {
         plan: crate::lir::ids::ClosurePlanId,
         captures: SmallVec<[ValueId; 4]>,
@@ -164,6 +194,11 @@ pub enum Instruction {
         variant: SumVariant,
         field: crate::lir::ids::CaptureFieldId,
         component: u16,
+    },
+    TakeOwnedDictionaryFieldForDrop {
+        dictionary: ValueId,
+        cleanup: crate::lir::ids::DictionaryCleanupPlanId,
+        action: u16,
     },
 
     Retain {

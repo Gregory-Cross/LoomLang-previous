@@ -116,12 +116,35 @@ impl LirFunction {
         }
     }
 
+    pub fn new_dictionary_drop_glue(
+        schema: crate::pcg::ids::DictionarySchemaId,
+        cleanup: crate::lir::ids::DictionaryCleanupPlanId,
+        name: String,
+        abi_signature: AbiSignature,
+        provenance: SourceAnchor,
+    ) -> Self {
+        Self {
+            origin: FunctionOrigin::DictionaryDropGlue { schema, cleanup },
+            calling_convention: LirCallingConvention::RuntimeCallback,
+            name,
+            semantic_signature: None,
+            abi_signature,
+            provenance,
+            blocks: PrimaryMap::new(),
+            instructions: PrimaryMap::new(),
+            values: PrimaryMap::new(),
+            ownership_provenance: crate::lir::provenance::OwnershipProvenance::new(),
+            entry_block: None,
+        }
+    }
+
     pub fn source_def_id(&self) -> Option<DefId> {
         match self.origin {
             FunctionOrigin::Source(definition) => Some(definition),
             FunctionOrigin::ClosureHelper { helper } => Some(helper),
             FunctionOrigin::DropGlue { .. }
             | FunctionOrigin::SumDropGlue { .. }
+            | FunctionOrigin::DictionaryDropGlue { .. }
             | FunctionOrigin::RuntimeShim => None,
         }
     }
@@ -139,6 +162,10 @@ pub enum FunctionOrigin {
     },
     SumDropGlue {
         layout: MaterializedSumLayoutId,
+    },
+    DictionaryDropGlue {
+        schema: crate::pcg::ids::DictionarySchemaId,
+        cleanup: crate::lir::ids::DictionaryCleanupPlanId,
     },
     RuntimeShim,
 }
@@ -210,6 +237,10 @@ pub enum OwnedOrigin {
         layout: MaterializedSumLayoutId,
         variant: crate::lir::inst::SumVariant,
         field: crate::lir::ids::CaptureFieldId,
+    },
+    DictionaryDropField {
+        schema: crate::pcg::ids::DictionarySchemaId,
+        field: u16,
     },
     AggregateDestructure {
         source: OwnershipAtomId,

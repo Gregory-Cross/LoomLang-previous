@@ -31,6 +31,9 @@ impl OwnershipValidator {
         if matches!(function.origin, FunctionOrigin::SumDropGlue { .. }) {
             Self::validate_sum_drop_glue(module, function)?;
         }
+        if matches!(function.origin, FunctionOrigin::DictionaryDropGlue { .. }) {
+            Self::validate_dictionary_drop_glue(module, function)?;
+        }
         let straight_line = function.blocks.len() == 1;
         let mut function_sinks = HashSet::new();
 
@@ -50,6 +53,36 @@ impl OwnershipValidator {
                 }
 
                 match &instruction.operation {
+                    Instruction::StoreDictionaryMethod {
+                        environment,
+                        ownership,
+                        ..
+                    } => match ownership {
+                        crate::compiler::dictionary::DictionaryMethodEnvironmentOwnership::Owned => {
+                            require_owned(function, *environment)?;
+                            consume(*environment, &mut consumed, &mut block_sinks)?;
+                        }
+                        crate::compiler::dictionary::DictionaryMethodEnvironmentOwnership::Borrowed => {
+                            if !matches!(
+                                function.values[*environment].ownership,
+                                ValueOwnership::Borrowed { .. }
+                            ) {
+                                return Err(anyhow!(
+                                    "borrowed dictionary method environment is not borrowed"
+                                ));
+                            }
+                        }
+                        crate::compiler::dictionary::DictionaryMethodEnvironmentOwnership::Immortal => {
+                            if !matches!(
+                                function.values[*environment].ownership,
+                                ValueOwnership::Static
+                            ) {
+                                return Err(anyhow!(
+                                    "immortal dictionary method environment is not static"
+                                ));
+                            }
+                        }
+                    },
                     Instruction::ConstructSum {
                         layout,
                         variant,
@@ -1015,6 +1048,76 @@ impl OwnershipValidator {
         Ok(())
     }
 
+    fn validate_dictionary_drop_glue(module: &LirModule, function: &LirFunction) -> Result<()> {
+        let FunctionOrigin::DictionaryDropGlue { schema, cleanup } = function.origin else {
+            unreachable!()
+        };
+        let entry = function
+            .entry_block
+            .ok_or_else(|| anyhow!("dictionary drop glue has no entry block"))?;
+        if function.blocks.len() != 1
+            || function.blocks[entry].params.len() != 1
+            || function.values[function.blocks[entry].params[0]].lir_type
+                != crate::lir::types::LirType::DroppingEnvironmentRef
+        {
+            return Err(anyhow!(
+                "dictionary drop glue must have one block and one dropping parameter"
+            ));
+        }
+        let plan = module
+            .dictionary_cleanup_plans
+            .entries
+            .get(cleanup)
+            .ok_or_else(|| anyhow!("dictionary drop glue has no cleanup plan"))?;
+        if plan.schema != schema {
+            return Err(anyhow!("dictionary drop glue schema/plan mismatch"));
+        }
+        if module.dictionary_drop_glue_by_cleanup[cleanup]
+            != module
+                .functions
+                .iter()
+                .find_map(|(id, candidate)| std::ptr::eq(candidate, function).then_some(id))
+        {
+            return Err(anyhow!(
+                "dictionary drop glue map disagrees with its function"
+            ));
+        }
+        let block = &function.blocks[entry];
+        if block.instructions.len() != plan.actions.len() * 2 {
+            return Err(anyhow!(
+                "dictionary drop glue does not cover every owned field"
+            ));
+        }
+        for (index, pair) in block.instructions.chunks_exact(2).enumerate() {
+            let take = &function.instructions[pair[0]];
+            let release = &function.instructions[pair[1]];
+            if !matches!(
+                take.operation,
+                Instruction::TakeOwnedDictionaryFieldForDrop {
+                    dictionary,
+                    cleanup: used_cleanup,
+                    action,
+                } if dictionary == block.params[0]
+                    && used_cleanup == cleanup
+                    && usize::from(action) == index
+            ) || !matches!(
+                release.operation,
+                Instruction::Release { value } if take.results.as_slice() == [value]
+            ) {
+                return Err(anyhow!(
+                    "dictionary owned field is not taken and released exactly once"
+                ));
+            }
+        }
+        if !matches!(
+            block.terminator.as_ref().map(|terminator| &terminator.operation),
+            Some(Terminator::Return { values }) if values.is_empty()
+        ) {
+            return Err(anyhow!("dictionary drop glue must return no values"));
+        }
+        Ok(())
+    }
+
     fn validate_cfg_ownership(module: &LirModule, function: &LirFunction) -> Result<()> {
         let entry = function
             .entry_block
@@ -1055,6 +1158,12 @@ impl OwnershipValidator {
                     }
                 }
                 match &instruction.operation {
+                    Instruction::StoreDictionaryMethod {
+                        environment,
+                        ownership:
+                            crate::compiler::dictionary::DictionaryMethodEnvironmentOwnership::Owned,
+                        ..
+                    } => remove_live(&mut live, *environment)?,
                     Instruction::ConstructSum { payload, .. } => {
                         for value in payload {
                             if matches!(
@@ -1437,7 +1546,10 @@ fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
         Instruction::Poison { .. }
         | Instruction::IConst { .. }
         | Instruction::FunctionRef { .. }
-        | Instruction::StaticDictionaryRef { .. } => Vec::new(),
+        | Instruction::StaticDictionaryRef { .. }
+        | Instruction::BeginStackDictionary { .. }
+        | Instruction::AllocateHeapDictionary { .. }
+        | Instruction::EndStackDictionaryLifetime { .. } => Vec::new(),
         Instruction::ConstructSum { payload, .. } => payload.to_vec(),
         Instruction::IAdd { lhs, rhs }
         | Instruction::ISub { lhs, rhs }
@@ -1460,10 +1572,20 @@ fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
             ..
         }
         | Instruction::BorrowProjection { value: environment } => vec![*environment],
+        Instruction::StoreDictionaryMethod {
+            raw,
+            function,
+            environment,
+            ..
+        } => vec![*raw, *function, *environment],
+        Instruction::PublishStackDictionary { raw, .. }
+        | Instruction::PublishHeapDictionary { raw } => vec![*raw],
+        Instruction::DestroyStackDictionary { dictionary, .. } => vec![*dictionary],
         Instruction::ConsumeAggregate { values, .. } => values.to_vec(),
         Instruction::ConsumeSumVariant { values, .. } => values.to_vec(),
         Instruction::TakeOwnedCaptureForDrop { environment, .. } => vec![*environment],
         Instruction::TakeOwnedSumFieldForDrop { environment, .. } => vec![*environment],
+        Instruction::TakeOwnedDictionaryFieldForDrop { dictionary, .. } => vec![*dictionary],
         Instruction::Retain { value } | Instruction::Release { value } => vec![*value],
     }
 }

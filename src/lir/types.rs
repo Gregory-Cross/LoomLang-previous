@@ -40,6 +40,10 @@ pub enum BorrowSource {
         owner: crate::pcg::ids::DefId,
         slot: crate::lir::ids::StackEnvironmentSlot,
     },
+    StackDictionary {
+        owner: crate::pcg::ids::DefId,
+        slot: crate::lir::ids::StackDictionarySlot,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
