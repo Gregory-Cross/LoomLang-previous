@@ -1,7 +1,7 @@
 ; Backend-Legal LIR
 ; target-fingerprint: 5bafeab03e051d05
 
-descriptor 0: layout=1 size=16 align=8 drop=Some(3)
+descriptor 0: payload=Closure(closure_layout1) size=16 align=8 drop=Some(3)
 
 function 0 %make_adder origin=Source(def0) cc=LoomInternal
   physical-abi: BackendAbiSignature { params: [], returns: [BackendAbiResult { components: [BackendAbiComponent { ty: FunctionRef, representation: repr3 }, BackendAbiComponent { ty: EnvironmentRef, representation: repr4 }], ownership: Trivial }] }
