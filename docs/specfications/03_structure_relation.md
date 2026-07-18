@@ -1,491 +1,321 @@
-// docs\specifications\03_structure_relation.md
+# Algebraic Theories, Models, and Evidence
 
-## 1. The Two Foundations
+## Navigation
 
-Loom has exactly **two foundational concepts**:
+**Previous:** [Core Semantics](02_core_semantics.md)
+**Up:** [README](README.md)
 
-1. **Structure** - A thing with carriers, relations, and laws
-2. **Relation** - A subset of A × B (connection between things)
+Loom separates mathematical value spaces, algebraic specifications, model
+interpretations, proof evidence, and physical representations. Surface syntax
+may provide a unified `struc{}` form, but semantic elaboration classifies these
+roles explicitly.
 
-Note: "Operations" are just relations that are functional (right-unique) and total (left-total). A structure may contain general relations that are not operations.
+## 1. Semantic vocabulary
 
-Everything else is a specialization of these two.
+### 1.1 `CarrierObject`
 
-### 1.1 Structure
+A `CarrierObject` is a mathematical value space or sort. It describes what
+values mean and how they participate in morphism signatures. It does not define
+their byte layout.
 
-A **Structure** is a mathematical object with:
-- **Carriers** - The sets of values (Numbers, Lists, Points, etc.)
-- **Relations** - Connections between values (includes operations as a special case)
-- **Laws** - Properties that must hold
+The same carrier may admit several representations:
 
-```loom
-struc{Monoid, <A>, {
-    op(A, A) -> A,          // operation
-    id() -> A,              // element (nullary operation)
-    law{assoc, ...},        // law
-}}
+```text
+Integer
+    ↦ fixed-width I64
+    ↦ arbitrary-precision limbs
+    ↦ symbolic expression
 ```
 
-### 1.2 Relation
+Conversely, two distinct carrier objects may happen to use the same machine
+layout. Semantic identity is never inferred from size, alignment, or pointer
+shape.
 
-A **Relation** is a subset of A × B. That's it.
+### 1.2 `Representation`
 
-```
-Relation<A, B> = { (a, b) | some condition holds }
-              ≅ A × B → Bool
-              ≅ A → B → Bool  (curried)
-```
+A `Representation` is a target-specific physical realization of a carrier or
+callable. It records such properties as:
 
-**Everything is a relation:**
+- physical components;
+- size and alignment;
+- direct, indirect, or zero-sized passing mode;
+- callable entry signature;
+- memory layout plans;
+- target fingerprint.
 
-| Concept | What it is |
-|---------|------------|
-| **Relation** | Subset of A × B |
-| **Function** | Relation that's right-unique and left-total |
-| **Morphism** | Function that preserves structure |
-| **Functor** | Morphism between categories |
-| **NatTrans** | Morphism between functors |
+Representation is a compiler layer, not part of the mathematical definition of
+the carrier.
 
-### 1.3 The Hierarchy
+### 1.3 `AlgebraicTheory`
 
-```
-Relation (A × B → Bool)
-│
-├── Any relation (partial, multi-valued)
-│   Examples: "is related to", "borders", "knows"
-│
-├── Functional relation (right-unique: each a maps to ≤1 b)
-│   = Partial Function
-│   Examples: "biological father of", integer division
-│
-└── Functional + Total (right-unique + left-total)
-    = Function (every a maps to exactly one b)
-    │
-    └── Structure-preserving function
-        = Morphism (preserves the relevant structure)
-        │
-        ├── Functor (morphism in Cat)
-        └── NatTrans (morphism in [C,D])
+An `AlgebraicTheory` contains:
+
+```text
+sort declarations
+operation symbols
+relation symbols
+quantified laws
 ```
 
-### 1.4 The Complete Picture
+For example, a monoid theory has a sort `A`, operations
+`combine : A × A → A` and `unit : 1 → A`, and associativity and identity laws.
 
-```
-LOOM FOUNDATIONS
-│
-├── Structure (carriers + relations + laws)
-│   ├── Monoid, Group, Ring, ... (with functional relations)
-│   ├── PartialOrder, Equivalence, ... (with general relations)
-│   ├── Category (two-carrier structure)
-│   └── Any user-defined structure
-│
-└── Relation (subset of A × B)
-    ├── Any relation (partial, multi-valued)
-    ├── Function (right-unique + left-total relation)
-    │   └── Morphism (structure-preserving function)
-    │       ├── Functor (morphism in Cat)
-    │       └── NatTrans (morphism in [C,D])
-    └── Equivalence, Order, etc. (classified by properties)
+Many-sorted or essentially algebraic theories are sufficient for Loom's
+initial foundation. Full dependent types are not required.
+
+### 1.4 `Model`
+
+A `Model` interprets a theory:
+
+```text
+theory sort      ↦ concrete carrier object
+operation symbol ↦ concrete morphism or primitive
+relation symbol  ↦ mathematical relation or executable predicate
+required law     ↦ evidence
 ```
 
-**Two concepts. Everything else is specialization.**
+Model identity is explicit. One carrier may have several legitimate models:
 
-Note: Structures CONTAIN relations (as members). Relations ARE NOT structures. The containment is: `Structure { relations: [Relation] }`.
-
----
-
-## 2. Structure: Carriers, Contracts, Implementations
-
-Loom's algebraic foundation is based on three distinct roles:
-
-### 2.1 Carriers
-
-**Carriers** are data types with runtime representation - sets with layout information.
-
-```loom
-// Simple carrier: product type
-struc{Point, {
-    x: Int,
-    y: Int
-}}
-
-// Complex carrier: sum type
-struc{Option, <A>, {
-    layout{None{}, Some{value: A}}
-}}
+```text
+AdditiveMonoid<I64>
+MultiplicativeMonoid<I64>
 ```
 
-**Characteristics:**
-- Have concrete memory layout
-- Can be instantiated at runtime
-- Define data structure
-- Examples: `Int`, `List<A>`, `Option<A>`, `Point`
+An unqualified implicit request is accepted only when exactly one eligible
+canonical model exists. Named selection and caller-supplied evidence remain
+deterministic. Ambiguity and absence are compile-time errors.
 
-### 2.2 Contracts
+### 1.5 `Evidence`
 
-**Contracts** are algebraic specifications - abstract operation signatures with laws, without layout.
+Evidence justifies that a model satisfies a required law. Evidence status is
+explicit:
 
-```loom
-struc{Eq, <A>, {
-    eq(A, A) -> Bool,
-    law{reflexive, □(eq(a, a))},
-    law{symmetric, □(eq(a, b) ⇔ eq(b, a))}
-}}
-
-struc{Ord, <A>, {
-    compare(A, A) -> Ordering,
-    min(A, A) -> A,
-    max(A, A) -> A,
-    law{transitive, □(compare(a,b) = LT ∧ compare(b,c) = LT → compare(a,c) = LT)}
-}}
+```text
+FormallyVerified
+CertificateChecked
+TrustedBuiltin
+TestedOnly
+Assumed
 ```
 
-**Characteristics:**
-- No memory layout
-- Define operations and laws
-- Cannot be instantiated directly
-- Examples: `Eq`, `Ord`, `Monoid`, `Functor`
+These statuses express different trust bases rather than one universal numeric
+ranking. A compilation-session `EvidencePolicy` decides which statuses it
+accepts, and resolution checks every required law independently.
 
-### 2.3 Implementations
+Proof discovery and certificate checking are separate activities. Evidence may
+come from the user, a rewriting system, an SMT solver, LoomLab, or an external
+proof assistant. Verification cost depends on the certificate system and is
+not assumed to be universally linear.
 
-**Implementations** connect carriers to contracts with proof obligations.
+### 1.6 `RuntimeDictionary`
 
-```loom
-impl{Ord<Int>, {
-    compare: builtin_int_compare,
-    min: int_min,
-    max: int_max
-}}
+A `RuntimeDictionary` is the physical representation of evidence only when the
+required model remains dynamic. It is not the algebraic theory or proof itself.
+Static evidence is erased; dynamic evidence uses ordinary represented values,
+callable fields, storage plans, ownership, and drop glue.
+
+## 2. Operations, relations, predicates, and laws
+
+### 2.1 Morphisms are first-class arrows
+
+`CatGraph` treats executable morphisms as primitive arrows of its categorical
+calculus. In the category of sets, a function may be identified with its graph
+as a total functional relation, but Loom does not require every category's
+morphisms to be internally encoded as set-theoretic relations.
+
+A functor is an object-and-arrow mapping preserving identity and composition. A
+natural transformation is a family of component morphisms satisfying
+naturality. Neither is represented merely by setting flags on a generic
+relation record.
+
+### 2.2 Mathematical relations versus executable predicates
+
+Distinguish:
+
+```text
+MathematicalRelation
+    a proposition-valued relation, not necessarily decidable
+
+ComputablePredicate
+    executable decision procedure producing Bool
+
+DecidableRelation
+    mathematical relation plus evidence that a predicate decides it
 ```
 
-**Characteristics:**
-- References both a carrier and a contract
-- Maps contract operations to carrier operations
-- Must satisfy all laws from the contract
-- Examples: `Ord<Int>`, `Functor<Option>`, `Monoid<List>`
+Writing `A × B → Bool` describes a computable characteristic function. It is
+not a universal representation of every mathematical relation.
 
-### 2.4 The Three-Role Model
+### 2.3 Laws are quantified propositions
 
-```
-Carrier (Data)  ←  Implementation (Proof)  →  Contract (Interface)
-   ↓                      ↓                         ↓
-Int, List<A>         Ord<Int>              Eq, Ord, Monoid
-```
-
-**Key Insight:** Implementations are stored separately from carriers, allowing multiple implementations of the same contract for the same carrier (e.g., `NatAddMonoid` and `NatMulMonoid` both implement `Monoid` for `Nat`).
-
-### 2.5 Laws as Nullary Relations
-
-Laws are Relation nodes with signature `() -> Bool`:
-
-```loom
-law{assoc, □(op(op(a,b),c) ⇔ op(a,op(b,c)))}
-```
-
-**Rationale:**
-- Increases uniformity: laws and predicates are both relations
-- Query API becomes self-documenting: `get_contract_laws()` filters by signature
-
-### 2.6 Elements as Nullary Operations
-
-Identity elements are Operation nodes with signature `() -> A`:
-
-```loom
-struc{Monoid, <A>, {
-    mul(A, A) -> A,
-    one() -> A,  // ← Nullary operation (identity element)
-    law{left_id, □(mul(one(), x) ⇔ x)}
-}}
-```
-
----
-
-## 3. Relation: The Universal Arrow
-
-### 3.1 Heterogeneous Relations
-
-**SPEC: Relations are A × B → Bool (heterogeneous by default)**
-
-```loom
-// General relation between two (possibly different) carriers
-struc{Relation, <A, B>, {
-    holds(A, B) -> Bool,
-}}
-
-// Endorelation is the special case A = B
-alias Endorelation<A> = Relation<A, A>
-```
-
-### 3.2 Relation Algebra
-
-```loom
-// Converse: flip the relation
-converse<A, B>: Relation<A, B> -> Relation<B, A>
-// R˘(b, a) ⟺ R(a, b)
-
-// Composition: chain relations
-compose<A, B, C>: Relation<B, C> -> Relation<A, B> -> Relation<A, C>
-// (S ∘ R)(a, c) ⟺ ∃b. R(a, b) ∧ S(b, c)
-
-// These work for functions too (functions ARE relations)
-```
-
-### 3.3 Relations in Different Categories
-
-The same pattern appears everywhere:
-
-| Category | Objects | Morphisms (well-behaved relations) |
-|----------|---------|-----------------------------------|
-| **Set** | Sets (Numbers, etc.) | Functions |
-| **Rel** | Sets | All relations (not just functions) |
-| **Cat** | Categories | Functors |
-| **[C,D]** | Functors C→D | Natural Transformations |
-| **Mon** | Monoids | Monoid homomorphisms |
-| **Grp** | Groups | Group homomorphisms |
-
-**Key insight:** In **Set**, we restrict to functional relations. In **Rel**, we allow all relations. The objects are the same - what differs is which relations we permit as arrows.
-
----
-
-## 4. Relation Properties
-
-Properties classify relations by their behavior:
-
-### 4.1 Basic Properties (Heterogeneous)
-
-```loom
-// Right-unique (functional): each input has at most one output
-// ∀a b₁ b₂. R(a,b₁) ∧ R(a,b₂) → b₁ = b₂
-
-// Left-total: every input has at least one output
-// ∀a. ∃b. R(a,b)
-
-// Function = right-unique + left-total
-
-// Injective (left-unique): distinct inputs → distinct outputs
-// Surjective (right-total): every output is reachable
-```
-
-### 4.2 Endorelation Properties (when A = B)
-
-```loom
-// Reflexive: ∀a. R(a,a)
-// Symmetric: ∀a b. R(a,b) → R(b,a)
-// Transitive: ∀a b c. R(a,b) ∧ R(b,c) → R(a,c)
-// Antisymmetric: ∀a b. R(a,b) ∧ R(b,a) → a = b
-
-// Equivalence = reflexive + symmetric + transitive
-// Partial order = reflexive + antisymmetric + transitive
-// Strict order = irreflexive + transitive
-```
-
-### 4.3 RelationProperties Bitflags
+A law retains its quantified context and terms:
 
 ```rust
-pub struct RelationProperties(u16);
-
-impl RelationProperties {
-    // Heterogeneous properties (any A × B)
-    pub const FUNCTIONAL: Self   = Self(0b00000001);  // Right-unique
-    pub const TOTAL: Self        = Self(0b00000010);  // Left-total
-    pub const INJECTIVE: Self    = Self(0b00000100);  // Left-unique
-    pub const SURJECTIVE: Self   = Self(0b00001000);  // Right-total
-
-    // Endorelation properties (only when A = B)
-    pub const REFLEXIVE: Self     = Self(0b00010000);
-    pub const SYMMETRIC: Self     = Self(0b00100000);
-    pub const TRANSITIVE: Self    = Self(0b01000000);
-    pub const ANTISYMMETRIC: Self = Self(0b10000000);
-
-    // Compound properties
-    pub const FUNCTION: Self = Self(0b00000011);      // FUNCTIONAL | TOTAL
-    pub const BIJECTION: Self = Self(0b00001111);     // FUNCTION | INJECTIVE | SURJECTIVE
-    pub const EQUIVALENCE: Self = Self(0b01110000);   // REFLEXIVE | SYMMETRIC | TRANSITIVE
-    pub const PARTIAL_ORDER: Self = Self(0b11010000); // REFLEXIVE | ANTISYMMETRIC | TRANSITIVE
+Law {
+    context: [a: A, b: A, c: A],
+    lhs: combine(combine(a, b), c),
+    relation: Equality,
+    rhs: combine(a, combine(b, c)),
 }
 ```
 
-### 4.4 Examples
+A law is not a runtime nullary function `() → Bool`. A test may provide
+empirical evidence, and a decidable finite model may check a proposition by
+enumeration, but neither changes the law's semantic form.
 
-| Relation | Properties | Category |
-|----------|-----------|----------|
-| Equality (=) | Equivalence | Any |
-| Less than (<) | Strict order | Numbers |
-| Subset (⊆) | Partial order | Sets |
-| Divides | Partial order | Integers |
-| "borders" | Symmetric | Countries/Oceans |
-| "parent of" | None of the above | People |
-| sqrt: ℕ → ℝ | Function | Numbers |
+## 3. Parameterized carriers and functors
 
----
+A parameterized carrier constructor `F(A)` is not automatically a functor.
+Functor structure additionally requires an arrow action:
 
-## 5. Value Space Parameters
-
-### 5.1 Parametric Polymorphism
-
-Loom supports parametric polymorphism via value space parameters:
-
-```loom
-// Generic list (A is a value space parameter)
-struc{List, <A>, {
-    layout{Nil{}, Cons{head: A, tail: List<A>}}
-}}
-
-// Generic function
-fn{map, {f, list},
-  match{list,
-    Nil{} => Nil{},
-    Cons{h, t} => Cons{f{h}, map{f, t}}
-  }}
+```text
+map : (A → B) → (F(A) → F(B))
 ```
 
-**Value Space Variables:**
-- Written in angle brackets: `<A>`, `<A, B>`, `<K, V>`
-- Represent unspecified value spaces (sets)
-- Scoped to structure or function definition
-- Can have constraints (planned): `<A: Ord>`
+and evidence for:
 
-### 5.2 Higher-Kinded Value Spaces
-
-**Status:** ⏳ Planned for Phase 18
-
-```loom
-struc{Functor, <F: * -> *>, {  // F is a value space constructor
-    map(<A, B>, (A -> B), F<A>) -> F<B>,
-    law{identity, □(map(id, fa) ⇔ fa)},
-    law{composition, □(map(compose(f,g), fa) ⇔ map(f, map(g, fa)))}
-}}
+```text
+map(id) = id
+map(g ∘ f) = map(g) ∘ map(f)
 ```
 
----
+A constructor may instead be contravariant, bifunctorial, profunctorial,
+constrained, relational, or have no lawful mapping action. `Functor<F>` is
+therefore a model with evidence, not a syntactic property of generic notation.
 
-## 6. Instance Resolution
+Operational compiler fusion requires more than the extensional functor laws
+when allocation failure, trap timing, evaluation order, or ownership timing is
+observable. Such rewrites require separate implementation-specific operational
+evidence.
 
-### 6.1 The Dual-Query Pattern
+## 4. Static model resolution
 
-When the compiler encounters an operation (e.g., `eq{x, y}`):
+Static resolution selects one exact `ModelId` and operation mapping before
+runtime callable materialization.
 
-1. **Check PSG first** (user-defined implementations)
-2. **Fall back to MasterGraph** (built-in implementations)
-3. **Never duplicate** - PSG references MG implementations by ID
-
-```
-User writes: eq{x, y}
-
-Compiler query: "What implementation of Eq exists for the carrier of x?"
-  → Check PSG.implementations for user-defined Eq instances
-  → If not found, query MG.implementations index
-  → Return: Eq<Int> from MasterGraph
-  → Codegen: Call builtin_int_eq
-```
-
-### 6.2 Operation Mapping
-
-Once an implementation is found, map contract operations to concrete operations:
-
-```rust
-ImplementationMapsOp {
-    implementation: "Eq<Int>",
-    contract_op: "eq",
-    concrete_op: "builtin_int_eq"
-}
+```text
+generic equality use
+    + EqualityI64 model
+        ↓ specialization
+I64Eq primitive
 ```
 
----
+Resolved operations are either:
 
-## 7. Monomorphization and Layout
-
-**Status:** ✅ IMPLEMENTED (Phase 6)
-
-### 7.1 Value Space Parameter Substitution
-
-**Before:**
-```loom
-fn{map, {f, list}, ...}  // Generic: A, B unknown
+```text
+Intrinsic { PrimitiveId, exact signature }
+Function  { DefId, exact callable entry signature }
+Constant
 ```
 
-**After:**
-```loom
-fn{map_int_to_string, {f, list}, ...}
-  // Concrete: A = Int, B = String
-  // Layout: List<Int> = 16 bytes
+The selected model and evidence identities participate in the specialization
+key. Additive and multiplicative monoid specializations therefore remain
+semantically distinct even if they share a native ABI.
+
+After the evidence-erasure boundary, static evidence cannot appear in runtime
+SSA, captures, ownership dataflow, storage, or ABI classification.
+
+## 5. Runtime dictionary models
+
+A dictionary schema is deterministically derived from its theory and concrete
+method/value representations. Physical fields may be alignment-sorted while a
+logical mapping preserves every theory operation's identity.
+
+Every callable method remains a contiguous pair:
+
+```text
+FunctionRef
+EnvironmentRef
 ```
 
-### 7.2 Layout Computation
+The schema does not determine ownership. Two sites may share identical bytes
+while owning different method environments. Descriptor identity therefore
+includes the complete owned-managed-field destruction profile.
 
-```rust
-fn compute_layout(carrier: &Carrier) -> Layout {
-    match carrier {
-        Primitive(Int) => Layout { size: 8, align: 8 },
-        Primitive(Bool) => Layout { size: 1, align: 1 },
+### 5.1 Storage
 
-        Product(fields) => {
-            // Sum field sizes with alignment
-        },
+```text
+all-static dictionary
+    immortal artifact data, no RC
 
-        Sum(variants) => {
-            // Tag (8 bytes) + largest variant
-        }
-    }
-}
+nonescaping runtime dictionary
+    fixed stack slot, explicit content destruction
+
+escaping or first-class dictionary
+    descriptor-backed RC heap object
 ```
 
-**Examples:**
+Construction follows:
 
-```loom
-// Layout(Int) = 8 bytes
-// Layout(Bool) = 1 byte
-// Layout(Point{x: Int, y: Int}) = 16 bytes
-
-// Layout(Option<Int>):
-//   Tag: 8 bytes + Some: 8 bytes = 16 bytes
+```text
+allocate or begin raw storage
+perform required moves or retains
+initialize every method and value field exactly once
+publish immutable dictionary
 ```
 
-### 7.3 Recursive Carrier Detection
+Raw dictionaries cannot cross CFG edges. Published payloads are bitwise
+immutable; derived evidence constructs a new dictionary rather than mutating an
+existing one.
 
-```loom
-struc{List, <A>, {
-    layout{Nil{}, Cons{head: A, tail: List<A>}}
-}}
-// is_recursive = true (Cons references List<A>)
+### 5.2 Projection and escape
+
+Method projection reconstructs the exact callable representation and initially
+borrows its environment from the dictionary region. Invocation within that
+region is retain-free. Escape requires explicit promotion:
+
+```text
+borrowed method environment
+    ↓ Retain
+owned callable obligation
 ```
 
-Recursive carriers require indirection (heap allocation).
+The promoted method may outlive the dictionary. Ownership atoms remain distinct
+even when two dictionaries own aliases to the same native environment pointer.
 
----
+### 5.3 Destruction
 
-## 8. Affine vs Unrestricted
+Stack dictionary destruction releases every live owned managed field before
+ending the slot lifetime. Borrowed and immortal fields are not released. Slot
+reuse begins again from raw storage and requires complete reinitialization.
 
-### 8.1 Affine Carriers (Use-Once)
+Heap dictionary drop glue is target-native and descriptor-backed. It preloads
+and releases only owned managed fields. Function pointers, borrowed fields,
+immortal fields, zero-sized values, and padding never appear in the drop plan.
 
-Affine carriers can be used at most once:
+## 6. Equality and other algebraic structures
 
-```loom
-fn{read_file, {path},
-  let{handle, open{path},  // handle: FileHandle (affine)
-    let{contents, read{handle},  // handle consumed here
-      close{handle}}}}  // Error: handle already used!
+Operations such as equality, hashing, ordering, duplication, discard, and
+monoidal combination are selected through explicit models rather than inferred
+from physical representation.
+
+Structural equality may be derived for products, sums, and inductive carriers
+when every component has suitable evidence. Callables have no default
+extensional equality. Identity equality, floating-point policies, opaque
+resources, and cyclic graph equality require explicitly named models.
+
+`Hash<A>` must be coupled to the selected `Equality<A>` by the congruence law:
+
+```text
+a = b  ⇒  hash(a) = hash(b)
 ```
 
-**Properties:**
-- Prevents use-after-move
-- Prevents use-after-free
-- Grounded in linear logic
+Pointer identity is only a valid optimization fast path for immutable
+structural values; unequal pointers do not imply unequal values.
 
-### 8.2 Unrestricted Carriers (Use-Many)
+## 7. Proof and optimization boundary
 
-Unrestricted carriers can be used multiple times:
+Evidence authorizes a compiler rewrite only for the exact model and accepted
+law. Operational side conditions remain explicit:
 
-```loom
-let{x, 42,
-  let{y, builtin_int_add{x, 1},  // x used
-    builtin_int_mul{x, 2}}}  // x used again - OK!
-```
+- effect class;
+- totality and status behavior;
+- evaluation order;
+- allocation behavior;
+- ownership behavior;
+- callable signature.
 
-**Examples:** `Int`, `Bool`, `Char`
-
----
-
-## Cross-References
-
-- **Previous:** [Core Semantics](02_core_semantics.md)
+The optimizer may emit replayable certificates naming the applied law, model,
+evidence, substitution, and checked side conditions. Such certificates explain
+and independently validate selected rewrites; they do not make unproved
+greedoid or matroid optimality claims.
