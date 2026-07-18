@@ -431,6 +431,8 @@ pub struct EvidenceResolvedModule {
 pub struct EvidenceErasedModule(MonoCatModule);
 
 impl EvidenceErasedModule {
+    /// Implements `impl:EVID-STATIC-ERASURE-VALIDATOR`.
+    /// Requirements: `EVID-STATIC-ERASURE-001`.
     pub fn validate(module: MonoCatModule) -> Result<Self, EvidenceError> {
         if let Some((node, _)) = module
             .graph
@@ -455,6 +457,8 @@ impl EvidenceErasedModule {
 pub struct EvidenceErasure;
 
 impl EvidenceErasure {
+    /// Implements `impl:EVID-STATIC-ERASURE`.
+    /// Requirements: `EVID-STATIC-ERASURE-001`.
     pub fn run(
         mut resolved: EvidenceResolvedModule,
         registry: &EvidenceRegistry,

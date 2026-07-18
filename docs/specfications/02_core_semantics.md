@@ -210,6 +210,7 @@ Runtime
 
 Unresolved ghost evidence is invalid.
 
+<a id="static-evidence"></a>
 ### 5.1 Static evidence
 
 Static evidence affects model selection and specialization identity but has no
@@ -230,6 +231,7 @@ identities remain distinct specializations even when their native ABIs match.
 Evidence quality is checked per required law under the compilation session's
 `EvidencePolicy` before erasure or LIR construction.
 
+<a id="runtime-dictionaries"></a>
 ### 5.2 Runtime dictionaries
 
 Dynamic evidence is an immutable aggregate derived from an algebraic theory.

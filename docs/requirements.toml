@@ -1,0 +1,69 @@
+version = 1
+test_inventory = "docs/test-inventory.txt"
+
+[[requirement]]
+id = "EVID-STATIC-ERASURE-001"
+title = "Static evidence has no runtime representation"
+severity = "critical"
+spec = "docs/specfications/02_core_semantics.md#static-evidence"
+implementations = ["impl:EVID-STATIC-ERASURE"]
+validators = ["impl:EVID-STATIC-ERASURE-VALIDATOR"]
+tests = [
+    "erasure_rewrites_static_method_and_discards_all_evidence_metadata",
+    "callable_materialization_rejects_unerased_static_evidence",
+]
+
+[[requirement]]
+id = "DICT-DYNAMIC-DISPATCH-001"
+title = "Borrowed dynamic dispatch has one exact callable projection"
+severity = "critical"
+spec = "docs/specfications/02_core_semantics.md#runtime-dictionaries"
+implementations = ["impl:DICT-DYNAMIC-METHOD-PROJECTION"]
+validators = []
+tests = ["static_dictionary_drives_borrowed_dynamic_equality_with_exact_dispatch_shape"]
+
+[[requirement]]
+id = "DICT-STACK-CLEANUP-001"
+title = "Stack dictionary contents are destroyed before slot end"
+severity = "critical"
+spec = "docs/specfications/03_structure_relation.md#destruction"
+implementations = ["impl:DICT-STACK-CLEANUP-PLAN"]
+validators = []
+tests = [
+    "stack_dictionary_is_published_dispatched_destroyed_and_ended_once",
+    "stack_dictionary_releases_owned_method_environment_and_reuses_slot",
+]
+
+[[requirement]]
+id = "DICT-DROP-001"
+title = "Dictionary drop glue releases owned managed fields only"
+severity = "critical"
+spec = "docs/specfications/03_structure_relation.md#destruction"
+implementations = ["impl:DICT-DROP-GLUE"]
+validators = ["impl:DICT-DROP-VALIDATOR"]
+tests = ["owned_dictionary_profile_materializes_exact_native_drop_operations"]
+
+[[requirement]]
+id = "DICT-METHOD-BORROW-001"
+title = "Projected methods borrow from their dictionary region"
+severity = "critical"
+spec = "docs/specfications/03_structure_relation.md#projection-and-escape"
+implementations = ["impl:DICT-METHOD-BORROW"]
+validators = []
+tests = [
+    "runtime_dictionary_method_cannot_escape_its_borrow_without_promotion",
+    "promoted_method_and_shared_environment_survive_two_heap_dictionaries",
+]
+
+[[requirement]]
+id = "DICT-READONLY-001"
+title = "Readonly dictionary loads require immutability and whole-function lifetime"
+severity = "critical"
+spec = "docs/specfications/02_core_semantics.md#runtime-dictionaries"
+implementations = ["impl:DICT-READONLY-POLICY"]
+validators = []
+tests = [
+    "readonly_is_granted_only_for_full_function_lifetime_memory",
+    "native_preflight_rejects_an_unproved_readonly_dictionary_load",
+]
+

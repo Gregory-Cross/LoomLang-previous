@@ -116,6 +116,11 @@ pub enum Instruction {
         dictionary: StaticDictionaryId,
     },
     /// Reconstructs one complete callable pair from a represented dictionary.
+    /// Implements `impl:DICT-DYNAMIC-METHOD-PROJECTION` and
+    /// `impl:DICT-METHOD-BORROW`.
+    /// Requirements: `DICT-DYNAMIC-DISPATCH-001`,
+    /// `DICT-METHOD-BORROW-001`.
+    ///
     /// The result is borrowed from the dictionary's lifetime region.
     LoadDictionaryMethod {
         dictionary: ValueId,

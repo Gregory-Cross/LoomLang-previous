@@ -477,6 +477,8 @@ pub fn materialize_drop_glue(module: &mut LirModule) -> Result<(), LoweringError
     Ok(())
 }
 
+/// Implements `impl:DICT-DROP-GLUE`.
+/// Requirements: `DICT-DROP-001`.
 fn materialize_dictionary_drop_glue(module: &mut LirModule) -> Result<(), LoweringError> {
     let work = module
         .dictionary_cleanup_plans

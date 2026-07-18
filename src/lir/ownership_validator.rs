@@ -1048,6 +1048,8 @@ impl OwnershipValidator {
         Ok(())
     }
 
+    /// Implements `impl:DICT-DROP-VALIDATOR`.
+    /// Requirements: `DICT-DROP-001`.
     fn validate_dictionary_drop_glue(module: &LirModule, function: &LirFunction) -> Result<()> {
         let FunctionOrigin::DictionaryDropGlue { schema, cleanup } = function.origin else {
             unreachable!()

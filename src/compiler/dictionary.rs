@@ -35,6 +35,8 @@ pub struct DictionaryLoadPolicy {
 }
 
 impl DictionaryMemoryGuarantee {
+    /// Implements `impl:DICT-READONLY-POLICY`.
+    /// Requirements: `DICT-READONLY-001`.
     pub const fn load_policy(self) -> DictionaryLoadPolicy {
         match self {
             Self::ImmortalReadonly | Self::FunctionLifetimeReadonly => DictionaryLoadPolicy {
@@ -158,6 +160,8 @@ pub struct StackDictionaryCapability {
 }
 
 impl StackDictionaryCleanupPlan {
+    /// Implements `impl:DICT-STACK-CLEANUP-PLAN`.
+    /// Requirements: `DICT-STACK-CLEANUP-001`, `DICT-DROP-001`.
     pub fn derive(
         layout: &DictionaryLayout,
         site: &DictionarySiteStoragePlan,

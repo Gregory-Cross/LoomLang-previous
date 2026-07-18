@@ -258,6 +258,7 @@ Raw dictionaries cannot cross CFG edges. Published payloads are bitwise
 immutable; derived evidence constructs a new dictionary rather than mutating an
 existing one.
 
+<a id="projection-and-escape"></a>
 ### 5.2 Projection and escape
 
 Method projection reconstructs the exact callable representation and initially
@@ -273,6 +274,7 @@ owned callable obligation
 The promoted method may outlive the dictionary. Ownership atoms remain distinct
 even when two dictionaries own aliases to the same native environment pointer.
 
+<a id="destruction"></a>
 ### 5.3 Destruction
 
 Stack dictionary destruction releases every live owned managed field before
