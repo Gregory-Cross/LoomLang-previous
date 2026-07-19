@@ -21,7 +21,7 @@ pub struct PrimitiveEvaluationContext {
     pub float_semantics: FloatSemantics,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum PrimitiveConstant {
     I64(i64),
     Bool(bool),

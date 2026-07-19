@@ -3,6 +3,10 @@ name = "Loom"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = []
+categorical-egraph-pilot = []
+
 [dependencies]
 egg = "0.9.4"
 anyhow = "1.0"

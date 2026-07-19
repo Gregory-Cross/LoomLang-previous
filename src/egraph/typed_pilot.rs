@@ -1,0 +1,958 @@
+//! Feature-gated, bounded typed equality-saturation pilot.
+//!
+//! This module deliberately accepts only already-settled categorical regions.
+//! It contains no surface names, storage operations, runtime dictionaries, or
+//! ownership instructions. Every public failure path returns the original
+//! region unchanged.
+
+use crate::compiler::evidence::EvidencePolicy;
+use crate::compiler::primitive_semantics::{
+    ConstantEvaluation, PrimitiveConstant, PrimitiveEvaluationContext, evaluate_primitive_constant,
+};
+use crate::pcg::ids::{CallableEntrySignatureId, EvidenceId, ModelId, StructureId};
+use crate::pcg::primitive::PrimitiveId;
+use egg::{Analysis, DidMerge, EGraph, Id, Language};
+use std::collections::BTreeSet;
+use std::hash::{Hash, Hasher};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PilotSignature {
+    pub domain: StructureId,
+    pub codomain: StructureId,
+    pub callable_identity: Option<CallableEntrySignatureId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EffectSummary {
+    pub pure: bool,
+    pub allocation_neutral: bool,
+    pub dynamic_evidence: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum TotalitySummary {
+    Total,
+    MayFailOrTrap,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum OwnershipBehavior {
+    Neutral,
+    Observed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ProvenanceSetId(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CatEClassData {
+    pub signature: PilotSignature,
+    pub effects: EffectSummary,
+    pub totality: TotalitySummary,
+    pub ownership: OwnershipBehavior,
+    pub constant: Option<PrimitiveConstant>,
+    pub provenance: ProvenanceSetId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PilotOp {
+    Identity,
+    Compose,
+    Fanout,
+    Fst,
+    Snd,
+    Unit,
+    Inl,
+    Inr,
+    Case,
+    Constant(PrimitiveConstant),
+    PrimitiveApplication {
+        primitive: PrimitiveId,
+        model: Option<ModelId>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CatENode {
+    pub op: PilotOp,
+    pub data: CatEClassData,
+    pub children: Vec<Id>,
+}
+
+impl Language for CatENode {
+    fn matches(&self, other: &Self) -> bool {
+        self.op == other.op
+            && self.data == other.data
+            && self.children.len() == other.children.len()
+    }
+
+    fn children(&self) -> &[Id] {
+        &self.children
+    }
+
+    fn children_mut(&mut self) -> &mut [Id] {
+        &mut self.children
+    }
+}
+
+#[derive(Default)]
+pub struct CatAnalysis;
+
+impl Analysis<CatENode> for CatAnalysis {
+    type Data = CatEClassData;
+
+    fn make(_egraph: &EGraph<CatENode, Self>, enode: &CatENode) -> Self::Data {
+        enode.data
+    }
+
+    fn merge(&mut self, to: &mut Self::Data, from: Self::Data) -> DidMerge {
+        // Public unions reject incompatible data before calling egg. Reaching
+        // this assertion means a rule bypassed the typed union firewall.
+        assert!(
+            semantically_compatible(*to, from),
+            "incompatible typed e-class merge"
+        );
+        let old = *to;
+        to.constant = match (to.constant, from.constant) {
+            (Some(left), Some(right)) => {
+                assert_eq!(left, right, "conflicting e-class constants");
+                Some(left)
+            }
+            (constant @ Some(_), None) | (None, constant @ Some(_)) => constant,
+            (None, None) => None,
+        };
+        DidMerge(*to != old, from != *to)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PilotExpr {
+    pub op: PilotOp,
+    pub data: CatEClassData,
+    pub children: Vec<PilotExpr>,
+}
+
+impl PilotExpr {
+    pub fn leaf(op: PilotOp, data: CatEClassData) -> Self {
+        Self {
+            op,
+            data,
+            children: Vec::new(),
+        }
+    }
+
+    pub fn node(op: PilotOp, data: CatEClassData, children: Vec<Self>) -> Self {
+        Self { op, data, children }
+    }
+
+    pub fn node_count(&self) -> usize {
+        1 + self.children.iter().map(Self::node_count).sum::<usize>()
+    }
+
+    pub fn stable_hash(&self) -> u64 {
+        let mut hasher = StableHasher::default();
+        self.hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
+#[derive(Default)]
+struct StableHasher(u64);
+
+impl Hasher for StableHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        if self.0 == 0 {
+            self.0 = 0xcbf29ce484222325;
+        }
+        for byte in bytes {
+            self.0 ^= u64::from(*byte);
+            self.0 = self.0.wrapping_mul(0x100000001b3);
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValidatedCatRegion {
+    pub root: PilotExpr,
+    pub recursive: bool,
+}
+
+impl ValidatedCatRegion {
+    pub fn validate(&self) -> Result<(), PilotError> {
+        if self.recursive {
+            return Err(PilotError::IneligibleRegion("recursive region"));
+        }
+        validate_expr(&self.root)
+    }
+}
+
+fn validate_expr(expr: &PilotExpr) -> Result<(), PilotError> {
+    if !expr.data.effects.pure {
+        return Err(PilotError::IneligibleRegion("effectful region"));
+    }
+    if !expr.data.effects.allocation_neutral {
+        return Err(PilotError::IneligibleRegion("allocation-changing region"));
+    }
+    if expr.data.effects.dynamic_evidence {
+        return Err(PilotError::IneligibleRegion("dynamic evidence"));
+    }
+    if expr.data.totality != TotalitySummary::Total {
+        return Err(PilotError::IneligibleRegion("partial or trapping region"));
+    }
+    if expr.data.ownership != OwnershipBehavior::Neutral {
+        return Err(PilotError::IneligibleRegion("ownership-observing region"));
+    }
+    for child in &expr.children {
+        validate_expr(child)?;
+    }
+    match (&expr.op, expr.children.as_slice()) {
+        (PilotOp::Identity, []) if expr.data.signature.domain == expr.data.signature.codomain => {}
+        (PilotOp::Compose, [outer, inner])
+            if inner.data.signature.codomain == outer.data.signature.domain
+                && expr.data.signature.domain == inner.data.signature.domain
+                && expr.data.signature.codomain == outer.data.signature.codomain => {}
+        (PilotOp::Fanout, [left, right])
+            if left.data.signature.domain == right.data.signature.domain
+                && expr.data.signature.domain == left.data.signature.domain => {}
+        (PilotOp::Case, [left, right])
+            if left.data.signature.codomain == right.data.signature.codomain
+                && expr.data.signature.codomain == left.data.signature.codomain => {}
+        (PilotOp::PrimitiveApplication { .. }, operands)
+            if !operands.is_empty()
+                && operands
+                    .iter()
+                    .all(|operand| operand.data.signature == expr.data.signature) => {}
+        (PilotOp::Constant(value), []) if expr.data.constant == Some(*value) => {}
+        (PilotOp::Fst | PilotOp::Snd | PilotOp::Unit | PilotOp::Inl | PilotOp::Inr, []) => {}
+        _ => return Err(PilotError::InvalidExpression("operator shape or signature")),
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PilotError {
+    IneligibleRegion(&'static str),
+    InvalidExpression(&'static str),
+    IncompatibleEClassMerge {
+        left: PilotSignature,
+        right: PilotSignature,
+    },
+    LimitReached,
+    CertificateReplayFailed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum LawId {
+    CategoryLeftIdentity,
+    CategoryRightIdentity,
+    ProductFstFanout,
+    ProductSndFanout,
+    ProductEta,
+    CoproductLeftBeta,
+    CoproductRightBeta,
+    PrimitiveConstantEvaluation,
+    MonoidLeftUnit,
+    MonoidRightUnit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum RewriteRuleId {
+    ComposeIdentityLeft,
+    ComposeIdentityRight,
+    FstAfterFanout,
+    SndAfterFanout,
+    FanoutProjections,
+    CaseAfterInl,
+    CaseAfterInr,
+    FoldPrimitiveConstant,
+    ApplyMonoidLeftUnit,
+    ApplyMonoidRightUnit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppliedRewriteCertificate {
+    pub rule: RewriteRuleId,
+    pub law: LawId,
+    pub source: PilotExpr,
+    pub target: PilotExpr,
+    pub evidence: Vec<EvidenceId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OptimizationCertificate {
+    pub source: u64,
+    pub target: u64,
+    pub rewrites: Vec<AppliedRewriteCertificate>,
+}
+
+#[derive(Clone, Debug)]
+pub struct MonoidUnitAuthorization {
+    pub model: ModelId,
+    pub evidence: EvidenceId,
+    pub primitive: PrimitiveId,
+    pub unit: PrimitiveConstant,
+    pub accepted_policy: EvidencePolicy,
+}
+
+#[derive(Clone, Debug)]
+pub struct OptimizationEvidenceContext {
+    pub policy: EvidencePolicy,
+    pub monoid_units: Vec<MonoidUnitAuthorization>,
+}
+
+impl Default for OptimizationEvidenceContext {
+    fn default() -> Self {
+        Self {
+            policy: EvidencePolicy::Bootstrap,
+            monoid_units: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SaturationLimits {
+    pub iteration_limit: usize,
+    pub node_limit: usize,
+    pub node_growth_multiplier: usize,
+    pub time_limit: Duration,
+    pub memory_limit_bytes: usize,
+}
+
+impl Default for SaturationLimits {
+    fn default() -> Self {
+        Self {
+            iteration_limit: 8,
+            node_limit: 10_000,
+            node_growth_multiplier: 4,
+            time_limit: Duration::from_millis(50),
+            memory_limit_bytes: 2 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ExtractionCost {
+    pub invalid: bool,
+    pub allocation_count: u32,
+    pub indirect_call_count: u32,
+    pub branch_count: u32,
+    pub primitive_cost: u64,
+    pub node_count: u32,
+    pub canonical_tiebreak: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PilotReport {
+    pub original_nodes: usize,
+    pub optimized_nodes: usize,
+    pub iterations: usize,
+    pub elapsed: Duration,
+    pub fell_back: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PilotOutcome {
+    pub region: ValidatedCatRegion,
+    pub certificate: OptimizationCertificate,
+    pub report: PilotReport,
+}
+
+pub struct TypedEGraphPilot {
+    pub limits: SaturationLimits,
+    pub constants: PrimitiveEvaluationContext,
+    pub evidence: OptimizationEvidenceContext,
+}
+
+impl TypedEGraphPilot {
+    pub fn optimize(&self, original: &ValidatedCatRegion) -> PilotOutcome {
+        let start = Instant::now();
+        let original_nodes = original.root.node_count();
+        if original.validate().is_err()
+            || self.exceeds_limits(original_nodes, original_nodes, start)
+        {
+            return fallback(original, original_nodes, start.elapsed());
+        }
+
+        let mut egraph = EGraph::<CatENode, CatAnalysis>::default();
+        let mut current = original.root.clone();
+        let mut current_id = add_expr(&mut egraph, &current);
+        let mut certificates = Vec::new();
+        let mut iterations = 0;
+
+        while iterations < self.limits.iteration_limit {
+            if self.exceeds_limits(original_nodes, current.node_count(), start) {
+                return fallback(original, original_nodes, start.elapsed());
+            }
+            let Some((next, mut steps)) = rewrite_once(&current, self) else {
+                break;
+            };
+            if validate_expr(&next).is_err()
+                || self.exceeds_limits(original_nodes, next.node_count(), start)
+            {
+                return fallback(original, original_nodes, start.elapsed());
+            }
+            if extraction_cost(&next) >= extraction_cost(&current) {
+                break;
+            }
+            let next_id = add_expr(&mut egraph, &next);
+            if try_union_typed(&mut egraph, current_id, next_id).is_err() {
+                return fallback(original, original_nodes, start.elapsed());
+            }
+            egraph.rebuild();
+            certificates.append(&mut steps);
+            current = next;
+            current_id = next_id;
+            iterations += 1;
+        }
+
+        let region = ValidatedCatRegion {
+            root: current,
+            recursive: false,
+        };
+        let certificate = OptimizationCertificate {
+            source: original.root.stable_hash(),
+            target: region.root.stable_hash(),
+            rewrites: certificates,
+        };
+        if replay_certificate(original, &certificate, self).as_ref() != Ok(&region) {
+            return fallback(original, original_nodes, start.elapsed());
+        }
+        PilotOutcome {
+            report: PilotReport {
+                original_nodes,
+                optimized_nodes: region.root.node_count(),
+                iterations,
+                elapsed: start.elapsed(),
+                fell_back: false,
+            },
+            region,
+            certificate,
+        }
+    }
+
+    fn exceeds_limits(&self, original: usize, current: usize, start: Instant) -> bool {
+        current > self.limits.node_limit
+            || current > original.saturating_mul(self.limits.node_growth_multiplier)
+            || current.saturating_mul(std::mem::size_of::<CatENode>())
+                > self.limits.memory_limit_bytes
+            || start.elapsed() > self.limits.time_limit
+    }
+}
+
+fn fallback(original: &ValidatedCatRegion, nodes: usize, elapsed: Duration) -> PilotOutcome {
+    PilotOutcome {
+        region: original.clone(),
+        certificate: OptimizationCertificate {
+            source: original.root.stable_hash(),
+            target: original.root.stable_hash(),
+            rewrites: Vec::new(),
+        },
+        report: PilotReport {
+            original_nodes: nodes,
+            optimized_nodes: nodes,
+            iterations: 0,
+            elapsed,
+            fell_back: true,
+        },
+    }
+}
+
+fn add_expr(egraph: &mut EGraph<CatENode, CatAnalysis>, expr: &PilotExpr) -> Id {
+    let children = expr
+        .children
+        .iter()
+        .map(|child| add_expr(egraph, child))
+        .collect();
+    egraph.add(CatENode {
+        op: expr.op.clone(),
+        data: expr.data,
+        children,
+    })
+}
+
+fn try_union_typed(
+    egraph: &mut EGraph<CatENode, CatAnalysis>,
+    left: Id,
+    right: Id,
+) -> Result<(), PilotError> {
+    let left_data = egraph[egraph.find(left)].data;
+    let right_data = egraph[egraph.find(right)].data;
+    if !semantically_compatible(left_data, right_data)
+        || matches!((left_data.constant, right_data.constant), (Some(left), Some(right)) if left != right)
+    {
+        return Err(PilotError::IncompatibleEClassMerge {
+            left: left_data.signature,
+            right: right_data.signature,
+        });
+    }
+    egraph.union(left, right);
+    Ok(())
+}
+
+fn semantically_compatible(left: CatEClassData, right: CatEClassData) -> bool {
+    left.signature == right.signature
+        && left.effects == right.effects
+        && left.totality == right.totality
+        && left.ownership == right.ownership
+        && left.provenance == right.provenance
+}
+
+fn rewrite_once(
+    expr: &PilotExpr,
+    pilot: &TypedEGraphPilot,
+) -> Option<(PilotExpr, Vec<AppliedRewriteCertificate>)> {
+    let mut rewritten = expr.clone();
+    let mut certificates = Vec::new();
+    for (index, child) in expr.children.iter().enumerate() {
+        if let Some((next, mut child_certificates)) = rewrite_once(child, pilot) {
+            rewritten.children[index] = next;
+            certificates.append(&mut child_certificates);
+        }
+    }
+    if rewritten != *expr {
+        return Some((rewritten, certificates));
+    }
+    apply_root_rule(expr, pilot).map(|certificate| (certificate.target.clone(), vec![certificate]))
+}
+
+fn apply_root_rule(
+    expr: &PilotExpr,
+    pilot: &TypedEGraphPilot,
+) -> Option<AppliedRewriteCertificate> {
+    let structural = match (&expr.op, expr.children.as_slice()) {
+        (PilotOp::Compose, [outer, inner]) if outer.op == PilotOp::Identity => Some((
+            RewriteRuleId::ComposeIdentityLeft,
+            LawId::CategoryLeftIdentity,
+            inner.clone(),
+        )),
+        (PilotOp::Compose, [outer, inner]) if inner.op == PilotOp::Identity => Some((
+            RewriteRuleId::ComposeIdentityRight,
+            LawId::CategoryRightIdentity,
+            outer.clone(),
+        )),
+        (PilotOp::Compose, [outer, inner])
+            if outer.op == PilotOp::Fst && inner.op == PilotOp::Fanout =>
+        {
+            inner.children.first().cloned().map(|target| {
+                (
+                    RewriteRuleId::FstAfterFanout,
+                    LawId::ProductFstFanout,
+                    target,
+                )
+            })
+        }
+        (PilotOp::Compose, [outer, inner])
+            if outer.op == PilotOp::Snd && inner.op == PilotOp::Fanout =>
+        {
+            inner.children.get(1).cloned().map(|target| {
+                (
+                    RewriteRuleId::SndAfterFanout,
+                    LawId::ProductSndFanout,
+                    target,
+                )
+            })
+        }
+        (PilotOp::Fanout, [left, right])
+            if left.op == PilotOp::Fst
+                && right.op == PilotOp::Snd
+                && expr.data.signature.domain == expr.data.signature.codomain =>
+        {
+            Some((
+                RewriteRuleId::FanoutProjections,
+                LawId::ProductEta,
+                PilotExpr::leaf(PilotOp::Identity, expr.data),
+            ))
+        }
+        (PilotOp::Compose, [outer, _]) if outer.op == PilotOp::Case => {
+            match outer.children.as_slice() {
+                [left, _] if expr.children[1].op == PilotOp::Inl => Some((
+                    RewriteRuleId::CaseAfterInl,
+                    LawId::CoproductLeftBeta,
+                    left.clone(),
+                )),
+                [_, right] if expr.children[1].op == PilotOp::Inr => Some((
+                    RewriteRuleId::CaseAfterInr,
+                    LawId::CoproductRightBeta,
+                    right.clone(),
+                )),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    if let Some((rule, law, target)) = structural {
+        if target.data == expr.data {
+            return Some(certificate(rule, law, expr, target, Vec::new()));
+        }
+    }
+
+    let PilotOp::PrimitiveApplication { primitive, model } = expr.op else {
+        return None;
+    };
+    let constants = expr
+        .children
+        .iter()
+        .map(|child| child.data.constant)
+        .collect::<Vec<_>>();
+    if constants.iter().all(Option::is_some) {
+        if let ConstantEvaluation::Value(value) =
+            evaluate_primitive_constant(primitive, &constants, &pilot.constants)
+        {
+            let mut data = expr.data;
+            data.constant = Some(value);
+            return Some(certificate(
+                RewriteRuleId::FoldPrimitiveConstant,
+                LawId::PrimitiveConstantEvaluation,
+                expr,
+                PilotExpr::leaf(PilotOp::Constant(value), data),
+                Vec::new(),
+            ));
+        }
+    }
+
+    let authorization = pilot.evidence.monoid_units.iter().find(|authorization| {
+        model == Some(authorization.model) && primitive == authorization.primitive
+    })?;
+    if pilot.evidence.policy != authorization.accepted_policy {
+        return None;
+    }
+    if expr.children.len() == 2 {
+        if expr.children[0].data.constant == Some(authorization.unit)
+            && expr.children[1].data == expr.data
+        {
+            return Some(certificate(
+                RewriteRuleId::ApplyMonoidLeftUnit,
+                LawId::MonoidLeftUnit,
+                expr,
+                expr.children[1].clone(),
+                vec![authorization.evidence],
+            ));
+        }
+        if expr.children[1].data.constant == Some(authorization.unit)
+            && expr.children[0].data == expr.data
+        {
+            return Some(certificate(
+                RewriteRuleId::ApplyMonoidRightUnit,
+                LawId::MonoidRightUnit,
+                expr,
+                expr.children[0].clone(),
+                vec![authorization.evidence],
+            ));
+        }
+    }
+    None
+}
+
+fn certificate(
+    rule: RewriteRuleId,
+    law: LawId,
+    source: &PilotExpr,
+    target: PilotExpr,
+    evidence: Vec<EvidenceId>,
+) -> AppliedRewriteCertificate {
+    AppliedRewriteCertificate {
+        rule,
+        law,
+        source: source.clone(),
+        target,
+        evidence,
+    }
+}
+
+pub fn replay_certificate(
+    source: &ValidatedCatRegion,
+    certificate: &OptimizationCertificate,
+    pilot: &TypedEGraphPilot,
+) -> Result<ValidatedCatRegion, PilotError> {
+    if source.root.stable_hash() != certificate.source {
+        return Err(PilotError::CertificateReplayFailed);
+    }
+    let mut current = source.root.clone();
+    for applied in &certificate.rewrites {
+        if current == applied.source {
+            let expected =
+                apply_root_rule(&current, pilot).ok_or(PilotError::CertificateReplayFailed)?;
+            if expected.rule != applied.rule
+                || expected.law != applied.law
+                || expected.target != applied.target
+                || expected.evidence != applied.evidence
+            {
+                return Err(PilotError::CertificateReplayFailed);
+            }
+            current = applied.target.clone();
+        } else {
+            current = replace_certified_subexpression(&current, applied, pilot)?;
+        }
+    }
+    if current.stable_hash() != certificate.target {
+        return Err(PilotError::CertificateReplayFailed);
+    }
+    let result = ValidatedCatRegion {
+        root: current,
+        recursive: false,
+    };
+    result.validate()?;
+    Ok(result)
+}
+
+fn replace_certified_subexpression(
+    current: &PilotExpr,
+    applied: &AppliedRewriteCertificate,
+    pilot: &TypedEGraphPilot,
+) -> Result<PilotExpr, PilotError> {
+    if current == &applied.source {
+        let expected =
+            apply_root_rule(current, pilot).ok_or(PilotError::CertificateReplayFailed)?;
+        if expected.rule == applied.rule && expected.target == applied.target {
+            return Ok(applied.target.clone());
+        }
+        return Err(PilotError::CertificateReplayFailed);
+    }
+    for (index, child) in current.children.iter().enumerate() {
+        if contains_expr(child, &applied.source) {
+            let mut result = current.clone();
+            result.children[index] = replace_certified_subexpression(child, applied, pilot)?;
+            return Ok(result);
+        }
+    }
+    Err(PilotError::CertificateReplayFailed)
+}
+
+fn contains_expr(haystack: &PilotExpr, needle: &PilotExpr) -> bool {
+    haystack == needle
+        || haystack
+            .children
+            .iter()
+            .any(|child| contains_expr(child, needle))
+}
+
+pub fn extraction_cost(expr: &PilotExpr) -> ExtractionCost {
+    let branch_count = matches!(expr.op, PilotOp::Case) as u32;
+    let primitive_cost = matches!(expr.op, PilotOp::PrimitiveApplication { .. }) as u64;
+    let children = expr
+        .children
+        .iter()
+        .map(extraction_cost)
+        .collect::<Vec<_>>();
+    ExtractionCost {
+        invalid: false,
+        allocation_count: 0,
+        indirect_call_count: 0,
+        branch_count: branch_count + children.iter().map(|cost| cost.branch_count).sum::<u32>(),
+        primitive_cost: primitive_cost
+            + children.iter().map(|cost| cost.primitive_cost).sum::<u64>(),
+        node_count: 1 + children.iter().map(|cost| cost.node_count).sum::<u32>(),
+        canonical_tiebreak: expr.stable_hash(),
+    }
+}
+
+pub fn eclass_signatures(
+    region: &ValidatedCatRegion,
+) -> Result<BTreeSet<PilotSignature>, PilotError> {
+    region.validate()?;
+    let mut egraph = EGraph::<CatENode, CatAnalysis>::default();
+    add_expr(&mut egraph, &region.root);
+    Ok(egraph.classes().map(|class| class.data.signature).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compiler::target_layout::TargetLayoutFingerprint;
+    use cranelift_entity::EntityRef;
+
+    fn signature(domain: u32, codomain: u32) -> PilotSignature {
+        PilotSignature {
+            domain: StructureId::new(domain as usize),
+            codomain: StructureId::new(codomain as usize),
+            callable_identity: None,
+        }
+    }
+
+    fn data(signature: PilotSignature) -> CatEClassData {
+        CatEClassData {
+            signature,
+            effects: EffectSummary {
+                pure: true,
+                allocation_neutral: true,
+                dynamic_evidence: false,
+            },
+            totality: TotalitySummary::Total,
+            ownership: OwnershipBehavior::Neutral,
+            constant: None,
+            provenance: ProvenanceSetId(0),
+        }
+    }
+
+    fn leaf(op: PilotOp, signature: PilotSignature) -> PilotExpr {
+        PilotExpr::leaf(op, data(signature))
+    }
+
+    fn pilot() -> TypedEGraphPilot {
+        TypedEGraphPilot {
+            limits: SaturationLimits::default(),
+            constants: PrimitiveEvaluationContext {
+                target: TargetLayoutFingerprint(1),
+                integer_semantics:
+                    crate::compiler::primitive_semantics::IntegerSemantics::WrappingI64,
+                float_semantics: crate::compiler::primitive_semantics::FloatSemantics::Unsupported,
+            },
+            evidence: OptimizationEvidenceContext::default(),
+        }
+    }
+
+    #[test]
+    fn three_structural_regions_shrink_deterministically() {
+        let f = leaf(PilotOp::Fst, signature(1, 2));
+        let identity = leaf(PilotOp::Identity, signature(2, 2));
+        let composition = ValidatedCatRegion {
+            root: PilotExpr::node(
+                PilotOp::Compose,
+                data(signature(1, 2)),
+                vec![identity, f.clone()],
+            ),
+            recursive: false,
+        };
+
+        let g = leaf(PilotOp::Snd, signature(1, 3));
+        let fanout = PilotExpr::node(PilotOp::Fanout, data(signature(1, 4)), vec![f.clone(), g]);
+        let projection = ValidatedCatRegion {
+            root: PilotExpr::node(
+                PilotOp::Compose,
+                data(signature(1, 2)),
+                vec![leaf(PilotOp::Fst, signature(4, 2)), fanout],
+            ),
+            recursive: false,
+        };
+
+        let left = leaf(PilotOp::Fst, signature(5, 2));
+        let right = leaf(PilotOp::Snd, signature(6, 2));
+        let case = PilotExpr::node(
+            PilotOp::Case,
+            data(signature(7, 2)),
+            vec![left.clone(), right],
+        );
+        let coproduct = ValidatedCatRegion {
+            root: PilotExpr::node(
+                PilotOp::Compose,
+                data(signature(5, 2)),
+                vec![case, leaf(PilotOp::Inl, signature(5, 7))],
+            ),
+            recursive: false,
+        };
+
+        for (index, region) in [composition, projection, coproduct].into_iter().enumerate() {
+            let first = pilot().optimize(&region);
+            let second = pilot().optimize(&region);
+            assert!(!first.report.fell_back, "region {index} fell back");
+            assert!(first.report.optimized_nodes < first.report.original_nodes);
+            assert_eq!(first.region, second.region);
+            assert_eq!(first.certificate, second.certificate);
+        }
+    }
+
+    #[test]
+    fn constant_folding_uses_shared_primitive_semantics() {
+        let sig = signature(0, 1);
+        let constant = |value| {
+            let mut constant_data = data(sig);
+            constant_data.constant = Some(PrimitiveConstant::I64(value));
+            PilotExpr::leaf(
+                PilotOp::Constant(PrimitiveConstant::I64(value)),
+                constant_data,
+            )
+        };
+        let region = ValidatedCatRegion {
+            root: PilotExpr::node(
+                PilotOp::PrimitiveApplication {
+                    primitive: PrimitiveId::I64Add,
+                    model: None,
+                },
+                data(sig),
+                vec![constant(i64::MAX), constant(1)],
+            ),
+            recursive: false,
+        };
+        let outcome = pilot().optimize(&region);
+        assert_eq!(
+            outcome.region.root.data.constant,
+            Some(PrimitiveConstant::I64(i64::MIN))
+        );
+        assert_eq!(
+            outcome.certificate.rewrites[0].law,
+            LawId::PrimitiveConstantEvaluation
+        );
+    }
+
+    #[test]
+    fn monoid_unit_rewrite_requires_exact_model_evidence() {
+        let sig = signature(0, 1);
+        let value = leaf(PilotOp::Fst, sig);
+        let mut unit_data = data(sig);
+        unit_data.constant = Some(PrimitiveConstant::I64(0));
+        let unit = PilotExpr::leaf(PilotOp::Constant(PrimitiveConstant::I64(0)), unit_data);
+        let model = ModelId::new(7);
+        let evidence = EvidenceId::new(9);
+        let region = ValidatedCatRegion {
+            root: PilotExpr::node(
+                PilotOp::PrimitiveApplication {
+                    primitive: PrimitiveId::I64Add,
+                    model: Some(model),
+                },
+                data(sig),
+                vec![value.clone(), unit],
+            ),
+            recursive: false,
+        };
+        let mut configured = pilot();
+        configured
+            .evidence
+            .monoid_units
+            .push(MonoidUnitAuthorization {
+                model,
+                evidence,
+                primitive: PrimitiveId::I64Add,
+                unit: PrimitiveConstant::I64(0),
+                accepted_policy: EvidencePolicy::Certified,
+            });
+        configured.evidence.policy = EvidencePolicy::Certified;
+        let outcome = configured.optimize(&region);
+        assert_eq!(outcome.region.root, value);
+        assert_eq!(outcome.certificate.rewrites[0].evidence, vec![evidence]);
+    }
+
+    #[test]
+    fn incompatible_eclass_merges_fail_closed() {
+        let mut egraph = EGraph::<CatENode, CatAnalysis>::default();
+        let left = add_expr(&mut egraph, &leaf(PilotOp::Fst, signature(0, 1)));
+        let right = add_expr(&mut egraph, &leaf(PilotOp::Fst, signature(0, 2)));
+        assert!(matches!(
+            try_union_typed(&mut egraph, left, right),
+            Err(PilotError::IncompatibleEClassMerge { .. })
+        ));
+        assert_ne!(egraph.find(left), egraph.find(right));
+    }
+
+    #[test]
+    fn limits_and_ineligible_regions_return_original_unchanged() {
+        let mut region = ValidatedCatRegion {
+            root: leaf(PilotOp::Identity, signature(1, 1)),
+            recursive: false,
+        };
+        let mut limited = pilot();
+        limited.limits.node_limit = 0;
+        let outcome = limited.optimize(&region);
+        assert!(outcome.report.fell_back);
+        assert_eq!(outcome.region, region);
+
+        region.root.data.effects.dynamic_evidence = true;
+        let outcome = pilot().optimize(&region);
+        assert!(outcome.report.fell_back);
+        assert_eq!(outcome.region, region);
+    }
+}
