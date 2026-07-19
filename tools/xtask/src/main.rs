@@ -113,10 +113,13 @@ fn check_manifest(root: &Path) -> Result<Vec<String>, Vec<String>> {
         }
         let validators = requirement.array("validators");
         let tests = requirement.array("tests");
-        if requirement.string("severity").as_deref() == Some("critical")
-            && validators.is_empty()
-            && tests.is_empty()
-        {
+        let critical = requirement.string("severity").as_deref() == Some("critical");
+        let hard_enforcement = requirement.boolean("enforced");
+        if critical && hard_enforcement && (validators.is_empty() || tests.is_empty()) {
+            errors.push(format!(
+                "enforced critical requirement `{id}` must name both a validator and a test"
+            ));
+        } else if critical && validators.is_empty() && tests.is_empty() {
             errors.push(format!(
                 "critical requirement `{id}` has neither validator nor test"
             ));

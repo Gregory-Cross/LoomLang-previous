@@ -2,7 +2,7 @@ use crate::lir::function::{
     BlockOrigin, EnvironmentOrigin, FunctionOrigin, LirFunction, ValueDefinition, ValueOwnership,
 };
 use crate::lir::ids::{BlockId, ValueId};
-use crate::lir::inst::{Instruction, Terminator};
+use crate::lir::inst::{Instruction, InstructionData, Terminator};
 use crate::lir::module::{LirModule, OwnershipClass};
 use crate::lir::provenance::{EdgeOwnershipAction, OwnershipAtomOrigin};
 use crate::lir::types::{AbiParameterRole, FieldOwnership, ResultOwnership};
@@ -420,38 +420,11 @@ impl OwnershipValidator {
                         }
                     }
                     Instruction::LoadDictionaryMethod { dictionary, .. } => {
-                        if instruction.results.len() != 2 {
-                            return Err(anyhow!(
-                                "dictionary method projection must produce a callable pair"
-                            ));
-                        }
-                        let projected_environment = &function.values[instruction.results[1]];
-                        match function.values[*dictionary].ownership {
-                            ValueOwnership::Static => {
-                                if projected_environment.ownership != ValueOwnership::Static {
-                                    return Err(anyhow!(
-                                        "static dictionary method environment is not static"
-                                    ));
-                                }
-                            }
-                            ValueOwnership::Borrowed { .. } | ValueOwnership::Owned { .. } => {
-                                if !matches!(
-                                    projected_environment.ownership,
-                                    ValueOwnership::Borrowed {
-                                        source: crate::lir::types::BorrowSource::Projection
-                                    }
-                                ) {
-                                    return Err(anyhow!(
-                                        "runtime dictionary method projection is not borrowed from the dictionary"
-                                    ));
-                                }
-                            }
-                            ValueOwnership::Trivial | ValueOwnership::Consumed => {
-                                return Err(anyhow!(
-                                    "dictionary method projection requires a live dictionary capability"
-                                ));
-                            }
-                        }
+                        Self::validate_dictionary_method_borrow(
+                            function,
+                            instruction,
+                            *dictionary,
+                        )?;
                     }
                     Instruction::CallStatic {
                         function: callee,
@@ -542,6 +515,48 @@ impl OwnershipValidator {
             }
         }
         Self::validate_cfg_ownership(module, function)?;
+        Ok(())
+    }
+
+    /// Implements `impl:DICT-METHOD-BORROW-VALIDATOR`.
+    /// Requirements: `DICT-METHOD-BORROW-001`.
+    fn validate_dictionary_method_borrow(
+        function: &LirFunction,
+        instruction: &InstructionData,
+        dictionary: ValueId,
+    ) -> Result<()> {
+        if instruction.results.len() != 2 {
+            return Err(anyhow!(
+                "dictionary method projection must produce a callable pair"
+            ));
+        }
+        let projected_environment = &function.values[instruction.results[1]];
+        match function.values[dictionary].ownership {
+            ValueOwnership::Static => {
+                if projected_environment.ownership != ValueOwnership::Static {
+                    return Err(anyhow!(
+                        "static dictionary method environment is not static"
+                    ));
+                }
+            }
+            ValueOwnership::Borrowed { .. } | ValueOwnership::Owned { .. } => {
+                if !matches!(
+                    projected_environment.ownership,
+                    ValueOwnership::Borrowed {
+                        source: crate::lir::types::BorrowSource::Projection
+                    }
+                ) {
+                    return Err(anyhow!(
+                        "runtime dictionary method projection is not borrowed from the dictionary"
+                    ));
+                }
+            }
+            ValueOwnership::Trivial | ValueOwnership::Consumed => {
+                return Err(anyhow!(
+                    "dictionary method projection requires a live dictionary capability"
+                ));
+            }
+        }
         Ok(())
     }
 

@@ -933,9 +933,7 @@ fn validate_instruction(
                     "{context} has invalid callable component offsets"
                 )));
             }
-            if load_policy.readonly && !load_policy.trusted
-                || load_policy.can_move && !load_policy.readonly
-            {
+            if !load_policy.is_valid() {
                 return Err(NativeJitError::UnsupportedValueShape(format!(
                     "{context} has an unproved dictionary load policy"
                 )));

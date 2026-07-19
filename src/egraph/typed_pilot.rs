@@ -187,6 +187,8 @@ pub struct ValidatedCatRegion {
 }
 
 impl ValidatedCatRegion {
+    /// Implements `impl:OPT-EGRAPH-TYPING-VALIDATOR`.
+    /// Requirements: `OPT-EGRAPH-TYPING-001`.
     pub fn validate(&self) -> Result<(), PilotError> {
         if self.recursive {
             return Err(PilotError::IneligibleRegion("recursive region"));
@@ -288,6 +290,8 @@ pub struct AppliedRewriteCertificate {
     pub evidence: Vec<EvidenceId>,
 }
 
+/// Implements `impl:OPT-REWRITE-CERT`.
+/// Requirements: `OPT-REWRITE-CERT-001`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OptimizationCertificate {
     pub source: u64,
@@ -480,6 +484,8 @@ fn add_expr(egraph: &mut EGraph<CatENode, CatAnalysis>, expr: &PilotExpr) -> Id 
     })
 }
 
+/// Implements `impl:OPT-EGRAPH-TYPED-MERGE`.
+/// Requirements: `OPT-EGRAPH-TYPING-001`.
 fn try_union_typed(
     egraph: &mut EGraph<CatENode, CatAnalysis>,
     left: Id,
@@ -524,6 +530,8 @@ fn rewrite_once(
     apply_root_rule(expr, pilot).map(|certificate| (certificate.target.clone(), vec![certificate]))
 }
 
+/// Implements `impl:OPT-REWRITE-AUTH`.
+/// Requirements: `OPT-REWRITE-AUTH-001`.
 fn apply_root_rule(
     expr: &PilotExpr,
     pilot: &TypedEGraphPilot,
@@ -829,6 +837,8 @@ fn verify_applied_rewrite(
     Ok(())
 }
 
+/// Implements `impl:OPT-REWRITE-AUTH-VALIDATOR`.
+/// Requirements: `OPT-REWRITE-AUTH-001`.
 fn verify_monoid_unit_rewrite(
     applied: &AppliedRewriteCertificate,
     pilot: &TypedEGraphPilot,

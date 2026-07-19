@@ -34,6 +34,14 @@ pub struct DictionaryLoadPolicy {
     pub can_move: bool,
 }
 
+impl DictionaryLoadPolicy {
+    /// Implements `impl:DICT-READONLY-VALIDATOR`.
+    /// Requirements: `DICT-READONLY-001`.
+    pub const fn is_valid(self) -> bool {
+        (!self.readonly || self.trusted) && (!self.can_move || self.readonly)
+    }
+}
+
 impl DictionaryMemoryGuarantee {
     /// Implements `impl:DICT-READONLY-POLICY`.
     /// Requirements: `DICT-READONLY-001`.
@@ -196,10 +204,66 @@ impl StackDictionaryCleanupPlan {
             .rev()
             .collect::<Vec<_>>()
             .into_boxed_slice();
-        Ok(Self {
+        let plan = Self {
             schema: layout.schema,
             actions,
-        })
+        };
+        plan.validate(layout, site)?;
+        Ok(plan)
+    }
+
+    /// Implements `impl:DICT-STACK-CLEANUP-VALIDATOR`.
+    /// Requirements: `DICT-STACK-CLEANUP-001`.
+    pub fn validate(
+        &self,
+        layout: &DictionaryLayout,
+        site: &DictionarySiteStoragePlan,
+    ) -> Result<(), DictionaryError> {
+        if self.schema != layout.schema || site.schema != layout.schema {
+            return Err(DictionaryError::SiteSchemaMismatch {
+                site: site.schema,
+                layout: layout.schema,
+            });
+        }
+        if site.method_environments.len() != layout.methods.len() {
+            return Err(DictionaryError::MethodOwnershipCount {
+                expected: layout.methods.len(),
+                actual: site.method_environments.len(),
+            });
+        }
+        let expected = layout
+            .methods
+            .iter()
+            .zip(site.method_environments.iter())
+            .filter(|(_, ownership)| **ownership == DictionaryMethodEnvironmentOwnership::Owned)
+            .rev();
+        if self.actions.len() != expected.clone().count()
+            || self
+                .actions
+                .iter()
+                .zip(expected)
+                .any(|(action, (method, _))| {
+                    !matches!(
+                        action,
+                        DictionaryCleanupAction::ReleaseOwnedMethodEnvironment {
+                            method: ordinal,
+                            offset,
+                            ..
+                        } if *ordinal == method.logical_ordinal
+                            && *offset == method.environment_offset
+                    )
+                })
+        {
+            return Err(DictionaryError::MethodOwnershipCount {
+                expected: site
+                    .method_environments
+                    .iter()
+                    .filter(|ownership| **ownership == DictionaryMethodEnvironmentOwnership::Owned)
+                    .count(),
+                actual: self.actions.len(),
+            });
+        }
+        Ok(())
     }
 }
 

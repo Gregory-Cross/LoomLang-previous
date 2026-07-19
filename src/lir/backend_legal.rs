@@ -864,6 +864,29 @@ struct RawState {
     published: bool,
 }
 
+/// Implements `impl:DICT-DYNAMIC-DISPATCH-VALIDATOR`.
+/// Requirements: `DICT-DYNAMIC-DISPATCH-001`.
+fn validate_dictionary_method_projection(
+    result_count: usize,
+    pointer_size: u32,
+    function_offset: u32,
+    environment_offset: u32,
+    load_policy: crate::compiler::dictionary::DictionaryLoadPolicy,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        result_count == 2
+            && function_offset % pointer_size == 0
+            && environment_offset % pointer_size == 0
+            && function_offset != environment_offset,
+        "dictionary projection is not one aligned callable pair"
+    );
+    anyhow::ensure!(
+        load_policy.is_valid(),
+        "dictionary projection carries an invalid memory proof"
+    );
+    Ok(())
+}
+
 pub struct BackendLegalValidator;
 
 impl BackendLegalValidator {
@@ -1217,18 +1240,13 @@ impl BackendLegalValidator {
                         ..
                     } => {
                         let pointer = module.selected_target.layout.pointer_size;
-                        anyhow::ensure!(
-                            instruction.results.len() == 2
-                                && function_offset % pointer == 0
-                                && environment_offset % pointer == 0
-                                && function_offset != environment_offset,
-                            "dictionary projection is not one aligned callable pair"
-                        );
-                        anyhow::ensure!(
-                            (!load_policy.readonly || load_policy.trusted)
-                                && (!load_policy.can_move || load_policy.readonly),
-                            "dictionary projection carries an invalid memory proof"
-                        );
+                        validate_dictionary_method_projection(
+                            instruction.results.len(),
+                            pointer,
+                            *function_offset,
+                            *environment_offset,
+                            *load_policy,
+                        )?;
                     }
                     BackendInstruction::PublishStackEnvironment { raw, slot } => {
                         let state = raw_states.get_mut(raw).ok_or_else(|| {

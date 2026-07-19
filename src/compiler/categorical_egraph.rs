@@ -71,6 +71,9 @@ pub enum EGraphIntegrationError {
     Internal(String),
 }
 
+/// Implements `impl:OPT-FALLBACK`.
+/// Requirements: `OPT-FALLBACK-001`.
+///
 /// The only live compiler entry point for the categorical e-graph pilot.
 /// Feature-disabled builds execute an exact identity transition.
 pub fn optimize_categorical_module(
@@ -130,6 +133,7 @@ fn optimize_enabled(
     let definitions = original.definitions.keys().collect::<Vec<_>>();
 
     for definition in definitions {
+        let definition_snapshot = candidate.clone();
         let root = original.definitions[definition].root;
         let reachable = reachable_nodes(&original, root);
         let mut supported = HashMap::new();
@@ -202,8 +206,9 @@ fn optimize_enabled(
             }
 
             let anchor = ProvenanceSet::from_region(&original, region_root, &source);
+            let mut region_candidate = candidate.clone();
             let replacement = match materialize_candidate(
-                &mut candidate,
+                &mut region_candidate,
                 &outcome.region.root,
                 region_root,
                 &anchor,
@@ -222,6 +227,7 @@ fn optimize_enabled(
                     continue;
                 }
             };
+            candidate = region_candidate;
             replacements.insert(region_root, replacement);
             function_report.regions.push(RegionOptimizationReport {
                 original_root: region_root,
@@ -241,9 +247,26 @@ fn optimize_enabled(
                 root,
                 &replacements,
                 &mut HashMap::new(),
-            )?;
-            candidate.definitions[definition].root = rebuilt;
+            );
+            match rebuilt {
+                Ok(rebuilt) => candidate.definitions[definition].root = rebuilt,
+                Err(_) => {
+                    candidate = definition_snapshot.clone();
+                    for region in &mut function_report.regions {
+                        if region.replacement_root.take().is_some() {
+                            region.fallback = Some(RegionFallbackReason::CandidateValidationFailed);
+                            region.certificate_hash = None;
+                        }
+                    }
+                }
+            }
         }
+        validate_transactional_fallback(
+            &definition_snapshot,
+            &candidate,
+            definition,
+            &function_report,
+        )?;
         reports[definition] = Some(function_report);
     }
 
@@ -251,6 +274,30 @@ fn optimize_enabled(
         module: candidate,
         reports,
     })
+}
+
+/// Implements `impl:OPT-FALLBACK-VALIDATOR`.
+/// Requirements: `OPT-FALLBACK-001`.
+#[cfg(feature = "categorical-egraph-pilot")]
+fn validate_transactional_fallback(
+    snapshot: &MonoCatModule,
+    candidate: &MonoCatModule,
+    definition: DefId,
+    report: &FunctionOptimizationReport,
+) -> Result<(), EGraphIntegrationError> {
+    let applied = report
+        .regions
+        .iter()
+        .any(|region| region.replacement_root.is_some());
+    if !applied
+        && (candidate.definitions[definition].root != snapshot.definitions[definition].root
+            || candidate.graph.node_count() != snapshot.graph.node_count())
+    {
+        return Err(EGraphIntegrationError::Internal(
+            "categorical e-graph fallback changed the source function".into(),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(feature = "categorical-egraph-pilot")]
@@ -821,5 +868,36 @@ mod tests {
         .unwrap();
         assert_eq!(optimized.module().definitions[definition].root, fix);
         assert_eq!(optimized.module().graph.node_count(), original_count);
+    }
+
+    #[test]
+    fn failed_parent_rebuild_is_transactional_and_preserves_function() {
+        let (mut module, definition, reducible_root) = reducible_module();
+        let wrapper = module.graph.add_node(
+            MonoCatNode::Metadata {
+                target: reducible_root,
+                key: "optimizer-boundary".into(),
+                value: "preserve".into(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        module.node_signatures[wrapper] = module.node_signatures[reducible_root].clone();
+        module.definitions[definition].root = wrapper;
+        let original_count = module.graph.node_count();
+        let optimized = optimize_categorical_module(
+            EvidenceErasedModule::validate(module).unwrap(),
+            &CategoricalEGraphConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(optimized.module().definitions[definition].root, wrapper);
+        assert_eq!(optimized.module().graph.node_count(), original_count);
+        assert!(
+            optimized.reports[definition]
+                .as_ref()
+                .unwrap()
+                .regions
+                .iter()
+                .all(|region| region.replacement_root.is_none())
+        );
     }
 }

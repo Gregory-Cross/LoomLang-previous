@@ -97,10 +97,16 @@ coverage gap                   → warning during the pilot
 A waiver is bounded metadata, not an unstructured exception comment. It names
 an owner, issue, reason, and review date.
 
+An enforced critical requirement must name both an executable validator and a
+test. Missing either is a manifest hard failure. The first enforced set covers
+typed optimizer merges, evidence-authorized rewrites, independent certificate
+checking, and transactional fallback. Optimizer certificates are checked by a
+dispatcher that does not invoke saturation, extraction, or the optimizer's own
+rewrite dispatcher.
+
 ## Consequences
 
 Traceability becomes refactor-resistant without adding a production compiler
 dependency. The manifest indexes existing validators and tests rather than
 trying to replace them. A pinned compiler-documentation adapter can be added
 later without changing stable requirement or implementation identities.
-
