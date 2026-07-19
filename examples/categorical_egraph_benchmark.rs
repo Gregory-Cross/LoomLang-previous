@@ -1,0 +1,674 @@
+use Loom::codegen::native_jit::{self, ExecutionOutcome, NativeScalar};
+use Loom::compiler::categorical_egraph::{CategoricalEGraphConfig, optimize_categorical_module};
+use Loom::compiler::evidence::EvidenceErasedModule;
+use Loom::compiler::representation_classifier::{
+    RepresentationClassifier, UnclassifiedMonoCatModule,
+};
+use Loom::compiler::ssa_lowerer::SSALowerer;
+use Loom::compiler::storage_legalizer::legalize_storage;
+use Loom::lir::ids::LirFunctionId;
+use Loom::lir::types::ConcreteMorphismSignature;
+use Loom::lir::validated::OwnershipValidatedLirModule;
+use Loom::pcg::arena::{MonoCatGraph, SourceAnchor};
+use Loom::pcg::ids::{DefId, MonoCatId, StructureId};
+use Loom::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
+use Loom::pcg::mono_cat_node::MonoCatNode;
+use Loom::pcg::primitive::PrimitiveId;
+use Loom::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
+use serde::Serialize;
+use std::collections::HashSet;
+use std::hint::black_box;
+use std::path::PathBuf;
+use std::time::Instant;
+
+const HARNESS_STACK_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Clone)]
+struct CorpusCase {
+    name: &'static str,
+    category: &'static str,
+    definition: DefId,
+    arguments: Vec<NativeScalar>,
+    expected: i64,
+}
+
+#[derive(Serialize)]
+struct BenchmarkReport {
+    schema_version: u32,
+    target: String,
+    build_profile: &'static str,
+    optimizer_feature: &'static str,
+    benchmark_iterations: usize,
+    harness_stack_bytes: usize,
+    optimizer_wall_micros: u128,
+    native_compile_micros_original: u128,
+    native_compile_micros_optimized: u128,
+    cases: Vec<CaseReport>,
+    boundaries: Vec<BoundaryReport>,
+    coverage_notes: Vec<&'static str>,
+}
+
+#[derive(Serialize)]
+struct CaseReport {
+    name: &'static str,
+    category: &'static str,
+    monocat_nodes_original: usize,
+    monocat_nodes_optimized: usize,
+    lir_instructions_original: usize,
+    lir_instructions_optimized: usize,
+    backend_instructions_original: usize,
+    backend_instructions_optimized: usize,
+    native_code_bytes_original: usize,
+    native_code_bytes_optimized: usize,
+    optimization_micros: u128,
+    peak_egraph_nodes: usize,
+    peak_egraph_classes: usize,
+    certificate_steps: usize,
+    fallback: Option<String>,
+    heap_allocations_original: usize,
+    heap_allocations_optimized: usize,
+    retains_original: usize,
+    retains_optimized: usize,
+    releases_original: usize,
+    releases_optimized: usize,
+    indirect_calls_original: usize,
+    indirect_calls_optimized: usize,
+    branches_original: usize,
+    branches_optimized: usize,
+    median_jit_nanos_original: u128,
+    median_jit_nanos_optimized: u128,
+}
+
+#[derive(Serialize)]
+struct BoundaryReport {
+    name: &'static str,
+    category: &'static str,
+    regions_considered: usize,
+    replacements: usize,
+    fallback_reasons: Vec<String>,
+}
+
+fn main() {
+    std::thread::Builder::new()
+        .name("categorical-egraph-benchmark".into())
+        .stack_size(HARNESS_STACK_BYTES)
+        .spawn(run)
+        .expect("spawn benchmark thread")
+        .join()
+        .expect("benchmark thread");
+}
+
+fn run() {
+    let (output, benchmark_iterations) = arguments();
+    eprintln!("building benchmark corpus");
+    let (module, structures, cases) = executable_corpus();
+    let original_module = module.clone();
+    let original_roots = cases
+        .iter()
+        .map(|case| {
+            reachable_count(
+                &original_module,
+                original_module.definitions[case.definition].root,
+            )
+        })
+        .collect::<Vec<_>>();
+
+    let optimize_start = Instant::now();
+    eprintln!("optimizing categorical corpus");
+    let optimized = optimize_categorical_module(
+        EvidenceErasedModule::validate(module).expect("valid evidence-erased corpus"),
+        &CategoricalEGraphConfig::default(),
+    )
+    .expect("categorical optimization");
+    let optimizer_wall_micros = optimize_start.elapsed().as_micros();
+    let optimized_roots = cases
+        .iter()
+        .map(|case| {
+            reachable_count(
+                optimized.module(),
+                optimized.module().definitions[case.definition].root,
+            )
+        })
+        .collect::<Vec<_>>();
+
+    let reports = cases
+        .iter()
+        .map(|case| {
+            optimized.reports[case.definition]
+                .clone()
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>();
+    let optimized_module = optimized.into_module();
+
+    eprintln!("lowering original corpus");
+    let original_lir = lower(original_module, structures.clone());
+    eprintln!("lowering optimized corpus");
+    let optimized_lir = lower(optimized_module, structures);
+    let original_functions = cases
+        .iter()
+        .map(|case| source_function(&original_lir, case.definition))
+        .collect::<Vec<_>>();
+    let optimized_functions = cases
+        .iter()
+        .map(|case| source_function(&optimized_lir, case.definition))
+        .collect::<Vec<_>>();
+    let original_lir_counts = original_functions
+        .iter()
+        .map(|function| original_lir.functions[*function].instructions.len())
+        .collect::<Vec<_>>();
+    let optimized_lir_counts = optimized_functions
+        .iter()
+        .map(|function| optimized_lir.functions[*function].instructions.len())
+        .collect::<Vec<_>>();
+
+    let original_target = original_lir.selected_target.clone();
+    let optimized_target = optimized_lir.selected_target.clone();
+    let original_backend = legalize_storage(
+        OwnershipValidatedLirModule::validate(original_lir).expect("original ownership"),
+        &original_target,
+    )
+    .expect("original storage legalization");
+    let optimized_backend = legalize_storage(
+        OwnershipValidatedLirModule::validate(optimized_lir).expect("optimized ownership"),
+        &optimized_target,
+    )
+    .expect("optimized storage legalization");
+    let original_backend_counts = original_functions
+        .iter()
+        .map(|function| original_backend.functions[*function].instructions.len())
+        .collect::<Vec<_>>();
+    let optimized_backend_counts = optimized_functions
+        .iter()
+        .map(|function| optimized_backend.functions[*function].instructions.len())
+        .collect::<Vec<_>>();
+
+    let compile_start = Instant::now();
+    eprintln!("compiling original native artifact");
+    let original_artifact = native_jit::compile(original_backend).expect("original JIT");
+    let native_compile_micros_original = compile_start.elapsed().as_micros();
+    let compile_start = Instant::now();
+    eprintln!("compiling optimized native artifact");
+    let optimized_artifact = native_jit::compile(optimized_backend).expect("optimized JIT");
+    let native_compile_micros_optimized = compile_start.elapsed().as_micros();
+
+    let mut case_reports = Vec::new();
+    for (index, case) in cases.iter().enumerate() {
+        eprintln!("measuring {}", case.name);
+        let original_function = original_functions[index];
+        let optimized_function = optimized_functions[index];
+        let original_audit = original_artifact
+            .audit(original_function)
+            .expect("original native audit");
+        let optimized_audit = optimized_artifact
+            .audit(optimized_function)
+            .expect("optimized native audit");
+        assert_eq!(
+            original_artifact
+                .invoke(original_function, &case.arguments)
+                .expect("original invocation"),
+            ExecutionOutcome::Returned(vec![NativeScalar::I64(case.expected)])
+        );
+        assert_eq!(
+            optimized_artifact
+                .invoke(optimized_function, &case.arguments)
+                .expect("optimized invocation"),
+            ExecutionOutcome::Returned(vec![NativeScalar::I64(case.expected)])
+        );
+        let region_report = &reports[index];
+        case_reports.push(CaseReport {
+            name: case.name,
+            category: case.category,
+            monocat_nodes_original: original_roots[index],
+            monocat_nodes_optimized: optimized_roots[index],
+            lir_instructions_original: original_lir_counts[index],
+            lir_instructions_optimized: optimized_lir_counts[index],
+            backend_instructions_original: original_backend_counts[index],
+            backend_instructions_optimized: optimized_backend_counts[index],
+            native_code_bytes_original: original_audit.native_code_bytes,
+            native_code_bytes_optimized: optimized_audit.native_code_bytes,
+            optimization_micros: region_report
+                .regions
+                .iter()
+                .map(|region| region.elapsed_micros)
+                .sum(),
+            peak_egraph_nodes: region_report
+                .regions
+                .iter()
+                .map(|region| region.peak_egraph_nodes)
+                .max()
+                .unwrap_or_default(),
+            peak_egraph_classes: region_report
+                .regions
+                .iter()
+                .map(|region| region.peak_egraph_classes)
+                .max()
+                .unwrap_or_default(),
+            certificate_steps: region_report
+                .regions
+                .iter()
+                .map(|region| region.certificate_steps)
+                .sum(),
+            fallback: region_report
+                .regions
+                .iter()
+                .find_map(|region| region.fallback.as_ref().map(|reason| format!("{reason:?}"))),
+            heap_allocations_original: original_audit.heap_allocations
+                + original_audit.heap_dictionary_allocations,
+            heap_allocations_optimized: optimized_audit.heap_allocations
+                + optimized_audit.heap_dictionary_allocations,
+            retains_original: original_audit.retains,
+            retains_optimized: optimized_audit.retains,
+            releases_original: original_audit.releases,
+            releases_optimized: optimized_audit.releases,
+            indirect_calls_original: original_audit.indirect_calls,
+            indirect_calls_optimized: optimized_audit.indirect_calls,
+            branches_original: original_audit.branch_edges,
+            branches_optimized: optimized_audit.branch_edges,
+            median_jit_nanos_original: median_invocation_nanos(
+                &original_artifact,
+                original_function,
+                &case.arguments,
+                benchmark_iterations,
+            ),
+            median_jit_nanos_optimized: median_invocation_nanos(
+                &optimized_artifact,
+                optimized_function,
+                &case.arguments,
+                benchmark_iterations,
+            ),
+        });
+    }
+
+    eprintln!("auditing excluded boundary corpus");
+    let boundaries = boundary_corpus();
+    let target = original_artifact.target().triple.0.clone();
+    let report = BenchmarkReport {
+        schema_version: 1,
+        target,
+        build_profile: if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
+        optimizer_feature: "categorical-egraph-pilot",
+        benchmark_iterations,
+        harness_stack_bytes: HARNESS_STACK_BYTES,
+        optimizer_wall_micros,
+        native_compile_micros_original,
+        native_compile_micros_optimized,
+        cases: case_reports,
+        boundaries,
+        coverage_notes: vec![
+            "runtime dictionaries are introduced after the MonoCat optimizer boundary and remain covered by native dictionary audits",
+            "evidence-authorized monoid units are currently measured by typed-pilot tests; live evidence metadata plumbing is a future benchmark gate",
+            "timing fields are telemetry, not regression assertions",
+        ],
+    };
+    let json = serde_json::to_string_pretty(&report).expect("serialize benchmark report");
+    if let Some(path) = output {
+        std::fs::write(&path, format!("{json}\n")).expect("write benchmark report");
+        eprintln!("wrote {}", path.display());
+    } else {
+        println!("{json}");
+    }
+}
+
+fn arguments() -> (Option<PathBuf>, usize) {
+    let mut output = None;
+    let mut iterations = 1_000;
+    let mut args = std::env::args().skip(1);
+    while let Some(argument) = args.next() {
+        match argument.as_str() {
+            "--output" => output = Some(PathBuf::from(args.next().expect("--output path"))),
+            "--iterations" => {
+                iterations = args
+                    .next()
+                    .expect("--iterations count")
+                    .parse()
+                    .expect("numeric iteration count")
+            }
+            _ => panic!("unknown argument {argument}"),
+        }
+    }
+    (output, iterations.max(1))
+}
+
+fn executable_corpus() -> (MonoCatModule, StructureGraph, Vec<CorpusCase>) {
+    let mut structures = StructureGraph::new();
+    let unit = structures.nodes.push(ConcreteStructure::Unit);
+    let i64_structure = structures
+        .nodes
+        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+    let pair = structures.nodes.push(ConcreteStructure::Product {
+        fields: smallvec::smallvec![i64_structure, i64_structure],
+    });
+    let sum = structures.nodes.push(ConcreteStructure::Sum {
+        variants: smallvec::smallvec![i64_structure, i64_structure],
+    });
+    let mut module = MonoCatModule::new(MonoCatGraph::new());
+    let binary = signature(pair, i64_structure);
+    let pair_to_pair = signature(pair, pair);
+    let i64_to_i64 = signature(i64_structure, i64_structure);
+    let sum_to_i64 = signature(sum, i64_structure);
+    let i64_to_sum = signature(i64_structure, sum);
+
+    // Materialized layouts are classified from definition-boundary structures.
+    // Keep a sum-typed support definition in the corpus so the injection/case
+    // region below exercises the same representation path as a real sum API.
+    let sum_identity = add_node(&mut module, MonoCatNode::CatIdentity, signature(sum, sum));
+    add_definition(
+        &mut module,
+        "materialized_sum_support",
+        1,
+        sum_identity,
+        signature(sum, sum),
+    );
+
+    let add = add_node(
+        &mut module,
+        MonoCatNode::CatPrimitive {
+            primitive: PrimitiveId::I64Add,
+            arity: 2,
+        },
+        binary.clone(),
+    );
+    let multiply = add_node(
+        &mut module,
+        MonoCatNode::CatPrimitive {
+            primitive: PrimitiveId::I64Mul,
+            arity: 2,
+        },
+        binary.clone(),
+    );
+    let subtract = add_node(
+        &mut module,
+        MonoCatNode::CatPrimitive {
+            primitive: PrimitiveId::I64Sub,
+            arity: 2,
+        },
+        binary.clone(),
+    );
+
+    let mut cases = Vec::new();
+    for (name, left, right, projection, expected) in [
+        ("select_add", add, multiply, MonoCatNode::CatFst, 12),
+        ("select_multiply", add, multiply, MonoCatNode::CatSnd, 35),
+        ("select_subtract", subtract, add, MonoCatNode::CatFst, -2),
+    ] {
+        let fanout = add_node(
+            &mut module,
+            MonoCatNode::CatFanout { left, right },
+            pair_to_pair.clone(),
+        );
+        let projection = add_node(&mut module, projection, binary.clone());
+        let root = add_node(
+            &mut module,
+            MonoCatNode::CatCompose {
+                outer: projection,
+                inner: fanout,
+            },
+            binary.clone(),
+        );
+        let definition = add_definition(&mut module, name, 2, root, binary.clone());
+        cases.push(CorpusCase {
+            name,
+            category: "arithmetic-product",
+            definition,
+            arguments: vec![NativeScalar::I64(5), NativeScalar::I64(7)],
+            expected,
+        });
+    }
+
+    let identity = add_node(&mut module, MonoCatNode::CatIdentity, i64_to_i64.clone());
+    let case = add_node(
+        &mut module,
+        MonoCatNode::CatCase {
+            left: identity,
+            right: identity,
+        },
+        sum_to_i64,
+    );
+    let payload = add_node(
+        &mut module,
+        MonoCatNode::CatConstant("11".into()),
+        signature(unit, i64_structure),
+    );
+    let inl = add_node(&mut module, MonoCatNode::CatInl, i64_to_sum);
+    let injected = add_node(
+        &mut module,
+        MonoCatNode::CatCompose {
+            outer: inl,
+            inner: payload,
+        },
+        signature(unit, sum),
+    );
+    let sum_root = add_node(
+        &mut module,
+        MonoCatNode::CatCompose {
+            outer: case,
+            inner: injected,
+        },
+        signature(unit, i64_structure),
+    );
+    let sum_definition = add_definition(
+        &mut module,
+        "sum_left_beta",
+        0,
+        sum_root,
+        signature(unit, i64_structure),
+    );
+    cases.push(CorpusCase {
+        name: "sum_left_beta",
+        category: "sum",
+        definition: sum_definition,
+        arguments: vec![],
+        expected: 11,
+    });
+
+    let mut deep_root = add;
+    for _ in 0..64 {
+        let identity = add_node(
+            &mut module,
+            MonoCatNode::CatIdentity,
+            signature(i64_structure, i64_structure),
+        );
+        deep_root = add_node(
+            &mut module,
+            MonoCatNode::CatCompose {
+                outer: identity,
+                inner: deep_root,
+            },
+            binary.clone(),
+        );
+    }
+    let deep_definition = add_definition(&mut module, "compiler_sized_chain", 2, deep_root, binary);
+    cases.push(CorpusCase {
+        name: "compiler_sized_chain",
+        category: "compiler-sized",
+        definition: deep_definition,
+        arguments: vec![NativeScalar::I64(20), NativeScalar::I64(22)],
+        expected: 42,
+    });
+    (module, structures, cases)
+}
+
+fn boundary_corpus() -> Vec<BoundaryReport> {
+    let i64_structure = StructureId::from_u32(0);
+    let closure_structure = StructureId::from_u32(1);
+    let mut module = MonoCatModule::new(MonoCatGraph::new());
+    let identity = add_node(
+        &mut module,
+        MonoCatNode::CatIdentity,
+        signature(i64_structure, i64_structure),
+    );
+    let recursive = add_definition(
+        &mut module,
+        "recursive_boundary",
+        1,
+        identity,
+        signature(i64_structure, i64_structure),
+    );
+    let fix = add_node(
+        &mut module,
+        MonoCatNode::CatFix { func: recursive },
+        signature(i64_structure, i64_structure),
+    );
+    module.definitions[recursive].root = fix;
+
+    let helper = add_definition(
+        &mut module,
+        "closure_helper",
+        1,
+        identity,
+        signature(i64_structure, i64_structure),
+    );
+    let curry = add_node(
+        &mut module,
+        MonoCatNode::CatCurry {
+            func: helper,
+            captures: smallvec::smallvec![],
+        },
+        signature(i64_structure, closure_structure),
+    );
+    let closure = add_definition(
+        &mut module,
+        "closure_boundary",
+        1,
+        curry,
+        signature(i64_structure, closure_structure),
+    );
+
+    let optimized = optimize_categorical_module(
+        EvidenceErasedModule::validate(module).expect("boundary evidence erasure"),
+        &CategoricalEGraphConfig::default(),
+    )
+    .expect("boundary optimization");
+    [
+        ("recursive_boundary", "recursive", recursive),
+        ("closure_boundary", "closure-heavy", closure),
+    ]
+    .into_iter()
+    .map(|(name, category, definition)| {
+        let report = optimized.reports[definition].clone().unwrap_or_default();
+        BoundaryReport {
+            name,
+            category,
+            regions_considered: report.regions.len(),
+            replacements: report
+                .regions
+                .iter()
+                .filter(|region| region.replacement_root.is_some())
+                .count(),
+            fallback_reasons: report
+                .regions
+                .iter()
+                .filter_map(|region| region.fallback.as_ref().map(|reason| format!("{reason:?}")))
+                .collect(),
+        }
+    })
+    .collect()
+}
+
+fn lower(module: MonoCatModule, structures: StructureGraph) -> Loom::lir::LirModule {
+    let signed = UnclassifiedMonoCatModule { module, structures }
+        .into_signed()
+        .expect("signed corpus");
+    SSALowerer::lower(RepresentationClassifier::classify(signed).expect("classified corpus"))
+        .expect("lowered corpus")
+}
+
+fn source_function(module: &Loom::lir::LirModule, definition: DefId) -> LirFunctionId {
+    module
+        .functions
+        .iter()
+        .find_map(|(function, data)| (data.source_def_id() == Some(definition)).then_some(function))
+        .expect("source function")
+}
+
+fn add_node(
+    module: &mut MonoCatModule,
+    node: MonoCatNode,
+    signature: ConcreteMorphismSignature,
+) -> MonoCatId {
+    let id = module.graph.add_node(node, SourceAnchor::Synthetic);
+    module.node_signatures[id] = Some(signature);
+    id
+}
+
+fn add_definition(
+    module: &mut MonoCatModule,
+    name: &'static str,
+    parameters: usize,
+    root: MonoCatId,
+    signature: ConcreteMorphismSignature,
+) -> DefId {
+    module.definitions.push(MonoCatDefinition {
+        name: name.into(),
+        kind: DefinitionKind::Function,
+        user_parameter_count: parameters
+            .try_into()
+            .expect("benchmark parameter count fits u16"),
+        root,
+        signature: Some(signature),
+        provenance: SourceAnchor::Synthetic,
+    })
+}
+
+fn signature(source: StructureId, target: StructureId) -> ConcreteMorphismSignature {
+    ConcreteMorphismSignature { source, target }
+}
+
+fn reachable_count(module: &MonoCatModule, root: MonoCatId) -> usize {
+    let mut seen = HashSet::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if seen.insert(node) {
+            stack.extend(children(&module.graph.nodes[node]));
+        }
+    }
+    seen.len()
+}
+
+fn children(node: &MonoCatNode) -> Vec<MonoCatId> {
+    match node {
+        MonoCatNode::CatCompose { outer, inner } => vec![*outer, *inner],
+        MonoCatNode::CatFanout { left, right } | MonoCatNode::CatCase { left, right } => {
+            vec![*left, *right]
+        }
+        MonoCatNode::CatEval { closure, arguments } => std::iter::once(*closure)
+            .chain(arguments.iter().copied())
+            .collect(),
+        MonoCatNode::Metadata { target, .. } => vec![*target],
+        _ => Vec::new(),
+    }
+}
+
+fn median_invocation_nanos(
+    artifact: &native_jit::JitArtifact,
+    function: LirFunctionId,
+    arguments: &[NativeScalar],
+    iterations: usize,
+) -> u128 {
+    for _ in 0..32 {
+        black_box(
+            artifact
+                .invoke(function, black_box(arguments))
+                .expect("warmup"),
+        );
+    }
+    let mut samples = Vec::with_capacity(7);
+    for _ in 0..7 {
+        let start = Instant::now();
+        for _ in 0..iterations {
+            black_box(
+                artifact
+                    .invoke(function, black_box(arguments))
+                    .expect("benchmark"),
+            );
+        }
+        samples.push(start.elapsed().as_nanos() / iterations as u128);
+    }
+    samples.sort_unstable();
+    samples[samples.len() / 2]
+}

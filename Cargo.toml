@@ -28,3 +28,7 @@ cranelift-codegen = "0.133.1"
 cranelift-frontend = "0.133.1"
 target-lexicon = "0.13.5"
 smallvec = "1.11"
+
+[[example]]
+name = "categorical_egraph_benchmark"
+required-features = ["categorical-egraph-pilot"]

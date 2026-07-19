@@ -796,6 +796,10 @@ fn emit_function(
     audit.verified = true;
     let text = context.func.display().to_string();
     module.define_function(declared, &mut context)?;
+    audit.native_code_bytes = context
+        .compiled_code()
+        .map(|code| code.code_buffer().len())
+        .unwrap_or_default();
     Ok((text, audit))
 }
 
@@ -947,6 +951,10 @@ fn emit_drop_glue(
     audit.verified = true;
     let text = context.func.display().to_string();
     module.define_function(declared, &mut context)?;
+    audit.native_code_bytes = context
+        .compiled_code()
+        .map(|code| code.code_buffer().len())
+        .unwrap_or_default();
     Ok((text, audit))
 }
 
@@ -1166,6 +1174,10 @@ fn emit_sum_drop_glue(
     audit.verified = true;
     let text = context.func.display().to_string();
     module.define_function(declared, &mut context)?;
+    audit.native_code_bytes = context
+        .compiled_code()
+        .map(|code| code.code_buffer().len())
+        .unwrap_or_default();
     Ok((text, audit))
 }
 

@@ -359,6 +359,9 @@ pub struct ExtractionCost {
 pub struct PilotReport {
     pub original_nodes: usize,
     pub optimized_nodes: usize,
+    pub peak_egraph_nodes: usize,
+    pub peak_egraph_classes: usize,
+    pub certificate_steps: usize,
     pub iterations: usize,
     pub elapsed: Duration,
     pub fell_back: bool,
@@ -384,18 +387,27 @@ impl TypedEGraphPilot {
         if original.validate().is_err()
             || self.exceeds_limits(original_nodes, original_nodes, start)
         {
-            return fallback(original, original_nodes, start.elapsed());
+            return fallback(original, original_nodes, start.elapsed(), 0, 0, 0);
         }
 
         let mut egraph = EGraph::<CatENode, CatAnalysis>::default();
         let mut current = original.root.clone();
         let mut current_id = add_expr(&mut egraph, &current);
+        let mut peak_egraph_nodes = egraph.total_number_of_nodes();
+        let mut peak_egraph_classes = egraph.number_of_classes();
         let mut certificates = Vec::new();
         let mut iterations = 0;
 
         while iterations < self.limits.iteration_limit {
             if self.exceeds_limits(original_nodes, current.node_count(), start) {
-                return fallback(original, original_nodes, start.elapsed());
+                return fallback(
+                    original,
+                    original_nodes,
+                    start.elapsed(),
+                    peak_egraph_nodes,
+                    peak_egraph_classes,
+                    iterations,
+                );
             }
             let Some((next, mut steps)) = rewrite_once(&current, self) else {
                 break;
@@ -403,16 +415,32 @@ impl TypedEGraphPilot {
             if validate_expr(&next).is_err()
                 || self.exceeds_limits(original_nodes, next.node_count(), start)
             {
-                return fallback(original, original_nodes, start.elapsed());
+                return fallback(
+                    original,
+                    original_nodes,
+                    start.elapsed(),
+                    peak_egraph_nodes,
+                    peak_egraph_classes,
+                    iterations,
+                );
             }
             if extraction_cost(&next) >= extraction_cost(&current) {
                 break;
             }
             let next_id = add_expr(&mut egraph, &next);
             if try_union_typed(&mut egraph, current_id, next_id).is_err() {
-                return fallback(original, original_nodes, start.elapsed());
+                return fallback(
+                    original,
+                    original_nodes,
+                    start.elapsed(),
+                    peak_egraph_nodes,
+                    peak_egraph_classes,
+                    iterations,
+                );
             }
             egraph.rebuild();
+            peak_egraph_nodes = peak_egraph_nodes.max(egraph.total_number_of_nodes());
+            peak_egraph_classes = peak_egraph_classes.max(egraph.number_of_classes());
             certificates.append(&mut steps);
             current = next;
             current_id = next_id;
@@ -429,12 +457,22 @@ impl TypedEGraphPilot {
             rewrites: certificates,
         };
         if replay_certificate(original, &certificate, self).as_ref() != Ok(&region) {
-            return fallback(original, original_nodes, start.elapsed());
+            return fallback(
+                original,
+                original_nodes,
+                start.elapsed(),
+                peak_egraph_nodes,
+                peak_egraph_classes,
+                iterations,
+            );
         }
         PilotOutcome {
             report: PilotReport {
                 original_nodes,
                 optimized_nodes: region.root.node_count(),
+                peak_egraph_nodes,
+                peak_egraph_classes,
+                certificate_steps: certificate.rewrites.len(),
                 iterations,
                 elapsed: start.elapsed(),
                 fell_back: false,
@@ -453,7 +491,14 @@ impl TypedEGraphPilot {
     }
 }
 
-fn fallback(original: &ValidatedCatRegion, nodes: usize, elapsed: Duration) -> PilotOutcome {
+fn fallback(
+    original: &ValidatedCatRegion,
+    nodes: usize,
+    elapsed: Duration,
+    peak_egraph_nodes: usize,
+    peak_egraph_classes: usize,
+    iterations: usize,
+) -> PilotOutcome {
     PilotOutcome {
         region: original.clone(),
         certificate: OptimizationCertificate {
@@ -464,7 +509,10 @@ fn fallback(original: &ValidatedCatRegion, nodes: usize, elapsed: Duration) -> P
         report: PilotReport {
             original_nodes: nodes,
             optimized_nodes: nodes,
-            iterations: 0,
+            peak_egraph_nodes,
+            peak_egraph_classes,
+            certificate_steps: 0,
+            iterations,
             elapsed,
             fell_back: true,
         },
@@ -1103,6 +1151,13 @@ mod tests {
             let second = pilot().optimize(&region);
             assert!(!first.report.fell_back, "region {index} fell back");
             assert!(first.report.optimized_nodes < first.report.original_nodes);
+            assert!(first.report.peak_egraph_nodes >= first.report.original_nodes);
+            assert!(first.report.peak_egraph_classes > 0);
+            assert_eq!(
+                first.report.certificate_steps,
+                first.certificate.rewrites.len()
+            );
+            assert!(first.report.certificate_steps > 0);
             assert_eq!(first.region, second.region);
             assert_eq!(first.certificate, second.certificate);
         }

@@ -460,6 +460,20 @@ fn categorical_egraph_live_regions_match_interpreter_and_native_jit() {
     for ((_, original_function, expected), (_, optimized_function, _)) in
         original_functions.iter().zip(&optimized_functions)
     {
+        assert!(
+            original_artifact
+                .audit(*original_function)
+                .unwrap()
+                .native_code_bytes
+                > 0
+        );
+        assert!(
+            optimized_artifact
+                .audit(*optimized_function)
+                .unwrap()
+                .native_code_bytes
+                > 0
+        );
         let arguments = [NativeScalar::I64(5), NativeScalar::I64(7)];
         let original_result = original_artifact
             .invoke(*original_function, &arguments)

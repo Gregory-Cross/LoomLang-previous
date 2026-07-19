@@ -133,6 +133,7 @@ impl fmt::Debug for NativeClosureHandle {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NativeFunctionAudit {
     pub verified: bool,
+    pub native_code_bytes: usize,
     pub block_count: usize,
     pub jump_edges: usize,
     pub branch_edges: usize,

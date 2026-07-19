@@ -148,5 +148,10 @@ counts, remain deterministic, pass all validators, and fail safely under forced
 resource limits.
 
 The compiler records per-region node counts, elapsed time, fallback reason,
-replacement root, and certificate hash. The feature remains disabled by
-default until measured workloads justify promotion.
+replacement root, certificate hash and length, and peak e-node/e-class counts.
+The native audit records emitted code bytes for each Loom function. The
+benchmark corpus combines those measurements with LIR/backend instruction
+counts, allocation and RC traffic, indirect calls, branches, compilation time,
+and JIT timing. Timing values are telemetry rather than conformance thresholds
+until representative baselines establish stable budgets. The feature remains
+disabled by default until measured workloads justify promotion.
