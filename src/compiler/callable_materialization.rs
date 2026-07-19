@@ -11,4 +11,10 @@ impl CallableMaterialization {
         // Yields MaterializedMonoCatModule (for now just returning the module).
         Ok(module.into_module())
     }
+
+    pub fn run_optimized(
+        module: crate::compiler::categorical_egraph::EGraphOptimizedMonoCatModule,
+    ) -> Result<MonoCatModule> {
+        Ok(module.into_module())
+    }
 }

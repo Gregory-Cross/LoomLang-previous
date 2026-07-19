@@ -13,6 +13,7 @@ pub mod value;
 // New Modules
 pub mod aggregate_consume;
 pub mod callable_materialization;
+pub mod categorical_egraph;
 pub mod closure_plan;
 pub mod dictionary;
 pub mod effect_audit;

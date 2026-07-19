@@ -66,6 +66,10 @@ pub enum PilotOp {
     Inl,
     Inr,
     Case,
+    Primitive {
+        primitive: PrimitiveId,
+        arity: u16,
+    },
     Constant(PrimitiveConstant),
     PrimitiveApplication {
         primitive: PrimitiveId,
@@ -227,6 +231,7 @@ fn validate_expr(expr: &PilotExpr) -> Result<(), PilotError> {
                 && operands
                     .iter()
                     .all(|operand| operand.data.signature == expr.data.signature) => {}
+        (PilotOp::Primitive { .. }, []) => {}
         (PilotOp::Constant(value), []) if expr.data.constant == Some(*value) => {}
         (PilotOp::Fst | PilotOp::Snd | PilotOp::Unit | PilotOp::Inl | PilotOp::Inr, []) => {}
         _ => return Err(PilotError::InvalidExpression("operator shape or signature")),
@@ -499,7 +504,6 @@ fn semantically_compatible(left: CatEClassData, right: CatEClassData) -> bool {
         && left.effects == right.effects
         && left.totality == right.totality
         && left.ownership == right.ownership
-        && left.provenance == right.provenance
 }
 
 fn rewrite_once(
@@ -586,7 +590,7 @@ fn apply_root_rule(
         _ => None,
     };
     if let Some((rule, law, target)) = structural {
-        if target.data == expr.data {
+        if semantically_compatible(target.data, expr.data) {
             return Some(certificate(rule, law, expr, target, Vec::new()));
         }
     }
@@ -623,7 +627,7 @@ fn apply_root_rule(
     }
     if expr.children.len() == 2 {
         if expr.children[0].data.constant == Some(authorization.unit)
-            && expr.children[1].data == expr.data
+            && semantically_compatible(expr.children[1].data, expr.data)
         {
             return Some(certificate(
                 RewriteRuleId::ApplyMonoidLeftUnit,
@@ -634,7 +638,7 @@ fn apply_root_rule(
             ));
         }
         if expr.children[1].data.constant == Some(authorization.unit)
-            && expr.children[0].data == expr.data
+            && semantically_compatible(expr.children[0].data, expr.data)
         {
             return Some(certificate(
                 RewriteRuleId::ApplyMonoidRightUnit,
@@ -700,6 +704,22 @@ pub fn replay_certificate(
     Ok(result)
 }
 
+/// Replay-only certificate boundary used by the live compiler integration.
+/// It does not run saturation or extraction.
+pub struct RewriteCertificateChecker<'a> {
+    pub pilot: &'a TypedEGraphPilot,
+}
+
+impl RewriteCertificateChecker<'_> {
+    pub fn verify(
+        &self,
+        source: &ValidatedCatRegion,
+        certificate: &OptimizationCertificate,
+    ) -> Result<ValidatedCatRegion, PilotError> {
+        replay_certificate(source, certificate, self.pilot)
+    }
+}
+
 fn replace_certified_subexpression(
     current: &PilotExpr,
     applied: &AppliedRewriteCertificate,
@@ -733,7 +753,10 @@ fn contains_expr(haystack: &PilotExpr, needle: &PilotExpr) -> bool {
 
 pub fn extraction_cost(expr: &PilotExpr) -> ExtractionCost {
     let branch_count = matches!(expr.op, PilotOp::Case) as u32;
-    let primitive_cost = matches!(expr.op, PilotOp::PrimitiveApplication { .. }) as u64;
+    let primitive_cost = matches!(
+        expr.op,
+        PilotOp::Primitive { .. } | PilotOp::PrimitiveApplication { .. }
+    ) as u64;
     let children = expr
         .children
         .iter()

@@ -95,6 +95,14 @@ impl Linker {
             &mut unclassified.structures,
         )
         .context("Semantic signature derivation failed")?;
+        let erased = crate::compiler::evidence::EvidenceErasedModule::validate(unclassified.module)
+            .context("Static evidence erasure boundary failed")?;
+        unclassified.module = crate::compiler::categorical_egraph::optimize_categorical_module(
+            erased,
+            &crate::compiler::categorical_egraph::CategoricalEGraphConfig::default(),
+        )
+        .context("Categorical e-graph integration failed")?
+        .into_module();
         let signed = unclassified
             .into_signed_for_target(selected_target)
             .context("Semantic signature validation failed")?;
