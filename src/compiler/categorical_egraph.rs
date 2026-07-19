@@ -401,6 +401,30 @@ fn convert_region(
 }
 
 #[cfg(feature = "categorical-egraph-pilot")]
+pub fn interpret_mono_cat_region(
+    module: &MonoCatModule,
+    root: MonoCatId,
+    input: crate::egraph::typed_pilot::PilotValue,
+) -> Result<crate::egraph::typed_pilot::PilotValue, EGraphIntegrationError> {
+    use crate::compiler::primitive_semantics::{
+        FloatSemantics, IntegerSemantics, PrimitiveEvaluationContext,
+    };
+    use crate::compiler::target_layout::SelectedTarget;
+    let region = convert_region(module, root)
+        .map_err(|reason| EGraphIntegrationError::Internal(format!("{reason:?}")))?;
+    crate::egraph::typed_pilot::interpret_region(
+        &region.root,
+        input,
+        &PrimitiveEvaluationContext {
+            target: SelectedTarget::bootstrap_host().fingerprint,
+            integer_semantics: IntegerSemantics::WrappingI64,
+            float_semantics: FloatSemantics::Unsupported,
+        },
+    )
+    .map_err(|error| EGraphIntegrationError::Internal(format!("{error:?}")))
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
 fn convert_expr(
     module: &MonoCatModule,
     node: MonoCatId,

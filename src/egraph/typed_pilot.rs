@@ -679,15 +679,7 @@ pub fn replay_certificate(
     let mut current = source.root.clone();
     for applied in &certificate.rewrites {
         if current == applied.source {
-            let expected =
-                apply_root_rule(&current, pilot).ok_or(PilotError::CertificateReplayFailed)?;
-            if expected.rule != applied.rule
-                || expected.law != applied.law
-                || expected.target != applied.target
-                || expected.evidence != applied.evidence
-            {
-                return Err(PilotError::CertificateReplayFailed);
-            }
+            verify_applied_rewrite(applied, pilot)?;
             current = applied.target.clone();
         } else {
             current = replace_certified_subexpression(&current, applied, pilot)?;
@@ -704,8 +696,11 @@ pub fn replay_certificate(
     Ok(result)
 }
 
+/// Implements `impl:OPT-REWRITE-CERT-CHECKER`.
+/// Requirements: `OPT-REWRITE-CERT-001`.
+///
 /// Replay-only certificate boundary used by the live compiler integration.
-/// It does not run saturation or extraction.
+/// It does not run saturation, extraction, or the optimizer's rule dispatcher.
 pub struct RewriteCertificateChecker<'a> {
     pub pilot: &'a TypedEGraphPilot,
 }
@@ -726,12 +721,8 @@ fn replace_certified_subexpression(
     pilot: &TypedEGraphPilot,
 ) -> Result<PilotExpr, PilotError> {
     if current == &applied.source {
-        let expected =
-            apply_root_rule(current, pilot).ok_or(PilotError::CertificateReplayFailed)?;
-        if expected.rule == applied.rule && expected.target == applied.target {
-            return Ok(applied.target.clone());
-        }
-        return Err(PilotError::CertificateReplayFailed);
+        verify_applied_rewrite(applied, pilot)?;
+        return Ok(applied.target.clone());
     }
     for (index, child) in current.children.iter().enumerate() {
         if contains_expr(child, &applied.source) {
@@ -741,6 +732,130 @@ fn replace_certified_subexpression(
         }
     }
     Err(PilotError::CertificateReplayFailed)
+}
+
+fn verify_applied_rewrite(
+    applied: &AppliedRewriteCertificate,
+    pilot: &TypedEGraphPilot,
+) -> Result<(), PilotError> {
+    let source = &applied.source;
+    let target = &applied.target;
+    if !semantically_compatible(source.data, target.data) {
+        return Err(PilotError::CertificateReplayFailed);
+    }
+
+    let structurally_valid = match (applied.rule, applied.law) {
+        (RewriteRuleId::ComposeIdentityLeft, LawId::CategoryLeftIdentity) => {
+            matches!((&source.op, source.children.as_slice()),
+                (PilotOp::Compose, [outer, inner])
+                    if outer.op == PilotOp::Identity && target == inner)
+        }
+        (RewriteRuleId::ComposeIdentityRight, LawId::CategoryRightIdentity) => {
+            matches!((&source.op, source.children.as_slice()),
+                (PilotOp::Compose, [outer, inner])
+                    if inner.op == PilotOp::Identity && target == outer)
+        }
+        (RewriteRuleId::FstAfterFanout, LawId::ProductFstFanout) => {
+            matches!((&source.op, source.children.as_slice()),
+                (PilotOp::Compose, [outer, inner])
+                    if outer.op == PilotOp::Fst
+                        && inner.op == PilotOp::Fanout
+                        && inner.children.first() == Some(target))
+        }
+        (RewriteRuleId::SndAfterFanout, LawId::ProductSndFanout) => {
+            matches!((&source.op, source.children.as_slice()),
+                (PilotOp::Compose, [outer, inner])
+                    if outer.op == PilotOp::Snd
+                        && inner.op == PilotOp::Fanout
+                        && inner.children.get(1) == Some(target))
+        }
+        (RewriteRuleId::FanoutProjections, LawId::ProductEta) => {
+            matches!((&source.op, source.children.as_slice(), &target.op, target.children.as_slice()),
+                (PilotOp::Fanout, [left, right], PilotOp::Identity, [])
+                    if left.op == PilotOp::Fst
+                        && right.op == PilotOp::Snd
+                        && source.data.signature.domain == source.data.signature.codomain)
+        }
+        (RewriteRuleId::CaseAfterInl, LawId::CoproductLeftBeta) => {
+            matches!((&source.op, source.children.as_slice()),
+                (PilotOp::Compose, [outer, injection])
+                    if outer.op == PilotOp::Case
+                        && injection.op == PilotOp::Inl
+                        && outer.children.first() == Some(target))
+        }
+        (RewriteRuleId::CaseAfterInr, LawId::CoproductRightBeta) => {
+            matches!((&source.op, source.children.as_slice()),
+                (PilotOp::Compose, [outer, injection])
+                    if outer.op == PilotOp::Case
+                        && injection.op == PilotOp::Inr
+                        && outer.children.get(1) == Some(target))
+        }
+        (RewriteRuleId::FoldPrimitiveConstant, LawId::PrimitiveConstantEvaluation) => {
+            let PilotOp::PrimitiveApplication { primitive, .. } = source.op else {
+                return Err(PilotError::CertificateReplayFailed);
+            };
+            let Some(constants) = source
+                .children
+                .iter()
+                .map(|child| child.data.constant)
+                .collect::<Option<Vec<_>>>()
+            else {
+                return Err(PilotError::CertificateReplayFailed);
+            };
+            let constants = constants.into_iter().map(Some).collect::<Vec<_>>();
+            matches!(
+                evaluate_primitive_constant(primitive, &constants, &pilot.constants),
+                ConstantEvaluation::Value(value)
+                    if target.op == PilotOp::Constant(value)
+                        && target.children.is_empty()
+                        && target.data.constant == Some(value)
+            )
+        }
+        (RewriteRuleId::ApplyMonoidLeftUnit, LawId::MonoidLeftUnit)
+        | (RewriteRuleId::ApplyMonoidRightUnit, LawId::MonoidRightUnit) => {
+            verify_monoid_unit_rewrite(applied, pilot)
+        }
+        _ => false,
+    };
+
+    if !structurally_valid
+        || (!matches!(
+            applied.rule,
+            RewriteRuleId::ApplyMonoidLeftUnit | RewriteRuleId::ApplyMonoidRightUnit
+        ) && !applied.evidence.is_empty())
+    {
+        return Err(PilotError::CertificateReplayFailed);
+    }
+    Ok(())
+}
+
+fn verify_monoid_unit_rewrite(
+    applied: &AppliedRewriteCertificate,
+    pilot: &TypedEGraphPilot,
+) -> bool {
+    let PilotOp::PrimitiveApplication { primitive, model } = applied.source.op else {
+        return false;
+    };
+    let [left, right] = applied.source.children.as_slice() else {
+        return false;
+    };
+    let Some(authorization) = pilot.evidence.monoid_units.iter().find(|authorization| {
+        model == Some(authorization.model)
+            && primitive == authorization.primitive
+            && pilot.evidence.policy == authorization.accepted_policy
+            && applied.evidence.as_slice() == [authorization.evidence]
+    }) else {
+        return false;
+    };
+    match applied.rule {
+        RewriteRuleId::ApplyMonoidLeftUnit => {
+            left.data.constant == Some(authorization.unit) && &applied.target == right
+        }
+        RewriteRuleId::ApplyMonoidRightUnit => {
+            right.data.constant == Some(authorization.unit) && &applied.target == left
+        }
+        _ => false,
+    }
 }
 
 fn contains_expr(haystack: &PilotExpr, needle: &PilotExpr) -> bool {
@@ -771,6 +886,110 @@ pub fn extraction_cost(expr: &PilotExpr) -> ExtractionCost {
             + children.iter().map(|cost| cost.primitive_cost).sum::<u64>(),
         node_count: 1 + children.iter().map(|cost| cost.node_count).sum::<u32>(),
         canonical_tiebreak: expr.stable_hash(),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PilotValue {
+    I64(i64),
+    Bool(bool),
+    Pair(Box<PilotValue>, Box<PilotValue>),
+    Left(Box<PilotValue>),
+    Right(Box<PilotValue>),
+    Unit,
+}
+
+/// Denotational interpreter for the pilot's admitted categorical language.
+pub fn interpret_region(
+    expression: &PilotExpr,
+    input: PilotValue,
+    context: &PrimitiveEvaluationContext,
+) -> Result<PilotValue, PilotError> {
+    match (&expression.op, expression.children.as_slice()) {
+        (PilotOp::Identity, []) => Ok(input),
+        (PilotOp::Compose, [outer, inner]) => {
+            let intermediate = interpret_region(inner, input, context)?;
+            interpret_region(outer, intermediate, context)
+        }
+        (PilotOp::Fanout, [left, right]) => Ok(PilotValue::Pair(
+            Box::new(interpret_region(left, input.clone(), context)?),
+            Box::new(interpret_region(right, input, context)?),
+        )),
+        (PilotOp::Fst, []) => match input {
+            PilotValue::Pair(left, _) => Ok(*left),
+            _ => Err(PilotError::InvalidExpression("fst input")),
+        },
+        (PilotOp::Snd, []) => match input {
+            PilotValue::Pair(_, right) => Ok(*right),
+            _ => Err(PilotError::InvalidExpression("snd input")),
+        },
+        (PilotOp::Unit, []) => Ok(PilotValue::Unit),
+        (PilotOp::Inl, []) => Ok(PilotValue::Left(Box::new(input))),
+        (PilotOp::Inr, []) => Ok(PilotValue::Right(Box::new(input))),
+        (PilotOp::Case, [left, right]) => match input {
+            PilotValue::Left(value) => interpret_region(left, *value, context),
+            PilotValue::Right(value) => interpret_region(right, *value, context),
+            _ => Err(PilotError::InvalidExpression("case input")),
+        },
+        (PilotOp::Primitive { primitive, .. }, []) => {
+            let operands = pilot_value_operands(input)?;
+            evaluation_to_pilot_value(evaluate_primitive_constant(*primitive, &operands, context))
+        }
+        (PilotOp::Constant(value), []) => primitive_to_pilot_value(*value),
+        (PilotOp::PrimitiveApplication { primitive, .. }, operands) => {
+            let values = operands
+                .iter()
+                .map(|operand| interpret_region(operand, input.clone(), context))
+                .collect::<Result<Vec<_>, _>>()?;
+            let constants = values
+                .into_iter()
+                .map(pilot_value_to_primitive)
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .map(Some)
+                .collect::<Vec<_>>();
+            evaluation_to_pilot_value(evaluate_primitive_constant(*primitive, &constants, context))
+        }
+        _ => Err(PilotError::InvalidExpression("interpreter shape")),
+    }
+}
+
+fn pilot_value_operands(input: PilotValue) -> Result<Vec<Option<PrimitiveConstant>>, PilotError> {
+    let values = match input {
+        PilotValue::Pair(left, right) => vec![*left, *right],
+        value => vec![value],
+    };
+    values
+        .into_iter()
+        .map(pilot_value_to_primitive)
+        .map(|result| result.map(Some))
+        .collect()
+}
+
+fn pilot_value_to_primitive(value: PilotValue) -> Result<PrimitiveConstant, PilotError> {
+    match value {
+        PilotValue::I64(value) => Ok(PrimitiveConstant::I64(value)),
+        PilotValue::Bool(value) => Ok(PrimitiveConstant::Bool(value)),
+        _ => Err(PilotError::InvalidExpression("primitive operand")),
+    }
+}
+
+fn primitive_to_pilot_value(value: PrimitiveConstant) -> Result<PilotValue, PilotError> {
+    Ok(match value {
+        PrimitiveConstant::I64(value) => PilotValue::I64(value),
+        PrimitiveConstant::Bool(value) => PilotValue::Bool(value),
+    })
+}
+
+fn evaluation_to_pilot_value(evaluation: ConstantEvaluation) -> Result<PilotValue, PilotError> {
+    match evaluation {
+        ConstantEvaluation::Value(value) => primitive_to_pilot_value(value),
+        ConstantEvaluation::KnownFailure(_) => Err(PilotError::InvalidExpression(
+            "unexpected admitted primitive failure",
+        )),
+        ConstantEvaluation::NotConstant | ConstantEvaluation::Unsupported => Err(
+            PilotError::InvalidExpression("unsupported primitive evaluation"),
+        ),
     }
 }
 
@@ -877,6 +1096,41 @@ mod tests {
             assert_eq!(first.region, second.region);
             assert_eq!(first.certificate, second.certificate);
         }
+    }
+
+    #[test]
+    fn independent_certificate_checker_rejects_tampered_rewrite() {
+        let operation = leaf(PilotOp::Fst, signature(1, 2));
+        let region = ValidatedCatRegion {
+            root: PilotExpr::node(
+                PilotOp::Compose,
+                data(signature(1, 2)),
+                vec![leaf(PilotOp::Identity, signature(2, 2)), operation],
+            ),
+            recursive: false,
+        };
+        let configured = pilot();
+        let outcome = configured.optimize(&region);
+        let checker = RewriteCertificateChecker { pilot: &configured };
+        assert_eq!(
+            checker.verify(&region, &outcome.certificate),
+            Ok(outcome.region.clone())
+        );
+
+        let mut wrong_law = outcome.certificate.clone();
+        wrong_law.rewrites[0].law = LawId::ProductEta;
+        assert_eq!(
+            checker.verify(&region, &wrong_law),
+            Err(PilotError::CertificateReplayFailed)
+        );
+
+        let mut wrong_target = outcome.certificate.clone();
+        wrong_target.rewrites[0].target = leaf(PilotOp::Snd, signature(1, 2));
+        wrong_target.target = wrong_target.rewrites[0].target.stable_hash();
+        assert_eq!(
+            checker.verify(&region, &wrong_target),
+            Err(PilotError::CertificateReplayFailed)
+        );
     }
 
     #[test]

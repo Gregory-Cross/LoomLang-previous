@@ -237,6 +237,244 @@ fn callable_entry(
     (entry, environment)
 }
 
+#[cfg(feature = "categorical-egraph-pilot")]
+fn categorical_egraph_differential_fixture(
+    optimize: bool,
+) -> (
+    Loom::lir::LirModule,
+    Vec<(DefId, Loom::lir::ids::LirFunctionId, i64)>,
+) {
+    use Loom::compiler::categorical_egraph::{
+        CategoricalEGraphConfig, interpret_mono_cat_region, optimize_categorical_module,
+    };
+    use Loom::compiler::evidence::EvidenceErasedModule;
+
+    let mut structures = StructureGraph::new();
+    let i64_structure = structures
+        .nodes
+        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+    let pair = structures.nodes.push(ConcreteStructure::Product {
+        fields: smallvec::smallvec![i64_structure, i64_structure],
+    });
+    let mut module = MonoCatModule::new(MonoCatGraph::new());
+    let binary_signature = ConcreteMorphismSignature {
+        source: pair,
+        target: i64_structure,
+    };
+    let pair_signature = ConcreteMorphismSignature {
+        source: pair,
+        target: pair,
+    };
+    let projection_signature = ConcreteMorphismSignature {
+        source: pair,
+        target: i64_structure,
+    };
+
+    let add = module.graph.add_node(
+        MonoCatNode::CatPrimitive {
+            primitive: PrimitiveId::I64Add,
+            arity: 2,
+        },
+        SourceAnchor::Synthetic,
+    );
+    let multiply = module.graph.add_node(
+        MonoCatNode::CatPrimitive {
+            primitive: PrimitiveId::I64Mul,
+            arity: 2,
+        },
+        SourceAnchor::Synthetic,
+    );
+    let subtract = module.graph.add_node(
+        MonoCatNode::CatPrimitive {
+            primitive: PrimitiveId::I64Sub,
+            arity: 2,
+        },
+        SourceAnchor::Synthetic,
+    );
+    for primitive in [add, multiply, subtract] {
+        module.node_signatures[primitive] = Some(binary_signature.clone());
+    }
+
+    let specifications = [
+        ("select_add", add, multiply, true, 12_i64),
+        ("select_multiply", add, multiply, false, 35_i64),
+        ("select_subtract", subtract, add, true, -2_i64),
+    ];
+    let mut expected = Vec::new();
+    for (name, left, right, select_left, result) in specifications {
+        let fanout = module.graph.add_node(
+            MonoCatNode::CatFanout { left, right },
+            SourceAnchor::Synthetic,
+        );
+        module.node_signatures[fanout] = Some(pair_signature.clone());
+        let projection = module.graph.add_node(
+            if select_left {
+                MonoCatNode::CatFst
+            } else {
+                MonoCatNode::CatSnd
+            },
+            SourceAnchor::Synthetic,
+        );
+        module.node_signatures[projection] = Some(projection_signature.clone());
+        let root = module.graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: projection,
+                inner: fanout,
+            },
+            SourceAnchor::Synthetic,
+        );
+        module.node_signatures[root] = Some(binary_signature.clone());
+        let definition = module.definitions.push(MonoCatDefinition {
+            name: name.into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 2,
+            root,
+            signature: Some(binary_signature.clone()),
+            provenance: SourceAnchor::Synthetic,
+        });
+        expected.push((definition, result));
+    }
+
+    for (definition, result) in &expected {
+        assert_eq!(
+            interpret_mono_cat_region(
+                &module,
+                module.definitions[*definition].root,
+                Loom::egraph::typed_pilot::PilotValue::Pair(
+                    Box::new(Loom::egraph::typed_pilot::PilotValue::I64(5)),
+                    Box::new(Loom::egraph::typed_pilot::PilotValue::I64(7)),
+                ),
+            )
+            .unwrap(),
+            Loom::egraph::typed_pilot::PilotValue::I64(*result)
+        );
+    }
+
+    let optimized = optimize_categorical_module(
+        EvidenceErasedModule::validate(module).unwrap(),
+        &CategoricalEGraphConfig {
+            enabled: optimize,
+            limits: Loom::egraph::typed_pilot::SaturationLimits::default(),
+        },
+    )
+    .unwrap();
+    if optimize {
+        for (definition, _) in &expected {
+            let report = optimized.reports[*definition].as_ref().unwrap();
+            assert!(report.regions.iter().any(|region| {
+                region.fallback.is_none() && region.optimized_nodes < region.original_nodes
+            }));
+        }
+    }
+    for (definition, result) in &expected {
+        assert_eq!(
+            interpret_mono_cat_region(
+                optimized.module(),
+                optimized.module().definitions[*definition].root,
+                Loom::egraph::typed_pilot::PilotValue::Pair(
+                    Box::new(Loom::egraph::typed_pilot::PilotValue::I64(5)),
+                    Box::new(Loom::egraph::typed_pilot::PilotValue::I64(7)),
+                ),
+            )
+            .unwrap(),
+            Loom::egraph::typed_pilot::PilotValue::I64(*result)
+        );
+    }
+    let signed = UnclassifiedMonoCatModule {
+        module: optimized.into_module(),
+        structures,
+    }
+    .into_signed()
+    .unwrap();
+    let lir = SSALowerer::lower(RepresentationClassifier::classify(signed).unwrap()).unwrap();
+    let functions = expected
+        .into_iter()
+        .map(|(definition, result)| {
+            let function = lir
+                .functions
+                .iter()
+                .find_map(|(function, data)| {
+                    (data.source_def_id() == Some(definition)).then_some(function)
+                })
+                .unwrap();
+            (definition, function, result)
+        })
+        .collect();
+    (lir, functions)
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+#[test]
+fn categorical_egraph_live_regions_match_interpreter_and_native_jit() {
+    let (original, original_functions) = categorical_egraph_differential_fixture(false);
+    let (optimized, optimized_functions) = categorical_egraph_differential_fixture(true);
+
+    for ((definition, original_function, expected), (_, optimized_function, _)) in
+        original_functions.iter().zip(&optimized_functions)
+    {
+        let original_instruction_count = original.functions[*original_function].instructions.len();
+        let optimized_instruction_count =
+            optimized.functions[*optimized_function].instructions.len();
+        assert!(
+            optimized_instruction_count < original_instruction_count,
+            "definition {definition:?} did not reduce LIR cost"
+        );
+
+        let arguments = [RuntimeValue::I64(5), RuntimeValue::I64(7)];
+        let mut original_interpreter = Interpreter::new(&original);
+        let mut optimized_interpreter = Interpreter::new(&optimized);
+        let original_result = original_interpreter
+            .call(*original_function, &arguments)
+            .unwrap();
+        let optimized_result = optimized_interpreter
+            .call(*optimized_function, &arguments)
+            .unwrap();
+        assert_eq!(original_result.as_slice(), &[RuntimeValue::I64(*expected)]);
+        assert_eq!(optimized_result, original_result);
+        assert_eq!(
+            optimized_interpreter.ownership_events,
+            original_interpreter.ownership_events
+        );
+        original_interpreter.finish().unwrap();
+        optimized_interpreter.finish().unwrap();
+    }
+
+    let original_target = original.selected_target.clone();
+    let optimized_target = optimized.selected_target.clone();
+    let original_artifact = native_jit::compile(
+        legalize_storage(
+            OwnershipValidatedLirModule::validate(original).unwrap(),
+            &original_target,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let optimized_artifact = native_jit::compile(
+        legalize_storage(
+            OwnershipValidatedLirModule::validate(optimized).unwrap(),
+            &optimized_target,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    for ((_, original_function, expected), (_, optimized_function, _)) in
+        original_functions.iter().zip(&optimized_functions)
+    {
+        let arguments = [NativeScalar::I64(5), NativeScalar::I64(7)];
+        let original_result = original_artifact
+            .invoke(*original_function, &arguments)
+            .unwrap();
+        let optimized_result = optimized_artifact
+            .invoke(*optimized_function, &arguments)
+            .unwrap();
+        assert_eq!(
+            original_result,
+            ExecutionOutcome::Returned(vec![NativeScalar::I64(*expected)])
+        );
+        assert_eq!(optimized_result, original_result);
+    }
+}
+
 fn interpreted_heap_adder(
     module: &Loom::lir::LirModule,
     captured: i64,
