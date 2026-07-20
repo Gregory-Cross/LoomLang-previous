@@ -1,5 +1,8 @@
 use Loom::codegen::native_jit::{self, ExecutionOutcome, NativeScalar};
-use Loom::compiler::categorical_egraph::{CategoricalEGraphConfig, optimize_categorical_module};
+use Loom::compiler::categorical_egraph::{
+    CandidatePlanningReport, CategoricalEGraphConfig, PhysicalOptimizationProfile,
+    optimize_categorical_module, optimize_categorical_module_for_target,
+};
 use Loom::compiler::evidence::EvidenceErasedModule;
 use Loom::compiler::representation_classifier::{
     RepresentationClassifier, UnclassifiedMonoCatModule,
@@ -79,6 +82,16 @@ struct CaseReport {
     peak_egraph_classes: usize,
     certificate_steps: usize,
     fallback: Option<String>,
+    candidate_count: usize,
+    valid_candidate_count: usize,
+    physical_frontier_size: usize,
+    selected_candidate_hash: Option<u64>,
+    selected_candidate_index: usize,
+    selected_profile: PhysicalOptimizationProfile,
+    candidate_generation_micros: u128,
+    candidate_planning_micros: u128,
+    selection_micros: u128,
+    candidates: Vec<CandidatePlanningReport>,
     heap_allocations_original: usize,
     heap_allocations_optimized: usize,
     retains_original: usize,
@@ -141,8 +154,11 @@ fn run(arguments: BenchmarkArguments) {
 
     let optimize_start = Instant::now();
     eprintln!("optimizing categorical corpus");
-    let optimized = optimize_categorical_module(
+    let target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host();
+    let optimized = optimize_categorical_module_for_target(
         EvidenceErasedModule::validate(module).expect("valid evidence-erased corpus"),
+        &structures,
+        &target,
         &CategoricalEGraphConfig::default(),
     )
     .expect("categorical optimization");
@@ -279,6 +295,56 @@ fn run(arguments: BenchmarkArguments) {
                 .regions
                 .iter()
                 .find_map(|region| region.fallback.as_ref().map(|reason| format!("{reason:?}"))),
+            candidate_count: region_report
+                .regions
+                .iter()
+                .map(|region| region.candidate_count)
+                .sum(),
+            valid_candidate_count: region_report
+                .regions
+                .iter()
+                .map(|region| region.valid_candidate_count)
+                .sum(),
+            physical_frontier_size: region_report
+                .regions
+                .iter()
+                .map(|region| region.physical_frontier_size)
+                .sum(),
+            selected_candidate_hash: region_report
+                .regions
+                .iter()
+                .rev()
+                .find_map(|region| region.selected_candidate_hash),
+            selected_candidate_index: region_report
+                .regions
+                .last()
+                .map(|region| region.selected_candidate_index)
+                .unwrap_or_default(),
+            selected_profile: region_report
+                .regions
+                .last()
+                .map(|region| region.selected_profile)
+                .unwrap_or_default(),
+            candidate_generation_micros: region_report
+                .regions
+                .iter()
+                .map(|region| region.candidate_generation_micros)
+                .sum(),
+            candidate_planning_micros: region_report
+                .regions
+                .iter()
+                .map(|region| region.candidate_planning_micros)
+                .sum(),
+            selection_micros: region_report
+                .regions
+                .iter()
+                .map(|region| region.selection_micros)
+                .sum(),
+            candidates: region_report
+                .regions
+                .iter()
+                .flat_map(|region| region.candidates.clone())
+                .collect(),
             heap_allocations_original: original_audit.heap_allocations
                 + original_audit.heap_dictionary_allocations,
             heap_allocations_optimized: optimized_audit.heap_allocations
@@ -310,7 +376,7 @@ fn run(arguments: BenchmarkArguments) {
     let boundaries = boundary_corpus();
     let target = original_artifact.target().triple.0.clone();
     let report = BenchmarkReport {
-        schema_version: 2,
+        schema_version: 3,
         target,
         build_profile: if cfg!(debug_assertions) {
             "debug"

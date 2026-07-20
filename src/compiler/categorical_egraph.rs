@@ -10,6 +10,10 @@ pub struct CategoricalEGraphConfig {
     pub enabled: bool,
     #[cfg(feature = "categorical-egraph-pilot")]
     pub limits: crate::egraph::typed_pilot::SaturationLimits,
+    #[cfg(feature = "categorical-egraph-pilot")]
+    pub frontier: crate::egraph::typed_pilot::CandidateFrontierConfig,
+    #[cfg(feature = "categorical-egraph-pilot")]
+    pub physical_profile: PhysicalOptimizationProfile,
 }
 
 impl Default for CategoricalEGraphConfig {
@@ -18,8 +22,102 @@ impl Default for CategoricalEGraphConfig {
             enabled: cfg!(feature = "categorical-egraph-pilot"),
             #[cfg(feature = "categorical-egraph-pilot")]
             limits: crate::egraph::typed_pilot::SaturationLimits::default(),
+            #[cfg(feature = "categorical-egraph-pilot")]
+            frontier: crate::egraph::typed_pilot::CandidateFrontierConfig::default(),
+            #[cfg(feature = "categorical-egraph-pilot")]
+            physical_profile: PhysicalOptimizationProfile::Balanced,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhysicalOptimizationProfile {
+    #[default]
+    Balanced,
+    LowAllocation,
+    LowRcTraffic,
+    LowDispatch,
+    SmallCode,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct PhysicalPlanCost {
+    pub heap_allocations: u32,
+    pub heap_dictionary_allocations: u32,
+    pub stack_slots: u32,
+    pub stack_bytes: u32,
+    pub retains: u32,
+    pub releases: u32,
+    pub indirect_calls: u32,
+    pub branches: u32,
+    pub backend_instructions: u32,
+    pub managed_loads: u32,
+    pub categorical_nodes: u32,
+    pub stable_tiebreak: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct SemanticCandidateCost {
+    pub invalid: bool,
+    pub allocation_count: u32,
+    pub indirect_call_count: u32,
+    pub branch_count: u32,
+    pub primitive_cost: u64,
+    pub node_count: u32,
+    pub canonical_tiebreak: u64,
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+impl From<crate::egraph::typed_pilot::SemanticExtractionCost> for SemanticCandidateCost {
+    fn from(cost: crate::egraph::typed_pilot::SemanticExtractionCost) -> Self {
+        Self {
+            invalid: cost.invalid,
+            allocation_count: cost.allocation_count,
+            indirect_call_count: cost.indirect_call_count,
+            branch_count: cost.branch_count,
+            primitive_cost: cost.primitive_cost,
+            node_count: cost.node_count,
+            canonical_tiebreak: cost.canonical_tiebreak,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum CandidatePlanningFailure {
+    Materialization,
+    SignatureValidation,
+    CertificateReplay,
+    RepresentationClassification,
+    SsaLowering,
+    OwnershipValidation,
+    StorageLegalization,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct CandidatePlanningReport {
+    pub stable_hash: u64,
+    pub semantic_cost: SemanticCandidateCost,
+    pub physical_cost: Option<PhysicalPlanCost>,
+    pub failure: Option<CandidatePlanningFailure>,
+    pub selected: bool,
+    pub planning_micros: u128,
+    pub representation_cache_hits: Option<u64>,
+    pub layout_cache_hits: Option<u64>,
+    pub abi_cache_hits: Option<u64>,
+    pub representation_classification_micros: u128,
+    pub ssa_lowering_micros: u128,
+    pub ownership_validation_micros: u128,
+    pub storage_legalization_micros: u128,
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct CandidatePlanningTelemetry {
+    representation_classification_micros: u128,
+    ssa_lowering_micros: u128,
+    ownership_validation_micros: u128,
+    storage_legalization_micros: u128,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +143,16 @@ pub struct RegionOptimizationReport {
     pub elapsed_micros: u128,
     pub fallback: Option<RegionFallbackReason>,
     pub certificate_hash: Option<u64>,
+    pub candidate_count: usize,
+    pub valid_candidate_count: usize,
+    pub physical_frontier_size: usize,
+    pub selected_candidate_hash: Option<u64>,
+    pub selected_candidate_index: usize,
+    pub selected_profile: PhysicalOptimizationProfile,
+    pub candidate_generation_micros: u128,
+    pub candidate_planning_micros: u128,
+    pub selection_micros: u128,
+    pub candidates: Vec<CandidatePlanningReport>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -93,7 +201,7 @@ pub fn optimize_categorical_module(
 
     #[cfg(feature = "categorical-egraph-pilot")]
     {
-        optimize_enabled(module, config)
+        optimize_enabled(module, config, None)
     }
 
     #[cfg(not(feature = "categorical-egraph-pilot"))]
@@ -105,10 +213,55 @@ pub fn optimize_categorical_module(
     }
 }
 
+/// Runs the certified optimizer with the concrete structure and target context
+/// required to compare exact downstream physical plans. The semantic-only
+/// entry point remains available for phase-local tests, but production
+/// translation uses this boundary.
+pub fn optimize_categorical_module_for_target(
+    module: EvidenceErasedModule,
+    structures: &crate::structure_graph::StructureGraph,
+    target: &crate::compiler::target_layout::SelectedTarget,
+    config: &CategoricalEGraphConfig,
+) -> Result<EGraphOptimizedMonoCatModule, EGraphIntegrationError> {
+    let module = module.into_module();
+    if !config.enabled {
+        return Ok(EGraphOptimizedMonoCatModule {
+            module,
+            reports: SecondaryMap::new(),
+        });
+    }
+
+    #[cfg(feature = "categorical-egraph-pilot")]
+    {
+        optimize_enabled(
+            module,
+            config,
+            Some(PhysicalPlanningContext { structures, target }),
+        )
+    }
+
+    #[cfg(not(feature = "categorical-egraph-pilot"))]
+    {
+        let _ = (structures, target);
+        Ok(EGraphOptimizedMonoCatModule {
+            module,
+            reports: SecondaryMap::new(),
+        })
+    }
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+#[derive(Clone, Copy)]
+struct PhysicalPlanningContext<'a> {
+    structures: &'a crate::structure_graph::StructureGraph,
+    target: &'a crate::compiler::target_layout::SelectedTarget,
+}
+
 #[cfg(feature = "categorical-egraph-pilot")]
 fn optimize_enabled(
     original: MonoCatModule,
     config: &CategoricalEGraphConfig,
+    planning: Option<PhysicalPlanningContext<'_>>,
 ) -> Result<EGraphOptimizedMonoCatModule, EGraphIntegrationError> {
     use crate::compiler::primitive_semantics::{
         FloatSemantics, IntegerSemantics, PrimitiveEvaluationContext,
@@ -118,6 +271,7 @@ fn optimize_enabled(
         OptimizationEvidenceContext, RewriteCertificateChecker, TypedEGraphPilot,
     };
     use std::collections::{HashMap, HashSet};
+    use std::time::Instant;
 
     // Work against a clone. The original module is never mutated, which makes
     // every failure path a true transactional fallback.
@@ -170,114 +324,155 @@ fn optimize_enabled(
                     continue;
                 }
             };
-            let outcome = pilot.optimize(&source);
-            if outcome.report.fell_back {
-                function_report.regions.push(RegionOptimizationReport {
-                    original_root: region_root,
-                    replacement_root: None,
-                    original_nodes: outcome.report.original_nodes,
-                    optimized_nodes: outcome.report.optimized_nodes,
-                    peak_egraph_nodes: outcome.report.peak_egraph_nodes,
-                    peak_egraph_classes: outcome.report.peak_egraph_classes,
-                    certificate_steps: outcome.report.certificate_steps,
-                    elapsed_micros: outcome.report.elapsed.as_micros(),
-                    fallback: Some(RegionFallbackReason::ResourceLimit),
-                    certificate_hash: None,
-                });
-                continue;
-            }
-            if outcome.report.optimized_nodes >= outcome.report.original_nodes {
-                function_report.regions.push(RegionOptimizationReport {
-                    original_root: region_root,
-                    replacement_root: None,
-                    original_nodes: outcome.report.original_nodes,
-                    optimized_nodes: outcome.report.optimized_nodes,
-                    peak_egraph_nodes: outcome.report.peak_egraph_nodes,
-                    peak_egraph_classes: outcome.report.peak_egraph_classes,
-                    certificate_steps: outcome.report.certificate_steps,
-                    elapsed_micros: outcome.report.elapsed.as_micros(),
-                    fallback: Some(RegionFallbackReason::NoCostImprovement),
-                    certificate_hash: None,
-                });
-                continue;
-            }
-            if checker.verify(&source, &outcome.certificate).as_ref() != Ok(&outcome.region) {
-                function_report.regions.push(RegionOptimizationReport {
-                    original_root: region_root,
-                    replacement_root: None,
-                    original_nodes: outcome.report.original_nodes,
-                    optimized_nodes: outcome.report.optimized_nodes,
-                    peak_egraph_nodes: outcome.report.peak_egraph_nodes,
-                    peak_egraph_classes: outcome.report.peak_egraph_classes,
-                    certificate_steps: outcome.report.certificate_steps,
-                    elapsed_micros: outcome.report.elapsed.as_micros(),
-                    fallback: Some(RegionFallbackReason::CertificateRejected),
-                    certificate_hash: None,
-                });
+            let generation_start = Instant::now();
+            let frontier = pilot.candidate_frontier(&source, config.frontier);
+            let generation_elapsed = generation_start.elapsed();
+            if frontier.resource_limited {
+                let mut report = fallback_report(region_root, RegionFallbackReason::ResourceLimit);
+                report.original_nodes = source.root.node_count();
+                report.optimized_nodes = source.root.node_count();
+                report.candidate_count = 1;
+                report.valid_candidate_count = 1;
+                report.candidate_generation_micros = generation_elapsed.as_micros();
+                report.elapsed_micros = generation_elapsed.as_micros();
+                function_report.regions.push(report);
                 continue;
             }
 
             let anchor = ProvenanceSet::from_region(&original, region_root, &source);
-            let mut region_candidate = candidate.clone();
-            let replacement = match materialize_candidate(
-                &mut region_candidate,
-                &outcome.region.root,
-                region_root,
-                &anchor,
-            ) {
-                Ok(replacement) => replacement,
-                Err(_) => {
-                    function_report.regions.push(RegionOptimizationReport {
-                        original_root: region_root,
-                        replacement_root: None,
-                        original_nodes: outcome.report.original_nodes,
-                        optimized_nodes: outcome.report.optimized_nodes,
-                        peak_egraph_nodes: outcome.report.peak_egraph_nodes,
-                        peak_egraph_classes: outcome.report.peak_egraph_classes,
-                        certificate_steps: outcome.report.certificate_steps,
-                        elapsed_micros: outcome.report.elapsed.as_micros(),
-                        fallback: Some(RegionFallbackReason::CandidateValidationFailed),
-                        certificate_hash: None,
-                    });
-                    continue;
-                }
-            };
-            candidate = region_candidate;
-            replacements.insert(region_root, replacement);
-            function_report.regions.push(RegionOptimizationReport {
-                original_root: region_root,
-                replacement_root: Some(replacement),
-                original_nodes: outcome.report.original_nodes,
-                optimized_nodes: outcome.report.optimized_nodes,
-                peak_egraph_nodes: outcome.report.peak_egraph_nodes,
-                peak_egraph_classes: outcome.report.peak_egraph_classes,
-                certificate_steps: outcome.report.certificate_steps,
-                elapsed_micros: outcome.report.elapsed.as_micros(),
-                fallback: None,
-                certificate_hash: Some(outcome.certificate.target),
-            });
-        }
+            let mut semantic_candidates = Vec::with_capacity(1 + frontier.alternatives.len());
+            semantic_candidates.push(frontier.original);
+            semantic_candidates.extend(frontier.alternatives);
+            let mut reports_for_candidates = Vec::with_capacity(semantic_candidates.len());
+            let mut valid = Vec::<PlannedRegionCandidate>::new();
+            let planning_start = Instant::now();
 
-        if !replacements.is_empty() {
-            let rebuilt = rebuild_with_replacements(
-                &mut candidate,
-                &original,
-                root,
-                &replacements,
-                &mut HashMap::new(),
-            );
-            match rebuilt {
-                Ok(rebuilt) => candidate.definitions[definition].root = rebuilt,
-                Err(_) => {
-                    candidate = definition_snapshot.clone();
-                    for region in &mut function_report.regions {
-                        if region.replacement_root.take().is_some() {
-                            region.fallback = Some(RegionFallbackReason::CandidateValidationFailed);
-                            region.certificate_hash = None;
-                        }
+            for (candidate_index, semantic) in semantic_candidates.iter().enumerate() {
+                let candidate_start = Instant::now();
+                let planned = prepare_region_candidate(RegionCandidatePreparation {
+                    current: &candidate,
+                    original: &original,
+                    definition,
+                    definition_root: root,
+                    region_root,
+                    replacements: &replacements,
+                    semantic,
+                    source: &source,
+                    anchor: &anchor,
+                    checker: &checker,
+                    planning,
+                });
+                match planned {
+                    Ok(mut planned) => {
+                        planned.original_index = candidate_index;
+                        reports_for_candidates.push(CandidatePlanningReport {
+                            stable_hash: semantic.stable_hash.0,
+                            semantic_cost: semantic.semantic_cost.into(),
+                            physical_cost: planned.physical_cost,
+                            failure: None,
+                            selected: false,
+                            planning_micros: candidate_start.elapsed().as_micros(),
+                            representation_cache_hits: None,
+                            layout_cache_hits: None,
+                            abi_cache_hits: None,
+                            representation_classification_micros: planned
+                                .telemetry
+                                .representation_classification_micros,
+                            ssa_lowering_micros: planned.telemetry.ssa_lowering_micros,
+                            ownership_validation_micros: planned
+                                .telemetry
+                                .ownership_validation_micros,
+                            storage_legalization_micros: planned
+                                .telemetry
+                                .storage_legalization_micros,
+                        });
+                        valid.push(planned);
                     }
+                    Err(failure) => reports_for_candidates.push(CandidatePlanningReport {
+                        stable_hash: semantic.stable_hash.0,
+                        semantic_cost: semantic.semantic_cost.into(),
+                        physical_cost: None,
+                        failure: Some(failure),
+                        selected: false,
+                        planning_micros: candidate_start.elapsed().as_micros(),
+                        representation_cache_hits: None,
+                        layout_cache_hits: None,
+                        abi_cache_hits: None,
+                        representation_classification_micros: 0,
+                        ssa_lowering_micros: 0,
+                        ownership_validation_micros: 0,
+                        storage_legalization_micros: 0,
+                    }),
                 }
             }
+            let planning_elapsed = planning_start.elapsed();
+            let selection_start = Instant::now();
+            let physical_frontier = if planning.is_some() {
+                physical_pareto_frontier(&valid)
+            } else {
+                (0..valid.len()).collect()
+            };
+            let selected_valid = select_candidate(
+                &valid,
+                &physical_frontier,
+                config.physical_profile,
+                planning.is_some(),
+            );
+            let selection_elapsed = selection_start.elapsed();
+
+            let Some(selected_valid) = selected_valid else {
+                let mut report =
+                    fallback_report(region_root, RegionFallbackReason::CandidateValidationFailed);
+                report.original_nodes = source.root.node_count();
+                report.optimized_nodes = source.root.node_count();
+                report.candidate_count = semantic_candidates.len();
+                report.valid_candidate_count = valid.len();
+                report.physical_frontier_size = physical_frontier.len();
+                report.selected_profile = config.physical_profile;
+                report.candidate_generation_micros = generation_elapsed.as_micros();
+                report.candidate_planning_micros = planning_elapsed.as_micros();
+                report.selection_micros = selection_elapsed.as_micros();
+                report.elapsed_micros =
+                    (generation_elapsed + planning_elapsed + selection_elapsed).as_micros();
+                report.candidates = reports_for_candidates;
+                function_report.regions.push(report);
+                continue;
+            };
+            let selected = valid.swap_remove(selected_valid);
+            if let Some(report) = reports_for_candidates.get_mut(selected.original_index) {
+                report.selected = true;
+            }
+            let chose_original = selected.original_index == 0;
+            let replacement = selected.replacement;
+            if !chose_original {
+                candidate = selected.module;
+                if let Some(replacement) = replacement {
+                    replacements.insert(region_root, replacement);
+                }
+            }
+            function_report.regions.push(RegionOptimizationReport {
+                original_root: region_root,
+                replacement_root: if chose_original { None } else { replacement },
+                original_nodes: source.root.node_count(),
+                optimized_nodes: selected.semantic.expression.root.node_count(),
+                peak_egraph_nodes: frontier.peak_egraph_nodes,
+                peak_egraph_classes: frontier.peak_egraph_classes,
+                certificate_steps: selected.semantic.certificate.rewrites.len(),
+                elapsed_micros: (generation_elapsed + planning_elapsed + selection_elapsed)
+                    .as_micros(),
+                fallback: chose_original.then_some(RegionFallbackReason::NoCostImprovement),
+                certificate_hash: (!chose_original).then_some(selected.semantic.certificate.target),
+                candidate_count: semantic_candidates.len(),
+                valid_candidate_count: valid.len() + 1,
+                physical_frontier_size: physical_frontier.len(),
+                selected_candidate_hash: Some(selected.semantic.stable_hash.0),
+                selected_candidate_index: selected.original_index,
+                selected_profile: config.physical_profile,
+                candidate_generation_micros: generation_elapsed.as_micros(),
+                candidate_planning_micros: planning_elapsed.as_micros(),
+                selection_micros: selection_elapsed.as_micros(),
+                candidates: reports_for_candidates,
+            });
         }
         validate_transactional_fallback(
             &definition_snapshot,
@@ -294,8 +489,466 @@ fn optimize_enabled(
     })
 }
 
+#[cfg(feature = "categorical-egraph-pilot")]
+struct RegionCandidatePreparation<'a> {
+    current: &'a MonoCatModule,
+    original: &'a MonoCatModule,
+    definition: DefId,
+    definition_root: MonoCatId,
+    region_root: MonoCatId,
+    replacements: &'a std::collections::HashMap<MonoCatId, MonoCatId>,
+    semantic: &'a crate::egraph::typed_pilot::CategoricalCandidate,
+    source: &'a crate::egraph::typed_pilot::ValidatedCatRegion,
+    anchor: &'a ProvenanceSet,
+    checker: &'a crate::egraph::typed_pilot::RewriteCertificateChecker<'a>,
+    planning: Option<PhysicalPlanningContext<'a>>,
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+struct PlannedRegionCandidate {
+    original_index: usize,
+    semantic: crate::egraph::typed_pilot::CategoricalCandidate,
+    module: MonoCatModule,
+    replacement: Option<MonoCatId>,
+    physical_cost: Option<PhysicalPlanCost>,
+    telemetry: CandidatePlanningTelemetry,
+}
+
+/// Implements `impl:OPT-CANDIDATE-TRANSACTION`.
+/// Requirements: `OPT-CANDIDATE-TRANSACTION-001`.
+#[cfg(feature = "categorical-egraph-pilot")]
+fn prepare_region_candidate(
+    input: RegionCandidatePreparation<'_>,
+) -> Result<PlannedRegionCandidate, CandidatePlanningFailure> {
+    if input
+        .checker
+        .verify(input.source, &input.semantic.certificate)
+        .as_ref()
+        != Ok(&input.semantic.expression)
+    {
+        return Err(CandidatePlanningFailure::CertificateReplay);
+    }
+    input
+        .semantic
+        .expression
+        .validate()
+        .map_err(|_| CandidatePlanningFailure::SignatureValidation)?;
+    if input.semantic.expression.root.data.signature != input.source.root.data.signature {
+        return Err(CandidatePlanningFailure::SignatureValidation);
+    }
+
+    let is_original = input.semantic.stable_hash.0 == input.source.root.stable_hash();
+    let mut temporary = input.current.clone();
+    let replacement = if is_original {
+        None
+    } else {
+        let replacement = materialize_candidate(
+            &mut temporary,
+            &input.semantic.expression.root,
+            input.region_root,
+            input.anchor,
+        )
+        .map_err(|_| CandidatePlanningFailure::Materialization)?;
+        let mut replacements = input.replacements.clone();
+        replacements.insert(input.region_root, replacement);
+        let rebuilt = rebuild_with_replacements(
+            &mut temporary,
+            input.original,
+            input.definition_root,
+            &replacements,
+            &mut std::collections::HashMap::new(),
+        )
+        .map_err(|_| CandidatePlanningFailure::Materialization)?;
+        temporary.definitions[input.definition].root = rebuilt;
+        Some(replacement)
+    };
+
+    let (physical_cost, telemetry) = match input.planning {
+        Some(planning) => {
+            let planned = plan_candidate(
+                &temporary,
+                input.definition,
+                &input.semantic.expression,
+                input.semantic.stable_hash.0,
+                planning,
+            )?;
+            (Some(planned.0), planned.1)
+        }
+        None => (None, CandidatePlanningTelemetry::default()),
+    };
+    Ok(PlannedRegionCandidate {
+        original_index: 0,
+        semantic: input.semantic.clone(),
+        module: temporary,
+        replacement,
+        physical_cost,
+        telemetry,
+    })
+}
+
+/// Implements `impl:OPT-PHYSICAL-PLANNING`.
+/// Implements `impl:OPT-PHYSICAL-PLANNING-VALIDATOR`.
+/// Requirements: `OPT-PHYSICAL-PLANNING-001`.
+#[cfg(feature = "categorical-egraph-pilot")]
+fn plan_candidate(
+    module: &MonoCatModule,
+    definition: DefId,
+    expression: &crate::egraph::typed_pilot::ValidatedCatRegion,
+    stable_hash: u64,
+    planning: PhysicalPlanningContext<'_>,
+) -> Result<(PhysicalPlanCost, CandidatePlanningTelemetry), CandidatePlanningFailure> {
+    use crate::compiler::callable_materialization::CallableMaterialization;
+    use crate::compiler::effect_audit::EffectAudit;
+    use crate::compiler::representation_classifier::{
+        RepresentationClassifier, SignedMonoCatModule,
+    };
+    use crate::lir::backend_legal::{BackendInstruction, BackendTerminator};
+    use crate::lir::function::FunctionOrigin;
+
+    let materialized = CallableMaterialization::run_optimized(EGraphOptimizedMonoCatModule {
+        module: module.clone(),
+        reports: SecondaryMap::new(),
+    })
+    .map_err(|_| CandidatePlanningFailure::SignatureValidation)?;
+    let audited = EffectAudit::run(materialized)
+        .map_err(|_| CandidatePlanningFailure::SignatureValidation)?;
+    let classification_start = std::time::Instant::now();
+    let signed = SignedMonoCatModule::try_new_for_target(
+        audited,
+        planning.structures.clone(),
+        planning.target.clone(),
+    )
+    .map_err(|_| CandidatePlanningFailure::SignatureValidation)?;
+    let lowerable = RepresentationClassifier::classify(signed)
+        .map_err(|_| CandidatePlanningFailure::RepresentationClassification)?;
+    let representation_classification_micros = classification_start.elapsed().as_micros();
+    let ssa_start = std::time::Instant::now();
+    let lir = crate::compiler::ssa_lowerer::SSALowerer::lower(lowerable)
+        .map_err(|_| CandidatePlanningFailure::SsaLowering)?;
+    let ssa_lowering_micros = ssa_start.elapsed().as_micros();
+    let ownership_start = std::time::Instant::now();
+    let validated = crate::lir::validated::OwnershipValidatedLirModule::validate(lir)
+        .map_err(|_| CandidatePlanningFailure::OwnershipValidation)?;
+    let ownership_validation_micros = ownership_start.elapsed().as_micros();
+    let storage_start = std::time::Instant::now();
+    let legal = crate::compiler::storage_legalizer::legalize_storage(validated, planning.target)
+        .map_err(|_| CandidatePlanningFailure::StorageLegalization)?;
+    legal
+        .validate_for_target(planning.target)
+        .map_err(|_| CandidatePlanningFailure::StorageLegalization)?;
+    let storage_legalization_micros = storage_start.elapsed().as_micros();
+
+    let mut cost = PhysicalPlanCost {
+        categorical_nodes: expression.root.node_count().try_into().unwrap_or(u32::MAX),
+        stable_tiebreak: stable_hash,
+        ..PhysicalPlanCost::default()
+    };
+    for (function_id, function) in legal.functions.iter() {
+        if function.origin != FunctionOrigin::Source(definition) {
+            continue;
+        }
+        cost.backend_instructions = cost
+            .backend_instructions
+            .saturating_add(function.instructions.len().try_into().unwrap_or(u32::MAX));
+        for (_, instruction) in function.instructions.iter() {
+            match &instruction.operation {
+                BackendInstruction::AllocateEnvironment { .. } => {
+                    cost.heap_allocations = cost.heap_allocations.saturating_add(1)
+                }
+                BackendInstruction::AllocateHeapDictionary { .. } => {
+                    cost.heap_dictionary_allocations =
+                        cost.heap_dictionary_allocations.saturating_add(1)
+                }
+                BackendInstruction::Retain { .. } => cost.retains = cost.retains.saturating_add(1),
+                BackendInstruction::Release { .. } => {
+                    cost.releases = cost.releases.saturating_add(1)
+                }
+                BackendInstruction::CallIndirect { .. } => {
+                    cost.indirect_calls = cost.indirect_calls.saturating_add(1)
+                }
+                BackendInstruction::LoadDictionaryMethod { .. } => {
+                    cost.managed_loads = cost.managed_loads.saturating_add(2)
+                }
+                BackendInstruction::LoadEnvironmentField { .. }
+                | BackendInstruction::TakeOwnedCaptureForDrop { .. }
+                | BackendInstruction::TakeOwnedSumFieldForDrop { .. }
+                | BackendInstruction::TakeOwnedDictionaryFieldForDrop { .. } => {
+                    cost.managed_loads = cost.managed_loads.saturating_add(1)
+                }
+                _ => {}
+            }
+        }
+        for (_, block) in function.blocks.iter() {
+            if matches!(
+                block.terminator,
+                Some(BackendTerminator::Branch { .. } | BackendTerminator::Switch { .. })
+            ) {
+                cost.branches = cost.branches.saturating_add(1);
+            }
+        }
+        if let Some(frame) = legal.frame_plans.get(function_id).and_then(Option::as_ref) {
+            for (_, slot) in frame.slots.iter() {
+                if let Some(slot) = slot {
+                    cost.stack_slots = cost.stack_slots.saturating_add(1);
+                    cost.stack_bytes = cost.stack_bytes.saturating_add(slot.size);
+                }
+            }
+            for (_, slot) in frame.dictionary_slots.iter() {
+                if let Some(slot) = slot {
+                    cost.stack_slots = cost.stack_slots.saturating_add(1);
+                    cost.stack_bytes = cost.stack_bytes.saturating_add(slot.size);
+                }
+            }
+        }
+    }
+    Ok((
+        cost,
+        CandidatePlanningTelemetry {
+            representation_classification_micros,
+            ssa_lowering_micros,
+            ownership_validation_micros,
+            storage_legalization_micros,
+        },
+    ))
+}
+
+/// Implements `impl:OPT-PHYSICAL-SELECTION-VALIDATOR`.
+/// Requirements: `OPT-PHYSICAL-SELECTION-001`.
+#[cfg(feature = "categorical-egraph-pilot")]
+fn physical_pareto_frontier(candidates: &[PlannedRegionCandidate]) -> Vec<usize> {
+    let mut frontier = candidates
+        .iter()
+        .enumerate()
+        .filter(|(_, candidate)| candidate.physical_cost.is_some())
+        .filter(|(index, candidate)| {
+            let cost = candidate.physical_cost.expect("filtered physical cost");
+            !candidates.iter().enumerate().any(|(other_index, other)| {
+                other_index != *index
+                    && other
+                        .physical_cost
+                        .is_some_and(|other_cost| physically_dominates(other_cost, cost))
+            })
+        })
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    frontier.sort_by_key(|index| candidates[*index].semantic.stable_hash);
+    frontier
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+fn physically_dominates(left: PhysicalPlanCost, right: PhysicalPlanCost) -> bool {
+    let left_values = physical_coordinates(left);
+    let right_values = physical_coordinates(right);
+    left_values
+        .iter()
+        .zip(&right_values)
+        .all(|(left, right)| left <= right)
+        && left_values
+            .iter()
+            .zip(&right_values)
+            .any(|(left, right)| left < right)
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+fn physical_coordinates(cost: PhysicalPlanCost) -> [u64; 11] {
+    [
+        u64::from(cost.heap_allocations),
+        u64::from(cost.heap_dictionary_allocations),
+        u64::from(cost.stack_slots),
+        u64::from(cost.stack_bytes),
+        u64::from(cost.retains),
+        u64::from(cost.releases),
+        u64::from(cost.indirect_calls),
+        u64::from(cost.branches),
+        u64::from(cost.backend_instructions),
+        u64::from(cost.managed_loads),
+        u64::from(cost.categorical_nodes),
+    ]
+}
+
+/// Implements `impl:OPT-PHYSICAL-SELECTION`.
+/// Requirements: `OPT-PHYSICAL-SELECTION-001`.
+#[cfg(feature = "categorical-egraph-pilot")]
+fn select_candidate(
+    candidates: &[PlannedRegionCandidate],
+    frontier: &[usize],
+    profile: PhysicalOptimizationProfile,
+    use_physical_cost: bool,
+) -> Option<usize> {
+    let original = candidates
+        .iter()
+        .position(|candidate| candidate.original_index == 0)?;
+    let mut eligible = if use_physical_cost {
+        frontier.to_vec()
+    } else {
+        (0..candidates.len()).collect()
+    };
+    eligible.sort_by(|left, right| {
+        if use_physical_cost {
+            compare_physical(
+                candidates[*left].physical_cost.expect("physical candidate"),
+                candidates[*right]
+                    .physical_cost
+                    .expect("physical candidate"),
+                profile,
+            )
+        } else {
+            candidates[*left]
+                .semantic
+                .semantic_cost
+                .cmp(&candidates[*right].semantic.semantic_cost)
+        }
+    });
+    let best = *eligible.first()?;
+    let strictly_better = if use_physical_cost {
+        compare_physical_quality(
+            candidates[best].physical_cost?,
+            candidates[original].physical_cost?,
+            profile,
+        ) == std::cmp::Ordering::Less
+    } else {
+        candidates[best].semantic.semantic_cost < candidates[original].semantic.semantic_cost
+    };
+    Some(if strictly_better { best } else { original })
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+fn compare_physical_quality(
+    mut left: PhysicalPlanCost,
+    mut right: PhysicalPlanCost,
+    profile: PhysicalOptimizationProfile,
+) -> std::cmp::Ordering {
+    // The stable hash makes selection deterministic among equally good
+    // alternatives; it is not itself a physical improvement over candidate
+    // zero.
+    left.stable_tiebreak = 0;
+    right.stable_tiebreak = 0;
+    compare_physical(left, right, profile)
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+fn compare_physical(
+    left: PhysicalPlanCost,
+    right: PhysicalPlanCost,
+    profile: PhysicalOptimizationProfile,
+) -> std::cmp::Ordering {
+    fn rc(cost: PhysicalPlanCost) -> u32 {
+        cost.retains.saturating_add(cost.releases)
+    }
+    fn heaps(cost: PhysicalPlanCost) -> u32 {
+        cost.heap_allocations
+            .saturating_add(cost.heap_dictionary_allocations)
+    }
+    let left_key = match profile {
+        PhysicalOptimizationProfile::Balanced => [
+            u64::from(heaps(left)),
+            u64::from(rc(left)),
+            u64::from(left.indirect_calls),
+            u64::from(left.backend_instructions),
+            u64::from(left.branches),
+            u64::from(left.stack_bytes),
+            u64::from(left.categorical_nodes),
+            left.stable_tiebreak,
+        ],
+        PhysicalOptimizationProfile::LowAllocation => [
+            u64::from(heaps(left)),
+            u64::from(left.stack_bytes),
+            u64::from(rc(left)),
+            u64::from(left.backend_instructions),
+            u64::from(left.indirect_calls),
+            u64::from(left.branches),
+            u64::from(left.categorical_nodes),
+            left.stable_tiebreak,
+        ],
+        PhysicalOptimizationProfile::LowRcTraffic => [
+            u64::from(rc(left)),
+            u64::from(heaps(left)),
+            u64::from(left.managed_loads),
+            u64::from(left.backend_instructions),
+            u64::from(left.indirect_calls),
+            u64::from(left.branches),
+            u64::from(left.categorical_nodes),
+            left.stable_tiebreak,
+        ],
+        PhysicalOptimizationProfile::LowDispatch => [
+            u64::from(left.indirect_calls),
+            u64::from(left.branches),
+            u64::from(heaps(left)),
+            u64::from(rc(left)),
+            u64::from(left.backend_instructions),
+            u64::from(left.stack_bytes),
+            u64::from(left.categorical_nodes),
+            left.stable_tiebreak,
+        ],
+        PhysicalOptimizationProfile::SmallCode => [
+            u64::from(left.backend_instructions),
+            u64::from(left.categorical_nodes),
+            u64::from(left.branches),
+            u64::from(left.indirect_calls),
+            u64::from(heaps(left)),
+            u64::from(rc(left)),
+            u64::from(left.stack_bytes),
+            left.stable_tiebreak,
+        ],
+    };
+    let right_key = match profile {
+        PhysicalOptimizationProfile::Balanced => [
+            u64::from(heaps(right)),
+            u64::from(rc(right)),
+            u64::from(right.indirect_calls),
+            u64::from(right.backend_instructions),
+            u64::from(right.branches),
+            u64::from(right.stack_bytes),
+            u64::from(right.categorical_nodes),
+            right.stable_tiebreak,
+        ],
+        PhysicalOptimizationProfile::LowAllocation => [
+            u64::from(heaps(right)),
+            u64::from(right.stack_bytes),
+            u64::from(rc(right)),
+            u64::from(right.backend_instructions),
+            u64::from(right.indirect_calls),
+            u64::from(right.branches),
+            u64::from(right.categorical_nodes),
+            right.stable_tiebreak,
+        ],
+        PhysicalOptimizationProfile::LowRcTraffic => [
+            u64::from(rc(right)),
+            u64::from(heaps(right)),
+            u64::from(right.managed_loads),
+            u64::from(right.backend_instructions),
+            u64::from(right.indirect_calls),
+            u64::from(right.branches),
+            u64::from(right.categorical_nodes),
+            right.stable_tiebreak,
+        ],
+        PhysicalOptimizationProfile::LowDispatch => [
+            u64::from(right.indirect_calls),
+            u64::from(right.branches),
+            u64::from(heaps(right)),
+            u64::from(rc(right)),
+            u64::from(right.backend_instructions),
+            u64::from(right.stack_bytes),
+            u64::from(right.categorical_nodes),
+            right.stable_tiebreak,
+        ],
+        PhysicalOptimizationProfile::SmallCode => [
+            u64::from(right.backend_instructions),
+            u64::from(right.categorical_nodes),
+            u64::from(right.branches),
+            u64::from(right.indirect_calls),
+            u64::from(heaps(right)),
+            u64::from(rc(right)),
+            u64::from(right.stack_bytes),
+            right.stable_tiebreak,
+        ],
+    };
+    left_key.cmp(&right_key)
+}
+
 /// Implements `impl:OPT-FALLBACK-VALIDATOR`.
-/// Requirements: `OPT-FALLBACK-001`.
+/// Implements `impl:OPT-CANDIDATE-TRANSACTION-VALIDATOR`.
+/// Requirements: `OPT-FALLBACK-001`, `OPT-CANDIDATE-TRANSACTION-001`.
 #[cfg(feature = "categorical-egraph-pilot")]
 fn validate_transactional_fallback(
     snapshot: &MonoCatModule,
@@ -358,6 +1011,16 @@ fn fallback_report(root: MonoCatId, reason: RegionFallbackReason) -> RegionOptim
         elapsed_micros: 0,
         fallback: Some(reason),
         certificate_hash: None,
+        candidate_count: 0,
+        valid_candidate_count: 0,
+        physical_frontier_size: 0,
+        selected_candidate_hash: None,
+        selected_candidate_index: 0,
+        selected_profile: PhysicalOptimizationProfile::Balanced,
+        candidate_generation_micros: 0,
+        candidate_planning_micros: 0,
+        selection_micros: 0,
+        candidates: Vec::new(),
     }
 }
 
@@ -727,6 +1390,7 @@ mod tests {
     use crate::pcg::module::{DefinitionKind, MonoCatDefinition};
     use crate::pcg::mono_cat_node::MonoCatNode;
     use crate::pcg::primitive::PrimitiveId;
+    use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
     use cranelift_entity::EntityRef;
     use std::time::Duration;
 
@@ -741,11 +1405,25 @@ mod tests {
             },
             SourceAnchor::Synthetic,
         );
-        let identity = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let multiply = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::I64Mul,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let fanout = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: primitive,
+                right: multiply,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let fst = graph.add_node(MonoCatNode::CatFst, SourceAnchor::Synthetic);
         let root = graph.add_node(
             MonoCatNode::CatCompose {
-                outer: identity,
-                inner: primitive,
+                outer: fst,
+                inner: fanout,
             },
             SourceAnchor::Synthetic,
         );
@@ -754,9 +1432,17 @@ mod tests {
             source: pair,
             target: i64_structure,
         });
-        module.node_signatures[identity] = Some(ConcreteMorphismSignature {
-            source: i64_structure,
+        module.node_signatures[multiply] = Some(ConcreteMorphismSignature {
+            source: pair,
             target: i64_structure,
+        });
+        module.node_signatures[fst] = Some(ConcreteMorphismSignature {
+            source: pair,
+            target: i64_structure,
+        });
+        module.node_signatures[fanout] = Some(ConcreteMorphismSignature {
+            source: pair,
+            target: pair,
         });
         module.node_signatures[root] = Some(ConcreteMorphismSignature {
             source: pair,
@@ -774,6 +1460,18 @@ mod tests {
             provenance: SourceAnchor::Synthetic,
         });
         (module, definition, root)
+    }
+
+    fn reducible_structures() -> StructureGraph {
+        let mut structures = StructureGraph::new();
+        let pair = structures.nodes.push(ConcreteStructure::Unit);
+        let i64_structure = structures
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        structures.nodes[pair] = ConcreteStructure::Product {
+            fields: smallvec::smallvec![i64_structure, i64_structure],
+        };
+        structures
     }
 
     #[test]
@@ -814,6 +1512,7 @@ mod tests {
             &CategoricalEGraphConfig {
                 enabled: false,
                 limits: SaturationLimits::default(),
+                ..CategoricalEGraphConfig::default()
             },
         )
         .unwrap();
@@ -834,6 +1533,7 @@ mod tests {
                     time_limit: Duration::ZERO,
                     memory_limit_bytes: 0,
                 },
+                ..CategoricalEGraphConfig::default()
             },
         )
         .unwrap();
@@ -890,6 +1590,157 @@ mod tests {
                 .regions
                 .iter()
                 .all(|region| region.replacement_root.is_none())
+        );
+    }
+
+    #[test]
+    fn exact_physical_planning_selects_lower_backend_instruction_candidate() {
+        let (module, definition, _) = reducible_module();
+        let optimized = optimize_categorical_module_for_target(
+            EvidenceErasedModule::validate(module).unwrap(),
+            &reducible_structures(),
+            &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+            &CategoricalEGraphConfig::default(),
+        )
+        .unwrap();
+        let region = &optimized.reports[definition].as_ref().unwrap().regions[0];
+        assert_eq!(region.candidate_count, 2);
+        assert_eq!(region.valid_candidate_count, 2);
+        assert_eq!(region.physical_frontier_size, 1);
+        assert_eq!(region.selected_candidate_index, 1);
+        let original = region.candidates[0].physical_cost.unwrap();
+        let selected = region.candidates[region.selected_candidate_index]
+            .physical_cost
+            .unwrap();
+        assert!(
+            selected.backend_instructions < original.backend_instructions,
+            "original={original:?}, selected={selected:?}, region={region:?}"
+        );
+        assert!(region.candidates[region.selected_candidate_index].selected);
+    }
+
+    #[test]
+    fn physical_selection_is_deterministic_across_repeated_compilation() {
+        let (module, definition, root) = reducible_module();
+        let compile = || {
+            optimize_categorical_module_for_target(
+                EvidenceErasedModule::validate(module.clone()).unwrap(),
+                &reducible_structures(),
+                &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+                &CategoricalEGraphConfig::default(),
+            )
+            .unwrap()
+        };
+        let first = compile();
+        let second = compile();
+        let first_report = &first.reports[definition].as_ref().unwrap().regions[0];
+        let second_report = &second.reports[definition].as_ref().unwrap().regions[0];
+        assert_eq!(
+            first_report.selected_candidate_hash,
+            second_report.selected_candidate_hash
+        );
+        assert_eq!(first_report.selected_candidate_index, 1);
+        assert_ne!(first.module().definitions[definition].root, root);
+        assert_eq!(
+            first_report
+                .candidates
+                .iter()
+                .map(|candidate| (candidate.stable_hash, candidate.physical_cost))
+                .collect::<Vec<_>>(),
+            second_report
+                .candidates
+                .iter()
+                .map(|candidate| (candidate.stable_hash, candidate.physical_cost))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn failed_candidate_materialization_cannot_mutate_live_module() {
+        use crate::egraph::typed_pilot::{PilotExpr, PilotOp};
+        let (module, _, root) = reducible_module();
+        let source = convert_region(&module, root).unwrap();
+        let unsupported = PilotExpr::node(
+            PilotOp::PrimitiveApplication {
+                primitive: PrimitiveId::I64Add,
+                model: None,
+            },
+            source.root.data,
+            vec![source.root.clone()],
+        );
+        let anchor = ProvenanceSet::from_region(&module, root, &source);
+        let live_nodes = module.graph.node_count();
+        let live_root = module.definitions[DefId::new(0)].root;
+        let mut temporary = module.clone();
+        assert!(materialize_candidate(&mut temporary, &unsupported, root, &anchor).is_err());
+        assert_eq!(module.graph.node_count(), live_nodes);
+        assert_eq!(module.definitions[DefId::new(0)].root, live_root);
+    }
+
+    #[test]
+    fn downstream_candidate_failure_retains_original_module() {
+        let (module, definition, root) = reducible_module();
+        let optimized = optimize_categorical_module_for_target(
+            EvidenceErasedModule::validate(module.clone()).unwrap(),
+            &StructureGraph::new(),
+            &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+            &CategoricalEGraphConfig::default(),
+        )
+        .unwrap();
+        let region = &optimized.reports[definition].as_ref().unwrap().regions[0];
+        assert_eq!(optimized.module().definitions[definition].root, root);
+        assert_eq!(
+            optimized.module().graph.node_count(),
+            module.graph.node_count()
+        );
+        assert_eq!(region.valid_candidate_count, 0);
+        assert!(
+            region
+                .candidates
+                .iter()
+                .all(|candidate| candidate.failure.is_some())
+        );
+    }
+
+    #[test]
+    fn physical_pareto_selection_uses_complete_cost_vector() {
+        let left = PhysicalPlanCost {
+            heap_allocations: 1,
+            backend_instructions: 2,
+            stable_tiebreak: 1,
+            ..PhysicalPlanCost::default()
+        };
+        let right = PhysicalPlanCost {
+            heap_allocations: 0,
+            backend_instructions: 3,
+            stable_tiebreak: 2,
+            ..PhysicalPlanCost::default()
+        };
+        assert!(!physically_dominates(left, right));
+        assert!(!physically_dominates(right, left));
+        assert_eq!(
+            compare_physical(left, right, PhysicalOptimizationProfile::Balanced),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(
+            compare_physical(left, right, PhysicalOptimizationProfile::SmallCode),
+            std::cmp::Ordering::Less
+        );
+    }
+
+    #[test]
+    fn original_wins_when_only_stable_tiebreak_differs() {
+        let original = PhysicalPlanCost {
+            stable_tiebreak: u64::MAX,
+            ..PhysicalPlanCost::default()
+        };
+        let alternative = PhysicalPlanCost {
+            stable_tiebreak: 0,
+            ..PhysicalPlanCost::default()
+        };
+        assert_eq!(
+            compare_physical_quality(alternative, original, PhysicalOptimizationProfile::Balanced,),
+            std::cmp::Ordering::Equal
         );
     }
 }

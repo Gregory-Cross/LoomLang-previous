@@ -12,7 +12,7 @@ use crate::compiler::primitive_semantics::{
 use crate::pcg::ids::{CallableEntrySignatureId, EvidenceId, ModelId, StructureId};
 use crate::pcg::primitive::PrimitiveId;
 use egg::{Analysis, DidMerge, EGraph, Id, Language};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
@@ -355,6 +355,44 @@ pub struct ExtractionCost {
     pub canonical_tiebreak: u64,
 }
 
+pub type SemanticExtractionCost = ExtractionCost;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct StableCategoricalHash(pub u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CandidateFrontierConfig {
+    pub maximum_candidates: usize,
+}
+
+impl Default for CandidateFrontierConfig {
+    fn default() -> Self {
+        Self {
+            maximum_candidates: 4,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CategoricalCandidate {
+    pub stable_hash: StableCategoricalHash,
+    pub expression: ValidatedCatRegion,
+    pub semantic_cost: SemanticExtractionCost,
+    pub certificate: OptimizationCertificate,
+    pub provenance: ProvenanceSetId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CategoricalCandidateFrontier {
+    pub original: CategoricalCandidate,
+    pub alternatives: Vec<CategoricalCandidate>,
+    pub generated_candidates: usize,
+    pub peak_egraph_nodes: usize,
+    pub peak_egraph_classes: usize,
+    pub resource_limited: bool,
+    pub elapsed: Duration,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PilotReport {
     pub original_nodes: usize,
@@ -381,6 +419,158 @@ pub struct TypedEGraphPilot {
 }
 
 impl TypedEGraphPilot {
+    /// Implements `impl:OPT-CANDIDATE-FRONTIER`.
+    /// Requirements: `OPT-CANDIDATE-FRONTIER-001`.
+    /// Produces a bounded deterministic frontier of independently replayable
+    /// candidates. Candidate zero is always the original expression. This is
+    /// a local certified frontier under the pilot's current rules and limits;
+    /// it is not claimed to be globally complete or globally optimal.
+    pub fn candidate_frontier(
+        &self,
+        original: &ValidatedCatRegion,
+        config: CandidateFrontierConfig,
+    ) -> CategoricalCandidateFrontier {
+        let start = Instant::now();
+        let maximum_candidates = config.maximum_candidates.clamp(1, 4);
+        let original_candidate = categorical_candidate(
+            original,
+            OptimizationCertificate {
+                source: original.root.stable_hash(),
+                target: original.root.stable_hash(),
+                rewrites: Vec::new(),
+            },
+        );
+        let original_nodes = original.root.node_count();
+        if original.validate().is_err()
+            || self.exceeds_limits(original_nodes, original_nodes, start)
+        {
+            return CategoricalCandidateFrontier {
+                original: original_candidate,
+                alternatives: Vec::new(),
+                generated_candidates: 1,
+                peak_egraph_nodes: 0,
+                peak_egraph_classes: 0,
+                resource_limited: true,
+                elapsed: start.elapsed(),
+            };
+        }
+
+        let mut discovered = BTreeMap::new();
+        discovered.insert(original_candidate.stable_hash, original_candidate.clone());
+        let mut queue = VecDeque::from([original_candidate.clone()]);
+        let mut egraph = EGraph::<CatENode, CatAnalysis>::default();
+        let original_eclass = add_expr(&mut egraph, &original.root);
+        let mut peak_egraph_nodes = egraph.total_number_of_nodes();
+        let mut peak_egraph_classes = egraph.number_of_classes();
+        let mut expansions = 0usize;
+        let mut resource_limited = false;
+
+        while let Some(candidate) = queue.pop_front() {
+            if candidate.certificate.rewrites.len() >= self.limits.iteration_limit {
+                continue;
+            }
+            if self.exceeds_limits(
+                original_nodes,
+                candidate.expression.root.node_count(),
+                start,
+            ) || discovered.len() >= self.limits.node_limit
+                || egraph.total_number_of_nodes() >= self.limits.node_limit
+                || egraph
+                    .total_number_of_nodes()
+                    .saturating_mul(std::mem::size_of::<CatENode>())
+                    > self.limits.memory_limit_bytes
+            {
+                resource_limited = true;
+                break;
+            }
+            let alternatives = rewrite_alternatives_once(&candidate.expression.root, self);
+            expansions = expansions.saturating_add(alternatives.len());
+            for (expression, step) in alternatives {
+                if self.exceeds_limits(original_nodes, expression.node_count(), start) {
+                    resource_limited = true;
+                    break;
+                }
+                let mut rewrites = candidate.certificate.rewrites.clone();
+                rewrites.push(step);
+                let certificate = OptimizationCertificate {
+                    source: original.root.stable_hash(),
+                    target: expression.stable_hash(),
+                    rewrites,
+                };
+                let region = ValidatedCatRegion {
+                    root: expression,
+                    recursive: false,
+                };
+                if replay_certificate(original, &certificate, self).as_ref() != Ok(&region) {
+                    continue;
+                }
+                let candidate = categorical_candidate(&region, certificate);
+                if discovered.contains_key(&candidate.stable_hash) {
+                    continue;
+                }
+                let candidate_eclass = add_expr(&mut egraph, &candidate.expression.root);
+                if try_union_typed(&mut egraph, original_eclass, candidate_eclass).is_err() {
+                    continue;
+                }
+                egraph.rebuild();
+                peak_egraph_nodes = peak_egraph_nodes.max(egraph.total_number_of_nodes());
+                peak_egraph_classes = peak_egraph_classes.max(egraph.number_of_classes());
+                discovered.insert(candidate.stable_hash, candidate.clone());
+                queue.push_back(candidate);
+            }
+            if resource_limited {
+                break;
+            }
+        }
+
+        if resource_limited {
+            return CategoricalCandidateFrontier {
+                original: original_candidate,
+                alternatives: Vec::new(),
+                generated_candidates: discovered.len().max(expansions),
+                peak_egraph_nodes,
+                peak_egraph_classes,
+                resource_limited: true,
+                elapsed: start.elapsed(),
+            };
+        }
+
+        let mut alternatives = discovered
+            .into_values()
+            .filter(|candidate| candidate.stable_hash != original_candidate.stable_hash)
+            .collect::<Vec<_>>();
+        alternatives.sort_by_key(|candidate| (candidate.semantic_cost, candidate.stable_hash));
+        alternatives.truncate(maximum_candidates.saturating_sub(1));
+        let frontier = CategoricalCandidateFrontier {
+            original: original_candidate,
+            alternatives,
+            generated_candidates: expansions.saturating_add(1),
+            peak_egraph_nodes,
+            peak_egraph_classes,
+            resource_limited: false,
+            elapsed: start.elapsed(),
+        };
+        if validate_candidate_frontier(original, &frontier, self, maximum_candidates).is_err() {
+            return CategoricalCandidateFrontier {
+                original: categorical_candidate(
+                    original,
+                    OptimizationCertificate {
+                        source: original.root.stable_hash(),
+                        target: original.root.stable_hash(),
+                        rewrites: Vec::new(),
+                    },
+                ),
+                alternatives: Vec::new(),
+                generated_candidates: frontier.generated_candidates,
+                peak_egraph_nodes: frontier.peak_egraph_nodes,
+                peak_egraph_classes: frontier.peak_egraph_classes,
+                resource_limited: true,
+                elapsed: start.elapsed(),
+            };
+        }
+        frontier
+    }
+
     pub fn optimize(&self, original: &ValidatedCatRegion) -> PilotOutcome {
         let start = Instant::now();
         let original_nodes = original.root.node_count();
@@ -491,6 +681,54 @@ impl TypedEGraphPilot {
     }
 }
 
+/// Implements `impl:OPT-CANDIDATE-FRONTIER-VALIDATOR`.
+/// Requirements: `OPT-CANDIDATE-FRONTIER-001`.
+fn validate_candidate_frontier(
+    original: &ValidatedCatRegion,
+    frontier: &CategoricalCandidateFrontier,
+    pilot: &TypedEGraphPilot,
+    maximum_candidates: usize,
+) -> Result<(), PilotError> {
+    if frontier.original.expression != *original
+        || frontier.original.certificate.rewrites.len() != 0
+        || frontier.alternatives.len().saturating_add(1) > maximum_candidates.min(4)
+    {
+        return Err(PilotError::InvalidExpression("invalid candidate frontier"));
+    }
+    let mut hashes = BTreeSet::from([frontier.original.stable_hash]);
+    let mut previous = None;
+    for candidate in &frontier.alternatives {
+        if candidate.expression.root.data.signature != original.root.data.signature
+            || !hashes.insert(candidate.stable_hash)
+            || replay_certificate(original, &candidate.certificate, pilot).as_ref()
+                != Ok(&candidate.expression)
+        {
+            return Err(PilotError::CertificateReplayFailed);
+        }
+        let key = (candidate.semantic_cost, candidate.stable_hash);
+        if previous.is_some_and(|previous| previous > key) {
+            return Err(PilotError::InvalidExpression(
+                "nondeterministic candidate frontier order",
+            ));
+        }
+        previous = Some(key);
+    }
+    Ok(())
+}
+
+fn categorical_candidate(
+    expression: &ValidatedCatRegion,
+    certificate: OptimizationCertificate,
+) -> CategoricalCandidate {
+    CategoricalCandidate {
+        stable_hash: StableCategoricalHash(expression.root.stable_hash()),
+        expression: expression.clone(),
+        semantic_cost: extraction_cost(&expression.root),
+        certificate,
+        provenance: expression.root.data.provenance,
+    }
+}
+
 fn fallback(
     original: &ValidatedCatRegion,
     nodes: usize,
@@ -576,6 +814,34 @@ fn rewrite_once(
         return Some((rewritten, certificates));
     }
     apply_root_rule(expr, pilot).map(|certificate| (certificate.target.clone(), vec![certificate]))
+}
+
+fn rewrite_alternatives_once(
+    expr: &PilotExpr,
+    pilot: &TypedEGraphPilot,
+) -> Vec<(PilotExpr, AppliedRewriteCertificate)> {
+    let mut alternatives = Vec::new();
+    if let Some(certificate) = apply_root_rule(expr, pilot) {
+        alternatives.push((certificate.target.clone(), certificate));
+    }
+    for (child_index, child) in expr.children.iter().enumerate() {
+        for (replacement, certificate) in rewrite_alternatives_once(child, pilot) {
+            let mut expression = expr.clone();
+            expression.children[child_index] = replacement;
+            if validate_expr(&expression).is_ok() {
+                alternatives.push((expression, certificate));
+            }
+        }
+    }
+    alternatives.sort_by_key(|(expression, certificate)| {
+        (
+            extraction_cost(expression),
+            expression.stable_hash(),
+            certificate.rule,
+        )
+    });
+    alternatives.dedup_by_key(|(expression, _)| expression.stable_hash());
+    alternatives
 }
 
 /// Implements `impl:OPT-REWRITE-AUTH`.
@@ -1161,6 +1427,77 @@ mod tests {
             assert_eq!(first.region, second.region);
             assert_eq!(first.certificate, second.certificate);
         }
+    }
+
+    #[test]
+    fn certified_frontier_contains_original_and_three_deterministic_alternatives() {
+        let left = PilotExpr::node(
+            PilotOp::Compose,
+            data(signature(1, 2)),
+            vec![
+                leaf(PilotOp::Identity, signature(2, 2)),
+                leaf(PilotOp::Fst, signature(1, 2)),
+            ],
+        );
+        let right = PilotExpr::node(
+            PilotOp::Compose,
+            data(signature(1, 3)),
+            vec![
+                leaf(PilotOp::Identity, signature(3, 3)),
+                leaf(PilotOp::Snd, signature(1, 3)),
+            ],
+        );
+        let region = ValidatedCatRegion {
+            root: PilotExpr::node(PilotOp::Fanout, data(signature(1, 4)), vec![left, right]),
+            recursive: false,
+        };
+        let configured = pilot();
+        let first = configured.candidate_frontier(&region, CandidateFrontierConfig::default());
+        let second = configured.candidate_frontier(&region, CandidateFrontierConfig::default());
+
+        assert_eq!(first.original, second.original);
+        assert_eq!(first.alternatives, second.alternatives);
+        assert_eq!(first.generated_candidates, second.generated_candidates);
+        assert_eq!(first.resource_limited, second.resource_limited);
+        assert_eq!(first.alternatives.len(), 3);
+        assert_eq!(first.original.expression, region);
+        let mut hashes = BTreeSet::from([first.original.stable_hash]);
+        for candidate in &first.alternatives {
+            assert!(hashes.insert(candidate.stable_hash));
+            assert_eq!(
+                replay_certificate(&region, &candidate.certificate, &configured),
+                Ok(candidate.expression.clone())
+            );
+            assert_eq!(candidate.expression.root.data, region.root.data);
+        }
+    }
+
+    #[test]
+    fn candidate_frontier_deduplicates_and_falls_back_before_planning_on_limits() {
+        let identity = leaf(PilotOp::Identity, signature(1, 1));
+        let region = ValidatedCatRegion {
+            root: PilotExpr::node(
+                PilotOp::Compose,
+                data(signature(1, 1)),
+                vec![identity.clone(), identity],
+            ),
+            recursive: false,
+        };
+        let configured = pilot();
+        let frontier = configured.candidate_frontier(&region, CandidateFrontierConfig::default());
+        assert_eq!(frontier.alternatives.len(), 1);
+
+        let limited = TypedEGraphPilot {
+            limits: SaturationLimits {
+                node_limit: 0,
+                ..SaturationLimits::default()
+            },
+            ..pilot()
+        }
+        .candidate_frontier(&region, CandidateFrontierConfig::default());
+        assert!(limited.resource_limited);
+        assert!(limited.alternatives.is_empty());
+        assert_eq!(limited.original.expression, region);
     }
 
     #[test]

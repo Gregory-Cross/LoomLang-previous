@@ -132,6 +132,82 @@ Current costs count allocations, indirect calls, branches, primitive work,
 nodes, and a stable canonical tiebreak. Exact retain/release costs remain the
 responsibility of later physical ownership planning.
 
+## Certified candidate frontier
+
+The feature-gated optimizer retains a bounded local frontier of at most four
+semantic candidates per eligible region. Candidate zero is always the original
+validated expression. Alternatives have the same exact categorical signature,
+carry independently replayed certificates, are deduplicated by stable
+structural hash, and are ordered by semantic cost followed by that hash.
+
+The frontier is bounded by the existing iteration, node-growth, time, and
+memory limits. It is a deterministic set of certified local alternatives, not
+a claim of global completeness or global optimality. Resource exhaustion
+returns candidate zero before physical planning begins.
+
+## Exact physical planning and selection
+
+Production translation supplies the concrete `StructureGraph` and
+`SelectedTarget` after semantic evidence erasure. Each candidate is
+transactionally materialized into a cloned module and passed through the real
+downstream pipeline:
+
+```text
+effect and callable boundary
+    -> representation classification
+    -> SSA lowering
+    -> ownership validation
+    -> storage legalization
+    -> backend-legal target validation
+```
+
+"Exact" means exact relative to these Loom planning passes. It does not mean a
+prediction of CPU runtime. Candidate costs record heap and dictionary
+allocations, stack slots and bytes, retains, releases, indirect calls, branches,
+backend instructions, managed loads, categorical nodes, and a stable tiebreak.
+Native code size and runtime timing remain benchmark telemetry and do not
+participate in ordinary selection.
+
+Invalid candidates are recorded and skipped without mutating the live module.
+The complete physical cost vector is used for coordinatewise dominance
+pruning. The retained physical Pareto frontier is sufficient for monotone
+profiles, but is not asserted to be minimal for every possible preference.
+
+Selection uses an explicit deterministic profile. The default `Balanced`
+policy compares, in order:
+
+```text
+heap allocations
+retain + release traffic
+indirect calls
+backend instructions
+branches
+stack bytes
+categorical nodes
+stable tiebreak
+```
+
+Other profiles prioritize allocation, RC traffic, dispatch, or code size. This
+ordering is compiler policy rather than a mathematical universal. An
+alternative is committed only when it is strictly better than candidate zero
+under the selected physical-quality profile. The stable hash orders equal-cost
+alternatives deterministically; it does not by itself count as a physical
+improvement over candidate zero.
+
+Regions are processed in deterministic source/provenance order. The selected
+candidate for one region is committed before the next region is planned. This
+provides exact local physical selection without taking a Cartesian product
+across regions and without claiming whole-function global optimality.
+
+## Candidate transaction boundary
+
+Candidate materialization, signature validation, certificate replay, root
+rebuilding, and downstream planning operate on temporary module clones. A
+failure at any stage cannot append nodes to the live graph or alter its
+definition root. Other candidates continue to be evaluated. If no valid
+alternative is strictly better, the original region remains byte-for-byte the
+selected semantic program.
+
 ## Validation
 
 For representative live regions, conformance requires:

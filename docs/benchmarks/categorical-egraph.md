@@ -46,6 +46,10 @@ Each executable case records:
 - LIR and backend-legal instruction counts;
 - emitted native bytes for the Loom function body;
 - optimizer time, peak e-nodes/e-classes, certificate length, and fallback;
+- bounded candidate counts, valid candidates, physical frontier size, selected
+  hash/index/profile, and per-candidate semantic and exact physical costs;
+- candidate generation, classification, SSA, ownership validation, storage
+  legalization, and selection time;
 - heap allocations, retains, releases, indirect calls, and branches;
 - median host invocation time.
 
@@ -69,8 +73,10 @@ Collect release reports across representative workloads first, then define
 separate budgets for fast-compile, balanced, and AOT/MAE profiles. The feature
 remains disabled by default while that baseline is being characterized.
 
-The next extraction milestone may retain a small deterministic candidate
-frontier and run exact downstream physical planning. Any cross-candidate cache
-must include all context that affects ownership, storage, CFG placement, and
-target legality; a categorical node ID and ownership convention alone are not
-a sufficient cache key.
+The current schema is version 3. It retains at most four certified candidates,
+runs each through the production target-aware planner, Pareto-prunes complete
+physical vectors, and records the explicit selection profile. Cache-hit fields
+are nullable until the corresponding production planners expose stable cache
+telemetry. Any future cross-candidate cache must include all context that
+affects ownership, storage, CFG placement, and target legality; a categorical
+node ID and ownership convention alone are not a sufficient cache key.

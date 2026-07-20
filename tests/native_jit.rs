@@ -245,7 +245,7 @@ fn categorical_egraph_differential_fixture(
     Vec<(DefId, Loom::lir::ids::LirFunctionId, i64)>,
 ) {
     use Loom::compiler::categorical_egraph::{
-        CategoricalEGraphConfig, interpret_mono_cat_region, optimize_categorical_module,
+        CategoricalEGraphConfig, interpret_mono_cat_region, optimize_categorical_module_for_target,
     };
     use Loom::compiler::evidence::EvidenceErasedModule;
 
@@ -350,11 +350,14 @@ fn categorical_egraph_differential_fixture(
         );
     }
 
-    let optimized = optimize_categorical_module(
+    let optimized = optimize_categorical_module_for_target(
         EvidenceErasedModule::validate(module).unwrap(),
+        &structures,
+        &Loom::compiler::target_layout::SelectedTarget::bootstrap_host(),
         &CategoricalEGraphConfig {
             enabled: optimize,
             limits: Loom::egraph::typed_pilot::SaturationLimits::default(),
+            ..CategoricalEGraphConfig::default()
         },
     )
     .unwrap();

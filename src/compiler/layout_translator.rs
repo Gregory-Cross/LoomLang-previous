@@ -15,8 +15,10 @@ use crate::structure_graph::StructureGraph;
 pub fn translate(module: MonoCatModule, structures: &StructureGraph) -> Result<LirModule> {
     // 1. Callable Materialization (Phase 7.6)
     let erased = EvidenceErasedModule::validate(module)?;
-    let optimized = crate::compiler::categorical_egraph::optimize_categorical_module(
+    let optimized = crate::compiler::categorical_egraph::optimize_categorical_module_for_target(
         erased,
+        structures,
+        &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
         &crate::compiler::categorical_egraph::CategoricalEGraphConfig::default(),
     )?;
     let materialized = CallableMaterialization::run_optimized(optimized)?;

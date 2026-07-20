@@ -113,3 +113,56 @@ tests = [
     "failed_parent_rebuild_is_transactional_and_preserves_function",
     "recursion_and_dynamic_application_delimit_regions",
 ]
+
+[[requirement]]
+id = "OPT-CANDIDATE-FRONTIER-001"
+title = "Categorical alternatives form a bounded deterministic certified frontier"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-candidate-frontier"
+implementations = ["impl:OPT-CANDIDATE-FRONTIER"]
+validators = ["impl:OPT-CANDIDATE-FRONTIER-VALIDATOR"]
+tests = [
+    "certified_frontier_contains_original_and_three_deterministic_alternatives",
+    "candidate_frontier_deduplicates_and_falls_back_before_planning_on_limits",
+]
+
+[[requirement]]
+id = "OPT-PHYSICAL-PLANNING-001"
+title = "Every physical candidate is measured by the production downstream planner"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#exact-physical-planning-and-selection"
+implementations = ["impl:OPT-PHYSICAL-PLANNING"]
+validators = ["impl:OPT-PHYSICAL-PLANNING-VALIDATOR"]
+tests = [
+    "exact_physical_planning_selects_lower_backend_instruction_candidate",
+    "downstream_candidate_failure_retains_original_module",
+]
+
+[[requirement]]
+id = "OPT-PHYSICAL-SELECTION-001"
+title = "Physical selection is Pareto-pruned, deterministic, and profile-explicit"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#exact-physical-planning-and-selection"
+implementations = ["impl:OPT-PHYSICAL-SELECTION"]
+validators = ["impl:OPT-PHYSICAL-SELECTION-VALIDATOR"]
+tests = [
+    "original_wins_when_only_stable_tiebreak_differs",
+    "physical_pareto_selection_uses_complete_cost_vector",
+    "physical_selection_is_deterministic_across_repeated_compilation",
+]
+
+[[requirement]]
+id = "OPT-CANDIDATE-TRANSACTION-001"
+title = "Failed candidate planning cannot mutate the live categorical module"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#candidate-transaction-boundary"
+implementations = ["impl:OPT-CANDIDATE-TRANSACTION"]
+validators = ["impl:OPT-CANDIDATE-TRANSACTION-VALIDATOR"]
+tests = [
+    "failed_candidate_materialization_cannot_mutate_live_module",
+    "downstream_candidate_failure_retains_original_module",
+]
