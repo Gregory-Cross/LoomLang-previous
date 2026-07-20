@@ -277,3 +277,23 @@ retain/release placement, ownership joins, CFG liveness, legalized storage, and
 backend instruction fragments are context-sensitive and must not enter these
 caches. The same semantic closure may consequently reuse representation facts
 while receiving independent stack or heap storage decisions.
+
+## Operational reassociation authorization
+
+Abstract associativity authorizes a denotational equation but does not by
+itself authorize changing an execution tree. Reassociation additionally
+requires validated operational evidence tied to the exact model, resolved
+operation, carrier representation, target, accepted law evidence, evidence
+policy, and floating-point policy. Status, trap, allocation, and ownership
+behavior must all be neutral under reassociation.
+
+Strict IEEE behavior is the default. IEEE floating-point addition and
+multiplication are not reassociated under that policy even when an abstract
+model claims associativity. Fixed-width integer addition and multiplication
+are eligible only when every intermediate uses the same exact-width wrapping
+semantics. Checked/status-producing arithmetic, widening intermediates,
+extensions, and truncations are ineligible.
+
+Validated operational evidence remains compiler metadata. Like static
+algebraic evidence, it contributes no runtime value, ownership atom, storage,
+or ABI component.

@@ -1,7 +1,7 @@
 use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
 use crate::pcg::callable_signature::CallableSignatureTable;
 use crate::pcg::dictionary::DictionarySchemaTable;
-use crate::pcg::ids::{DefId, MonoCatId};
+use crate::pcg::ids::{DefId, EvidenceId, ModelId, MonoCatId};
 use cranelift_entity::{PrimaryMap, SecondaryMap};
 
 /// Represents a fully resolved, point-free module of definitions.
@@ -33,6 +33,19 @@ pub struct MonoCatModule {
     pub node_signatures: SecondaryMap<MonoCatId, Option<ConcreteMorphismSignature>>,
     pub node_semantic_signatures:
         SecondaryMap<MonoCatId, Option<crate::pcg::callable_signature::SemanticMorphismSignature>>,
+
+    /// Compile-time-only identity of a statically selected algebraic operation.
+    /// This side table authorizes semantic optimization but never becomes a
+    /// graph value, representation component, ownership atom, or ABI field.
+    pub static_operation_evidence:
+        SecondaryMap<MonoCatId, Option<StaticOperationEvidenceSelection>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StaticOperationEvidenceSelection {
+    pub model: ModelId,
+    pub evidence: EvidenceId,
+    pub operation_ordinal: u16,
 }
 
 impl MonoCatModule {
@@ -46,6 +59,7 @@ impl MonoCatModule {
             dictionary_schemas: DictionarySchemaTable::default(),
             node_signatures: SecondaryMap::new(),
             node_semantic_signatures: SecondaryMap::new(),
+            static_operation_evidence: SecondaryMap::new(),
         }
     }
 }

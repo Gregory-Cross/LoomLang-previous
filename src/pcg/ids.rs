@@ -73,6 +73,15 @@ entity_impl!(ModelId, "model");
 pub struct EvidenceId(u32);
 entity_impl!(EvidenceId, "evidence");
 
+/// Stable dense identity for a validated operational permission to change the
+/// evaluation tree of one exact algebraic operation.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OperationalReassociationEvidenceId(u32);
+entity_impl!(
+    OperationalReassociationEvidenceId,
+    "operational_reassociation_evidence"
+);
+
 /// Stable identity for the logical runtime representation of one theory.
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DictionarySchemaId(u32);

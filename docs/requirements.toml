@@ -9,7 +9,7 @@ spec = "docs/specfications/02_core_semantics.md#static-evidence"
 implementations = ["impl:EVID-STATIC-ERASURE"]
 validators = ["impl:EVID-STATIC-ERASURE-VALIDATOR"]
 tests = [
-    "erasure_rewrites_static_method_and_discards_all_evidence_metadata",
+    "erasure_rewrites_static_method_and_preserves_only_optimizer_metadata",
     "callable_materialization_rejects_unerased_static_evidence",
 ]
 
@@ -240,3 +240,39 @@ tests = [
     "candidate_order_does_not_change_cache_telemetry_or_local_plans",
     "cache_enabled_and_disabled_select_identical_physical_candidate",
 ]
+
+[[requirement]]
+id = "OPT-REASSOCIATION-AUTH-001"
+title = "Operational reassociation requires exact validated algebraic and execution evidence"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#operational-reassociation-authorization"
+implementations = ["impl:OPT-REASSOCIATION-AUTH"]
+validators = ["impl:OPT-REASSOCIATION-AUTH-VALIDATOR"]
+tests = [
+    "authorized_total_integer_operation_is_validated",
+    "model_operation_policy_and_tamper_mismatches_are_rejected",
+]
+
+[[requirement]]
+id = "OPT-FP-REASSOCIATION-001"
+title = "Strict IEEE policy forbids floating-point reassociation"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#operational-reassociation-authorization"
+implementations = ["impl:OPT-REASSOCIATION-AUTH"]
+validators = ["impl:OPT-FP-REASSOCIATION-VALIDATOR"]
+tests = [
+    "strict_ieee_rejects_floating_reassociation",
+    "floating_policy_changes_operational_evidence_fingerprint",
+]
+
+[[requirement]]
+id = "OPT-REASSOCIATION-WIDTH-001"
+title = "Integer reassociation preserves exact-width wrapping intermediates"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#operational-reassociation-authorization"
+implementations = ["impl:OPT-REASSOCIATION-AUTH"]
+validators = ["impl:OPT-REASSOCIATION-WIDTH-VALIDATOR"]
+tests = ["incompatible_status_and_width_semantics_fail_closed"]

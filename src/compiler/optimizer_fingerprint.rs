@@ -36,6 +36,15 @@ pub struct ModelSemanticFingerprint(pub StableCandidateFingerprint);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct EvidenceSemanticFingerprint(pub StableCandidateFingerprint);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub struct RepresentationSemanticFingerprint(pub StableCandidateFingerprint);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub struct ResolvedOperationFingerprint(pub StableCandidateFingerprint);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub struct OperationalReassociationEvidenceFingerprint(pub StableCandidateFingerprint);
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 pub struct FloatingPointOptimizationPolicy {
     pub allow_reassociation: bool,
@@ -178,6 +187,41 @@ pub fn fingerprint_evidence(
         writer.write_u8(evidence_status_tag(*status));
     }
     EvidenceSemanticFingerprint(writer.finish())
+}
+
+pub fn fingerprint_resolved_operation(
+    operation: &ResolvedOperation,
+    structures: &StructureGraph,
+) -> ResolvedOperationFingerprint {
+    let mut writer = StableHashWriter::new("loom.optimizer.resolved-operation");
+    match operation {
+        ResolvedOperation::Intrinsic {
+            primitive,
+            signature,
+            arity,
+        } => {
+            writer.write_u8(0);
+            writer.write_str(primitive.source_name());
+            writer.write_u16(*arity);
+            fingerprint_structure(signature.source, structures).write_canonical(&mut writer);
+            fingerprint_structure(signature.target, structures).write_canonical(&mut writer);
+        }
+        // Static functions do not yet have a content-addressed definition
+        // fingerprint. Operational reassociation therefore rejects them; this
+        // sentinel is diagnostic identity, never authorization.
+        ResolvedOperation::Function { signature, .. } => {
+            writer.write_u8(1);
+            fingerprint_structure(signature.source, structures).write_canonical(&mut writer);
+            fingerprint_structure(signature.target, structures).write_canonical(&mut writer);
+        }
+        ResolvedOperation::ConstantI64 { value, signature } => {
+            writer.write_u8(2);
+            writer.write_i64(*value);
+            fingerprint_structure(signature.source, structures).write_canonical(&mut writer);
+            fingerprint_structure(signature.target, structures).write_canonical(&mut writer);
+        }
+    }
+    ResolvedOperationFingerprint(writer.finish())
 }
 
 pub fn fingerprint_structure(
@@ -336,12 +380,12 @@ fn evidence_status_tag(status: EvidenceStatus) -> u8 {
     }
 }
 
-struct StableHashWriter {
+pub(crate) struct StableHashWriter {
     lanes: [u64; 4],
 }
 
 impl StableHashWriter {
-    fn new(domain: &str) -> Self {
+    pub(crate) fn new(domain: &str) -> Self {
         let mut this = Self {
             lanes: [
                 0xcbf29ce484222325,
@@ -365,38 +409,38 @@ impl StableHashWriter {
         }
     }
 
-    fn write_u8(&mut self, value: u8) {
+    pub(crate) fn write_u8(&mut self, value: u8) {
         self.write(&[value]);
     }
-    fn write_bool(&mut self, value: bool) {
+    pub(crate) fn write_bool(&mut self, value: bool) {
         self.write_u8(u8::from(value));
     }
-    fn write_u16(&mut self, value: u16) {
+    pub(crate) fn write_u16(&mut self, value: u16) {
         self.write(&value.to_le_bytes());
     }
-    fn write_u32(&mut self, value: u32) {
+    pub(crate) fn write_u32(&mut self, value: u32) {
         self.write(&value.to_le_bytes());
     }
-    fn write_u64(&mut self, value: u64) {
+    pub(crate) fn write_u64(&mut self, value: u64) {
         self.write(&value.to_le_bytes());
     }
-    fn write_i64(&mut self, value: i64) {
+    pub(crate) fn write_i64(&mut self, value: i64) {
         self.write(&value.to_le_bytes());
     }
-    fn write_len(&mut self, value: usize) {
+    pub(crate) fn write_len(&mut self, value: usize) {
         self.write_u64(value.try_into().unwrap_or(u64::MAX));
     }
-    fn write_str(&mut self, value: &str) {
+    pub(crate) fn write_str(&mut self, value: &str) {
         self.write_len(value.len());
         self.write(value.as_bytes());
     }
-    fn finish(self) -> StableCandidateFingerprint {
+    pub(crate) fn finish(self) -> StableCandidateFingerprint {
         StableCandidateFingerprint(self.lanes)
     }
 }
 
 impl StableCandidateFingerprint {
-    fn write_canonical(self, writer: &mut StableHashWriter) {
+    pub(crate) fn write_canonical(self, writer: &mut StableHashWriter) {
         for lane in self.0 {
             writer.write_u64(lane);
         }

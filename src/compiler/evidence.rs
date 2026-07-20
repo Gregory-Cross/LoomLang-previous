@@ -5,7 +5,7 @@ use crate::pcg::ids::{
     AlgebraicTheoryId, CallableEntrySignatureId, DefId, DictionarySchemaId, EvidenceId, ModelId,
     StructureId,
 };
-use crate::pcg::module::MonoCatModule;
+use crate::pcg::module::{MonoCatModule, StaticOperationEvidenceSelection};
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::primitive::PrimitiveId;
 use cranelift_entity::PrimaryMap;
@@ -196,7 +196,7 @@ pub enum EvidenceError {
     },
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct EvidenceRegistry {
     theories: PrimaryMap<AlgebraicTheoryId, AlgebraicTheory>,
     models: PrimaryMap<ModelId, AlgebraicModel>,
@@ -511,6 +511,12 @@ impl EvidenceErasure {
                 }
             };
             resolved.module.graph.nodes[node] = replacement;
+            resolved.module.static_operation_evidence[node] =
+                Some(StaticOperationEvidenceSelection {
+                    model: evidence.model,
+                    evidence: evidence_id,
+                    operation_ordinal: operation,
+                });
         }
 
         // Dropping these tables is the erasure step. They have never been
@@ -797,7 +803,7 @@ mod tests {
     }
 
     #[test]
-    fn erasure_rewrites_static_method_and_discards_all_evidence_metadata() {
+    fn erasure_rewrites_static_method_and_preserves_only_optimizer_metadata() {
         let (registry, models, _) = fixture();
         let evidence = registry.model(models.equality).unwrap().evidence;
         let mut graph = MonoCatGraph::new();
@@ -832,6 +838,14 @@ mod tests {
                 .nodes
                 .values()
                 .all(|node| !matches!(node, MonoCatNode::CatEvidenceOperation { .. }))
+        );
+        assert_eq!(
+            erased.static_operation_evidence[operation],
+            Some(StaticOperationEvidenceSelection {
+                model: models.equality,
+                evidence,
+                operation_ordinal: 0,
+            })
         );
     }
 

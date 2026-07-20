@@ -27,6 +27,8 @@ pub mod ownership;
 #[cfg(feature = "categorical-egraph-pilot")]
 pub mod planning_cache;
 pub mod primitive_semantics;
+#[cfg(feature = "categorical-egraph-pilot")]
+pub mod reassociation;
 pub mod representation_classifier;
 pub mod semantic_signature;
 pub mod ssa_lowerer;

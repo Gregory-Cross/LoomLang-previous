@@ -265,6 +265,7 @@ pub enum LawId {
     PrimitiveConstantEvaluation,
     MonoidLeftUnit,
     MonoidRightUnit,
+    MonoidAssociativity,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
