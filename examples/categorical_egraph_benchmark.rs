@@ -23,6 +23,19 @@ use std::time::Instant;
 
 const HARNESS_STACK_BYTES: usize = 16 * 1024 * 1024;
 
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum StackMode {
+    Normal,
+    Extended,
+}
+
+struct BenchmarkArguments {
+    output: Option<PathBuf>,
+    benchmark_iterations: usize,
+    stack_mode: StackMode,
+}
+
 #[derive(Clone)]
 struct CorpusCase {
     name: &'static str,
@@ -39,7 +52,8 @@ struct BenchmarkReport {
     build_profile: &'static str,
     optimizer_feature: &'static str,
     benchmark_iterations: usize,
-    harness_stack_bytes: usize,
+    stack_mode: StackMode,
+    harness_stack_bytes: Option<usize>,
     optimizer_wall_micros: u128,
     native_compile_micros_original: u128,
     native_compile_micros_optimized: u128,
@@ -75,8 +89,8 @@ struct CaseReport {
     indirect_calls_optimized: usize,
     branches_original: usize,
     branches_optimized: usize,
-    median_jit_nanos_original: u128,
-    median_jit_nanos_optimized: u128,
+    median_host_invoke_nanos_original: u128,
+    median_host_invoke_nanos_optimized: u128,
 }
 
 #[derive(Serialize)]
@@ -86,22 +100,34 @@ struct BoundaryReport {
     regions_considered: usize,
     replacements: usize,
     fallback_reasons: Vec<String>,
+    graph_nodes: usize,
+    definitions: usize,
 }
 
 fn main() {
-    std::thread::Builder::new()
-        .name("categorical-egraph-benchmark".into())
-        .stack_size(HARNESS_STACK_BYTES)
-        .spawn(run)
-        .expect("spawn benchmark thread")
-        .join()
-        .expect("benchmark thread");
+    let arguments = arguments();
+    match arguments.stack_mode {
+        StackMode::Normal => run(arguments),
+        StackMode::Extended => {
+            std::thread::Builder::new()
+                .name("categorical-egraph-benchmark".into())
+                .stack_size(HARNESS_STACK_BYTES)
+                .spawn(move || run(arguments))
+                .expect("spawn benchmark thread")
+                .join()
+                .expect("benchmark thread");
+        }
+    }
 }
 
-fn run() {
-    let (output, benchmark_iterations) = arguments();
+fn run(arguments: BenchmarkArguments) {
+    let BenchmarkArguments {
+        output,
+        benchmark_iterations,
+        stack_mode,
+    } = arguments;
     eprintln!("building benchmark corpus");
-    let (module, structures, cases) = executable_corpus();
+    let (module, structures, cases) = executable_corpus(matches!(stack_mode, StackMode::Extended));
     let original_module = module.clone();
     let original_roots = cases
         .iter()
@@ -265,13 +291,13 @@ fn run() {
             indirect_calls_optimized: optimized_audit.indirect_calls,
             branches_original: original_audit.branch_edges,
             branches_optimized: optimized_audit.branch_edges,
-            median_jit_nanos_original: median_invocation_nanos(
+            median_host_invoke_nanos_original: median_host_invocation_nanos(
                 &original_artifact,
                 original_function,
                 &case.arguments,
                 benchmark_iterations,
             ),
-            median_jit_nanos_optimized: median_invocation_nanos(
+            median_host_invoke_nanos_optimized: median_host_invocation_nanos(
                 &optimized_artifact,
                 optimized_function,
                 &case.arguments,
@@ -284,7 +310,7 @@ fn run() {
     let boundaries = boundary_corpus();
     let target = original_artifact.target().triple.0.clone();
     let report = BenchmarkReport {
-        schema_version: 1,
+        schema_version: 2,
         target,
         build_profile: if cfg!(debug_assertions) {
             "debug"
@@ -293,7 +319,9 @@ fn run() {
         },
         optimizer_feature: "categorical-egraph-pilot",
         benchmark_iterations,
-        harness_stack_bytes: HARNESS_STACK_BYTES,
+        stack_mode,
+        harness_stack_bytes: matches!(stack_mode, StackMode::Extended)
+            .then_some(HARNESS_STACK_BYTES),
         optimizer_wall_micros,
         native_compile_micros_original,
         native_compile_micros_optimized,
@@ -314,9 +342,10 @@ fn run() {
     }
 }
 
-fn arguments() -> (Option<PathBuf>, usize) {
+fn arguments() -> BenchmarkArguments {
     let mut output = None;
     let mut iterations = 1_000;
+    let mut stack_mode = StackMode::Extended;
     let mut args = std::env::args().skip(1);
     while let Some(argument) = args.next() {
         match argument.as_str() {
@@ -328,13 +357,26 @@ fn arguments() -> (Option<PathBuf>, usize) {
                     .parse()
                     .expect("numeric iteration count")
             }
+            "--stack-mode" => {
+                stack_mode = match args.next().expect("--stack-mode value").as_str() {
+                    "normal" => StackMode::Normal,
+                    "extended" => StackMode::Extended,
+                    value => panic!("unknown stack mode {value}"),
+                }
+            }
             _ => panic!("unknown argument {argument}"),
         }
     }
-    (output, iterations.max(1))
+    BenchmarkArguments {
+        output,
+        benchmark_iterations: iterations.max(1),
+        stack_mode,
+    }
 }
 
-fn executable_corpus() -> (MonoCatModule, StructureGraph, Vec<CorpusCase>) {
+fn executable_corpus(
+    include_resource_stress: bool,
+) -> (MonoCatModule, StructureGraph, Vec<CorpusCase>) {
     let mut structures = StructureGraph::new();
     let unit = structures.nodes.push(ConcreteStructure::Unit);
     let i64_structure = structures
@@ -466,30 +508,38 @@ fn executable_corpus() -> (MonoCatModule, StructureGraph, Vec<CorpusCase>) {
         expected: 11,
     });
 
-    let mut deep_root = add;
-    for _ in 0..64 {
-        let identity = add_node(
+    if include_resource_stress {
+        let mut deep_root = add;
+        for _ in 0..64 {
+            let identity = add_node(
+                &mut module,
+                MonoCatNode::CatIdentity,
+                signature(i64_structure, i64_structure),
+            );
+            deep_root = add_node(
+                &mut module,
+                MonoCatNode::CatCompose {
+                    outer: identity,
+                    inner: deep_root,
+                },
+                binary.clone(),
+            );
+        }
+        let deep_definition = add_definition(
             &mut module,
-            MonoCatNode::CatIdentity,
-            signature(i64_structure, i64_structure),
+            "resource_limit_identity_chain",
+            2,
+            deep_root,
+            binary,
         );
-        deep_root = add_node(
-            &mut module,
-            MonoCatNode::CatCompose {
-                outer: identity,
-                inner: deep_root,
-            },
-            binary.clone(),
-        );
+        cases.push(CorpusCase {
+            name: "resource_limit_identity_chain",
+            category: "resource-limit",
+            definition: deep_definition,
+            arguments: vec![NativeScalar::I64(20), NativeScalar::I64(22)],
+            expected: 42,
+        });
     }
-    let deep_definition = add_definition(&mut module, "compiler_sized_chain", 2, deep_root, binary);
-    cases.push(CorpusCase {
-        name: "compiler_sized_chain",
-        category: "compiler-sized",
-        definition: deep_definition,
-        arguments: vec![NativeScalar::I64(20), NativeScalar::I64(22)],
-        expected: 42,
-    });
     (module, structures, cases)
 }
 
@@ -539,6 +589,105 @@ fn boundary_corpus() -> Vec<BoundaryReport> {
         signature(i64_structure, closure_structure),
     );
 
+    // A compiler-shaped module has broad DAG sharing, many independent
+    // optimizable regions, static-call boundaries, and a control-flow boundary
+    // without pathological expression depth.
+    let pair_structure = StructureId::from_u32(2);
+    let bool_structure = StructureId::from_u32(3);
+    let pair_to_i64 = signature(pair_structure, i64_structure);
+    let pair_to_pair = signature(pair_structure, pair_structure);
+    let add = add_node(
+        &mut module,
+        MonoCatNode::CatPrimitive {
+            primitive: PrimitiveId::I64Add,
+            arity: 2,
+        },
+        pair_to_i64.clone(),
+    );
+    let multiply = add_node(
+        &mut module,
+        MonoCatNode::CatPrimitive {
+            primitive: PrimitiveId::I64Mul,
+            arity: 2,
+        },
+        pair_to_i64.clone(),
+    );
+    let mut compiler_definitions = Vec::new();
+    for ordinal in 0..96 {
+        let fanout = add_node(
+            &mut module,
+            MonoCatNode::CatFanout {
+                left: add,
+                right: multiply,
+            },
+            pair_to_pair.clone(),
+        );
+        let projection = add_node(
+            &mut module,
+            if ordinal % 2 == 0 {
+                MonoCatNode::CatFst
+            } else {
+                MonoCatNode::CatSnd
+            },
+            pair_to_i64.clone(),
+        );
+        let root = add_node(
+            &mut module,
+            MonoCatNode::CatCompose {
+                outer: projection,
+                inner: fanout,
+            },
+            pair_to_i64.clone(),
+        );
+        compiler_definitions.push(add_definition(
+            &mut module,
+            format!("compiler_region_{ordinal}"),
+            2,
+            root,
+            pair_to_i64.clone(),
+        ));
+    }
+    let static_args = add_node(&mut module, MonoCatNode::CatIdentity, pair_to_pair.clone());
+    let static_call = add_node(
+        &mut module,
+        MonoCatNode::CatApplyStatic {
+            callee: compiler_definitions[0],
+            args: static_args,
+        },
+        pair_to_i64.clone(),
+    );
+    add_definition(
+        &mut module,
+        "compiler_static_call_boundary",
+        2,
+        static_call,
+        pair_to_i64.clone(),
+    );
+    let condition = add_node(
+        &mut module,
+        MonoCatNode::CatConstant("true".into()),
+        signature(pair_structure, bool_structure),
+    );
+    let control = add_node(
+        &mut module,
+        MonoCatNode::CatIf {
+            cond: condition,
+            then_branch: add,
+            else_branch: multiply,
+        },
+        pair_to_i64.clone(),
+    );
+    add_definition(
+        &mut module,
+        "compiler_control_boundary",
+        2,
+        control,
+        pair_to_i64,
+    );
+
+    let graph_nodes = module.graph.node_count();
+    let definitions = module.definitions.len();
+
     let optimized = optimize_categorical_module(
         EvidenceErasedModule::validate(module).expect("boundary evidence erasure"),
         &CategoricalEGraphConfig::default(),
@@ -547,24 +696,38 @@ fn boundary_corpus() -> Vec<BoundaryReport> {
     [
         ("recursive_boundary", "recursive", recursive),
         ("closure_boundary", "closure-heavy", closure),
+        (
+            "compiler_like_module",
+            "compiler-module-shape",
+            compiler_definitions[0],
+        ),
     ]
     .into_iter()
     .map(|(name, category, definition)| {
-        let report = optimized.reports[definition].clone().unwrap_or_default();
+        let reports = if name == "compiler_like_module" {
+            compiler_definitions
+                .iter()
+                .filter_map(|definition| optimized.reports[*definition].clone())
+                .collect::<Vec<_>>()
+        } else {
+            vec![optimized.reports[definition].clone().unwrap_or_default()]
+        };
         BoundaryReport {
             name,
             category,
-            regions_considered: report.regions.len(),
-            replacements: report
-                .regions
+            regions_considered: reports.iter().map(|report| report.regions.len()).sum(),
+            replacements: reports
                 .iter()
+                .flat_map(|report| &report.regions)
                 .filter(|region| region.replacement_root.is_some())
                 .count(),
-            fallback_reasons: report
-                .regions
+            fallback_reasons: reports
                 .iter()
+                .flat_map(|report| &report.regions)
                 .filter_map(|region| region.fallback.as_ref().map(|reason| format!("{reason:?}")))
                 .collect(),
+            graph_nodes,
+            definitions,
         }
     })
     .collect()
@@ -598,7 +761,7 @@ fn add_node(
 
 fn add_definition(
     module: &mut MonoCatModule,
-    name: &'static str,
+    name: impl Into<String>,
     parameters: usize,
     root: MonoCatId,
     signature: ConcreteMorphismSignature,
@@ -624,27 +787,13 @@ fn reachable_count(module: &MonoCatModule, root: MonoCatId) -> usize {
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
         if seen.insert(node) {
-            stack.extend(children(&module.graph.nodes[node]));
+            module.graph.nodes[node].visit_children(|child| stack.push(child));
         }
     }
     seen.len()
 }
 
-fn children(node: &MonoCatNode) -> Vec<MonoCatId> {
-    match node {
-        MonoCatNode::CatCompose { outer, inner } => vec![*outer, *inner],
-        MonoCatNode::CatFanout { left, right } | MonoCatNode::CatCase { left, right } => {
-            vec![*left, *right]
-        }
-        MonoCatNode::CatEval { closure, arguments } => std::iter::once(*closure)
-            .chain(arguments.iter().copied())
-            .collect(),
-        MonoCatNode::Metadata { target, .. } => vec![*target],
-        _ => Vec::new(),
-    }
-}
-
-fn median_invocation_nanos(
+fn median_host_invocation_nanos(
     artifact: &native_jit::JitArtifact,
     function: LirFunctionId,
     arguments: &[NativeScalar],

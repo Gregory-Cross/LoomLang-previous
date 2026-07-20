@@ -671,38 +671,9 @@ fn rebuild_with_replacements(
 
 #[cfg(feature = "categorical-egraph-pilot")]
 fn node_children(node: &crate::pcg::mono_cat_node::MonoCatNode) -> Vec<MonoCatId> {
-    use crate::pcg::mono_cat_node::MonoCatNode;
-    match node {
-        MonoCatNode::CatCompose { outer, inner } => vec![*outer, *inner],
-        MonoCatNode::CatFanout { left, right } | MonoCatNode::CatCase { left, right } => {
-            vec![*left, *right]
-        }
-        MonoCatNode::CatSelect {
-            cond,
-            then_branch,
-            else_branch,
-        }
-        | MonoCatNode::CatIf {
-            cond,
-            then_branch,
-            else_branch,
-        } => vec![*cond, *then_branch, *else_branch],
-        MonoCatNode::CatEval { closure, arguments } => {
-            let mut result = vec![*closure];
-            result.extend(arguments.iter().copied());
-            result
-        }
-        MonoCatNode::CatApplyStatic { args, .. }
-        | MonoCatNode::CatIterate { step: args, .. }
-        | MonoCatNode::CatCaptureAccess { env: args, .. } => vec![*args],
-        MonoCatNode::Drop { value, cascade } | MonoCatNode::RcInc { value, cascade } => {
-            let mut result = vec![*value];
-            result.extend(cascade.iter().copied());
-            result
-        }
-        MonoCatNode::Metadata { target, .. } => vec![*target],
-        _ => Vec::new(),
-    }
+    let mut children = Vec::new();
+    node.visit_children(|child| children.push(child));
+    children
 }
 
 #[cfg(feature = "categorical-egraph-pilot")]

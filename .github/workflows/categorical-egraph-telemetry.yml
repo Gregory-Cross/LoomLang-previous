@@ -1,0 +1,35 @@
+name: Categorical e-graph telemetry
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "src/egraph/**"
+      - "src/compiler/categorical_egraph.rs"
+      - "examples/categorical_egraph_benchmark.rs"
+      - "Cargo.toml"
+
+jobs:
+  release-telemetry:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Normal-stack smoke
+        run: >-
+          cargo run --release --example categorical_egraph_benchmark
+          --features categorical-egraph-pilot --
+          --iterations 1000
+          --stack-mode normal
+          --output target/categorical-egraph-normal.json
+      - name: Extended-stack stress telemetry
+        run: >-
+          cargo run --release --example categorical_egraph_benchmark
+          --features categorical-egraph-pilot --
+          --iterations 1000
+          --stack-mode extended
+          --output target/categorical-egraph-extended.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: categorical-egraph-${{ runner.os }}-${{ runner.arch }}
+          path: target/categorical-egraph-*.json

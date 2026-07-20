@@ -128,3 +128,128 @@ pub enum MonoCatNode {
         value: String,
     },
 }
+
+impl MonoCatNode {
+    /// Visits every edge from this node to another node in the same MonoCat
+    /// graph. References to definitions, binders, evidence, and primitives are
+    /// identities in other arenas and are deliberately not graph-child edges.
+    pub fn visit_children(&self, mut visit: impl FnMut(MonoCatId)) {
+        match self {
+            Self::CatCompose { outer, inner } => {
+                visit(*outer);
+                visit(*inner);
+            }
+            Self::CatFanout { left, right } | Self::CatCase { left, right } => {
+                visit(*left);
+                visit(*right);
+            }
+            Self::CatSelect {
+                cond,
+                then_branch,
+                else_branch,
+            }
+            | Self::CatIf {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                visit(*cond);
+                visit(*then_branch);
+                visit(*else_branch);
+            }
+            Self::CatEval { closure, arguments } => {
+                visit(*closure);
+                for argument in arguments {
+                    visit(*argument);
+                }
+            }
+            Self::CatApplyStatic { args, .. }
+            | Self::CatIterate { step: args, .. }
+            | Self::CatCaptureAccess { env: args, .. } => visit(*args),
+            Self::Drop { value, cascade } | Self::RcInc { value, cascade } => {
+                visit(*value);
+                if let Some(cascade) = cascade {
+                    visit(*cascade);
+                }
+            }
+            Self::Metadata { target, .. } => visit(*target),
+            Self::CatIdentity
+            | Self::CatFst
+            | Self::CatSnd
+            | Self::CatUnit
+            | Self::CatInl
+            | Self::CatInr
+            | Self::CatPrimitive { .. }
+            | Self::CatEvidenceOperation { .. }
+            | Self::CatConstant(_)
+            | Self::CatCurry { .. }
+            | Self::CatUncurry { .. }
+            | Self::CatFix { .. }
+            | Self::CatCurrentClosure
+            | Self::CatTailRec { .. } => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cranelift_entity::EntityRef;
+
+    #[test]
+    fn child_visitation_covers_all_graph_edge_shapes_in_order() {
+        let ids = (0..4).map(MonoCatId::new).collect::<Vec<_>>();
+        let cases = [
+            (
+                MonoCatNode::CatCompose {
+                    outer: ids[0],
+                    inner: ids[1],
+                },
+                vec![ids[0], ids[1]],
+            ),
+            (
+                MonoCatNode::CatSelect {
+                    cond: ids[0],
+                    then_branch: ids[1],
+                    else_branch: ids[2],
+                },
+                vec![ids[0], ids[1], ids[2]],
+            ),
+            (
+                MonoCatNode::CatEval {
+                    closure: ids[0],
+                    arguments: smallvec::smallvec![ids[1], ids[2]],
+                },
+                vec![ids[0], ids[1], ids[2]],
+            ),
+            (
+                MonoCatNode::Drop {
+                    value: ids[0],
+                    cascade: Some(ids[1]),
+                },
+                vec![ids[0], ids[1]],
+            ),
+        ];
+
+        for (node, expected) in cases {
+            let mut actual = Vec::new();
+            node.visit_children(|child| actual.push(child));
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn definition_and_binder_references_are_not_graph_children() {
+        let mut children = Vec::new();
+        MonoCatNode::CatCurry {
+            func: DefId::new(0),
+            captures: smallvec::smallvec![BoundId::new(0)],
+        }
+        .visit_children(|child| children.push(child));
+        MonoCatNode::CatFix {
+            func: DefId::new(1),
+        }
+        .visit_children(|child| children.push(child));
+        assert!(children.is_empty());
+    }
+}
