@@ -231,3 +231,29 @@ counts, allocation and RC traffic, indirect calls, branches, compilation time,
 and JIT timing. Timing values are telemetry rather than conformance thresholds
 until representative baselines establish stable budgets. The feature remains
 disabled by default until measured workloads justify promotion.
+
+## Stable optimizer identity
+
+Persistent optimizer decisions use versioned, domain-separated semantic
+fingerprints. Canonical categorical structure, concrete signatures, target
+layout, model/evidence fingerprints, optimization profile, and floating-point
+policy contribute to the identity. Candidate-local `ValueId`, `BlockId`,
+`RepresentationId`, layout IDs, memory addresses, map iteration order, cache
+insertion order, and evaluation order never contribute.
+
+Strict IEEE floating-point behavior is the default compilation policy.
+Reassociation is not enabled by this checkpoint. Future reassociation requires
+both exact algebraic evidence and operation/representation-specific operational
+authorization; the carrier name alone is never sufficient.
+
+## Deterministic physical regression contracts
+
+Release benchmark reports carry a complete configuration fingerprint including
+target triple/layout, backend and semantic ABI versions, rule-set identity,
+profile, floating-point policy, and Cargo profile. Baselines are selected per
+configuration and never compared across targets or backend versions.
+
+Contracts distinguish exact semantic/ownership invariants, target-specific
+upper bounds, directional comparisons, and profile-aware selection. Wall-clock
+timings remain informational. Baselines may be changed only by an explicit
+update command with a review reason; benchmark execution never updates them.

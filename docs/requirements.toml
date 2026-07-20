@@ -166,3 +166,33 @@ tests = [
     "failed_candidate_materialization_cannot_mutate_live_module",
     "downstream_candidate_failure_retains_original_module",
 ]
+
+[[requirement]]
+id = "OPT-STABLE-TIEBREAK-001"
+title = "Optimizer tie-breaking excludes local arena identities"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#stable-optimizer-identity"
+implementations = ["impl:OPT-STABLE-TIEBREAK"]
+validators = ["impl:OPT-STABLE-TIEBREAK-VALIDATOR"]
+tests = ["candidate_identity_uses_structure_content_not_arena_number"]
+
+[[requirement]]
+id = "OPT-PHYSICAL-REGRESSION-001"
+title = "Physical regression contracts are deterministic and profile explicit"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#deterministic-physical-regression-contracts"
+implementations = ["impl:OPT-PHYSICAL-REGRESSION"]
+validators = ["impl:OPT-PHYSICAL-REGRESSION-VALIDATOR"]
+tests = ["optimizer_baseline_check_rejects_changed_hard_metric"]
+
+[[requirement]]
+id = "OPT-BASELINE-TARGET-ISOLATION-001"
+title = "Physical baselines are isolated by complete target configuration"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#deterministic-physical-regression-contracts"
+implementations = ["impl:OPT-BASELINE-TARGET-ISOLATION"]
+validators = ["impl:OPT-BASELINE-TARGET-ISOLATION-VALIDATOR"]
+tests = ["optimizer_baseline_check_rejects_target_mismatch"]

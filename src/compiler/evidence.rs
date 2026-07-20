@@ -12,7 +12,7 @@ use cranelift_entity::PrimaryMap;
 use std::collections::HashMap;
 use thiserror::Error;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum EvidenceStatus {
     FormallyVerified,
     CertificateChecked,
@@ -23,7 +23,7 @@ pub enum EvidenceStatus {
 
 /// Build-session trust policy. Evidence kinds are intentionally classified by
 /// an explicit acceptance table instead of a misleading numeric ordering.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum EvidencePolicy {
     Bootstrap,
     Standard,

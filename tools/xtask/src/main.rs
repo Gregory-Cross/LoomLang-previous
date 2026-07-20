@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 const REQUIREMENT_NAMESPACES: &[&str] = &[
     "CAT", "REP", "ABI", "OWN", "FIX", "SUM", "EVID", "DICT", "BACKEND", "OPT",
@@ -64,10 +66,252 @@ fn main() -> ExitCode {
             );
             ExitCode::SUCCESS
         }
+        [command, mode, rest @ ..]
+            if command == "optimizer-baseline" && (mode == "check" || mode == "update") =>
+        {
+            match optimizer_baseline(&workspace_root(), mode, rest) {
+                Ok(message) => {
+                    println!("{message}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         _ => {
-            eprintln!("usage: cargo xtask spec-check <manifest|resolved>");
+            eprintln!(
+                "usage:\n  cargo xtask spec-check <manifest|resolved>\n  cargo xtask optimizer-baseline <check|update> --report <json> [--baseline <json>] [--reason <text>]"
+            );
             ExitCode::FAILURE
         }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct OptimizerBaseline {
+    schema_version: u32,
+    update_reason: String,
+    fingerprint: BTreeMap<String, Value>,
+    cases: BTreeMap<String, OptimizerCaseContract>,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+struct OptimizerCaseContract {
+    #[serde(default)]
+    hard: BTreeMap<String, Value>,
+    #[serde(default)]
+    upper_bounds: BTreeMap<String, u64>,
+    #[serde(default)]
+    directional: Vec<DirectionalContract>,
+    #[serde(default)]
+    expected: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct DirectionalContract {
+    optimized: String,
+    relation: String,
+    original: String,
+}
+
+/// Implements `impl:OPT-PHYSICAL-REGRESSION`.
+/// Implements `impl:OPT-PHYSICAL-REGRESSION-VALIDATOR`.
+/// Implements `impl:OPT-BASELINE-TARGET-ISOLATION`.
+/// Implements `impl:OPT-BASELINE-TARGET-ISOLATION-VALIDATOR`.
+/// Requirements: `OPT-PHYSICAL-REGRESSION-001`,
+/// `OPT-BASELINE-TARGET-ISOLATION-001`.
+fn optimizer_baseline(root: &Path, mode: &str, args: &[String]) -> Result<String, String> {
+    let report_path = option_path(args, "--report")?;
+    let report_text = fs::read_to_string(&report_path)
+        .map_err(|error| format!("{}: {error}", report_path.display()))?;
+    let report: Value = serde_json::from_str(&report_text)
+        .map_err(|error| format!("{}: {error}", report_path.display()))?;
+    let target = report
+        .pointer("/configuration/target_triple")
+        .and_then(Value::as_str)
+        .ok_or("report has no configuration.target_triple")?;
+    let baseline_path = optional_path(args, "--baseline").unwrap_or_else(|| {
+        root.join("docs/benchmarks/baselines")
+            .join(target)
+            .join("categorical-egraph.json")
+    });
+
+    if mode == "update" {
+        let reason = option_string(args, "--reason")?;
+        if reason.trim().is_empty() {
+            return Err("--reason must not be empty".into());
+        }
+        let baseline = baseline_from_report(&report, reason.clone())?;
+        if let Some(parent) = baseline_path.parent() {
+            fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+        }
+        fs::write(
+            &baseline_path,
+            format!("{}\n", serde_json::to_string_pretty(&baseline).expect("serialize baseline")),
+        )
+        .map_err(|error| format!("{}: {error}", baseline_path.display()))?;
+        return Ok(format!("updated {} ({reason})", baseline_path.display()));
+    }
+
+    let baseline_text = fs::read_to_string(&baseline_path)
+        .map_err(|error| format!("{}: {error}", baseline_path.display()))?;
+    let baseline: OptimizerBaseline = serde_json::from_str(&baseline_text)
+        .map_err(|error| format!("{}: {error}", baseline_path.display()))?;
+    check_optimizer_baseline(&report, &baseline)?;
+    Ok(format!("optimizer baseline: passed ({})", baseline_path.display()))
+}
+
+fn baseline_from_report(report: &Value, reason: String) -> Result<OptimizerBaseline, String> {
+    let configuration = report
+        .get("configuration")
+        .and_then(Value::as_object)
+        .ok_or("report has no configuration object")?;
+    let mut fingerprint = BTreeMap::new();
+    for key in [
+        "benchmark_schema_version",
+        "stable_fingerprint_version",
+        "target_triple",
+        "target_layout_fingerprint",
+        "backend_version",
+        "status_abi_version",
+        "primitive_semantics_version",
+        "representation_policy_version",
+        "optimizer_rule_set",
+        "optimization_profile",
+        "floating_point_policy",
+        "cargo_profile",
+    ] {
+        fingerprint.insert(
+            key.into(),
+            configuration
+                .get(key)
+                .cloned()
+                .ok_or_else(|| format!("configuration is missing `{key}`"))?,
+        );
+    }
+    let mut cases = BTreeMap::new();
+    for case in report
+        .get("cases")
+        .and_then(Value::as_array)
+        .ok_or("report has no cases")?
+    {
+        let name = case.get("name").and_then(Value::as_str).ok_or("case has no name")?;
+        let mut contract = OptimizerCaseContract::default();
+        for metric in [
+            "heap_allocations_optimized",
+            "retains_optimized",
+            "releases_optimized",
+            "indirect_calls_optimized",
+        ] {
+            contract.hard.insert(
+                metric.into(),
+                case.get(metric).cloned().ok_or_else(|| format!("{name} has no {metric}"))?,
+            );
+        }
+        contract.expected.insert(
+            "selected_candidate_index".into(),
+            case.get("selected_candidate_index").cloned().ok_or("case has no selection")?,
+        );
+        for (optimized, original) in [
+            ("backend_instructions_optimized", "backend_instructions_original"),
+            ("heap_allocations_optimized", "heap_allocations_original"),
+            ("retains_optimized", "retains_original"),
+        ] {
+            contract.directional.push(DirectionalContract {
+                optimized: optimized.into(),
+                relation: "<=".into(),
+                original: original.into(),
+            });
+        }
+        cases.insert(name.into(), contract);
+    }
+    Ok(OptimizerBaseline { schema_version: 1, update_reason: reason, fingerprint, cases })
+}
+
+fn check_optimizer_baseline(report: &Value, baseline: &OptimizerBaseline) -> Result<(), String> {
+    if baseline.schema_version != 1 { return Err(format!("unsupported baseline schema {}", baseline.schema_version)); }
+    let configuration = report.get("configuration").ok_or("report has no configuration")?;
+    let report_cases = report.get("cases").and_then(Value::as_array).ok_or("report has no cases")?;
+    let mut failures = Vec::new();
+    for (key, expected) in &baseline.fingerprint {
+        let actual = configuration.get(key).unwrap_or(&Value::Null);
+        if actual != expected { failures.push(format!("configuration.{key}: expected {expected}, got {actual}")); }
+    }
+    for (name, contract) in &baseline.cases {
+        let Some(case) = report_cases.iter().find(|case| case.get("name").and_then(Value::as_str) == Some(name)) else {
+            failures.push(format!("missing case `{name}`"));
+            continue;
+        };
+        for (metric, expected) in contract.hard.iter().chain(&contract.expected) {
+            let actual = case.get(metric).unwrap_or(&Value::Null);
+            if actual != expected { failures.push(format!("{name}.{metric}: expected {expected}, got {actual}")); }
+        }
+        for (metric, upper) in &contract.upper_bounds {
+            let actual = case.get(metric).and_then(Value::as_u64);
+            if actual.is_none_or(|value| value > *upper) { failures.push(format!("{name}.{metric}: expected <= {upper}, got {actual:?}")); }
+        }
+        for directional in &contract.directional {
+            let optimized = case.get(&directional.optimized).and_then(Value::as_u64);
+            let original = case.get(&directional.original).and_then(Value::as_u64);
+            let passes = match (optimized, original, directional.relation.as_str()) {
+                (Some(left), Some(right), "<=") => left <= right,
+                (Some(left), Some(right), "<") => left < right,
+                _ => false,
+            };
+            if !passes { failures.push(format!("{name}: {} {} {} failed ({optimized:?}, {original:?})", directional.optimized, directional.relation, directional.original)); }
+        }
+    }
+    if failures.is_empty() { Ok(()) } else { Err(failures.join("\n")) }
+}
+
+fn option_string(args: &[String], name: &str) -> Result<String, String> {
+    args.windows(2).find(|pair| pair[0] == name).map(|pair| pair[1].clone()).ok_or_else(|| format!("missing {name}"))
+}
+
+fn option_path(args: &[String], name: &str) -> Result<PathBuf, String> { option_string(args, name).map(PathBuf::from) }
+fn optional_path(args: &[String], name: &str) -> Option<PathBuf> { args.windows(2).find(|pair| pair[0] == name).map(|pair| PathBuf::from(&pair[1])) }
+
+#[cfg(test)]
+mod optimizer_baseline_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn report() -> Value {
+        json!({
+            "configuration": { "target_triple": "target-a" },
+            "cases": [{ "name": "sample", "heap_allocations_optimized": 0,
+                "backend_instructions_original": 2, "backend_instructions_optimized": 1 }]
+        })
+    }
+
+    fn baseline() -> OptimizerBaseline {
+        OptimizerBaseline {
+            schema_version: 1,
+            update_reason: "test".into(),
+            fingerprint: BTreeMap::from([("target_triple".into(), json!("target-a"))]),
+            cases: BTreeMap::from([("sample".into(), OptimizerCaseContract {
+                hard: BTreeMap::from([("heap_allocations_optimized".into(), json!(0))]),
+                upper_bounds: BTreeMap::new(),
+                directional: vec![DirectionalContract { optimized: "backend_instructions_optimized".into(), relation: "<=".into(), original: "backend_instructions_original".into() }],
+                expected: BTreeMap::new(),
+            })]),
+        }
+    }
+
+    #[test]
+    fn optimizer_baseline_check_rejects_changed_hard_metric() {
+        let mut changed = report();
+        changed["cases"][0]["heap_allocations_optimized"] = json!(1);
+        assert!(check_optimizer_baseline(&changed, &baseline()).is_err());
+    }
+
+    #[test]
+    fn optimizer_baseline_check_rejects_target_mismatch() {
+        let mut changed = report();
+        changed["configuration"]["target_triple"] = json!("target-b");
+        assert!(check_optimizer_baseline(&changed, &baseline()).is_err());
     }
 }
 
@@ -130,7 +374,10 @@ fn check_manifest(root: &Path) -> Result<Vec<String>, Vec<String>> {
         }
     }
 
-    let marker_counts = collect_markers(&root.join("src"), &mut errors);
+    let mut marker_counts = collect_markers(&root.join("src"), &mut errors);
+    for (marker, count) in collect_markers(&root.join("tools/xtask/src"), &mut errors) {
+        *marker_counts.entry(marker).or_default() += count;
+    }
     for (marker, count) in &marker_counts {
         if *count != 1 {
             errors.push(format!(

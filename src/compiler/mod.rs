@@ -21,6 +21,7 @@ pub mod errors;
 pub mod evidence;
 pub mod hidden_environment_effect;
 pub mod lowering_plan;
+pub mod optimizer_fingerprint;
 pub mod ownership;
 pub mod primitive_semantics;
 pub mod representation_classifier;

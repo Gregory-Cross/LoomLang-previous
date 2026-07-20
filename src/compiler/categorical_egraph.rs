@@ -14,6 +14,9 @@ pub struct CategoricalEGraphConfig {
     pub frontier: crate::egraph::typed_pilot::CandidateFrontierConfig,
     #[cfg(feature = "categorical-egraph-pilot")]
     pub physical_profile: PhysicalOptimizationProfile,
+    #[cfg(feature = "categorical-egraph-pilot")]
+    pub floating_point_policy:
+        crate::compiler::optimizer_fingerprint::FloatingPointOptimizationPolicy,
 }
 
 impl Default for CategoricalEGraphConfig {
@@ -26,6 +29,9 @@ impl Default for CategoricalEGraphConfig {
             frontier: crate::egraph::typed_pilot::CandidateFrontierConfig::default(),
             #[cfg(feature = "categorical-egraph-pilot")]
             physical_profile: PhysicalOptimizationProfile::Balanced,
+            #[cfg(feature = "categorical-egraph-pilot")]
+            floating_point_policy:
+                crate::compiler::optimizer_fingerprint::FloatingPointOptimizationPolicy::STRICT_IEEE,
         }
     }
 }
@@ -97,6 +103,7 @@ pub enum CandidatePlanningFailure {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct CandidatePlanningReport {
     pub stable_hash: u64,
+    pub stable_fingerprint: Option<String>,
     pub semantic_cost: SemanticCandidateCost,
     pub physical_cost: Option<PhysicalPlanCost>,
     pub failure: Option<CandidatePlanningFailure>,
@@ -147,6 +154,7 @@ pub struct RegionOptimizationReport {
     pub valid_candidate_count: usize,
     pub physical_frontier_size: usize,
     pub selected_candidate_hash: Option<u64>,
+    pub selected_candidate_fingerprint: Option<String>,
     pub selected_candidate_index: usize,
     pub selected_profile: PhysicalOptimizationProfile,
     pub candidate_generation_micros: u128,
@@ -287,6 +295,13 @@ fn optimize_enabled(
     };
     let checker = RewriteCertificateChecker { pilot: &pilot };
     let mut reports = SecondaryMap::new();
+    let semantic_context = planning.map(|planning| {
+        crate::compiler::optimizer_fingerprint::PlanningSemanticContextFingerprint::new(
+            planning.target,
+            pilot.evidence.policy,
+            config.floating_point_policy,
+        )
+    });
     let definitions = original.definitions.keys().collect::<Vec<_>>();
 
     for definition in definitions {
@@ -361,12 +376,17 @@ fn optimize_enabled(
                     anchor: &anchor,
                     checker: &checker,
                     planning,
+                    semantic_context,
+                    physical_profile: config.physical_profile,
                 });
                 match planned {
                     Ok(mut planned) => {
                         planned.original_index = candidate_index;
                         reports_for_candidates.push(CandidatePlanningReport {
                             stable_hash: semantic.stable_hash.0,
+                            stable_fingerprint: planned
+                                .stable_fingerprint
+                                .map(|fingerprint| fingerprint.hexadecimal()),
                             semantic_cost: semantic.semantic_cost.into(),
                             physical_cost: planned.physical_cost,
                             failure: None,
@@ -390,6 +410,19 @@ fn optimize_enabled(
                     }
                     Err(failure) => reports_for_candidates.push(CandidatePlanningReport {
                         stable_hash: semantic.stable_hash.0,
+                        stable_fingerprint: semantic_context.map(|context| {
+                            crate::compiler::optimizer_fingerprint::fingerprint_candidate(
+                                &semantic.expression.root,
+                                planning
+                                    .expect("semantic context requires planning")
+                                    .structures,
+                                context,
+                                config.physical_profile,
+                                &[],
+                                &[],
+                            )
+                            .hexadecimal()
+                        }),
                         semantic_cost: semantic.semantic_cost.into(),
                         physical_cost: None,
                         failure: Some(failure),
@@ -466,6 +499,9 @@ fn optimize_enabled(
                 valid_candidate_count: valid.len() + 1,
                 physical_frontier_size: physical_frontier.len(),
                 selected_candidate_hash: Some(selected.semantic.stable_hash.0),
+                selected_candidate_fingerprint: selected
+                    .stable_fingerprint
+                    .map(|fingerprint| fingerprint.hexadecimal()),
                 selected_candidate_index: selected.original_index,
                 selected_profile: config.physical_profile,
                 candidate_generation_micros: generation_elapsed.as_micros(),
@@ -502,6 +538,9 @@ struct RegionCandidatePreparation<'a> {
     anchor: &'a ProvenanceSet,
     checker: &'a crate::egraph::typed_pilot::RewriteCertificateChecker<'a>,
     planning: Option<PhysicalPlanningContext<'a>>,
+    semantic_context:
+        Option<crate::compiler::optimizer_fingerprint::PlanningSemanticContextFingerprint>,
+    physical_profile: PhysicalOptimizationProfile,
 }
 
 #[cfg(feature = "categorical-egraph-pilot")]
@@ -512,6 +551,7 @@ struct PlannedRegionCandidate {
     replacement: Option<MonoCatId>,
     physical_cost: Option<PhysicalPlanCost>,
     telemetry: CandidatePlanningTelemetry,
+    stable_fingerprint: Option<crate::compiler::optimizer_fingerprint::StableCandidateFingerprint>,
 }
 
 /// Implements `impl:OPT-CANDIDATE-TRANSACTION`.
@@ -563,18 +603,28 @@ fn prepare_region_candidate(
         Some(replacement)
     };
 
-    let (physical_cost, telemetry) = match input.planning {
+    let (physical_cost, telemetry, stable_fingerprint) = match input.planning {
         Some(planning) => {
+            let fingerprint = crate::compiler::optimizer_fingerprint::fingerprint_candidate(
+                &input.semantic.expression.root,
+                planning.structures,
+                input
+                    .semantic_context
+                    .expect("planning has semantic context"),
+                input.physical_profile,
+                &[],
+                &[],
+            );
             let planned = plan_candidate(
                 &temporary,
                 input.definition,
                 &input.semantic.expression,
-                input.semantic.stable_hash.0,
+                fingerprint.tie_break(),
                 planning,
             )?;
-            (Some(planned.0), planned.1)
+            (Some(planned.0), planned.1, Some(fingerprint))
         }
-        None => (None, CandidatePlanningTelemetry::default()),
+        None => (None, CandidatePlanningTelemetry::default(), None),
     };
     Ok(PlannedRegionCandidate {
         original_index: 0,
@@ -583,6 +633,7 @@ fn prepare_region_candidate(
         replacement,
         physical_cost,
         telemetry,
+        stable_fingerprint,
     })
 }
 
@@ -1015,6 +1066,7 @@ fn fallback_report(root: MonoCatId, reason: RegionFallbackReason) -> RegionOptim
         valid_candidate_count: 0,
         physical_frontier_size: 0,
         selected_candidate_hash: None,
+        selected_candidate_fingerprint: None,
         selected_candidate_index: 0,
         selected_profile: PhysicalOptimizationProfile::Balanced,
         candidate_generation_micros: 0,

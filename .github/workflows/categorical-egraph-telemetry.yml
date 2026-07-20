@@ -22,6 +22,10 @@ jobs:
           --iterations 1000
           --stack-mode normal
           --output target/categorical-egraph-normal.json
+      - name: Deterministic physical regression contract
+        run: >-
+          cargo xtask optimizer-baseline check
+          --report target/categorical-egraph-normal.json
       - name: Extended-stack stress telemetry
         run: >-
           cargo run --release --example categorical_egraph_benchmark

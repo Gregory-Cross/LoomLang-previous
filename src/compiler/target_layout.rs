@@ -32,7 +32,7 @@ pub enum NativeCallingConvention {
     AppleAarch64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct TargetLayoutFingerprint(pub u64);
 
 #[derive(Clone, Debug, PartialEq, Eq)]

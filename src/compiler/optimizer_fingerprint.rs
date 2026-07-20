@@ -1,0 +1,477 @@
+//! Stable, content-addressed identities used by optimizer decisions and reports.
+//!
+//! These identities deliberately have no blanket `Hash` implementation. Callers
+//! must serialize canonical semantic content explicitly, which prevents local
+//! arena identities from accidentally entering persistent optimizer decisions.
+
+use crate::compiler::categorical_egraph::PhysicalOptimizationProfile;
+use crate::compiler::evidence::{EvidencePolicy, EvidenceStatus, ResolvedOperation};
+use crate::compiler::target_layout::{SelectedTarget, TargetLayoutFingerprint};
+use crate::egraph::typed_pilot::{PilotExpr, PilotOp, TotalitySummary};
+use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+pub const STABLE_OPTIMIZER_FINGERPRINT_VERSION: u32 = 1;
+pub const STATUS_ABI_VERSION: u32 = 1;
+pub const PRIMITIVE_SEMANTICS_VERSION: u32 = 1;
+pub const REPRESENTATION_POLICY_VERSION: u32 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub struct StableCandidateFingerprint(pub [u64; 4]);
+
+impl StableCandidateFingerprint {
+    pub fn hexadecimal(self) -> String {
+        self.0.iter().map(|lane| format!("{lane:016x}")).collect()
+    }
+
+    pub const fn tie_break(self) -> u64 {
+        self.0[0]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub struct ModelSemanticFingerprint(pub StableCandidateFingerprint);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub struct EvidenceSemanticFingerprint(pub StableCandidateFingerprint);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+pub struct FloatingPointOptimizationPolicy {
+    pub allow_reassociation: bool,
+    pub allow_reciprocal: bool,
+    pub allow_fma_contraction: bool,
+    pub ignore_signed_zero: bool,
+    pub assume_no_nan: bool,
+    pub assume_no_infinity: bool,
+    pub ignore_fp_exceptions: bool,
+}
+
+impl FloatingPointOptimizationPolicy {
+    pub const STRICT_IEEE: Self = Self {
+        allow_reassociation: false,
+        allow_reciprocal: false,
+        allow_fma_contraction: false,
+        ignore_signed_zero: false,
+        assume_no_nan: false,
+        assume_no_infinity: false,
+        ignore_fp_exceptions: false,
+    };
+
+    fn write_canonical(self, writer: &mut StableHashWriter) {
+        writer.write_bool(self.allow_reassociation);
+        writer.write_bool(self.allow_reciprocal);
+        writer.write_bool(self.allow_fma_contraction);
+        writer.write_bool(self.ignore_signed_zero);
+        writer.write_bool(self.assume_no_nan);
+        writer.write_bool(self.assume_no_infinity);
+        writer.write_bool(self.ignore_fp_exceptions);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct PlanningSemanticContextFingerprint {
+    pub target: TargetLayoutFingerprint,
+    pub representation_policy_version: u32,
+    pub status_abi_version: u32,
+    pub primitive_semantics_version: u32,
+    pub evidence_policy: EvidencePolicy,
+    pub floating_policy: FloatingPointOptimizationPolicy,
+}
+
+impl PlanningSemanticContextFingerprint {
+    pub fn new(
+        target: &SelectedTarget,
+        evidence_policy: EvidencePolicy,
+        floating_policy: FloatingPointOptimizationPolicy,
+    ) -> Self {
+        Self {
+            target: target.fingerprint,
+            representation_policy_version: REPRESENTATION_POLICY_VERSION,
+            status_abi_version: STATUS_ABI_VERSION,
+            primitive_semantics_version: PRIMITIVE_SEMANTICS_VERSION,
+            evidence_policy,
+            floating_policy,
+        }
+    }
+
+    pub fn stable_fingerprint(self) -> StableCandidateFingerprint {
+        let mut writer = StableHashWriter::new("loom.optimizer.semantic-context");
+        writer.write_u64(self.target.0);
+        writer.write_u32(self.representation_policy_version);
+        writer.write_u32(self.status_abi_version);
+        writer.write_u32(self.primitive_semantics_version);
+        writer.write_u8(evidence_policy_tag(self.evidence_policy));
+        self.floating_policy.write_canonical(&mut writer);
+        writer.finish()
+    }
+}
+
+/// Implements `impl:OPT-STABLE-TIEBREAK`.
+/// Implements `impl:OPT-STABLE-TIEBREAK-VALIDATOR`.
+/// Requirements: `OPT-STABLE-TIEBREAK-001`.
+pub fn fingerprint_candidate(
+    expression: &PilotExpr,
+    structures: &StructureGraph,
+    context: PlanningSemanticContextFingerprint,
+    profile: PhysicalOptimizationProfile,
+    models: &[ModelSemanticFingerprint],
+    evidence: &[EvidenceSemanticFingerprint],
+) -> StableCandidateFingerprint {
+    let mut writer = StableHashWriter::new("loom.optimizer.candidate");
+    context.stable_fingerprint().write_canonical(&mut writer);
+    writer.write_u8(profile_tag(profile));
+    write_expression(expression, structures, &mut writer, &mut BTreeMap::new());
+    writer.write_len(models.len());
+    for model in models {
+        model.0.write_canonical(&mut writer);
+    }
+    writer.write_len(evidence.len());
+    for item in evidence {
+        item.0.write_canonical(&mut writer);
+    }
+    writer.finish()
+}
+
+pub fn fingerprint_model(
+    theory_name: &str,
+    model_name: &str,
+    sorts: &[StableCandidateFingerprint],
+    operations: &[ResolvedOperation],
+) -> ModelSemanticFingerprint {
+    let mut writer = StableHashWriter::new("loom.optimizer.model");
+    writer.write_str(theory_name);
+    writer.write_str(model_name);
+    writer.write_len(sorts.len());
+    for sort in sorts {
+        sort.write_canonical(&mut writer);
+    }
+    writer.write_len(operations.len());
+    for operation in operations {
+        match operation {
+            ResolvedOperation::Intrinsic {
+                primitive, arity, ..
+            } => {
+                writer.write_u8(0);
+                writer.write_str(primitive.source_name());
+                writer.write_u16(*arity);
+            }
+            ResolvedOperation::Function { .. } => writer.write_u8(1),
+            ResolvedOperation::ConstantI64 { value, .. } => {
+                writer.write_u8(2);
+                writer.write_i64(*value);
+            }
+        }
+    }
+    ModelSemanticFingerprint(writer.finish())
+}
+
+pub fn fingerprint_evidence(
+    model: ModelSemanticFingerprint,
+    law_names_and_statuses: &[(&str, EvidenceStatus)],
+) -> EvidenceSemanticFingerprint {
+    let mut writer = StableHashWriter::new("loom.optimizer.evidence");
+    model.0.write_canonical(&mut writer);
+    writer.write_len(law_names_and_statuses.len());
+    for (law, status) in law_names_and_statuses {
+        writer.write_str(law);
+        writer.write_u8(evidence_status_tag(*status));
+    }
+    EvidenceSemanticFingerprint(writer.finish())
+}
+
+pub fn fingerprint_structure(
+    structure: crate::pcg::ids::StructureId,
+    graph: &StructureGraph,
+) -> StableCandidateFingerprint {
+    let mut writer = StableHashWriter::new("loom.optimizer.structure");
+    write_structure(structure, graph, &mut writer, &mut BTreeMap::new());
+    writer.finish()
+}
+
+fn write_expression(
+    expression: &PilotExpr,
+    structures: &StructureGraph,
+    writer: &mut StableHashWriter,
+    structure_memo: &mut BTreeMap<u32, StableCandidateFingerprint>,
+) {
+    match &expression.op {
+        PilotOp::Identity => writer.write_u8(0),
+        PilotOp::Compose => writer.write_u8(1),
+        PilotOp::Fanout => writer.write_u8(2),
+        PilotOp::Fst => writer.write_u8(3),
+        PilotOp::Snd => writer.write_u8(4),
+        PilotOp::Unit => writer.write_u8(5),
+        PilotOp::Inl => writer.write_u8(6),
+        PilotOp::Inr => writer.write_u8(7),
+        PilotOp::Case => writer.write_u8(8),
+        PilotOp::Primitive { primitive, arity } => {
+            writer.write_u8(9);
+            writer.write_str(primitive.source_name());
+            writer.write_u16(*arity);
+        }
+        PilotOp::Constant(value) => {
+            writer.write_u8(10);
+            writer.write_str(&format!("{value:?}"));
+        }
+        PilotOp::PrimitiveApplication { primitive, model } => {
+            writer.write_u8(11);
+            writer.write_str(primitive.source_name());
+            // Dense ModelId is intentionally excluded. Exact model content is
+            // supplied separately through `ModelSemanticFingerprint`.
+            writer.write_bool(model.is_some());
+        }
+    }
+    let data = expression.data;
+    cached_structure(data.signature.domain, structures, writer, structure_memo);
+    cached_structure(data.signature.codomain, structures, writer, structure_memo);
+    writer.write_bool(data.signature.callable_identity.is_some());
+    writer.write_bool(data.effects.pure);
+    writer.write_bool(data.effects.allocation_neutral);
+    writer.write_bool(data.effects.dynamic_evidence);
+    writer.write_u8(match data.totality {
+        TotalitySummary::Total => 0,
+        TotalitySummary::MayFailOrTrap => 1,
+    });
+    writer.write_len(expression.children.len());
+    for child in &expression.children {
+        write_expression(child, structures, writer, structure_memo);
+    }
+}
+
+fn cached_structure(
+    id: crate::pcg::ids::StructureId,
+    graph: &StructureGraph,
+    writer: &mut StableHashWriter,
+    memo: &mut BTreeMap<u32, StableCandidateFingerprint>,
+) {
+    let fingerprint = *memo
+        .entry(id.as_u32())
+        .or_insert_with(|| fingerprint_structure(id, graph));
+    fingerprint.write_canonical(writer);
+}
+
+fn write_structure(
+    id: crate::pcg::ids::StructureId,
+    graph: &StructureGraph,
+    writer: &mut StableHashWriter,
+    visiting: &mut BTreeMap<u32, StableCandidateFingerprint>,
+) {
+    if let Some(existing) = visiting.get(&id.as_u32()) {
+        existing.write_canonical(writer);
+        return;
+    }
+    let Some(structure) = graph.nodes.get(id) else {
+        // Invalid candidate fixtures can reach fingerprinting before physical
+        // signature validation. Encode a canonical invalid sentinel rather
+        // than leaking the foreign arena index into persistent identity.
+        writer.write_u8(u8::MAX);
+        return;
+    };
+    match structure {
+        ConcreteStructure::Unit => writer.write_u8(0),
+        ConcreteStructure::Closure => writer.write_u8(1),
+        ConcreteStructure::Scalar(scalar) => {
+            writer.write_u8(2);
+            writer.write_u8(scalar_tag(scalar));
+        }
+        ConcreteStructure::Product { fields } => {
+            writer.write_u8(3);
+            writer.write_len(fields.len());
+            for field in fields {
+                write_structure(*field, graph, writer, visiting);
+            }
+        }
+        ConcreteStructure::Sum { variants } => {
+            writer.write_u8(4);
+            writer.write_len(variants.len());
+            for variant in variants {
+                write_structure(*variant, graph, writer, visiting);
+            }
+        }
+    }
+}
+
+fn scalar_tag(scalar: &ScalarStructure) -> u8 {
+    match scalar {
+        ScalarStructure::I8 => 0,
+        ScalarStructure::I16 => 1,
+        ScalarStructure::I32 => 2,
+        ScalarStructure::I64 => 3,
+        ScalarStructure::I128 => 4,
+        ScalarStructure::F32 => 5,
+        ScalarStructure::F64 => 6,
+        ScalarStructure::Bool => 7,
+        ScalarStructure::Pointer => 8,
+        ScalarStructure::MachineI64 => 9,
+    }
+}
+
+fn profile_tag(profile: PhysicalOptimizationProfile) -> u8 {
+    match profile {
+        PhysicalOptimizationProfile::Balanced => 0,
+        PhysicalOptimizationProfile::LowAllocation => 1,
+        PhysicalOptimizationProfile::LowRcTraffic => 2,
+        PhysicalOptimizationProfile::LowDispatch => 3,
+        PhysicalOptimizationProfile::SmallCode => 4,
+    }
+}
+
+fn evidence_policy_tag(policy: EvidencePolicy) -> u8 {
+    match policy {
+        EvidencePolicy::Bootstrap => 0,
+        EvidencePolicy::Standard => 1,
+        EvidencePolicy::Certified => 2,
+        EvidencePolicy::FullyVerified => 3,
+    }
+}
+
+fn evidence_status_tag(status: EvidenceStatus) -> u8 {
+    match status {
+        EvidenceStatus::FormallyVerified => 0,
+        EvidenceStatus::CertificateChecked => 1,
+        EvidenceStatus::TrustedBuiltin => 2,
+        EvidenceStatus::TestedOnly => 3,
+        EvidenceStatus::Assumed => 4,
+    }
+}
+
+struct StableHashWriter {
+    lanes: [u64; 4],
+}
+
+impl StableHashWriter {
+    fn new(domain: &str) -> Self {
+        let mut this = Self {
+            lanes: [
+                0xcbf29ce484222325,
+                0x84222325cbf29ce4,
+                0x9e3779b185ebca87,
+                0xd6e8feb86659fd93,
+            ],
+        };
+        this.write_u32(STABLE_OPTIMIZER_FINGERPRINT_VERSION);
+        this.write_str(domain);
+        this
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        const PRIMES: [u64; 4] = [0x100000001b3, 0x100000001c9, 0x100000001e7, 0x10000000233];
+        for byte in bytes {
+            for (lane, prime) in self.lanes.iter_mut().zip(PRIMES) {
+                *lane ^= u64::from(*byte);
+                *lane = lane.wrapping_mul(prime);
+            }
+        }
+    }
+
+    fn write_u8(&mut self, value: u8) {
+        self.write(&[value]);
+    }
+    fn write_bool(&mut self, value: bool) {
+        self.write_u8(u8::from(value));
+    }
+    fn write_u16(&mut self, value: u16) {
+        self.write(&value.to_le_bytes());
+    }
+    fn write_u32(&mut self, value: u32) {
+        self.write(&value.to_le_bytes());
+    }
+    fn write_u64(&mut self, value: u64) {
+        self.write(&value.to_le_bytes());
+    }
+    fn write_i64(&mut self, value: i64) {
+        self.write(&value.to_le_bytes());
+    }
+    fn write_len(&mut self, value: usize) {
+        self.write_u64(value.try_into().unwrap_or(u64::MAX));
+    }
+    fn write_str(&mut self, value: &str) {
+        self.write_len(value.len());
+        self.write(value.as_bytes());
+    }
+    fn finish(self) -> StableCandidateFingerprint {
+        StableCandidateFingerprint(self.lanes)
+    }
+}
+
+impl StableCandidateFingerprint {
+    fn write_canonical(self, writer: &mut StableHashWriter) {
+        for lane in self.0 {
+            writer.write_u64(lane);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::egraph::typed_pilot::{
+        CatEClassData, EffectSummary, OwnershipBehavior, PilotSignature, ProvenanceSetId,
+    };
+
+    #[test]
+    fn strict_ieee_is_the_default_policy() {
+        assert_eq!(
+            FloatingPointOptimizationPolicy::default(),
+            FloatingPointOptimizationPolicy::STRICT_IEEE
+        );
+        assert!(!FloatingPointOptimizationPolicy::STRICT_IEEE.allow_reassociation);
+    }
+
+    #[test]
+    fn candidate_identity_uses_structure_content_not_arena_number() {
+        fn fixture(prefix: usize) -> (StructureGraph, PilotExpr) {
+            let mut graph = StructureGraph::new();
+            for _ in 0..prefix {
+                graph.nodes.push(ConcreteStructure::Unit);
+            }
+            let i64 = graph
+                .nodes
+                .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            let data = CatEClassData {
+                signature: PilotSignature {
+                    domain: i64,
+                    codomain: i64,
+                    callable_identity: None,
+                },
+                effects: EffectSummary {
+                    pure: true,
+                    allocation_neutral: true,
+                    dynamic_evidence: false,
+                },
+                totality: TotalitySummary::Total,
+                ownership: OwnershipBehavior::Neutral,
+                constant: None,
+                provenance: ProvenanceSetId(0),
+            };
+            (graph, PilotExpr::leaf(PilotOp::Identity, data))
+        }
+        let target = SelectedTarget::bootstrap_host();
+        let context = PlanningSemanticContextFingerprint::new(
+            &target,
+            EvidencePolicy::Bootstrap,
+            FloatingPointOptimizationPolicy::STRICT_IEEE,
+        );
+        let (left_graph, left) = fixture(0);
+        let (right_graph, right) = fixture(3);
+        assert_eq!(
+            fingerprint_candidate(
+                &left,
+                &left_graph,
+                context,
+                PhysicalOptimizationProfile::Balanced,
+                &[],
+                &[]
+            ),
+            fingerprint_candidate(
+                &right,
+                &right_graph,
+                context,
+                PhysicalOptimizationProfile::Balanced,
+                &[],
+                &[]
+            ),
+        );
+    }
+}

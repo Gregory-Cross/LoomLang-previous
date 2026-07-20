@@ -4,6 +4,10 @@ use Loom::compiler::categorical_egraph::{
     optimize_categorical_module, optimize_categorical_module_for_target,
 };
 use Loom::compiler::evidence::EvidenceErasedModule;
+use Loom::compiler::optimizer_fingerprint::{
+    FloatingPointOptimizationPolicy, PRIMITIVE_SEMANTICS_VERSION, REPRESENTATION_POLICY_VERSION,
+    STABLE_OPTIMIZER_FINGERPRINT_VERSION, STATUS_ABI_VERSION,
+};
 use Loom::compiler::representation_classifier::{
     RepresentationClassifier, UnclassifiedMonoCatModule,
 };
@@ -51,6 +55,7 @@ struct CorpusCase {
 #[derive(Serialize)]
 struct BenchmarkReport {
     schema_version: u32,
+    configuration: OptimizerConfigurationReport,
     target: String,
     build_profile: &'static str,
     optimizer_feature: &'static str,
@@ -63,6 +68,22 @@ struct BenchmarkReport {
     cases: Vec<CaseReport>,
     boundaries: Vec<BoundaryReport>,
     coverage_notes: Vec<&'static str>,
+}
+
+#[derive(Serialize)]
+struct OptimizerConfigurationReport {
+    benchmark_schema_version: u32,
+    stable_fingerprint_version: u32,
+    target_triple: String,
+    target_layout_fingerprint: u64,
+    backend_version: &'static str,
+    status_abi_version: u32,
+    primitive_semantics_version: u32,
+    representation_policy_version: u32,
+    optimizer_rule_set: &'static str,
+    optimization_profile: PhysicalOptimizationProfile,
+    floating_point_policy: FloatingPointOptimizationPolicy,
+    cargo_profile: &'static str,
 }
 
 #[derive(Serialize)]
@@ -86,6 +107,7 @@ struct CaseReport {
     valid_candidate_count: usize,
     physical_frontier_size: usize,
     selected_candidate_hash: Option<u64>,
+    selected_candidate_fingerprint: Option<String>,
     selected_candidate_index: usize,
     selected_profile: PhysicalOptimizationProfile,
     candidate_generation_micros: u128,
@@ -315,6 +337,11 @@ fn run(arguments: BenchmarkArguments) {
                 .iter()
                 .rev()
                 .find_map(|region| region.selected_candidate_hash),
+            selected_candidate_fingerprint: region_report
+                .regions
+                .iter()
+                .rev()
+                .find_map(|region| region.selected_candidate_fingerprint.clone()),
             selected_candidate_index: region_report
                 .regions
                 .last()
@@ -375,14 +402,29 @@ fn run(arguments: BenchmarkArguments) {
     eprintln!("auditing excluded boundary corpus");
     let boundaries = boundary_corpus();
     let target = original_artifact.target().triple.0.clone();
+    let build_profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
     let report = BenchmarkReport {
-        schema_version: 3,
-        target,
-        build_profile: if cfg!(debug_assertions) {
-            "debug"
-        } else {
-            "release"
+        schema_version: 4,
+        configuration: OptimizerConfigurationReport {
+            benchmark_schema_version: 4,
+            stable_fingerprint_version: STABLE_OPTIMIZER_FINGERPRINT_VERSION,
+            target_triple: target.clone(),
+            target_layout_fingerprint: original_artifact.target().fingerprint.0,
+            backend_version: "cranelift-0.133.1",
+            status_abi_version: STATUS_ABI_VERSION,
+            primitive_semantics_version: PRIMITIVE_SEMANTICS_VERSION,
+            representation_policy_version: REPRESENTATION_POLICY_VERSION,
+            optimizer_rule_set: "categorical-egraph-pilot-v1",
+            optimization_profile: PhysicalOptimizationProfile::Balanced,
+            floating_point_policy: FloatingPointOptimizationPolicy::STRICT_IEEE,
+            cargo_profile: build_profile,
         },
+        target,
+        build_profile,
         optimizer_feature: "categorical-egraph-pilot",
         benchmark_iterations,
         stack_mode,
