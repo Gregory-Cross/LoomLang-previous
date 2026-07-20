@@ -297,3 +297,38 @@ extensions, and truncations are ineligible.
 Validated operational evidence remains compiler metadata. Like static
 algebraic evidence, it contributes no runtime value, ownership atom, storage,
 or ABI component.
+
+## Post-extraction associative collapse
+
+Associativity is not an equality-saturation rewrite. After the certified
+e-graph candidate has been committed, the compiler recognizes maximal trees of
+one exact operationally authorized binary operation and preserves their ordered
+operands. An internal combine is expanded only when its whole-definition
+executable use count is exactly one. Shared intermediates, closure captures,
+fanout observations, model boundaries, operation boundaries, and signature
+boundaries become fixed leaves.
+
+## Bounded associative scheduling
+
+Each eligible tree produces at most four deterministic candidates: original,
+left-associated, right-associated, and left-midpoint-balanced. Stable semantic
+fingerprints deduplicate identical schedules. The existing downstream
+representation, SSA, ownership, storage, and backend validators plan every
+candidate transactionally; candidate zero remains a normal competitor.
+
+## Associative scheduling certificates
+
+An independently replayed certificate binds source and target fingerprints,
+the exact model and operation, algebraic and operational evidence, active
+floating-point policy, schedule, and the ordered operand fingerprints. Replay
+rejects dropped, duplicated, reordered, shared-through, or policy-mismatched
+operands without invoking the scheduler.
+
+## Backend unit dependency depth
+
+The backend audit computes the longest unit-latency def-use chain from
+available inputs to returned backend-legal SSA values. Constants and parameters
+start at zero; supported scalar primitives add one to the maximum operand
+depth. Unknown calls, cyclic dependencies, and unsupported memory dependencies
+make the metric unavailable rather than silently assigning zero. This is an
+exact structural metric, not a target-cycle or hardware-latency claim.

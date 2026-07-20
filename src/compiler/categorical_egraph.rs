@@ -19,6 +19,9 @@ pub struct CategoricalEGraphConfig {
         crate::compiler::optimizer_fingerprint::FloatingPointOptimizationPolicy,
     #[cfg(feature = "categorical-egraph-pilot")]
     pub planning_cache_mode: crate::compiler::planning_cache::PlanningCacheMode,
+    #[cfg(feature = "categorical-egraph-pilot")]
+    pub reassociation_evidence:
+        crate::compiler::reassociation::OperationalReassociationEvidenceRegistry,
 }
 
 impl Default for CategoricalEGraphConfig {
@@ -36,6 +39,9 @@ impl Default for CategoricalEGraphConfig {
                 crate::compiler::optimizer_fingerprint::FloatingPointOptimizationPolicy::STRICT_IEEE,
             #[cfg(feature = "categorical-egraph-pilot")]
             planning_cache_mode: crate::compiler::planning_cache::PlanningCacheMode::Enabled,
+            #[cfg(feature = "categorical-egraph-pilot")]
+            reassociation_evidence:
+                crate::compiler::reassociation::OperationalReassociationEvidenceRegistry::new(),
         }
     }
 }
@@ -49,6 +55,25 @@ pub enum PhysicalOptimizationProfile {
     LowRcTraffic,
     LowDispatch,
     SmallCode,
+    LowDependencyDepth,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case", tag = "status", content = "depth")]
+pub enum DependencyDepth {
+    Known(u32),
+    #[default]
+    Unavailable,
+}
+
+impl DependencyDepth {
+    #[cfg(feature = "categorical-egraph-pilot")]
+    fn selection_value(self) -> u64 {
+        match self {
+            Self::Known(value) => u64::from(value),
+            Self::Unavailable => u64::MAX,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
@@ -62,6 +87,9 @@ pub struct PhysicalPlanCost {
     pub indirect_calls: u32,
     pub branches: u32,
     pub backend_instructions: u32,
+    /// Exact longest unit-latency def-use chain in backend-legal SSA. This is
+    /// not a target cycle estimate.
+    pub backend_unit_dependency_depth: DependencyDepth,
     pub managed_loads: u32,
     pub categorical_nodes: u32,
     pub stable_tiebreak: u64,
@@ -180,6 +208,32 @@ pub struct RegionOptimizationReport {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FunctionOptimizationReport {
     pub regions: Vec<RegionOptimizationReport>,
+    #[cfg(feature = "categorical-egraph-pilot")]
+    pub associative_regions: Vec<AssociativeRegionOptimizationReport>,
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssociativeCandidatePlanningReport {
+    pub schedule: crate::compiler::associative_scheduling::AssociativeSchedule,
+    pub stable_fingerprint: String,
+    pub physical_cost: Option<PhysicalPlanCost>,
+    pub failure: Option<CandidatePlanningFailure>,
+    pub selected: bool,
+    pub planning_micros: u128,
+    pub planning_cache: crate::compiler::planning_cache::PlanningCacheTelemetry,
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssociativeRegionOptimizationReport {
+    pub original_root: MonoCatId,
+    pub operand_count: usize,
+    pub selected_schedule: crate::compiler::associative_scheduling::AssociativeSchedule,
+    pub selected_fingerprint: String,
+    pub selected_profile: PhysicalOptimizationProfile,
+    pub certificate_validated: bool,
+    pub candidates: Vec<AssociativeCandidatePlanningReport>,
 }
 
 #[derive(Clone, Debug)]
@@ -565,6 +619,17 @@ fn optimize_enabled(
                 candidates: reports_for_candidates,
             });
         }
+        if let Some(planning) = planning {
+            optimize_associative_regions(
+                &mut candidate,
+                definition,
+                config,
+                planning,
+                semantic_context.expect("physical planning has semantic context"),
+                &mut planning_caches,
+                &mut function_report,
+            )?;
+        }
         validate_transactional_fallback(
             &definition_snapshot,
             &candidate,
@@ -578,6 +643,253 @@ fn optimize_enabled(
         module: candidate,
         reports,
     })
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+struct PlannedAssociativeCandidate {
+    schedule: crate::compiler::associative_scheduling::AssociativeSchedule,
+    module: MonoCatModule,
+    replacement_root: MonoCatId,
+    physical_cost: PhysicalPlanCost,
+    stable_fingerprint: crate::compiler::optimizer_fingerprint::StableCandidateFingerprint,
+    certificate: crate::compiler::associative_scheduling::AssociativeSchedulingCertificate,
+    planning_micros: u128,
+    planning_cache: crate::compiler::planning_cache::PlanningCacheTelemetry,
+}
+
+/// Implements `impl:OPT-ASSOCIATIVE-SCHEDULING`.
+/// Requirements: `OPT-ASSOCIATIVE-SCHEDULING-001`.
+#[cfg(feature = "categorical-egraph-pilot")]
+#[allow(clippy::too_many_arguments)]
+fn optimize_associative_regions(
+    candidate: &mut MonoCatModule,
+    definition: DefId,
+    config: &CategoricalEGraphConfig,
+    planning: PhysicalPlanningContext<'_>,
+    semantic_context: crate::compiler::optimizer_fingerprint::PlanningSemanticContextFingerprint,
+    planning_caches: &mut crate::compiler::planning_cache::PhysicalPlanningCaches,
+    report: &mut FunctionOptimizationReport,
+) -> Result<(), EGraphIntegrationError> {
+    use crate::compiler::associative_scheduling::{
+        AssociativeSchedule, discover_associative_plans, make_scheduling_certificate,
+        materialize_schedule, verify_scheduling_certificate,
+    };
+    use std::collections::{BTreeSet, HashMap};
+    use std::time::Instant;
+
+    if config.reassociation_evidence.find_any().is_none() {
+        return Ok(());
+    }
+    let mut plans = discover_associative_plans(
+        candidate,
+        definition,
+        &config.reassociation_evidence,
+        planning.structures,
+    );
+    // Outer/maximal regions are evaluated first. This prevents a later parent
+    // schedule from referring to a stale pre-replacement shared child.
+    plans.sort_by_key(|plan| (std::cmp::Reverse(plan.operands.len()), plan.root.as_u32()));
+
+    for plan in plans {
+        let source = candidate.clone();
+        let definition_root = source.definitions[definition].root;
+        if !reachable_nodes(&source, definition_root).contains(&plan.root) {
+            continue;
+        }
+        let validated = config
+            .reassociation_evidence
+            .get(plan.operational_evidence)
+            .ok_or_else(|| {
+                EGraphIntegrationError::Internal(
+                    "associative plan lost validated operational evidence".into(),
+                )
+            })?;
+        if validated.evidence.target != planning.target.fingerprint
+            || validated.evidence.active_floating_policy != config.floating_point_policy
+        {
+            continue;
+        }
+        let mut planned = Vec::<PlannedAssociativeCandidate>::new();
+        let mut reports = Vec::<AssociativeCandidatePlanningReport>::new();
+        let mut fingerprints = BTreeSet::new();
+        for schedule in [
+            AssociativeSchedule::Original,
+            AssociativeSchedule::LeftAssociated,
+            AssociativeSchedule::RightAssociated,
+            AssociativeSchedule::Balanced,
+        ] {
+            let started = Instant::now();
+            let result = (|| {
+                let mut temporary = source.clone();
+                let scheduled_root = materialize_schedule(&mut temporary, &plan, schedule)
+                    .map_err(|_| CandidatePlanningFailure::Materialization)?;
+                if schedule != AssociativeSchedule::Original {
+                    let replacements = HashMap::from([(plan.root, scheduled_root)]);
+                    let rebuilt = rebuild_with_replacements(
+                        &mut temporary,
+                        &source,
+                        definition_root,
+                        &replacements,
+                        &mut HashMap::new(),
+                    )
+                    .map_err(|_| CandidatePlanningFailure::Materialization)?;
+                    temporary.definitions[definition].root = rebuilt;
+                }
+                let expression = convert_region(&temporary, scheduled_root)
+                    .map_err(|_| CandidatePlanningFailure::SignatureValidation)?;
+                let fingerprint = crate::compiler::optimizer_fingerprint::fingerprint_candidate(
+                    &expression.root,
+                    planning.structures,
+                    semantic_context,
+                    config.physical_profile,
+                    &[validated.model_fingerprint],
+                    &[validated.evidence_fingerprint],
+                );
+                if !fingerprints.insert(fingerprint) {
+                    return Ok(None);
+                }
+                let certificate = make_scheduling_certificate(
+                    &source,
+                    &temporary,
+                    &plan,
+                    scheduled_root,
+                    schedule,
+                    &config.reassociation_evidence,
+                    planning.structures,
+                )
+                .map_err(|_| CandidatePlanningFailure::CertificateReplay)?;
+                verify_scheduling_certificate(
+                    &source,
+                    &temporary,
+                    &plan,
+                    scheduled_root,
+                    &certificate,
+                    &config.reassociation_evidence,
+                    planning.structures,
+                )
+                .map_err(|_| CandidatePlanningFailure::CertificateReplay)?;
+                let local_plans = planning_caches.prepare_candidate(
+                    &expression.root,
+                    fingerprint,
+                    planning.structures,
+                    &planning.target.layout,
+                    semantic_context,
+                );
+                let (physical_cost, mut telemetry) = plan_candidate(
+                    &temporary,
+                    definition,
+                    &expression,
+                    fingerprint.tie_break(),
+                    planning,
+                )?;
+                telemetry.planning_cache = local_plans.telemetry;
+                Ok(Some(PlannedAssociativeCandidate {
+                    schedule,
+                    module: temporary,
+                    replacement_root: scheduled_root,
+                    physical_cost,
+                    stable_fingerprint: fingerprint,
+                    certificate,
+                    planning_micros: started.elapsed().as_micros(),
+                    planning_cache: telemetry.planning_cache,
+                }))
+            })();
+            match result {
+                Ok(Some(value)) => {
+                    reports.push(AssociativeCandidatePlanningReport {
+                        schedule,
+                        stable_fingerprint: value.stable_fingerprint.hexadecimal(),
+                        physical_cost: Some(value.physical_cost),
+                        failure: None,
+                        selected: false,
+                        planning_micros: value.planning_micros,
+                        planning_cache: value.planning_cache,
+                    });
+                    planned.push(value);
+                }
+                Ok(None) => {}
+                Err(failure) => reports.push(AssociativeCandidatePlanningReport {
+                    schedule,
+                    stable_fingerprint: String::new(),
+                    physical_cost: None,
+                    failure: Some(failure),
+                    selected: false,
+                    planning_micros: started.elapsed().as_micros(),
+                    planning_cache:
+                        crate::compiler::planning_cache::PlanningCacheTelemetry::default(),
+                }),
+            }
+        }
+        let Some(original_index) = planned
+            .iter()
+            .position(|candidate| candidate.schedule == AssociativeSchedule::Original)
+        else {
+            continue;
+        };
+        let frontier = (0..planned.len())
+            .filter(|index| {
+                !(0..planned.len()).any(|other| {
+                    other != *index
+                        && physically_dominates(
+                            planned[other].physical_cost,
+                            planned[*index].physical_cost,
+                        )
+                })
+            })
+            .collect::<Vec<_>>();
+        let best = frontier
+            .into_iter()
+            .min_by(|left, right| {
+                compare_physical(
+                    planned[*left].physical_cost,
+                    planned[*right].physical_cost,
+                    config.physical_profile,
+                )
+            })
+            .unwrap_or(original_index);
+        let selected = if compare_physical_quality(
+            planned[best].physical_cost,
+            planned[original_index].physical_cost,
+            config.physical_profile,
+        ) == std::cmp::Ordering::Less
+        {
+            best
+        } else {
+            original_index
+        };
+        let selected_candidate = planned.swap_remove(selected);
+        if let Some(entry) = reports.iter_mut().find(|entry| {
+            entry.schedule == selected_candidate.schedule
+                && entry.stable_fingerprint == selected_candidate.stable_fingerprint.hexadecimal()
+        }) {
+            entry.selected = true;
+        }
+        let certificate_validated = verify_scheduling_certificate(
+            &source,
+            &selected_candidate.module,
+            &plan,
+            selected_candidate.replacement_root,
+            &selected_candidate.certificate,
+            &config.reassociation_evidence,
+            planning.structures,
+        )
+        .is_ok();
+        if selected_candidate.schedule != AssociativeSchedule::Original {
+            *candidate = selected_candidate.module.clone();
+        }
+        report
+            .associative_regions
+            .push(AssociativeRegionOptimizationReport {
+                original_root: plan.root,
+                operand_count: plan.operands.len(),
+                selected_schedule: selected_candidate.schedule,
+                selected_fingerprint: selected_candidate.stable_fingerprint.hexadecimal(),
+                selected_profile: config.physical_profile,
+                certificate_validated,
+                candidates: reports,
+            });
+    }
+    Ok(())
 }
 
 #[cfg(feature = "categorical-egraph-pilot")]
@@ -768,6 +1080,8 @@ fn plan_candidate(
         cost.backend_instructions = cost
             .backend_instructions
             .saturating_add(function.instructions.len().try_into().unwrap_or(u32::MAX));
+        cost.backend_unit_dependency_depth = backend_unit_dependency_depth(function);
+        validate_exact_width_backend_arithmetic(function)?;
         for (_, instruction) in function.instructions.iter() {
             match &instruction.operation {
                 BackendInstruction::AllocateEnvironment { .. } => {
@@ -831,6 +1145,135 @@ fn plan_candidate(
     ))
 }
 
+/// Implements `impl:OPT-REASSOCIATION-WIDTH-BACKEND-VALIDATOR`.
+/// Requirements: `OPT-REASSOCIATION-WIDTH-001`.
+#[cfg(feature = "categorical-egraph-pilot")]
+fn validate_exact_width_backend_arithmetic(
+    function: &crate::lir::backend_legal::BackendLegalFunction,
+) -> Result<(), CandidatePlanningFailure> {
+    use crate::lir::backend_legal::{BackendInstruction, BackendValueKind};
+    use crate::lir::types::LirType;
+    let is_i64 = |value| {
+        matches!(
+            function.values.get(value).map(|data| data.kind),
+            Some(BackendValueKind::Scalar(LirType::I64))
+        )
+    };
+    for (_, instruction) in function.instructions.iter() {
+        if let BackendInstruction::IAdd { lhs, rhs } | BackendInstruction::IMul { lhs, rhs } =
+            &instruction.operation
+        {
+            if !is_i64(*lhs)
+                || !is_i64(*rhs)
+                || instruction
+                    .results
+                    .iter()
+                    .copied()
+                    .any(|value| !is_i64(value))
+            {
+                return Err(CandidatePlanningFailure::StorageLegalization);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Implements `impl:OPT-DEPENDENCY-DEPTH`.
+/// Implements `impl:OPT-DEPENDENCY-DEPTH-VALIDATOR`.
+/// Requirements: `OPT-DEPENDENCY-DEPTH-001`.
+#[cfg(feature = "categorical-egraph-pilot")]
+fn backend_unit_dependency_depth(
+    function: &crate::lir::backend_legal::BackendLegalFunction,
+) -> DependencyDepth {
+    use crate::lir::backend_legal::{
+        BackendInstruction, BackendTerminator, BackendValueDefinition,
+    };
+    use crate::lir::ids::{BackendInstId, BackendValueId};
+    use std::collections::{HashMap, HashSet};
+
+    fn value_depth(
+        function: &crate::lir::backend_legal::BackendLegalFunction,
+        value: BackendValueId,
+        memo: &mut HashMap<BackendValueId, u32>,
+        visiting: &mut HashSet<BackendValueId>,
+    ) -> Option<u32> {
+        if let Some(depth) = memo.get(&value) {
+            return Some(*depth);
+        }
+        if !visiting.insert(value) {
+            return None;
+        }
+        let depth = match function.values.get(value)?.definition {
+            BackendValueDefinition::BlockParameter { .. } => 0,
+            BackendValueDefinition::InstructionResult { instruction, .. } => {
+                instruction_depth(function, instruction, memo, visiting)?
+            }
+        };
+        visiting.remove(&value);
+        memo.insert(value, depth);
+        Some(depth)
+    }
+
+    fn instruction_depth(
+        function: &crate::lir::backend_legal::BackendLegalFunction,
+        instruction: BackendInstId,
+        memo: &mut HashMap<BackendValueId, u32>,
+        visiting: &mut HashSet<BackendValueId>,
+    ) -> Option<u32> {
+        let operation = &function.instructions.get(instruction)?.operation;
+        let binary = |left, right, memo: &mut HashMap<_, _>, visiting: &mut HashSet<_>| {
+            Some(
+                value_depth(function, left, memo, visiting)?
+                    .max(value_depth(function, right, memo, visiting)?)
+                    .saturating_add(1),
+            )
+        };
+        match operation {
+            BackendInstruction::IConst { .. }
+            | BackendInstruction::FunctionRef { .. }
+            | BackendInstruction::StaticDictionaryRef { .. }
+            | BackendInstruction::ImmortalStaticEnvironment { .. } => Some(0),
+            BackendInstruction::IAdd { lhs, rhs }
+            | BackendInstruction::ISub { lhs, rhs }
+            | BackendInstruction::IMul { lhs, rhs }
+            | BackendInstruction::IDiv { lhs, rhs }
+            | BackendInstruction::IMod { lhs, rhs }
+            | BackendInstruction::ICmp { lhs, rhs, .. } => binary(*lhs, *rhs, memo, visiting),
+            BackendInstruction::BorrowProjection { value }
+            | BackendInstruction::Retain { value }
+            | BackendInstruction::CallableCode { callable: value }
+            | BackendInstruction::CallableEnvironment { callable: value } => {
+                value_depth(function, *value, memo, visiting)
+            }
+            // Calls, memory, CFG-sensitive capabilities, and opaque aggregates
+            // intentionally make the first unit-depth metric unavailable.
+            _ => None,
+        }
+    }
+
+    let mut memo = HashMap::new();
+    let mut visiting = HashSet::new();
+    let mut maximum = 0;
+    let mut saw_return = false;
+    for (_, block) in function.blocks.iter() {
+        let Some(BackendTerminator::Return { values }) = &block.terminator else {
+            continue;
+        };
+        saw_return = true;
+        for value in values {
+            let Some(depth) = value_depth(function, *value, &mut memo, &mut visiting) else {
+                return DependencyDepth::Unavailable;
+            };
+            maximum = maximum.max(depth);
+        }
+    }
+    if saw_return {
+        DependencyDepth::Known(maximum)
+    } else {
+        DependencyDepth::Unavailable
+    }
+}
+
 /// Implements `impl:OPT-PHYSICAL-SELECTION-VALIDATOR`.
 /// Requirements: `OPT-PHYSICAL-SELECTION-001`.
 #[cfg(feature = "categorical-egraph-pilot")]
@@ -869,7 +1312,7 @@ fn physically_dominates(left: PhysicalPlanCost, right: PhysicalPlanCost) -> bool
 }
 
 #[cfg(feature = "categorical-egraph-pilot")]
-fn physical_coordinates(cost: PhysicalPlanCost) -> [u64; 11] {
+fn physical_coordinates(cost: PhysicalPlanCost) -> [u64; 12] {
     [
         u64::from(cost.heap_allocations),
         u64::from(cost.heap_dictionary_allocations),
@@ -880,6 +1323,7 @@ fn physical_coordinates(cost: PhysicalPlanCost) -> [u64; 11] {
         u64::from(cost.indirect_calls),
         u64::from(cost.branches),
         u64::from(cost.backend_instructions),
+        cost.backend_unit_dependency_depth.selection_value(),
         u64::from(cost.managed_loads),
         u64::from(cost.categorical_nodes),
     ]
@@ -1009,6 +1453,16 @@ fn compare_physical(
             u64::from(left.stack_bytes),
             left.stable_tiebreak,
         ],
+        PhysicalOptimizationProfile::LowDependencyDepth => [
+            u64::from(heaps(left)),
+            u64::from(rc(left)),
+            u64::from(left.indirect_calls),
+            left.backend_unit_dependency_depth.selection_value(),
+            u64::from(left.backend_instructions),
+            u64::from(left.branches),
+            u64::from(left.stack_bytes),
+            left.stable_tiebreak,
+        ],
     };
     let right_key = match profile {
         PhysicalOptimizationProfile::Balanced => [
@@ -1061,6 +1515,16 @@ fn compare_physical(
             u64::from(right.stack_bytes),
             right.stable_tiebreak,
         ],
+        PhysicalOptimizationProfile::LowDependencyDepth => [
+            u64::from(heaps(right)),
+            u64::from(rc(right)),
+            u64::from(right.indirect_calls),
+            right.backend_unit_dependency_depth.selection_value(),
+            u64::from(right.backend_instructions),
+            u64::from(right.branches),
+            u64::from(right.stack_bytes),
+            right.stable_tiebreak,
+        ],
     };
     left_key.cmp(&right_key)
 }
@@ -1078,7 +1542,11 @@ fn validate_transactional_fallback(
     let applied = report
         .regions
         .iter()
-        .any(|region| region.replacement_root.is_some());
+        .any(|region| region.replacement_root.is_some())
+        || report.associative_regions.iter().any(|region| {
+            region.selected_schedule
+                != crate::compiler::associative_scheduling::AssociativeSchedule::Original
+        });
     if !applied
         && (candidate.definitions[definition].root != snapshot.definitions[definition].root
             || candidate.graph.node_count() != snapshot.graph.node_count())
@@ -1594,6 +2062,193 @@ mod tests {
         structures
     }
 
+    fn associative_optimizer_fixture(
+        primitive: PrimitiveId,
+        operand_count: usize,
+        first_operand_depth: usize,
+    ) -> (
+        MonoCatModule,
+        DefId,
+        StructureGraph,
+        crate::compiler::reassociation::OperationalReassociationEvidenceRegistry,
+    ) {
+        use crate::compiler::evidence::{
+            EvidencePolicy, EvidenceRegistry, register_initial_i64_models,
+        };
+        use crate::compiler::optimizer_fingerprint::{
+            FloatingPointOptimizationPolicy, RepresentationSemanticFingerprint,
+            fingerprint_resolved_operation, fingerprint_structure,
+        };
+        use crate::compiler::reassociation::{
+            ConcreteOperationSemantics, FloatingPointOptimizationPolicyRequirement,
+            IntegerOperationSemanticsFingerprint, OperationalReassociationEvidence,
+            OperationalReassociationEvidenceRegistry, ReassociationAllocationBehavior,
+            ReassociationOwnershipBehavior, ReassociationStatusBehavior, ReassociationTrapBehavior,
+        };
+        use crate::egraph::typed_pilot::LawId;
+        use crate::pcg::module::StaticOperationEvidenceSelection;
+
+        let mut structures = StructureGraph::new();
+        let unit = structures.nodes.push(ConcreteStructure::Unit);
+        let i64_structure = structures
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::I64));
+        let bool_structure = structures
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::Bool));
+        let pair = structures.nodes.push(ConcreteStructure::Product {
+            fields: smallvec::smallvec![i64_structure, i64_structure],
+        });
+        let mut algebra = EvidenceRegistry::new();
+        let models =
+            register_initial_i64_models(&mut algebra, unit, pair, i64_structure, bool_structure)
+                .unwrap();
+        let model_id = if primitive == PrimitiveId::I64Add {
+            models.additive_monoid
+        } else {
+            models.multiplicative_monoid
+        };
+        let model = algebra.model(model_id).unwrap();
+        let operation = model.operations[0].clone();
+        let evidence = model.evidence;
+        let target = crate::compiler::target_layout::SelectedTarget::bootstrap_host();
+        let mut registry = OperationalReassociationEvidenceRegistry::new();
+        registry
+            .register_validated(
+                OperationalReassociationEvidence {
+                    model: model_id,
+                    operation_ordinal: 0,
+                    operation_fingerprint: fingerprint_resolved_operation(&operation, &structures),
+                    operation,
+                    representation: RepresentationSemanticFingerprint(fingerprint_structure(
+                        i64_structure,
+                        &structures,
+                    )),
+                    target: target.fingerprint,
+                    associativity_law: LawId::MonoidAssociativity,
+                    associativity_evidence: evidence,
+                    evidence_policy: EvidencePolicy::Standard,
+                    operation_semantics: ConcreteOperationSemantics::Integer(
+                        IntegerOperationSemanticsFingerprint::WRAPPING_I64,
+                    ),
+                    status_behavior: ReassociationStatusBehavior::Neutral,
+                    trap_behavior: ReassociationTrapBehavior::NonTrapping,
+                    allocation_behavior: ReassociationAllocationBehavior::AllocationFree,
+                    ownership_behavior: ReassociationOwnershipBehavior::OwnershipNeutral,
+                    floating_policy_requirement: FloatingPointOptimizationPolicyRequirement::NONE,
+                    active_floating_policy: FloatingPointOptimizationPolicy::STRICT_IEEE,
+                },
+                &algebra,
+                &structures,
+            )
+            .unwrap();
+
+        let mut module = MonoCatModule::new(MonoCatGraph::new());
+        let operation_node = module.graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        module.node_signatures[operation_node] = Some(ConcreteMorphismSignature {
+            source: pair,
+            target: i64_structure,
+        });
+        module.static_operation_evidence[operation_node] = Some(StaticOperationEvidenceSelection {
+            model: model_id,
+            evidence,
+            operation_ordinal: 0,
+        });
+        let identities = (0..operand_count)
+            .map(|_| {
+                let identity = module
+                    .graph
+                    .add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+                module.node_signatures[identity] = Some(ConcreteMorphismSignature {
+                    source: i64_structure,
+                    target: i64_structure,
+                });
+                identity
+            })
+            .collect::<Vec<_>>();
+        let mut first = identities[0];
+        if first_operand_depth > 0 {
+            let subtract = module.graph.add_node(
+                MonoCatNode::CatPrimitive {
+                    primitive: PrimitiveId::I64Sub,
+                    arity: 2,
+                },
+                SourceAnchor::Synthetic,
+            );
+            module.node_signatures[subtract] = Some(ConcreteMorphismSignature {
+                source: pair,
+                target: i64_structure,
+            });
+            for _ in 0..first_operand_depth {
+                let fanout = module.graph.add_node(
+                    MonoCatNode::CatFanout {
+                        left: first,
+                        right: identities[1],
+                    },
+                    SourceAnchor::Synthetic,
+                );
+                module.node_signatures[fanout] = Some(ConcreteMorphismSignature {
+                    source: i64_structure,
+                    target: pair,
+                });
+                first = module.graph.add_node(
+                    MonoCatNode::CatCompose {
+                        outer: subtract,
+                        inner: fanout,
+                    },
+                    SourceAnchor::Synthetic,
+                );
+                module.node_signatures[first] = Some(ConcreteMorphismSignature {
+                    source: i64_structure,
+                    target: i64_structure,
+                });
+            }
+        }
+        let mut root = first;
+        for identity in &identities[1..] {
+            let fanout = module.graph.add_node(
+                MonoCatNode::CatFanout {
+                    left: root,
+                    right: *identity,
+                },
+                SourceAnchor::Synthetic,
+            );
+            module.node_signatures[fanout] = Some(ConcreteMorphismSignature {
+                source: i64_structure,
+                target: pair,
+            });
+            root = module.graph.add_node(
+                MonoCatNode::CatCompose {
+                    outer: operation_node,
+                    inner: fanout,
+                },
+                SourceAnchor::Synthetic,
+            );
+            module.node_signatures[root] = Some(ConcreteMorphismSignature {
+                source: i64_structure,
+                target: i64_structure,
+            });
+        }
+        let definition = module.definitions.push(MonoCatDefinition {
+            name: "associative_chain".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 1,
+            root,
+            signature: Some(ConcreteMorphismSignature {
+                source: i64_structure,
+                target: i64_structure,
+            }),
+            provenance: SourceAnchor::Synthetic,
+        });
+        (module, definition, structures, registry)
+    }
+
     #[test]
     fn live_module_region_is_substituted_only_after_certificate_validation() {
         let (module, definition, root) = reducible_module();
@@ -1737,6 +2392,157 @@ mod tests {
             "original={original:?}, selected={selected:?}, region={region:?}"
         );
         assert!(region.candidates[region.selected_candidate_index].selected);
+    }
+
+    #[test]
+    fn low_dependency_depth_selects_balanced_eight_operand_schedule() {
+        use crate::compiler::associative_scheduling::AssociativeSchedule;
+        let (module, definition, structures, registry) =
+            associative_optimizer_fixture(PrimitiveId::I64Add, 8, 0);
+        let optimized = optimize_categorical_module_for_target(
+            EvidenceErasedModule::validate(module).unwrap(),
+            &structures,
+            &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+            &CategoricalEGraphConfig {
+                physical_profile: PhysicalOptimizationProfile::LowDependencyDepth,
+                reassociation_evidence: registry,
+                ..CategoricalEGraphConfig::default()
+            },
+        )
+        .unwrap();
+        let associative = &optimized.reports[definition]
+            .as_ref()
+            .unwrap()
+            .associative_regions;
+        assert_eq!(associative.len(), 1, "{associative:?}");
+        assert_eq!(associative[0].operand_count, 8);
+        assert_eq!(
+            associative[0].selected_schedule,
+            AssociativeSchedule::Balanced
+        );
+        let depth = |schedule| {
+            associative[0]
+                .candidates
+                .iter()
+                .find(|candidate| candidate.schedule == schedule)
+                .and_then(|candidate| candidate.physical_cost)
+                .map(|cost| cost.backend_unit_dependency_depth)
+        };
+        assert_eq!(
+            depth(AssociativeSchedule::Original),
+            Some(DependencyDepth::Known(7))
+        );
+        assert_eq!(
+            depth(AssociativeSchedule::RightAssociated),
+            Some(DependencyDepth::Known(7))
+        );
+        assert_eq!(
+            depth(AssociativeSchedule::Balanced),
+            Some(DependencyDepth::Known(3))
+        );
+        assert!(associative[0].certificate_validated);
+    }
+
+    #[test]
+    fn low_dependency_depth_uses_actual_asymmetric_operand_arrival_depths() {
+        use crate::compiler::associative_scheduling::AssociativeSchedule;
+        let (module, definition, structures, registry) =
+            associative_optimizer_fixture(PrimitiveId::I64Add, 4, 10);
+        let optimized = optimize_categorical_module_for_target(
+            EvidenceErasedModule::validate(module).unwrap(),
+            &structures,
+            &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+            &CategoricalEGraphConfig {
+                physical_profile: PhysicalOptimizationProfile::LowDependencyDepth,
+                reassociation_evidence: registry,
+                ..CategoricalEGraphConfig::default()
+            },
+        )
+        .unwrap();
+        let associative = &optimized.reports[definition]
+            .as_ref()
+            .unwrap()
+            .associative_regions[0];
+        assert_eq!(
+            associative.selected_schedule,
+            AssociativeSchedule::RightAssociated
+        );
+        let depth = |schedule| {
+            associative
+                .candidates
+                .iter()
+                .find(|candidate| candidate.schedule == schedule)
+                .and_then(|candidate| candidate.physical_cost)
+                .map(|cost| cost.backend_unit_dependency_depth)
+        };
+        assert_eq!(
+            depth(AssociativeSchedule::Balanced),
+            Some(DependencyDepth::Known(12))
+        );
+        assert_eq!(
+            depth(AssociativeSchedule::RightAssociated),
+            Some(DependencyDepth::Known(11))
+        );
+    }
+
+    #[test]
+    fn associative_scheduling_is_identical_with_enabled_and_disabled_caches() {
+        use crate::compiler::planning_cache::PlanningCacheMode;
+        let compile = |mode| {
+            let (module, definition, structures, registry) =
+                associative_optimizer_fixture(PrimitiveId::I64Mul, 8, 0);
+            let optimized = optimize_categorical_module_for_target(
+                EvidenceErasedModule::validate(module).unwrap(),
+                &structures,
+                &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+                &CategoricalEGraphConfig {
+                    physical_profile: PhysicalOptimizationProfile::LowDependencyDepth,
+                    planning_cache_mode: mode,
+                    reassociation_evidence: registry,
+                    ..CategoricalEGraphConfig::default()
+                },
+            )
+            .unwrap();
+            optimized.reports[definition]
+                .as_ref()
+                .unwrap()
+                .associative_regions[0]
+                .clone()
+        };
+        let cached = compile(PlanningCacheMode::Enabled);
+        let uncached = compile(PlanningCacheMode::Disabled);
+        assert_eq!(cached.selected_schedule, uncached.selected_schedule);
+        assert_eq!(cached.selected_fingerprint, uncached.selected_fingerprint);
+        assert_eq!(
+            cached
+                .candidates
+                .iter()
+                .map(|candidate| (
+                    candidate.schedule,
+                    candidate.stable_fingerprint.clone(),
+                    candidate.physical_cost,
+                ))
+                .collect::<Vec<_>>(),
+            uncached
+                .candidates
+                .iter()
+                .map(|candidate| (
+                    candidate.schedule,
+                    candidate.stable_fingerprint.clone(),
+                    candidate.physical_cost,
+                ))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            cached
+                .candidates
+                .iter()
+                .any(|candidate| candidate.planning_cache.representation_hits > 0)
+        );
+        assert!(uncached.candidates.iter().all(|candidate| {
+            candidate.planning_cache.representation_hits == 0
+                && candidate.planning_cache.effect_hits == 0
+        }));
     }
 
     #[test]

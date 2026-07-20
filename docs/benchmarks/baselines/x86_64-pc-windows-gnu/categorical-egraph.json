@@ -1,0 +1,203 @@
+{
+  "schema_version": 1,
+  "update_reason": "Add associative scheduling corpus",
+  "fingerprint": {
+    "backend_version": "cranelift-0.133.1",
+    "benchmark_schema_version": 5,
+    "cargo_profile": "debug",
+    "floating_point_policy": {
+      "allow_fma_contraction": false,
+      "allow_reassociation": false,
+      "allow_reciprocal": false,
+      "assume_no_infinity": false,
+      "assume_no_nan": false,
+      "ignore_fp_exceptions": false,
+      "ignore_signed_zero": false
+    },
+    "optimization_profile": "low_dependency_depth",
+    "optimizer_rule_set": "categorical-egraph-pilot-v1",
+    "planning_cache_mode": "enabled",
+    "primitive_semantics_version": 1,
+    "representation_policy_version": 1,
+    "stable_fingerprint_version": 1,
+    "status_abi_version": 1,
+    "target_layout_fingerprint": 12607857531539398218,
+    "target_triple": "x86_64-pc-windows-gnu"
+  },
+  "cases": {
+    "associative_add_chain_8": {
+      "hard": {
+        "heap_allocations_optimized": 0,
+        "indirect_calls_optimized": 0,
+        "releases_optimized": 0,
+        "retains_optimized": 0
+      },
+      "upper_bounds": {},
+      "directional": [
+        {
+          "optimized": "backend_instructions_optimized",
+          "relation": "<=",
+          "original": "backend_instructions_original"
+        },
+        {
+          "optimized": "heap_allocations_optimized",
+          "relation": "<=",
+          "original": "heap_allocations_original"
+        },
+        {
+          "optimized": "retains_optimized",
+          "relation": "<=",
+          "original": "retains_original"
+        }
+      ],
+      "expected": {
+        "selected_candidate_index": 0
+      }
+    },
+    "associative_mul_chain_8": {
+      "hard": {
+        "heap_allocations_optimized": 0,
+        "indirect_calls_optimized": 0,
+        "releases_optimized": 0,
+        "retains_optimized": 0
+      },
+      "upper_bounds": {},
+      "directional": [
+        {
+          "optimized": "backend_instructions_optimized",
+          "relation": "<=",
+          "original": "backend_instructions_original"
+        },
+        {
+          "optimized": "heap_allocations_optimized",
+          "relation": "<=",
+          "original": "heap_allocations_original"
+        },
+        {
+          "optimized": "retains_optimized",
+          "relation": "<=",
+          "original": "retains_original"
+        }
+      ],
+      "expected": {
+        "selected_candidate_index": 0
+      }
+    },
+    "select_add": {
+      "hard": {
+        "heap_allocations_optimized": 0,
+        "indirect_calls_optimized": 0,
+        "releases_optimized": 0,
+        "retains_optimized": 0
+      },
+      "upper_bounds": {},
+      "directional": [
+        {
+          "optimized": "backend_instructions_optimized",
+          "relation": "<=",
+          "original": "backend_instructions_original"
+        },
+        {
+          "optimized": "heap_allocations_optimized",
+          "relation": "<=",
+          "original": "heap_allocations_original"
+        },
+        {
+          "optimized": "retains_optimized",
+          "relation": "<=",
+          "original": "retains_original"
+        }
+      ],
+      "expected": {
+        "selected_candidate_index": 1
+      }
+    },
+    "select_multiply": {
+      "hard": {
+        "heap_allocations_optimized": 0,
+        "indirect_calls_optimized": 0,
+        "releases_optimized": 0,
+        "retains_optimized": 0
+      },
+      "upper_bounds": {},
+      "directional": [
+        {
+          "optimized": "backend_instructions_optimized",
+          "relation": "<=",
+          "original": "backend_instructions_original"
+        },
+        {
+          "optimized": "heap_allocations_optimized",
+          "relation": "<=",
+          "original": "heap_allocations_original"
+        },
+        {
+          "optimized": "retains_optimized",
+          "relation": "<=",
+          "original": "retains_original"
+        }
+      ],
+      "expected": {
+        "selected_candidate_index": 1
+      }
+    },
+    "select_subtract": {
+      "hard": {
+        "heap_allocations_optimized": 0,
+        "indirect_calls_optimized": 0,
+        "releases_optimized": 0,
+        "retains_optimized": 0
+      },
+      "upper_bounds": {},
+      "directional": [
+        {
+          "optimized": "backend_instructions_optimized",
+          "relation": "<=",
+          "original": "backend_instructions_original"
+        },
+        {
+          "optimized": "heap_allocations_optimized",
+          "relation": "<=",
+          "original": "heap_allocations_original"
+        },
+        {
+          "optimized": "retains_optimized",
+          "relation": "<=",
+          "original": "retains_original"
+        }
+      ],
+      "expected": {
+        "selected_candidate_index": 1
+      }
+    },
+    "sum_left_beta": {
+      "hard": {
+        "heap_allocations_optimized": 0,
+        "indirect_calls_optimized": 0,
+        "releases_optimized": 0,
+        "retains_optimized": 0
+      },
+      "upper_bounds": {},
+      "directional": [
+        {
+          "optimized": "backend_instructions_optimized",
+          "relation": "<=",
+          "original": "backend_instructions_original"
+        },
+        {
+          "optimized": "heap_allocations_optimized",
+          "relation": "<=",
+          "original": "heap_allocations_original"
+        },
+        {
+          "optimized": "retains_optimized",
+          "relation": "<=",
+          "original": "retains_original"
+        }
+      ],
+      "expected": {
+        "selected_candidate_index": 0
+      }
+    }
+  }
+}

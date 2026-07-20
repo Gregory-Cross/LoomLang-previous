@@ -274,5 +274,65 @@ severity = "critical"
 enforced = true
 spec = "docs/specfications/06_optimization.md#operational-reassociation-authorization"
 implementations = ["impl:OPT-REASSOCIATION-AUTH"]
-validators = ["impl:OPT-REASSOCIATION-WIDTH-VALIDATOR"]
+validators = [
+    "impl:OPT-REASSOCIATION-WIDTH-VALIDATOR",
+    "impl:OPT-REASSOCIATION-WIDTH-BACKEND-VALIDATOR",
+]
 tests = ["incompatible_status_and_width_semantics_fail_closed"]
+
+[[requirement]]
+id = "OPT-ASSOCIATIVE-COLLAPSE-001"
+title = "Associative trees collapse after e-graph extraction without saturation growth"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#post-extraction-associative-collapse"
+implementations = ["impl:OPT-ASSOCIATIVE-COLLAPSE"]
+validators = ["impl:OPT-ASSOCIATIVE-SHARING-VALIDATOR"]
+tests = ["unshared_eight_operand_tree_generates_four_certified_ordered_schedules"]
+
+[[requirement]]
+id = "OPT-ASSOCIATIVE-SHARING-001"
+title = "Associative scheduling never crosses an externally observed intermediate"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#post-extraction-associative-collapse"
+implementations = ["impl:OPT-ASSOCIATIVE-SHARING"]
+validators = ["impl:OPT-ASSOCIATIVE-SHARING-VALIDATOR"]
+tests = ["shared_intermediate_is_a_fixed_leaf_and_is_never_duplicated"]
+
+[[requirement]]
+id = "OPT-ASSOCIATIVE-SCHEDULING-001"
+title = "Associative scheduling generates a bounded deterministic candidate family"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#bounded-associative-scheduling"
+implementations = ["impl:OPT-ASSOCIATIVE-SCHEDULING"]
+validators = ["impl:OPT-PHYSICAL-PLANNING-VALIDATOR"]
+tests = [
+    "associative_scheduling_is_identical_with_enabled_and_disabled_caches",
+    "low_dependency_depth_selects_balanced_eight_operand_schedule",
+    "low_dependency_depth_uses_actual_asymmetric_operand_arrival_depths",
+]
+
+[[requirement]]
+id = "OPT-ASSOCIATIVE-CERTIFICATE-001"
+title = "Associative schedules carry independently replayed ordered-operand certificates"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#associative-scheduling-certificates"
+implementations = ["impl:OPT-ASSOCIATIVE-CERTIFICATE"]
+validators = ["impl:OPT-ASSOCIATIVE-CERTIFICATE-CHECKER"]
+tests = ["scheduling_certificate_rejects_reordered_operands_and_wrong_policy"]
+
+[[requirement]]
+id = "OPT-DEPENDENCY-DEPTH-001"
+title = "Schedule selection measures exact unit-latency backend SSA dependency depth"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#backend-unit-dependency-depth"
+implementations = ["impl:OPT-DEPENDENCY-DEPTH"]
+validators = ["impl:OPT-DEPENDENCY-DEPTH-VALIDATOR"]
+tests = [
+    "low_dependency_depth_selects_balanced_eight_operand_schedule",
+    "low_dependency_depth_uses_actual_asymmetric_operand_arrival_depths",
+]

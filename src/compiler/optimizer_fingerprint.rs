@@ -358,6 +358,7 @@ fn profile_tag(profile: PhysicalOptimizationProfile) -> u8 {
         PhysicalOptimizationProfile::LowRcTraffic => 2,
         PhysicalOptimizationProfile::LowDispatch => 3,
         PhysicalOptimizationProfile::SmallCode => 4,
+        PhysicalOptimizationProfile::LowDependencyDepth => 5,
     }
 }
 

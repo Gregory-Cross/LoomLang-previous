@@ -7,9 +7,10 @@ use crate::compiler::evidence::{
     EvidenceError, EvidencePolicy, EvidenceRegistry, ResolvedOperation,
 };
 use crate::compiler::optimizer_fingerprint::{
-    FloatingPointOptimizationPolicy, OperationalReassociationEvidenceFingerprint,
-    RepresentationSemanticFingerprint, ResolvedOperationFingerprint, StableHashWriter,
-    fingerprint_evidence, fingerprint_model, fingerprint_resolved_operation, fingerprint_structure,
+    EvidenceSemanticFingerprint, FloatingPointOptimizationPolicy, ModelSemanticFingerprint,
+    OperationalReassociationEvidenceFingerprint, RepresentationSemanticFingerprint,
+    ResolvedOperationFingerprint, StableHashWriter, fingerprint_evidence, fingerprint_model,
+    fingerprint_resolved_operation, fingerprint_structure,
 };
 use crate::compiler::target_layout::TargetLayoutFingerprint;
 use crate::egraph::typed_pilot::LawId;
@@ -129,6 +130,8 @@ pub struct OperationalReassociationEvidence {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValidatedOperationalReassociationEvidence {
     pub evidence: OperationalReassociationEvidence,
+    pub model_fingerprint: ModelSemanticFingerprint,
+    pub evidence_fingerprint: EvidenceSemanticFingerprint,
     pub fingerprint: OperationalReassociationEvidenceFingerprint,
 }
 
@@ -177,6 +180,15 @@ impl OperationalReassociationEvidenceRegistry {
                 && entry.evidence.associativity_evidence == evidence
                 && entry.evidence.operation_ordinal == operation_ordinal
         })
+    }
+
+    pub fn find_any(
+        &self,
+    ) -> Option<(
+        OperationalReassociationEvidenceId,
+        &ValidatedOperationalReassociationEvidence,
+    )> {
+        self.entries.iter().next()
     }
 }
 
@@ -312,9 +324,17 @@ pub fn validate_operational_reassociation(
         return Err(ReassociationAuthorizationError::IntegerWidthOrOverflowMismatch);
     }
 
-    let fingerprint = fingerprint_operational_evidence(&candidate, algebra, structures);
+    let (model_fingerprint, evidence_fingerprint) =
+        algebraic_fingerprints(&candidate, algebra, structures);
+    let fingerprint = fingerprint_operational_evidence_from_parts(
+        &candidate,
+        model_fingerprint,
+        evidence_fingerprint,
+    );
     Ok(ValidatedOperationalReassociationEvidence {
         evidence: candidate,
+        model_fingerprint,
+        evidence_fingerprint,
         fingerprint,
     })
 }
@@ -324,6 +344,16 @@ pub fn fingerprint_operational_evidence(
     algebra: &EvidenceRegistry,
     structures: &StructureGraph,
 ) -> OperationalReassociationEvidenceFingerprint {
+    let (model_fingerprint, evidence_fingerprint) =
+        algebraic_fingerprints(candidate, algebra, structures);
+    fingerprint_operational_evidence_from_parts(candidate, model_fingerprint, evidence_fingerprint)
+}
+
+fn algebraic_fingerprints(
+    candidate: &OperationalReassociationEvidence,
+    algebra: &EvidenceRegistry,
+    structures: &StructureGraph,
+) -> (ModelSemanticFingerprint, EvidenceSemanticFingerprint) {
     let model = algebra.model(candidate.model).expect("validated model");
     let theory = algebra.theory(model.theory).expect("validated theory");
     let evidence = algebra
@@ -342,6 +372,14 @@ pub fn fingerprint_operational_evidence(
         .map(|(law, status)| (law.name.as_str(), *status))
         .collect::<Vec<_>>();
     let evidence_fp = fingerprint_evidence(model_fp, &laws);
+    (model_fp, evidence_fp)
+}
+
+fn fingerprint_operational_evidence_from_parts(
+    candidate: &OperationalReassociationEvidence,
+    model_fp: ModelSemanticFingerprint,
+    evidence_fp: EvidenceSemanticFingerprint,
+) -> OperationalReassociationEvidenceFingerprint {
     let mut writer = StableHashWriter::new("loom.optimizer.operational-reassociation");
     model_fp.0.write_canonical(&mut writer);
     evidence_fp.0.write_canonical(&mut writer);

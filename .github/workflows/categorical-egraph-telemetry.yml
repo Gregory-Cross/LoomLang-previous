@@ -6,6 +6,8 @@ on:
     paths:
       - "src/egraph/**"
       - "src/compiler/categorical_egraph.rs"
+      - "src/compiler/associative_scheduling.rs"
+      - "src/compiler/reassociation.rs"
       - "examples/categorical_egraph_benchmark.rs"
       - "Cargo.toml"
 

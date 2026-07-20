@@ -4,11 +4,18 @@ use Loom::compiler::categorical_egraph::{
     optimize_categorical_module, optimize_categorical_module_for_target,
 };
 use Loom::compiler::evidence::EvidenceErasedModule;
+use Loom::compiler::evidence::{EvidencePolicy, EvidenceRegistry, register_initial_i64_models};
 use Loom::compiler::optimizer_fingerprint::{
     FloatingPointOptimizationPolicy, PRIMITIVE_SEMANTICS_VERSION, REPRESENTATION_POLICY_VERSION,
     STABLE_OPTIMIZER_FINGERPRINT_VERSION, STATUS_ABI_VERSION,
 };
 use Loom::compiler::planning_cache::PlanningCacheMode;
+use Loom::compiler::reassociation::{
+    ConcreteOperationSemantics, FloatingPointOptimizationPolicyRequirement,
+    IntegerOperationSemanticsFingerprint, OperationalReassociationEvidence,
+    OperationalReassociationEvidenceRegistry, ReassociationAllocationBehavior,
+    ReassociationOwnershipBehavior, ReassociationStatusBehavior, ReassociationTrapBehavior,
+};
 use Loom::compiler::representation_classifier::{
     RepresentationClassifier, UnclassifiedMonoCatModule,
 };
@@ -19,7 +26,9 @@ use Loom::lir::types::ConcreteMorphismSignature;
 use Loom::lir::validated::OwnershipValidatedLirModule;
 use Loom::pcg::arena::{MonoCatGraph, SourceAnchor};
 use Loom::pcg::ids::{DefId, MonoCatId, StructureId};
-use Loom::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
+use Loom::pcg::module::{
+    DefinitionKind, MonoCatDefinition, MonoCatModule, StaticOperationEvidenceSelection,
+};
 use Loom::pcg::mono_cat_node::MonoCatNode;
 use Loom::pcg::primitive::PrimitiveId;
 use Loom::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
@@ -129,6 +138,20 @@ struct CaseReport {
     branches_optimized: usize,
     median_host_invoke_nanos_original: u128,
     median_host_invoke_nanos_optimized: u128,
+    associative_schedules: Vec<AssociativeScheduleReport>,
+}
+
+#[derive(Serialize)]
+struct AssociativeScheduleReport {
+    schedule: Loom::compiler::associative_scheduling::AssociativeSchedule,
+    stable_fingerprint: String,
+    backend_dependency_depth: Option<u32>,
+    backend_instructions: Option<u32>,
+    stack_bytes: Option<u32>,
+    planning_micros: u128,
+    selected: bool,
+    cache_hits: u64,
+    cache_misses: u64,
 }
 
 #[derive(Serialize)]
@@ -166,7 +189,8 @@ fn run(arguments: BenchmarkArguments) {
         planning_cache_mode,
     } = arguments;
     eprintln!("building benchmark corpus");
-    let (module, structures, cases) = executable_corpus(matches!(stack_mode, StackMode::Extended));
+    let (module, structures, cases, reassociation_evidence) =
+        executable_corpus(matches!(stack_mode, StackMode::Extended));
     let original_module = module.clone();
     let original_roots = cases
         .iter()
@@ -187,6 +211,8 @@ fn run(arguments: BenchmarkArguments) {
         &target,
         &CategoricalEGraphConfig {
             planning_cache_mode,
+            physical_profile: PhysicalOptimizationProfile::LowDependencyDepth,
+            reassociation_evidence,
             ..CategoricalEGraphConfig::default()
         },
     )
@@ -403,6 +429,49 @@ fn run(arguments: BenchmarkArguments) {
                 &case.arguments,
                 benchmark_iterations,
             ),
+            associative_schedules: region_report
+                .associative_regions
+                .iter()
+                .flat_map(|region| region.candidates.iter())
+                .map(|candidate| {
+                    let (depth, instructions, stack_bytes) = candidate
+                        .physical_cost
+                        .map(|cost| {
+                            let depth = match cost.backend_unit_dependency_depth {
+                                Loom::compiler::categorical_egraph::DependencyDepth::Known(value) => {
+                                    Some(value)
+                                }
+                                Loom::compiler::categorical_egraph::DependencyDepth::Unavailable => {
+                                    None
+                                }
+                            };
+                            (depth, Some(cost.backend_instructions), Some(cost.stack_bytes))
+                        })
+                        .unwrap_or((None, None, None));
+                    let cache = candidate.planning_cache;
+                    AssociativeScheduleReport {
+                        schedule: candidate.schedule,
+                        stable_fingerprint: candidate.stable_fingerprint.clone(),
+                        backend_dependency_depth: depth,
+                        backend_instructions: instructions,
+                        stack_bytes,
+                        planning_micros: candidate.planning_micros,
+                        selected: candidate.selected,
+                        cache_hits: cache.representation_hits
+                            + cache.callable_abi_hits
+                            + cache.layout_hits
+                            + cache.effect_hits
+                            + cache.evidence_hits
+                            + cache.primitive_hits,
+                        cache_misses: cache.representation_misses
+                            + cache.callable_abi_misses
+                            + cache.layout_misses
+                            + cache.effect_misses
+                            + cache.evidence_misses
+                            + cache.primitive_misses,
+                    }
+                })
+                .collect(),
         });
     }
 
@@ -415,9 +484,9 @@ fn run(arguments: BenchmarkArguments) {
         "release"
     };
     let report = BenchmarkReport {
-        schema_version: 4,
+        schema_version: 5,
         configuration: OptimizerConfigurationReport {
-            benchmark_schema_version: 4,
+            benchmark_schema_version: 5,
             stable_fingerprint_version: STABLE_OPTIMIZER_FINGERPRINT_VERSION,
             target_triple: target.clone(),
             target_layout_fingerprint: original_artifact.target().fingerprint.0,
@@ -426,7 +495,7 @@ fn run(arguments: BenchmarkArguments) {
             primitive_semantics_version: PRIMITIVE_SEMANTICS_VERSION,
             representation_policy_version: REPRESENTATION_POLICY_VERSION,
             optimizer_rule_set: "categorical-egraph-pilot-v1",
-            optimization_profile: PhysicalOptimizationProfile::Balanced,
+            optimization_profile: PhysicalOptimizationProfile::LowDependencyDepth,
             floating_point_policy: FloatingPointOptimizationPolicy::STRICT_IEEE,
             planning_cache_mode,
             cargo_profile: build_profile,
@@ -445,7 +514,7 @@ fn run(arguments: BenchmarkArguments) {
         boundaries,
         coverage_notes: vec![
             "runtime dictionaries are introduced after the MonoCat optimizer boundary and remain covered by native dictionary audits",
-            "evidence-authorized monoid units are currently measured by typed-pilot tests; live evidence metadata plumbing is a future benchmark gate",
+            "associative schedules are generated after certified equality saturation and selected by exact physical planning",
             "timing fields are telemetry, not regression assertions",
         ],
     };
@@ -501,18 +570,72 @@ fn arguments() -> BenchmarkArguments {
 
 fn executable_corpus(
     include_resource_stress: bool,
-) -> (MonoCatModule, StructureGraph, Vec<CorpusCase>) {
+) -> (
+    MonoCatModule,
+    StructureGraph,
+    Vec<CorpusCase>,
+    OperationalReassociationEvidenceRegistry,
+) {
     let mut structures = StructureGraph::new();
     let unit = structures.nodes.push(ConcreteStructure::Unit);
     let i64_structure = structures
         .nodes
         .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+    let bool_structure = structures
+        .nodes
+        .push(ConcreteStructure::Scalar(ScalarStructure::Bool));
     let pair = structures.nodes.push(ConcreteStructure::Product {
         fields: smallvec::smallvec![i64_structure, i64_structure],
     });
     let sum = structures.nodes.push(ConcreteStructure::Sum {
         variants: smallvec::smallvec![i64_structure, i64_structure],
     });
+    let mut algebra = EvidenceRegistry::new();
+    let models =
+        register_initial_i64_models(&mut algebra, unit, pair, i64_structure, bool_structure)
+            .expect("benchmark algebraic models");
+    let mut reassociation_evidence = OperationalReassociationEvidenceRegistry::new();
+    let target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host();
+    for model_id in [models.additive_monoid, models.multiplicative_monoid] {
+        let model = algebra.model(model_id).expect("benchmark model");
+        let operation = model.operations[0].clone();
+        reassociation_evidence
+            .register_validated(
+                OperationalReassociationEvidence {
+                    model: model_id,
+                    operation_ordinal: 0,
+                    operation_fingerprint:
+                        Loom::compiler::optimizer_fingerprint::fingerprint_resolved_operation(
+                            &operation,
+                            &structures,
+                        ),
+                    operation,
+                    representation:
+                        Loom::compiler::optimizer_fingerprint::RepresentationSemanticFingerprint(
+                            Loom::compiler::optimizer_fingerprint::fingerprint_structure(
+                                i64_structure,
+                                &structures,
+                            ),
+                        ),
+                    target: target.fingerprint,
+                    associativity_law: Loom::egraph::typed_pilot::LawId::MonoidAssociativity,
+                    associativity_evidence: model.evidence,
+                    evidence_policy: EvidencePolicy::Standard,
+                    operation_semantics: ConcreteOperationSemantics::Integer(
+                        IntegerOperationSemanticsFingerprint::WRAPPING_I64,
+                    ),
+                    status_behavior: ReassociationStatusBehavior::Neutral,
+                    trap_behavior: ReassociationTrapBehavior::NonTrapping,
+                    allocation_behavior: ReassociationAllocationBehavior::AllocationFree,
+                    ownership_behavior: ReassociationOwnershipBehavior::OwnershipNeutral,
+                    floating_policy_requirement: FloatingPointOptimizationPolicyRequirement::NONE,
+                    active_floating_policy: FloatingPointOptimizationPolicy::STRICT_IEEE,
+                },
+                &algebra,
+                &structures,
+            )
+            .expect("benchmark operational reassociation evidence");
+    }
     let mut module = MonoCatModule::new(MonoCatGraph::new());
     let binary = signature(pair, i64_structure);
     let pair_to_pair = signature(pair, pair);
@@ -548,6 +671,22 @@ fn executable_corpus(
         },
         binary.clone(),
     );
+    module.static_operation_evidence[add] = Some(StaticOperationEvidenceSelection {
+        model: models.additive_monoid,
+        evidence: algebra
+            .model(models.additive_monoid)
+            .expect("additive model")
+            .evidence,
+        operation_ordinal: 0,
+    });
+    module.static_operation_evidence[multiply] = Some(StaticOperationEvidenceSelection {
+        model: models.multiplicative_monoid,
+        evidence: algebra
+            .model(models.multiplicative_monoid)
+            .expect("multiplicative model")
+            .evidence,
+        operation_ordinal: 0,
+    });
     let subtract = add_node(
         &mut module,
         MonoCatNode::CatPrimitive {
@@ -633,6 +772,41 @@ fn executable_corpus(
         expected: 11,
     });
 
+    for (name, operation, expected) in [
+        ("associative_add_chain_8", add, 16_i64),
+        ("associative_mul_chain_8", multiply, 256_i64),
+    ] {
+        let operands = (0..8)
+            .map(|_| add_node(&mut module, MonoCatNode::CatIdentity, i64_to_i64.clone()))
+            .collect::<Vec<_>>();
+        let root = operands
+            .into_iter()
+            .reduce(|left, right| {
+                let inputs = add_node(
+                    &mut module,
+                    MonoCatNode::CatFanout { left, right },
+                    signature(i64_structure, pair),
+                );
+                add_node(
+                    &mut module,
+                    MonoCatNode::CatCompose {
+                        outer: operation,
+                        inner: inputs,
+                    },
+                    i64_to_i64.clone(),
+                )
+            })
+            .expect("nonempty associative chain");
+        let definition = add_definition(&mut module, name, 1, root, i64_to_i64.clone());
+        cases.push(CorpusCase {
+            name,
+            category: "associative-scheduling",
+            definition,
+            arguments: vec![NativeScalar::I64(2)],
+            expected,
+        });
+    }
+
     if include_resource_stress {
         let mut deep_root = add;
         for _ in 0..64 {
@@ -665,7 +839,7 @@ fn executable_corpus(
             expected: 42,
         });
     }
-    (module, structures, cases)
+    (module, structures, cases, reassociation_evidence)
 }
 
 fn boundary_corpus() -> Vec<BoundaryReport> {

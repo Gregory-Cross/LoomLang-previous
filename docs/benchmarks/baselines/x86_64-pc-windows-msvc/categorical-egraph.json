@@ -3,10 +3,10 @@
   "update_reason": "Initial pinned Windows MSVC release optimizer contract",
   "fingerprint": {
     "backend_version": "cranelift-0.133.1",
-    "benchmark_schema_version": 4,
+    "benchmark_schema_version": 5,
     "cargo_profile": "release",
     "floating_point_policy": { "allow_fma_contraction": false, "allow_reassociation": false, "allow_reciprocal": false, "assume_no_infinity": false, "assume_no_nan": false, "ignore_fp_exceptions": false, "ignore_signed_zero": false },
-    "optimization_profile": "balanced",
+    "optimization_profile": "low_dependency_depth",
     "planning_cache_mode": "enabled",
     "optimizer_rule_set": "categorical-egraph-pilot-v1",
     "primitive_semantics_version": 1,

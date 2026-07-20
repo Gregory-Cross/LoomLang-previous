@@ -12,6 +12,8 @@ pub mod value;
 
 // New Modules
 pub mod aggregate_consume;
+#[cfg(feature = "categorical-egraph-pilot")]
+pub mod associative_scheduling;
 pub mod callable_materialization;
 pub mod categorical_egraph;
 pub mod closure_plan;
