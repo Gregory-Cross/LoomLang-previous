@@ -7,6 +7,7 @@
     "cargo_profile": "release",
     "floating_point_policy": { "allow_fma_contraction": false, "allow_reassociation": false, "allow_reciprocal": false, "assume_no_infinity": false, "assume_no_nan": false, "ignore_fp_exceptions": false, "ignore_signed_zero": false },
     "optimization_profile": "balanced",
+    "planning_cache_mode": "enabled",
     "optimizer_rule_set": "categorical-egraph-pilot-v1",
     "primitive_semantics_version": 1,
     "representation_policy_version": 1,

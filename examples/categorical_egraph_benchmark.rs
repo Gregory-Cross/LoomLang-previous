@@ -8,6 +8,7 @@ use Loom::compiler::optimizer_fingerprint::{
     FloatingPointOptimizationPolicy, PRIMITIVE_SEMANTICS_VERSION, REPRESENTATION_POLICY_VERSION,
     STABLE_OPTIMIZER_FINGERPRINT_VERSION, STATUS_ABI_VERSION,
 };
+use Loom::compiler::planning_cache::PlanningCacheMode;
 use Loom::compiler::representation_classifier::{
     RepresentationClassifier, UnclassifiedMonoCatModule,
 };
@@ -41,6 +42,7 @@ struct BenchmarkArguments {
     output: Option<PathBuf>,
     benchmark_iterations: usize,
     stack_mode: StackMode,
+    planning_cache_mode: PlanningCacheMode,
 }
 
 #[derive(Clone)]
@@ -83,6 +85,7 @@ struct OptimizerConfigurationReport {
     optimizer_rule_set: &'static str,
     optimization_profile: PhysicalOptimizationProfile,
     floating_point_policy: FloatingPointOptimizationPolicy,
+    planning_cache_mode: PlanningCacheMode,
     cargo_profile: &'static str,
 }
 
@@ -160,6 +163,7 @@ fn run(arguments: BenchmarkArguments) {
         output,
         benchmark_iterations,
         stack_mode,
+        planning_cache_mode,
     } = arguments;
     eprintln!("building benchmark corpus");
     let (module, structures, cases) = executable_corpus(matches!(stack_mode, StackMode::Extended));
@@ -181,7 +185,10 @@ fn run(arguments: BenchmarkArguments) {
         EvidenceErasedModule::validate(module).expect("valid evidence-erased corpus"),
         &structures,
         &target,
-        &CategoricalEGraphConfig::default(),
+        &CategoricalEGraphConfig {
+            planning_cache_mode,
+            ..CategoricalEGraphConfig::default()
+        },
     )
     .expect("categorical optimization");
     let optimizer_wall_micros = optimize_start.elapsed().as_micros();
@@ -421,6 +428,7 @@ fn run(arguments: BenchmarkArguments) {
             optimizer_rule_set: "categorical-egraph-pilot-v1",
             optimization_profile: PhysicalOptimizationProfile::Balanced,
             floating_point_policy: FloatingPointOptimizationPolicy::STRICT_IEEE,
+            planning_cache_mode,
             cargo_profile: build_profile,
         },
         target,
@@ -454,6 +462,7 @@ fn arguments() -> BenchmarkArguments {
     let mut output = None;
     let mut iterations = 1_000;
     let mut stack_mode = StackMode::Extended;
+    let mut planning_cache_mode = PlanningCacheMode::Enabled;
     let mut args = std::env::args().skip(1);
     while let Some(argument) = args.next() {
         match argument.as_str() {
@@ -472,6 +481,13 @@ fn arguments() -> BenchmarkArguments {
                     value => panic!("unknown stack mode {value}"),
                 }
             }
+            "--planning-cache" => {
+                planning_cache_mode = match args.next().expect("--planning-cache value").as_str() {
+                    "enabled" => PlanningCacheMode::Enabled,
+                    "disabled" => PlanningCacheMode::Disabled,
+                    value => panic!("unknown planning cache mode {value}"),
+                }
+            }
             _ => panic!("unknown argument {argument}"),
         }
     }
@@ -479,6 +495,7 @@ fn arguments() -> BenchmarkArguments {
         output,
         benchmark_iterations: iterations.max(1),
         stack_mode,
+        planning_cache_mode,
     }
 }
 

@@ -196,3 +196,47 @@ spec = "docs/specfications/06_optimization.md#deterministic-physical-regression-
 implementations = ["impl:OPT-BASELINE-TARGET-ISOLATION"]
 validators = ["impl:OPT-BASELINE-TARGET-ISOLATION-VALIDATOR"]
 tests = ["optimizer_baseline_check_rejects_target_mismatch"]
+
+[[requirement]]
+id = "OPT-PLAN-CACHE-SOUNDNESS-001"
+title = "Planning caches contain context-free canonical plans only"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#context-free-physical-planning-caches"
+implementations = ["impl:OPT-PLAN-CACHE-SOUNDNESS"]
+validators = ["impl:OPT-PLAN-CACHE-SOUNDNESS-VALIDATOR"]
+tests = ["disabled_cache_preserves_plans_but_reports_only_misses"]
+
+[[requirement]]
+id = "OPT-PLAN-CACHE-TARGET-ISOLATION-001"
+title = "Planning cache entries are isolated by target and callable protocol"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#context-free-physical-planning-caches"
+implementations = ["impl:OPT-PLAN-CACHE-TARGET-ISOLATION"]
+validators = ["impl:OPT-PLAN-CACHE-TARGET-ISOLATION-VALIDATOR"]
+tests = ["target_and_callable_protocol_keys_are_isolated"]
+
+[[requirement]]
+id = "OPT-PLAN-CACHE-LOCAL-ID-001"
+title = "Cached plans are re-interned into candidate-local arenas"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#context-free-physical-planning-caches"
+implementations = ["impl:OPT-PLAN-CACHE-LOCAL-ID"]
+validators = ["impl:OPT-PLAN-CACHE-LOCAL-ID-VALIDATOR"]
+tests = ["warm_cold_and_local_interning_are_deterministic"]
+
+[[requirement]]
+id = "OPT-PLAN-CACHE-DETERMINISM-001"
+title = "Cache state does not affect candidate costs or selection"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#context-free-physical-planning-caches"
+implementations = ["impl:OPT-PLAN-CACHE-DETERMINISM"]
+validators = ["impl:OPT-PLAN-CACHE-DETERMINISM-VALIDATOR"]
+tests = [
+    "warm_cold_and_local_interning_are_deterministic",
+    "candidate_order_does_not_change_cache_telemetry_or_local_plans",
+    "cache_enabled_and_disabled_select_identical_physical_candidate",
+]

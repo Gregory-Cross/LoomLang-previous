@@ -257,3 +257,23 @@ Contracts distinguish exact semantic/ownership invariants, target-specific
 upper bounds, directional comparisons, and profile-aware selection. Wall-clock
 timings remain informational. Baselines may be changed only by an explicit
 update command with a review reason; benchmark execution never updates them.
+
+## Context-free physical-planning caches
+
+Candidate planning shares one cache container for a single module optimization
+session. Cache entries are canonical immutable values keyed by semantic content
+and the relevant target/policy fingerprint. They may describe representation
+shapes, callable ABIs, layouts, effect summaries, evidence authorization, and
+primitive constant semantics.
+
+Cached plans never contain `RepresentationId`, `AbiSignatureId`, layout IDs,
+LIR/function/block/value IDs, or any other candidate-local arena identity. Each
+candidate gathers canonical keys, sorts them, and interns the plans into its own
+local table. Cold, warm, disabled, and candidate-order permutations therefore
+produce identical costs and selection.
+
+Escape results, stack-versus-heap decisions, borrow regions, cleanup sets,
+retain/release placement, ownership joins, CFG liveness, legalized storage, and
+backend instruction fragments are context-sensitive and must not enter these
+caches. The same semantic closure may consequently reuse representation facts
+while receiving independent stack or heap storage decisions.

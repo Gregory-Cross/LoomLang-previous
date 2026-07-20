@@ -21,7 +21,16 @@ jobs:
           --features categorical-egraph-pilot --
           --iterations 1000
           --stack-mode normal
+          --planning-cache enabled
           --output target/categorical-egraph-normal.json
+      - name: Cache-disabled comparison telemetry
+        run: >-
+          cargo run --release --example categorical_egraph_benchmark
+          --features categorical-egraph-pilot --
+          --iterations 1000
+          --stack-mode normal
+          --planning-cache disabled
+          --output target/categorical-egraph-cache-disabled.json
       - name: Deterministic physical regression contract
         run: >-
           cargo xtask optimizer-baseline check

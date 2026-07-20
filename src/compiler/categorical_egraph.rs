@@ -17,6 +17,8 @@ pub struct CategoricalEGraphConfig {
     #[cfg(feature = "categorical-egraph-pilot")]
     pub floating_point_policy:
         crate::compiler::optimizer_fingerprint::FloatingPointOptimizationPolicy,
+    #[cfg(feature = "categorical-egraph-pilot")]
+    pub planning_cache_mode: crate::compiler::planning_cache::PlanningCacheMode,
 }
 
 impl Default for CategoricalEGraphConfig {
@@ -32,6 +34,8 @@ impl Default for CategoricalEGraphConfig {
             #[cfg(feature = "categorical-egraph-pilot")]
             floating_point_policy:
                 crate::compiler::optimizer_fingerprint::FloatingPointOptimizationPolicy::STRICT_IEEE,
+            #[cfg(feature = "categorical-egraph-pilot")]
+            planning_cache_mode: crate::compiler::planning_cache::PlanningCacheMode::Enabled,
         }
     }
 }
@@ -110,8 +114,17 @@ pub struct CandidatePlanningReport {
     pub selected: bool,
     pub planning_micros: u128,
     pub representation_cache_hits: Option<u64>,
+    pub representation_cache_misses: Option<u64>,
     pub layout_cache_hits: Option<u64>,
+    pub layout_cache_misses: Option<u64>,
     pub abi_cache_hits: Option<u64>,
+    pub abi_cache_misses: Option<u64>,
+    pub effect_cache_hits: Option<u64>,
+    pub effect_cache_misses: Option<u64>,
+    pub evidence_cache_hits: Option<u64>,
+    pub evidence_cache_misses: Option<u64>,
+    pub primitive_cache_hits: Option<u64>,
+    pub primitive_cache_misses: Option<u64>,
     pub representation_classification_micros: u128,
     pub ssa_lowering_micros: u128,
     pub ownership_validation_micros: u128,
@@ -121,6 +134,7 @@ pub struct CandidatePlanningReport {
 #[cfg(feature = "categorical-egraph-pilot")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct CandidatePlanningTelemetry {
+    planning_cache: crate::compiler::planning_cache::PlanningCacheTelemetry,
     representation_classification_micros: u128,
     ssa_lowering_micros: u128,
     ownership_validation_micros: u128,
@@ -295,6 +309,8 @@ fn optimize_enabled(
     };
     let checker = RewriteCertificateChecker { pilot: &pilot };
     let mut reports = SecondaryMap::new();
+    let mut planning_caches =
+        crate::compiler::planning_cache::PhysicalPlanningCaches::new(config.planning_cache_mode);
     let semantic_context = planning.map(|planning| {
         crate::compiler::optimizer_fingerprint::PlanningSemanticContextFingerprint::new(
             planning.target,
@@ -378,6 +394,7 @@ fn optimize_enabled(
                     planning,
                     semantic_context,
                     physical_profile: config.physical_profile,
+                    planning_caches: &mut planning_caches,
                 });
                 match planned {
                     Ok(mut planned) => {
@@ -392,9 +409,38 @@ fn optimize_enabled(
                             failure: None,
                             selected: false,
                             planning_micros: candidate_start.elapsed().as_micros(),
-                            representation_cache_hits: None,
-                            layout_cache_hits: None,
-                            abi_cache_hits: None,
+                            representation_cache_hits: Some(
+                                planned.telemetry.planning_cache.representation_hits,
+                            ),
+                            representation_cache_misses: Some(
+                                planned.telemetry.planning_cache.representation_misses,
+                            ),
+                            layout_cache_hits: Some(planned.telemetry.planning_cache.layout_hits),
+                            layout_cache_misses: Some(
+                                planned.telemetry.planning_cache.layout_misses,
+                            ),
+                            abi_cache_hits: Some(
+                                planned.telemetry.planning_cache.callable_abi_hits,
+                            ),
+                            abi_cache_misses: Some(
+                                planned.telemetry.planning_cache.callable_abi_misses,
+                            ),
+                            effect_cache_hits: Some(planned.telemetry.planning_cache.effect_hits),
+                            effect_cache_misses: Some(
+                                planned.telemetry.planning_cache.effect_misses,
+                            ),
+                            evidence_cache_hits: Some(
+                                planned.telemetry.planning_cache.evidence_hits,
+                            ),
+                            evidence_cache_misses: Some(
+                                planned.telemetry.planning_cache.evidence_misses,
+                            ),
+                            primitive_cache_hits: Some(
+                                planned.telemetry.planning_cache.primitive_hits,
+                            ),
+                            primitive_cache_misses: Some(
+                                planned.telemetry.planning_cache.primitive_misses,
+                            ),
                             representation_classification_micros: planned
                                 .telemetry
                                 .representation_classification_micros,
@@ -429,8 +475,17 @@ fn optimize_enabled(
                         selected: false,
                         planning_micros: candidate_start.elapsed().as_micros(),
                         representation_cache_hits: None,
+                        representation_cache_misses: None,
                         layout_cache_hits: None,
+                        layout_cache_misses: None,
                         abi_cache_hits: None,
+                        abi_cache_misses: None,
+                        effect_cache_hits: None,
+                        effect_cache_misses: None,
+                        evidence_cache_hits: None,
+                        evidence_cache_misses: None,
+                        primitive_cache_hits: None,
+                        primitive_cache_misses: None,
                         representation_classification_micros: 0,
                         ssa_lowering_micros: 0,
                         ownership_validation_micros: 0,
@@ -541,6 +596,7 @@ struct RegionCandidatePreparation<'a> {
     semantic_context:
         Option<crate::compiler::optimizer_fingerprint::PlanningSemanticContextFingerprint>,
     physical_profile: PhysicalOptimizationProfile,
+    planning_caches: &'a mut crate::compiler::planning_cache::PhysicalPlanningCaches,
 }
 
 #[cfg(feature = "categorical-egraph-pilot")]
@@ -615,6 +671,15 @@ fn prepare_region_candidate(
                 &[],
                 &[],
             );
+            let local_plans = input.planning_caches.prepare_candidate(
+                &input.semantic.expression.root,
+                fingerprint,
+                planning.structures,
+                &planning.target.layout,
+                input
+                    .semantic_context
+                    .expect("planning has semantic context"),
+            );
             let planned = plan_candidate(
                 &temporary,
                 input.definition,
@@ -622,7 +687,9 @@ fn prepare_region_candidate(
                 fingerprint.tie_break(),
                 planning,
             )?;
-            (Some(planned.0), planned.1, Some(fingerprint))
+            let mut telemetry = planned.1;
+            telemetry.planning_cache = local_plans.telemetry;
+            (Some(planned.0), telemetry, Some(fingerprint))
         }
         None => (None, CandidatePlanningTelemetry::default(), None),
     };
@@ -755,6 +822,7 @@ fn plan_candidate(
     Ok((
         cost,
         CandidatePlanningTelemetry {
+            planning_cache: crate::compiler::planning_cache::PlanningCacheTelemetry::default(),
             representation_classification_micros,
             ssa_lowering_micros,
             ownership_validation_micros,
@@ -1705,6 +1773,71 @@ mod tests {
                 .map(|candidate| (candidate.stable_hash, candidate.physical_cost))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn cache_enabled_and_disabled_select_identical_physical_candidate() {
+        use crate::compiler::planning_cache::PlanningCacheMode;
+        let (module, definition, _) = reducible_module();
+        let compile = |mode| {
+            optimize_categorical_module_for_target(
+                EvidenceErasedModule::validate(module.clone()).unwrap(),
+                &reducible_structures(),
+                &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+                &CategoricalEGraphConfig {
+                    planning_cache_mode: mode,
+                    ..CategoricalEGraphConfig::default()
+                },
+            )
+            .unwrap()
+        };
+        let cached = compile(PlanningCacheMode::Enabled);
+        let uncached = compile(PlanningCacheMode::Disabled);
+        let cached_region = &cached.reports[definition].as_ref().unwrap().regions[0];
+        let uncached_region = &uncached.reports[definition].as_ref().unwrap().regions[0];
+        assert_eq!(
+            cached_region.selected_candidate_index,
+            uncached_region.selected_candidate_index
+        );
+        assert_eq!(
+            cached_region.selected_candidate_fingerprint,
+            uncached_region.selected_candidate_fingerprint
+        );
+        assert_eq!(
+            cached_region
+                .candidates
+                .iter()
+                .map(|candidate| candidate.physical_cost)
+                .collect::<Vec<_>>(),
+            uncached_region
+                .candidates
+                .iter()
+                .map(|candidate| candidate.physical_cost)
+                .collect::<Vec<_>>(),
+        );
+        assert!(
+            cached_region
+                .candidates
+                .iter()
+                .any(|candidate| candidate.representation_cache_hits.unwrap_or_default() > 0)
+        );
+        assert!(
+            uncached_region
+                .candidates
+                .iter()
+                .all(|candidate| candidate.representation_cache_hits == Some(0))
+        );
+        let cached_misses = cached_region
+            .candidates
+            .iter()
+            .map(|candidate| candidate.representation_cache_misses.unwrap_or_default())
+            .sum::<u64>();
+        let uncached_misses = uncached_region
+            .candidates
+            .iter()
+            .map(|candidate| candidate.representation_cache_misses.unwrap_or_default())
+            .sum::<u64>();
+        assert!(cached_misses < uncached_misses);
     }
 
     #[test]

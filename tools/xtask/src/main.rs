@@ -181,6 +181,7 @@ fn baseline_from_report(report: &Value, reason: String) -> Result<OptimizerBasel
         "optimizer_rule_set",
         "optimization_profile",
         "floating_point_policy",
+        "planning_cache_mode",
         "cargo_profile",
     ] {
         fingerprint.insert(
