@@ -297,6 +297,8 @@ pub struct AppliedRewriteCertificate {
 pub struct OptimizationCertificate {
     pub source: u64,
     pub target: u64,
+    pub resource_failure_semantics:
+        crate::compiler::operational_semantics::ResourceFailureSemantics,
     pub rewrites: Vec<AppliedRewriteCertificate>,
 }
 
@@ -312,6 +314,8 @@ pub struct MonoidUnitAuthorization {
 #[derive(Clone, Debug)]
 pub struct OptimizationEvidenceContext {
     pub policy: EvidencePolicy,
+    pub resource_failure_semantics:
+        crate::compiler::operational_semantics::ResourceFailureSemantics,
     pub monoid_units: Vec<MonoidUnitAuthorization>,
 }
 
@@ -319,6 +323,8 @@ impl Default for OptimizationEvidenceContext {
     fn default() -> Self {
         Self {
             policy: EvidencePolicy::Bootstrap,
+            resource_failure_semantics:
+                crate::compiler::operational_semantics::ResourceFailureSemantics::EXACT,
             monoid_units: Vec::new(),
         }
     }
@@ -438,6 +444,7 @@ impl TypedEGraphPilot {
             OptimizationCertificate {
                 source: original.root.stable_hash(),
                 target: original.root.stable_hash(),
+                resource_failure_semantics: self.evidence.resource_failure_semantics,
                 rewrites: Vec::new(),
             },
         );
@@ -496,6 +503,7 @@ impl TypedEGraphPilot {
                 let certificate = OptimizationCertificate {
                     source: original.root.stable_hash(),
                     target: expression.stable_hash(),
+                    resource_failure_semantics: self.evidence.resource_failure_semantics,
                     rewrites,
                 };
                 let region = ValidatedCatRegion {
@@ -558,6 +566,7 @@ impl TypedEGraphPilot {
                     OptimizationCertificate {
                         source: original.root.stable_hash(),
                         target: original.root.stable_hash(),
+                        resource_failure_semantics: self.evidence.resource_failure_semantics,
                         rewrites: Vec::new(),
                     },
                 ),
@@ -578,7 +587,15 @@ impl TypedEGraphPilot {
         if original.validate().is_err()
             || self.exceeds_limits(original_nodes, original_nodes, start)
         {
-            return fallback(original, original_nodes, start.elapsed(), 0, 0, 0);
+            return fallback(
+                original,
+                original_nodes,
+                start.elapsed(),
+                0,
+                0,
+                0,
+                self.evidence.resource_failure_semantics,
+            );
         }
 
         let mut egraph = EGraph::<CatENode, CatAnalysis>::default();
@@ -598,6 +615,7 @@ impl TypedEGraphPilot {
                     peak_egraph_nodes,
                     peak_egraph_classes,
                     iterations,
+                    self.evidence.resource_failure_semantics,
                 );
             }
             let Some((next, mut steps)) = rewrite_once(&current, self) else {
@@ -613,6 +631,7 @@ impl TypedEGraphPilot {
                     peak_egraph_nodes,
                     peak_egraph_classes,
                     iterations,
+                    self.evidence.resource_failure_semantics,
                 );
             }
             if extraction_cost(&next) >= extraction_cost(&current) {
@@ -627,6 +646,7 @@ impl TypedEGraphPilot {
                     peak_egraph_nodes,
                     peak_egraph_classes,
                     iterations,
+                    self.evidence.resource_failure_semantics,
                 );
             }
             egraph.rebuild();
@@ -645,6 +665,7 @@ impl TypedEGraphPilot {
         let certificate = OptimizationCertificate {
             source: original.root.stable_hash(),
             target: region.root.stable_hash(),
+            resource_failure_semantics: self.evidence.resource_failure_semantics,
             rewrites: certificates,
         };
         if replay_certificate(original, &certificate, self).as_ref() != Ok(&region) {
@@ -655,6 +676,7 @@ impl TypedEGraphPilot {
                 peak_egraph_nodes,
                 peak_egraph_classes,
                 iterations,
+                self.evidence.resource_failure_semantics,
             );
         }
         PilotOutcome {
@@ -737,12 +759,14 @@ fn fallback(
     peak_egraph_nodes: usize,
     peak_egraph_classes: usize,
     iterations: usize,
+    resource_failure_semantics: crate::compiler::operational_semantics::ResourceFailureSemantics,
 ) -> PilotOutcome {
     PilotOutcome {
         region: original.clone(),
         certificate: OptimizationCertificate {
             source: original.root.stable_hash(),
             target: original.root.stable_hash(),
+            resource_failure_semantics,
             rewrites: Vec::new(),
         },
         report: PilotReport {
@@ -996,7 +1020,9 @@ pub fn replay_certificate(
     certificate: &OptimizationCertificate,
     pilot: &TypedEGraphPilot,
 ) -> Result<ValidatedCatRegion, PilotError> {
-    if source.root.stable_hash() != certificate.source {
+    if source.root.stable_hash() != certificate.source
+        || certificate.resource_failure_semantics != pilot.evidence.resource_failure_semantics
+    {
         return Err(PilotError::CertificateReplayFailed);
     }
     let mut current = source.root.clone();
@@ -1532,6 +1558,15 @@ mod tests {
         wrong_target.target = wrong_target.rewrites[0].target.stable_hash();
         assert_eq!(
             checker.verify(&region, &wrong_target),
+            Err(PilotError::CertificateReplayFailed)
+        );
+
+        let mut wrong_resource_policy = outcome.certificate.clone();
+        wrong_resource_policy
+            .resource_failure_semantics
+            .allocation_failure = crate::compiler::operational_semantics::ResourceFailureObservability::OutsideContextualEquivalence;
+        assert_eq!(
+            checker.verify(&region, &wrong_resource_policy),
             Err(PilotError::CertificateReplayFailed)
         );
     }

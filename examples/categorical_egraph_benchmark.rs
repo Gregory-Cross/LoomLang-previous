@@ -5,6 +5,7 @@ use Loom::compiler::categorical_egraph::{
 };
 use Loom::compiler::evidence::EvidenceErasedModule;
 use Loom::compiler::evidence::{EvidencePolicy, EvidenceRegistry, register_initial_i64_models};
+use Loom::compiler::operational_semantics::{ResourceFailureSemantics, TraversalExecutionContract};
 use Loom::compiler::optimizer_fingerprint::{
     FloatingPointOptimizationPolicy, PRIMITIVE_SEMANTICS_VERSION, REPRESENTATION_POLICY_VERSION,
     STABLE_OPTIMIZER_FINGERPRINT_VERSION, STATUS_ABI_VERSION,
@@ -94,6 +95,8 @@ struct OptimizerConfigurationReport {
     optimizer_rule_set: &'static str,
     optimization_profile: PhysicalOptimizationProfile,
     floating_point_policy: FloatingPointOptimizationPolicy,
+    resource_failure_semantics: ResourceFailureSemantics,
+    traversal_execution_contract: TraversalExecutionContract,
     planning_cache_mode: PlanningCacheMode,
     cargo_profile: &'static str,
 }
@@ -212,6 +215,8 @@ fn run(arguments: BenchmarkArguments) {
         &CategoricalEGraphConfig {
             planning_cache_mode,
             physical_profile: PhysicalOptimizationProfile::LowDependencyDepth,
+            resource_failure_semantics: ResourceFailureSemantics::EXACT,
+            traversal_execution_contract: TraversalExecutionContract::STRICT_EAGER,
             reassociation_evidence,
             ..CategoricalEGraphConfig::default()
         },
@@ -486,7 +491,7 @@ fn run(arguments: BenchmarkArguments) {
     let report = BenchmarkReport {
         schema_version: 5,
         configuration: OptimizerConfigurationReport {
-            benchmark_schema_version: 5,
+            benchmark_schema_version: 6,
             stable_fingerprint_version: STABLE_OPTIMIZER_FINGERPRINT_VERSION,
             target_triple: target.clone(),
             target_layout_fingerprint: original_artifact.target().fingerprint.0,
@@ -497,6 +502,8 @@ fn run(arguments: BenchmarkArguments) {
             optimizer_rule_set: "categorical-egraph-pilot-v1",
             optimization_profile: PhysicalOptimizationProfile::LowDependencyDepth,
             floating_point_policy: FloatingPointOptimizationPolicy::STRICT_IEEE,
+            resource_failure_semantics: ResourceFailureSemantics::EXACT,
+            traversal_execution_contract: TraversalExecutionContract::STRICT_EAGER,
             planning_cache_mode,
             cargo_profile: build_profile,
         },

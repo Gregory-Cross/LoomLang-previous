@@ -346,3 +346,30 @@ tests = [
     "low_dependency_depth_selects_balanced_eight_operand_schedule",
     "low_dependency_depth_uses_actual_asymmetric_operand_arrival_depths",
 ]
+
+[[requirement]]
+id = "OPT-RESOURCE-FAILURE-SEMANTICS-001"
+title = "Resource failure observability is explicit and policy-fingerprinted"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#resource-failure-semantics"
+implementations = ["impl:OPT-RESOURCE-FAILURE-SEMANTICS"]
+validators = ["impl:OPT-RESOURCE-FAILURE-SEMANTICS-VALIDATOR"]
+tests = [
+    "exact_resource_failure_semantics_are_the_default",
+    "semantic_context_fingerprint_changes_with_resource_failure_policy",
+    "specialization_identity_includes_resource_failure_semantics",
+]
+
+[[requirement]]
+id = "OPT-TRAVERSAL-CONTRACT-001"
+title = "Traversal order, publication, partial initialization, and cleanup are explicit"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#traversal-execution-contracts"
+implementations = ["impl:OPT-TRAVERSAL-CONTRACT"]
+validators = ["impl:OPT-TRAVERSAL-CONTRACT-VALIDATOR"]
+tests = [
+    "strict_eager_traversal_requires_initialized_prefix_cleanup",
+    "allocation_neutral_option_contract_has_no_partial_state",
+]

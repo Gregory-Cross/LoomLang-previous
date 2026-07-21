@@ -332,3 +332,31 @@ start at zero; supported scalar primitives add one to the maximum operand
 depth. Unknown calls, cyclic dependencies, and unsupported memory dependencies
 make the metric unavailable rather than silently assigning zero. This is an
 exact structural metric, not a target-cycle or hardware-latency claim.
+
+## Resource failure semantics
+
+Resource failure is an explicit optimization policy, not an incidental backend
+event. Allocation failure, recursion limits, and stack limits are classified
+independently as ordered-observable, observable without ordering, or outside
+contextual equivalence. The production default is ordered-observable for all
+three, matching Loom's status ABI, untouched-result guarantees, and cleanup
+tests.
+
+The policy contributes to specialization identity, candidate and scheduling
+certificates, semantic planning-cache keys, and benchmark baseline identity.
+A certificate produced under relaxed resource semantics cannot be replayed
+under the exact default. No fusion or allocation-changing rewrite is authorized
+merely by defining this policy.
+
+## Traversal execution contracts
+
+A traversal contract records iteration order, eagerness, result publication,
+partial-initialization tracking, and failure cleanup. The strict eager contract
+is left-to-right, publishes only after complete success, tracks the initialized
+prefix, and destroys exactly that prefix on failure. Partial results are not
+host-visible and user drop glue cannot observe uninitialized storage.
+
+An allocation-neutral `Option` traversal uses a separate contract with no
+partial state. Contract validation rejects tracked prefixes without cleanup and
+hidden untracked partial state. These contracts are evidence inputs for future
+fusion; this checkpoint does not apply a traversal rewrite.

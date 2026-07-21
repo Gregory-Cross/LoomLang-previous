@@ -23,6 +23,7 @@ pub mod errors;
 pub mod evidence;
 pub mod hidden_environment_effect;
 pub mod lowering_plan;
+pub mod operational_semantics;
 #[cfg(feature = "categorical-egraph-pilot")]
 pub mod optimizer_fingerprint;
 pub mod ownership;

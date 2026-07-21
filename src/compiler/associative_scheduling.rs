@@ -80,6 +80,8 @@ pub struct AssociativeSchedulingCertificate {
     pub associativity_evidence: EvidenceSemanticFingerprint,
     pub operational_evidence: OperationalReassociationEvidenceFingerprint,
     pub floating_policy: FloatingPointOptimizationPolicy,
+    pub resource_failure_semantics:
+        crate::compiler::operational_semantics::ResourceFailureSemantics,
     pub schedule: AssociativeSchedule,
     pub ordered_operand_hashes: Box<[StableCandidateFingerprint]>,
     pub leaf_proofs: Box<[AssociativeLeafProof]>,
@@ -472,6 +474,7 @@ pub fn make_scheduling_certificate(
     schedule: AssociativeSchedule,
     registry: &OperationalReassociationEvidenceRegistry,
     structures: &StructureGraph,
+    resource_failure_semantics: crate::compiler::operational_semantics::ResourceFailureSemantics,
 ) -> Result<AssociativeSchedulingCertificate, AssociativeSchedulingError> {
     let validated = registry
         .get(plan.operational_evidence)
@@ -490,6 +493,7 @@ pub fn make_scheduling_certificate(
         associativity_evidence: validated.evidence_fingerprint,
         operational_evidence: validated.fingerprint,
         floating_policy: validated.evidence.active_floating_policy,
+        resource_failure_semantics,
         schedule,
         ordered_operand_hashes: ordered_operand_hashes.into_boxed_slice(),
         leaf_proofs: plan.leaf_proofs.clone(),
@@ -508,6 +512,7 @@ pub fn verify_scheduling_certificate(
     certificate: &AssociativeSchedulingCertificate,
     registry: &OperationalReassociationEvidenceRegistry,
     structures: &StructureGraph,
+    active_resource_failure_semantics: crate::compiler::operational_semantics::ResourceFailureSemantics,
 ) -> Result<(), AssociativeSchedulingError> {
     let validated = registry
         .get(plan.operational_evidence)
@@ -517,6 +522,7 @@ pub fn verify_scheduling_certificate(
         || certificate.associativity_evidence != validated.evidence_fingerprint
         || certificate.operational_evidence != validated.fingerprint
         || certificate.floating_policy != validated.evidence.active_floating_policy
+        || certificate.resource_failure_semantics != active_resource_failure_semantics
     {
         return Err(AssociativeSchedulingError::EvidenceOrPolicyMismatch);
     }
@@ -940,6 +946,7 @@ mod tests {
                 schedule,
                 &fixture.registry,
                 &fixture.structures,
+                crate::compiler::operational_semantics::ResourceFailureSemantics::EXACT,
             )
             .unwrap();
             verify_scheduling_certificate(
@@ -950,6 +957,7 @@ mod tests {
                 &certificate,
                 &fixture.registry,
                 &fixture.structures,
+                crate::compiler::operational_semantics::ResourceFailureSemantics::EXACT,
             )
             .unwrap();
             assert_eq!(certificate.ordered_operand_hashes.as_ref(), source_hashes);
@@ -1050,6 +1058,7 @@ mod tests {
             AssociativeSchedule::Balanced,
             &fixture.registry,
             &fixture.structures,
+            crate::compiler::operational_semantics::ResourceFailureSemantics::EXACT,
         )
         .unwrap();
         certificate.ordered_operand_hashes.swap(0, 1);
@@ -1062,6 +1071,7 @@ mod tests {
                 &certificate,
                 &fixture.registry,
                 &fixture.structures,
+                crate::compiler::operational_semantics::ResourceFailureSemantics::EXACT,
             ),
             Err(AssociativeSchedulingError::OperandOrOperationMismatch)
         );
@@ -1076,6 +1086,24 @@ mod tests {
                 &certificate,
                 &fixture.registry,
                 &fixture.structures,
+                crate::compiler::operational_semantics::ResourceFailureSemantics::EXACT,
+            ),
+            Err(AssociativeSchedulingError::EvidenceOrPolicyMismatch)
+        );
+        certificate.floating_policy.allow_reassociation = false;
+        certificate
+            .resource_failure_semantics
+            .allocation_failure = crate::compiler::operational_semantics::ResourceFailureObservability::OutsideContextualEquivalence;
+        assert_eq!(
+            verify_scheduling_certificate(
+                &fixture.module,
+                &target,
+                &plan,
+                root,
+                &certificate,
+                &fixture.registry,
+                &fixture.structures,
+                crate::compiler::operational_semantics::ResourceFailureSemantics::EXACT,
             ),
             Err(AssociativeSchedulingError::EvidenceOrPolicyMismatch)
         );

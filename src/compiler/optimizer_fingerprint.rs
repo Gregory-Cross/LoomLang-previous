@@ -6,13 +6,18 @@
 
 use crate::compiler::categorical_egraph::PhysicalOptimizationProfile;
 use crate::compiler::evidence::{EvidencePolicy, EvidenceStatus, ResolvedOperation};
+use crate::compiler::operational_semantics::{
+    PartialInitializationPolicy, ResourceFailureObservability, ResourceFailureSemantics,
+    ResultPublication, TraversalEagerness, TraversalExecutionContract, TraversalFailureCleanup,
+    TraversalOrder,
+};
 use crate::compiler::target_layout::{SelectedTarget, TargetLayoutFingerprint};
 use crate::egraph::typed_pilot::{PilotExpr, PilotOp, TotalitySummary};
 use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-pub const STABLE_OPTIMIZER_FINGERPRINT_VERSION: u32 = 1;
+pub const STABLE_OPTIMIZER_FINGERPRINT_VERSION: u32 = 2;
 pub const STATUS_ABI_VERSION: u32 = 1;
 pub const PRIMITIVE_SEMANTICS_VERSION: u32 = 1;
 pub const REPRESENTATION_POLICY_VERSION: u32 = 1;
@@ -86,6 +91,8 @@ pub struct PlanningSemanticContextFingerprint {
     pub primitive_semantics_version: u32,
     pub evidence_policy: EvidencePolicy,
     pub floating_policy: FloatingPointOptimizationPolicy,
+    pub resource_failure_semantics: ResourceFailureSemantics,
+    pub traversal_execution_contract: TraversalExecutionContract,
 }
 
 impl PlanningSemanticContextFingerprint {
@@ -94,6 +101,22 @@ impl PlanningSemanticContextFingerprint {
         evidence_policy: EvidencePolicy,
         floating_policy: FloatingPointOptimizationPolicy,
     ) -> Self {
+        Self::with_policies(
+            target,
+            evidence_policy,
+            floating_policy,
+            ResourceFailureSemantics::EXACT,
+            TraversalExecutionContract::STRICT_EAGER,
+        )
+    }
+
+    pub fn with_policies(
+        target: &SelectedTarget,
+        evidence_policy: EvidencePolicy,
+        floating_policy: FloatingPointOptimizationPolicy,
+        resource_failure_semantics: ResourceFailureSemantics,
+        traversal_execution_contract: TraversalExecutionContract,
+    ) -> Self {
         Self {
             target: target.fingerprint,
             representation_policy_version: REPRESENTATION_POLICY_VERSION,
@@ -101,6 +124,8 @@ impl PlanningSemanticContextFingerprint {
             primitive_semantics_version: PRIMITIVE_SEMANTICS_VERSION,
             evidence_policy,
             floating_policy,
+            resource_failure_semantics,
+            traversal_execution_contract,
         }
     }
 
@@ -112,6 +137,8 @@ impl PlanningSemanticContextFingerprint {
         writer.write_u32(self.primitive_semantics_version);
         writer.write_u8(evidence_policy_tag(self.evidence_policy));
         self.floating_policy.write_canonical(&mut writer);
+        write_resource_failure_semantics(self.resource_failure_semantics, &mut writer);
+        write_traversal_contract(self.traversal_execution_contract, &mut writer);
         writer.finish()
     }
 }
@@ -381,6 +408,49 @@ fn evidence_status_tag(status: EvidenceStatus) -> u8 {
     }
 }
 
+fn write_resource_failure_semantics(
+    semantics: ResourceFailureSemantics,
+    writer: &mut StableHashWriter,
+) {
+    for observability in [
+        semantics.allocation_failure,
+        semantics.recursion_limit,
+        semantics.stack_limit,
+    ] {
+        writer.write_u8(match observability {
+            ResourceFailureObservability::OrderedObservable => 0,
+            ResourceFailureObservability::ObservableWithoutOrdering => 1,
+            ResourceFailureObservability::OutsideContextualEquivalence => 2,
+        });
+    }
+}
+
+fn write_traversal_contract(contract: TraversalExecutionContract, writer: &mut StableHashWriter) {
+    writer.write_u8(match contract.order {
+        TraversalOrder::LeftToRight => 0,
+        TraversalOrder::RightToLeft => 1,
+        TraversalOrder::Unspecified => 2,
+    });
+    writer.write_u8(match contract.eagerness {
+        TraversalEagerness::Eager => 0,
+        TraversalEagerness::Lazy => 1,
+    });
+    writer.write_u8(match contract.result_publication {
+        ResultPublication::AfterCompleteSuccess => 0,
+        ResultPublication::IncrementallyVisible => 1,
+    });
+    writer.write_u8(match contract.partial_initialization {
+        PartialInitializationPolicy::NoPartialState => 0,
+        PartialInitializationPolicy::TrackedInitializedPrefix => 1,
+        PartialInitializationPolicy::Untracked => 2,
+    });
+    writer.write_u8(match contract.failure_cleanup {
+        TraversalFailureCleanup::NoInitializedState => 0,
+        TraversalFailureCleanup::DestroyInitializedPrefix => 1,
+        TraversalFailureCleanup::Unspecified => 2,
+    });
+}
+
 pub(crate) struct StableHashWriter {
     lanes: [u64; 4],
 }
@@ -462,6 +532,29 @@ mod tests {
             FloatingPointOptimizationPolicy::STRICT_IEEE
         );
         assert!(!FloatingPointOptimizationPolicy::STRICT_IEEE.allow_reassociation);
+    }
+
+    #[test]
+    fn semantic_context_fingerprint_changes_with_resource_failure_policy() {
+        let target = SelectedTarget::bootstrap_host();
+        let exact = PlanningSemanticContextFingerprint::with_policies(
+            &target,
+            EvidencePolicy::Bootstrap,
+            FloatingPointOptimizationPolicy::STRICT_IEEE,
+            ResourceFailureSemantics::EXACT,
+            TraversalExecutionContract::STRICT_EAGER,
+        );
+        let relaxed = PlanningSemanticContextFingerprint::with_policies(
+            &target,
+            EvidencePolicy::Bootstrap,
+            FloatingPointOptimizationPolicy::STRICT_IEEE,
+            ResourceFailureSemantics {
+                allocation_failure: ResourceFailureObservability::OutsideContextualEquivalence,
+                ..ResourceFailureSemantics::EXACT
+            },
+            TraversalExecutionContract::STRICT_EAGER,
+        );
+        assert_ne!(exact.stable_fingerprint(), relaxed.stable_fingerprint());
     }
 
     #[test]

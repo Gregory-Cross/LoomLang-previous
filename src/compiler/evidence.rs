@@ -533,6 +533,8 @@ pub struct MonomorphicFunctionKey {
     pub object_substitutions: Box<[StructureId]>,
     pub resolved_models: Box<[ModelId]>,
     pub resolved_evidence: Box<[EvidenceId]>,
+    pub resource_failure_semantics:
+        crate::compiler::operational_semantics::ResourceFailureSemantics,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -877,11 +879,35 @@ mod tests {
             object_substitutions: Box::new([i64_structure]),
             resolved_models: Box::new([model]),
             resolved_evidence: Box::new([registry.model(model).unwrap().evidence]),
+            resource_failure_semantics:
+                crate::compiler::operational_semantics::ResourceFailureSemantics::EXACT,
         };
         let additive = make_key(models.additive_monoid);
         let multiplicative = make_key(models.multiplicative_monoid);
         assert_ne!(additive, multiplicative);
         assert_eq!(HashSet::from([additive, multiplicative]).len(), 2);
+    }
+
+    #[test]
+    fn specialization_identity_includes_resource_failure_semantics() {
+        let (registry, models, i64_structure) = fixture();
+        let exact = MonomorphicFunctionKey {
+            generic_definition: DefId::new(7),
+            object_substitutions: Box::new([i64_structure]),
+            resolved_models: Box::new([models.additive_monoid]),
+            resolved_evidence: Box::new([registry.model(models.additive_monoid).unwrap().evidence]),
+            resource_failure_semantics:
+                crate::compiler::operational_semantics::ResourceFailureSemantics::EXACT,
+        };
+        let relaxed = MonomorphicFunctionKey {
+            resource_failure_semantics:
+                crate::compiler::operational_semantics::ResourceFailureSemantics {
+                    allocation_failure: crate::compiler::operational_semantics::ResourceFailureObservability::OutsideContextualEquivalence,
+                    ..crate::compiler::operational_semantics::ResourceFailureSemantics::EXACT
+                },
+            ..exact.clone()
+        };
+        assert_ne!(exact, relaxed);
     }
 
     #[test]

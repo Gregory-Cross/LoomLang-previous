@@ -18,6 +18,12 @@ pub struct CategoricalEGraphConfig {
     pub floating_point_policy:
         crate::compiler::optimizer_fingerprint::FloatingPointOptimizationPolicy,
     #[cfg(feature = "categorical-egraph-pilot")]
+    pub resource_failure_semantics:
+        crate::compiler::operational_semantics::ResourceFailureSemantics,
+    #[cfg(feature = "categorical-egraph-pilot")]
+    pub traversal_execution_contract:
+        crate::compiler::operational_semantics::TraversalExecutionContract,
+    #[cfg(feature = "categorical-egraph-pilot")]
     pub planning_cache_mode: crate::compiler::planning_cache::PlanningCacheMode,
     #[cfg(feature = "categorical-egraph-pilot")]
     pub reassociation_evidence:
@@ -37,6 +43,12 @@ impl Default for CategoricalEGraphConfig {
             #[cfg(feature = "categorical-egraph-pilot")]
             floating_point_policy:
                 crate::compiler::optimizer_fingerprint::FloatingPointOptimizationPolicy::STRICT_IEEE,
+            #[cfg(feature = "categorical-egraph-pilot")]
+            resource_failure_semantics:
+                crate::compiler::operational_semantics::ResourceFailureSemantics::EXACT,
+            #[cfg(feature = "categorical-egraph-pilot")]
+            traversal_execution_contract:
+                crate::compiler::operational_semantics::TraversalExecutionContract::STRICT_EAGER,
             #[cfg(feature = "categorical-egraph-pilot")]
             planning_cache_mode: crate::compiler::planning_cache::PlanningCacheMode::Enabled,
             #[cfg(feature = "categorical-egraph-pilot")]
@@ -352,6 +364,13 @@ fn optimize_enabled(
     // Work against a clone. The original module is never mutated, which makes
     // every failure path a true transactional fallback.
     let mut candidate = original.clone();
+    crate::compiler::operational_semantics::validate_resource_failure_semantics(
+        config.resource_failure_semantics,
+    );
+    crate::compiler::operational_semantics::validate_traversal_contract(
+        config.traversal_execution_contract,
+    )
+    .map_err(|error| EGraphIntegrationError::Internal(error.to_string()))?;
     let pilot = TypedEGraphPilot {
         limits: config.limits,
         constants: PrimitiveEvaluationContext {
@@ -359,17 +378,22 @@ fn optimize_enabled(
             integer_semantics: IntegerSemantics::WrappingI64,
             float_semantics: FloatSemantics::Unsupported,
         },
-        evidence: OptimizationEvidenceContext::default(),
+        evidence: OptimizationEvidenceContext {
+            resource_failure_semantics: config.resource_failure_semantics,
+            ..OptimizationEvidenceContext::default()
+        },
     };
     let checker = RewriteCertificateChecker { pilot: &pilot };
     let mut reports = SecondaryMap::new();
     let mut planning_caches =
         crate::compiler::planning_cache::PhysicalPlanningCaches::new(config.planning_cache_mode);
     let semantic_context = planning.map(|planning| {
-        crate::compiler::optimizer_fingerprint::PlanningSemanticContextFingerprint::new(
+        crate::compiler::optimizer_fingerprint::PlanningSemanticContextFingerprint::with_policies(
             planning.target,
             pilot.evidence.policy,
             config.floating_point_policy,
+            config.resource_failure_semantics,
+            config.traversal_execution_contract,
         )
     });
     let definitions = original.definitions.keys().collect::<Vec<_>>();
@@ -756,6 +780,7 @@ fn optimize_associative_regions(
                     schedule,
                     &config.reassociation_evidence,
                     planning.structures,
+                    config.resource_failure_semantics,
                 )
                 .map_err(|_| CandidatePlanningFailure::CertificateReplay)?;
                 verify_scheduling_certificate(
@@ -766,6 +791,7 @@ fn optimize_associative_regions(
                     &certificate,
                     &config.reassociation_evidence,
                     planning.structures,
+                    config.resource_failure_semantics,
                 )
                 .map_err(|_| CandidatePlanningFailure::CertificateReplay)?;
                 let local_plans = planning_caches.prepare_candidate(
@@ -872,6 +898,7 @@ fn optimize_associative_regions(
             &selected_candidate.certificate,
             &config.reassociation_evidence,
             planning.structures,
+            config.resource_failure_semantics,
         )
         .is_ok();
         if selected_candidate.schedule != AssociativeSchedule::Original {

@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "update_reason": "Add associative scheduling corpus",
+  "update_reason": "Define resource failure and traversal semantics",
   "fingerprint": {
     "backend_version": "cranelift-0.133.1",
-    "benchmark_schema_version": 5,
+    "benchmark_schema_version": 6,
     "cargo_profile": "release",
     "floating_point_policy": {
       "allow_fma_contraction": false,
@@ -14,12 +14,14 @@
       "ignore_fp_exceptions": false,
       "ignore_signed_zero": false
     },
+    "resource_failure_semantics": { "allocation_failure": "ordered_observable", "recursion_limit": "ordered_observable", "stack_limit": "ordered_observable" },
+    "traversal_execution_contract": { "eagerness": "eager", "failure_cleanup": "destroy_initialized_prefix", "order": "left_to_right", "partial_initialization": "tracked_initialized_prefix", "result_publication": "after_complete_success" },
     "optimization_profile": "low_dependency_depth",
     "planning_cache_mode": "enabled",
     "optimizer_rule_set": "categorical-egraph-pilot-v1",
     "primitive_semantics_version": 1,
     "representation_policy_version": 1,
-    "stable_fingerprint_version": 1,
+    "stable_fingerprint_version": 2,
     "status_abi_version": 1,
     "target_layout_fingerprint": 11486949979314578139,
     "target_triple": "x86_64-unknown-linux-gnu"
