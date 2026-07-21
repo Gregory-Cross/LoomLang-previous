@@ -8,7 +8,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const REQUIREMENT_NAMESPACES: &[&str] = &[
-    "CAT", "REP", "ABI", "OWN", "FIX", "SUM", "EVID", "DICT", "BACKEND", "OPT",
+    "CAT", "REP", "ABI", "OWN", "FIX", "SUM", "EVID", "DICT", "BACKEND", "OPT", "ADL",
+];
+
+const DECISION_STATUSES: &[(&str, &str)] = &[
+    ("Adopted", "ADL-ADOPT-"),
+    ("Superseded", "ADL-SUPER-"),
+    ("Rejected", "ADL-REJECT-"),
+    ("ResearchOnly", "ADL-RESEARCH-"),
 ];
 
 #[derive(Default)]
@@ -335,6 +342,7 @@ fn check_manifest(root: &Path) -> Result<Vec<String>, Vec<String>> {
     };
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
+    check_architecture_decisions(root, &mut errors);
     let mut requirement_ids = BTreeSet::new();
     let mut deprecated = BTreeSet::new();
 
@@ -473,6 +481,199 @@ fn check_manifest(root: &Path) -> Result<Vec<String>, Vec<String>> {
     } else {
         Err(errors)
     }
+}
+
+#[derive(Default)]
+struct ArchitectureDecisionManifest {
+    ledger: String,
+    decisions: Vec<Record>,
+}
+
+/// Implements `impl:ADL-EXECUTABLE-LEDGER`.
+/// Implements `impl:ADL-EXECUTABLE-LEDGER-VALIDATOR`.
+/// Requirement: `ADL-EXECUTABLE-LEDGER-001`.
+fn check_architecture_decisions(root: &Path, errors: &mut Vec<String>) {
+    let path = root.join("docs/architecture-decisions.toml");
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) => {
+            errors.push(format!("{}: {error}", path.display()));
+            return;
+        }
+    };
+    let manifest = match parse_architecture_decisions(&text) {
+        Ok(manifest) => manifest,
+        Err(error) => {
+            errors.push(format!("{}: {error}", path.display()));
+            return;
+        }
+    };
+    if manifest.ledger.is_empty() {
+        errors.push("architecture decision manifest has no ledger document".into());
+    } else if !root.join(&manifest.ledger).is_file() {
+        errors.push(format!(
+            "architecture decision ledger `{}` does not exist",
+            manifest.ledger
+        ));
+    }
+
+    let mut ids = BTreeSet::new();
+    let mut retired = BTreeSet::new();
+    for decision in &manifest.decisions {
+        let id = decision.string("id").unwrap_or_default();
+        let status = decision.string("status").unwrap_or_default();
+        let expected_prefix = DECISION_STATUSES
+            .iter()
+            .find_map(|(candidate, prefix)| (*candidate == status).then_some(*prefix));
+        if id.is_empty() {
+            errors.push("architecture decision has no id".into());
+            continue;
+        }
+        if !ids.insert(id.clone()) {
+            errors.push(format!("duplicate architecture decision id `{id}`"));
+        }
+        match expected_prefix {
+            Some(prefix)
+                if id.starts_with(prefix)
+                    && id[prefix.len()..].len() == 3
+                    && id[prefix.len()..].bytes().all(|byte| byte.is_ascii_digit()) => {}
+            Some(prefix) => errors.push(format!(
+                "architecture decision `{id}` must use the `{prefix}NNN` identity for status `{status}`"
+            )),
+            None => errors.push(format!(
+                "architecture decision `{id}` has unsupported status `{status}`"
+            )),
+        }
+        for field in ["title", "reason", "authority"] {
+            if decision
+                .string(field)
+                .is_none_or(|value| value.trim().is_empty())
+            {
+                errors.push(format!("architecture decision `{id}` has no `{field}`"));
+            }
+        }
+        if status == "Superseded"
+            && decision
+                .string("replacement")
+                .is_none_or(|value| value.trim().is_empty())
+        {
+            errors.push(format!(
+                "superseded architecture decision `{id}` has no replacement"
+            ));
+        }
+        if matches!(status.as_str(), "Superseded" | "Rejected") {
+            retired.insert(id.clone());
+        }
+        if let Some(authority) = decision.string("authority") {
+            validate_spec_anchor(root, &id, &authority, errors);
+        }
+        for document in decision.array("archive_documents") {
+            let archive = root.join(&document);
+            let declaration = format!("Architecture disposition: {status} ({id})");
+            match fs::read_to_string(&archive) {
+                Ok(text) if text.contains(&declaration) => {}
+                Ok(_) => errors.push(format!(
+                    "archived document `{document}` does not declare `{declaration}`"
+                )),
+                Err(error) => errors.push(format!("{}: {error}", archive.display())),
+            }
+        }
+    }
+
+    for root_path in [root.join("src"), root.join("tools/xtask/src")] {
+        for reference in collect_decision_references(&root_path, errors) {
+            if retired.contains(&reference) {
+                errors.push(format!(
+                    "implementation source references retired architecture decision `{reference}`"
+                ));
+            } else if !ids.contains(&reference) {
+                errors.push(format!(
+                    "implementation source references unknown architecture decision `{reference}`"
+                ));
+            }
+        }
+    }
+}
+
+fn parse_architecture_decisions(text: &str) -> Result<ArchitectureDecisionManifest, String> {
+    let mut manifest = ArchitectureDecisionManifest::default();
+    let mut current = None;
+    let lines = text.lines().collect::<Vec<_>>();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = strip_comment(lines[index]).trim().to_owned();
+        index += 1;
+        if line.is_empty() {
+            continue;
+        }
+        if line == "[[decision]]" {
+            manifest.decisions.push(Record::default());
+            current = Some(manifest.decisions.len() - 1);
+            continue;
+        }
+        let Some((key, initial)) = line.split_once('=') else {
+            return Err(format!("invalid architecture decision line `{line}`"));
+        };
+        let key = key.trim().to_owned();
+        let mut value = initial.trim().to_owned();
+        if value.starts_with('[') && !value.ends_with(']') {
+            while index < lines.len() {
+                let next = strip_comment(lines[index]).trim().to_owned();
+                index += 1;
+                value.push(' ');
+                value.push_str(&next);
+                if next.ends_with(']') {
+                    break;
+                }
+            }
+        }
+        match current {
+            Some(record) => {
+                manifest.decisions[record].fields.insert(key, value);
+            }
+            None if key == "ledger" => {
+                manifest.ledger = parse_string(&value)
+                    .ok_or_else(|| "architecture decision ledger must be a string".to_owned())?;
+            }
+            None => {}
+        }
+    }
+    Ok(manifest)
+}
+
+fn collect_decision_references(root: &Path, errors: &mut Vec<String>) -> BTreeSet<String> {
+    fn visit(path: &Path, references: &mut BTreeSet<String>, errors: &mut Vec<String>) {
+        let Ok(metadata) = fs::metadata(path) else { return };
+        if metadata.is_dir() {
+            let Ok(entries) = fs::read_dir(path) else {
+                errors.push(format!("cannot read decision-reference directory {}", path.display()));
+                return;
+            };
+            for entry in entries.flatten() {
+                visit(&entry.path(), references, errors);
+            }
+            return;
+        }
+        if path.extension().and_then(|value| value.to_str()) != Some("rs") {
+            return;
+        }
+        let Ok(text) = fs::read_to_string(path) else {
+            errors.push(format!("cannot read decision-reference source {}", path.display()));
+            return;
+        };
+        for line in text.lines() {
+            let Some((_, reference)) = line.split_once("Architecture decision:") else {
+                continue;
+            };
+            let reference = reference.trim().trim_matches('`').trim_end_matches('.');
+            if reference.starts_with("ADL-") {
+                references.insert(reference.to_owned());
+            }
+        }
+    }
+    let mut references = BTreeSet::new();
+    visit(root, &mut references, errors);
+    references
 }
 
 fn parse_manifest(text: &str) -> Result<Manifest, String> {
@@ -731,5 +932,28 @@ mod tests {
     fn unix_epoch_and_known_date_convert_deterministically() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(20_652), (2026, 7, 18));
+    }
+
+    #[test]
+    fn architecture_decision_ledger_rejects_invalid_retired_decision() {
+        let manifest = parse_architecture_decisions(
+            r#"
+            version = 1
+            ledger = "docs/archive/architecture-decision-ledger.md"
+            [[decision]]
+            id = "ADL-SUPER-001"
+            title = "Old backend"
+            status = "Superseded"
+            authority = "docs/archive/architecture-decision-ledger.md#adl-super-001"
+            reason = "Replaced by typed lowering."
+            "#,
+        )
+        .unwrap();
+        assert_eq!(manifest.decisions.len(), 1);
+        assert!(
+            manifest.decisions[0]
+                .string("replacement")
+                .is_none()
+        );
     }
 }

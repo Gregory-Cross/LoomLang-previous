@@ -1,0 +1,74 @@
+version = 1
+ledger = "docs/archive/architecture-decision-ledger.md"
+
+[[decision]]
+id = "ADL-ADOPT-001"
+title = "Bounded typed categorical optimization"
+status = "Adopted"
+authority = "docs/archive/architecture-decision-ledger.md#adl-adopt-001"
+reason = "Typed e-classes, bounded saturation, certificate replay, and transactional fallback preserve semantic and operational invariants."
+replacement = ""
+
+[[decision]]
+id = "ADL-ADOPT-002"
+title = "Extensional sets as evidence-driven algebraic structures"
+status = "Adopted"
+authority = "docs/archive/architecture-decision-ledger.md#adl-adopt-002"
+reason = "ExtensionalSet remains a future algebraic structure requiring Equality and StableHash evidence rather than a universal runtime value kind."
+replacement = "Future Equality/StableHash-authorized HAMT, ordered, bit-set, or inline representations"
+
+[[decision]]
+id = "ADL-ADOPT-003"
+title = "Specification path compatibility"
+status = "Adopted"
+authority = "docs/archive/architecture-decision-ledger.md#adl-adopt-003"
+reason = "The existing docs/specfications path is compatibility-stable until a separate atomic migration updates every manifest anchor and external reference."
+replacement = "A separately reviewed migration to docs/specifications"
+
+[[decision]]
+id = "ADL-SUPER-001"
+title = "Separate LCG or direct combinator backend"
+status = "Superseded"
+authority = "docs/archive/architecture-decision-ledger.md#adl-super-001"
+reason = "A separate backend duplicated semantic IR and bypassed representation, ownership, storage, and backend-legal validation."
+replacement = "MonoCatModule -> LirModule -> OwnershipValidatedLirModule -> BackendLegalLirModule"
+
+[[decision]]
+id = "ADL-SUPER-002"
+title = "Section-number specification annotations"
+status = "Superseded"
+authority = "docs/archive/architecture-decision-ledger.md#adl-super-002"
+reason = "Mutable section numbers, grep checks, and textual call ordering do not establish executable conformance."
+replacement = "Stable requirement IDs, implementation markers, validators, tests, and certificate replay"
+
+[[decision]]
+id = "ADL-REJECT-001"
+title = "Universal persistent runtime collections"
+status = "Rejected"
+authority = "docs/archive/architecture-decision-ledger.md#adl-reject-001"
+reason = "Referential transparency does not require physical immutability when consumed unique ownership makes the previous representation unobservable."
+replacement = "Ownership-directed persistent, copy-on-write, transient, or in-place representations"
+
+[[decision]]
+id = "ADL-REJECT-002"
+title = "Universal tagged LoomValue equality"
+status = "Rejected"
+authority = "docs/archive/architecture-decision-ledger.md#adl-reject-002"
+reason = "Structural, identity, floating-point, extensional-set, and callable equality are distinct models and cannot be collapsed into one runtime trait."
+replacement = "Evidence-selected Equality models and representation-aware physical values"
+
+[[decision]]
+id = "ADL-RESEARCH-001"
+title = "Generic greedoid or matroid extraction"
+status = "ResearchOnly"
+authority = "docs/archive/architecture-decision-ledger.md#adl-research-001"
+reason = "Dependencies and conflicts do not imply greedoid or matroid axioms, and greedy optimality must be proved for each concrete feasible family."
+replacement = "Neutral constrained-planning problems with a solver selected from proved structure"
+
+[[decision]]
+id = "ADL-RESEARCH-002"
+title = "Thermodynamic optimizer control"
+status = "ResearchOnly"
+authority = "docs/archive/architecture-decision-ledger.md#adl-research-002"
+reason = "Entropy, temperature, and annealing are optional LoomLab telemetry or search experiments, not correctness or default stopping criteria."
+replacement = "Hard bounded saturation with explicit iteration, node, growth, memory, and time limits"

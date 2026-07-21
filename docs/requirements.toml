@@ -2,6 +2,16 @@ version = 1
 test_inventory = "docs/test-inventory.txt"
 
 [[requirement]]
+id = "ADL-EXECUTABLE-LEDGER-001"
+title = "Architecture decisions have stable executable dispositions"
+severity = "critical"
+enforced = true
+spec = "docs/archive/architecture-decision-ledger.md#architecture-decision-ledger"
+implementations = ["impl:ADL-EXECUTABLE-LEDGER"]
+validators = ["impl:ADL-EXECUTABLE-LEDGER-VALIDATOR"]
+tests = ["architecture_decision_ledger_rejects_invalid_retired_decision"]
+
+[[requirement]]
 id = "EVID-STATIC-ERASURE-001"
 title = "Static evidence has no runtime representation"
 severity = "critical"

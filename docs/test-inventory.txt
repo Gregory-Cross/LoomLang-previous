@@ -1,4 +1,5 @@
 # Maintained test identities referenced by docs/requirements.toml.
+architecture_decision_ledger_rejects_invalid_retired_decision
 # One exact Rust test function name per line.
 callable_materialization_rejects_unerased_static_evidence
 erasure_rewrites_static_method_and_preserves_only_optimizer_metadata
