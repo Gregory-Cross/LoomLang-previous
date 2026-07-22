@@ -1546,6 +1546,182 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "laminar-matroid-pilot")]
+    #[test]
+    fn live_laminar_budget_selects_and_commits_option_fusion_site() {
+        use crate::compiler::categorical_egraph::{
+            CategoricalEGraphConfig, optimize_categorical_module_for_target,
+        };
+        use crate::compiler::laminar_budget::LaminarOptimizationBudget;
+        use std::collections::BTreeMap;
+
+        let fixture = fixture(true);
+        let original = fixture.module.clone();
+        let config = CategoricalEGraphConfig {
+            option_traversal_applications: fixture.applications,
+            traversal_fusion_evidence: fixture.fusion_evidence,
+            resource_failure_semantics: ResourceFailureSemantics::EXACT,
+            matroid_optimization_budget: None,
+            laminar_optimization_budget: Some(LaminarOptimizationBudget {
+                module_capacity: 1,
+                default_function_capacity: 1,
+                function_capacities: BTreeMap::new(),
+            }),
+            ..CategoricalEGraphConfig::default()
+        };
+        let optimized = optimize_categorical_module_for_target(
+            EvidenceErasedModule::validate(fixture.module).unwrap(),
+            &fixture.structures,
+            &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+            &config,
+        )
+        .unwrap();
+        let budget = optimized
+            .laminar_budget_report
+            .as_ref()
+            .expect("the exact site enters the live laminar selector");
+        assert_eq!(budget.ground_set_size, 1);
+        assert_eq!(budget.certificate.accepted.len(), 1);
+        assert!(budget.decisions[0].committed);
+        assert!(budget.rolled_back_functions.is_empty());
+        assert_ne!(
+            optimized.module().definitions[fixture.definition].root,
+            original.definitions[fixture.definition].root
+        );
+
+        let report = optimized.reports[fixture.definition].as_ref().unwrap();
+        let site = report.option_fusion_regions[0].site.unwrap();
+        let footprint = report.option_fusion_regions[0]
+            .site_footprint
+            .as_ref()
+            .unwrap();
+        assert_eq!(site.function, fixture.definition);
+        assert!(!footprint.internal_nodes.is_empty());
+    }
+
+    #[cfg(feature = "laminar-matroid-pilot")]
+    #[test]
+    fn live_laminar_function_capacity_selects_two_of_three_independent_option_sites() {
+        use crate::compiler::categorical_egraph::{
+            CategoricalEGraphConfig, optimize_categorical_module_for_target,
+        };
+        use crate::compiler::laminar_budget::LaminarOptimizationBudget;
+        use std::collections::BTreeMap;
+
+        let mut fixture = fixture(true);
+        let template = fixture.plan.clone();
+        let source_signature = fixture.module.node_signatures[template.root]
+            .clone()
+            .unwrap();
+        let mut roots = vec![template.root];
+        for ordinal in 2..=3 {
+            let (inner, inner_application) = materialize_registered_option_map(
+                &mut fixture.module,
+                template.inner_function.expression,
+                template.input,
+                template.functor_model,
+                template.traversal_operation.clone(),
+                template.contract,
+                template.fusion_evidence,
+                &fixture.structures,
+                "laminar multi-site inner",
+            )
+            .unwrap();
+            fixture.applications.register(inner, inner_application);
+            let (outer, outer_application) = materialize_registered_option_map(
+                &mut fixture.module,
+                template.outer_function.expression,
+                inner,
+                template.functor_model,
+                template.traversal_operation.clone(),
+                template.contract,
+                template.fusion_evidence,
+                &fixture.structures,
+                "laminar multi-site outer",
+            )
+            .unwrap();
+            fixture.applications.register(outer, outer_application);
+            roots.push(outer);
+            assert_eq!(roots.len(), ordinal);
+        }
+        let pair = fixture.structures.nodes.push(ConcreteStructure::Product {
+            fields: smallvec::smallvec![source_signature.target, source_signature.target],
+        });
+        let first_pair = add_node(
+            &mut fixture.module,
+            MonoCatNode::CatFanout {
+                left: roots[0],
+                right: roots[1],
+            },
+            source_signature.source,
+            pair,
+        );
+        let triple = fixture.structures.nodes.push(ConcreteStructure::Product {
+            fields: smallvec::smallvec![pair, source_signature.target],
+        });
+        let combined = add_node(
+            &mut fixture.module,
+            MonoCatNode::CatFanout {
+                left: first_pair,
+                right: roots[2],
+            },
+            source_signature.source,
+            triple,
+        );
+        fixture.module.definitions[fixture.definition].root = combined;
+        fixture.module.definitions[fixture.definition].signature =
+            Some(ConcreteMorphismSignature {
+                source: source_signature.source,
+                target: triple,
+            });
+        let original = fixture.module.clone();
+        let config = CategoricalEGraphConfig {
+            option_traversal_applications: fixture.applications,
+            traversal_fusion_evidence: fixture.fusion_evidence,
+            resource_failure_semantics: ResourceFailureSemantics::EXACT,
+            matroid_optimization_budget: None,
+            laminar_optimization_budget: Some(LaminarOptimizationBudget {
+                module_capacity: 3,
+                default_function_capacity: 2,
+                function_capacities: BTreeMap::new(),
+            }),
+            ..CategoricalEGraphConfig::default()
+        };
+        let optimized = optimize_categorical_module_for_target(
+            EvidenceErasedModule::validate(fixture.module).unwrap(),
+            &fixture.structures,
+            &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+            &config,
+        )
+        .unwrap();
+        let budget = optimized.laminar_budget_report.as_ref().unwrap();
+        assert_eq!(budget.ground_set_size, 3);
+        assert_eq!(budget.certificate.accepted.len(), 2);
+        assert_eq!(
+            budget
+                .decisions
+                .iter()
+                .filter(|decision| decision.committed)
+                .count(),
+            2
+        );
+        assert_eq!(budget.rolled_back_functions.len(), 0);
+        assert_eq!(
+            crate::compiler::categorical_egraph::interpret_mono_cat_region(
+                &original,
+                original.definitions[fixture.definition].root,
+                PilotValue::Unit,
+            )
+            .unwrap(),
+            crate::compiler::categorical_egraph::interpret_mono_cat_region(
+                optimized.module(),
+                optimized.module().definitions[fixture.definition].root,
+                PilotValue::Unit,
+            )
+            .unwrap(),
+        );
+    }
+
     #[cfg(feature = "matroid-selection-pilot")]
     #[test]
     fn matroid_budget_commits_and_rolls_back_option_fusion_transactionally() {

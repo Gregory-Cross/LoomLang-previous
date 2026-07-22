@@ -30,6 +30,9 @@ pub struct CategoricalEGraphConfig {
         crate::compiler::reassociation::OperationalReassociationEvidenceRegistry,
     #[cfg(feature = "matroid-selection-pilot")]
     pub matroid_optimization_budget: Option<u32>,
+    #[cfg(feature = "laminar-matroid-pilot")]
+    pub laminar_optimization_budget:
+        Option<crate::compiler::laminar_budget::LaminarOptimizationBudget>,
     #[cfg(feature = "traversal-fusion-pilot")]
     pub option_traversal_applications:
         crate::compiler::option_fusion::OptionTraversalApplicationRegistry,
@@ -64,6 +67,8 @@ impl Default for CategoricalEGraphConfig {
                 crate::compiler::reassociation::OperationalReassociationEvidenceRegistry::new(),
             #[cfg(feature = "matroid-selection-pilot")]
             matroid_optimization_budget: None,
+            #[cfg(feature = "laminar-matroid-pilot")]
+            laminar_optimization_budget: None,
             #[cfg(feature = "traversal-fusion-pilot")]
             option_traversal_applications:
                 crate::compiler::option_fusion::OptionTraversalApplicationRegistry::new(),
@@ -266,6 +271,10 @@ pub struct OptionFusionRegionOptimizationReport {
     pub certificate_validated: bool,
     pub certificate: Option<crate::compiler::option_fusion::TraversalFusionCertificate>,
     pub candidates: Vec<OptionFusionCandidatePlanningReport>,
+    #[cfg(feature = "laminar-matroid-pilot")]
+    pub site: Option<crate::compiler::site_accounting::OptimizationSiteId>,
+    #[cfg(feature = "laminar-matroid-pilot")]
+    pub site_footprint: Option<crate::compiler::site_accounting::SiteSsaFootprint>,
 }
 
 #[cfg(feature = "categorical-egraph-pilot")]
@@ -299,6 +308,9 @@ pub struct EGraphOptimizedMonoCatModule {
     #[cfg(feature = "matroid-selection-pilot")]
     pub matroid_budget_report:
         Option<crate::compiler::matroid_budget::MatroidBudgetSelectionReport>,
+    #[cfg(feature = "laminar-matroid-pilot")]
+    pub laminar_budget_report:
+        Option<crate::compiler::laminar_budget::LaminarBudgetSelectionReport>,
 }
 
 impl EGraphOptimizedMonoCatModule {
@@ -333,6 +345,8 @@ pub fn optimize_categorical_module(
             reports: SecondaryMap::new(),
             #[cfg(feature = "matroid-selection-pilot")]
             matroid_budget_report: None,
+            #[cfg(feature = "laminar-matroid-pilot")]
+            laminar_budget_report: None,
         });
     }
 
@@ -348,6 +362,8 @@ pub fn optimize_categorical_module(
             reports: SecondaryMap::new(),
             #[cfg(feature = "matroid-selection-pilot")]
             matroid_budget_report: None,
+            #[cfg(feature = "laminar-matroid-pilot")]
+            laminar_budget_report: None,
         })
     }
 }
@@ -369,6 +385,8 @@ pub fn optimize_categorical_module_for_target(
             reports: SecondaryMap::new(),
             #[cfg(feature = "matroid-selection-pilot")]
             matroid_budget_report: None,
+            #[cfg(feature = "laminar-matroid-pilot")]
+            laminar_budget_report: None,
         });
     }
 
@@ -389,6 +407,8 @@ pub fn optimize_categorical_module_for_target(
             reports: SecondaryMap::new(),
             #[cfg(feature = "matroid-selection-pilot")]
             matroid_budget_report: None,
+            #[cfg(feature = "laminar-matroid-pilot")]
+            laminar_budget_report: None,
         })
     }
 }
@@ -738,8 +758,21 @@ fn optimize_enabled(
         reports[definition] = Some(function_report);
     }
 
+    #[cfg(all(
+        feature = "matroid-selection-pilot",
+        feature = "laminar-matroid-pilot"
+    ))]
+    let laminar_requested = config.laminar_optimization_budget.is_some();
+    #[cfg(all(
+        feature = "matroid-selection-pilot",
+        not(feature = "laminar-matroid-pilot")
+    ))]
+    let laminar_requested = false;
+
     #[cfg(feature = "matroid-selection-pilot")]
-    let matroid_budget_report = if let Some(rank) = config.matroid_optimization_budget {
+    let matroid_budget_report = if laminar_requested {
+        None
+    } else if let Some(rank) = config.matroid_optimization_budget {
         Some(
             crate::compiler::matroid_budget::apply_partition_matroid_budget(
                 &original,
@@ -753,12 +786,232 @@ fn optimize_enabled(
         None
     };
 
+    #[cfg(feature = "laminar-matroid-pilot")]
+    let laminar_budget_report = if let (Some(budget), Some(planning)) =
+        (config.laminar_optimization_budget.as_ref(), planning)
+    {
+        apply_live_laminar_site_budget(
+            &original,
+            &mut candidate,
+            &reports,
+            budget,
+            planning,
+            semantic_context.expect("physical laminar selection has semantic context"),
+        )?
+    } else {
+        None
+    };
+
     Ok(EGraphOptimizedMonoCatModule {
         module: candidate,
         reports,
         #[cfg(feature = "matroid-selection-pilot")]
         matroid_budget_report,
+        #[cfg(feature = "laminar-matroid-pilot")]
+        laminar_budget_report,
     })
+}
+
+#[cfg(feature = "laminar-matroid-pilot")]
+fn traversal_site_certificate_fingerprint(
+    certificate: &crate::compiler::option_fusion::TraversalFusionCertificate,
+) -> crate::compiler::optimizer_fingerprint::StableCandidateFingerprint {
+    use crate::compiler::optimizer_fingerprint::StableHashWriter;
+    let mut writer = StableHashWriter::new("loom.optimizer.site-traversal-certificate");
+    certificate.source_hash.write_canonical(&mut writer);
+    certificate.target_hash.write_canonical(&mut writer);
+    certificate.functor_model.0.write_canonical(&mut writer);
+    certificate.map_operation.0.write_canonical(&mut writer);
+    certificate.fusion_evidence.0.write_canonical(&mut writer);
+    certificate.outer_function.0.write_canonical(&mut writer);
+    certificate.inner_function.0.write_canonical(&mut writer);
+    certificate.source_contract.0.write_canonical(&mut writer);
+    certificate.target_contract.0.write_canonical(&mut writer);
+    certificate
+        .resource_semantics
+        .0
+        .write_canonical(&mut writer);
+    certificate.input_hash.write_canonical(&mut writer);
+    writer.finish()
+}
+
+#[cfg(feature = "laminar-matroid-pilot")]
+fn measure_definition_backend_instructions(
+    module: &MonoCatModule,
+    definition: DefId,
+    planning: PhysicalPlanningContext<'_>,
+) -> Result<u32, EGraphIntegrationError> {
+    let expression = convert_region(module, module.definitions[definition].root).map_err(|_| {
+        EGraphIntegrationError::Internal("laminar measurement conversion failed".into())
+    })?;
+    plan_candidate(module, definition, &expression, 0, planning)
+        .map(|(cost, _)| cost.backend_instructions)
+        .map_err(|failure| {
+            EGraphIntegrationError::Internal(format!(
+                "laminar measurement planning failed: {failure:?}"
+            ))
+        })
+}
+
+#[cfg(feature = "laminar-matroid-pilot")]
+fn apply_live_laminar_site_budget(
+    original: &MonoCatModule,
+    candidate: &mut MonoCatModule,
+    reports: &SecondaryMap<DefId, Option<FunctionOptimizationReport>>,
+    budget: &crate::compiler::laminar_budget::LaminarOptimizationBudget,
+    planning: PhysicalPlanningContext<'_>,
+    semantic_context: crate::compiler::optimizer_fingerprint::PlanningSemanticContextFingerprint,
+) -> Result<
+    Option<crate::compiler::laminar_budget::LaminarBudgetSelectionReport>,
+    EGraphIntegrationError,
+> {
+    use crate::compiler::certified_matroid::MatroidWeight;
+    use crate::compiler::matroid_budget::OptimizationAlternativeOrigin;
+    use crate::compiler::site_accounting::{
+        CertifiedModularMetric, CertifiedSiteWeight, StableSourceRegionFingerprint,
+        stable_optimization_site_fingerprint,
+    };
+    use crate::compiler::site_alternatives::{
+        ModularityEvidence, SiteOptimizationAlternative, SiteOptimizationAlternativeCertificate,
+        certify_site_alternatives, exhaustively_validate_small_site_modularity,
+    };
+
+    let mut by_function =
+        std::collections::BTreeMap::<DefId, Vec<SiteOptimizationAlternative>>::new();
+    for (definition, _) in original.definitions.iter() {
+        let Some(report) = reports.get(definition).and_then(Option::as_ref) else {
+            continue;
+        };
+        if !report.regions.is_empty() || !report.associative_regions.is_empty() {
+            continue;
+        }
+        for region in report.option_fusion_regions.iter() {
+            if !region.selected_fused || !region.certificate_validated {
+                continue;
+            }
+            let (Some(site), Some(footprint), Some(replacement_root), Some(certificate)) = (
+                region.site,
+                region.site_footprint.clone(),
+                region.fused_root,
+                region.certificate.as_ref(),
+            ) else {
+                continue;
+            };
+            let Some(original_plan) = region.candidates.iter().find(|candidate| {
+                candidate.kind
+                    == crate::compiler::option_fusion::OptionFusionCandidateKind::Original
+            }) else {
+                continue;
+            };
+            let Some(fused_plan) = region.candidates.iter().find(|candidate| {
+                candidate.kind == crate::compiler::option_fusion::OptionFusionCandidateKind::Fused
+                    && candidate.selected
+            }) else {
+                continue;
+            };
+            let (Some(original_cost), Some(fused_cost)) =
+                (original_plan.physical_cost, fused_plan.physical_cost)
+            else {
+                continue;
+            };
+            let reduction = i64::from(original_cost.backend_instructions)
+                - i64::from(fused_cost.backend_instructions);
+            if reduction <= 0 {
+                continue;
+            }
+            let Some(candidate_fingerprint) =
+                crate::compiler::optimizer_fingerprint::StableCandidateFingerprint::from_hexadecimal(
+                    &fused_plan.stable_fingerprint,
+                )
+            else {
+                continue;
+            };
+            let stable_site = stable_optimization_site_fingerprint(site);
+            let ground_element =
+                crate::compiler::site_alternatives::stable_site_ground_element_fingerprint(
+                    site,
+                    candidate_fingerprint,
+                );
+            by_function
+                .entry(definition)
+                .or_default()
+                .push(SiteOptimizationAlternative {
+                    site,
+                    function: definition,
+                    candidate: ground_element,
+                    source_root: region.original_root,
+                    replacement_root,
+                    origin: OptimizationAlternativeOrigin::TraversalFusion,
+                    local_physical_cost: fused_cost,
+                    modular_weight: CertifiedSiteWeight {
+                        site,
+                        metric: CertifiedModularMetric::BackendLegalInstructionReduction,
+                        delta: MatroidWeight(reduction),
+                        original_region: site.source_region,
+                        replacement_region: StableSourceRegionFingerprint(candidate_fingerprint),
+                        original_metric: original_cost.backend_instructions,
+                        replacement_metric: fused_cost.backend_instructions,
+                        planning_context: semantic_context,
+                    },
+                    certificate: SiteOptimizationAlternativeCertificate {
+                        origin: OptimizationAlternativeOrigin::TraversalFusion,
+                        semantic_certificate: traversal_site_certificate_fingerprint(certificate),
+                        source_site: stable_site,
+                    },
+                    footprint,
+                    modularity: ModularityEvidence::Unproven,
+                });
+        }
+    }
+
+    let mut audited = Vec::new();
+    for (definition, mut alternatives) in by_function {
+        alternatives.sort_by_key(|alternative| alternative.candidate);
+        let baseline = measure_definition_backend_instructions(original, definition, planning)?;
+        let materialization_alternatives = alternatives.clone();
+        let audit = exhaustively_validate_small_site_modularity(
+            &mut alternatives,
+            baseline,
+            8,
+            |selected| {
+                let module = crate::compiler::laminar_budget::materialize_site_subset(
+                    original,
+                    candidate,
+                    &materialization_alternatives,
+                    selected,
+                )
+                .map_err(|_| crate::compiler::site_alternatives::SiteAlternativeError::ExhaustiveModularityFailed)?;
+                measure_definition_backend_instructions(&module, definition, planning)
+                    .map_err(|_| crate::compiler::site_alternatives::SiteAlternativeError::ExhaustiveModularityFailed)
+            },
+        );
+        if audit.is_ok() {
+            audited.extend(alternatives);
+        }
+    }
+    if audited.is_empty() {
+        return Ok(None);
+    }
+    let certified = certify_site_alternatives(audited)
+        .map_err(|error| EGraphIntegrationError::Internal(error.to_string()))?;
+    let function_names = original
+        .definitions
+        .iter()
+        .map(|(definition, record)| (definition, record.name.clone()))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let result = crate::compiler::laminar_budget::apply_laminar_budget_transactionally(
+        original,
+        candidate,
+        &certified,
+        &function_names,
+        budget,
+        |module, definition| {
+            measure_definition_backend_instructions(module, definition, planning)
+                .map_err(|_| crate::compiler::laminar_budget::LaminarBudgetError::Materialization)
+        },
+    )
+    .map_err(|error| EGraphIntegrationError::Internal(error.to_string()))?;
+    Ok(Some(result))
 }
 
 #[cfg(feature = "traversal-fusion-pilot")]
@@ -807,6 +1060,14 @@ fn optimize_option_fusion_regions(
     for plan in plans {
         let source = candidate.clone();
         let definition_root = source.definitions[definition].root;
+        #[cfg(feature = "laminar-matroid-pilot")]
+        let site_descriptor = crate::compiler::option_fusion::describe_option_fusion_site(
+            &source,
+            definition,
+            &plan,
+            planning.structures,
+        )
+        .ok();
         let validated = config
             .traversal_fusion_evidence
             .get(plan.fusion_evidence)
@@ -945,6 +1206,12 @@ fn optimize_option_fusion_regions(
                     certificate_validated: false,
                     certificate: None,
                     candidates: reports,
+                    #[cfg(feature = "laminar-matroid-pilot")]
+                    site: site_descriptor.as_ref().map(|(site, _)| *site),
+                    #[cfg(feature = "laminar-matroid-pilot")]
+                    site_footprint: site_descriptor
+                        .as_ref()
+                        .map(|(_, footprint)| footprint.clone()),
                 });
             continue;
         };
@@ -1000,6 +1267,12 @@ fn optimize_option_fusion_regions(
                 certificate_validated,
                 certificate: selected_candidate.certificate.clone(),
                 candidates: reports,
+                #[cfg(feature = "laminar-matroid-pilot")]
+                site: site_descriptor.as_ref().map(|(site, _)| *site),
+                #[cfg(feature = "laminar-matroid-pilot")]
+                site_footprint: site_descriptor
+                    .as_ref()
+                    .map(|(_, footprint)| footprint.clone()),
             });
     }
     Ok(())
@@ -1403,6 +1676,8 @@ fn plan_candidate(
         reports: SecondaryMap::new(),
         #[cfg(feature = "matroid-selection-pilot")]
         matroid_budget_report: None,
+        #[cfg(feature = "laminar-matroid-pilot")]
+        laminar_budget_report: None,
     })
     .map_err(|_| CandidatePlanningFailure::SignatureValidation)?;
     let audited = EffectAudit::run(materialized)

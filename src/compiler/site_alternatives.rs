@@ -13,7 +13,7 @@ use crate::compiler::site_accounting::{
     SiteSsaFootprint, certify_site_independence, stable_optimization_site_fingerprint,
     validate_combined_modularity, validate_site_weight, verify_site_independence_certificate,
 };
-use crate::pcg::ids::DefId;
+use crate::pcg::ids::{DefId, MonoCatId};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,6 +36,10 @@ pub struct SiteOptimizationAlternative {
     pub site: OptimizationSiteId,
     pub function: DefId,
     pub candidate: StableCandidateFingerprint,
+    /// Candidate-local handles used only for transactional materialization.
+    /// They never enter stable site, scope, or tie-break identities.
+    pub source_root: MonoCatId,
+    pub replacement_root: MonoCatId,
     pub origin: OptimizationAlternativeOrigin,
     pub local_physical_cost: PhysicalPlanCost,
     pub modular_weight: CertifiedSiteWeight,
@@ -48,6 +52,18 @@ pub struct SiteOptimizationAlternative {
 pub struct CertifiedSiteAlternativeSet {
     pub alternatives: Box<[SiteOptimizationAlternative]>,
     pub independence: Box<[SiteIndependenceCertificate]>,
+}
+
+pub fn stable_site_ground_element_fingerprint(
+    site: OptimizationSiteId,
+    semantic_candidate: StableCandidateFingerprint,
+) -> StableCandidateFingerprint {
+    let mut writer = crate::compiler::optimizer_fingerprint::StableHashWriter::new(
+        "loom.optimizer.site-ground-element",
+    );
+    stable_optimization_site_fingerprint(site).write_canonical(&mut writer);
+    semantic_candidate.write_canonical(&mut writer);
+    writer.finish()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -64,6 +80,50 @@ pub enum SiteAlternativeError {
     UnprovenModularity,
     #[error("two alternatives for the same function are not independent")]
     DependentSites,
+    #[error("the bounded exhaustive modularity audit is too large or found a nonadditive subset")]
+    ExhaustiveModularityFailed,
+}
+
+pub fn exhaustively_validate_small_site_modularity<F>(
+    alternatives: &mut [SiteOptimizationAlternative],
+    baseline: u32,
+    max_sites: usize,
+    mut measure: F,
+) -> Result<(), SiteAlternativeError>
+where
+    F: FnMut(&BTreeSet<StableCandidateFingerprint>) -> Result<u32, SiteAlternativeError>,
+{
+    if alternatives.len() > max_sites || alternatives.len() >= usize::BITS as usize {
+        return Err(SiteAlternativeError::ExhaustiveModularityFailed);
+    }
+    for alternative in alternatives.iter() {
+        validate_site_weight(&alternative.modular_weight)?;
+    }
+    for mask in 0_usize..(1_usize << alternatives.len()) {
+        let selected = alternatives
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| mask & (1_usize << index) != 0)
+            .map(|(_, alternative)| alternative.candidate)
+            .collect::<BTreeSet<_>>();
+        let expected = alternatives
+            .iter()
+            .filter(|alternative| selected.contains(&alternative.candidate))
+            .try_fold(0_i64, |sum, alternative| {
+                sum.checked_add(alternative.modular_weight.delta.0)
+            })
+            .ok_or(SiteAlternativeError::ExhaustiveModularityFailed)?;
+        let measured = i64::from(baseline)
+            .checked_sub(i64::from(measure(&selected)?))
+            .ok_or(SiteAlternativeError::ExhaustiveModularityFailed)?;
+        if measured != expected {
+            return Err(SiteAlternativeError::ExhaustiveModularityFailed);
+        }
+    }
+    for alternative in alternatives.iter_mut() {
+        alternative.modularity = ModularityEvidence::ExhaustivelyValidatedSmallInstance;
+    }
+    Ok(())
 }
 
 /// Implements `impl:OPT-SITE-ALTERNATIVE-VALIDATOR`.
@@ -176,6 +236,8 @@ mod tests {
             site,
             function,
             candidate: fp(500 + site_number),
+            source_root: MonoCatId::new(0),
+            replacement_root: MonoCatId::new(1),
             origin: OptimizationAlternativeOrigin::TraversalFusion,
             local_physical_cost: PhysicalPlanCost {
                 backend_instructions: u32::try_from(20 - weight).unwrap(),
@@ -274,5 +336,29 @@ mod tests {
                 SiteAccountingError::NonModular
             ))
         );
+    }
+
+    #[test]
+    fn bounded_exhaustive_modularity_checks_every_subset() {
+        let mut alternatives = vec![alternative(1, 3), alternative(2, 2)];
+        for alternative in alternatives.iter_mut() {
+            alternative.modularity = ModularityEvidence::Unproven;
+        }
+        let weights = alternatives
+            .iter()
+            .map(|alternative| (alternative.candidate, alternative.modular_weight.delta.0))
+            .collect::<BTreeMap<_, _>>();
+        exhaustively_validate_small_site_modularity(&mut alternatives, 20, 4, |selected| {
+            let gain = selected
+                .iter()
+                .map(|candidate| weights[candidate])
+                .sum::<i64>();
+            Ok(u32::try_from(20_i64 - gain).unwrap())
+        })
+        .unwrap();
+        assert!(alternatives.iter().all(|alternative| matches!(
+            alternative.modularity,
+            ModularityEvidence::ExhaustivelyValidatedSmallInstance
+        )));
     }
 }

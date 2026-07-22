@@ -540,3 +540,29 @@ planner must measure exactly the sum of its certified local reductions. Any
 nonadditivity invalidates the fast path; native post-register-allocation synergy
 may still be reported as telemetry but is not part of the theorem-backed
 objective.
+
+## Laminar optimization budgets
+
+The live laminar hierarchy has exactly three initial levels: one compilation
+module scope, disjoint function scopes, and disjoint site scopes of capacity
+one. A site element follows one path from module to function to site. Module and
+function capacities may be zero. Function-specific overrides are keyed by
+stable semantic function fingerprints; origin-based cross-function groups are
+not admitted because they would not generally remain laminar.
+
+The selector maximizes the certified sum of local backend-legal instruction
+reductions under all scope capacities. It retains complete physical cost vectors
+for telemetry, but vector costs, native bytes, register-allocation effects, and
+execution time are not the matroid objective. Candidate insertion order, cache
+state, and arena numbering cannot affect the canonical hierarchy, greedy order,
+certificate, or selected set.
+
+Selection does not directly mutate the live definition. For each function, the
+compiler clones the working module, rebuilds the original definition root with
+all accepted site replacements in stable identity order, replays the admitted
+site and laminar certificates, validates the combined categorical graph, and
+remeasures the declared scalar metric. The transaction commits only when the
+measured combined reduction equals the certified modular sum. Any materializer,
+validator, or modularity failure restores the original function root and records
+the rollback; other functions and the theorem-backed selection certificate
+remain intact.

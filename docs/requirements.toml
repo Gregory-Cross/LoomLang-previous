@@ -641,4 +641,60 @@ validators = ["impl:OPT-SITE-MODULARITY-VALIDATOR"]
 tests = [
     "combined_materialization_must_equal_the_certified_modular_sum",
     "cross_site_flow_and_unproven_modularity_never_enter_the_ground_set",
+    "bounded_exhaustive_modularity_checks_every_subset",
+]
+
+[[requirement]]
+id = "OPT-SITE-TRANSACTION-001"
+title = "Selected site alternatives commit per function only after combined validation and exact modular remeasurement"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#laminar-optimization-budgets"
+implementations = ["impl:OPT-SITE-TRANSACTION"]
+validators = ["impl:OPT-LAMINAR-MODULARITY-CHECK"]
+tests = [
+    "exact_transaction_commits_the_selected_site",
+    "nonadditive_transaction_rolls_back_the_function",
+    "live_laminar_budget_selects_and_commits_option_fusion_site",
+    "live_laminar_function_capacity_selects_two_of_three_independent_option_sites",
+]
+
+[[requirement]]
+id = "OPT-LAMINAR-BUDGET-001"
+title = "Optimization sites obey nested module, function, and site capacities"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#laminar-optimization-budgets"
+implementations = ["impl:OPT-LAMINAR-BUDGET"]
+validators = ["impl:OPT-LAMINAR-MODULARITY-CHECK"]
+tests = [
+    "function_capacities_select_the_highest_weight_sites",
+    "module_capacity_selects_the_global_best_sites_across_functions",
+    "candidate_order_and_function_capacity_overrides_are_deterministic",
+]
+
+[[requirement]]
+id = "OPT-LAMINAR-COMPILER-INTEGRATION-001"
+title = "Laminar-selected sites are rebuilt from original function roots and committed transactionally"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#laminar-optimization-budgets"
+implementations = ["impl:OPT-LAMINAR-COMPILER-INTEGRATION"]
+validators = ["impl:OPT-LAMINAR-MODULARITY-CHECK"]
+tests = [
+    "exact_transaction_commits_the_selected_site",
+    "nonadditive_transaction_rolls_back_the_function",
+]
+
+[[requirement]]
+id = "OPT-LAMINAR-MODULARITY-CHECK-001"
+title = "Laminar hierarchy and objective certificates are rebound to exact admitted site records"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#laminar-optimization-budgets"
+implementations = ["impl:OPT-LAMINAR-MODULARITY-CHECK"]
+validators = ["impl:OPT-LAMINAR-MODULARITY-CHECK"]
+tests = [
+    "hierarchy_and_weight_tampering_fail_closed",
+    "nonadditive_transaction_rolls_back_the_function",
 ]

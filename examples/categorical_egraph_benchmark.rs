@@ -91,6 +91,8 @@ struct BenchmarkReport {
     cases: Vec<CaseReport>,
     #[cfg(feature = "matroid-selection-pilot")]
     matroid_budget: Option<MatroidBudgetBenchmarkReport>,
+    #[cfg(feature = "laminar-matroid-pilot")]
+    laminar_budget: Option<LaminarBudgetBenchmarkReport>,
     boundaries: Vec<BoundaryReport>,
     coverage_notes: Vec<&'static str>,
 }
@@ -183,6 +185,19 @@ struct MatroidBudgetBenchmarkReport {
     decisions: Box<[Loom::compiler::matroid_budget::MatroidBudgetDecision]>,
 }
 
+#[cfg(feature = "laminar-matroid-pilot")]
+#[derive(Serialize)]
+struct LaminarBudgetBenchmarkReport {
+    module_capacity: u32,
+    ground_set_size: usize,
+    scope_count: usize,
+    hierarchy_depth: u32,
+    total_weight: i128,
+    certificate_length: usize,
+    decisions: Box<[Loom::compiler::laminar_budget::LaminarBudgetDecision]>,
+    rolled_back_functions: usize,
+}
+
 #[derive(Serialize)]
 struct AssociativeScheduleReport {
     schedule: Loom::compiler::associative_scheduling::AssociativeSchedule,
@@ -268,6 +283,16 @@ fn run(arguments: BenchmarkArguments) {
     {
         optimizer_config.matroid_optimization_budget = Some(4);
     }
+    #[cfg(feature = "laminar-matroid-pilot")]
+    {
+        optimizer_config.matroid_optimization_budget = None;
+        optimizer_config.laminar_optimization_budget =
+            Some(Loom::compiler::laminar_budget::LaminarOptimizationBudget {
+                module_capacity: 4,
+                default_function_capacity: 2,
+                function_capacities: std::collections::BTreeMap::new(),
+            });
+    }
     let optimized = optimize_categorical_module_for_target(
         EvidenceErasedModule::validate(module).expect("valid evidence-erased corpus"),
         &structures,
@@ -307,6 +332,23 @@ fn run(arguments: BenchmarkArguments) {
                     + budget.certificate.accepted.len()
                     + budget.certificate.rejected.len(),
                 decisions: budget.decisions.clone(),
+            });
+    #[cfg(feature = "laminar-matroid-pilot")]
+    let laminar_budget =
+        optimized
+            .laminar_budget_report
+            .as_ref()
+            .map(|budget| LaminarBudgetBenchmarkReport {
+                module_capacity: budget.module_capacity,
+                ground_set_size: budget.ground_set_size,
+                scope_count: budget.scope_count,
+                hierarchy_depth: budget.hierarchy_depth,
+                total_weight: budget.certificate.total_weight,
+                certificate_length: budget.certificate.ordered_ground_set.len()
+                    + budget.certificate.accepted.len()
+                    + budget.certificate.rejected.len(),
+                decisions: budget.decisions.clone(),
+                rolled_back_functions: budget.rolled_back_functions.len(),
             });
     let optimized_module = optimized.into_module();
 
@@ -628,6 +670,8 @@ fn run(arguments: BenchmarkArguments) {
         cases: case_reports,
         #[cfg(feature = "matroid-selection-pilot")]
         matroid_budget,
+        #[cfg(feature = "laminar-matroid-pilot")]
+        laminar_budget,
         boundaries,
         coverage_notes: vec![
             "runtime dictionaries are introduced after the MonoCat optimizer boundary and remain covered by native dictionary audits",

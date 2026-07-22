@@ -756,6 +756,10 @@ mod tests {
                         planning_cache: Default::default(),
                     },
                 ],
+                #[cfg(feature = "laminar-matroid-pilot")]
+                site: None,
+                #[cfg(feature = "laminar-matroid-pilot")]
+                site_footprint: None,
             }],
         }
     }
