@@ -24,6 +24,8 @@ pub mod effect_audit;
 pub mod errors;
 pub mod evidence;
 pub mod hidden_environment_effect;
+#[cfg(feature = "laminar-matroid-pilot")]
+pub mod laminar_matroid;
 pub mod lowering_plan;
 #[cfg(feature = "matroid-selection-pilot")]
 pub mod matroid_budget;

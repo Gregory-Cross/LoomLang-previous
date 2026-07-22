@@ -556,3 +556,50 @@ spec = "docs/specfications/06_optimization.md#certified-site-accounting"
 implementations = ["impl:OPT-OPTION-DISPATCH-METRIC"]
 validators = ["impl:OPT-OPTION-DISPATCH-METRIC"]
 tests = ["option_dispatch_metric_counts_semantic_dispatches_not_hardware_branches"]
+
+[[requirement]]
+id = "OPT-LAMINAR-CONSTRUCTION-001"
+title = "Laminar matroids are admitted only through a canonical validated scope tree"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-laminar-matroid-selection"
+implementations = ["impl:OPT-LAMINAR-CONSTRUCTION"]
+validators = ["impl:OPT-LAMINAR-CONSTRUCTION-VALIDATOR"]
+tests = [
+    "nested_and_disjoint_laminar_scopes_select_the_exact_weighted_set",
+    "overlap_parent_cycle_membership_and_capacity_fail_closed",
+    "canonical_scope_identity_is_local_id_independent_and_duplicates_are_rejected",
+]
+
+[[requirement]]
+id = "OPT-LAMINAR-INDEPENDENCE-001"
+title = "Laminar independence enforces every capacity on an element's scope path"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-laminar-matroid-selection"
+implementations = ["impl:OPT-LAMINAR-INDEPENDENCE"]
+validators = ["impl:OPT-LAMINAR-CONSTRUCTION-VALIDATOR"]
+tests = ["greedy_matches_exhaustive_small_laminar_instances"]
+
+[[requirement]]
+id = "OPT-LAMINAR-GREEDY-001"
+title = "Weighted greedy selection is used only for a certified laminar matroid and modular integer objective"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-laminar-matroid-selection"
+implementations = ["impl:OPT-LAMINAR-GREEDY"]
+validators = ["impl:OPT-LAMINAR-CERTIFICATE-CHECKER"]
+tests = [
+    "greedy_matches_exhaustive_small_laminar_instances",
+    "partition_and_root_truncation_match_existing_selector",
+]
+
+[[requirement]]
+id = "OPT-LAMINAR-CERTIFICATE-001"
+title = "Laminar selections carry an independently replayed construction and selection certificate"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-laminar-matroid-selection"
+implementations = ["impl:OPT-LAMINAR-CERTIFICATE-CHECKER"]
+validators = ["impl:OPT-LAMINAR-CERTIFICATE-CHECKER"]
+tests = ["deterministic_ties_nonpositive_weights_and_tampering_are_checked"]

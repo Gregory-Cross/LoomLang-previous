@@ -488,3 +488,29 @@ This count is distinct from whole-function branch edges and from target lowering
 to conditional branches, selects, or conditional moves. A selection instance
 may use Option dispatch reduction as its scalar modular objective, but it may not
 silently combine that objective with instruction, allocation, or RC metrics.
+
+## Certified laminar matroid selection
+
+The laminar fast path accepts only a construction-certified rooted scope tree.
+The root contains the complete stable ground set; every non-root scope has one
+parent; parent links are acyclic; child members are a subset of parent members;
+and siblings are disjoint. Therefore every pair of represented scopes is either
+nested or disjoint. Scope capacities may be zero and need not be monotone, but
+no capacity may exceed its scope membership. This construction subsumes a
+partition matroid and a root rank truncation without inferring matroid structure
+from arbitrary dependency or conflict data.
+
+Stable construction identity is derived from canonical semantic scope
+fingerprints, parent semantic fingerprints, capacities, and sorted member
+fingerprints. Certificate-local dense scope identifiers and arena identities do
+not enter it. Validation rejects duplicate semantic scopes, noncanonical member
+lists, stale fingerprints, partial overlaps, foreign membership, missing ground
+elements, cycles, and invalid parent links.
+
+An extension checks only the precomputed leaf-to-root scope path for its ground
+element. For one signed integer modular objective, positive elements are visited
+by descending weight and stable semantic fingerprint tie-break. An independent
+checker reconstructs the ordering and replays every capacity decision and final
+scope count without invoking the selector. The resulting claim is exactly a
+maximum-weight independent set for the certified laminar matroid; it is not a
+claim about arbitrary compiler constraints or post-register-allocation cost.
