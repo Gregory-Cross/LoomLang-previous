@@ -20,14 +20,17 @@ use crate::compiler::optimizer_fingerprint::{
     fingerprint_traversal_contract,
 };
 #[cfg(feature = "laminar-matroid-pilot")]
-use crate::compiler::site_accounting::VariantDispatchMetrics;
+use crate::compiler::site_accounting::{
+    BoundaryValueClass, BoundaryValueUse, OptimizationOperationFingerprint, OptimizationSiteId,
+    SiteSsaFootprint, StableSourceRegionFingerprint, VariantDispatchMetrics,
+};
 use crate::compiler::traversal_fusion::{
     TraversalFusionEvidenceRegistry, ValidatedTraversalFusionEvidence,
 };
 use crate::egraph::typed_pilot::LawId;
 use crate::lir::types::ConcreteMorphismSignature;
 use crate::pcg::arena::SourceAnchor;
-use crate::pcg::ids::{ModelId, MonoCatId, TraversalFusionEvidenceId};
+use crate::pcg::ids::{DefId, ModelId, MonoCatId, TraversalFusionEvidenceId};
 use crate::pcg::module::MonoCatModule;
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::primitive::PrimitiveId;
@@ -610,6 +613,168 @@ pub fn option_variant_dispatch_metrics(
     }
 }
 
+#[cfg(feature = "laminar-matroid-pilot")]
+fn stable_definition_path(
+    module: &MonoCatModule,
+    root: MonoCatId,
+    target: MonoCatId,
+) -> Option<Vec<u32>> {
+    fn visit(
+        module: &MonoCatModule,
+        node: MonoCatId,
+        target: MonoCatId,
+        path: &mut Vec<u32>,
+        active: &mut HashSet<MonoCatId>,
+        best: &mut Option<Vec<u32>>,
+    ) {
+        if node == target {
+            if best
+                .as_ref()
+                .is_none_or(|current| path.as_slice() < current.as_slice())
+            {
+                *best = Some(path.clone());
+            }
+            return;
+        }
+        if !active.insert(node) {
+            return;
+        }
+        let mut children = Vec::new();
+        module.graph.nodes[node].visit_children(|child| children.push(child));
+        for (ordinal, child) in children.into_iter().enumerate() {
+            path.push(u32::try_from(ordinal).unwrap_or(u32::MAX));
+            visit(module, child, target, path, active, best);
+            path.pop();
+        }
+        active.remove(&node);
+    }
+    let mut best = None;
+    visit(
+        module,
+        root,
+        target,
+        &mut Vec::new(),
+        &mut HashSet::new(),
+        &mut best,
+    );
+    best
+}
+
+#[cfg(feature = "laminar-matroid-pilot")]
+fn stable_path_fingerprint(
+    definition_name: &str,
+    path: &[u32],
+    domain: &str,
+) -> StableCandidateFingerprint {
+    let mut writer = StableHashWriter::new(domain);
+    writer.write_str(definition_name);
+    writer.write_len(path.len());
+    for ordinal in path {
+        writer.write_u32(*ordinal);
+    }
+    writer.finish()
+}
+
+#[cfg(feature = "laminar-matroid-pilot")]
+fn application_interior_nodes(
+    module: &MonoCatModule,
+    root: MonoCatId,
+) -> Result<[MonoCatId; 5], OptionFusionError> {
+    let MonoCatNode::CatCompose { outer, .. } = module.graph.nodes[root] else {
+        return Err(OptionFusionError::InvalidApplicationShape);
+    };
+    let MonoCatNode::CatCase { left, right } = module.graph.nodes[outer] else {
+        return Err(OptionFusionError::InvalidApplicationShape);
+    };
+    let MonoCatNode::CatCompose {
+        outer: injection, ..
+    } = module.graph.nodes[left]
+    else {
+        return Err(OptionFusionError::InvalidApplicationShape);
+    };
+    Ok([root, outer, left, injection, right])
+}
+
+/// Builds the stable site identity and def-use footprint for one exact Option
+/// fusion. Local `MonoCatId` and `DefId` values are used only to inspect the
+/// owning definition and never enter a stable fingerprint.
+#[cfg(feature = "laminar-matroid-pilot")]
+pub fn describe_option_fusion_site(
+    module: &MonoCatModule,
+    definition: DefId,
+    plan: &OptionFusionPlan,
+    structures: &StructureGraph,
+) -> Result<(OptimizationSiteId, SiteSsaFootprint), OptionFusionError> {
+    let definition_record = &module.definitions[definition];
+    let definition_root = definition_record.root;
+    let root_path = stable_definition_path(module, definition_root, plan.root)
+        .ok_or(OptionFusionError::InvalidApplicationShape)?;
+    let source_region = StableSourceRegionFingerprint(stable_path_fingerprint(
+        &definition_record.name,
+        &root_path,
+        "loom.optimizer.option-fusion-site-region",
+    ));
+    let operation = OptimizationOperationFingerprint(
+        fingerprint_resolved_operation(&plan.traversal_operation, structures).0,
+    );
+    let site = OptimizationSiteId {
+        function: definition,
+        source_region,
+        operation,
+    };
+    let mut internal_nodes = BTreeMap::<StableCandidateFingerprint, ()>::new();
+    for local in application_interior_nodes(module, plan.root)?
+        .into_iter()
+        .chain(application_interior_nodes(module, plan.inner_root)?)
+    {
+        let path = stable_definition_path(module, definition_root, local)
+            .ok_or(OptionFusionError::InvalidApplicationShape)?;
+        internal_nodes.insert(
+            stable_path_fingerprint(
+                &definition_record.name,
+                &path,
+                "loom.optimizer.option-fusion-interior-node",
+            ),
+            (),
+        );
+    }
+    let internal_nodes = internal_nodes
+        .into_keys()
+        .collect::<std::collections::BTreeSet<_>>();
+    let input_hash = canonical_subgraph_fingerprint(module, plan.input, structures)?;
+    let output_hash = stable_path_fingerprint(
+        &definition_record.name,
+        &root_path,
+        "loom.optimizer.option-fusion-output",
+    );
+    let mut abi_writer = StableHashWriter::new("loom.optimizer.option-fusion-function-abi");
+    let abi = definition_record
+        .signature
+        .as_ref()
+        .ok_or(OptionFusionError::InvalidApplicationShape)?;
+    fingerprint_structure(abi.source, structures).write_canonical(&mut abi_writer);
+    fingerprint_structure(abi.target, structures).write_canonical(&mut abi_writer);
+    let abi_fingerprint = abi_writer.finish();
+    Ok((
+        site,
+        SiteSsaFootprint {
+            internal_definitions: internal_nodes.clone(),
+            internal_nodes,
+            boundary_inputs: Box::new([BoundaryValueUse {
+                value: input_hash,
+                class: BoundaryValueClass::BorrowedUnchanged,
+            }]),
+            boundary_outputs: std::collections::BTreeSet::from([output_hash]),
+            control_predicates: std::collections::BTreeSet::from([output_hash]),
+            rewritten_control_predicates: std::collections::BTreeSet::from([output_hash]),
+            recognition_root: Some(output_hash),
+            abi_before: Some(abi_fingerprint),
+            abi_after: Some(abi_fingerprint),
+            ..SiteSsaFootprint::default()
+        },
+    ))
+}
+
 pub fn materialize_fused_option_plan(
     module: &mut MonoCatModule,
     plan: &OptionFusionPlan,
@@ -1090,6 +1255,32 @@ mod tests {
             option_variant_dispatch_metrics(&fused, fused_root, &applications, &fixture.structures);
         assert_eq!(fused_metrics.option_variant_dispatches, 1);
         assert_eq!(fused_metrics.conditional_branch_instructions, 0);
+    }
+
+    #[cfg(feature = "laminar-matroid-pilot")]
+    #[test]
+    fn option_fusion_site_identity_and_footprint_are_stable_and_local_id_free() {
+        let fixture = fixture(true);
+        let (site, footprint) = describe_option_fusion_site(
+            &fixture.module,
+            fixture.definition,
+            &fixture.plan,
+            &fixture.structures,
+        )
+        .unwrap();
+        let cloned = fixture.module.clone();
+        let (cloned_site, cloned_footprint) = describe_option_fusion_site(
+            &cloned,
+            fixture.definition,
+            &fixture.plan,
+            &fixture.structures,
+        )
+        .unwrap();
+        assert_eq!(site, cloned_site);
+        assert_eq!(footprint, cloned_footprint);
+        assert_eq!(footprint.boundary_inputs.len(), 1);
+        assert!(footprint.internal_nodes.len() >= 8);
+        assert_eq!(footprint.abi_before, footprint.abi_after);
     }
 
     #[test]

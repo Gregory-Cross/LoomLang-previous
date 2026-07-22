@@ -514,3 +514,29 @@ checker reconstructs the ordering and replays every capacity decision and final
 scope count without invoking the selector. The resulting claim is exactly a
 maximum-weight independent set for the certified laminar matroid; it is not a
 claim about arbitrary compiler constraints or post-register-allocation cost.
+
+## Certified site-level fusion alternatives
+
+A site alternative binds a stable source-region path, exact resolved operation,
+stable replacement candidate, origin, exact local physical cost, one certified
+scalar weight, semantic transformation certificate, SSA/ownership footprint,
+and modularity evidence. Dense module and categorical node identifiers are used
+only to inspect the current definition; stable site identity contains the
+definition path and operation semantics rather than those arena-local values.
+
+The first producer is allocation-neutral Option fusion. Its site footprint
+contains the two canonical traversal interiors, their semantic variant tests,
+one unchanged borrowed Option input, the site result, and the unchanged
+function ABI. Two sites in one function are admitted together only after the
+independent checker establishes disjoint rewritten interiors, no cross-site
+produced-value or phi flow, read-only shared inputs, stable control and
+recognition roots, and disjoint ownership and cleanup state. A source-span
+difference alone is not independence.
+
+Every admitted alternative has either a compositional modularity proof or an
+explicit exhaustive small-instance validation. `Unproven` alternatives are not
+matroid ground elements. After a selected set is materialized, the downstream
+planner must measure exactly the sum of its certified local reductions. Any
+nonadditivity invalidates the fast path; native post-register-allocation synergy
+may still be reported as telemetry but is not part of the theorem-backed
+objective.

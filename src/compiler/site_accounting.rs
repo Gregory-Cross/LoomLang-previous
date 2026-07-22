@@ -32,6 +32,16 @@ pub struct OptimizationSiteId {
     pub operation: OptimizationOperationFingerprint,
 }
 
+pub fn stable_optimization_site_fingerprint(
+    site: OptimizationSiteId,
+) -> StableCandidateFingerprint {
+    let mut writer = StableHashWriter::new("loom.optimizer.site");
+    // `DefId` is deliberately excluded: it is local to the owning module.
+    site.source_region.0.write_canonical(&mut writer);
+    site.operation.0.write_canonical(&mut writer);
+    writer.finish()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CertifiedModularMetric {

@@ -44,6 +44,8 @@ pub mod representation_classifier;
 pub mod semantic_signature;
 #[cfg(feature = "laminar-matroid-pilot")]
 pub mod site_accounting;
+#[cfg(feature = "laminar-matroid-pilot")]
+pub mod site_alternatives;
 pub mod ssa_lowerer;
 pub mod storage_legalizer;
 pub mod target_layout;
