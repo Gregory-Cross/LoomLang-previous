@@ -460,3 +460,31 @@ selects no optimizations; a rank at least the eligible function count reproduces
 independent per-function selection. This fast path makes no claim about general
 e-graph extraction, whole-program layout, shared thunks, arbitrary conflicts,
 or nonmodular objectives.
+
+## Certified site accounting
+
+Site-level matroid selection uses one declared scalar modular metric per
+selection instance. The first physical metric is reduction in backend-legal
+instruction count, measured before native register allocation. Native code
+bytes, spill behavior, and execution time remain telemetry and are not part of
+the matroid optimality claim. A site weight binds exact original and replacement
+measurements to the semantic planning context, and combined materialization must
+reproduce the checked sum of the accepted local weights. A mismatch invalidates
+the modularity evidence and rolls back the combined transformation.
+
+Site independence is established from stable semantic footprints rather than
+source-span separation. Internal nodes must be disjoint; a value defined by one
+site may not be consumed by the other; phi destinations, rewritten control
+predicates, ownership atoms, borrow regions, and cleanup obligations may not be
+coupled. Shared boundary inputs are permitted only when both sites observe the
+same trivial, immortal, or unchanged borrowed value without consuming, moving,
+retaining, releasing, or mutating it. Shared managed owned inputs fail closed in
+the initial pilot. The independent checker recomputes the certificate from both
+footprints instead of trusting optimizer-supplied compatibility flags.
+
+Option fusion also reports semantic variant-dispatch measurements. A nested
+Option map observes the Option variant twice and the fused map observes it once.
+This count is distinct from whole-function branch edges and from target lowering
+to conditional branches, selects, or conditional moves. A selection instance
+may use Option dispatch reduction as its scalar modular objective, but it may not
+silently combine that objective with instruction, allocation, or RC metrics.

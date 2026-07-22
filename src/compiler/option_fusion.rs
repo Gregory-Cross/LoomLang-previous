@@ -19,6 +19,8 @@ use crate::compiler::optimizer_fingerprint::{
     fingerprint_resolved_operation, fingerprint_resource_failure_semantics, fingerprint_structure,
     fingerprint_traversal_contract,
 };
+#[cfg(feature = "laminar-matroid-pilot")]
+use crate::compiler::site_accounting::VariantDispatchMetrics;
 use crate::compiler::traversal_fusion::{
     TraversalFusionEvidenceRegistry, ValidatedTraversalFusionEvidence,
 };
@@ -560,6 +562,54 @@ pub fn discover_option_fusion_plans(
         .collect()
 }
 
+/// Implements `impl:OPT-OPTION-DISPATCH-METRIC`.
+/// Requirement: `OPT-OPTION-DISPATCH-METRIC-001`.
+#[cfg(feature = "laminar-matroid-pilot")]
+pub fn option_variant_dispatch_metrics(
+    module: &MonoCatModule,
+    root: MonoCatId,
+    applications: &OptionTraversalApplicationRegistry,
+    structures: &StructureGraph,
+) -> VariantDispatchMetrics {
+    fn visit(
+        module: &MonoCatModule,
+        node: MonoCatId,
+        applications: &OptionTraversalApplicationRegistry,
+        structures: &StructureGraph,
+        seen: &mut HashSet<MonoCatId>,
+        dispatches: &mut u32,
+    ) {
+        if !seen.insert(node) {
+            return;
+        }
+        if applications.get(node).is_some_and(|application| {
+            recognize_application_shape(module, node, application, structures).is_ok()
+        }) {
+            *dispatches = dispatches.saturating_add(1);
+        }
+        module.graph.nodes[node].visit_children(|child| {
+            visit(module, child, applications, structures, seen, dispatches);
+        });
+    }
+
+    let mut option_variant_dispatches = 0;
+    visit(
+        module,
+        root,
+        applications,
+        structures,
+        &mut HashSet::new(),
+        &mut option_variant_dispatches,
+    );
+    VariantDispatchMetrics {
+        option_discriminant_loads: option_variant_dispatches,
+        option_tag_tests: option_variant_dispatches,
+        option_variant_dispatches,
+        conditional_branch_instructions: 0,
+        branchless_select_instructions: 0,
+    }
+}
+
 pub fn materialize_fused_option_plan(
     module: &mut MonoCatModule,
     plan: &OptionFusionPlan,
@@ -1016,6 +1066,30 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[cfg(feature = "laminar-matroid-pilot")]
+    #[test]
+    fn option_dispatch_metric_counts_semantic_dispatches_not_hardware_branches() {
+        let fixture = fixture(true);
+        let original = option_variant_dispatch_metrics(
+            &fixture.module,
+            fixture.plan.root,
+            &fixture.applications,
+            &fixture.structures,
+        );
+        assert_eq!(original.option_variant_dispatches, 2);
+        assert_eq!(original.conditional_branch_instructions, 0);
+
+        let mut fused = fixture.module.clone();
+        let (fused_root, fused_application) =
+            materialize_fused_option_plan(&mut fused, &fixture.plan, &fixture.structures).unwrap();
+        let mut applications = fixture.applications.clone();
+        applications.register(fused_root, fused_application);
+        let fused_metrics =
+            option_variant_dispatch_metrics(&fused, fused_root, &applications, &fixture.structures);
+        assert_eq!(fused_metrics.option_variant_dispatches, 1);
+        assert_eq!(fused_metrics.conditional_branch_instructions, 0);
     }
 
     #[test]

@@ -8,6 +8,7 @@ default = []
 categorical-egraph-pilot = []
 matroid-selection-pilot = ["categorical-egraph-pilot"]
 traversal-fusion-pilot = ["categorical-egraph-pilot"]
+laminar-matroid-pilot = ["matroid-selection-pilot"]
 
 [dependencies]
 egg = "0.9.4"

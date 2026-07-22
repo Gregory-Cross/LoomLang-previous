@@ -513,3 +513,46 @@ tests = [
     "tampered_alternative_weight_and_partition_are_rejected",
     "matroid_budget_commits_and_rolls_back_option_fusion_transactionally",
 ]
+
+[[requirement]]
+id = "OPT-SITE-WEIGHT-001"
+title = "Site-level matroid weights use one exact certified modular metric"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-site-accounting"
+implementations = ["impl:OPT-SITE-WEIGHT-VALIDATOR"]
+validators = ["impl:OPT-SITE-WEIGHT-VALIDATOR"]
+tests = ["modular_weight_is_scalar_exact_and_combined_additivity_is_checked"]
+
+[[requirement]]
+id = "OPT-SITE-SSA-INDEPENDENCE-001"
+title = "Independent optimization sites have no cross-site produced-value or phi flow"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-site-accounting"
+implementations = ["impl:OPT-SITE-SSA-INDEPENDENCE-VALIDATOR"]
+validators = ["impl:OPT-SITE-SSA-INDEPENDENCE-VALIDATOR"]
+tests = ["cross_site_def_use_phi_and_owned_input_fail_closed"]
+
+[[requirement]]
+id = "OPT-SITE-SHARED-INPUT-001"
+title = "Site independence permits only unchanged read-only shared boundary inputs"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-site-accounting"
+implementations = ["impl:OPT-SITE-SSA-INDEPENDENCE-VALIDATOR"]
+validators = ["impl:OPT-SITE-SSA-INDEPENDENCE-VALIDATOR"]
+tests = [
+    "shared_trivial_and_immutable_borrowed_inputs_remain_independent",
+    "cross_site_def_use_phi_and_owned_input_fail_closed",
+]
+
+[[requirement]]
+id = "OPT-OPTION-DISPATCH-METRIC-001"
+title = "Option dispatch accounting measures semantic variant observations separately from hardware branches"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-site-accounting"
+implementations = ["impl:OPT-OPTION-DISPATCH-METRIC"]
+validators = ["impl:OPT-OPTION-DISPATCH-METRIC"]
+tests = ["option_dispatch_metric_counts_semantic_dispatches_not_hardware_branches"]
