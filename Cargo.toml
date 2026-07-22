@@ -33,4 +33,4 @@ smallvec = "1.11"
 
 [[example]]
 name = "categorical_egraph_benchmark"
-required-features = ["categorical-egraph-pilot"]
+required-features = ["traversal-fusion-pilot"]

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "update_reason": "Define resource failure and traversal semantics",
+  "update_reason": "Add certified Option fusion and matroid budget corpus",
   "fingerprint": {
     "backend_version": "cranelift-0.133.1",
     "benchmark_schema_version": 6,
@@ -14,17 +14,27 @@
       "ignore_fp_exceptions": false,
       "ignore_signed_zero": false
     },
-    "resource_failure_semantics": { "allocation_failure": "ordered_observable", "recursion_limit": "ordered_observable", "stack_limit": "ordered_observable" },
-    "traversal_execution_contract": { "eagerness": "eager", "failure_cleanup": "destroy_initialized_prefix", "order": "left_to_right", "partial_initialization": "tracked_initialized_prefix", "result_publication": "after_complete_success" },
     "optimization_profile": "low_dependency_depth",
     "optimizer_rule_set": "categorical-egraph-pilot-v1",
     "planning_cache_mode": "enabled",
     "primitive_semantics_version": 1,
     "representation_policy_version": 1,
+    "resource_failure_semantics": {
+      "allocation_failure": "ordered_observable",
+      "recursion_limit": "ordered_observable",
+      "stack_limit": "ordered_observable"
+    },
     "stable_fingerprint_version": 2,
     "status_abi_version": 1,
     "target_layout_fingerprint": 12607857531539398218,
-    "target_triple": "x86_64-pc-windows-gnu"
+    "target_triple": "x86_64-pc-windows-gnu",
+    "traversal_execution_contract": {
+      "eagerness": "eager",
+      "failure_cleanup": "destroy_initialized_prefix",
+      "order": "left_to_right",
+      "partial_initialization": "tracked_initialized_prefix",
+      "result_publication": "after_complete_success"
+    }
   },
   "cases": {
     "associative_add_chain_8": {
@@ -57,6 +67,180 @@
       }
     },
     "associative_mul_chain_8": {
+      "hard": {
+        "heap_allocations_optimized": 0,
+        "indirect_calls_optimized": 0,
+        "releases_optimized": 0,
+        "retains_optimized": 0
+      },
+      "upper_bounds": {},
+      "directional": [
+        {
+          "optimized": "backend_instructions_optimized",
+          "relation": "<=",
+          "original": "backend_instructions_original"
+        },
+        {
+          "optimized": "heap_allocations_optimized",
+          "relation": "<=",
+          "original": "heap_allocations_original"
+        },
+        {
+          "optimized": "retains_optimized",
+          "relation": "<=",
+          "original": "retains_original"
+        }
+      ],
+      "expected": {
+        "selected_candidate_index": 0
+      }
+    },
+    "matroid_option_fusion_budget_4_functions": {
+      "hard": {
+        "heap_allocations_optimized": 0,
+        "indirect_calls_optimized": 0,
+        "releases_optimized": 0,
+        "retains_optimized": 0
+      },
+      "upper_bounds": {},
+      "directional": [
+        {
+          "optimized": "backend_instructions_optimized",
+          "relation": "<=",
+          "original": "backend_instructions_original"
+        },
+        {
+          "optimized": "heap_allocations_optimized",
+          "relation": "<=",
+          "original": "heap_allocations_original"
+        },
+        {
+          "optimized": "retains_optimized",
+          "relation": "<=",
+          "original": "retains_original"
+        }
+      ],
+      "expected": {
+        "selected_candidate_index": 0
+      }
+    },
+    "matroid_option_fusion_budget_function_2": {
+      "hard": {
+        "heap_allocations_optimized": 0,
+        "indirect_calls_optimized": 0,
+        "releases_optimized": 0,
+        "retains_optimized": 0
+      },
+      "upper_bounds": {},
+      "directional": [
+        {
+          "optimized": "backend_instructions_optimized",
+          "relation": "<=",
+          "original": "backend_instructions_original"
+        },
+        {
+          "optimized": "heap_allocations_optimized",
+          "relation": "<=",
+          "original": "heap_allocations_original"
+        },
+        {
+          "optimized": "retains_optimized",
+          "relation": "<=",
+          "original": "retains_original"
+        }
+      ],
+      "expected": {
+        "selected_candidate_index": 0
+      }
+    },
+    "matroid_option_fusion_budget_function_3": {
+      "hard": {
+        "heap_allocations_optimized": 0,
+        "indirect_calls_optimized": 0,
+        "releases_optimized": 0,
+        "retains_optimized": 0
+      },
+      "upper_bounds": {},
+      "directional": [
+        {
+          "optimized": "backend_instructions_optimized",
+          "relation": "<=",
+          "original": "backend_instructions_original"
+        },
+        {
+          "optimized": "heap_allocations_optimized",
+          "relation": "<=",
+          "original": "heap_allocations_original"
+        },
+        {
+          "optimized": "retains_optimized",
+          "relation": "<=",
+          "original": "retains_original"
+        }
+      ],
+      "expected": {
+        "selected_candidate_index": 0
+      }
+    },
+    "matroid_option_fusion_budget_function_4": {
+      "hard": {
+        "heap_allocations_optimized": 0,
+        "indirect_calls_optimized": 0,
+        "releases_optimized": 0,
+        "retains_optimized": 0
+      },
+      "upper_bounds": {},
+      "directional": [
+        {
+          "optimized": "backend_instructions_optimized",
+          "relation": "<=",
+          "original": "backend_instructions_original"
+        },
+        {
+          "optimized": "heap_allocations_optimized",
+          "relation": "<=",
+          "original": "heap_allocations_original"
+        },
+        {
+          "optimized": "retains_optimized",
+          "relation": "<=",
+          "original": "retains_original"
+        }
+      ],
+      "expected": {
+        "selected_candidate_index": 0
+      }
+    },
+    "option_map_fusion_none": {
+      "hard": {
+        "heap_allocations_optimized": 0,
+        "indirect_calls_optimized": 0,
+        "releases_optimized": 0,
+        "retains_optimized": 0
+      },
+      "upper_bounds": {},
+      "directional": [
+        {
+          "optimized": "backend_instructions_optimized",
+          "relation": "<=",
+          "original": "backend_instructions_original"
+        },
+        {
+          "optimized": "heap_allocations_optimized",
+          "relation": "<=",
+          "original": "heap_allocations_original"
+        },
+        {
+          "optimized": "retains_optimized",
+          "relation": "<=",
+          "original": "retains_original"
+        }
+      ],
+      "expected": {
+        "selected_candidate_index": 0
+      }
+    },
+    "option_map_fusion_some": {
       "hard": {
         "heap_allocations_optimized": 0,
         "indirect_calls_optimized": 0,

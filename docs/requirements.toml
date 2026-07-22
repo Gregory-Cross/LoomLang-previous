@@ -496,3 +496,20 @@ tests = [
     "matroid_budget_selects_two_functions_and_is_cache_deterministic",
     "matroid_budgeted_module_preserves_cat_lir_and_jit_behavior",
 ]
+
+[[requirement]]
+id = "OPT-MATROID-FUSION-BUDGET-001"
+title = "Certified function budgets admit only independently valid profitable traversal fusion alternatives"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#partition-matroid-optimization-budgets"
+implementations = ["impl:OPT-MATROID-FUSION-BUDGET"]
+validators = ["impl:OPT-MATROID-FUSION-BUDGET-VALIDATOR"]
+tests = [
+    "traversal_fusion_budget_ranks_zero_one_two_and_all_are_exact",
+    "one_function_partition_selects_at_most_one_alternative",
+    "valid_traversal_fusion_enters_budget_with_exact_physical_weight",
+    "invalid_traversal_fusion_evidence_never_enters_ground_set",
+    "tampered_alternative_weight_and_partition_are_rejected",
+    "matroid_budget_commits_and_rolls_back_option_fusion_transactionally",
+]

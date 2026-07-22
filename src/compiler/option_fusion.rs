@@ -1280,4 +1280,88 @@ mod tests {
                 .unwrap()
         );
     }
+
+    #[cfg(feature = "matroid-selection-pilot")]
+    #[test]
+    fn matroid_budget_commits_and_rolls_back_option_fusion_transactionally() {
+        fn optimize_with_rank(
+            fixture: Fixture,
+            rank: u32,
+            planning_cache_mode: crate::compiler::planning_cache::PlanningCacheMode,
+        ) -> (
+            Fixture,
+            crate::compiler::categorical_egraph::EGraphOptimizedMonoCatModule,
+        ) {
+            let config = crate::compiler::categorical_egraph::CategoricalEGraphConfig {
+                option_traversal_applications: fixture.applications.clone(),
+                traversal_fusion_evidence: fixture.fusion_evidence.clone(),
+                resource_failure_semantics: ResourceFailureSemantics::EXACT,
+                matroid_optimization_budget: Some(rank),
+                planning_cache_mode,
+                ..crate::compiler::categorical_egraph::CategoricalEGraphConfig::default()
+            };
+            let optimized =
+                crate::compiler::categorical_egraph::optimize_categorical_module_for_target(
+                    EvidenceErasedModule::validate(fixture.module.clone()).unwrap(),
+                    &fixture.structures,
+                    &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+                    &config,
+                )
+                .unwrap();
+            (fixture, optimized)
+        }
+
+        let (rolled_back_fixture, rolled_back) = optimize_with_rank(
+            fixture(true),
+            0,
+            crate::compiler::planning_cache::PlanningCacheMode::Enabled,
+        );
+        assert_eq!(
+            rolled_back.module().definitions[rolled_back_fixture.definition].root,
+            rolled_back_fixture.module.definitions[rolled_back_fixture.definition].root
+        );
+        assert_eq!(
+            rolled_back
+                .matroid_budget_report
+                .as_ref()
+                .unwrap()
+                .certificate
+                .accepted
+                .len(),
+            0
+        );
+
+        let (selected_fixture, selected) = optimize_with_rank(
+            fixture(true),
+            1,
+            crate::compiler::planning_cache::PlanningCacheMode::Enabled,
+        );
+        let (_, uncached) = optimize_with_rank(
+            fixture(true),
+            1,
+            crate::compiler::planning_cache::PlanningCacheMode::Disabled,
+        );
+        assert_ne!(
+            selected.module().definitions[selected_fixture.definition].root,
+            selected_fixture.module.definitions[selected_fixture.definition].root
+        );
+        let budget = selected.matroid_budget_report.as_ref().unwrap();
+        assert_eq!(budget.eligible_candidates, 1);
+        assert_eq!(budget.certificate.accepted.len(), 1);
+        assert_eq!(
+            budget.certificate,
+            uncached.matroid_budget_report.as_ref().unwrap().certificate
+        );
+        for optimized in [&rolled_back, &selected] {
+            assert_eq!(
+                crate::compiler::categorical_egraph::interpret_mono_cat_region(
+                    optimized.module(),
+                    optimized.module().definitions[selected_fixture.definition].root,
+                    PilotValue::Unit,
+                )
+                .unwrap(),
+                PilotValue::I64(12)
+            );
+        }
+    }
 }

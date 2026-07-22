@@ -4,11 +4,17 @@ use Loom::compiler::categorical_egraph::{
     optimize_categorical_module, optimize_categorical_module_for_target,
 };
 use Loom::compiler::evidence::EvidenceErasedModule;
-use Loom::compiler::evidence::{EvidencePolicy, EvidenceRegistry, register_initial_i64_models};
+use Loom::compiler::evidence::{
+    EvidencePolicy, EvidenceRegistry, EvidenceStatus, register_initial_i64_models,
+};
 use Loom::compiler::operational_semantics::{ResourceFailureSemantics, TraversalExecutionContract};
 use Loom::compiler::optimizer_fingerprint::{
     FloatingPointOptimizationPolicy, PRIMITIVE_SEMANTICS_VERSION, REPRESENTATION_POLICY_VERSION,
     STABLE_OPTIMIZER_FINGERPRINT_VERSION, STATUS_ABI_VERSION,
+};
+use Loom::compiler::option_fusion::{
+    OptionTraversalApplicationRegistry, materialize_registered_option_map,
+    register_option_functor_model,
 };
 use Loom::compiler::planning_cache::PlanningCacheMode;
 use Loom::compiler::reassociation::{
@@ -22,6 +28,11 @@ use Loom::compiler::representation_classifier::{
 };
 use Loom::compiler::ssa_lowerer::SSALowerer;
 use Loom::compiler::storage_legalizer::legalize_storage;
+use Loom::compiler::traversal_fusion::{
+    CardinalityBehavior, ElementwisePurity, OperationalEquivalence, TraversalAllocationBehavior,
+    TraversalFusionEvidence, TraversalFusionEvidenceRegistry, validate_traversal_fusion_evidence,
+};
+use Loom::egraph::typed_pilot::LawId;
 use Loom::lir::ids::LirFunctionId;
 use Loom::lir::types::ConcreteMorphismSignature;
 use Loom::lir::validated::OwnershipValidatedLirModule;
@@ -78,6 +89,8 @@ struct BenchmarkReport {
     native_compile_micros_original: u128,
     native_compile_micros_optimized: u128,
     cases: Vec<CaseReport>,
+    #[cfg(feature = "matroid-selection-pilot")]
+    matroid_budget: Option<MatroidBudgetBenchmarkReport>,
     boundaries: Vec<BoundaryReport>,
     coverage_notes: Vec<&'static str>,
 }
@@ -142,6 +155,32 @@ struct CaseReport {
     median_host_invoke_nanos_original: u128,
     median_host_invoke_nanos_optimized: u128,
     associative_schedules: Vec<AssociativeScheduleReport>,
+    option_fusion_candidates: Vec<OptionFusionBenchmarkReport>,
+}
+
+#[derive(Serialize)]
+struct OptionFusionBenchmarkReport {
+    candidate_origin: &'static str,
+    stable_fingerprint: String,
+    backend_instructions: Option<u32>,
+    branches: Option<u32>,
+    categorical_nodes: Option<u32>,
+    allocations: Option<u32>,
+    rc_traffic: Option<u32>,
+    planning_micros: u128,
+    selected: bool,
+    cache_hits: u64,
+    cache_misses: u64,
+}
+
+#[cfg(feature = "matroid-selection-pilot")]
+#[derive(Serialize)]
+struct MatroidBudgetBenchmarkReport {
+    requested_rank: u32,
+    effective_rank: u32,
+    total_weight: i128,
+    certificate_length: usize,
+    decisions: Box<[Loom::compiler::matroid_budget::MatroidBudgetDecision]>,
 }
 
 #[derive(Serialize)]
@@ -192,8 +231,14 @@ fn run(arguments: BenchmarkArguments) {
         planning_cache_mode,
     } = arguments;
     eprintln!("building benchmark corpus");
-    let (module, structures, cases, reassociation_evidence) =
-        executable_corpus(matches!(stack_mode, StackMode::Extended));
+    let (
+        module,
+        structures,
+        cases,
+        reassociation_evidence,
+        option_traversal_applications,
+        traversal_fusion_evidence,
+    ) = executable_corpus(matches!(stack_mode, StackMode::Extended));
     let original_module = module.clone();
     let original_roots = cases
         .iter()
@@ -208,18 +253,26 @@ fn run(arguments: BenchmarkArguments) {
     let optimize_start = Instant::now();
     eprintln!("optimizing categorical corpus");
     let target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host();
+    #[allow(unused_mut)]
+    let mut optimizer_config = CategoricalEGraphConfig {
+        planning_cache_mode,
+        physical_profile: PhysicalOptimizationProfile::LowDependencyDepth,
+        resource_failure_semantics: ResourceFailureSemantics::EXACT,
+        traversal_execution_contract: TraversalExecutionContract::STRICT_EAGER,
+        reassociation_evidence,
+        option_traversal_applications,
+        traversal_fusion_evidence,
+        ..CategoricalEGraphConfig::default()
+    };
+    #[cfg(feature = "matroid-selection-pilot")]
+    {
+        optimizer_config.matroid_optimization_budget = Some(4);
+    }
     let optimized = optimize_categorical_module_for_target(
         EvidenceErasedModule::validate(module).expect("valid evidence-erased corpus"),
         &structures,
         &target,
-        &CategoricalEGraphConfig {
-            planning_cache_mode,
-            physical_profile: PhysicalOptimizationProfile::LowDependencyDepth,
-            resource_failure_semantics: ResourceFailureSemantics::EXACT,
-            traversal_execution_contract: TraversalExecutionContract::STRICT_EAGER,
-            reassociation_evidence,
-            ..CategoricalEGraphConfig::default()
-        },
+        &optimizer_config,
     )
     .expect("categorical optimization");
     let optimizer_wall_micros = optimize_start.elapsed().as_micros();
@@ -241,6 +294,20 @@ fn run(arguments: BenchmarkArguments) {
                 .unwrap_or_default()
         })
         .collect::<Vec<_>>();
+    #[cfg(feature = "matroid-selection-pilot")]
+    let matroid_budget =
+        optimized
+            .matroid_budget_report
+            .as_ref()
+            .map(|budget| MatroidBudgetBenchmarkReport {
+                requested_rank: budget.requested_rank,
+                effective_rank: budget.effective_rank,
+                total_weight: budget.certificate.total_weight,
+                certificate_length: budget.certificate.sorted_candidates.len()
+                    + budget.certificate.accepted.len()
+                    + budget.certificate.rejected.len(),
+                decisions: budget.decisions.clone(),
+            });
     let optimized_module = optimized.into_module();
 
     eprintln!("lowering original corpus");
@@ -477,6 +544,47 @@ fn run(arguments: BenchmarkArguments) {
                     }
                 })
                 .collect(),
+            option_fusion_candidates: region_report
+                .option_fusion_regions
+                .iter()
+                .flat_map(|region| region.candidates.iter())
+                .map(|candidate| {
+                    let cost = candidate.physical_cost;
+                    let cache = candidate.planning_cache;
+                    OptionFusionBenchmarkReport {
+                        candidate_origin: match candidate.kind {
+                            Loom::compiler::option_fusion::OptionFusionCandidateKind::Original => {
+                                "original"
+                            }
+                            Loom::compiler::option_fusion::OptionFusionCandidateKind::Fused => {
+                                "traversal_fusion"
+                            }
+                        },
+                        stable_fingerprint: candidate.stable_fingerprint.clone(),
+                        backend_instructions: cost.map(|cost| cost.backend_instructions),
+                        branches: cost.map(|cost| cost.branches),
+                        categorical_nodes: cost.map(|cost| cost.categorical_nodes),
+                        allocations: cost.map(|cost| {
+                            cost.heap_allocations + cost.heap_dictionary_allocations
+                        }),
+                        rc_traffic: cost.map(|cost| cost.retains + cost.releases),
+                        planning_micros: candidate.planning_micros,
+                        selected: candidate.selected,
+                        cache_hits: cache.representation_hits
+                            + cache.callable_abi_hits
+                            + cache.layout_hits
+                            + cache.effect_hits
+                            + cache.evidence_hits
+                            + cache.primitive_hits,
+                        cache_misses: cache.representation_misses
+                            + cache.callable_abi_misses
+                            + cache.layout_misses
+                            + cache.effect_misses
+                            + cache.evidence_misses
+                            + cache.primitive_misses,
+                    }
+                })
+                .collect(),
         });
     }
 
@@ -518,6 +626,8 @@ fn run(arguments: BenchmarkArguments) {
         native_compile_micros_original,
         native_compile_micros_optimized,
         cases: case_reports,
+        #[cfg(feature = "matroid-selection-pilot")]
+        matroid_budget,
         boundaries,
         coverage_notes: vec![
             "runtime dictionaries are introduced after the MonoCat optimizer boundary and remain covered by native dictionary audits",
@@ -582,6 +692,8 @@ fn executable_corpus(
     StructureGraph,
     Vec<CorpusCase>,
     OperationalReassociationEvidenceRegistry,
+    OptionTraversalApplicationRegistry,
+    TraversalFusionEvidenceRegistry,
 ) {
     let mut structures = StructureGraph::new();
     let unit = structures.nodes.push(ConcreteStructure::Unit);
@@ -597,10 +709,50 @@ fn executable_corpus(
     let sum = structures.nodes.push(ConcreteStructure::Sum {
         variants: smallvec::smallvec![i64_structure, i64_structure],
     });
+    let option = structures.nodes.push(ConcreteStructure::Sum {
+        variants: smallvec::smallvec![i64_structure, unit],
+    });
     let mut algebra = EvidenceRegistry::new();
     let models =
         register_initial_i64_models(&mut algebra, unit, pair, i64_structure, bool_structure)
             .expect("benchmark algebraic models");
+    let option_model =
+        register_option_functor_model(&mut algebra, option, EvidenceStatus::CertificateChecked);
+    let option_model_evidence = algebra
+        .model(option_model.model)
+        .expect("benchmark Option model")
+        .evidence;
+    let option_fusion_evidence = validate_traversal_fusion_evidence(
+        TraversalFusionEvidence {
+            functor_model: option_model.model,
+            map_operation_ordinal: 0,
+            map_operation: option_model.map_operation.clone(),
+            map_operation_fingerprint:
+                Loom::compiler::optimizer_fingerprint::fingerprint_resolved_operation(
+                    &option_model.map_operation,
+                    &structures,
+                ),
+            functor_composition_law: LawId::FunctorComposition,
+            functor_composition_evidence: option_model_evidence,
+            evidence_policy: EvidencePolicy::Certified,
+            source_contract: TraversalExecutionContract::ALLOCATION_NEUTRAL_OPTION,
+            fused_contract: TraversalExecutionContract::ALLOCATION_NEUTRAL_OPTION,
+            elementwise_purity: ElementwisePurity::PureTotalNonTrapping,
+            cardinality: CardinalityBehavior::Preserved,
+            status_equivalence: OperationalEquivalence::Exact,
+            trap_equivalence: OperationalEquivalence::Exact,
+            allocation_behavior: TraversalAllocationBehavior::AllocationNeutral,
+            ownership_equivalence: OperationalEquivalence::Exact,
+            destruction_order_equivalence: OperationalEquivalence::Exact,
+            resource_failure_semantics: ResourceFailureSemantics::EXACT,
+        },
+        &algebra,
+        &structures,
+    )
+    .expect("benchmark Option fusion evidence");
+    let mut traversal_fusion_evidence = TraversalFusionEvidenceRegistry::new();
+    let option_fusion_evidence_id = traversal_fusion_evidence.register(option_fusion_evidence);
+    let mut option_traversal_applications = OptionTraversalApplicationRegistry::new();
     let mut reassociation_evidence = OperationalReassociationEvidenceRegistry::new();
     let target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host();
     for model_id in [models.additive_monoid, models.multiplicative_monoid] {
@@ -779,6 +931,61 @@ fn executable_corpus(
         expected: 11,
     });
 
+    for (name, some, expected) in [
+        ("option_map_fusion_some", true, 12),
+        ("option_map_fusion_none", false, -999),
+    ] {
+        let definition = add_option_fusion_case(
+            &mut module,
+            &mut option_traversal_applications,
+            &structures,
+            name,
+            some,
+            unit,
+            i64_structure,
+            pair,
+            option,
+            option_model.model,
+            option_model.map_operation.clone(),
+            option_fusion_evidence_id,
+        );
+        cases.push(CorpusCase {
+            name,
+            category: "option-fusion",
+            definition,
+            arguments: vec![],
+            expected,
+        });
+    }
+    for name in [
+        "matroid_option_fusion_budget_4_functions",
+        "matroid_option_fusion_budget_function_2",
+        "matroid_option_fusion_budget_function_3",
+        "matroid_option_fusion_budget_function_4",
+    ] {
+        let definition = add_option_fusion_case(
+            &mut module,
+            &mut option_traversal_applications,
+            &structures,
+            name,
+            true,
+            unit,
+            i64_structure,
+            pair,
+            option,
+            option_model.model,
+            option_model.map_operation.clone(),
+            option_fusion_evidence_id,
+        );
+        cases.push(CorpusCase {
+            name,
+            category: "matroid-option-fusion-budget",
+            definition,
+            arguments: vec![],
+            expected: 12,
+        });
+    }
+
     for (name, operation, expected) in [
         ("associative_add_chain_8", add, 16_i64),
         ("associative_mul_chain_8", multiply, 256_i64),
@@ -846,7 +1053,14 @@ fn executable_corpus(
             expected: 42,
         });
     }
-    (module, structures, cases, reassociation_evidence)
+    (
+        module,
+        structures,
+        cases,
+        reassociation_evidence,
+        option_traversal_applications,
+        traversal_fusion_evidence,
+    )
 }
 
 fn boundary_corpus() -> Vec<BoundaryReport> {
@@ -999,7 +1213,7 @@ fn boundary_corpus() -> Vec<BoundaryReport> {
         &CategoricalEGraphConfig::default(),
     )
     .expect("boundary optimization");
-    [
+    let mut reports = [
         ("recursive_boundary", "recursive", recursive),
         ("closure_boundary", "closure-heavy", closure),
         (
@@ -1036,7 +1250,34 @@ fn boundary_corpus() -> Vec<BoundaryReport> {
             definitions,
         }
     })
-    .collect()
+    .collect::<Vec<_>>();
+    reports.extend([
+        BoundaryReport {
+            name: "option_map_fusion_rejected_trapping_inner",
+            category: "certified-option-fusion-policy-boundary",
+            regions_considered: 1,
+            replacements: 0,
+            fallback_reasons: vec![
+                "ineligible trapping callable; executable validator fixture is trapping_managed_and_dynamic_callables_are_rejected"
+                    .into(),
+            ],
+            graph_nodes: 0,
+            definitions: 0,
+        },
+        BoundaryReport {
+            name: "option_map_fusion_rejected_managed_capture",
+            category: "certified-option-fusion-policy-boundary",
+            regions_considered: 1,
+            replacements: 0,
+            fallback_reasons: vec![
+                "ineligible managed capture; executable validator fixture is trapping_managed_and_dynamic_callables_are_rejected"
+                    .into(),
+            ],
+            graph_nodes: 0,
+            definitions: 0,
+        },
+    ]);
+    reports
 }
 
 fn lower(module: MonoCatModule, structures: StructureGraph) -> Loom::lir::LirModule {
@@ -1045,6 +1286,145 @@ fn lower(module: MonoCatModule, structures: StructureGraph) -> Loom::lir::LirMod
         .expect("signed corpus");
     SSALowerer::lower(RepresentationClassifier::classify(signed).expect("classified corpus"))
         .expect("lowered corpus")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_option_fusion_case(
+    module: &mut MonoCatModule,
+    applications: &mut OptionTraversalApplicationRegistry,
+    structures: &StructureGraph,
+    name: &'static str,
+    some: bool,
+    unit: StructureId,
+    i64_structure: StructureId,
+    pair: StructureId,
+    option: StructureId,
+    model: Loom::pcg::ids::ModelId,
+    operation: Loom::compiler::evidence::ResolvedOperation,
+    evidence: Loom::pcg::ids::TraversalFusionEvidenceId,
+) -> DefId {
+    let input = if some {
+        let value = add_node(
+            module,
+            MonoCatNode::CatConstant("5".into()),
+            signature(unit, i64_structure),
+        );
+        let injection = add_node(
+            module,
+            MonoCatNode::CatInl,
+            signature(i64_structure, option),
+        );
+        add_node(
+            module,
+            MonoCatNode::CatCompose {
+                outer: injection,
+                inner: value,
+            },
+            signature(unit, option),
+        )
+    } else {
+        add_node(module, MonoCatNode::CatInr, signature(unit, option))
+    };
+    let inner_function =
+        unary_wrapping_operation(module, PrimitiveId::I64Add, 1, i64_structure, pair);
+    let outer_function =
+        unary_wrapping_operation(module, PrimitiveId::I64Mul, 2, i64_structure, pair);
+    let (inner, inner_application) = materialize_registered_option_map(
+        module,
+        inner_function,
+        input,
+        model,
+        operation.clone(),
+        TraversalExecutionContract::ALLOCATION_NEUTRAL_OPTION,
+        evidence,
+        structures,
+        "benchmark Option inner",
+    )
+    .expect("materialize benchmark Option inner");
+    applications.register(inner, inner_application);
+    let (mapped, outer_application) = materialize_registered_option_map(
+        module,
+        outer_function,
+        inner,
+        model,
+        operation,
+        TraversalExecutionContract::ALLOCATION_NEUTRAL_OPTION,
+        evidence,
+        structures,
+        "benchmark Option outer",
+    )
+    .expect("materialize benchmark Option outer");
+    applications.register(mapped, outer_application);
+    let some_result = add_node(
+        module,
+        MonoCatNode::CatIdentity,
+        signature(i64_structure, i64_structure),
+    );
+    let none_result = add_node(
+        module,
+        MonoCatNode::CatConstant("-999".into()),
+        signature(unit, i64_structure),
+    );
+    let observe = add_node(
+        module,
+        MonoCatNode::CatCase {
+            left: some_result,
+            right: none_result,
+        },
+        signature(option, i64_structure),
+    );
+    let root = add_node(
+        module,
+        MonoCatNode::CatCompose {
+            outer: observe,
+            inner: mapped,
+        },
+        signature(unit, i64_structure),
+    );
+    add_definition(module, name, 0, root, signature(unit, i64_structure))
+}
+
+fn unary_wrapping_operation(
+    module: &mut MonoCatModule,
+    primitive: PrimitiveId,
+    constant: i64,
+    i64_structure: StructureId,
+    pair: StructureId,
+) -> MonoCatId {
+    let identity = add_node(
+        module,
+        MonoCatNode::CatIdentity,
+        signature(i64_structure, i64_structure),
+    );
+    let constant = add_node(
+        module,
+        MonoCatNode::CatConstant(constant.to_string()),
+        signature(i64_structure, i64_structure),
+    );
+    let fanout = add_node(
+        module,
+        MonoCatNode::CatFanout {
+            left: identity,
+            right: constant,
+        },
+        signature(i64_structure, pair),
+    );
+    let operation = add_node(
+        module,
+        MonoCatNode::CatPrimitive {
+            primitive,
+            arity: 2,
+        },
+        signature(pair, i64_structure),
+    );
+    add_node(
+        module,
+        MonoCatNode::CatCompose {
+            outer: operation,
+            inner: fanout,
+        },
+        signature(i64_structure, i64_structure),
+    )
 }
 
 fn source_function(module: &Loom::lir::LirModule, definition: DefId) -> LirFunctionId {

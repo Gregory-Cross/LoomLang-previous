@@ -434,15 +434,28 @@ instruction count. Elements are partitioned by stable function identity with
 capacity one, and rank truncation limits the compilation tier to at most `K`
 optimized functions.
 
-Eligibility fails closed unless the function has one transactionally committed
-categorical region, no associative scheduling changes, unchanged callable
-signature and ABI, and valid physical costs for both original and selected
-candidates. Invalid, allocation-sensitive, cross-function, or otherwise
-unproved alternatives never enter the ground set. Every optimized definition
-that is not accepted by the certified budget is restored to its original root.
+Eligible alternatives may originate in the certified categorical e-graph or in
+the allocation-neutral Option-fusion pass. The selector consumes a neutral
+function-alternative record containing the stable candidate identity, origin,
+exact physical cost, modular weight, and transformation certificate. A
+traversal-fusion alternative is admitted only when its independent certificate
+has replayed successfully and it is the sole function transformation, so
+rollback remains an exact transaction. Mixed-stage live alternatives remain
+fail-closed until each stage can materialize an independent whole-function
+variant.
+
+Eligibility additionally requires an unchanged callable signature and ABI,
+valid physical costs for original and selected candidates, no cross-function
+ownership obligation, no shared mutable runtime object, and no whole-program
+rewrite dependency. Invalid, allocation-sensitive, cross-function, or
+otherwise unproved alternatives never enter the ground set. Multiple abstract
+alternatives for one function share one partition with capacity one. Every
+optimized definition that is not accepted by the certified budget is restored
+to its original root.
 
 The independent budget validator binds every objective weight back to the exact
-physical planning reports before replaying the matroid certificate. Rank zero
+backend-instruction reduction and verifies that the certified partition is the
+canonical function partition before replaying the matroid certificate. Rank zero
 selects no optimizations; a rank at least the eligible function count reproduces
 independent per-function selection. This fast path makes no claim about general
 e-graph extraction, whole-program layout, shared thunks, arbitrary conflicts,
