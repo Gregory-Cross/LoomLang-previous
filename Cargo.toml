@@ -6,6 +6,7 @@ edition = "2024"
 [features]
 default = []
 categorical-egraph-pilot = []
+matroid-selection-pilot = ["categorical-egraph-pilot"]
 
 [dependencies]
 egg = "0.9.4"

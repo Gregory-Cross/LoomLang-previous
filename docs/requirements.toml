@@ -388,3 +388,49 @@ tests = [
     "impure_partial_and_insufficient_evidence_fail_closed",
     "operation_fingerprint_tampering_is_rejected",
 ]
+
+[[requirement]]
+id = "OPT-MATROID-CONSTRUCTION-001"
+title = "Matroid fast paths require a validated supported construction"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-matroid-construction-and-selection"
+implementations = ["impl:OPT-MATROID-CONSTRUCTION"]
+validators = ["impl:OPT-MATROID-CONSTRUCTION-VALIDATOR"]
+tests = [
+    "partition_construction_rejects_overlap_missing_and_foreign_elements",
+    "duplicate_elements_and_invalid_truncation_rank_are_rejected",
+]
+
+[[requirement]]
+id = "OPT-MATROID-MODULARITY-001"
+title = "Certified matroid selection uses an exact modular integer objective"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-matroid-construction-and-selection"
+implementations = ["impl:OPT-MATROID-MODULARITY"]
+validators = ["impl:OPT-MATROID-CERTIFICATE-CHECKER"]
+tests = ["deterministic_ties_and_nonpositive_weights_are_explicit"]
+
+[[requirement]]
+id = "OPT-MATROID-GREEDY-001"
+title = "Greedy optimality is limited to certified matroids with modular weights"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-matroid-construction-and-selection"
+implementations = ["impl:OPT-MATROID-GREEDY"]
+validators = ["impl:OPT-MATROID-CERTIFICATE-CHECKER"]
+tests = [
+    "deterministic_integer_greedy_selects_maximum_weight_independent_set",
+    "greedy_matches_exhaustive_small_partition_instances",
+]
+
+[[requirement]]
+id = "OPT-MATROID-CERTIFICATE-001"
+title = "Matroid selections carry independently replayed certificates"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-matroid-construction-and-selection"
+implementations = ["impl:OPT-MATROID-CERTIFICATE-CHECKER"]
+validators = ["impl:OPT-MATROID-CERTIFICATE-CHECKER"]
+tests = ["tampered_selection_certificate_is_rejected"]

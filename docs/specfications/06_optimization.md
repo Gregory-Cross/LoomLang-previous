@@ -376,3 +376,26 @@ entry that removes an intermediate allocation is rejected. Allocation-neutral
 `Option`/`Either`-shaped traversals may be authorized without changing OOM
 ordering. Validated evidence remains compiler metadata and this checkpoint does
 not itself perform fusion.
+
+## Certified matroid construction and selection
+
+Matroid algorithms are available only for selection problems whose structure
+is certified by a supported constructor. The initial feature-gated subsystem
+accepts disjoint partition matroids and a single rank truncation. It does not
+inspect an arbitrary independence predicate, inherit from the historical
+greedoid traits, or claim that general e-graph extraction, dependency closure,
+conflict graphs, scheduling, or type inference form matroids.
+
+Construction validation proves that the objective ground set is unique, every
+ground element occurs in exactly one partition, partitions are disjoint, part
+capacities are valid, and the truncation rank does not exceed the base rank.
+The objective is a certified modular map from stable candidate fingerprints to
+signed integer benefits. Nonpositive candidates are explicitly skipped; sums
+are accumulated with checked `i128` arithmetic.
+
+For this exact construction and objective, candidates are visited by descending
+integer benefit with the stable semantic fingerprint as the tie-break. The
+independent checker reconstructs that order, replays every capacity and rank
+decision, and verifies the total without calling the selector. The permitted
+claim is limited to a maximum-weight independent set for a certified truncated
+partition matroid with modular weights.

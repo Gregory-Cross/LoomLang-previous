@@ -16,6 +16,8 @@ pub mod aggregate_consume;
 pub mod associative_scheduling;
 pub mod callable_materialization;
 pub mod categorical_egraph;
+#[cfg(feature = "matroid-selection-pilot")]
+pub mod certified_matroid;
 pub mod closure_plan;
 pub mod dictionary;
 pub mod effect_audit;
