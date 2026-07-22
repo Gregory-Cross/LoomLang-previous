@@ -82,6 +82,12 @@ entity_impl!(
     "operational_reassociation_evidence"
 );
 
+/// Stable dense identity for validated permission to fuse one exact traversal
+/// implementation under one operational policy.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TraversalFusionEvidenceId(u32);
+entity_impl!(TraversalFusionEvidenceId, "traversal_fusion_evidence");
+
 /// Stable identity for the logical runtime representation of one theory.
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DictionarySchemaId(u32);

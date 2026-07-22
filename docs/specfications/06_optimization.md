@@ -360,3 +360,19 @@ An allocation-neutral `Option` traversal uses a separate contract with no
 partial state. Contract validation rejects tracked prefixes without cleanup and
 hidden untracked partial state. These contracts are evidence inputs for future
 fusion; this checkpoint does not apply a traversal rewrite.
+
+## Operational traversal fusion evidence
+
+Functor composition is a denotational law, not sufficient authorization to
+fuse a concrete traversal. A validated traversal-fusion entry binds one exact
+functor model, map implementation, operation fingerprint, composition-law
+evidence, evidence policy, source and fused traversal contracts, and active
+resource-failure semantics.
+
+Authorization additionally requires pure, total, nontrapping element
+transformations, preserved cardinality, and exact status, trap, ownership, and
+destruction-order equivalence. Under ordered-observable allocation failure, an
+entry that removes an intermediate allocation is rejected. Allocation-neutral
+`Option`/`Either`-shaped traversals may be authorized without changing OOM
+ordering. Validated evidence remains compiler metadata and this checkpoint does
+not itself perform fusion.

@@ -266,6 +266,7 @@ pub enum LawId {
     MonoidLeftUnit,
     MonoidRightUnit,
     MonoidAssociativity,
+    FunctorComposition,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

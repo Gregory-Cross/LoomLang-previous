@@ -373,3 +373,18 @@ tests = [
     "strict_eager_traversal_requires_initialized_prefix_cleanup",
     "allocation_neutral_option_contract_has_no_partial_state",
 ]
+
+[[requirement]]
+id = "OPT-TRAVERSAL-FUSION-EVIDENCE-001"
+title = "Traversal fusion requires exact algebraic and operational evidence"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#operational-traversal-fusion-evidence"
+implementations = ["impl:OPT-TRAVERSAL-FUSION-EVIDENCE"]
+validators = ["impl:OPT-TRAVERSAL-FUSION-EVIDENCE-VALIDATOR"]
+tests = [
+    "allocation_neutral_option_traversal_evidence_is_validated",
+    "ordered_oom_rejects_intermediate_allocation_removal",
+    "impure_partial_and_insufficient_evidence_fail_closed",
+    "operation_fingerprint_tampering_is_rejected",
+]

@@ -37,6 +37,8 @@ pub mod semantic_signature;
 pub mod ssa_lowerer;
 pub mod storage_legalizer;
 pub mod target_layout;
+#[cfg(feature = "categorical-egraph-pilot")]
+pub mod traversal_fusion;
 
 pub use lifetime_verifier::{AllocationPlan, AllocationStrategy};
 pub use linker::SemanticNavigator;

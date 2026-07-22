@@ -50,6 +50,9 @@ pub struct ResolvedOperationFingerprint(pub StableCandidateFingerprint);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct OperationalReassociationEvidenceFingerprint(pub StableCandidateFingerprint);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub struct TraversalFusionEvidenceFingerprint(pub StableCandidateFingerprint);
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 pub struct FloatingPointOptimizationPolicy {
     pub allow_reassociation: bool,
