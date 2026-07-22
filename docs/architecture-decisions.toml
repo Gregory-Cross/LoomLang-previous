@@ -26,6 +26,14 @@ reason = "The existing docs/specfications path is compatibility-stable until a s
 replacement = "A separately reviewed migration to docs/specifications"
 
 [[decision]]
+id = "ADL-ADOPT-004"
+title = "Truncated partition-matroid optimization budgets"
+status = "Adopted"
+authority = "docs/archive/architecture-decision-ledger.md#adl-adopt-004"
+reason = "Independent function alternatives form disjoint parts, and a global rank truncation gives a certified matroid with an exact modular backend-instruction benefit."
+replacement = ""
+
+[[decision]]
 id = "ADL-SUPER-001"
 title = "Separate LCG or direct combinator backend"
 status = "Superseded"
@@ -62,8 +70,8 @@ id = "ADL-RESEARCH-001"
 title = "Generic greedoid or matroid extraction"
 status = "ResearchOnly"
 authority = "docs/archive/architecture-decision-ledger.md#adl-research-001"
-reason = "Dependencies and conflicts do not imply greedoid or matroid axioms, and greedy optimality must be proved for each concrete feasible family."
-replacement = "Neutral constrained-planning problems with a solver selected from proved structure"
+reason = "Dependencies and conflicts do not imply greedoid or matroid axioms, and greedy optimality must be proved for each concrete feasible family. Certified fast paths remain permitted for construction-proved matroidal subproblems."
+replacement = "Certified matroid fast paths where construction and modularity are validated; neutral constrained planning elsewhere"
 
 [[decision]]
 id = "ADL-RESEARCH-002"

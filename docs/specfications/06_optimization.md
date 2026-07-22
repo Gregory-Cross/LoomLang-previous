@@ -399,3 +399,26 @@ independent checker reconstructs that order, replays every capacity and rank
 decision, and verifies the total without calling the selector. The permitted
 claim is limited to a maximum-weight independent set for a certified truncated
 partition matroid with modular weights.
+
+## Partition-matroid optimization budgets
+
+The first compiler consumer is a feature-gated function-level optimization
+budget. An eligible ground element is one independently planned whole-function
+alternative with a strictly positive exact reduction in backend-legal
+instruction count. Elements are partitioned by stable function identity with
+capacity one, and rank truncation limits the compilation tier to at most `K`
+optimized functions.
+
+Eligibility fails closed unless the function has one transactionally committed
+categorical region, no associative scheduling changes, unchanged callable
+signature and ABI, and valid physical costs for both original and selected
+candidates. Invalid, allocation-sensitive, cross-function, or otherwise
+unproved alternatives never enter the ground set. Every optimized definition
+that is not accepted by the certified budget is restored to its original root.
+
+The independent budget validator binds every objective weight back to the exact
+physical planning reports before replaying the matroid certificate. Rank zero
+selects no optimizations; a rank at least the eligible function count reproduces
+independent per-function selection. This fast path makes no claim about general
+e-graph extraction, whole-program layout, shared thunks, arbitrary conflicts,
+or nonmodular objectives.

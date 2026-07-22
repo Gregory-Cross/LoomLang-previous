@@ -240,6 +240,7 @@ fn callable_entry(
 #[cfg(feature = "categorical-egraph-pilot")]
 fn categorical_egraph_differential_fixture(
     optimize: bool,
+    budget: Option<u32>,
 ) -> (
     Loom::lir::LirModule,
     Vec<(DefId, Loom::lir::ids::LirFunctionId, i64)>,
@@ -350,15 +351,24 @@ fn categorical_egraph_differential_fixture(
         );
     }
 
+    let config = CategoricalEGraphConfig {
+        enabled: optimize,
+        limits: Loom::egraph::typed_pilot::SaturationLimits::default(),
+        ..CategoricalEGraphConfig::default()
+    };
+    #[cfg(feature = "matroid-selection-pilot")]
+    let config = {
+        let mut config = config;
+        config.matroid_optimization_budget = budget;
+        config
+    };
+    #[cfg(not(feature = "matroid-selection-pilot"))]
+    let _ = budget;
     let optimized = optimize_categorical_module_for_target(
         EvidenceErasedModule::validate(module).unwrap(),
         &structures,
         &Loom::compiler::target_layout::SelectedTarget::bootstrap_host(),
-        &CategoricalEGraphConfig {
-            enabled: optimize,
-            limits: Loom::egraph::typed_pilot::SaturationLimits::default(),
-            ..CategoricalEGraphConfig::default()
-        },
+        &config,
     )
     .unwrap();
     if optimize {
@@ -409,8 +419,8 @@ fn categorical_egraph_differential_fixture(
 #[cfg(feature = "categorical-egraph-pilot")]
 #[test]
 fn categorical_egraph_live_regions_match_interpreter_and_native_jit() {
-    let (original, original_functions) = categorical_egraph_differential_fixture(false);
-    let (optimized, optimized_functions) = categorical_egraph_differential_fixture(true);
+    let (original, original_functions) = categorical_egraph_differential_fixture(false, None);
+    let (optimized, optimized_functions) = categorical_egraph_differential_fixture(true, None);
 
     for ((definition, original_function, expected), (_, optimized_function, _)) in
         original_functions.iter().zip(&optimized_functions)
@@ -489,6 +499,82 @@ fn categorical_egraph_live_regions_match_interpreter_and_native_jit() {
             ExecutionOutcome::Returned(vec![NativeScalar::I64(*expected)])
         );
         assert_eq!(optimized_result, original_result);
+    }
+}
+
+#[cfg(feature = "matroid-selection-pilot")]
+#[test]
+fn matroid_budgeted_module_preserves_cat_lir_and_jit_behavior() {
+    let (original, original_functions) = categorical_egraph_differential_fixture(false, None);
+    let (budgeted, budgeted_functions) = categorical_egraph_differential_fixture(true, Some(2));
+    assert_eq!(original_functions.len(), budgeted_functions.len());
+    assert_eq!(
+        original_functions
+            .iter()
+            .zip(&budgeted_functions)
+            .filter(|((_, original_function, _), (_, budgeted_function, _))| {
+                budgeted.functions[*budgeted_function].instructions.len()
+                    < original.functions[*original_function].instructions.len()
+            })
+            .count(),
+        2
+    );
+
+    for ((_, original_function, expected), (_, budgeted_function, _)) in
+        original_functions.iter().zip(&budgeted_functions)
+    {
+        let arguments = [RuntimeValue::I64(5), RuntimeValue::I64(7)];
+        let mut original_interpreter = Interpreter::new(&original);
+        let mut budgeted_interpreter = Interpreter::new(&budgeted);
+        let original_result = original_interpreter
+            .call(*original_function, &arguments)
+            .unwrap();
+        let budgeted_result = budgeted_interpreter
+            .call(*budgeted_function, &arguments)
+            .unwrap();
+        assert_eq!(original_result.as_slice(), &[RuntimeValue::I64(*expected)]);
+        assert_eq!(budgeted_result, original_result);
+        assert_eq!(
+            budgeted_interpreter.ownership_events,
+            original_interpreter.ownership_events
+        );
+        original_interpreter.finish().unwrap();
+        budgeted_interpreter.finish().unwrap();
+    }
+
+    let original_target = original.selected_target.clone();
+    let budgeted_target = budgeted.selected_target.clone();
+    let original_artifact = native_jit::compile(
+        legalize_storage(
+            OwnershipValidatedLirModule::validate(original).unwrap(),
+            &original_target,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let budgeted_artifact = native_jit::compile(
+        legalize_storage(
+            OwnershipValidatedLirModule::validate(budgeted).unwrap(),
+            &budgeted_target,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    for ((_, original_function, expected), (_, budgeted_function, _)) in
+        original_functions.iter().zip(&budgeted_functions)
+    {
+        let arguments = [NativeScalar::I64(5), NativeScalar::I64(7)];
+        let original_result = original_artifact
+            .invoke(*original_function, &arguments)
+            .unwrap();
+        let budgeted_result = budgeted_artifact
+            .invoke(*budgeted_function, &arguments)
+            .unwrap();
+        assert_eq!(
+            original_result,
+            ExecutionOutcome::Returned(vec![NativeScalar::I64(*expected)])
+        );
+        assert_eq!(budgeted_result, original_result);
     }
 }
 

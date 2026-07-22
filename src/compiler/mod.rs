@@ -25,6 +25,8 @@ pub mod errors;
 pub mod evidence;
 pub mod hidden_environment_effect;
 pub mod lowering_plan;
+#[cfg(feature = "matroid-selection-pilot")]
+pub mod matroid_budget;
 pub mod operational_semantics;
 #[cfg(feature = "categorical-egraph-pilot")]
 pub mod optimizer_fingerprint;

@@ -434,3 +434,21 @@ spec = "docs/specfications/06_optimization.md#certified-matroid-construction-and
 implementations = ["impl:OPT-MATROID-CERTIFICATE-CHECKER"]
 validators = ["impl:OPT-MATROID-CERTIFICATE-CHECKER"]
 tests = ["tampered_selection_certificate_is_rejected"]
+
+[[requirement]]
+id = "OPT-MATROID-BUDGET-001"
+title = "Function optimization budgets use a certified truncated partition matroid"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#partition-matroid-optimization-budgets"
+implementations = ["impl:OPT-MATROID-BUDGET"]
+validators = ["impl:OPT-MATROID-BUDGET-VALIDATOR"]
+tests = [
+    "four_functions_rank_two_selects_two_largest_improvements",
+    "one_function_partition_selects_at_most_one_alternative",
+    "insertion_order_and_rank_extremes_are_deterministic",
+    "tampered_physical_weight_is_rejected",
+    "invalid_physical_candidate_never_enters_ground_set_and_is_rolled_back",
+    "matroid_budget_selects_two_functions_and_is_cache_deterministic",
+    "matroid_budgeted_module_preserves_cat_lir_and_jit_behavior",
+]

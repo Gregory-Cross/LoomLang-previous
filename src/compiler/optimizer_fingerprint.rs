@@ -33,6 +33,18 @@ impl StableCandidateFingerprint {
     pub const fn tie_break(self) -> u64 {
         self.0[0]
     }
+
+    pub fn from_hexadecimal(value: &str) -> Option<Self> {
+        if value.len() != 64 {
+            return None;
+        }
+        let mut lanes = [0_u64; 4];
+        for (index, lane) in lanes.iter_mut().enumerate() {
+            let start = index * 16;
+            *lane = u64::from_str_radix(&value[start..start + 16], 16).ok()?;
+        }
+        Some(Self(lanes))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]

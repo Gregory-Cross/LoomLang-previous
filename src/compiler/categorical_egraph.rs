@@ -28,6 +28,8 @@ pub struct CategoricalEGraphConfig {
     #[cfg(feature = "categorical-egraph-pilot")]
     pub reassociation_evidence:
         crate::compiler::reassociation::OperationalReassociationEvidenceRegistry,
+    #[cfg(feature = "matroid-selection-pilot")]
+    pub matroid_optimization_budget: Option<u32>,
 }
 
 impl Default for CategoricalEGraphConfig {
@@ -54,6 +56,8 @@ impl Default for CategoricalEGraphConfig {
             #[cfg(feature = "categorical-egraph-pilot")]
             reassociation_evidence:
                 crate::compiler::reassociation::OperationalReassociationEvidenceRegistry::new(),
+            #[cfg(feature = "matroid-selection-pilot")]
+            matroid_optimization_budget: None,
         }
     }
 }
@@ -222,6 +226,8 @@ pub struct FunctionOptimizationReport {
     pub regions: Vec<RegionOptimizationReport>,
     #[cfg(feature = "categorical-egraph-pilot")]
     pub associative_regions: Vec<AssociativeRegionOptimizationReport>,
+    #[cfg(feature = "matroid-selection-pilot")]
+    pub matroid_budget_selected: Option<bool>,
 }
 
 #[cfg(feature = "categorical-egraph-pilot")]
@@ -252,6 +258,9 @@ pub struct AssociativeRegionOptimizationReport {
 pub struct EGraphOptimizedMonoCatModule {
     module: MonoCatModule,
     pub reports: SecondaryMap<DefId, Option<FunctionOptimizationReport>>,
+    #[cfg(feature = "matroid-selection-pilot")]
+    pub matroid_budget_report:
+        Option<crate::compiler::matroid_budget::MatroidBudgetSelectionReport>,
 }
 
 impl EGraphOptimizedMonoCatModule {
@@ -284,6 +293,8 @@ pub fn optimize_categorical_module(
         return Ok(EGraphOptimizedMonoCatModule {
             module,
             reports: SecondaryMap::new(),
+            #[cfg(feature = "matroid-selection-pilot")]
+            matroid_budget_report: None,
         });
     }
 
@@ -297,6 +308,8 @@ pub fn optimize_categorical_module(
         Ok(EGraphOptimizedMonoCatModule {
             module,
             reports: SecondaryMap::new(),
+            #[cfg(feature = "matroid-selection-pilot")]
+            matroid_budget_report: None,
         })
     }
 }
@@ -316,6 +329,8 @@ pub fn optimize_categorical_module_for_target(
         return Ok(EGraphOptimizedMonoCatModule {
             module,
             reports: SecondaryMap::new(),
+            #[cfg(feature = "matroid-selection-pilot")]
+            matroid_budget_report: None,
         });
     }
 
@@ -334,6 +349,8 @@ pub fn optimize_categorical_module_for_target(
         Ok(EGraphOptimizedMonoCatModule {
             module,
             reports: SecondaryMap::new(),
+            #[cfg(feature = "matroid-selection-pilot")]
+            matroid_budget_report: None,
         })
     }
 }
@@ -663,9 +680,26 @@ fn optimize_enabled(
         reports[definition] = Some(function_report);
     }
 
+    #[cfg(feature = "matroid-selection-pilot")]
+    let matroid_budget_report = if let Some(rank) = config.matroid_optimization_budget {
+        Some(
+            crate::compiler::matroid_budget::apply_partition_matroid_budget(
+                &original,
+                &mut candidate,
+                &mut reports,
+                rank,
+            )
+            .map_err(|error| EGraphIntegrationError::Internal(error.to_string()))?,
+        )
+    } else {
+        None
+    };
+
     Ok(EGraphOptimizedMonoCatModule {
         module: candidate,
         reports,
+        #[cfg(feature = "matroid-selection-pilot")]
+        matroid_budget_report,
     })
 }
 
@@ -1065,6 +1099,8 @@ fn plan_candidate(
     let materialized = CallableMaterialization::run_optimized(EGraphOptimizedMonoCatModule {
         module: module.clone(),
         reports: SecondaryMap::new(),
+        #[cfg(feature = "matroid-selection-pilot")]
+        matroid_budget_report: None,
     })
     .map_err(|_| CandidatePlanningFailure::SignatureValidation)?;
     let audited = EffectAudit::run(materialized)
@@ -2419,6 +2455,91 @@ mod tests {
             "original={original:?}, selected={selected:?}, region={region:?}"
         );
         assert!(region.candidates[region.selected_candidate_index].selected);
+    }
+
+    #[cfg(feature = "matroid-selection-pilot")]
+    #[test]
+    fn matroid_budget_selects_two_functions_and_is_cache_deterministic() {
+        use crate::compiler::planning_cache::PlanningCacheMode;
+
+        let (mut module, first, original_root) = reducible_module();
+        module.definitions[first].name = "budget_function_0".into();
+        for index in 1..4 {
+            module.definitions.push(MonoCatDefinition {
+                name: format!("budget_function_{index}"),
+                kind: module.definitions[first].kind,
+                user_parameter_count: module.definitions[first].user_parameter_count,
+                root: original_root,
+                signature: module.definitions[first].signature.clone(),
+                provenance: SourceAnchor::Synthetic,
+            });
+        }
+        let compile = |rank, cache| {
+            optimize_categorical_module_for_target(
+                EvidenceErasedModule::validate(module.clone()).unwrap(),
+                &reducible_structures(),
+                &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+                &CategoricalEGraphConfig {
+                    matroid_optimization_budget: Some(rank),
+                    planning_cache_mode: cache,
+                    ..CategoricalEGraphConfig::default()
+                },
+            )
+            .unwrap()
+        };
+
+        let cached = compile(2, PlanningCacheMode::Enabled);
+        let uncached = compile(2, PlanningCacheMode::Disabled);
+        let cached_budget = cached.matroid_budget_report.as_ref().unwrap();
+        let uncached_budget = uncached.matroid_budget_report.as_ref().unwrap();
+        assert_eq!(cached_budget.eligible_candidates, 4);
+        assert_eq!(cached_budget.certificate, uncached_budget.certificate);
+        assert_eq!(
+            cached_budget
+                .decisions
+                .iter()
+                .filter(|decision| decision.selected)
+                .count(),
+            2
+        );
+        assert_eq!(
+            cached
+                .module()
+                .definitions
+                .values()
+                .filter(|definition| definition.root != original_root)
+                .count(),
+            2
+        );
+        assert_eq!(
+            cached
+                .module()
+                .definitions
+                .values()
+                .map(|definition| definition.root != original_root)
+                .collect::<Vec<_>>(),
+            uncached
+                .module()
+                .definitions
+                .values()
+                .map(|definition| definition.root != original_root)
+                .collect::<Vec<_>>()
+        );
+
+        let none = compile(0, PlanningCacheMode::Enabled);
+        assert!(
+            none.module()
+                .definitions
+                .values()
+                .all(|definition| definition.root == original_root)
+        );
+        let all = compile(4, PlanningCacheMode::Enabled);
+        assert!(
+            all.module()
+                .definitions
+                .values()
+                .all(|definition| definition.root != original_root)
+        );
     }
 
     #[test]

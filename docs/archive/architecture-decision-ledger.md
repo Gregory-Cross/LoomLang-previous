@@ -29,6 +29,15 @@ path. Renaming it requires a separate atomic migration of requirement anchors,
 CI, tooling, and external references; this milestone does not perform a partial
 rename.
 
+## ADL-ADOPT-004
+
+Truncated partition-matroid optimization budgets are adopted as a feature-gated
+fast path. Each eligible function contributes independently planned alternatives
+to one disjoint function partition, at most one alternative may be selected per
+function, and rank truncation limits the total optimized functions. Exact
+backend-instruction reduction is the initial modular benefit. The emitted
+certificate proves only this bounded selection theorem.
+
 ## ADL-SUPER-001
 
 The separate LCG/direct-combinator backend is superseded by the typed pipeline
@@ -56,7 +65,9 @@ explicit algebraic model selected or derived for a particular value space.
 
 Generic greedoid or matroid extraction is research-only. A concrete planning
 problem may use those algorithms only after its feasible family is proved to
-satisfy the necessary axioms.
+satisfy the necessary axioms. Certified partition/truncation fast paths are
+active precisely because their structure is validated by construction, not
+inferred from an arbitrary independence predicate.
 
 ## ADL-RESEARCH-002
 
