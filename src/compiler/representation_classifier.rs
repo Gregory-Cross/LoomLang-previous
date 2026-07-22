@@ -490,6 +490,31 @@ impl RepresentationClassifier {
                 target_data_layout,
             )?;
         }
+        // Exact concrete signatures remain authoritative for optimizer-
+        // generated internal regions. Such a region can materialize a sum
+        // without exposing that carrier at the surrounding function ABI, so
+        // classify every concrete node boundary as well.
+        for (_, signature) in module.node_signatures.iter() {
+            let Some(signature) = signature else {
+                continue;
+            };
+            classifier.classify_structure(
+                signature.source,
+                &structures,
+                &mut structure_representations,
+                &mut representations,
+                target_data_layout,
+                &mut sums,
+            )?;
+            classifier.classify_structure(
+                signature.target,
+                &structures,
+                &mut structure_representations,
+                &mut representations,
+                target_data_layout,
+                &mut sums,
+            )?;
+        }
 
         let (closure_planning, binder_representations) = ClosurePlanner::finalize(
             preliminary_closure_planning,
@@ -894,7 +919,12 @@ impl RepresentationClassifier {
                     aggregate: None,
                     size,
                     alignment: sum_alignment,
-                    passing: PassingMode::Indirect,
+                    passing: match components.len() {
+                        0 => PassingMode::ZeroSized,
+                        1 => PassingMode::Direct,
+                        2 => PassingMode::DirectPair,
+                        _ => PassingMode::Indirect,
+                    },
                     ownership,
                 });
                 let sum_ownership = sum_ownership_profile(&variant_regions);
@@ -1054,7 +1084,12 @@ fn push_materialized_sum_layout(
         aggregate: None,
         size,
         alignment,
-        passing: PassingMode::Indirect,
+        passing: match components.len() {
+            0 => PassingMode::ZeroSized,
+            1 => PassingMode::Direct,
+            2 => PassingMode::DirectPair,
+            _ => PassingMode::Indirect,
+        },
         ownership,
     });
     let sum_ownership = sum_ownership_profile(&regions);

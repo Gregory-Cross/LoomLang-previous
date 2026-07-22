@@ -76,7 +76,7 @@ pub struct ValidatedTraversalFusionEvidence {
     pub fingerprint: TraversalFusionEvidenceFingerprint,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct TraversalFusionEvidenceRegistry {
     entries: PrimaryMap<TraversalFusionEvidenceId, ValidatedTraversalFusionEvidence>,
 }

@@ -30,6 +30,8 @@ pub mod matroid_budget;
 pub mod operational_semantics;
 #[cfg(feature = "categorical-egraph-pilot")]
 pub mod optimizer_fingerprint;
+#[cfg(feature = "traversal-fusion-pilot")]
+pub mod option_fusion;
 pub mod ownership;
 #[cfg(feature = "categorical-egraph-pilot")]
 pub mod planning_cache;

@@ -377,6 +377,31 @@ entry that removes an intermediate allocation is rejected. Allocation-neutral
 ordering. Validated evidence remains compiler metadata and this checkpoint does
 not itself perform fusion.
 
+## Certified allocation-neutral Option fusion
+
+The feature-gated Option fusion pilot consumes only exact, registered
+applications of one concrete `Functor<Option>` model and its validated map
+operation. It does not recognize model names, primitive strings, ABI shapes,
+or structurally similar case expressions. Element functions must be static,
+pure, total, nontrapping, allocation-neutral, ownership-neutral, and free of
+dynamic evidence or managed captures.
+
+After bounded e-graph optimization and associative scheduling, the pass finds
+one nested Option traversal at a time and produces exactly two candidates: the
+original `map(f, map(g, x))` and `map(f compose g, x)`. The inactive variant
+invokes neither function; the active variant invokes `g` before `f`. Both
+candidates use the direct materialized-sum representation with zero heap
+allocation and zero RC traffic.
+
+An independent certificate binds source and target hashes, exact model and map
+operation, validated fusion evidence, ordered callable identities, traversal
+contracts, input identity, and resource-failure semantics. Replay invokes
+neither fusion discovery nor scheduling. Exact representation, SSA, ownership,
+storage, and backend planning evaluate both candidates; the fused candidate is
+committed only when valid and strictly better under the active physical
+profile. Every failed evidence, certificate, materialization, or downstream
+planning path leaves the original definition unchanged.
+
 ## Certified matroid construction and selection
 
 Matroid algorithms are available only for selection problems whose structure

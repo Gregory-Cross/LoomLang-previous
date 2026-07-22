@@ -65,6 +65,31 @@ pub struct OperationalReassociationEvidenceFingerprint(pub StableCandidateFinger
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct TraversalFusionEvidenceFingerprint(pub StableCandidateFingerprint);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub struct StableCallableFingerprint(pub StableCandidateFingerprint);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub struct TraversalExecutionContractFingerprint(pub StableCandidateFingerprint);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub struct ResourceFailureSemanticsFingerprint(pub StableCandidateFingerprint);
+
+pub fn fingerprint_traversal_contract(
+    contract: TraversalExecutionContract,
+) -> TraversalExecutionContractFingerprint {
+    let mut writer = StableHashWriter::new("loom.optimizer.traversal-contract");
+    write_traversal_contract(contract, &mut writer);
+    TraversalExecutionContractFingerprint(writer.finish())
+}
+
+pub fn fingerprint_resource_failure_semantics(
+    semantics: ResourceFailureSemantics,
+) -> ResourceFailureSemanticsFingerprint {
+    let mut writer = StableHashWriter::new("loom.optimizer.resource-failure-semantics");
+    write_resource_failure_semantics(semantics, &mut writer);
+    ResourceFailureSemanticsFingerprint(writer.finish())
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 pub struct FloatingPointOptimizationPolicy {
     pub allow_reassociation: bool,

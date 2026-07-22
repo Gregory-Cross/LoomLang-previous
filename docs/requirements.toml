@@ -390,6 +390,50 @@ tests = [
 ]
 
 [[requirement]]
+id = "OPT-OPTION-FUSION-001"
+title = "Option map fusion requires exact registered model and traversal identities"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-allocation-neutral-option-fusion"
+implementations = ["impl:OPT-OPTION-FUSION"]
+validators = ["impl:OPT-OPTION-FUSION-VALIDATOR"]
+tests = [
+    "exact_option_fusion_preserves_some_none_and_order",
+    "structurally_similar_unregistered_map_is_not_discovered",
+    "trapping_managed_and_dynamic_callables_are_rejected",
+]
+
+[[requirement]]
+id = "OPT-TRAVERSAL-FUSION-CERTIFICATE-001"
+title = "Traversal fusion carries an independently replayed semantic certificate"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-allocation-neutral-option-fusion"
+implementations = ["impl:OPT-TRAVERSAL-FUSION-CERTIFICATE-CHECKER"]
+validators = ["impl:OPT-TRAVERSAL-FUSION-CERTIFICATE-CHECKER"]
+tests = ["independent_certificate_checker_rejects_tampering"]
+
+[[requirement]]
+id = "OPT-TRAVERSAL-FUSION-ORDER-001"
+title = "Option fusion preserves inactive variants and invokes the inner function before the outer"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-allocation-neutral-option-fusion"
+implementations = ["impl:OPT-OPTION-FUSION"]
+validators = ["impl:OPT-TRAVERSAL-FUSION-ORDER-VALIDATOR"]
+tests = ["exact_option_fusion_preserves_some_none_and_order"]
+
+[[requirement]]
+id = "OPT-TRAVERSAL-FUSION-TRANSACTION-001"
+title = "Traversal fusion commits only a valid strictly better physical candidate"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-allocation-neutral-option-fusion"
+implementations = ["impl:OPT-TRAVERSAL-FUSION-TRANSACTION"]
+validators = ["impl:OPT-TRAVERSAL-FUSION-TRANSACTION-VALIDATOR"]
+tests = ["exact_physical_planning_commits_only_the_better_fused_candidate"]
+
+[[requirement]]
 id = "OPT-MATROID-CONSTRUCTION-001"
 title = "Matroid fast paths require a validated supported construction"
 severity = "critical"

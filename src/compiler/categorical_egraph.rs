@@ -30,6 +30,12 @@ pub struct CategoricalEGraphConfig {
         crate::compiler::reassociation::OperationalReassociationEvidenceRegistry,
     #[cfg(feature = "matroid-selection-pilot")]
     pub matroid_optimization_budget: Option<u32>,
+    #[cfg(feature = "traversal-fusion-pilot")]
+    pub option_traversal_applications:
+        crate::compiler::option_fusion::OptionTraversalApplicationRegistry,
+    #[cfg(feature = "traversal-fusion-pilot")]
+    pub traversal_fusion_evidence:
+        crate::compiler::traversal_fusion::TraversalFusionEvidenceRegistry,
 }
 
 impl Default for CategoricalEGraphConfig {
@@ -58,6 +64,12 @@ impl Default for CategoricalEGraphConfig {
                 crate::compiler::reassociation::OperationalReassociationEvidenceRegistry::new(),
             #[cfg(feature = "matroid-selection-pilot")]
             matroid_optimization_budget: None,
+            #[cfg(feature = "traversal-fusion-pilot")]
+            option_traversal_applications:
+                crate::compiler::option_fusion::OptionTraversalApplicationRegistry::new(),
+            #[cfg(feature = "traversal-fusion-pilot")]
+            traversal_fusion_evidence:
+                crate::compiler::traversal_fusion::TraversalFusionEvidenceRegistry::new(),
         }
     }
 }
@@ -228,6 +240,32 @@ pub struct FunctionOptimizationReport {
     pub associative_regions: Vec<AssociativeRegionOptimizationReport>,
     #[cfg(feature = "matroid-selection-pilot")]
     pub matroid_budget_selected: Option<bool>,
+    #[cfg(feature = "traversal-fusion-pilot")]
+    pub option_fusion_regions: Vec<OptionFusionRegionOptimizationReport>,
+}
+
+#[cfg(feature = "traversal-fusion-pilot")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OptionFusionCandidatePlanningReport {
+    pub kind: crate::compiler::option_fusion::OptionFusionCandidateKind,
+    pub stable_fingerprint: String,
+    pub physical_cost: Option<PhysicalPlanCost>,
+    pub failure: Option<CandidatePlanningFailure>,
+    pub selected: bool,
+    pub planning_micros: u128,
+    pub planning_cache: crate::compiler::planning_cache::PlanningCacheTelemetry,
+}
+
+#[cfg(feature = "traversal-fusion-pilot")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OptionFusionRegionOptimizationReport {
+    pub original_root: MonoCatId,
+    pub fused_root: Option<MonoCatId>,
+    pub selected_fused: bool,
+    pub selected_fingerprint: String,
+    pub certificate_validated: bool,
+    pub certificate: Option<crate::compiler::option_fusion::TraversalFusionCertificate>,
+    pub candidates: Vec<OptionFusionCandidatePlanningReport>,
 }
 
 #[cfg(feature = "categorical-egraph-pilot")]
@@ -425,18 +463,28 @@ fn optimize_enabled(
             let _ = region_supported(&original, *node, &mut supported, &mut visiting);
         }
         let parents = parent_map(&original, &reachable);
-        let region_roots = reachable
-            .iter()
-            .copied()
-            .filter(|node| supported.get(node) == Some(&true))
-            .filter(|node| {
-                parents.get(node).is_none_or(|node_parents| {
-                    node_parents
-                        .iter()
-                        .all(|parent| supported.get(parent) != Some(&true))
+        #[cfg(feature = "traversal-fusion-pilot")]
+        let contains_registered_traversal = config
+            .option_traversal_applications
+            .contains_any(&reachable);
+        #[cfg(not(feature = "traversal-fusion-pilot"))]
+        let contains_registered_traversal = false;
+        let region_roots = if contains_registered_traversal {
+            Vec::new()
+        } else {
+            reachable
+                .iter()
+                .copied()
+                .filter(|node| supported.get(node) == Some(&true))
+                .filter(|node| {
+                    parents.get(node).is_none_or(|node_parents| {
+                        node_parents
+                            .iter()
+                            .all(|parent| supported.get(parent) != Some(&true))
+                    })
                 })
-            })
-            .collect::<Vec<_>>();
+                .collect::<Vec<_>>()
+        };
 
         let mut replacements = HashMap::new();
         let mut function_report = FunctionOptimizationReport::default();
@@ -670,6 +718,16 @@ fn optimize_enabled(
                 &mut planning_caches,
                 &mut function_report,
             )?;
+            #[cfg(feature = "traversal-fusion-pilot")]
+            optimize_option_fusion_regions(
+                &mut candidate,
+                definition,
+                config,
+                planning,
+                semantic_context.expect("physical planning has semantic context"),
+                &mut planning_caches,
+                &mut function_report,
+            )?;
         }
         validate_transactional_fallback(
             &definition_snapshot,
@@ -701,6 +759,250 @@ fn optimize_enabled(
         #[cfg(feature = "matroid-selection-pilot")]
         matroid_budget_report,
     })
+}
+
+#[cfg(feature = "traversal-fusion-pilot")]
+struct PlannedOptionFusionCandidate {
+    kind: crate::compiler::option_fusion::OptionFusionCandidateKind,
+    module: MonoCatModule,
+    replacement_root: MonoCatId,
+    physical_cost: PhysicalPlanCost,
+    stable_fingerprint: crate::compiler::optimizer_fingerprint::StableCandidateFingerprint,
+    certificate: Option<crate::compiler::option_fusion::TraversalFusionCertificate>,
+    target_application: Option<crate::compiler::option_fusion::ResolvedTraversalApplication>,
+    planning_micros: u128,
+    planning_cache: crate::compiler::planning_cache::PlanningCacheTelemetry,
+}
+
+/// Implements `impl:OPT-OPTION-FUSION`.
+/// Implements `impl:OPT-TRAVERSAL-FUSION-TRANSACTION`.
+/// Requirements: `OPT-OPTION-FUSION-001`, `OPT-TRAVERSAL-FUSION-TRANSACTION-001`.
+#[cfg(feature = "traversal-fusion-pilot")]
+#[allow(clippy::too_many_arguments)]
+fn optimize_option_fusion_regions(
+    candidate: &mut MonoCatModule,
+    definition: DefId,
+    config: &CategoricalEGraphConfig,
+    planning: PhysicalPlanningContext<'_>,
+    semantic_context: crate::compiler::optimizer_fingerprint::PlanningSemanticContextFingerprint,
+    planning_caches: &mut crate::compiler::planning_cache::PhysicalPlanningCaches,
+    report: &mut FunctionOptimizationReport,
+) -> Result<(), EGraphIntegrationError> {
+    use crate::compiler::option_fusion::{
+        OptionFusionCandidateKind, discover_option_fusion_plans, make_traversal_fusion_certificate,
+        materialize_fused_option_plan, verify_traversal_fusion_certificate,
+    };
+    use std::collections::HashMap;
+    use std::time::Instant;
+
+    let mut plans = discover_option_fusion_plans(
+        candidate,
+        candidate.definitions[definition].root,
+        &config.option_traversal_applications,
+        &config.traversal_fusion_evidence,
+        planning.structures,
+        config.resource_failure_semantics,
+    );
+    plans.sort_by_key(|plan| plan.root.as_u32());
+    for plan in plans {
+        let source = candidate.clone();
+        let definition_root = source.definitions[definition].root;
+        let validated = config
+            .traversal_fusion_evidence
+            .get(plan.fusion_evidence)
+            .ok_or_else(|| {
+                EGraphIntegrationError::Internal(
+                    "Option fusion plan lost validated traversal evidence".into(),
+                )
+            })?;
+        let mut planned = Vec::new();
+        let mut reports = Vec::new();
+        for kind in [
+            OptionFusionCandidateKind::Original,
+            OptionFusionCandidateKind::Fused,
+        ] {
+            let started = Instant::now();
+            let result = (|| {
+                let mut temporary = source.clone();
+                let (replacement_root, target_application, certificate) = match kind {
+                    OptionFusionCandidateKind::Original => (plan.root, None, None),
+                    OptionFusionCandidateKind::Fused => {
+                        let (fused_root, application) = materialize_fused_option_plan(
+                            &mut temporary,
+                            &plan,
+                            planning.structures,
+                        )
+                        .map_err(|_| CandidatePlanningFailure::Materialization)?;
+                        let replacements = HashMap::from([(plan.root, fused_root)]);
+                        let rebuilt = rebuild_with_replacements(
+                            &mut temporary,
+                            &source,
+                            definition_root,
+                            &replacements,
+                            &mut HashMap::new(),
+                        )
+                        .map_err(|_| CandidatePlanningFailure::Materialization)?;
+                        temporary.definitions[definition].root = rebuilt;
+                        let certificate = make_traversal_fusion_certificate(
+                            &source,
+                            &temporary,
+                            &plan,
+                            fused_root,
+                            &config.traversal_fusion_evidence,
+                            planning.structures,
+                            config.resource_failure_semantics,
+                        )
+                        .map_err(|_| CandidatePlanningFailure::CertificateReplay)?;
+                        verify_traversal_fusion_certificate(
+                            &source,
+                            &temporary,
+                            &plan,
+                            fused_root,
+                            &application,
+                            &certificate,
+                            &config.traversal_fusion_evidence,
+                            planning.structures,
+                            config.resource_failure_semantics,
+                        )
+                        .map_err(|_| CandidatePlanningFailure::CertificateReplay)?;
+                        (fused_root, Some(application), Some(certificate))
+                    }
+                };
+                let full_expression =
+                    convert_region(&temporary, temporary.definitions[definition].root)
+                        .map_err(|_| CandidatePlanningFailure::SignatureValidation)?;
+                let fingerprint = crate::compiler::optimizer_fingerprint::fingerprint_candidate(
+                    &full_expression.root,
+                    planning.structures,
+                    semantic_context,
+                    config.physical_profile,
+                    &[validated.model_fingerprint],
+                    &[validated.evidence_fingerprint],
+                );
+                let local_plans = planning_caches.prepare_candidate(
+                    &full_expression.root,
+                    fingerprint,
+                    planning.structures,
+                    &planning.target.layout,
+                    semantic_context,
+                );
+                let (physical_cost, mut telemetry) = plan_candidate(
+                    &temporary,
+                    definition,
+                    &full_expression,
+                    fingerprint.tie_break(),
+                    planning,
+                )?;
+                telemetry.planning_cache = local_plans.telemetry;
+                Ok::<_, CandidatePlanningFailure>(PlannedOptionFusionCandidate {
+                    kind,
+                    module: temporary,
+                    replacement_root,
+                    physical_cost,
+                    stable_fingerprint: fingerprint,
+                    certificate,
+                    target_application,
+                    planning_micros: started.elapsed().as_micros(),
+                    planning_cache: telemetry.planning_cache,
+                })
+            })();
+            match result {
+                Ok(value) => {
+                    reports.push(OptionFusionCandidatePlanningReport {
+                        kind,
+                        stable_fingerprint: value.stable_fingerprint.hexadecimal(),
+                        physical_cost: Some(value.physical_cost),
+                        failure: None,
+                        selected: false,
+                        planning_micros: value.planning_micros,
+                        planning_cache: value.planning_cache,
+                    });
+                    planned.push(value);
+                }
+                Err(failure) => reports.push(OptionFusionCandidatePlanningReport {
+                    kind,
+                    stable_fingerprint: String::new(),
+                    physical_cost: None,
+                    failure: Some(failure),
+                    selected: false,
+                    planning_micros: started.elapsed().as_micros(),
+                    planning_cache:
+                        crate::compiler::planning_cache::PlanningCacheTelemetry::default(),
+                }),
+            }
+        }
+        let Some(original_index) = planned
+            .iter()
+            .position(|candidate| candidate.kind == OptionFusionCandidateKind::Original)
+        else {
+            report
+                .option_fusion_regions
+                .push(OptionFusionRegionOptimizationReport {
+                    original_root: plan.root,
+                    fused_root: None,
+                    selected_fused: false,
+                    selected_fingerprint: String::new(),
+                    certificate_validated: false,
+                    certificate: None,
+                    candidates: reports,
+                });
+            continue;
+        };
+        let fused_index = planned
+            .iter()
+            .position(|candidate| candidate.kind == OptionFusionCandidateKind::Fused);
+        let selected = fused_index
+            .filter(|fused| {
+                compare_physical_quality(
+                    planned[*fused].physical_cost,
+                    planned[original_index].physical_cost,
+                    config.physical_profile,
+                ) == std::cmp::Ordering::Less
+            })
+            .unwrap_or(original_index);
+        let selected_candidate = planned.swap_remove(selected);
+        if let Some(entry) = reports.iter_mut().find(|entry| {
+            entry.kind == selected_candidate.kind
+                && entry.stable_fingerprint == selected_candidate.stable_fingerprint.hexadecimal()
+        }) {
+            entry.selected = true;
+        }
+        let selected_fused = selected_candidate.kind == OptionFusionCandidateKind::Fused;
+        let certificate_validated = if let (Some(certificate), Some(application)) = (
+            selected_candidate.certificate.as_ref(),
+            selected_candidate.target_application.as_ref(),
+        ) {
+            verify_traversal_fusion_certificate(
+                &source,
+                &selected_candidate.module,
+                &plan,
+                selected_candidate.replacement_root,
+                application,
+                certificate,
+                &config.traversal_fusion_evidence,
+                planning.structures,
+                config.resource_failure_semantics,
+            )
+            .is_ok()
+        } else {
+            !selected_fused
+        };
+        if selected_fused && certificate_validated {
+            *candidate = selected_candidate.module.clone();
+        }
+        report
+            .option_fusion_regions
+            .push(OptionFusionRegionOptimizationReport {
+                original_root: plan.root,
+                fused_root: selected_fused.then_some(selected_candidate.replacement_root),
+                selected_fused,
+                selected_fingerprint: selected_candidate.stable_fingerprint.hexadecimal(),
+                certificate_validated,
+                certificate: selected_candidate.certificate.clone(),
+                candidates: reports,
+            });
+    }
+    Ok(())
 }
 
 #[cfg(feature = "categorical-egraph-pilot")]
@@ -1594,7 +1896,9 @@ fn compare_physical(
 
 /// Implements `impl:OPT-FALLBACK-VALIDATOR`.
 /// Implements `impl:OPT-CANDIDATE-TRANSACTION-VALIDATOR`.
-/// Requirements: `OPT-FALLBACK-001`, `OPT-CANDIDATE-TRANSACTION-001`.
+/// Implements `impl:OPT-TRAVERSAL-FUSION-TRANSACTION-VALIDATOR`.
+/// Requirements: `OPT-FALLBACK-001`, `OPT-CANDIDATE-TRANSACTION-001`,
+/// `OPT-TRAVERSAL-FUSION-TRANSACTION-001`.
 #[cfg(feature = "categorical-egraph-pilot")]
 fn validate_transactional_fallback(
     snapshot: &MonoCatModule,
@@ -1609,7 +1913,20 @@ fn validate_transactional_fallback(
         || report.associative_regions.iter().any(|region| {
             region.selected_schedule
                 != crate::compiler::associative_scheduling::AssociativeSchedule::Original
-        });
+        })
+        || {
+            #[cfg(feature = "traversal-fusion-pilot")]
+            {
+                report
+                    .option_fusion_regions
+                    .iter()
+                    .any(|region| region.selected_fused)
+            }
+            #[cfg(not(feature = "traversal-fusion-pilot"))]
+            {
+                false
+            }
+        };
     if !applied
         && (candidate.definitions[definition].root != snapshot.definitions[definition].root
             || candidate.graph.node_count() != snapshot.graph.node_count())

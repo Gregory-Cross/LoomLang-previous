@@ -22,6 +22,9 @@ pub enum PrimitiveId {
     BoolAnd,
     BoolOr,
     BoolNot,
+    /// Semantic identity of the privileged allocation-neutral Option traversal.
+    /// It is evidence metadata and is never emitted as a scalar LIR primitive.
+    OptionMap,
 }
 
 impl PrimitiveId {
@@ -42,6 +45,7 @@ impl PrimitiveId {
             "and" => Self::BoolAnd,
             "or" => Self::BoolOr,
             "not" => Self::BoolNot,
+            "option_map" => Self::OptionMap,
             _ => return None,
         })
     }
@@ -63,6 +67,7 @@ impl PrimitiveId {
             Self::BoolAnd => "and",
             Self::BoolOr => "or",
             Self::BoolNot => "not",
+            Self::OptionMap => "option_map",
         }
     }
 }
