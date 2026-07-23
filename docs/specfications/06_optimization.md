@@ -361,6 +361,30 @@ partial state. Contract validation rejects tracked prefixes without cleanup and
 hidden untracked partial state. These contracts are evidence inputs for future
 fusion; this checkpoint does not apply a traversal rewrite.
 
+### Heap traversal publication capabilities
+
+Heap-backed traversal results use an unforgeable construction capability:
+
+```text
+successful allocation
+→ Raw
+→ Initializing(initialized prefix)
+→ Published
+```
+
+Element initialization is strictly ascending. The next index must equal the
+compiler-owned initialized-prefix count, and the count advances only after all
+fallible element computation, ownership transfer, and physical component stores
+have completed as one atomic semantic step. Publication requires the prefix to
+equal capacity. Raw or initializing destinations are neither roots nor user
+values and may cross control-flow edges only as explicit capability parameters.
+
+Failure validates the descriptor and prefix before touching payload storage,
+destroys exactly the structural range `[0, initialized_prefix)`, frees the raw
+destination, and propagates the original status. Uninitialized bytes are never
+read. Release builds do not zero-fill raw payloads as a safety mechanism;
+optional poison or sanitizer modes exist only to expose illegal reads.
+
 ## Operational traversal fusion evidence
 
 Functor composition is a denotational law, not sufficient authorization to

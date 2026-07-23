@@ -758,10 +758,7 @@ fn optimize_enabled(
         reports[definition] = Some(function_report);
     }
 
-    #[cfg(all(
-        feature = "matroid-selection-pilot",
-        feature = "laminar-matroid-pilot"
-    ))]
+    #[cfg(all(feature = "matroid-selection-pilot", feature = "laminar-matroid-pilot"))]
     let laminar_requested = config.laminar_optimization_budget.is_some();
     #[cfg(all(
         feature = "matroid-selection-pilot",

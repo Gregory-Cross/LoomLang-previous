@@ -375,6 +375,96 @@ tests = [
 ]
 
 [[requirement]]
+id = "TRAV-HEAP-RAW-001"
+title = "Heap traversal allocation produces an unforgeable non-user-visible raw capability"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities"
+implementations = ["impl:TRAV-HEAP-RAW"]
+validators = ["impl:TRAV-HEAP-STRICT-PREFIX"]
+tests = ["raw_destination_requires_explicit_cfg_capability_and_is_never_user_visible"]
+
+[[requirement]]
+id = "TRAV-HEAP-UNINITIALIZED-UNOBSERVABLE-001"
+title = "Uninitialized traversal payload is structurally unobservable"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities"
+implementations = ["impl:TRAV-HEAP-RAW"]
+validators = ["impl:TRAV-HEAP-PREFIX-INTEGRITY-VALIDATOR"]
+tests = ["debug_poison_is_diagnostic_only_and_release_mode_requires_no_fill"]
+
+[[requirement]]
+id = "TRAV-HEAP-STRICT-PREFIX-001"
+title = "Heap traversal elements initialize exactly in ascending prefix order"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities"
+implementations = ["impl:TRAV-HEAP-STRICT-PREFIX"]
+validators = ["impl:TRAV-HEAP-PREFIX-INTEGRITY-VALIDATOR"]
+tests = ["strict_prefix_rejects_skips_duplicates_and_nonatomic_elements"]
+
+[[requirement]]
+id = "TRAV-HEAP-PREFIX-001"
+title = "Heap traversal failure cleanup visits exactly the initialized prefix"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities"
+implementations = ["impl:TRAV-HEAP-PREFIX-CLEANUP"]
+validators = ["impl:TRAV-HEAP-PREFIX-INTEGRITY-VALIDATOR"]
+tests = ["failure_cleans_exact_initialized_prefix_in_deterministic_order"]
+
+[[requirement]]
+id = "TRAV-HEAP-PREFIX-INTEGRITY-001"
+title = "Corrupt traversal prefix metadata aborts before payload is read"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities"
+implementations = ["impl:TRAV-HEAP-PREFIX-CLEANUP"]
+validators = ["impl:TRAV-HEAP-PREFIX-INTEGRITY-VALIDATOR"]
+tests = ["cleanup_rejects_corrupt_prefix_before_reading_payload"]
+
+[[requirement]]
+id = "TRAV-HEAP-ELEMENT-ATOMICITY-001"
+title = "Traversal prefix advances only after complete infallible element storage"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities"
+implementations = ["impl:TRAV-HEAP-ELEMENT-ATOMICITY"]
+validators = ["impl:TRAV-HEAP-PREFIX-INTEGRITY-VALIDATOR"]
+tests = ["strict_prefix_rejects_skips_duplicates_and_nonatomic_elements"]
+
+[[requirement]]
+id = "TRAV-HEAP-PUBLISH-001"
+title = "Heap traversal destinations publish only after complete initialization"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities"
+implementations = ["impl:TRAV-HEAP-PUBLISH"]
+validators = ["impl:TRAV-HEAP-STRICT-PREFIX"]
+tests = ["empty_and_multi_element_destinations_publish_only_after_complete_initialization"]
+
+[[requirement]]
+id = "TRAV-HEAP-FAILURE-CLEANUP-001"
+title = "Heap traversal cleanup preserves status and frees after deterministic prefix destruction"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities"
+implementations = ["impl:TRAV-HEAP-PREFIX-CLEANUP"]
+validators = ["impl:TRAV-HEAP-PREFIX-INTEGRITY-VALIDATOR"]
+tests = ["normalized_success_and_failure_traces_are_stable"]
+
+[[requirement]]
+id = "TRAV-HEAP-OWNERSHIP-001"
+title = "Traversal element ownership transfers begin only after successful destination allocation"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities"
+implementations = ["impl:TRAV-HEAP-STRICT-PREFIX"]
+validators = ["impl:TRAV-HEAP-PREFIX-INTEGRITY-VALIDATOR"]
+tests = ["allocation_failure_precedes_all_ownership_transfers"]
+
+[[requirement]]
 id = "OPT-TRAVERSAL-FUSION-EVIDENCE-001"
 title = "Traversal fusion requires exact algebraic and operational evidence"
 severity = "critical"

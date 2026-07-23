@@ -23,6 +23,7 @@ pub mod dictionary;
 pub mod effect_audit;
 pub mod errors;
 pub mod evidence;
+pub mod heap_traversal;
 pub mod hidden_environment_effect;
 #[cfg(feature = "laminar-matroid-pilot")]
 pub mod laminar_budget;
