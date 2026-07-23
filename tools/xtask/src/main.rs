@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const REQUIREMENT_NAMESPACES: &[&str] = &[
-    "CAT", "REP", "ABI", "OWN", "FIX", "SUM", "EVID", "DICT", "TRAV", "BACKEND", "OPT",
+    "CAT", "REP", "ABI", "OWN", "FIX", "SUM", "EVID", "DICT", "TRAV", "COLL", "BACKEND", "OPT",
     "ADL",
 ];
 

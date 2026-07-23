@@ -167,7 +167,9 @@ pub struct RepresentationKind(u32);
 
 impl RepresentationKind {
     const CALLABLE_TAG: u32 = 1 << 31;
-    const ID_MASK: u32 = !Self::CALLABLE_TAG;
+    const COLLECTION_TAG: u32 = 1 << 30;
+    const TAG_MASK: u32 = Self::CALLABLE_TAG | Self::COLLECTION_TAG;
+    const ID_MASK: u32 = !Self::TAG_MASK;
 
     pub const PLAIN: Self = Self(0);
 
@@ -182,8 +184,21 @@ impl RepresentationKind {
     }
 
     pub fn callable_signature(self) -> Option<crate::pcg::ids::CallableEntrySignatureId> {
-        (self.0 & Self::CALLABLE_TAG != 0)
+        (self.0 & Self::TAG_MASK == Self::CALLABLE_TAG)
             .then(|| crate::pcg::ids::CallableEntrySignatureId::from_u32(self.0 & Self::ID_MASK))
+    }
+
+    pub fn collection(carrier: crate::pcg::ids::CollectionCarrierId) -> Result<Self, LayoutError> {
+        let raw = carrier.as_u32();
+        if raw > Self::ID_MASK {
+            return Err(LayoutError::TooManyCallableSignatures);
+        }
+        Ok(Self(Self::COLLECTION_TAG | raw))
+    }
+
+    pub fn collection_carrier(self) -> Option<crate::pcg::ids::CollectionCarrierId> {
+        (self.0 & Self::TAG_MASK == Self::COLLECTION_TAG)
+            .then(|| crate::pcg::ids::CollectionCarrierId::from_u32(self.0 & Self::ID_MASK))
     }
 
     pub const fn is_plain(self) -> bool {

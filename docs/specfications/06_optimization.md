@@ -643,3 +643,15 @@ measured combined reduction equals the certified modular sum. Any materializer,
 validator, or modularity failure restores the original function root and records
 the rollback; other functions and the theorem-backed selection certificate
 remain intact.
+# Language-level Vector I64 vertical slice
+
+`Vector<A>` is the semantic collection carrier. Ownership uniqueness is a
+site-local physical fact and is never part of the carrier identity. The first
+executable instantiation is `Vector<I64>` with a collection-tagged managed
+representation, strict left-to-right construction, explicit typed bounds
+failure, and an artifact-tethered host root. Other element representations
+fail closed until their layout and drop profiles are registered.
+
+Construction uses the heap traversal `Raw -> Initializing(prefix) ->
+Published` protocol. Host inspection copies a published vector into Rust while
+the handle holds its root; no Rust slice into mutable native storage escapes.

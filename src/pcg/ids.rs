@@ -88,6 +88,13 @@ entity_impl!(
 pub struct TraversalFusionEvidenceId(u32);
 entity_impl!(TraversalFusionEvidenceId, "traversal_fusion_evidence");
 
+/// Stable identity for a language-level collection carrier constructor.
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub struct CollectionCarrierId(u32);
+entity_impl!(CollectionCarrierId, "collection_carrier");
+
 /// Stable identity for the logical runtime representation of one theory.
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DictionarySchemaId(u32);

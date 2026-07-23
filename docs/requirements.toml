@@ -917,3 +917,55 @@ tests = [
     "hierarchy_and_weight_tampering_fail_closed",
     "nonadditive_transaction_rolls_back_the_function",
 ]
+[[requirement]]
+id = "COLL-VECTOR-CARRIER-001"
+title = "Vector is a parameterized semantic carrier independent of site uniqueness"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:COLL-VECTOR-CARRIER"]
+validators = ["impl:COLL-VECTOR-CARRIER"]
+tests = ["vector_i64_carrier_and_representation_are_exact_and_pointer_distinct"]
+
+[[requirement]]
+id = "COLL-VECTOR-REPRESENTATION-001"
+title = "Vector I64 has target-scoped collection representation identity"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:COLL-VECTOR-REPRESENTATION"]
+validators = ["impl:COLL-VECTOR-REPRESENTATION"]
+tests = [
+    "vector_i64_carrier_and_representation_are_exact_and_pointer_distinct",
+    "unsupported_element_application_is_rejected",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-CONSTRUCTION-001"
+title = "Vector construction uses strict prefix initialization and publication"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:COLL-VECTOR-CARRIER"]
+validators = ["impl:TRAV-HEAP-PREFIX-INTEGRITY-VALIDATOR"]
+tests = ["vector_construction_length_bounds_and_untouched_output_are_enforced"]
+
+[[requirement]]
+id = "COLL-VECTOR-BOUNDS-001"
+title = "User vector access reports typed bounds failure without publishing output"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:COLL-VECTOR-CARRIER"]
+validators = ["impl:COLL-VECTOR-CARRIER"]
+tests = ["vector_construction_length_bounds_and_untouched_output_are_enforced"]
+
+[[requirement]]
+id = "COLL-VECTOR-ROOT-001"
+title = "Native vector handles own and transfer exactly one artifact-tethered root"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:COLL-VECTOR-CARRIER"]
+validators = ["impl:COLL-VECTOR-CARRIER"]
+tests = ["oom_and_consumed_handle_fail_closed_and_roots_release_once"]
