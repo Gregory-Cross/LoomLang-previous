@@ -56,6 +56,8 @@ pub mod target_layout;
 pub mod traversal_fusion;
 #[cfg(feature = "traversal-fusion-pilot")]
 pub mod unique_traversal;
+#[cfg(feature = "traversal-fusion-pilot")]
+pub mod unique_traversal_fusion;
 
 pub use lifetime_verifier::{AllocationPlan, AllocationStrategy};
 pub use linker::SemanticNavigator;

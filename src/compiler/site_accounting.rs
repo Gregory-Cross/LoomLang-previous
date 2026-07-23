@@ -50,6 +50,7 @@ pub enum CertifiedModularMetric {
     OptionDispatchReduction,
     HeapAllocationReduction,
     RcTrafficReduction,
+    TraversalPassReduction,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

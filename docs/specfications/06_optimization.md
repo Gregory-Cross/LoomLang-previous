@@ -433,6 +433,27 @@ consumed-unique reuse traversals and their fused traversal can share one exact
 `ReuseConsumedInput` protocol: same owner, same buffer, no allocation points,
 and the same publication/failure behavior.
 
+### Certified consumed-unique heap traversal fusion
+
+The initial heap-backed fusion is deliberately concrete: two indexed I64
+traversals over the same consumed unique buffer become one traversal applying
+the inner transform before the outer transform. Both source traversals and the
+fused traversal carry the same validated `ReuseConsumedInput` protocol, owner,
+buffer identity, element representation, planning context, and exact resource
+policy. Element transforms are wrapping/bitwise, pure, total, nontrapping,
+allocation-neutral, ownership-neutral, and capture-free.
+
+Exactly two certified candidates are produced. The original has two traversal
+passes and zero allocation points; the fused form has one pass and zero
+allocation points. Independent certificate replay checks transform order,
+reuse evidence, allocation protocol, resource policy, and stable hashes before
+execution. The source and target return the same owner and physical allocation.
+
+Laminar selection admits these alternatives under one explicit modular scalar,
+initially `TraversalPassReduction`. A selection instance rejects mixed metrics;
+the complete physical vector remains telemetry and is not folded into an
+arbitrary weighted sum.
+
 ## Certified allocation-neutral Option fusion
 
 The feature-gated Option fusion pilot consumes only exact, registered

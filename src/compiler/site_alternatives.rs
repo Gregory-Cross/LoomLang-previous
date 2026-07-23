@@ -82,6 +82,8 @@ pub enum SiteAlternativeError {
     DependentSites,
     #[error("the bounded exhaustive modularity audit is too large or found a nonadditive subset")]
     ExhaustiveModularityFailed,
+    #[error("one certified matroid selection instance must use exactly one scalar metric")]
+    MixedModularMetrics,
 }
 
 pub fn exhaustively_validate_small_site_modularity<F>(
@@ -127,6 +129,7 @@ where
 }
 
 /// Implements `impl:OPT-SITE-ALTERNATIVE-VALIDATOR`.
+/// Implements `impl:OPT-MATROID-SINGLE-METRIC`.
 /// Requirements: `OPT-SITE-ALTERNATIVE-001`, `OPT-SITE-INDEPENDENCE-001`.
 pub fn certify_site_alternatives(
     mut alternatives: Vec<SiteOptimizationAlternative>,
@@ -134,6 +137,7 @@ pub fn certify_site_alternatives(
     alternatives.sort_by_key(|alternative| alternative.candidate);
     let mut sites = BTreeSet::new();
     let mut candidates = BTreeSet::new();
+    let mut declared_metric = None;
     for alternative in alternatives.iter() {
         if alternative.function != alternative.site.function {
             return Err(SiteAlternativeError::FunctionMismatch);
@@ -148,6 +152,10 @@ pub fn certify_site_alternatives(
             return Err(SiteAlternativeError::CertificateMismatch);
         }
         validate_site_weight(&alternative.modular_weight)?;
+        if declared_metric.is_some_and(|metric| metric != alternative.modular_weight.metric) {
+            return Err(SiteAlternativeError::MixedModularMetrics);
+        }
+        declared_metric = Some(alternative.modular_weight.metric);
         if matches!(alternative.modularity, ModularityEvidence::Unproven) {
             return Err(SiteAlternativeError::UnprovenModularity);
         }
@@ -360,5 +368,16 @@ mod tests {
             alternative.modularity,
             ModularityEvidence::ExhaustivelyValidatedSmallInstance
         )));
+    }
+
+    #[test]
+    fn one_matroid_selection_instance_rejects_mixed_scalar_metrics() {
+        let first = alternative(1, 2);
+        let mut second = alternative(2, 2);
+        second.modular_weight.metric = CertifiedModularMetric::TraversalPassReduction;
+        assert_eq!(
+            certify_site_alternatives(vec![first, second]),
+            Err(SiteAlternativeError::MixedModularMetrics)
+        );
     }
 }

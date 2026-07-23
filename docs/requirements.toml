@@ -549,6 +549,66 @@ validators = ["impl:OPT-HEAP-FUSION-EVIDENCE-VALIDATOR"]
 tests = ["impure_partial_and_insufficient_evidence_fail_closed"]
 
 [[requirement]]
+id = "OPT-UNIQUE-HEAP-FUSION-001"
+title = "Consumed-unique heap fusion replaces exactly two reuse traversals with one ordered traversal"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion"
+implementations = ["impl:OPT-UNIQUE-HEAP-FUSION"]
+validators = ["impl:OPT-UNIQUE-HEAP-FUSION-VALIDATOR"]
+tests = ["original_and_fused_unique_traversals_preserve_result_owner_and_allocation_protocol"]
+
+[[requirement]]
+id = "OPT-UNIQUE-HEAP-FUSION-OWNERSHIP-001"
+title = "Consumed-unique heap fusion preserves the exact owner and buffer identity"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion"
+implementations = ["impl:OPT-UNIQUE-HEAP-FUSION"]
+validators = ["impl:OPT-UNIQUE-HEAP-FUSION-VALIDATOR"]
+tests = ["protocol_and_certificate_tampering_fail_closed"]
+
+[[requirement]]
+id = "OPT-UNIQUE-HEAP-FUSION-FAILURE-001"
+title = "Consumed-unique heap fusion preserves zero allocation points under exact resource semantics"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion"
+implementations = ["impl:OPT-UNIQUE-HEAP-FUSION"]
+validators = ["impl:OPT-UNIQUE-HEAP-FUSION-VALIDATOR"]
+tests = ["original_and_fused_unique_traversals_preserve_result_owner_and_allocation_protocol"]
+
+[[requirement]]
+id = "OPT-UNIQUE-HEAP-FUSION-CERTIFICATE-001"
+title = "Consumed-unique heap fusion carries an independently replayed certificate"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion"
+implementations = ["impl:OPT-UNIQUE-HEAP-FUSION-CERTIFICATE-CHECKER"]
+validators = ["impl:OPT-UNIQUE-HEAP-FUSION-CERTIFICATE-CHECKER"]
+tests = ["protocol_and_certificate_tampering_fail_closed"]
+
+[[requirement]]
+id = "OPT-LAMINAR-HEAP-FUSION-001"
+title = "Consumed-unique fusion sites enter certified laminar budgets with modular pass-reduction weights"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion"
+implementations = ["impl:OPT-LAMINAR-HEAP-FUSION"]
+validators = ["impl:OPT-LAMINAR-MODULARITY-CHECK"]
+tests = ["laminar_caps_select_consumed_unique_fusion_sites_by_traversal_pass_reduction"]
+
+[[requirement]]
+id = "OPT-MATROID-SINGLE-METRIC-001"
+title = "Each certified matroid selection instance uses one declared modular scalar metric"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion"
+implementations = ["impl:OPT-MATROID-SINGLE-METRIC"]
+validators = ["impl:OPT-SITE-ALTERNATIVE-VALIDATOR"]
+tests = ["one_matroid_selection_instance_rejects_mixed_scalar_metrics"]
+
+[[requirement]]
 id = "OPT-OPTION-FUSION-001"
 title = "Option map fusion requires exact registered model and traversal identities"
 severity = "critical"
