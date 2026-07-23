@@ -25,6 +25,9 @@ pub enum PrimitiveId {
     /// Semantic identity of the privileged allocation-neutral Option traversal.
     /// It is evidence metadata and is never emitted as a scalar LIR primitive.
     OptionMap,
+    /// Semantic identity of the exact language-level `Vector` map operation.
+    /// Native lowering consumes its validated traversal contract.
+    VectorMap,
 }
 
 impl PrimitiveId {
@@ -46,6 +49,7 @@ impl PrimitiveId {
             "or" => Self::BoolOr,
             "not" => Self::BoolNot,
             "option_map" => Self::OptionMap,
+            "vector_map" => Self::VectorMap,
             _ => return None,
         })
     }
@@ -68,6 +72,7 @@ impl PrimitiveId {
             Self::BoolOr => "or",
             Self::BoolNot => "not",
             Self::OptionMap => "option_map",
+            Self::VectorMap => "vector_map",
         }
     }
 }

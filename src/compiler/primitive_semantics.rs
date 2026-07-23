@@ -139,7 +139,7 @@ fn evaluate_wrapping_i64(
         BoolNot => unary_bool()
             .map(|value| Value(Bool(!value)))
             .unwrap_or(Unsupported),
-        OptionMap => Unsupported,
+        OptionMap | VectorMap => Unsupported,
     }
 }
 

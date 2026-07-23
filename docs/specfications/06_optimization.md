@@ -655,3 +655,10 @@ fail closed until their layout and drop profiles are registered.
 Construction uses the heap traversal `Raw -> Initializing(prefix) ->
 Published` protocol. Host inspection copies a published vector into Rust while
 the handle holds its root; no Rust slice into mutable native storage escapes.
+
+Consumed `Vector<I64>` map lowers one exact `Functor<Vector>` operation through
+a logical linear traversal capability. The capability is checked across the
+loop backedge and erased before Cranelift emission; actual backend load/store
+side effects retain their normal semantics. A traversal-specific load is
+authorized only by the canonical cursor/length loop, leaving one loop condition
+and no redundant per-element bounds checks.

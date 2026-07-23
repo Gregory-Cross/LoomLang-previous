@@ -11,12 +11,19 @@ mod emitter;
 mod preflight;
 mod runtime;
 mod target;
+#[cfg(feature = "heap-vector-pilot")]
+mod vector_kernel;
 
 pub use artifact::{
     ExecutionOutcome, JitArtifact, NativeArgument, NativeClosureHandle, NativeClosureOutcome,
     NativeFunctionAudit, NativeRootDisposition, NativeScalar, NativeTrapCode,
 };
 pub use runtime::{NativeRcDescriptor, NativeRuntimeState, NormalizedOwnershipEvent};
+#[cfg(feature = "heap-vector-pilot")]
+pub use vector_kernel::{
+    NativeVectorI64Kernel, NativeVectorI64KernelAudit, NativeVectorI64Transform,
+    compile_vector_i64_kernel,
+};
 
 use crate::lir::backend_legal::BackendLegalLirModule;
 

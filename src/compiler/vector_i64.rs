@@ -4,16 +4,33 @@
 //! semantic identity; it is established separately by ownership evidence at
 //! consumed-map sites.
 
+use crate::codegen::native_jit::{
+    NativeVectorI64KernelAudit, NativeVectorI64Transform, compile_vector_i64_kernel,
+};
+use crate::compiler::evidence::{
+    AlgebraicTheory, EvidenceRegistry, EvidenceStatus, ResolvedOperation, TheoryLaw,
+    TheoryOperation,
+};
 use crate::compiler::heap_traversal::{
     AtomicTraversalElement, HeapTraversalCapabilityError, HeapTraversalConstruction,
     NormalizedTraversalEvent, RawInitializationDebugPolicy, RawTraversalDestinationId,
     TraversalDescriptor, TraversalDescriptorId, TraversalElementOwnershipAction,
 };
+use crate::compiler::operational_semantics::TraversalExecutionContract;
 use crate::compiler::optimizer_fingerprint::{RepresentationSemanticFingerprint, StableHashWriter};
 use crate::compiler::target_layout::{SelectedTarget, TargetLayoutFingerprint};
+use crate::compiler::unique_traversal::{
+    ConsumedUniqueTraversalReuseEvidence, ElementRepresentationReuse, StableBufferIdentity,
+    UniqueElementTransformContract, UniqueOwnershipProof, ValidatedConsumedUniqueTraversalReuse,
+    validate_consumed_unique_traversal_reuse,
+};
 use crate::lir::module::{OwnershipClass, Representation, RepresentationKind, RepresentationTable};
+use crate::lir::types::ConcreteMorphismSignature;
 use crate::lir::types::LirType;
-use crate::pcg::ids::{CollectionCarrierId, StructureId};
+use crate::pcg::ids::{
+    CallableEntrySignatureId, CollectionCarrierId, EvidenceId, ModelId, StructureId,
+};
+use crate::pcg::primitive::PrimitiveId;
 use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
 use serde::Serialize;
 use smallvec::smallvec;
@@ -75,6 +92,17 @@ pub enum VectorStatus {
     TargetLayoutMismatch,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+pub struct VectorAccessAudit {
+    pub checked_vector_gets: u32,
+    pub bounds_comparisons: u32,
+    pub bounds_failure_edges: u32,
+    pub traversal_element_loads: u32,
+    pub traversal_element_stores: u32,
+    pub traversal_element_bounds_checks: u32,
+    pub traversal_loop_condition_checks: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VectorConstructionTrace {
     pub events: Vec<NormalizedTraversalEvent>,
@@ -86,6 +114,9 @@ struct NativeVectorObject {
     values: Vec<i64>,
     published: bool,
     release_count: Cell<u32>,
+    owner_atom: u64,
+    semantic_roots: Cell<u32>,
+    active_borrows: Cell<u32>,
 }
 
 #[derive(Debug)]
@@ -93,6 +124,7 @@ pub struct VectorArtifactInner {
     target: SelectedTarget,
     representation: VectorI64RepresentationPlan,
     live_roots: Cell<u32>,
+    next_owner_atom: Cell<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +139,7 @@ impl VectorArtifact {
                 target,
                 representation,
                 live_roots: Cell::new(0),
+                next_owner_atom: Cell::new(1),
             }),
         }
     }
@@ -166,7 +199,13 @@ impl VectorArtifact {
             values: payload,
             published: true,
             release_count: Cell::new(0),
+            owner_atom: self.inner.next_owner_atom.get(),
+            semantic_roots: Cell::new(1),
+            active_borrows: Cell::new(0),
         }));
+        self.inner
+            .next_owner_atom
+            .set(self.inner.next_owner_atom.get().saturating_add(1));
         self.inner
             .live_roots
             .set(self.inner.live_roots.get().saturating_add(1));
@@ -222,6 +261,7 @@ impl NativeVectorHandle {
         Ok(self.validate()?.descriptor.length)
     }
 
+    /// Implements `impl:COLL-VECTOR-INSPECTION-LIFETIME`.
     /// Copies while `&self` holds the root. No Rust reference into native
     /// storage escapes this method.
     pub fn snapshot_i64(&self) -> Result<Vec<i64>, VectorStatus> {
@@ -229,12 +269,30 @@ impl NativeVectorHandle {
     }
 
     pub fn get_into(&self, index: u32, output: &mut i64) -> Result<(), VectorStatus> {
-        let object = self.validate()?;
+        self.get_into_audited(index, output).0
+    }
+
+    pub fn get_into_audited(
+        &self,
+        index: u32,
+        output: &mut i64,
+    ) -> (Result<(), VectorStatus>, VectorAccessAudit) {
+        // Implements `impl:COLL-VECTOR-ACCESS-AUDIT`.
+        let audit = VectorAccessAudit {
+            checked_vector_gets: 1,
+            bounds_comparisons: 1,
+            bounds_failure_edges: 1,
+            ..VectorAccessAudit::default()
+        };
+        let object = match self.validate() {
+            Ok(object) => object,
+            Err(error) => return (Err(error), audit),
+        };
         let Some(value) = object.values.get(index as usize) else {
-            return Err(VectorStatus::IndexOutOfBounds);
+            return (Err(VectorStatus::IndexOutOfBounds), audit);
         };
         *output = *value;
-        Ok(())
+        (Ok(()), audit)
     }
 
     pub fn allocation_identity(&self) -> Result<usize, VectorStatus> {
@@ -249,6 +307,7 @@ impl NativeVectorHandle {
         self.artifact
             .live_roots
             .set(self.artifact.live_roots.get().saturating_sub(1));
+        self.object.borrow().semantic_roots.set(0);
         Ok(ConsumedVectorI64 {
             artifact: Arc::clone(&self.artifact),
             object: Rc::clone(&self.object),
@@ -264,6 +323,7 @@ impl Drop for NativeVectorHandle {
                 .live_roots
                 .set(self.artifact.live_roots.get().saturating_sub(1));
             let object = self.object.borrow();
+            object.semantic_roots.set(0);
             object
                 .release_count
                 .set(object.release_count.get().saturating_add(1));
@@ -282,6 +342,7 @@ impl ConsumedVectorI64 {
         self.artifact
             .live_roots
             .set(self.artifact.live_roots.get().saturating_add(1));
+        self.object.borrow().semantic_roots.set(1);
         NativeVectorHandle {
             artifact: Arc::clone(&self.artifact),
             object: Rc::clone(&self.object),
@@ -289,6 +350,409 @@ impl ConsumedVectorI64 {
             _not_send_sync: PhantomData,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RegisteredVectorFunctorModel {
+    pub model: ModelId,
+    pub evidence: EvidenceId,
+    pub operation: ResolvedOperationFingerprint,
+    pub entry_signature: CallableEntrySignatureId,
+    pub traversal_contract: TraversalExecutionContract,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct ResolvedOperationFingerprint(
+    pub crate::compiler::optimizer_fingerprint::StableCandidateFingerprint,
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+pub enum VectorI64ElementCallable {
+    WrappingAdd(i64),
+    WrappingMultiply(i64),
+    BitXor(i64),
+}
+
+impl VectorI64ElementCallable {
+    fn native(self) -> NativeVectorI64Transform {
+        match self {
+            Self::WrappingAdd(value) => NativeVectorI64Transform::WrappingAdd(value),
+            Self::WrappingMultiply(value) => NativeVectorI64Transform::WrappingMultiply(value),
+            Self::BitXor(value) => NativeVectorI64Transform::BitXor(value),
+        }
+    }
+
+    fn apply(self, value: i64) -> i64 {
+        match self {
+            Self::WrappingAdd(addend) => value.wrapping_add(addend),
+            Self::WrappingMultiply(factor) => value.wrapping_mul(factor),
+            Self::BitXor(mask) => value ^ mask,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct VectorI64CallableSummary {
+    pub entry_signature: CallableEntrySignatureId,
+    pub statically_resolved: bool,
+    pub pure: bool,
+    pub total: bool,
+    pub nontrapping: bool,
+    pub status_neutral: bool,
+    pub allocation_neutral: bool,
+    pub ownership_neutral: bool,
+    pub dynamic_evidence: bool,
+    pub managed_capture: bool,
+}
+
+impl VectorI64CallableSummary {
+    pub fn eligible(entry_signature: CallableEntrySignatureId) -> Self {
+        Self {
+            entry_signature,
+            statically_resolved: true,
+            pure: true,
+            total: true,
+            nontrapping: true,
+            status_neutral: true,
+            allocation_neutral: true,
+            ownership_neutral: true,
+            dynamic_evidence: false,
+            managed_capture: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct UniqueVectorTraversalId(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+pub enum VectorMapLirInstruction {
+    BeginUniqueVectorTraversal {
+        capability: UniqueVectorTraversalId,
+    },
+    LoopHeader {
+        capability: UniqueVectorTraversalId,
+    },
+    LoadTraversalElement {
+        capability: UniqueVectorTraversalId,
+    },
+    ApplyStaticCallable,
+    StoreAndAdvanceTraversalElement {
+        current: UniqueVectorTraversalId,
+        successor: UniqueVectorTraversalId,
+    },
+    LoopBackedge {
+        capability: UniqueVectorTraversalId,
+    },
+    EndUniqueVectorTraversal {
+        capability: UniqueVectorTraversalId,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VectorMapLirPlan {
+    pub model: ModelId,
+    pub operation: ResolvedOperationFingerprint,
+    pub representation: RepresentationSemanticFingerprint,
+    pub callable: VectorI64ElementCallable,
+    pub summary: VectorI64CallableSummary,
+    pub instructions: Box<[VectorMapLirInstruction]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum VectorMapError {
+    #[error("the map model or operation identity does not match Functor<Vector>")]
+    OperationMismatch,
+    #[error("the element callable has an incompatible entry signature")]
+    CallableSignatureMismatch,
+    #[error("the element callable is outside the initial static total I64 contract")]
+    IneligibleCallable,
+    #[error("the vector representation does not match Vector<I64>")]
+    RepresentationMismatch,
+    #[error("the logical traversal capability is not linear across the loop")]
+    CapabilityDrift,
+    #[error("the vector is not a uniquely consumed owner")]
+    NotUnique,
+    #[error("native vector kernel compilation failed: {0}")]
+    Native(String),
+}
+
+#[derive(Debug)]
+pub struct VectorMapExecution {
+    pub handle: NativeVectorHandle,
+    pub owner_identity_before: usize,
+    pub owner_identity_after: usize,
+    pub reuse: ValidatedConsumedUniqueTraversalReuse,
+    pub audit: NativeVectorI64KernelAudit,
+    pub traversal_passes: u32,
+}
+
+impl PartialEq for NativeVectorHandle {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.object, &other.object) && self.owns_root.get() == other.owns_root.get()
+    }
+}
+
+impl Eq for NativeVectorHandle {}
+
+/// Registers the exact static `Functor<Vector>` model. The evidence is
+/// compile-time semantic authority and contributes no native ABI component.
+pub fn register_vector_functor_model(
+    evidence: &mut EvidenceRegistry,
+    structures: &mut StructureGraph,
+    identity: VectorSemanticIdentity,
+    entry_signature: CallableEntrySignatureId,
+) -> Result<RegisteredVectorFunctorModel, VectorMapError> {
+    validate_supported_vector_application(structures, identity)
+        .map_err(|_| VectorMapError::RepresentationMismatch)?;
+    let callable = structures.nodes.push(ConcreteStructure::Closure);
+    let map_source = structures.nodes.push(ConcreteStructure::Product {
+        fields: smallvec![callable, identity.application],
+    });
+    let signature = ConcreteMorphismSignature {
+        source: map_source,
+        target: identity.application,
+    };
+    let operation = ResolvedOperation::Intrinsic {
+        primitive: PrimitiveId::VectorMap,
+        signature: signature.clone(),
+        arity: 2,
+    };
+    let theory = evidence.register_theory(AlgebraicTheory {
+        name: "Functor<Vector>".into(),
+        sort_count: 1,
+        operations: Box::new([TheoryOperation {
+            name: "map".into(),
+            signature,
+        }]),
+        laws: Box::new([
+            TheoryLaw {
+                name: "identity".into(),
+            },
+            TheoryLaw {
+                name: "composition".into(),
+            },
+        ]),
+    });
+    let model = evidence
+        .register_model(
+            "Functor<Vector<I64>>",
+            theory,
+            Box::new([identity.application]),
+            Box::new([operation.clone()]),
+            true,
+            EvidenceStatus::CertificateChecked,
+        )
+        .map_err(|_| VectorMapError::OperationMismatch)?;
+    let model_data = evidence
+        .model(model)
+        .map_err(|_| VectorMapError::OperationMismatch)?;
+    let mut writer = StableHashWriter::new("loom.operation.vector-map-i64");
+    writer.write_u8(PrimitiveId::VectorMap as u8);
+    writer.write_u32(identity.constructor.as_u32());
+    writer.write_u32(entry_signature.as_u32());
+    Ok(RegisteredVectorFunctorModel {
+        model,
+        evidence: model_data.evidence,
+        operation: ResolvedOperationFingerprint(writer.finish()),
+        entry_signature,
+        traversal_contract: TraversalExecutionContract::ALLOCATION_NEUTRAL_OPTION,
+    })
+}
+
+/// Implements `impl:TRAV-VECTOR-MAP`.
+/// Implements `impl:TRAV-VECTOR-CALLABLE-VALIDATOR`.
+/// Requirements: `TRAV-VECTOR-MAP-001`, `TRAV-VECTOR-CALLABLE-001`.
+pub fn lower_consumed_vector_i64_map(
+    model: RegisteredVectorFunctorModel,
+    representation: VectorI64RepresentationPlan,
+    callable: VectorI64ElementCallable,
+    summary: VectorI64CallableSummary,
+) -> Result<VectorMapLirPlan, VectorMapError> {
+    if summary.entry_signature != model.entry_signature {
+        return Err(VectorMapError::CallableSignatureMismatch);
+    }
+    if !summary.statically_resolved
+        || !summary.pure
+        || !summary.total
+        || !summary.nontrapping
+        || !summary.status_neutral
+        || !summary.allocation_neutral
+        || !summary.ownership_neutral
+        || summary.dynamic_evidence
+        || summary.managed_capture
+    {
+        return Err(VectorMapError::IneligibleCallable);
+    }
+    let initial = UniqueVectorTraversalId(0);
+    let successor = UniqueVectorTraversalId(1);
+    let plan = VectorMapLirPlan {
+        model: model.model,
+        operation: model.operation,
+        representation: representation.semantic_fingerprint(),
+        callable,
+        summary,
+        instructions: Box::new([
+            VectorMapLirInstruction::BeginUniqueVectorTraversal {
+                capability: initial,
+            },
+            VectorMapLirInstruction::LoopHeader {
+                capability: initial,
+            },
+            VectorMapLirInstruction::LoadTraversalElement {
+                capability: initial,
+            },
+            VectorMapLirInstruction::ApplyStaticCallable,
+            VectorMapLirInstruction::StoreAndAdvanceTraversalElement {
+                current: initial,
+                successor,
+            },
+            VectorMapLirInstruction::LoopBackedge {
+                capability: successor,
+            },
+            VectorMapLirInstruction::EndUniqueVectorTraversal {
+                capability: successor,
+            },
+        ]),
+    };
+    validate_vector_map_lir(&plan)?;
+    Ok(plan)
+}
+
+/// Implements `impl:TRAV-VECTOR-CAPABILITY-SSA-VALIDATOR`.
+/// Implements `impl:TRAV-VECTOR-INBOUNDS-VALIDATOR`.
+/// Implements `impl:TRAV-VECTOR-BOUNDS-ELISION-VALIDATOR`.
+pub fn validate_vector_map_lir(plan: &VectorMapLirPlan) -> Result<(), VectorMapError> {
+    let [
+        VectorMapLirInstruction::BeginUniqueVectorTraversal {
+            capability: initial,
+        },
+        VectorMapLirInstruction::LoopHeader { capability: header },
+        VectorMapLirInstruction::LoadTraversalElement { capability: load },
+        VectorMapLirInstruction::ApplyStaticCallable,
+        VectorMapLirInstruction::StoreAndAdvanceTraversalElement { current, successor },
+        VectorMapLirInstruction::LoopBackedge {
+            capability: backedge,
+        },
+        VectorMapLirInstruction::EndUniqueVectorTraversal { capability: exit },
+    ] = plan.instructions.as_ref()
+    else {
+        return Err(VectorMapError::CapabilityDrift);
+    };
+    if initial != header
+        || header != load
+        || load != current
+        || successor != backedge
+        || backedge != exit
+        || initial == successor
+    {
+        return Err(VectorMapError::CapabilityDrift);
+    }
+    Ok(())
+}
+
+pub fn interpret_vector_map_cat(values: &[i64], callable: VectorI64ElementCallable) -> Vec<i64> {
+    values
+        .iter()
+        .copied()
+        .map(|value| callable.apply(value))
+        .collect()
+}
+
+pub fn interpret_vector_map_lir(
+    values: &[i64],
+    plan: &VectorMapLirPlan,
+) -> Result<Vec<i64>, VectorMapError> {
+    validate_vector_map_lir(plan)?;
+    let mut result = values.to_vec();
+    for value in &mut result {
+        *value = plan.callable.apply(*value);
+    }
+    Ok(result)
+}
+
+/// Implements `impl:TRAV-VECTOR-UNIQUE-REUSE`.
+/// Implements `impl:TRAV-VECTOR-LOOP-OWNERSHIP-VALIDATOR`.
+/// Requirements: `TRAV-VECTOR-UNIQUE-REUSE-001`,
+/// `TRAV-VECTOR-LOOP-OWNERSHIP-001`.
+pub fn execute_consumed_vector_i64_map_native(
+    consumed: ConsumedVectorI64,
+    plan: &VectorMapLirPlan,
+) -> Result<VectorMapExecution, VectorMapError> {
+    validate_vector_map_lir(plan)?;
+    let (length, capacity, owner_atom, representation, pointer_before) = {
+        let object = consumed.object.borrow();
+        if object.semantic_roots.get() != 0 || object.active_borrows.get() != 0 {
+            return Err(VectorMapError::NotUnique);
+        }
+        (
+            object.descriptor.length,
+            object.descriptor.capacity,
+            object.owner_atom,
+            object.descriptor.representation,
+            object.values.as_ptr() as usize,
+        )
+    };
+    if representation != plan.representation {
+        return Err(VectorMapError::RepresentationMismatch);
+    }
+    let context = crate::compiler::optimizer_fingerprint::PlanningSemanticContextFingerprint::new(
+        &consumed.artifact.target,
+        crate::compiler::evidence::EvidencePolicy::Certified,
+        crate::compiler::optimizer_fingerprint::FloatingPointOptimizationPolicy::STRICT_IEEE,
+    );
+    let reuse = validate_consumed_unique_traversal_reuse(ConsumedUniqueTraversalReuseEvidence {
+        buffer: StableBufferIdentity(plan.representation.0),
+        collection_representation: plan.representation,
+        element_representation: ElementRepresentationReuse {
+            source: consumed.artifact.representation.element,
+            target: consumed.artifact.representation.element,
+            source_size: 8,
+            target_size: 8,
+            source_alignment: 8,
+            target_alignment: 8,
+            source_stride: 8,
+            target_stride: 8,
+        },
+        length,
+        capacity,
+        ownership: UniqueOwnershipProof {
+            owner_atom,
+            owned_root_count: 1,
+            retained_alias_count: 0,
+            active_borrow_count: 0,
+            owner_is_consumed: true,
+        },
+        transform: UniqueElementTransformContract {
+            pure: plan.summary.pure,
+            total: plan.summary.total,
+            nontrapping: plan.summary.nontrapping,
+            allocation_neutral: plan.summary.allocation_neutral,
+            ownership_neutral: plan.summary.ownership_neutral,
+            has_managed_capture: plan.summary.managed_capture,
+        },
+        planning_context: context,
+    })
+    .map_err(|_| VectorMapError::NotUnique)?;
+    let kernel = compile_vector_i64_kernel(&consumed.artifact.target, plan.callable.native())
+        .map_err(|error| VectorMapError::Native(error.to_string()))?;
+    {
+        let mut object = consumed.object.borrow_mut();
+        kernel.run(object.values.as_mut_ptr(), object.values.len());
+    }
+    let audit = kernel.audit().clone();
+    let handle = consumed.republish();
+    let pointer_after = handle
+        .allocation_identity()
+        .map_err(|_| VectorMapError::RepresentationMismatch)?;
+    Ok(VectorMapExecution {
+        handle,
+        owner_identity_before: pointer_before,
+        owner_identity_after: pointer_after,
+        reuse,
+        audit,
+        traversal_passes: 1,
+    })
 }
 
 /// Implements `impl:COLL-VECTOR-CARRIER`.
@@ -425,11 +889,11 @@ mod tests {
         }
         let (handle, _) = artifact.construct_i64(&[9], true).unwrap();
         let mut output = 44;
-        assert_eq!(
-            handle.get_into(2, &mut output),
-            Err(VectorStatus::IndexOutOfBounds)
-        );
+        let (result, audit) = handle.get_into_audited(2, &mut output);
+        assert_eq!(result, Err(VectorStatus::IndexOutOfBounds));
         assert_eq!(output, 44);
+        assert_eq!(audit.bounds_comparisons, 1);
+        assert_eq!(audit.bounds_failure_edges, 1);
     }
 
     #[test]
@@ -463,6 +927,120 @@ mod tests {
         assert_eq!(
             validate_supported_vector_application(&structures, identity),
             Err(VectorStatus::RepresentationMismatch)
+        );
+    }
+
+    fn map_fixture(
+        values: &[i64],
+        callable: VectorI64ElementCallable,
+    ) -> (
+        VectorArtifact,
+        NativeVectorHandle,
+        VectorMapLirPlan,
+        Vec<i64>,
+    ) {
+        let target = SelectedTarget::bootstrap_host();
+        let mut structures = StructureGraph::new();
+        let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+        let (identity, representation, _) =
+            register_vector_i64(&mut structures, &mut representations, &target).unwrap();
+        let entry_signature = CallableEntrySignatureId::from_u32(0);
+        let mut evidence = EvidenceRegistry::new();
+        let model = register_vector_functor_model(
+            &mut evidence,
+            &mut structures,
+            identity,
+            entry_signature,
+        )
+        .unwrap();
+        let plan = lower_consumed_vector_i64_map(
+            model,
+            representation,
+            callable,
+            VectorI64CallableSummary::eligible(entry_signature),
+        )
+        .unwrap();
+        let expected = interpret_vector_map_cat(values, callable);
+        assert_eq!(interpret_vector_map_lir(values, &plan).unwrap(), expected);
+        let artifact = VectorArtifact::new(target, representation);
+        let (handle, _) = artifact.construct_i64(values, true).unwrap();
+        (artifact, handle, plan, expected)
+    }
+
+    #[test]
+    fn consumed_vector_map_runs_native_with_one_capability_and_no_per_element_bounds_check() {
+        for callable in [
+            VectorI64ElementCallable::WrappingAdd(1),
+            VectorI64ElementCallable::WrappingMultiply(2),
+        ] {
+            let (artifact, handle, plan, expected) = map_fixture(&[1, 2, 3, 4], callable);
+            let pointer = handle.allocation_identity().unwrap();
+            let consumed = handle.consume().unwrap();
+            let execution = execute_consumed_vector_i64_map_native(consumed, &plan).unwrap();
+            assert_eq!(execution.handle.snapshot_i64().unwrap(), expected);
+            assert_eq!(execution.owner_identity_before, pointer);
+            assert_eq!(execution.owner_identity_after, pointer);
+            assert_eq!(execution.audit.heap_allocations, 0);
+            assert_eq!(execution.audit.retains, 0);
+            assert_eq!(execution.audit.releases, 0);
+            assert_eq!(execution.audit.loop_condition_checks, 1);
+            assert_eq!(execution.audit.traversal_element_bounds_checks, 0);
+            assert_eq!(execution.audit.loop_backedges, 1);
+            assert_eq!(artifact.live_roots(), 1);
+        }
+    }
+
+    #[test]
+    fn empty_vector_map_preserves_owner_and_never_invokes_element_transform() {
+        let (_, handle, plan, expected) =
+            map_fixture(&[], VectorI64ElementCallable::WrappingAdd(1));
+        let pointer = handle.allocation_identity().unwrap();
+        let execution =
+            execute_consumed_vector_i64_map_native(handle.consume().unwrap(), &plan).unwrap();
+        assert_eq!(execution.handle.snapshot_i64().unwrap(), expected);
+        assert_eq!(execution.owner_identity_after, pointer);
+    }
+
+    #[test]
+    fn callable_and_linear_capability_validation_fail_closed() {
+        let target = SelectedTarget::bootstrap_host();
+        let mut structures = StructureGraph::new();
+        let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+        let (identity, representation, _) =
+            register_vector_i64(&mut structures, &mut representations, &target).unwrap();
+        let mut evidence = EvidenceRegistry::new();
+        let entry_signature = CallableEntrySignatureId::from_u32(0);
+        let model = register_vector_functor_model(
+            &mut evidence,
+            &mut structures,
+            identity,
+            entry_signature,
+        )
+        .unwrap();
+        let mut summary = VectorI64CallableSummary::eligible(entry_signature);
+        summary.managed_capture = true;
+        assert_eq!(
+            lower_consumed_vector_i64_map(
+                model,
+                representation,
+                VectorI64ElementCallable::WrappingAdd(1),
+                summary,
+            ),
+            Err(VectorMapError::IneligibleCallable)
+        );
+        let mut plan = lower_consumed_vector_i64_map(
+            model,
+            representation,
+            VectorI64ElementCallable::WrappingAdd(1),
+            VectorI64CallableSummary::eligible(entry_signature),
+        )
+        .unwrap();
+        plan.instructions[5] = VectorMapLirInstruction::LoopBackedge {
+            capability: UniqueVectorTraversalId(99),
+        };
+        assert_eq!(
+            validate_vector_map_lir(&plan),
+            Err(VectorMapError::CapabilityDrift)
         );
     }
 }

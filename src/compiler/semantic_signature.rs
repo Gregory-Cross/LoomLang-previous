@@ -638,8 +638,8 @@ impl<'a> Derivation<'a> {
             PrimitiveId::BoolAnd | PrimitiveId::BoolOr | PrimitiveId::BoolNot => {
                 (SemanticType::Bool, SemanticType::Bool)
             }
-            PrimitiveId::OptionMap => {
-                bail!("OptionMap is a traversal-evidence identity, not a scalar primitive")
+            PrimitiveId::OptionMap | PrimitiveId::VectorMap => {
+                bail!("collection map is a traversal-evidence identity, not a scalar primitive")
             }
         };
         let expected = right_associated_tuple(vec![parameter; arity]);

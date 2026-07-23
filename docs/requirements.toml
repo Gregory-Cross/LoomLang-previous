@@ -969,3 +969,96 @@ spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical
 implementations = ["impl:COLL-VECTOR-CARRIER"]
 validators = ["impl:COLL-VECTOR-CARRIER"]
 tests = ["oom_and_consumed_handle_fail_closed_and_roots_release_once"]
+
+[[requirement]]
+id = "COLL-VECTOR-ACCESS-AUDIT-001"
+title = "Vector access auditing distinguishes checked user access from certified traversal loads"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:COLL-VECTOR-ACCESS-AUDIT"]
+validators = ["impl:COLL-VECTOR-ACCESS-AUDIT"]
+tests = ["vector_construction_length_bounds_and_untouched_output_are_enforced"]
+
+[[requirement]]
+id = "COLL-VECTOR-INSPECTION-LIFETIME-001"
+title = "Host inspection copies while the artifact-tethered vector root is held"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:COLL-VECTOR-INSPECTION-LIFETIME"]
+validators = ["impl:COLL-VECTOR-CARRIER"]
+tests = ["oom_and_consumed_handle_fail_closed_and_roots_release_once"]
+
+[[requirement]]
+id = "TRAV-VECTOR-MAP-001"
+title = "Consumed Vector I64 map lowers one exact language-level Functor operation"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:TRAV-VECTOR-MAP"]
+validators = ["impl:TRAV-VECTOR-CALLABLE-VALIDATOR"]
+tests = ["consumed_vector_map_runs_native_with_one_capability_and_no_per_element_bounds_check"]
+
+[[requirement]]
+id = "TRAV-VECTOR-UNIQUE-REUSE-001"
+title = "Consumed Vector I64 map reuses the same uniquely owned buffer without allocation"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:TRAV-VECTOR-UNIQUE-REUSE"]
+validators = ["impl:TRAV-VECTOR-LOOP-OWNERSHIP-VALIDATOR"]
+tests = [
+    "consumed_vector_map_runs_native_with_one_capability_and_no_per_element_bounds_check",
+    "empty_vector_map_preserves_owner_and_never_invokes_element_transform",
+]
+
+[[requirement]]
+id = "TRAV-VECTOR-LOOP-OWNERSHIP-001"
+title = "The vector owner is replaced by one linear traversal capability with zero backedge drift"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:TRAV-VECTOR-LOOP-OWNERSHIP-VALIDATOR"]
+validators = ["impl:TRAV-VECTOR-CAPABILITY-SSA-VALIDATOR"]
+tests = ["callable_and_linear_capability_validation_fail_closed"]
+
+[[requirement]]
+id = "TRAV-VECTOR-CALLABLE-001"
+title = "Initial Vector I64 map accepts only exact static pure total allocation-neutral callables"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:TRAV-VECTOR-CALLABLE-VALIDATOR"]
+validators = ["impl:TRAV-VECTOR-CALLABLE-VALIDATOR"]
+tests = ["callable_and_linear_capability_validation_fail_closed"]
+
+[[requirement]]
+id = "TRAV-VECTOR-CAPABILITY-SSA-001"
+title = "A logical unique traversal capability is threaded through loop block parameters"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:TRAV-VECTOR-CAPABILITY-SSA-VALIDATOR"]
+validators = ["impl:TRAV-VECTOR-CAPABILITY-SSA-VALIDATOR"]
+tests = ["callable_and_linear_capability_validation_fail_closed"]
+
+[[requirement]]
+id = "TRAV-VECTOR-INBOUNDS-001"
+title = "Traversal element access is authorized only by the canonical cursor and length proof"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:TRAV-VECTOR-INBOUNDS-VALIDATOR"]
+validators = ["impl:TRAV-VECTOR-INBOUNDS-VALIDATOR"]
+tests = ["consumed_vector_map_runs_native_with_one_capability_and_no_per_element_bounds_check"]
+
+[[requirement]]
+id = "TRAV-VECTOR-BOUNDS-ELISION-001"
+title = "Native vector traversal has one loop condition and no per-element bounds checks"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:TRAV-VECTOR-BOUNDS-ELISION-VALIDATOR"]
+validators = ["impl:TRAV-VECTOR-BOUNDS-ELISION-VALIDATOR"]
+tests = ["consumed_vector_map_runs_native_with_one_capability_and_no_per_element_bounds_check"]
