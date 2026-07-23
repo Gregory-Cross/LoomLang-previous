@@ -54,6 +54,8 @@ pub mod storage_legalizer;
 pub mod target_layout;
 #[cfg(feature = "categorical-egraph-pilot")]
 pub mod traversal_fusion;
+#[cfg(feature = "traversal-fusion-pilot")]
+pub mod unique_traversal;
 
 pub use lifetime_verifier::{AllocationPlan, AllocationStrategy};
 pub use linker::SemanticNavigator;

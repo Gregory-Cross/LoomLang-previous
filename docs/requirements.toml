@@ -465,6 +465,32 @@ validators = ["impl:TRAV-HEAP-PREFIX-INTEGRITY-VALIDATOR"]
 tests = ["allocation_failure_precedes_all_ownership_transfers"]
 
 [[requirement]]
+id = "TRAV-UNIQUE-REUSE-001"
+title = "A consumed unique traversal reuses the same representation-compatible buffer"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#consumed-unique-traversal-reuse"
+implementations = ["impl:TRAV-UNIQUE-REUSE"]
+validators = ["impl:TRAV-UNIQUE-REUSE-VALIDATOR"]
+tests = [
+    "consumed_unique_buffer_reuse_preserves_allocation_owner_and_values",
+    "representation_change_and_insufficient_capacity_reject_reuse",
+]
+
+[[requirement]]
+id = "TRAV-UNIQUE-REUSE-OWNERSHIP-001"
+title = "Consumed unique traversal reuse requires one owner, no aliases, and no active borrows"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#consumed-unique-traversal-reuse"
+implementations = ["impl:TRAV-UNIQUE-REUSE"]
+validators = ["impl:TRAV-UNIQUE-REUSE-VALIDATOR"]
+tests = [
+    "shared_borrowed_or_retained_inputs_reject_unique_reuse",
+    "preflight_failure_occurs_before_owner_consumption_or_mutation",
+]
+
+[[requirement]]
 id = "OPT-TRAVERSAL-FUSION-EVIDENCE-001"
 title = "Traversal fusion requires exact algebraic and operational evidence"
 severity = "critical"

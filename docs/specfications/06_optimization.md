@@ -385,6 +385,22 @@ destination, and propagates the original status. Uninitialized bytes are never
 read. Release builds do not zero-fill raw payloads as a safety mechanism;
 optional poison or sanitizer modes exist only to expose illegal reads.
 
+### Consumed-unique traversal reuse
+
+One concrete indexed heap buffer may be traversed in place only after a
+validated preflight proves exactly one consumed owner, no retained aliases, no
+active borrows, sufficient capacity, identical source and target element
+representation (including size, alignment, and stride), and a pure, total,
+nontrapping, allocation-neutral, ownership-neutral transform without managed
+captures.
+
+Preflight occurs before owner consumption or mutation. The successful protocol
+consumes the complete collection atom, establishes a unique mutable traversal
+capability, updates elements in deterministic index order, and republishes the
+same owner and physical buffer. It contains no allocation instruction and thus
+introduces no allocation-failure point. This evidence authorizes one traversal
+reuse only; it does not yet authorize fusion of two traversals.
+
 ## Operational traversal fusion evidence
 
 Functor composition is a denotational law, not sufficient authorization to
