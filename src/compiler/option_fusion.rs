@@ -931,8 +931,9 @@ mod tests {
     use crate::compiler::evidence::EvidenceErasedModule;
     use crate::compiler::operational_semantics::ResourceFailureSemantics;
     use crate::compiler::traversal_fusion::{
-        CardinalityBehavior, ElementwisePurity, OperationalEquivalence,
-        TraversalAllocationBehavior, TraversalFusionEvidence, validate_traversal_fusion_evidence,
+        AllocationEquivalenceDisposition, CardinalityBehavior, ElementwisePurity,
+        OperationalEquivalence, TraversalAllocationBehavior, TraversalAllocationProtocol,
+        TraversalFusionEvidence, validate_traversal_fusion_evidence,
     };
     use crate::egraph::typed_pilot::PilotValue;
     use crate::lir::types::ConcreteMorphismSignature;
@@ -1044,6 +1045,12 @@ mod tests {
                 status_equivalence: OperationalEquivalence::Exact,
                 trap_equivalence: OperationalEquivalence::Exact,
                 allocation_behavior: TraversalAllocationBehavior::AllocationNeutral,
+                source_allocation_protocol: TraversalAllocationProtocol::no_allocation(),
+                fused_allocation_protocol: TraversalAllocationProtocol::no_allocation(),
+                allocation_equivalence: AllocationEquivalenceDisposition::ExactProtocolEquivalent,
+                prefix_cleanup_equivalence: OperationalEquivalence::Exact,
+                publication_equivalence: OperationalEquivalence::Exact,
+                failure_order_equivalence: OperationalEquivalence::Exact,
                 ownership_equivalence: OperationalEquivalence::Exact,
                 destruction_order_equivalence: OperationalEquivalence::Exact,
                 resource_failure_semantics: ResourceFailureSemantics::EXACT,

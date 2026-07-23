@@ -417,6 +417,22 @@ entry that removes an intermediate allocation is rejected. Allocation-neutral
 ordering. Validated evidence remains compiler metadata and this checkpoint does
 not itself perform fusion.
 
+### Exact heap traversal-fusion protocols
+
+Heap traversal evidence additionally records the ordered allocation points,
+publication points, prefix-cleanup protocol, and any exact consumed-buffer
+reuse identity for both source and fused forms. Under ordered-observable
+allocation failure, ordinary allocating two-pass map and one-pass map are not
+equivalent and are rejected.
+
+The initial exact disposition requires identical protocols. Separately named
+dispositions may accept a pre-eliminated intermediate or an allocation proven
+infallible under a certified bound, but a nonzero evidence identity is required.
+A dummy allocation is never accepted as parity evidence. Two certified
+consumed-unique reuse traversals and their fused traversal can share one exact
+`ReuseConsumedInput` protocol: same owner, same buffer, no allocation points,
+and the same publication/failure behavior.
+
 ## Certified allocation-neutral Option fusion
 
 The feature-gated Option fusion pilot consumes only exact, registered

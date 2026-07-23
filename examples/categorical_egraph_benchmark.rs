@@ -29,7 +29,8 @@ use Loom::compiler::representation_classifier::{
 use Loom::compiler::ssa_lowerer::SSALowerer;
 use Loom::compiler::storage_legalizer::legalize_storage;
 use Loom::compiler::traversal_fusion::{
-    CardinalityBehavior, ElementwisePurity, OperationalEquivalence, TraversalAllocationBehavior,
+    AllocationEquivalenceDisposition, CardinalityBehavior, ElementwisePurity,
+    OperationalEquivalence, TraversalAllocationBehavior, TraversalAllocationProtocol,
     TraversalFusionEvidence, TraversalFusionEvidenceRegistry, validate_traversal_fusion_evidence,
 };
 use Loom::egraph::typed_pilot::LawId;
@@ -786,6 +787,12 @@ fn executable_corpus(
             status_equivalence: OperationalEquivalence::Exact,
             trap_equivalence: OperationalEquivalence::Exact,
             allocation_behavior: TraversalAllocationBehavior::AllocationNeutral,
+            source_allocation_protocol: TraversalAllocationProtocol::no_allocation(),
+            fused_allocation_protocol: TraversalAllocationProtocol::no_allocation(),
+            allocation_equivalence: AllocationEquivalenceDisposition::ExactProtocolEquivalent,
+            prefix_cleanup_equivalence: OperationalEquivalence::Exact,
+            publication_equivalence: OperationalEquivalence::Exact,
+            failure_order_equivalence: OperationalEquivalence::Exact,
             ownership_equivalence: OperationalEquivalence::Exact,
             destruction_order_equivalence: OperationalEquivalence::Exact,
             resource_failure_semantics: ResourceFailureSemantics::EXACT,

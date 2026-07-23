@@ -12,8 +12,8 @@ use crate::compiler::operational_semantics::{
 };
 use crate::compiler::optimizer_fingerprint::{
     EvidenceSemanticFingerprint, ModelSemanticFingerprint, ResolvedOperationFingerprint,
-    StableHashWriter, TraversalFusionEvidenceFingerprint, fingerprint_evidence, fingerprint_model,
-    fingerprint_resolved_operation, fingerprint_structure,
+    StableCandidateFingerprint, StableHashWriter, TraversalFusionEvidenceFingerprint,
+    fingerprint_evidence, fingerprint_model, fingerprint_resolved_operation, fingerprint_structure,
 };
 use crate::egraph::typed_pilot::LawId;
 use crate::pcg::ids::{EvidenceId, ModelId, TraversalFusionEvidenceId};
@@ -47,6 +47,80 @@ pub enum TraversalAllocationBehavior {
     RemovesIntermediateAllocation,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TraversalAllocationPoint {
+    pub ordinal: u16,
+    pub descriptor: StableCandidateFingerprint,
+    pub size_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TraversalPublicationPoint {
+    pub ordinal: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TraversalFailureCleanupProtocol {
+    NoInitializedState,
+    DestroyInitializedPrefix,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum TraversalAllocationProtocolKind {
+    NoAllocation,
+    ReuseConsumedInput {
+        buffer: StableCandidateFingerprint,
+        reuse_evidence: StableCandidateFingerprint,
+    },
+    AllocateDestinations,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TraversalAllocationProtocol {
+    pub kind: TraversalAllocationProtocolKind,
+    pub allocation_points: Box<[TraversalAllocationPoint]>,
+    pub publication_points: Box<[TraversalPublicationPoint]>,
+    pub failure_cleanup: TraversalFailureCleanupProtocol,
+}
+
+impl TraversalAllocationProtocol {
+    pub fn no_allocation() -> Self {
+        Self {
+            kind: TraversalAllocationProtocolKind::NoAllocation,
+            allocation_points: Box::new([]),
+            publication_points: Box::new([]),
+            failure_cleanup: TraversalFailureCleanupProtocol::NoInitializedState,
+        }
+    }
+
+    pub fn reuse_consumed_input(
+        buffer: StableCandidateFingerprint,
+        reuse_evidence: StableCandidateFingerprint,
+    ) -> Self {
+        Self {
+            kind: TraversalAllocationProtocolKind::ReuseConsumedInput {
+                buffer,
+                reuse_evidence,
+            },
+            allocation_points: Box::new([]),
+            publication_points: Box::new([TraversalPublicationPoint { ordinal: 0 }]),
+            failure_cleanup: TraversalFailureCleanupProtocol::NoInitializedState,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AllocationEquivalenceDisposition {
+    ExactProtocolEquivalent,
+    IntermediateAlreadyEliminated {
+        evidence: StableCandidateFingerprint,
+    },
+    AllocationInfallibleUnderBound {
+        evidence: StableCandidateFingerprint,
+    },
+    NotEquivalent,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TraversalFusionEvidence {
     pub functor_model: ModelId,
@@ -63,6 +137,12 @@ pub struct TraversalFusionEvidence {
     pub status_equivalence: OperationalEquivalence,
     pub trap_equivalence: OperationalEquivalence,
     pub allocation_behavior: TraversalAllocationBehavior,
+    pub source_allocation_protocol: TraversalAllocationProtocol,
+    pub fused_allocation_protocol: TraversalAllocationProtocol,
+    pub allocation_equivalence: AllocationEquivalenceDisposition,
+    pub prefix_cleanup_equivalence: OperationalEquivalence,
+    pub publication_equivalence: OperationalEquivalence,
+    pub failure_order_equivalence: OperationalEquivalence,
     pub ownership_equivalence: OperationalEquivalence,
     pub destruction_order_equivalence: OperationalEquivalence,
     pub resource_failure_semantics: ResourceFailureSemantics,
@@ -116,12 +196,17 @@ pub enum TraversalFusionAuthorizationError {
     OperationalEquivalenceUnproved,
     #[error("ordered-observable allocation failure forbids removing an intermediate allocation")]
     OrderedAllocationFailureMismatch,
+    #[error("the source or fused allocation protocol is internally invalid")]
+    InvalidAllocationProtocol,
+    #[error("the declared allocation-equivalence disposition does not prove protocol parity")]
+    AllocationProtocolMismatch,
     #[error("the candidate contains a stale operation fingerprint")]
     OperationFingerprintMismatch,
 }
 
 /// Implements `impl:OPT-TRAVERSAL-FUSION-EVIDENCE`.
 /// Implements `impl:OPT-TRAVERSAL-FUSION-EVIDENCE-VALIDATOR`.
+/// Implements `impl:OPT-HEAP-FUSION-EVIDENCE`.
 /// Requirement: `OPT-TRAVERSAL-FUSION-EVIDENCE-001`.
 pub fn validate_traversal_fusion_evidence(
     candidate: TraversalFusionEvidence,
@@ -180,6 +265,9 @@ pub fn validate_traversal_fusion_evidence(
     if [
         candidate.status_equivalence,
         candidate.trap_equivalence,
+        candidate.prefix_cleanup_equivalence,
+        candidate.publication_equivalence,
+        candidate.failure_order_equivalence,
         candidate.ownership_equivalence,
         candidate.destruction_order_equivalence,
     ]
@@ -188,13 +276,9 @@ pub fn validate_traversal_fusion_evidence(
     {
         return Err(TraversalFusionAuthorizationError::OperationalEquivalenceUnproved);
     }
-    if candidate.resource_failure_semantics.allocation_failure
-        == ResourceFailureObservability::OrderedObservable
-        && candidate.allocation_behavior
-            == TraversalAllocationBehavior::RemovesIntermediateAllocation
-    {
-        return Err(TraversalFusionAuthorizationError::OrderedAllocationFailureMismatch);
-    }
+    validate_allocation_protocol(&candidate.source_allocation_protocol)?;
+    validate_allocation_protocol(&candidate.fused_allocation_protocol)?;
+    validate_allocation_equivalence(&candidate)?;
 
     let sorts = model
         .sort_mapping
@@ -245,6 +329,20 @@ fn fingerprint_traversal_fusion_evidence(
         TraversalAllocationBehavior::SameOrderedAllocations => 1,
         TraversalAllocationBehavior::RemovesIntermediateAllocation => 2,
     });
+    write_allocation_protocol(&candidate.source_allocation_protocol, &mut writer);
+    write_allocation_protocol(&candidate.fused_allocation_protocol, &mut writer);
+    match candidate.allocation_equivalence {
+        AllocationEquivalenceDisposition::ExactProtocolEquivalent => writer.write_u8(0),
+        AllocationEquivalenceDisposition::IntermediateAlreadyEliminated { evidence } => {
+            writer.write_u8(1);
+            evidence.write_canonical(&mut writer);
+        }
+        AllocationEquivalenceDisposition::AllocationInfallibleUnderBound { evidence } => {
+            writer.write_u8(2);
+            evidence.write_canonical(&mut writer);
+        }
+        AllocationEquivalenceDisposition::NotEquivalent => writer.write_u8(3),
+    }
     for item in [
         candidate.resource_failure_semantics.allocation_failure,
         candidate.resource_failure_semantics.recursion_limit,
@@ -257,6 +355,97 @@ fn fingerprint_traversal_fusion_evidence(
         });
     }
     TraversalFusionEvidenceFingerprint(writer.finish())
+}
+
+fn validate_allocation_protocol(
+    protocol: &TraversalAllocationProtocol,
+) -> Result<(), TraversalFusionAuthorizationError> {
+    let mut previous = None;
+    for point in protocol.allocation_points.iter() {
+        if previous.is_some_and(|previous| point.ordinal <= previous) || point.size_bytes == 0 {
+            return Err(TraversalFusionAuthorizationError::InvalidAllocationProtocol);
+        }
+        previous = Some(point.ordinal);
+    }
+    let mut previous = None;
+    for point in protocol.publication_points.iter() {
+        if previous.is_some_and(|previous| point.ordinal <= previous) {
+            return Err(TraversalFusionAuthorizationError::InvalidAllocationProtocol);
+        }
+        previous = Some(point.ordinal);
+    }
+    match &protocol.kind {
+        TraversalAllocationProtocolKind::NoAllocation
+        | TraversalAllocationProtocolKind::ReuseConsumedInput { .. }
+            if !protocol.allocation_points.is_empty() =>
+        {
+            Err(TraversalFusionAuthorizationError::InvalidAllocationProtocol)
+        }
+        TraversalAllocationProtocolKind::AllocateDestinations
+            if protocol.allocation_points.is_empty() =>
+        {
+            Err(TraversalFusionAuthorizationError::InvalidAllocationProtocol)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Implements `impl:OPT-HEAP-ALLOCATION-PROTOCOL-VALIDATOR`.
+/// Implements `impl:OPT-HEAP-FUSION-EVIDENCE-VALIDATOR`.
+/// Requirements: `OPT-HEAP-ALLOCATION-PROTOCOL-001`,
+/// `OPT-HEAP-FUSION-RESOURCE-PARITY-001`.
+fn validate_allocation_equivalence(
+    candidate: &TraversalFusionEvidence,
+) -> Result<(), TraversalFusionAuthorizationError> {
+    let exact = candidate.source_allocation_protocol == candidate.fused_allocation_protocol;
+    match candidate.allocation_equivalence {
+        AllocationEquivalenceDisposition::ExactProtocolEquivalent if exact => Ok(()),
+        AllocationEquivalenceDisposition::IntermediateAlreadyEliminated { evidence }
+        | AllocationEquivalenceDisposition::AllocationInfallibleUnderBound { evidence }
+            if evidence != StableCandidateFingerprint([0; 4]) =>
+        {
+            Ok(())
+        }
+        AllocationEquivalenceDisposition::NotEquivalent
+            if candidate.resource_failure_semantics.allocation_failure
+                == ResourceFailureObservability::OrderedObservable =>
+        {
+            Err(TraversalFusionAuthorizationError::OrderedAllocationFailureMismatch)
+        }
+        _ => Err(TraversalFusionAuthorizationError::AllocationProtocolMismatch),
+    }
+}
+
+fn write_allocation_protocol(
+    protocol: &TraversalAllocationProtocol,
+    writer: &mut StableHashWriter,
+) {
+    match &protocol.kind {
+        TraversalAllocationProtocolKind::NoAllocation => writer.write_u8(0),
+        TraversalAllocationProtocolKind::ReuseConsumedInput {
+            buffer,
+            reuse_evidence,
+        } => {
+            writer.write_u8(1);
+            buffer.write_canonical(writer);
+            reuse_evidence.write_canonical(writer);
+        }
+        TraversalAllocationProtocolKind::AllocateDestinations => writer.write_u8(2),
+    }
+    writer.write_len(protocol.allocation_points.len());
+    for point in protocol.allocation_points.iter() {
+        writer.write_u16(point.ordinal);
+        point.descriptor.write_canonical(writer);
+        writer.write_u64(point.size_bytes);
+    }
+    writer.write_len(protocol.publication_points.len());
+    for point in protocol.publication_points.iter() {
+        writer.write_u16(point.ordinal);
+    }
+    writer.write_u8(match protocol.failure_cleanup {
+        TraversalFailureCleanupProtocol::NoInitializedState => 0,
+        TraversalFailureCleanupProtocol::DestroyInitializedPrefix => 1,
+    });
 }
 
 fn write_contract(contract: TraversalExecutionContract, writer: &mut StableHashWriter) {
@@ -363,6 +552,12 @@ mod tests {
             status_equivalence: OperationalEquivalence::Exact,
             trap_equivalence: OperationalEquivalence::Exact,
             allocation_behavior: TraversalAllocationBehavior::AllocationNeutral,
+            source_allocation_protocol: TraversalAllocationProtocol::no_allocation(),
+            fused_allocation_protocol: TraversalAllocationProtocol::no_allocation(),
+            allocation_equivalence: AllocationEquivalenceDisposition::ExactProtocolEquivalent,
+            prefix_cleanup_equivalence: OperationalEquivalence::Exact,
+            publication_equivalence: OperationalEquivalence::Exact,
+            failure_order_equivalence: OperationalEquivalence::Exact,
             ownership_equivalence: OperationalEquivalence::Exact,
             destruction_order_equivalence: OperationalEquivalence::Exact,
             resource_failure_semantics: ResourceFailureSemantics::EXACT,
@@ -388,9 +583,95 @@ mod tests {
         let fixture = fixture(crate::compiler::evidence::EvidenceStatus::CertificateChecked);
         let mut evidence = candidate(&fixture);
         evidence.allocation_behavior = TraversalAllocationBehavior::RemovesIntermediateAllocation;
+        evidence.source_allocation_protocol = TraversalAllocationProtocol {
+            kind: TraversalAllocationProtocolKind::AllocateDestinations,
+            allocation_points: Box::new([
+                TraversalAllocationPoint {
+                    ordinal: 0,
+                    descriptor: StableCandidateFingerprint([1; 4]),
+                    size_bytes: 64,
+                },
+                TraversalAllocationPoint {
+                    ordinal: 1,
+                    descriptor: StableCandidateFingerprint([2; 4]),
+                    size_bytes: 64,
+                },
+            ]),
+            publication_points: Box::new([
+                TraversalPublicationPoint { ordinal: 0 },
+                TraversalPublicationPoint { ordinal: 1 },
+            ]),
+            failure_cleanup: TraversalFailureCleanupProtocol::DestroyInitializedPrefix,
+        };
+        evidence.fused_allocation_protocol = TraversalAllocationProtocol {
+            kind: TraversalAllocationProtocolKind::AllocateDestinations,
+            allocation_points: Box::new([TraversalAllocationPoint {
+                ordinal: 0,
+                descriptor: StableCandidateFingerprint([2; 4]),
+                size_bytes: 64,
+            }]),
+            publication_points: Box::new([TraversalPublicationPoint { ordinal: 0 }]),
+            failure_cleanup: TraversalFailureCleanupProtocol::DestroyInitializedPrefix,
+        };
+        evidence.allocation_equivalence = AllocationEquivalenceDisposition::NotEquivalent;
         assert_eq!(
             validate_traversal_fusion_evidence(evidence, &fixture.registry, &fixture.structures,),
             Err(TraversalFusionAuthorizationError::OrderedAllocationFailureMismatch)
+        );
+    }
+
+    #[test]
+    fn exact_consumed_unique_reuse_protocol_is_accepted() {
+        let fixture = fixture(crate::compiler::evidence::EvidenceStatus::CertificateChecked);
+        let mut evidence = candidate(&fixture);
+        let protocol = TraversalAllocationProtocol::reuse_consumed_input(
+            StableCandidateFingerprint([21; 4]),
+            StableCandidateFingerprint([22; 4]),
+        );
+        evidence.source_allocation_protocol = protocol.clone();
+        evidence.fused_allocation_protocol = protocol;
+        let validated =
+            validate_traversal_fusion_evidence(evidence, &fixture.registry, &fixture.structures)
+                .unwrap();
+        assert!(matches!(
+            validated.evidence.allocation_equivalence,
+            AllocationEquivalenceDisposition::ExactProtocolEquivalent
+        ));
+    }
+
+    #[test]
+    fn tampered_allocation_protocol_and_disposition_fail_closed() {
+        let fixture = fixture(crate::compiler::evidence::EvidenceStatus::CertificateChecked);
+        let mut evidence = candidate(&fixture);
+        evidence.source_allocation_protocol = TraversalAllocationProtocol::reuse_consumed_input(
+            StableCandidateFingerprint([31; 4]),
+            StableCandidateFingerprint([32; 4]),
+        );
+        evidence.fused_allocation_protocol = TraversalAllocationProtocol::reuse_consumed_input(
+            StableCandidateFingerprint([33; 4]),
+            StableCandidateFingerprint([32; 4]),
+        );
+        assert_eq!(
+            validate_traversal_fusion_evidence(
+                evidence.clone(),
+                &fixture.registry,
+                &fixture.structures,
+            ),
+            Err(TraversalFusionAuthorizationError::AllocationProtocolMismatch)
+        );
+        evidence.source_allocation_protocol = TraversalAllocationProtocol {
+            kind: TraversalAllocationProtocolKind::NoAllocation,
+            allocation_points: Box::new([TraversalAllocationPoint {
+                ordinal: 0,
+                descriptor: StableCandidateFingerprint([1; 4]),
+                size_bytes: 8,
+            }]),
+            publication_points: Box::new([]),
+            failure_cleanup: TraversalFailureCleanupProtocol::NoInitializedState,
+        };
+        assert_eq!(
+            validate_traversal_fusion_evidence(evidence, &fixture.registry, &fixture.structures),
+            Err(TraversalFusionAuthorizationError::InvalidAllocationProtocol)
         );
     }
 

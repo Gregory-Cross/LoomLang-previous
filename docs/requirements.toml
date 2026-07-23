@@ -506,6 +506,49 @@ tests = [
 ]
 
 [[requirement]]
+id = "OPT-HEAP-FUSION-EVIDENCE-001"
+title = "Heap traversal fusion requires exact concrete allocation and publication protocols"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#exact-heap-traversal-fusion-protocols"
+implementations = ["impl:OPT-HEAP-FUSION-EVIDENCE"]
+validators = ["impl:OPT-HEAP-FUSION-EVIDENCE-VALIDATOR"]
+tests = [
+    "ordered_oom_rejects_intermediate_allocation_removal",
+    "exact_consumed_unique_reuse_protocol_is_accepted",
+]
+
+[[requirement]]
+id = "OPT-HEAP-ALLOCATION-PROTOCOL-001"
+title = "Heap traversal allocation protocols have canonical ordered allocation and publication points"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#exact-heap-traversal-fusion-protocols"
+implementations = ["impl:OPT-HEAP-FUSION-EVIDENCE"]
+validators = ["impl:OPT-HEAP-ALLOCATION-PROTOCOL-VALIDATOR"]
+tests = ["tampered_allocation_protocol_and_disposition_fail_closed"]
+
+[[requirement]]
+id = "OPT-HEAP-FUSION-RESOURCE-PARITY-001"
+title = "Ordered-observable resource failure permits fusion only with proven allocation-protocol parity"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#exact-heap-traversal-fusion-protocols"
+implementations = ["impl:OPT-HEAP-FUSION-EVIDENCE"]
+validators = ["impl:OPT-HEAP-ALLOCATION-PROTOCOL-VALIDATOR"]
+tests = ["ordered_oom_rejects_intermediate_allocation_removal"]
+
+[[requirement]]
+id = "OPT-HEAP-PREFIX-CLEANUP-EQUIVALENCE-001"
+title = "Heap traversal fusion requires exact prefix-cleanup publication and failure-order equivalence"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#exact-heap-traversal-fusion-protocols"
+implementations = ["impl:OPT-HEAP-FUSION-EVIDENCE"]
+validators = ["impl:OPT-HEAP-FUSION-EVIDENCE-VALIDATOR"]
+tests = ["impure_partial_and_insufficient_evidence_fail_closed"]
+
+[[requirement]]
 id = "OPT-OPTION-FUSION-001"
 title = "Option map fusion requires exact registered model and traversal identities"
 severity = "critical"
