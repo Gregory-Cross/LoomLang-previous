@@ -40,3 +40,7 @@ required-features = ["traversal-fusion-pilot"]
 [[example]]
 name = "unique_heap_traversal_benchmark"
 required-features = ["laminar-matroid-pilot", "traversal-fusion-pilot"]
+
+[[example]]
+name = "vector_i64_benchmark"
+required-features = ["heap-vector-pilot", "laminar-matroid-pilot"]

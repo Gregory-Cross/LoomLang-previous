@@ -10,6 +10,17 @@ pub enum NativeVectorI64Transform {
     WrappingAdd(i64),
     WrappingMultiply(i64),
     BitXor(i64),
+    Composed {
+        inner: NativeVectorI64PrimitiveTransform,
+        outer: NativeVectorI64PrimitiveTransform,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NativeVectorI64PrimitiveTransform {
+    WrappingAdd(i64),
+    WrappingMultiply(i64),
+    BitXor(i64),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -134,12 +145,32 @@ pub fn compile_vector_i64_kernel(
         let value = builder
             .ins()
             .load(types::I64, MemFlagsData::trusted(), address, 0);
+        let emit_primitive =
+            |builder: &mut FunctionBuilder<'_>,
+             value,
+             primitive: NativeVectorI64PrimitiveTransform| {
+                match primitive {
+                    NativeVectorI64PrimitiveTransform::WrappingAdd(addend) => {
+                        builder.ins().iadd_imm(value, addend)
+                    }
+                    NativeVectorI64PrimitiveTransform::WrappingMultiply(factor) => {
+                        builder.ins().imul_imm(value, factor)
+                    }
+                    NativeVectorI64PrimitiveTransform::BitXor(mask) => {
+                        builder.ins().bxor_imm(value, mask)
+                    }
+                }
+            };
         let transformed = match transform {
             NativeVectorI64Transform::WrappingAdd(addend) => builder.ins().iadd_imm(value, addend),
             NativeVectorI64Transform::WrappingMultiply(factor) => {
                 builder.ins().imul_imm(value, factor)
             }
             NativeVectorI64Transform::BitXor(mask) => builder.ins().bxor_imm(value, mask),
+            NativeVectorI64Transform::Composed { inner, outer } => {
+                let intermediate = emit_primitive(&mut builder, value, inner);
+                emit_primitive(&mut builder, intermediate, outer)
+            }
         };
         builder
             .ins()
@@ -163,12 +194,15 @@ pub fn compile_vector_i64_kernel(
     }
     let clif = context.func.display().to_string();
     module.define_function(function, &mut context)?;
+    let native_code_bytes = context
+        .compiled_code()
+        .map(|code| code.code_buffer().len())
+        .unwrap_or(0);
     module
         .finalize_definitions()
         .map_err(|error| NativeJitError::Cranelift(error.to_string()))?;
     let entry = module.get_finalized_function(function);
     let entry: NativeKernelEntry = unsafe { std::mem::transmute(entry) };
-    let native_code_bytes = clif.len();
     Ok(NativeVectorI64Kernel {
         module: Some(module),
         entry,

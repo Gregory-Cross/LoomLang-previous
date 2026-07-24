@@ -1001,6 +1001,46 @@ validators = ["impl:TRAV-VECTOR-CALLABLE-VALIDATOR"]
 tests = ["consumed_vector_map_runs_native_with_one_capability_and_no_per_element_bounds_check"]
 
 [[requirement]]
+id = "OPT-VECTOR-FUSION-001"
+title = "Live Vector I64 fusion generates certified original and ordered-composition candidates"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:OPT-VECTOR-FUSION-AUTHORIZATION"]
+validators = ["impl:OPT-VECTOR-FUSION-CERTIFICATE-CHECKER"]
+tests = ["live_vector_fusion_reduces_two_native_traversals_to_one_with_exact_parity"]
+
+[[requirement]]
+id = "OPT-VECTOR-FUSION-CERTIFICATE-001"
+title = "Live vector fusion carries an independently replayed semantic and operational certificate"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:OPT-VECTOR-FUSION-CERTIFICATE-CHECKER"]
+validators = ["impl:OPT-VECTOR-FUSION-CERTIFICATE-CHECKER"]
+tests = ["empty_vector_and_certificate_tampering_are_checked"]
+
+[[requirement]]
+id = "OPT-VECTOR-FUSION-RESOURCE-PARITY-001"
+title = "Source and fused Vector maps reuse the same owner and buffer with zero allocation points"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:OPT-VECTOR-FUSION-AUTHORIZATION"]
+validators = ["impl:OPT-VECTOR-FUSION-CERTIFICATE-CHECKER"]
+tests = ["live_vector_fusion_reduces_two_native_traversals_to_one_with_exact_parity"]
+
+[[requirement]]
+id = "OPT-LAMINAR-VECTOR-FUSION-001"
+title = "Independent live vector fusion sites obey certified module and function budgets"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:OPT-LAMINAR-VECTOR-FUSION"]
+validators = ["impl:OPT-LAMINAR-MODULARITY-CHECK"]
+tests = ["laminar_vector_fusion_budget_selects_real_independent_sites"]
+
+[[requirement]]
 id = "TRAV-VECTOR-UNIQUE-REUSE-001"
 title = "Consumed Vector I64 map reuses the same uniquely owned buffer without allocation"
 severity = "critical"

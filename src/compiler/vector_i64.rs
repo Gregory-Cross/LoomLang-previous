@@ -5,7 +5,8 @@
 //! consumed-map sites.
 
 use crate::codegen::native_jit::{
-    NativeVectorI64KernelAudit, NativeVectorI64Transform, compile_vector_i64_kernel,
+    NativeVectorI64KernelAudit, NativeVectorI64PrimitiveTransform, NativeVectorI64Transform,
+    compile_vector_i64_kernel,
 };
 use crate::compiler::evidence::{
     AlgebraicTheory, EvidenceRegistry, EvidenceStatus, ResolvedOperation, TheoryLaw,
@@ -299,6 +300,10 @@ impl NativeVectorHandle {
         Ok(self.validate()?.values.as_ptr() as usize)
     }
 
+    pub fn artifact_representation(&self) -> VectorI64RepresentationPlan {
+        self.artifact.representation
+    }
+
     pub fn consume(&self) -> Result<ConsumedVectorI64, VectorStatus> {
         self.validate()?;
         if !self.owns_root.replace(false) {
@@ -371,14 +376,27 @@ pub enum VectorI64ElementCallable {
     WrappingAdd(i64),
     WrappingMultiply(i64),
     BitXor(i64),
+    Composed {
+        inner: VectorI64PrimitiveCallable,
+        outer: VectorI64PrimitiveCallable,
+    },
 }
 
-impl VectorI64ElementCallable {
-    fn native(self) -> NativeVectorI64Transform {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+pub enum VectorI64PrimitiveCallable {
+    WrappingAdd(i64),
+    WrappingMultiply(i64),
+    BitXor(i64),
+}
+
+impl VectorI64PrimitiveCallable {
+    fn native(self) -> NativeVectorI64PrimitiveTransform {
         match self {
-            Self::WrappingAdd(value) => NativeVectorI64Transform::WrappingAdd(value),
-            Self::WrappingMultiply(value) => NativeVectorI64Transform::WrappingMultiply(value),
-            Self::BitXor(value) => NativeVectorI64Transform::BitXor(value),
+            Self::WrappingAdd(value) => NativeVectorI64PrimitiveTransform::WrappingAdd(value),
+            Self::WrappingMultiply(value) => {
+                NativeVectorI64PrimitiveTransform::WrappingMultiply(value)
+            }
+            Self::BitXor(value) => NativeVectorI64PrimitiveTransform::BitXor(value),
         }
     }
 
@@ -387,6 +405,29 @@ impl VectorI64ElementCallable {
             Self::WrappingAdd(addend) => value.wrapping_add(addend),
             Self::WrappingMultiply(factor) => value.wrapping_mul(factor),
             Self::BitXor(mask) => value ^ mask,
+        }
+    }
+}
+
+impl VectorI64ElementCallable {
+    fn native(self) -> NativeVectorI64Transform {
+        match self {
+            Self::WrappingAdd(value) => NativeVectorI64Transform::WrappingAdd(value),
+            Self::WrappingMultiply(value) => NativeVectorI64Transform::WrappingMultiply(value),
+            Self::BitXor(value) => NativeVectorI64Transform::BitXor(value),
+            Self::Composed { inner, outer } => NativeVectorI64Transform::Composed {
+                inner: inner.native(),
+                outer: outer.native(),
+            },
+        }
+    }
+
+    fn apply(self, value: i64) -> i64 {
+        match self {
+            Self::WrappingAdd(addend) => value.wrapping_add(addend),
+            Self::WrappingMultiply(factor) => value.wrapping_mul(factor),
+            Self::BitXor(mask) => value ^ mask,
+            Self::Composed { inner, outer } => outer.apply(inner.apply(value)),
         }
     }
 }
@@ -527,10 +568,10 @@ pub fn register_vector_functor_model(
         }]),
         laws: Box::new([
             TheoryLaw {
-                name: "identity".into(),
+                name: "functor_identity".into(),
             },
             TheoryLaw {
-                name: "composition".into(),
+                name: "functor_composition".into(),
             },
         ]),
     });
@@ -671,6 +712,68 @@ pub fn interpret_vector_map_lir(
     Ok(result)
 }
 
+fn stable_vector_buffer_identity(
+    representation: RepresentationSemanticFingerprint,
+    owner_atom: u64,
+) -> StableBufferIdentity {
+    let mut writer = StableHashWriter::new("loom.vector-i64.buffer");
+    representation.0.write_canonical(&mut writer);
+    writer.write_u64(owner_atom);
+    StableBufferIdentity(writer.finish())
+}
+
+pub fn certify_vector_i64_unique_reuse(
+    handle: &NativeVectorHandle,
+    plan: &VectorMapLirPlan,
+) -> Result<ValidatedConsumedUniqueTraversalReuse, VectorMapError> {
+    validate_vector_map_lir(plan)?;
+    let object = handle.validate().map_err(|_| VectorMapError::NotUnique)?;
+    if object.semantic_roots.get() != 1 || object.active_borrows.get() != 0 {
+        return Err(VectorMapError::NotUnique);
+    }
+    if object.descriptor.representation != plan.representation {
+        return Err(VectorMapError::RepresentationMismatch);
+    }
+    let context = crate::compiler::optimizer_fingerprint::PlanningSemanticContextFingerprint::new(
+        &handle.artifact.target,
+        crate::compiler::evidence::EvidencePolicy::Certified,
+        crate::compiler::optimizer_fingerprint::FloatingPointOptimizationPolicy::STRICT_IEEE,
+    );
+    validate_consumed_unique_traversal_reuse(ConsumedUniqueTraversalReuseEvidence {
+        buffer: stable_vector_buffer_identity(plan.representation, object.owner_atom),
+        collection_representation: plan.representation,
+        element_representation: ElementRepresentationReuse {
+            source: handle.artifact.representation.element,
+            target: handle.artifact.representation.element,
+            source_size: 8,
+            target_size: 8,
+            source_alignment: 8,
+            target_alignment: 8,
+            source_stride: 8,
+            target_stride: 8,
+        },
+        length: object.descriptor.length,
+        capacity: object.descriptor.capacity,
+        ownership: UniqueOwnershipProof {
+            owner_atom: object.owner_atom,
+            owned_root_count: 1,
+            retained_alias_count: 0,
+            active_borrow_count: 0,
+            owner_is_consumed: true,
+        },
+        transform: UniqueElementTransformContract {
+            pure: plan.summary.pure,
+            total: plan.summary.total,
+            nontrapping: plan.summary.nontrapping,
+            allocation_neutral: plan.summary.allocation_neutral,
+            ownership_neutral: plan.summary.ownership_neutral,
+            has_managed_capture: plan.summary.managed_capture,
+        },
+        planning_context: context,
+    })
+    .map_err(|_| VectorMapError::NotUnique)
+}
+
 /// Implements `impl:TRAV-VECTOR-UNIQUE-REUSE`.
 /// Implements `impl:TRAV-VECTOR-LOOP-OWNERSHIP-VALIDATOR`.
 /// Requirements: `TRAV-VECTOR-UNIQUE-REUSE-001`,
@@ -702,7 +805,7 @@ pub fn execute_consumed_vector_i64_map_native(
         crate::compiler::optimizer_fingerprint::FloatingPointOptimizationPolicy::STRICT_IEEE,
     );
     let reuse = validate_consumed_unique_traversal_reuse(ConsumedUniqueTraversalReuseEvidence {
-        buffer: StableBufferIdentity(plan.representation.0),
+        buffer: stable_vector_buffer_identity(plan.representation, owner_atom),
         collection_representation: plan.representation,
         element_representation: ElementRepresentationReuse {
             source: consumed.artifact.representation.element,

@@ -662,3 +662,11 @@ loop backedge and erased before Cranelift emission; actual backend load/store
 side effects retain their normal semantics. A traversal-specific load is
 authorized only by the canonical cursor/length loop, leaving one loop condition
 and no redundant per-element bounds checks.
+
+Live vector fusion recognizes only two certified consumed-reuse maps over the
+same `Functor<Vector>` model, exact map operation, `Vector<I64>`
+representation, and allocation-neutral traversal protocol. It generates the
+original two-pass and fused one-pass candidates, independently replays the
+operational certificate, and exposes the one-unit traversal-pass reduction to
+the certified laminar selector. Both candidates preserve the same owner and
+buffer with zero map allocation points.

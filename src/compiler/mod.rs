@@ -58,6 +58,8 @@ pub mod traversal_fusion;
 pub mod unique_traversal;
 #[cfg(feature = "traversal-fusion-pilot")]
 pub mod unique_traversal_fusion;
+#[cfg(all(feature = "heap-vector-pilot", feature = "traversal-fusion-pilot"))]
+pub mod vector_fusion;
 #[cfg(feature = "heap-vector-pilot")]
 pub mod vector_i64;
 

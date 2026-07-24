@@ -21,8 +21,8 @@ pub use artifact::{
 pub use runtime::{NativeRcDescriptor, NativeRuntimeState, NormalizedOwnershipEvent};
 #[cfg(feature = "heap-vector-pilot")]
 pub use vector_kernel::{
-    NativeVectorI64Kernel, NativeVectorI64KernelAudit, NativeVectorI64Transform,
-    compile_vector_i64_kernel,
+    NativeVectorI64Kernel, NativeVectorI64KernelAudit, NativeVectorI64PrimitiveTransform,
+    NativeVectorI64Transform, compile_vector_i64_kernel,
 };
 
 use crate::lir::backend_legal::BackendLegalLirModule;

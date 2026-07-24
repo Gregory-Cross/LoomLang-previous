@@ -98,6 +98,14 @@ impl TraversalExecutionContract {
         partial_initialization: PartialInitializationPolicy::NoPartialState,
         failure_cleanup: TraversalFailureCleanup::NoInitializedState,
     };
+
+    pub const ALLOCATION_NEUTRAL_IN_PLACE: Self = Self {
+        order: TraversalOrder::LeftToRight,
+        eagerness: TraversalEagerness::Eager,
+        result_publication: ResultPublication::AfterCompleteSuccess,
+        partial_initialization: PartialInitializationPolicy::NoPartialState,
+        failure_cleanup: TraversalFailureCleanup::NoInitializedState,
+    };
 }
 
 impl Default for TraversalExecutionContract {
