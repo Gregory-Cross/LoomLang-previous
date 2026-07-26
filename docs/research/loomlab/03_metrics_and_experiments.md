@@ -115,3 +115,31 @@ dominance never collapses these dimensions into a universal scalar. Fixed and
 per-instance oracle results are reported at declared work budgets. The corpus
 hash and legacy decision work totals are regression contracts, and sealed data
 remains outside the experiment path.
+
+## Versioned structural-extremes corpus
+
+Checkpoint 3.6C is conditional on the expanded V1 decision vocabulary remaining
+`NotReady`. It introduces corpus schema V2 without mutating V1 identities,
+baselines, generators, or reports. V2 contains 200 discovery, 100 adversarial
+reserve, and 100 sealed-evaluation problems. Every partition spans all five
+registered families and sizes six through ten, so Held-Karp remains the exact
+oracle.
+
+The V2 parameter manifest deliberately covers rectilinear aspect and hull
+extremes, clustered separation and imbalance, tree path/hub/skew extremes,
+near-tree shortcut regimes, and sparse/dense/degenerate finite metrics. These
+parameters describe problem construction only; they neither name nor encode an
+expected winning decision. Generator-family labels remain research provenance
+and are unavailable to deployable predicates.
+
+Canonical problem content is disjoint within and across all V2 partitions.
+Small extreme parameterizations can occasionally collapse distinct seeds to the
+same metric, so the generator deterministically re-seeds only a colliding
+instance using a versioned collision domain and records the resolved seed in the
+parameter manifest. It never admits a duplicate or weakens partition validation.
+
+The V2 readiness audit remains diagnostic. A larger selector headroom does not
+authorize policy induction unless every existing readiness gate passes. In
+particular, missing repeated strict winners blocks induction even when an oracle
+or representation predicate improves aggregate quality. No new deployable
+metric is added merely to manufacture separability.

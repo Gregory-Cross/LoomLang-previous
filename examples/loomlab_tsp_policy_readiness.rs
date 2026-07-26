@@ -11,7 +11,10 @@ fn main() {
     let config = match profile.as_str() {
         "smoke" => TspCorpusConfig::ci_smoke(),
         "research" => TspCorpusConfig::research_baseline(),
-        other => panic!("unsupported profile `{other}`; expected smoke or research"),
+        "structural-v2" => TspCorpusConfig::structural_extremes_v2(),
+        other => {
+            panic!("unsupported profile `{other}`; expected smoke, research, or structural-v2")
+        }
     };
     let report = build_policy_induction_readiness_report(&config)
         .expect("deterministic policy-induction readiness report");

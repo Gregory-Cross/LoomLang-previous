@@ -1461,3 +1461,36 @@ spec = "docs/research/loomlab/03_metrics_and_experiments.md#selector-headroom-an
 implementations = ["impl:LAB-POLICY-READINESS-AUDIT"]
 validators = ["impl:LAB-POLICY-READINESS-AUDIT"]
 tests = ["research_headroom_report_names_the_three_known_oracle_exceptions_exactly"]
+
+[[requirement]]
+id = "LAB-TSP-CORPUS-V2-001"
+title = "Structural-extremes corpus V2 is versioned, canonical, and partition-disjoint"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#versioned-structural-extremes-corpus"
+implementations = ["impl:LAB-TSP-CORPUS-V2"]
+validators = ["impl:LAB-TSP-CORPUS-PARTITION-VALIDATOR"]
+tests = ["structural_extremes_v2_is_versioned_disjoint_and_preserves_v1"]
+
+[[requirement]]
+id = "LAB-TSP-STRUCTURAL-EXTREMES-001"
+title = "TSP structural extremes vary grounded generator parameters without expected-winner labels"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#versioned-structural-extremes-corpus"
+implementations = ["impl:LAB-TSP-STRUCTURAL-EXTREMES"]
+validators = ["impl:LAB-TSP-CORPUS-V2"]
+tests = ["structural_extremes_v2_is_versioned_disjoint_and_preserves_v1"]
+
+[[requirement]]
+id = "LAB-TSP-CORPUS-V1-PRESERVATION-001"
+title = "Adding corpus V2 preserves the exact V1 corpus identity and decision audit"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#versioned-structural-extremes-corpus"
+implementations = ["impl:LAB-TSP-CORPUS-V2"]
+validators = ["impl:LAB-POLICY-READINESS-AUDIT"]
+tests = [
+    "grounded_decision_vocabulary_is_valid_and_preserves_the_v1_corpus",
+    "structural_extremes_v2_readiness_is_deterministic_and_blocks_induction",
+]

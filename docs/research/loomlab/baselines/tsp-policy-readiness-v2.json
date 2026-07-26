@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "update_reason": "Add Checkpoint 3.6C structural-extremes V2 corpus",
+  "report_sha256": "28d9c757807fdbd20d08adc82add31d57eb49f30c8dc439a1632d1e6d7603194",
+  "semantic": {
+    "adapter_rejection_total": 120,
+    "admitted_view_total": 1280,
+    "adversarial_corpus_hash": [
+      3449077767772797497,
+      10992911494841743824,
+      7898874033067961475,
+      6097060247812173783
+    ],
+    "adversarial_instances": 100,
+    "best_fixed_decision": "multi_start_nearest_neighbor_then_two_opt",
+    "deployable_metric_count": 9,
+    "discovery_corpus_hash": [
+      9333075452907311998,
+      3199342607590174245,
+      9003193602097182356,
+      14528462381233452204
+    ],
+    "discovery_instances": 200,
+    "exact_cross_check_count": 85,
+    "heuristic_validity_count": 2400,
+    "ordinary_fixpoint_count": 200,
+    "readiness": {
+      "reasons": [
+        "insufficient_repeated_decision_heterogeneity"
+      ],
+      "status": "not_ready"
+    },
+    "report_schema_version": 2,
+    "sealed_corpus_hash": [
+      10956350296752263469,
+      12593420677531221770,
+      14227628191300471663,
+      6798054468498376991
+    ],
+    "sealed_instances": 100,
+    "selector_headroom": {
+      "fixed_cost": {
+        "allocations": 200,
+        "decision_work": 54748,
+        "maximum_regret": {
+          "excess_cost": 112,
+          "optimal_cost": 1138
+        },
+        "metric_work": 0,
+        "normalized_regret": {
+          "denominator_hex": "36a0e6ae5fa29130a84d5fd954e7fdb8a8a69c8e3d7914eccdf4e8c8b63a7182f3c12636bb1ac27c2b2a889f777f931b0eba5f50fa08271eead1176f7e7778110881c96035e7b7ba6d0d91e719198c85e62c42b127d997a1d8bcb085431f5423da3be9ae8433883a1566b34622e66dbb8febf13f35c3d5489e7eb688d57fe8450f0012999c9cf10294753671a431c691fa9ab9816be7737c7ffc9890518dfc1612517912393d3262bb25ea28aa69896487cbb23ffd1aa89af52989d000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "numerator_hex": "10ab6fc62c1371a22629b6b662ab40ad4abbe8aac982aaf7654d5145c8c5ac721a1bb92285d40942501dba63206504135f1ecb659579bcf460574d1b64c50db4b164dcd81a807d3f58798a3bfcacafc74c07ab2252d7b29b23ce2c1ec34706ce048ea9b1345085d7791fca1c6ba181965c5d742ac0c27b1d8f65480a9635ac7d050edd99930a74c0eceaf1f645c88bddc38872b681ce83a3ec2e0c30f8367975f343b0c795b9eb186e92c1f46120ec547064150829df38b07f1189fc00000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "sample_count": 200
+        },
+        "peak_bytes": 20,
+        "representation_work": 0
+      },
+      "instances_strictly_improved": 9,
+      "selected_cost": {
+        "allocations": 200,
+        "decision_work": 10316,
+        "maximum_regret": {
+          "excess_cost": 6,
+          "optimal_cost": 1062
+        },
+        "metric_work": 0,
+        "normalized_regret": {
+          "denominator_hex": "36a0e6ae5fa29130a84d5fd954e7fdb8a8a69c8e3d7914eccdf4e8c8b63a7182f3c12636bb1ac27c2b2a889f777f931b0eba5f50fa08271eead1176f7e7778110881c96035e7b7ba6d0d91e719198c85e62c42b127d997a1d8bcb085431f5423da3be9ae8433883a1566b34622e66dbb8febf13f35c3d5489e7eb688d57fe8450f0012999c9cf10294753671a431c691fa9ab9816be7737c7ffc9890518dfc1612517912393d3262bb25ea28aa69896487cbb23ffd1aa89af52989d000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "numerator_hex": "4f02bfe681a4415c11cb07035f526d849192f6ade818b4aeb911398a6e40479c225b55a47dfb503fe1de0f5d3d776e12e2ae190b89727b1cce8f519fcf7ff4868e792ed377e873502a0529cd8534dc992a318d4b6f2676112254e261487e4e4de36974b132e9a0dedaf9c7fd4df50ca15b015cec0e1f93ef8a1df533d3e2f07b05c92506ab8da7c9e0d7cf7786ca295269027e8fcbcb236a4e151c4bab7805e8f6560471230ebf791a3f83d87731f38d0f9d35e02a181804471ad000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "sample_count": 200
+        },
+        "peak_bytes": 20,
+        "representation_work": 85
+      },
+      "strictly_better": true
+    },
+    "semantic_hash": [
+      10874475335991077232,
+      15711448495563627315,
+      8245652175850257782,
+      2998829201490106686
+    ]
+  }
+}

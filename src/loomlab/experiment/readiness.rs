@@ -13,9 +13,9 @@ use crate::loomlab::tsp::{
     DecisionOperatorDescriptor, ExactTspError, RepresentationSearchBudget, TspCorpus,
     TspCorpusConfig, TspDecisionOperator, TspGenerationParameters, TspInstanceFamily,
     construct_tsp_representation_graph, decision_operator_descriptors, decision_vocabulary_hash,
-    exhaustive_tsp, generate_corpus, generate_research_corpora, held_karp,
-    observe_deployable_metrics_with_acquisition, run_grounded_heuristic,
-    validate_tsp_representation_result,
+    exhaustive_tsp, generate_corpus, generate_research_corpora,
+    generate_structural_extreme_corpora_v2, held_karp, observe_deployable_metrics_with_acquisition,
+    run_grounded_heuristic, validate_tsp_representation_result,
 };
 use serde::Serialize;
 use std::cmp::Ordering;
@@ -587,18 +587,23 @@ impl BigUnsigned {
 pub fn build_policy_induction_readiness_report(
     config: &TspCorpusConfig,
 ) -> Result<PolicyInductionReadinessReport, ExactTspError> {
-    let (discovery, adversarial, sealed) =
-        if config.profile == crate::loomlab::tsp::CorpusProfile::ResearchBaseline {
+    let (discovery, adversarial, sealed) = match config.profile {
+        crate::loomlab::tsp::CorpusProfile::ResearchBaseline => {
             let [discovery, adversarial, sealed] =
                 generate_research_corpora().map_err(|_| ExactTspError::InvalidCorpus)?;
             (discovery, adversarial, sealed)
-        } else {
-            (
-                generate_corpus(config, CorpusPartition::Discovery),
-                generate_corpus(config, CorpusPartition::Adversarial),
-                generate_corpus(config, CorpusPartition::SealedEvaluation),
-            )
-        };
+        }
+        crate::loomlab::tsp::CorpusProfile::StructuralExtremesV2 => {
+            let [discovery, adversarial, sealed] = generate_structural_extreme_corpora_v2()
+                .map_err(|_| ExactTspError::InvalidCorpus)?;
+            (discovery, adversarial, sealed)
+        }
+        crate::loomlab::tsp::CorpusProfile::CiSmoke => (
+            generate_corpus(config, CorpusPartition::Discovery),
+            generate_corpus(config, CorpusPartition::Adversarial),
+            generate_corpus(config, CorpusPartition::SealedEvaluation),
+        ),
+    };
     let knowledge = CuratedTspKnowledgeSource::new(false);
     let mut audits = Vec::with_capacity(discovery.instances.len());
     let mut exact_cross_check_count = 0;
@@ -2247,5 +2252,29 @@ mod tests {
             };
             assert_eq!(profile.deterministic_work, WorkUnits(expected_work));
         }
+    }
+
+    #[test]
+    fn structural_extremes_v2_readiness_is_deterministic_and_blocks_induction() {
+        let config = TspCorpusConfig::structural_extremes_v2();
+        let first = build_policy_induction_readiness_report(&config).unwrap();
+        let second = build_policy_induction_readiness_report(&config).unwrap();
+        assert_eq!(first.semantic_hash, second.semantic_hash);
+        assert_eq!(first.discovery_corpus, second.discovery_corpus);
+        assert_eq!(first.instance_audits, second.instance_audits);
+        assert_eq!(first.discovery_corpus.schema_version, 2);
+        assert_eq!(first.discovery_corpus.instance_count, 200);
+        assert_eq!(
+            first.selector_headroom_detail.strict_improvement_instances,
+            9
+        );
+        assert_eq!(first.selector_headroom_detail.total_absolute_gain, 190);
+        assert_eq!(
+            first.readiness,
+            PolicyInductionReadiness::NotReady {
+                reasons: vec![ReadinessFailure::InsufficientRepeatedDecisionHeterogeneity]
+                    .into_boxed_slice(),
+            }
+        );
     }
 }
