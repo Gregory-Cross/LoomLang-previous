@@ -1,0 +1,502 @@
+use crate::loomlab::error::RepresentationError;
+use crate::loomlab::fingerprint::{StableArtifactHash, StableProblemHash, StableWitnessHash};
+use crate::loomlab::representation::*;
+use crate::loomlab::tsp::catalog::*;
+use serde::Serialize;
+use std::collections::{BTreeSet, VecDeque};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug)]
+pub struct RepresentationSearchBudget {
+    pub max_views: usize,
+    pub max_edges: usize,
+    pub max_adapter_executions: usize,
+    pub max_depth: usize,
+    pub optional_elapsed_limit: Option<Duration>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AcquisitionTrace {
+    pub adapter: String,
+    pub source_schema: String,
+    pub target_schema: Option<String>,
+    pub published: bool,
+}
+
+pub struct RepresentationSearchResult {
+    pub graph: RepresentationGraph,
+    pub artifacts: TspArtifactStore,
+    pub stop_reason: RepresentationSearchStopReason,
+    pub adapter_executions: usize,
+    pub acquisition_traces: Vec<AcquisitionTrace>,
+}
+
+#[derive(Clone, Debug)]
+pub struct DeterministicTspInstance {
+    pub matrix: SymmetricDistanceMatrix,
+    pub rectilinear_points: Option<RectilinearPointConfiguration>,
+}
+
+impl DeterministicTspInstance {
+    pub fn rectilinear(seed: u64, city_count: usize) -> Self {
+        assert!((6..=10).contains(&city_count));
+        let mut state = seed;
+        let mut points = Vec::new();
+        for index in 0..city_count {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let x = ((state >> 24) % 101) as i64 + (index as i64 % 3) * 17;
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let y = ((state >> 24) % 101) as i64 + (index as i64 / 3) * 13;
+            points.push(RectilinearPoint { x, y });
+        }
+        let points = RectilinearPointConfiguration {
+            content_hash: hash_points(&points),
+            points: points.into_boxed_slice(),
+        };
+        let matrix = matrix_from_rectilinear_points(&points).expect("bounded L1 instance");
+        Self {
+            matrix,
+            rectilinear_points: Some(points),
+        }
+    }
+
+    pub fn from_upper_triangle(city_count: u16, upper_triangle: Vec<u64>) -> Self {
+        let content_hash = hash_matrix(city_count, &upper_triangle);
+        Self {
+            matrix: SymmetricDistanceMatrix {
+                city_count,
+                upper_triangle: upper_triangle.into_boxed_slice(),
+                content_hash,
+            },
+            rectilinear_points: None,
+        }
+    }
+}
+
+/// Implements `impl:LAB-TSP-SRE`.
+pub fn construct_tsp_representation_graph(
+    instance: DeterministicTspInstance,
+    knowledge: &CuratedTspKnowledgeSource,
+    budget: RepresentationSearchBudget,
+) -> Result<RepresentationSearchResult, RepresentationError> {
+    let mut store = TspArtifactStore::default();
+    let points_id = instance
+        .rectilinear_points
+        .map(|points| store.rectilinear_points.push(points));
+    let matrix_hash = instance.matrix.content_hash;
+    let city_count = instance.matrix.city_count;
+    let matrix_id = store.distance_matrices.push(instance.matrix);
+    let mut problem_writer = crate::loomlab::fingerprint::writer("loom.lab.tsp.problem");
+    matrix_hash.0.write_canonical(&mut problem_writer);
+    let problem_hash = StableProblemHash(problem_writer.finish());
+    let problem_artifact_hash = StableArtifactHash(problem_hash.0);
+    let problem_id = store.problems.push(TspProblemArtifact {
+        city_count,
+        distance_matrix: matrix_id,
+        rectilinear_points: points_id,
+        content_hash: problem_artifact_hash,
+    });
+    let descriptor = OptimizationProblemDescriptor {
+        family: knowledge.family,
+        family_fingerprint: knowledge.family_fingerprint,
+        instance_hash: problem_hash,
+        instance_schema: knowledge.schemas.problem,
+        instance_schema_fingerprint: knowledge.schema_fingerprint(knowledge.schemas.problem),
+        feasible_solution_schema: knowledge.schemas.tour_space,
+        feasible_solution_schema_fingerprint: knowledge
+            .schema_fingerprint(knowledge.schemas.tour_space),
+        objective: ObjectiveDefinition::MinimizeTourCost,
+    };
+    let mut graph = RepresentationGraph::new(descriptor);
+    let root_admission = RepresentationAdmission::Admitted {
+        evidence: RepresentationEvidence::ConstructionChecked,
+    };
+    let root_hash = RepresentationInstance::canonical_hash(
+        knowledge.schema_fingerprint(knowledge.schemas.problem),
+        problem_artifact_hash,
+        &root_admission,
+    );
+    let graph_budget = RepresentationGraphBudget {
+        max_views: budget.max_views,
+        max_edges: budget.max_edges,
+    };
+    let (root, _) = graph
+        .insert_view(
+            RepresentationInstance {
+                schema: knowledge.schemas.problem,
+                schema_fingerprint: knowledge.schema_fingerprint(knowledge.schemas.problem),
+                artifact: RepresentationArtifactRef::TspProblem(problem_id),
+                artifact_hash: problem_artifact_hash,
+                stable_hash: root_hash,
+                admission: root_admission,
+                provenance: RepresentationProvenance::root(),
+            },
+            graph_budget,
+        )
+        .map_err(|_| RepresentationError::AdapterValidation {
+            adapter: CuratedTspAdapter::ProblemToDistanceMatrix.stable_fingerprint(),
+            reason: "root view exceeds budget".into(),
+        })?;
+
+    let started = Instant::now();
+    let mut queue = VecDeque::from([(root, 0_usize)]);
+    let mut executed = BTreeSet::new();
+    let mut executions = 0_usize;
+    let mut traces = Vec::new();
+    let mut stop = RepresentationSearchStopReason::Complete;
+    while let Some((source_id, depth)) = queue.pop_front() {
+        if depth >= budget.max_depth {
+            if !knowledge
+                .outgoing_adapters(graph.views[source_id].schema)
+                .is_empty()
+            {
+                stop = RepresentationSearchStopReason::DepthBudgetReached;
+            }
+            continue;
+        }
+        let mut adapters = knowledge
+            .outgoing_adapters(graph.views[source_id].schema)
+            .to_vec();
+        adapters.sort_unstable_by_key(|adapter| adapter.stable_fingerprint());
+        for adapter in adapters {
+            if executions >= budget.max_adapter_executions {
+                stop = RepresentationSearchStopReason::AdapterExecutionBudgetReached;
+                break;
+            }
+            if budget
+                .optional_elapsed_limit
+                .is_some_and(|limit| started.elapsed() >= limit)
+            {
+                stop = RepresentationSearchStopReason::ElapsedLimitReached;
+                break;
+            }
+            let source_hash = graph.views[source_id].stable_hash;
+            if !executed.insert((source_hash, adapter.stable_fingerprint())) {
+                continue;
+            }
+            executions += 1;
+            let source_schema = graph.views[source_id].schema;
+            let source_artifact = graph.views[source_id].artifact;
+            let source_schema_name = knowledge.catalog.schemas[source_schema].name.clone();
+            let store_before = store.clone();
+            let counts = artifact_counts(&store_before);
+            let output = execute_curated_adapter(
+                adapter,
+                &knowledge.catalog.schemas[source_schema],
+                source_artifact,
+                &mut store,
+                knowledge,
+            )?;
+            let Some(output) = output else {
+                debug_assert_eq!(artifact_counts(&store), counts);
+                traces.push(AcquisitionTrace {
+                    adapter: adapter.name().into(),
+                    source_schema: source_schema_name,
+                    target_schema: None,
+                    published: false,
+                });
+                continue;
+            };
+            if graph.views.len() >= budget.max_views {
+                stop = RepresentationSearchStopReason::ViewBudgetReached;
+                store = store_before;
+                break;
+            }
+            if graph.edges.len() >= budget.max_edges {
+                stop = RepresentationSearchStopReason::EdgeBudgetReached;
+                store = store_before;
+                break;
+            }
+            let target_schema = &knowledge.catalog.schemas[output.target_schema];
+            validate_schema_artifact_kind(target_schema, output.artifact)?;
+            let stable_hash = RepresentationInstance::canonical_hash(
+                target_schema.stable_id,
+                output.artifact_hash,
+                &output.admission,
+            );
+            let provenance = RepresentationProvenance {
+                adapter: Some(knowledge.adapter_id(adapter)),
+                adapter_fingerprint: Some(adapter.stable_fingerprint()),
+                parents: Box::new([source_hash]),
+                inputs: Box::new([ProvenanceInput {
+                    kind: ProvenanceInputKind::CatalogDeclaration,
+                    fingerprint: StableWitnessHash(adapter.stable_fingerprint().0),
+                }]),
+            };
+            let (target_id, inserted) = graph
+                .insert_view(
+                    RepresentationInstance {
+                        schema: output.target_schema,
+                        schema_fingerprint: target_schema.stable_id,
+                        artifact: output.artifact,
+                        artifact_hash: output.artifact_hash,
+                        stable_hash,
+                        admission: output.admission,
+                        provenance,
+                    },
+                    graph_budget,
+                )
+                .map_err(|_| RepresentationError::AdapterValidation {
+                    adapter: adapter.stable_fingerprint(),
+                    reason: "view budget reached".into(),
+                })?;
+            let edge = RepresentationEdge {
+                source: source_id,
+                target: target_id,
+                source_hash,
+                target_hash: graph.views[target_id].stable_hash,
+                adapter: knowledge.adapter_id(adapter),
+                adapter_fingerprint: adapter.stable_fingerprint(),
+                relation: output.relation,
+                witness: output.witness,
+            };
+            graph.insert_edge(edge, graph_budget)?;
+            traces.push(AcquisitionTrace {
+                adapter: adapter.name().into(),
+                source_schema: source_schema_name,
+                target_schema: Some(target_schema.name.clone()),
+                published: true,
+            });
+            if inserted {
+                queue.push_back((target_id, depth + 1));
+            } else {
+                store = store_before;
+            }
+        }
+        if stop != RepresentationSearchStopReason::Complete {
+            break;
+        }
+    }
+    graph.validate()?;
+    Ok(RepresentationSearchResult {
+        graph,
+        artifacts: store,
+        stop_reason: stop,
+        adapter_executions: executions,
+        acquisition_traces: traces,
+    })
+}
+
+/// Implements `impl:LAB-TSP-SRE-VALIDATOR`.
+pub fn validate_tsp_representation_result(
+    result: &RepresentationSearchResult,
+    knowledge: &CuratedTspKnowledgeSource,
+) -> Result<(), RepresentationError> {
+    result.graph.validate()?;
+    for view in result.graph.views.values() {
+        let schema = knowledge
+            .schema(view.schema)
+            .ok_or(RepresentationError::MissingEndpoint)?;
+        validate_schema_artifact_kind(schema, view.artifact)?;
+        if result.artifacts.artifact_hash(view.artifact) != Some(view.artifact_hash) {
+            return Err(RepresentationError::InvalidStableFingerprint);
+        }
+    }
+    Ok(())
+}
+
+fn artifact_counts(store: &TspArtifactStore) -> [usize; 6] {
+    [
+        store.problems.len(),
+        store.distance_matrices.len(),
+        store.weighted_graphs.len(),
+        store.rectilinear_points.len(),
+        store.minimum_spanning_trees.len(),
+        store.tour_spaces.len(),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn budget() -> RepresentationSearchBudget {
+        RepresentationSearchBudget {
+            max_views: 16,
+            max_edges: 24,
+            max_adapter_executions: 32,
+            max_depth: 6,
+            optional_elapsed_limit: None,
+        }
+    }
+
+    #[test]
+    fn curated_tsp_graph_is_deterministic_and_carries_distinct_shared_metric_view() {
+        let instance = DeterministicTspInstance::rectilinear(7, 8);
+        let forward = construct_tsp_representation_graph(
+            instance.clone(),
+            &CuratedTspKnowledgeSource::new(false),
+            budget(),
+        )
+        .unwrap();
+        let reverse = construct_tsp_representation_graph(
+            instance,
+            &CuratedTspKnowledgeSource::new(true),
+            budget(),
+        )
+        .unwrap();
+        assert_eq!(forward.graph.stable_hash(), reverse.graph.stable_hash());
+        let knowledge = CuratedTspKnowledgeSource::new(false);
+        let matrix = forward
+            .graph
+            .views
+            .values()
+            .find(|view| {
+                view.schema_fingerprint == knowledge.schema_fingerprint(knowledge.schemas.matrix)
+            })
+            .unwrap();
+        let metric = forward
+            .graph
+            .views
+            .values()
+            .find(|view| {
+                view.schema_fingerprint == knowledge.schema_fingerprint(knowledge.schemas.metric)
+            })
+            .unwrap();
+        assert_eq!(matrix.artifact_hash, metric.artifact_hash);
+        assert_ne!(matrix.stable_hash, metric.stable_hash);
+    }
+
+    #[test]
+    fn matrix_graph_round_trip_and_rectilinear_l1_are_exact() {
+        let instance = DeterministicTspInstance::rectilinear(11, 6);
+        let matrix = instance.matrix.clone();
+        let graph = graph_from_matrix(&matrix);
+        let round_trip = matrix_from_graph(&graph).unwrap();
+        assert_eq!(matrix.upper_triangle, round_trip.upper_triangle);
+        assert_eq!(matrix.content_hash, round_trip.content_hash);
+        assert_eq!(
+            matrix_distance(&matrix, 0, 1),
+            matrix_distance(&round_trip, 0, 1)
+        );
+    }
+
+    #[test]
+    fn metric_enrichment_rejects_triangle_violation_without_publication() {
+        let knowledge = CuratedTspKnowledgeSource::new(false);
+        let instance = DeterministicTspInstance::from_upper_triangle(3, vec![1, 9, 1]);
+        assert!(!is_finite_metric(&instance.matrix));
+        let result = construct_tsp_representation_graph(instance, &knowledge, budget()).unwrap();
+        assert!(
+            result
+                .graph
+                .views
+                .values()
+                .all(|view| view.schema_fingerprint
+                    != knowledge.schema_fingerprint(knowledge.schemas.metric))
+        );
+    }
+
+    #[test]
+    fn mst_is_derived_and_names_forgotten_tsp_constraints() {
+        let knowledge = CuratedTspKnowledgeSource::new(false);
+        let result = construct_tsp_representation_graph(
+            DeterministicTspInstance::rectilinear(3, 7),
+            &knowledge,
+            budget(),
+        )
+        .unwrap();
+        let edge = result
+            .graph
+            .edges
+            .values()
+            .find(|edge| {
+                result.graph.views[edge.target].schema_fingerprint
+                    == knowledge.schema_fingerprint(knowledge.schemas.mst)
+            })
+            .unwrap();
+        let RepresentationRelation::DerivedView {
+            forgotten_constraints,
+            ..
+        } = &edge.relation
+        else {
+            panic!("MST must remain derived")
+        };
+        assert_eq!(forgotten_constraints.len(), 3);
+        assert!(
+            forgotten_constraints
+                .iter()
+                .any(|(_, name)| name == "single-cycle-feasibility")
+        );
+    }
+
+    #[test]
+    fn tour_space_is_not_an_instance_isomorphism() {
+        let knowledge = CuratedTspKnowledgeSource::new(false);
+        let result = construct_tsp_representation_graph(
+            DeterministicTspInstance::rectilinear(4, 6),
+            &knowledge,
+            budget(),
+        )
+        .unwrap();
+        let edge = result
+            .graph
+            .edges
+            .values()
+            .find(|edge| {
+                result.graph.views[edge.target].schema_fingerprint
+                    == knowledge.schema_fingerprint(knowledge.schemas.tour_space)
+            })
+            .unwrap();
+        assert!(matches!(
+            edge.relation,
+            RepresentationRelation::SolutionSpaceView { .. }
+        ));
+    }
+
+    #[test]
+    fn depth_and_view_limits_return_valid_partial_graphs() {
+        let knowledge = CuratedTspKnowledgeSource::new(false);
+        let limited = RepresentationSearchBudget {
+            max_views: 2,
+            max_edges: 8,
+            max_adapter_executions: 8,
+            max_depth: 1,
+            optional_elapsed_limit: None,
+        };
+        let result = construct_tsp_representation_graph(
+            DeterministicTspInstance::rectilinear(5, 6),
+            &knowledge,
+            limited,
+        )
+        .unwrap();
+        assert!(matches!(
+            result.stop_reason,
+            RepresentationSearchStopReason::ViewBudgetReached
+                | RepresentationSearchStopReason::DepthBudgetReached
+        ));
+        result.graph.validate().unwrap();
+    }
+
+    #[test]
+    fn typed_adapter_mismatch_fails_before_mutating_store() {
+        let knowledge = CuratedTspKnowledgeSource::new(false);
+        let mut store = TspArtifactStore::default();
+        let points = vec![
+            RectilinearPoint { x: 0, y: 0 },
+            RectilinearPoint { x: 1, y: 1 },
+        ];
+        let id = store
+            .rectilinear_points
+            .push(RectilinearPointConfiguration {
+                content_hash: hash_points(&points),
+                points: points.into_boxed_slice(),
+            });
+        let before = artifact_counts(&store);
+        assert!(
+            execute_curated_adapter(
+                CuratedTspAdapter::WeightedGraphToMst,
+                &knowledge.catalog.schemas[knowledge.schemas.graph],
+                RepresentationArtifactRef::RectilinearPoints(id),
+                &mut store,
+                &knowledge
+            )
+            .is_err()
+        );
+        assert_eq!(artifact_counts(&store), before);
+    }
+}

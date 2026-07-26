@@ -1165,3 +1165,46 @@ spec = "docs/research/loomlab/02_evidence_and_trust.md#representation-evidence-a
 implementations = ["impl:LAB-REP-ACQUISITION"]
 validators = ["impl:LAB-REP-ACQUISITION-VALIDATOR"]
 tests = ["acquisition_costs_do_not_require_unsupported_complexity_claims"]
+
+[[requirement]]
+id = "LAB-TSP-CATALOG-001"
+title = "The TSP pilot uses a deterministic curated semantic schema and adapter catalog"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/01_representation_graph.md#curated-integer-tsp-pilot"
+implementations = ["impl:LAB-TSP-CATALOG"]
+validators = ["impl:LAB-TSP-CATALOG-VALIDATOR"]
+tests = ["curated_tsp_graph_is_deterministic_and_carries_distinct_shared_metric_view"]
+
+[[requirement]]
+id = "LAB-TSP-SRE-001"
+title = "Bounded stable adapter expansion constructs a valid partial TSP RepresentationGraph"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/01_representation_graph.md#curated-integer-tsp-pilot"
+implementations = ["impl:LAB-TSP-SRE"]
+validators = ["impl:LAB-TSP-SRE-VALIDATOR"]
+tests = ["depth_and_view_limits_return_valid_partial_graphs"]
+
+[[requirement]]
+id = "LAB-TSP-TYPED-ADAPTER-001"
+title = "Curated adapters use closed Rust-typed dispatch and transactional publication"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/00_grounded_scope.md#rust-implementation-types-and-loom-semantics"
+implementations = ["impl:LAB-TSP-TYPED-ADAPTER"]
+validators = ["impl:LAB-TSP-TYPED-ADAPTER"]
+tests = ["typed_adapter_mismatch_fails_before_mutating_store"]
+
+[[requirement]]
+id = "LAB-TSP-METRIC-ENRICHMENT-001"
+title = "Finite metric-space admission requires exact law checking and reuses matrix storage"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/01_representation_graph.md#curated-integer-tsp-pilot"
+implementations = ["impl:LAB-TSP-METRIC-VALIDATOR"]
+validators = ["impl:LAB-TSP-METRIC-VALIDATOR"]
+tests = [
+    "metric_enrichment_rejects_triangle_violation_without_publication",
+    "curated_tsp_graph_is_deterministic_and_carries_distinct_shared_metric_view",
+]

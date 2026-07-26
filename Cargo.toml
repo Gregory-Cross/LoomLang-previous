@@ -45,3 +45,7 @@ required-features = ["laminar-matroid-pilot", "traversal-fusion-pilot"]
 [[example]]
 name = "vector_i64_benchmark"
 required-features = ["heap-vector-pilot", "laminar-matroid-pilot"]
+
+[[example]]
+name = "loomlab_tsp_representation_graph"
+required-features = ["loomlab-representation-pilot"]

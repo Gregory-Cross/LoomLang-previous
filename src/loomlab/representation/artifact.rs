@@ -46,6 +46,7 @@ impl RepresentationArtifactRef {
 pub struct TspProblemArtifact {
     pub city_count: u16,
     pub distance_matrix: DistanceMatrixArtifactId,
+    pub rectilinear_points: Option<RectilinearPointArtifactId>,
     pub content_hash: StableArtifactHash,
 }
 
@@ -97,7 +98,7 @@ pub struct TourPermutationSpace {
     pub content_hash: StableArtifactHash,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct TspArtifactStore {
     pub problems: PrimaryMap<TspProblemArtifactId, TspProblemArtifact>,
     pub distance_matrices: PrimaryMap<DistanceMatrixArtifactId, SymmetricDistanceMatrix>,

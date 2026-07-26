@@ -9,3 +9,4 @@ pub mod error;
 pub mod fingerprint;
 pub mod ids;
 pub mod representation;
+pub mod tsp;
