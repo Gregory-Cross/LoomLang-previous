@@ -92,3 +92,26 @@ a dominance audit covering unique wins, tied wins, losses, strict 2-opt changes,
 average committed refinements, worst regret, and families where it never loses.
 This checkpoint diagnoses whether selector headroom is substantive before any
 policy language is introduced.
+
+## Grounded decision-vocabulary expansion
+
+Checkpoint 3.6B holds corpus V1 and all deployable metrics fixed while adding
+three structurally distinct deterministic decisions and their independently
+validated strict 2-opt refinements. Multi-start nearest neighbor evaluates each
+city as a start. MST preorder double-tree consumes the admitted finite-metric
+and minimum-spanning-tree views. Multi-fragment shortest-link constructs a
+degree-two edge set while rejecting premature subtours.
+
+Every operator has a stable semantic identity, exact required representation
+schemas, a reuse-scoped acquisition plan, deterministic work model, Hamiltonian
+cycle contract, metric precondition, and optional refinement contract. The MST
+operator consumes the SRE-produced artifact; it does not recompute a private
+tree. The empirical two-times-optimum check is corpus validation, not a formal
+proof of the standard double-tree bound.
+
+The decision-vocabulary audit retains exact quality and separate representation,
+metric, decision-work, allocation, and peak-memory dimensions. Pairwise Pareto
+dominance never collapses these dimensions into a universal scalar. Fixed and
+per-instance oracle results are reported at declared work budgets. The corpus
+hash and legacy decision work totals are regression contracts, and sealed data
+remains outside the experiment path.

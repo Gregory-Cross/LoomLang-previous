@@ -11,6 +11,10 @@ pub enum ExactTspError {
     InvalidTour,
     #[error("2-opt refinement trace violates its strict-improvement contract")]
     InvalidRefinementTrace,
+    #[error("decision operator requires a certified representation that was not supplied")]
+    MissingDecisionRepresentation,
+    #[error("decision operator trace violates its deterministic semantic contract")]
+    InvalidDecisionTrace,
     #[error("LoomLab corpus or audit invariant failed")]
     InvalidCorpus,
 }

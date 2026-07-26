@@ -1,6 +1,7 @@
 use crate::loomlab::fingerprint::{
-    StableCorpusHash, StableObservationDomainHash, StableProblemHash, StableReadinessReportHash,
-    StableRepresentationGraphHash, StableRepresentationSchemaFingerprint, semantic_identity,
+    StableCorpusHash, StableDecisionVocabularyHash, StableObservationDomainHash, StableProblemHash,
+    StableReadinessReportHash, StableRepresentationGraphHash,
+    StableRepresentationSchemaFingerprint, semantic_identity,
 };
 use crate::loomlab::metrics::{
     ExactMetricValue, ExactRatio, ExactRegret, MetricAcquisitionReport, MetricAvailability,
@@ -8,11 +9,13 @@ use crate::loomlab::metrics::{
 };
 use crate::loomlab::representation::{RepresentationArtifactRef, RepresentationSearchStopReason};
 use crate::loomlab::tsp::{
-    CorpusIdentity, CorpusPartition, CuratedTspKnowledgeSource, ExactTspError,
-    RepresentationSearchBudget, TspCorpus, TspCorpusConfig, TspDecisionOperator,
-    TspGenerationParameters, TspInstanceFamily, construct_tsp_representation_graph, exhaustive_tsp,
-    generate_corpus, generate_research_corpora, held_karp,
-    observe_deployable_metrics_with_acquisition, run_heuristic, validate_tsp_representation_result,
+    CorpusIdentity, CorpusPartition, CuratedTspKnowledgeSource, DecisionConstructionTrace,
+    DecisionOperatorDescriptor, ExactTspError, RepresentationSearchBudget, TspCorpus,
+    TspCorpusConfig, TspDecisionOperator, TspGenerationParameters, TspInstanceFamily,
+    construct_tsp_representation_graph, decision_operator_descriptors, decision_vocabulary_hash,
+    exhaustive_tsp, generate_corpus, generate_research_corpora, held_karp,
+    observe_deployable_metrics_with_acquisition, run_grounded_heuristic,
+    validate_tsp_representation_result,
 };
 use serde::Serialize;
 use std::cmp::Ordering;
@@ -20,6 +23,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const READINESS_REPORT_SCHEMA_VERSION: u32 = 2;
 pub const BUDGET_CONSTRAINED_ORACLE_WORK_LIMIT: WorkUnits = WorkUnits(2_048);
+pub const DECISION_VOCABULARY_WORK_BUDGETS: [WorkUnits; 3] =
+    [WorkUnits(64), WorkUnits(256), WorkUnits(2_048)];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TspDecisionEvaluation {
@@ -30,11 +35,14 @@ pub struct TspDecisionEvaluation {
     pub normalized_regret: ExactRegret,
     pub approximation_ratio: ExactRatio,
     pub deterministic_work: WorkUnits,
+    pub representation_work: WorkUnits,
+    pub metric_work: WorkUnits,
     pub allocations: u64,
     pub peak_bytes: u64,
     pub decision_rank: u16,
     pub tied_for_best: bool,
     pub strict_best: bool,
+    pub construction_trace: DecisionConstructionTrace,
     pub two_opt: Option<TwoOptAuditSummary>,
 }
 
@@ -190,7 +198,10 @@ pub struct SelectorDecisionTrace {
     pub operator: TspDecisionOperator,
     pub tour_cost: u64,
     pub deterministic_work: WorkUnits,
+    pub representation_work: WorkUnits,
+    pub metric_work: WorkUnits,
     pub allocations: u64,
+    pub construction_trace: DecisionConstructionTrace,
     pub two_opt: Option<TwoOptAuditSummary>,
 }
 
@@ -262,6 +273,55 @@ pub struct BudgetConstrainedOracle {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BudgetedDecisionResult {
+    pub max_work_per_instance: WorkUnits,
+    pub decision: Option<TspDecisionOperator>,
+    pub outcome: Option<AggregateDecisionCost>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BudgetedOracleOutcome {
+    pub max_work_per_instance: WorkUnits,
+    pub feasible_instances: usize,
+    pub outcome: AggregateDecisionCost,
+    pub improves_over_best_fixed_quality: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DecisionWinProfile {
+    pub decision: TspDecisionOperator,
+    pub strict_wins: usize,
+    pub tied_wins: usize,
+    pub losses: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PairwiseDecisionDominance {
+    pub left: TspDecisionOperator,
+    pub right: TspDecisionOperator,
+    pub left_quality_wins: usize,
+    pub right_quality_wins: usize,
+    pub quality_ties: usize,
+    pub left_pareto_dominates: usize,
+    pub right_pareto_dominates: usize,
+    pub incomparable: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DecisionVocabularyAudit {
+    pub corpus_hash: StableCorpusHash,
+    pub decision_vocabulary_hash: StableDecisionVocabularyHash,
+    pub descriptors: Box<[DecisionOperatorDescriptor]>,
+    pub decision_profiles: Box<[HeuristicProfile]>,
+    pub best_fixed_quality_decision: TspDecisionOperator,
+    pub best_fixed_budgeted_decisions: Box<[BudgetedDecisionResult]>,
+    pub quality_oracle: AggregateDecisionCost,
+    pub budgeted_oracles: Box<[BudgetedOracleOutcome]>,
+    pub strict_winner_distribution: Box<[DecisionWinProfile]>,
+    pub pairwise_dominance: Box<[PairwiseDecisionDominance]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReadinessPredicate {
     HasRepresentation {
@@ -275,6 +335,8 @@ pub struct PartitionSignal {
     pub predicate: ReadinessPredicate,
     pub left_support: usize,
     pub right_support: usize,
+    pub left_city_sizes: Box<[usize]>,
+    pub right_city_sizes: Box<[usize]>,
     pub left_best_decision: TspDecisionOperator,
     pub right_best_decision: TspDecisionOperator,
     pub improvement_over_fixed: AggregateDecisionGain,
@@ -285,7 +347,9 @@ pub struct PartitionSignal {
 pub enum ReadinessFailure {
     InsufficientRepeatedDecisionHeterogeneity,
     NoQualityOracleHeadroom,
+    NoBudgetConstrainedOracleHeadroom,
     NoDeployablePartitionSignal,
+    WinnerSignalDoesNotSpanSizes,
     NonDeployableMetric,
     UnattributedAcquisitionWork,
     ExactCrossCheckIncomplete,
@@ -320,6 +384,7 @@ pub struct PolicyInductionReadinessReport {
     pub selector_headroom_detail: SelectorHeadroom,
     pub fixed_decision_dominance: FixedDecisionDominanceAudit,
     pub budget_constrained_oracle: BudgetConstrainedOracle,
+    pub decision_vocabulary_audit: DecisionVocabularyAudit,
     pub candidate_partition_signals: Box<[PartitionSignal]>,
     pub exact_cross_check_count: usize,
     pub ordinary_fixpoint_count: usize,
@@ -613,7 +678,11 @@ pub fn build_policy_induction_readiness_report(
         }
         let mut heuristic_tours = Vec::new();
         for operator in TspDecisionOperator::ALL {
-            heuristic_tours.push(run_heuristic(matrix, operator)?);
+            heuristic_tours.push(run_grounded_heuristic(
+                matrix,
+                Some(&result.artifacts.minimum_spanning_trees[mst_id]),
+                operator,
+            )?);
         }
         let best_cost = heuristic_tours
             .iter()
@@ -651,6 +720,8 @@ pub fn build_policy_induction_readiness_report(
                     approximation_ratio: ExactRatio::new(tour.cost, optimum.cost)
                         .expect("positive exact optimum"),
                     deterministic_work: WorkUnits(tour.deterministic_work),
+                    representation_work: WorkUnits(tour.representation_work),
+                    metric_work: WorkUnits(tour.metric_work),
                     allocations: tour.allocations,
                     peak_bytes: tour.peak_bytes,
                     decision_rank: ordered_costs.binary_search(&tour.cost).expect("known cost")
@@ -658,6 +729,7 @@ pub fn build_policy_induction_readiness_report(
                         + 1,
                     tied_for_best: tour.cost == best_cost,
                     strict_best: tour.cost == best_cost && best_count == 1,
+                    construction_trace: tour.construction_trace,
                     two_opt: trace,
                 }
             })
@@ -751,6 +823,15 @@ fn finalize_report(
     let fixed_decision_dominance =
         fixed_decision_dominance(&audits, &heuristic_profiles, best_fixed_decision);
     let budget_constrained_oracle = budget_oracle(&audits, BUDGET_CONSTRAINED_ORACLE_WORK_LIMIT);
+    let decision_vocabulary_audit = decision_vocabulary_audit(
+        &audits,
+        knowledge,
+        discovery.identity.corpus_hash,
+        &heuristic_profiles,
+        best_fixed_decision,
+        &best_fixed_cost,
+        &quality_oracle_cost,
+    );
     let candidate_partition_signals =
         representation_partition_signals(&audits, knowledge, best_fixed_decision, &best_fixed_cost);
     let mut failures = Vec::new();
@@ -765,8 +846,20 @@ fn finalize_report(
     if !selector_headroom.strictly_better {
         failures.push(ReadinessFailure::NoQualityOracleHeadroom);
     }
+    if !decision_vocabulary_audit
+        .budgeted_oracles
+        .iter()
+        .any(|oracle| oracle.improves_over_best_fixed_quality)
+    {
+        failures.push(ReadinessFailure::NoBudgetConstrainedOracleHeadroom);
+    }
     if candidate_partition_signals.is_empty() {
         failures.push(ReadinessFailure::NoDeployablePartitionSignal);
+    } else if candidate_partition_signals
+        .iter()
+        .all(|signal| signal.left_city_sizes.len() < 2 || signal.right_city_sizes.len() < 2)
+    {
+        failures.push(ReadinessFailure::WinnerSignalDoesNotSpanSizes);
     }
     if metric_profiles
         .iter()
@@ -821,6 +914,7 @@ fn finalize_report(
         selector_headroom_detail,
         fixed_decision_dominance,
         budget_constrained_oracle,
+        decision_vocabulary_audit,
         candidate_partition_signals: candidate_partition_signals.into_boxed_slice(),
         exact_cross_check_count,
         ordinary_fixpoint_count,
@@ -1202,6 +1296,30 @@ fn compare_fixed(
         .then_with(|| {
             left_decisions
                 .iter()
+                .map(|decision| decision.representation_work.0)
+                .sum::<u64>()
+                .cmp(
+                    &right_decisions
+                        .iter()
+                        .map(|decision| decision.representation_work.0)
+                        .sum(),
+                )
+        })
+        .then_with(|| {
+            left_decisions
+                .iter()
+                .map(|decision| decision.metric_work.0)
+                .sum::<u64>()
+                .cmp(
+                    &right_decisions
+                        .iter()
+                        .map(|decision| decision.metric_work.0)
+                        .sum(),
+                )
+        })
+        .then_with(|| {
+            left_decisions
+                .iter()
                 .map(|decision| decision.deterministic_work.0)
                 .sum::<u64>()
                 .cmp(
@@ -1273,6 +1391,166 @@ fn quality_oracle(
     )
 }
 
+fn decision_vocabulary_audit(
+    audits: &[TspInstanceAudit],
+    knowledge: &CuratedTspKnowledgeSource,
+    corpus_hash: StableCorpusHash,
+    profiles: &[HeuristicProfile],
+    best_fixed: TspDecisionOperator,
+    best_fixed_cost: &AggregateDecisionCost,
+    quality_oracle_cost: &AggregateDecisionCost,
+) -> DecisionVocabularyAudit {
+    debug_assert_eq!(&aggregate_for_operator(audits, best_fixed), best_fixed_cost);
+    let descriptors = decision_operator_descriptors(knowledge);
+    let vocabulary_hash = decision_vocabulary_hash(&descriptors);
+    let best_fixed_budgeted_decisions = DECISION_VOCABULARY_WORK_BUDGETS
+        .into_iter()
+        .map(|budget| {
+            let decision = TspDecisionOperator::ALL
+                .into_iter()
+                .filter(|operator| {
+                    audits.iter().all(|audit| {
+                        let decision = decision(audit, *operator);
+                        local_decision_work(decision) <= budget.0
+                    })
+                })
+                .min_by(|left, right| compare_fixed(audits, *left, *right));
+            BudgetedDecisionResult {
+                max_work_per_instance: budget,
+                outcome: decision.map(|operator| aggregate_for_operator(audits, operator)),
+                decision,
+            }
+        })
+        .collect();
+    let fixed_regret = ExactAggregate::from_regrets(
+        audits
+            .iter()
+            .map(|audit| decision(audit, best_fixed).normalized_regret),
+    );
+    let budgeted_oracles = DECISION_VOCABULARY_WORK_BUDGETS
+        .into_iter()
+        .map(|budget| {
+            let pairs = audits
+                .iter()
+                .filter_map(|audit| {
+                    audit
+                        .decisions
+                        .iter()
+                        .filter(|decision| local_decision_work(decision) <= budget.0)
+                        .min_by_key(|decision| {
+                            (
+                                decision.tour_cost,
+                                local_decision_work(decision),
+                                decision.allocations,
+                                decision.operator,
+                            )
+                        })
+                        .map(|decision| (audit, decision))
+                })
+                .collect::<Vec<_>>();
+            let selected_regret = ExactAggregate::from_regrets(
+                pairs.iter().map(|(_, decision)| decision.normalized_regret),
+            );
+            BudgetedOracleOutcome {
+                max_work_per_instance: budget,
+                feasible_instances: pairs.len(),
+                improves_over_best_fixed_quality: pairs.len() == audits.len()
+                    && selected_regret.cmp_value(&fixed_regret) == Ordering::Less,
+                outcome: aggregate_pairs(pairs, false),
+            }
+        })
+        .collect();
+    let strict_winner_distribution = profiles
+        .iter()
+        .map(|profile| DecisionWinProfile {
+            decision: profile.operator,
+            strict_wins: profile.strict_wins,
+            tied_wins: profile.tied_wins,
+            losses: profile.losses,
+        })
+        .collect();
+    let mut pairwise_dominance = Vec::new();
+    for (left_index, left) in TspDecisionOperator::ALL.iter().enumerate() {
+        for right in TspDecisionOperator::ALL.iter().skip(left_index + 1) {
+            pairwise_dominance.push(pairwise_dominance_for(audits, *left, *right));
+        }
+    }
+    DecisionVocabularyAudit {
+        corpus_hash,
+        decision_vocabulary_hash: vocabulary_hash,
+        descriptors,
+        decision_profiles: profiles.to_vec().into_boxed_slice(),
+        best_fixed_quality_decision: best_fixed,
+        best_fixed_budgeted_decisions,
+        quality_oracle: quality_oracle_cost.clone(),
+        budgeted_oracles,
+        strict_winner_distribution,
+        pairwise_dominance: pairwise_dominance.into_boxed_slice(),
+    }
+}
+
+fn local_decision_work(decision: &TspDecisionEvaluation) -> u64 {
+    decision
+        .representation_work
+        .0
+        .saturating_add(decision.metric_work.0)
+        .saturating_add(decision.deterministic_work.0)
+}
+
+/// Implements `impl:LAB-TSP-PAIRWISE-DOMINANCE`.
+fn pairwise_dominance_for(
+    audits: &[TspInstanceAudit],
+    left: TspDecisionOperator,
+    right: TspDecisionOperator,
+) -> PairwiseDecisionDominance {
+    let mut profile = PairwiseDecisionDominance {
+        left,
+        right,
+        left_quality_wins: 0,
+        right_quality_wins: 0,
+        quality_ties: 0,
+        left_pareto_dominates: 0,
+        right_pareto_dominates: 0,
+        incomparable: 0,
+    };
+    for audit in audits {
+        let left_decision = decision(audit, left);
+        let right_decision = decision(audit, right);
+        match left_decision.tour_cost.cmp(&right_decision.tour_cost) {
+            Ordering::Less => profile.left_quality_wins += 1,
+            Ordering::Greater => profile.right_quality_wins += 1,
+            Ordering::Equal => profile.quality_ties += 1,
+        }
+        let left_cost = decision_pareto_cost(left_decision);
+        let right_cost = decision_pareto_cost(right_decision);
+        let left_dominates = coordinatewise_dominates(left_cost, right_cost);
+        let right_dominates = coordinatewise_dominates(right_cost, left_cost);
+        if left_dominates {
+            profile.left_pareto_dominates += 1;
+        } else if right_dominates {
+            profile.right_pareto_dominates += 1;
+        } else {
+            profile.incomparable += 1;
+        }
+    }
+    profile
+}
+
+fn decision_pareto_cost(decision: &TspDecisionEvaluation) -> [u64; 5] {
+    [
+        decision.tour_cost,
+        decision.representation_work.0,
+        decision.metric_work.0,
+        decision.deterministic_work.0,
+        decision.allocations,
+    ]
+}
+
+fn coordinatewise_dominates(left: [u64; 5], right: [u64; 5]) -> bool {
+    left.iter().zip(right).all(|(left, right)| *left <= right)
+        && left.iter().zip(right).any(|(left, right)| *left < right)
+}
+
 fn budget_oracle(audits: &[TspInstanceAudit], budget: WorkUnits) -> BudgetConstrainedOracle {
     let pairs = audits
         .iter()
@@ -1290,6 +1568,8 @@ fn budget_oracle(audits: &[TspInstanceAudit], budget: WorkUnits) -> BudgetConstr
                         .representation_work
                         .0
                         .saturating_add(metric_work)
+                        .saturating_add(decision.representation_work.0)
+                        .saturating_add(decision.metric_work.0)
                         .saturating_add(decision.deterministic_work.0)
                         <= budget.0
                 })
@@ -1324,23 +1604,35 @@ fn aggregate_pairs(
     AggregateDecisionCost {
         normalized_regret: aggregate.report(false),
         maximum_regret: max_regret(&decisions),
-        representation_work: WorkUnits(if charge_acquisition {
-            pairs
+        representation_work: WorkUnits(
+            decisions
                 .iter()
-                .map(|(audit, _)| audit.representation_work.0)
-                .sum()
-        } else {
-            0
-        }),
-        metric_work: WorkUnits(if charge_acquisition {
-            pairs
+                .map(|decision| decision.representation_work.0)
+                .sum::<u64>()
+                + if charge_acquisition {
+                    pairs
+                        .iter()
+                        .map(|(audit, _)| audit.representation_work.0)
+                        .sum()
+                } else {
+                    0
+                },
+        ),
+        metric_work: WorkUnits(
+            decisions
                 .iter()
-                .flat_map(|(audit, _)| &audit.metric_acquisition)
-                .map(|report| report.metric_work_charged.0)
-                .sum()
-        } else {
-            0
-        }),
+                .map(|decision| decision.metric_work.0)
+                .sum::<u64>()
+                + if charge_acquisition {
+                    pairs
+                        .iter()
+                        .flat_map(|(audit, _)| &audit.metric_acquisition)
+                        .map(|report| report.metric_work_charged.0)
+                        .sum()
+                } else {
+                    0
+                },
+        ),
         decision_work: WorkUnits(
             decisions
                 .iter()
@@ -1432,7 +1724,10 @@ fn selector_headroom_cases(
                         operator: decision.operator,
                         tour_cost: decision.tour_cost,
                         deterministic_work: decision.deterministic_work,
+                        representation_work: decision.representation_work,
+                        metric_work: decision.metric_work,
                         allocations: decision.allocations,
+                        construction_trace: decision.construction_trace.clone(),
                         two_opt: decision.two_opt.clone(),
                     })
                     .collect(),
@@ -1532,6 +1827,15 @@ fn fixed_decision_dominance(
         TspDecisionOperator::NearestNeighborThenTwoOpt => TspDecisionOperator::NearestNeighbor,
         TspDecisionOperator::CheapestInsertionThenTwoOpt => TspDecisionOperator::CheapestInsertion,
         TspDecisionOperator::FarthestInsertionThenTwoOpt => TspDecisionOperator::FarthestInsertion,
+        TspDecisionOperator::MultiStartNearestNeighborThenTwoOpt => {
+            TspDecisionOperator::MultiStartNearestNeighbor
+        }
+        TspDecisionOperator::MstPreorderDoubleTreeThenTwoOpt => {
+            TspDecisionOperator::MstPreorderDoubleTree
+        }
+        TspDecisionOperator::MultiFragmentShortestLinkThenTwoOpt => {
+            TspDecisionOperator::MultiFragmentShortestLink
+        }
         operator => operator,
     };
     let commits = audits
@@ -1603,6 +1907,18 @@ fn representation_partition_signals(
         false,
     );
     selected.representation_work = WorkUnits(audits.len() as u64);
+    let left_city_sizes = left
+        .iter()
+        .map(|audit| audit.city_count)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let right_city_sizes = right
+        .iter()
+        .map(|audit| audit.city_count)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     vec![PartitionSignal {
         predicate: ReadinessPredicate::HasRepresentation {
             schema: point_schema,
@@ -1610,6 +1926,8 @@ fn representation_partition_signals(
         },
         left_support: left.len(),
         right_support: right.len(),
+        left_city_sizes,
+        right_city_sizes,
         left_best_decision: left_best,
         right_best_decision: right_best,
         improvement_over_fixed: gain_against_fixed(
@@ -1667,7 +1985,7 @@ fn gcd_u128(mut left: u128, mut right: u128) -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::loomlab::tsp::{DeterministicTspInstance, tour_cost};
+    use crate::loomlab::tsp::{DeterministicTspInstance, run_heuristic, tour_cost};
 
     #[test]
     fn exact_regret_comparison_uses_rational_cross_products() {
@@ -1748,6 +2066,30 @@ mod tests {
     fn research_headroom_report_names_the_three_known_oracle_exceptions_exactly() {
         let report =
             build_policy_induction_readiness_report(&TspCorpusConfig::research_baseline()).unwrap();
+        let legacy_fixed = TspDecisionOperator::LEGACY
+            .into_iter()
+            .min_by(|left, right| compare_fixed(&report.instance_audits, *left, *right))
+            .unwrap();
+        let legacy_choices = report
+            .instance_audits
+            .iter()
+            .map(|audit| {
+                TspDecisionOperator::LEGACY
+                    .into_iter()
+                    .min_by_key(|operator| {
+                        let decision = decision(audit, *operator);
+                        (
+                            decision.tour_cost,
+                            decision.deterministic_work.0,
+                            decision.allocations,
+                            decision.operator,
+                        )
+                    })
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let legacy_cases =
+            selector_headroom_cases(&report.instance_audits, legacy_fixed, &legacy_choices);
         let expected = BTreeSet::from([
             StableProblemHash(crate::loomlab::fingerprint::StableFingerprint([
                 6382377562687983542,
@@ -1769,47 +2111,44 @@ mod tests {
             ])),
         ]);
         assert_eq!(
-            report
-                .selector_headroom_cases
+            legacy_cases
                 .iter()
                 .map(|case| case.problem)
                 .collect::<BTreeSet<_>>(),
             expected
         );
         assert!(
-            report
-                .selector_headroom_cases
+            legacy_cases
                 .windows(2)
                 .all(|pair| pair[0].problem < pair[1].problem)
         );
-        assert_eq!(report.selector_headroom_detail.total_absolute_gain, 60);
+        let pattern = selector_exception_pattern(&legacy_cases);
+        let detail = selector_headroom_detail(
+            &legacy_cases,
+            aggregate_for_operator(&report.instance_audits, legacy_fixed),
+            aggregate_pairs(
+                report
+                    .instance_audits
+                    .iter()
+                    .zip(&legacy_choices)
+                    .map(|(audit, operator)| (audit, decision(audit, *operator)))
+                    .collect(),
+                false,
+            ),
+        );
+        assert_eq!(detail.total_absolute_gain, 60);
         assert_eq!(
-            report.selector_headroom_detail.maximum_instance_gain,
+            detail.maximum_instance_gain,
             ExactRatio::new(2, 27).unwrap()
         );
         assert_eq!(
-            report.selector_headroom_detail.median_positive_gain,
+            detail.median_positive_gain,
             Some(ExactRatio::new(17, 458).unwrap())
         );
-        assert_eq!(
-            report
-                .selector_exception_pattern
-                .one_alternative_wins_every_case,
-            None
-        );
-        assert_eq!(
-            report
-                .selector_exception_pattern
-                .one_family_contains_every_case,
-            None
-        );
-        assert_eq!(
-            report
-                .selector_exception_pattern
-                .one_city_count_contains_every_case,
-            None
-        );
-        assert!(report.selector_headroom_cases.iter().all(|case| {
+        assert_eq!(pattern.one_alternative_wins_every_case, None);
+        assert_eq!(pattern.one_family_contains_every_case, None);
+        assert_eq!(pattern.one_city_count_contains_every_case, None);
+        assert!(legacy_cases.iter().all(|case| {
             let snapshot = serde_json::to_string(&case.deployable_metrics).unwrap();
             !snapshot.contains("research_family")
                 && !snapshot.contains("generator")
@@ -1835,5 +2174,78 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn grounded_decision_vocabulary_is_valid_and_preserves_the_v1_corpus() {
+        let report =
+            build_policy_induction_readiness_report(&TspCorpusConfig::research_baseline()).unwrap();
+        assert_eq!(
+            report.discovery_corpus.corpus_hash,
+            StableCorpusHash(crate::loomlab::fingerprint::StableFingerprint([
+                8724215654848597912,
+                833637634367794085,
+                4908644898710558522,
+                1215132504986765710,
+            ]))
+        );
+        assert_eq!(
+            report.decision_vocabulary_audit.descriptors.len(),
+            TspDecisionOperator::ALL.len()
+        );
+        assert_eq!(
+            report.decision_vocabulary_audit.pairwise_dominance.len(),
+            TspDecisionOperator::ALL.len() * (TspDecisionOperator::ALL.len() - 1) / 2
+        );
+        for pair in &report.decision_vocabulary_audit.pairwise_dominance {
+            assert_eq!(
+                pair.left_quality_wins + pair.right_quality_wins + pair.quality_ties,
+                100
+            );
+            assert_eq!(
+                pair.left_pareto_dominates + pair.right_pareto_dominates + pair.incomparable,
+                100
+            );
+        }
+        for audit in &report.instance_audits {
+            assert_eq!(audit.decisions.len(), TspDecisionOperator::ALL.len());
+            for decision in &audit.decisions {
+                if matches!(
+                    decision.operator,
+                    TspDecisionOperator::MstPreorderDoubleTree
+                        | TspDecisionOperator::MstPreorderDoubleTreeThenTwoOpt
+                ) {
+                    assert!(decision.tour_cost <= decision.optimal_cost * 2);
+                    assert_eq!(decision.representation_work, WorkUnits(1));
+                }
+                match &decision.construction_trace {
+                    DecisionConstructionTrace::MultiStartNearestNeighbor(trace) => {
+                        assert_eq!(usize::from(trace.starts_evaluated), audit.city_count);
+                        assert_eq!(trace.trials.len(), audit.city_count);
+                    }
+                    DecisionConstructionTrace::MultiFragmentShortestLink(trace) => {
+                        assert_eq!(trace.accepted_edges.len(), audit.city_count);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for operator in TspDecisionOperator::LEGACY {
+            let profile = report
+                .heuristic_profiles
+                .iter()
+                .find(|profile| profile.operator == operator)
+                .unwrap();
+            let expected_work = match operator {
+                TspDecisionOperator::NearestNeighbor => 2_900,
+                TspDecisionOperator::CheapestInsertion => 15_190,
+                TspDecisionOperator::FarthestInsertion => 12_000,
+                TspDecisionOperator::NearestNeighborThenTwoOpt => 6_274,
+                TspDecisionOperator::CheapestInsertionThenTwoOpt => 17_587,
+                TspDecisionOperator::FarthestInsertionThenTwoOpt => 14_303,
+                _ => unreachable!(),
+            };
+            assert_eq!(profile.deterministic_work, WorkUnits(expected_work));
+        }
     }
 }

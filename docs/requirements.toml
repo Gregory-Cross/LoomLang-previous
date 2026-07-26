@@ -1380,6 +1380,69 @@ validators = ["impl:LAB-POLICY-READINESS-AUDIT"]
 tests = ["research_headroom_report_names_the_three_known_oracle_exceptions_exactly"]
 
 [[requirement]]
+id = "LAB-TSP-DECISION-CONTRACT-001"
+title = "Every grounded TSP decision declares stable representations, work, and semantic contracts"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#grounded-decision-vocabulary-expansion"
+implementations = ["impl:LAB-TSP-DECISION-CONTRACT"]
+validators = ["impl:LAB-POLICY-READINESS-AUDIT"]
+tests = ["decision_vocabulary_identity_is_registration_order_independent"]
+
+[[requirement]]
+id = "LAB-TSP-MULTI-START-001"
+title = "Multi-start nearest neighbor evaluates every city exactly once with stable ties"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#grounded-decision-vocabulary-expansion"
+implementations = ["impl:LAB-TSP-MULTI-START"]
+validators = ["impl:LAB-TSP-DECISION-CONTRACT"]
+tests = ["multi_start_nearest_neighbor_evaluates_every_start_once"]
+
+[[requirement]]
+id = "LAB-TSP-MST-DOUBLE-TREE-001"
+title = "MST preorder double-tree consumes the admitted metric and MST representations"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#grounded-decision-vocabulary-expansion"
+implementations = ["impl:LAB-TSP-MST-DOUBLE-TREE"]
+validators = ["impl:LAB-TSP-DECISION-CONTRACT"]
+tests = [
+    "mst_preorder_requires_and_consumes_the_supplied_mst",
+    "grounded_decision_vocabulary_is_valid_and_preserves_the_v1_corpus",
+]
+
+[[requirement]]
+id = "LAB-TSP-MULTI-FRAGMENT-001"
+title = "Multi-fragment shortest-link produces one degree-two Hamiltonian cycle without subtours"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#grounded-decision-vocabulary-expansion"
+implementations = ["impl:LAB-TSP-MULTI-FRAGMENT"]
+validators = ["impl:LAB-TSP-DECISION-CONTRACT"]
+tests = ["multi_fragment_trace_is_one_degree_two_cycle_without_premature_subtour"]
+
+[[requirement]]
+id = "LAB-TSP-DECISION-VOCABULARY-AUDIT-001"
+title = "Decision-vocabulary audits preserve corpus identity and separate quality from work"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#grounded-decision-vocabulary-expansion"
+implementations = ["impl:LAB-POLICY-READINESS-AUDIT"]
+validators = ["impl:LAB-POLICY-READINESS-AUDIT"]
+tests = ["grounded_decision_vocabulary_is_valid_and_preserves_the_v1_corpus"]
+
+[[requirement]]
+id = "LAB-TSP-PAIRWISE-DOMINANCE-001"
+title = "Pairwise decision dominance uses the complete separated cost dimensions"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#grounded-decision-vocabulary-expansion"
+implementations = ["impl:LAB-TSP-PAIRWISE-DOMINANCE"]
+validators = ["impl:LAB-TSP-PAIRWISE-DOMINANCE"]
+tests = ["grounded_decision_vocabulary_is_valid_and_preserves_the_v1_corpus"]
+
+[[requirement]]
 id = "LAB-TSP-HEADROOM-PROVENANCE-001"
 title = "Research generator provenance never enters deployable policy observations"
 severity = "critical"

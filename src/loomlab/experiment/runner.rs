@@ -27,7 +27,7 @@ pub fn run_paired_experiment(
 ) -> Result<(DecisionExperiment, ExperimentSummary), ExactTspError> {
     let input_hash = matrix.content_hash;
     let mut outcomes = Vec::new();
-    for operator in TspDecisionOperator::ALL {
+    for operator in TspDecisionOperator::LEGACY {
         let heuristic = run_heuristic(matrix, operator)?;
         outcomes.push(DecisionOutcome {
             operator,
@@ -50,7 +50,7 @@ pub fn run_paired_experiment(
         .min_by_key(|(_, outcome)| outcome.quality_first_key())
         .map(|(index, _)| index)
         .expect("decision alternatives");
-    let alternatives = (0..TspDecisionOperator::ALL.len())
+    let alternatives = (0..TspDecisionOperator::LEGACY.len())
         .map(DecisionOperatorId::new)
         .collect::<Vec<_>>();
     let selected = alternatives[selected_index];
@@ -59,7 +59,7 @@ pub fn run_paired_experiment(
         metrics,
         &outcomes,
         acquisition,
-        TspDecisionOperator::ALL[selected_index],
+        TspDecisionOperator::LEGACY[selected_index],
     );
     let experiment = DecisionExperiment {
         instance: ProblemInstanceId::new(instance_ordinal),
@@ -75,7 +75,7 @@ pub fn run_paired_experiment(
     };
     let summary = ExperimentSummary {
         experiment_hash,
-        best_fixed_heuristic: TspDecisionOperator::ALL[selected_index],
+        best_fixed_heuristic: TspDecisionOperator::LEGACY[selected_index],
         outcomes: outcomes.into_boxed_slice(),
     };
     Ok((experiment, summary))
@@ -220,7 +220,7 @@ mod tests {
     #[test]
     fn every_reference_heuristic_returns_a_valid_hamiltonian_cycle() {
         let instance = DeterministicTspInstance::rectilinear(31, 8);
-        for operator in TspDecisionOperator::ALL {
+        for operator in TspDecisionOperator::LEGACY {
             let result = run_heuristic(&instance.matrix, operator).unwrap();
             validate_tour(&instance.matrix, &result.tour).unwrap();
         }

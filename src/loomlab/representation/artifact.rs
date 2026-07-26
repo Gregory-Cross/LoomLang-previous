@@ -57,7 +57,7 @@ pub struct SymmetricDistanceMatrix {
     pub content_hash: StableArtifactHash,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct WeightedEdge {
     pub left: u16,
     pub right: u16,
