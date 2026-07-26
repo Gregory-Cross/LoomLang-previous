@@ -2,6 +2,7 @@ use crate::loomlab::error::RepresentationError;
 use crate::loomlab::fingerprint::{StableArtifactHash, StableProblemHash, StableWitnessHash};
 use crate::loomlab::representation::*;
 use crate::loomlab::tsp::catalog::*;
+use crate::loomlab::tsp::corpus::TspGenerationParameters;
 use serde::Serialize;
 use std::collections::{BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -58,6 +59,84 @@ impl TspInstanceFamily {
 }
 
 impl DeterministicTspInstance {
+    pub fn for_parameters(
+        seed: u64,
+        city_count: usize,
+        parameters: &TspGenerationParameters,
+    ) -> Self {
+        match parameters {
+            TspGenerationParameters::Rectilinear {
+                aspect_x,
+                aspect_y,
+                coordinate_dispersion,
+                collinear_period,
+                hull_bias,
+            } => Self::rectilinear_with_parameters(
+                seed,
+                city_count,
+                *aspect_x,
+                *aspect_y,
+                *coordinate_dispersion,
+                *collinear_period,
+                *hull_bias,
+            ),
+            TspGenerationParameters::ClusteredRectilinear {
+                cluster_count,
+                intra_cluster_radius,
+                inter_cluster_separation,
+                cluster_size_imbalance,
+            } => Self::clustered_rectilinear_with_parameters(
+                seed,
+                city_count,
+                *cluster_count,
+                *intra_cluster_radius,
+                *inter_cluster_separation,
+                *cluster_size_imbalance,
+            ),
+            TspGenerationParameters::WeightedTreeMetric {
+                maximum_degree,
+                branch_depth_bias,
+                edge_weight_dispersion,
+                star_bias,
+            } => Self::weighted_tree_with_parameters(
+                seed,
+                city_count,
+                *maximum_degree,
+                *branch_depth_bias,
+                *edge_weight_dispersion,
+                *star_bias,
+            ),
+            TspGenerationParameters::NearTreeMetric {
+                maximum_degree,
+                added_non_tree_edges,
+                shortcut_weight_bound,
+                preserve_hub,
+            } => Self::near_tree_with_parameters(
+                seed,
+                city_count,
+                *maximum_degree,
+                *added_non_tree_edges,
+                *shortcut_weight_bound,
+                *preserve_hub,
+            ),
+            TspGenerationParameters::GeneralFiniteMetric {
+                source_density_numerator,
+                source_density_denominator,
+                edge_weight_dispersion,
+                degeneracy_modulus,
+                symmetric,
+            } => Self::general_finite_with_parameters(
+                seed,
+                city_count,
+                *source_density_numerator,
+                *source_density_denominator,
+                *edge_weight_dispersion,
+                *degeneracy_modulus,
+                *symmetric,
+            ),
+        }
+    }
+
     pub fn for_family(family: TspInstanceFamily, seed: u64, city_count: usize) -> Self {
         match family {
             TspInstanceFamily::Rectilinear => Self::rectilinear(seed, city_count),
@@ -71,85 +150,178 @@ impl DeterministicTspInstance {
     }
 
     pub fn rectilinear(seed: u64, city_count: usize) -> Self {
+        let parameters = TspGenerationParameters::for_variant(TspInstanceFamily::Rectilinear, 0);
+        Self::for_parameters(seed, city_count, &parameters)
+    }
+
+    fn rectilinear_with_parameters(
+        seed: u64,
+        city_count: usize,
+        aspect_x: u16,
+        aspect_y: u16,
+        coordinate_dispersion: u16,
+        collinear_period: u16,
+        hull_bias: u16,
+    ) -> Self {
         assert!((6..=10).contains(&city_count));
         let mut state = seed;
         let mut points = Vec::new();
         for index in 0..city_count {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            let x = ((state >> 24) % 101) as i64 + (index as i64 % 3) * 17;
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            let y = ((state >> 24) % 101) as i64 + (index as i64 / 3) * 13;
+            let dispersion = u64::from(coordinate_dispersion.max(1));
+            let hull = if hull_bias != 0 && index % 2 == 0 {
+                i64::from(hull_bias) * index as i64
+            } else {
+                0
+            };
+            let x = next_bounded(&mut state, dispersion) as i64 * i64::from(aspect_x) + hull;
+            let y = if collinear_period != 0 && index % usize::from(collinear_period) == 0 {
+                i64::from(aspect_y) * 3
+            } else {
+                next_bounded(&mut state, dispersion) as i64 * i64::from(aspect_y) + index as i64
+            };
             points.push(RectilinearPoint { x, y });
         }
-        let points = RectilinearPointConfiguration {
-            content_hash: hash_points(&points),
-            points: points.into_boxed_slice(),
-        };
-        let matrix = matrix_from_rectilinear_points(&points).expect("bounded L1 instance");
-        Self {
-            matrix,
-            rectilinear_points: Some(points),
-        }
+        Self::from_rectilinear_points(points)
     }
 
     pub fn clustered_rectilinear(seed: u64, city_count: usize) -> Self {
+        let parameters =
+            TspGenerationParameters::for_variant(TspInstanceFamily::ClusteredRectilinear, 0);
+        Self::for_parameters(seed, city_count, &parameters)
+    }
+
+    fn clustered_rectilinear_with_parameters(
+        seed: u64,
+        city_count: usize,
+        cluster_count: u16,
+        intra_cluster_radius: u16,
+        inter_cluster_separation: u16,
+        cluster_size_imbalance: u16,
+    ) -> Self {
         assert!((6..=10).contains(&city_count));
         let mut state = seed;
         let mut points = Vec::with_capacity(city_count);
         for index in 0..city_count {
-            let cluster = index % 3;
-            let x = (cluster as i64) * 200 + (next_bounded(&mut state, 19) as i64);
-            let y = (cluster as i64) * 137 + (next_bounded(&mut state, 19) as i64);
+            let biased = index + usize::from(cluster_size_imbalance) * (index % 2);
+            let cluster = biased % usize::from(cluster_count.max(1));
+            let separation = i64::from(inter_cluster_separation);
+            let radius = u64::from(intra_cluster_radius.max(1));
+            let x = cluster as i64 * separation + next_bounded(&mut state, radius) as i64;
+            let y = cluster as i64 * (separation / 2 + 1) + next_bounded(&mut state, radius) as i64;
             points.push(RectilinearPoint { x, y });
         }
         Self::from_rectilinear_points(points)
     }
 
     pub fn weighted_tree_metric(seed: u64, city_count: usize) -> Self {
+        let parameters =
+            TspGenerationParameters::for_variant(TspInstanceFamily::WeightedTreeMetric, 0);
+        Self::for_parameters(seed, city_count, &parameters)
+    }
+
+    fn weighted_tree_with_parameters(
+        seed: u64,
+        city_count: usize,
+        maximum_degree: u16,
+        branch_depth_bias: u16,
+        edge_weight_dispersion: u16,
+        star_bias: u16,
+    ) -> Self {
         assert!((6..=10).contains(&city_count));
         let mut state = seed;
         let mut edges = Vec::with_capacity(city_count - 1);
         for city in 1..city_count {
-            let parent = next_bounded(&mut state, city as u64) as usize;
-            let weight = 1 + next_bounded(&mut state, 97);
+            let degree = usize::from(maximum_degree.max(1));
+            let balanced_parent = (city - 1) / degree;
+            let path_parent = city - 1;
+            let random_parent = next_bounded(&mut state, city as u64) as usize;
+            let parent = if star_bias >= 8 {
+                0
+            } else if branch_depth_bias >= 7 {
+                path_parent
+            } else if branch_depth_bias <= 2 {
+                balanced_parent
+            } else {
+                random_parent.min(city - 1)
+            };
+            let raw = 1 + next_bounded(&mut state, u64::from(edge_weight_dispersion.max(1)));
+            let weight = if edge_weight_dispersion > 100 {
+                raw.saturating_mul(raw).min(10_000)
+            } else {
+                raw
+            };
             edges.push((parent, city, weight));
         }
         Self::from_shortest_path_edges(city_count, &edges)
     }
 
     pub fn near_tree_metric(seed: u64, city_count: usize) -> Self {
+        let parameters = TspGenerationParameters::for_variant(TspInstanceFamily::NearTreeMetric, 0);
+        Self::for_parameters(seed, city_count, &parameters)
+    }
+
+    fn near_tree_with_parameters(
+        seed: u64,
+        city_count: usize,
+        maximum_degree: u16,
+        added_non_tree_edges: u16,
+        shortcut_weight_bound: u16,
+        preserve_hub: bool,
+    ) -> Self {
         assert!((6..=10).contains(&city_count));
         let mut state = seed;
-        let mut edges = Vec::with_capacity(city_count + 2);
+        let mut edges = Vec::with_capacity(city_count + usize::from(added_non_tree_edges));
         for city in 1..city_count {
-            let parent = next_bounded(&mut state, city as u64) as usize;
+            let parent = if preserve_hub && city <= usize::from(maximum_degree) {
+                0
+            } else if maximum_degree <= 2 {
+                city - 1
+            } else {
+                next_bounded(&mut state, city as u64) as usize
+            };
             let weight = 3 + next_bounded(&mut state, 89);
             edges.push((parent, city, weight));
         }
-        for _ in 0..3 {
+        for _ in 0..added_non_tree_edges {
             let left = next_bounded(&mut state, city_count as u64) as usize;
             let mut right = next_bounded(&mut state, city_count as u64) as usize;
             if right == left {
                 right = (right + 1) % city_count;
             }
-            edges.push((left, right, 1 + next_bounded(&mut state, 113)));
+            edges.push((
+                left,
+                right,
+                1 + next_bounded(&mut state, u64::from(shortcut_weight_bound.max(1))),
+            ));
         }
         Self::from_shortest_path_edges(city_count, &edges)
     }
 
     pub fn general_finite_metric(seed: u64, city_count: usize) -> Self {
+        let parameters =
+            TspGenerationParameters::for_variant(TspInstanceFamily::GeneralFiniteMetric, 0);
+        Self::for_parameters(seed, city_count, &parameters)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn general_finite_with_parameters(
+        seed: u64,
+        city_count: usize,
+        source_density_numerator: u16,
+        source_density_denominator: u16,
+        edge_weight_dispersion: u16,
+        degeneracy_modulus: u16,
+        symmetric: bool,
+    ) -> Self {
         assert!((6..=10).contains(&city_count));
+        assert!(symmetric, "the initial TSP substrate is symmetric");
         let mut state = seed;
         let mut edges = Vec::new();
         for city in 0..city_count {
             edges.push((
                 city,
                 (city + 1) % city_count,
-                1 + next_bounded(&mut state, 127),
+                1 + next_bounded(&mut state, u64::from(edge_weight_dispersion.max(1))),
             ));
         }
         for left in 0..city_count {
@@ -157,8 +329,17 @@ impl DeterministicTspInstance {
                 if (left + 1) % city_count == right || (right + 1) % city_count == left {
                     continue;
                 }
-                if next_bounded(&mut state, 3) != 0 {
-                    edges.push((left, right, 1 + next_bounded(&mut state, 191)));
+                let numerator = u64::from(source_density_numerator);
+                let denominator = u64::from(source_density_denominator.max(1));
+                if next_bounded(&mut state, denominator) < numerator {
+                    let raw =
+                        1 + next_bounded(&mut state, u64::from(edge_weight_dispersion.max(1)));
+                    let weight = if degeneracy_modulus > 1 {
+                        1 + raw % u64::from(degeneracy_modulus)
+                    } else {
+                        raw
+                    };
+                    edges.push((left, right, weight));
                 }
             }
         }
@@ -300,7 +481,7 @@ pub fn construct_tsp_representation_graph(
     let mut executed = BTreeSet::new();
     let mut executions = 0_usize;
     let mut traces = Vec::new();
-    let mut stop = RepresentationSearchStopReason::Complete;
+    let mut stop = RepresentationSearchStopReason::CatalogFixpointReached;
     while let Some((source_id, depth)) = queue.pop_front() {
         if depth >= budget.max_depth {
             if !knowledge
@@ -420,7 +601,7 @@ pub fn construct_tsp_representation_graph(
                 store = store_before;
             }
         }
-        if stop != RepresentationSearchStopReason::Complete {
+        if stop != RepresentationSearchStopReason::CatalogFixpointReached {
             break;
         }
     }

@@ -1271,3 +1271,37 @@ spec = "docs/research/loomlab/03_metrics_and_experiments.md#metrics-and-controll
 implementations = ["impl:LAB-RESEARCH-LEDGER"]
 validators = ["impl:LAB-RESEARCH-LEDGER"]
 tests = ["research_ledger_hashes_semantic_content_and_parent_order_canonically"]
+
+[[requirement]]
+id = "LAB-TSP-CORPUS-001"
+title = "TSP corpora have canonical structural parameter manifests and stable identities"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#deterministic-corpus-boundary"
+implementations = ["impl:LAB-TSP-CORPUS"]
+validators = ["impl:LAB-TSP-CORPUS-PARTITION-VALIDATOR"]
+tests = [
+    "research_profile_has_balanced_partition_counts_and_disjoint_hashes",
+    "corpus_hash_is_independent_of_generation_order",
+    "structural_parameters_change_within_every_family",
+]
+
+[[requirement]]
+id = "LAB-TSP-CORPUS-ACCESS-001"
+title = "Policy induction can access discovery data but not adversarial or sealed corpora"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#deterministic-corpus-boundary"
+implementations = ["impl:LAB-TSP-CORPUS-ACCESS-VALIDATOR"]
+validators = ["impl:LAB-TSP-CORPUS-ACCESS-VALIDATOR"]
+tests = ["induction_boundary_rejects_adversarial_and_sealed_partitions"]
+
+[[requirement]]
+id = "LAB-TSP-CATALOG-FIXPOINT-001"
+title = "Ordinary curated representation expansion reaches a catalog fixpoint"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#deterministic-corpus-boundary"
+implementations = ["impl:LAB-TSP-SRE"]
+validators = ["impl:LAB-TSP-SRE-VALIDATOR"]
+tests = ["ordinary_corpus_expansion_reaches_catalog_fixpoint"]

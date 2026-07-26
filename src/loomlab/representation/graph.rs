@@ -47,7 +47,7 @@ pub struct RepresentationGraphBudget {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RepresentationSearchStopReason {
-    Complete,
+    CatalogFixpointReached,
     ViewBudgetReached,
     EdgeBudgetReached,
     AdapterExecutionBudgetReached,

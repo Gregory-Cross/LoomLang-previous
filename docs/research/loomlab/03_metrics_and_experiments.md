@@ -25,3 +25,20 @@ work, allocations, and stable operator identity in that order.
 Discovery, adversarial, and sealed-evaluation corpora use disjoint seed
 namespaces. The immutable research ledger records dependency provenance; it
 does not describe ordinary parent links as causal proof.
+
+## Deterministic corpus boundary
+
+The research baseline contains 100 discovery, 50 adversarial-reserve, and 50
+sealed-evaluation instances. Every partition covers all five registered TSP
+families at sizes six through ten. Stable identities include the corpus schema,
+generator version, partition, family, size, ordinal, seed, and a typed
+structural-parameter manifest. The generators vary structural parameters rather
+than treating seed variation as the sole source of diversity.
+
+Generator-family labels are research provenance, never deployable metrics.
+Induction-facing APIs can load only the discovery partition. Adversarial data is
+reserved for later counterexample work, and sealed data requires a future
+explicit post-freeze evaluation entry point. Canonical problem hashes must be
+disjoint across partitions. Ordinary curated representation expansion ends at
+`CatalogFixpointReached`; resource-limit reasons describe deliberately bounded
+partial searches.
