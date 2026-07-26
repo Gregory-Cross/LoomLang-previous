@@ -21,6 +21,9 @@ entity_id!(PropertyId, "property");
 entity_id!(ConstraintId, "constraint");
 entity_id!(MetricId, "metric");
 entity_id!(DecisionOperatorId, "decision_operator");
+entity_id!(DecisionStateId, "decision_state");
+entity_id!(MetricSnapshotId, "metric_snapshot");
+entity_id!(ResearchEventId, "research_event");
 entity_id!(ValueSpaceId, "value_space");
 entity_id!(ConcreteStructureId, "concrete_structure");
 

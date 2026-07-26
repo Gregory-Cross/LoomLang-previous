@@ -6,7 +6,9 @@
 //! semantic primitive named `Type`.
 
 pub mod error;
+pub mod experiment;
 pub mod fingerprint;
 pub mod ids;
+pub mod metrics;
 pub mod representation;
 pub mod tsp;

@@ -1208,3 +1208,66 @@ tests = [
     "metric_enrichment_rejects_triangle_violation_without_publication",
     "curated_tsp_graph_is_deterministic_and_carries_distinct_shared_metric_view",
 ]
+
+[[requirement]]
+id = "LAB-METRIC-AVAILABILITY-001"
+title = "Policy-facing metric bundles exclude training-only and oracle-only observations"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#metrics-and-controlled-tsp-experiments"
+implementations = ["impl:LAB-METRIC-AVAILABILITY-VALIDATOR"]
+validators = ["impl:LAB-METRIC-AVAILABILITY-VALIDATOR"]
+tests = ["oracle_only_metrics_cannot_enter_a_deployable_bundle"]
+
+[[requirement]]
+id = "LAB-TSP-EXACT-ORACLE-001"
+title = "Held-Karp uses checked integer arithmetic and is independently cross-checked"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#metrics-and-controlled-tsp-experiments"
+implementations = ["impl:LAB-TSP-EXACT-ORACLE"]
+validators = ["impl:LAB-TSP-EXACT-ORACLE"]
+tests = [
+    "held_karp_agrees_with_brute_force_on_selected_small_instances",
+    "every_deterministic_family_is_metric_and_exactly_solvable",
+]
+
+[[requirement]]
+id = "LAB-TSP-HEURISTICS-001"
+title = "Reference TSP decisions are deterministic and return validated Hamiltonian cycles"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#metrics-and-controlled-tsp-experiments"
+implementations = ["impl:LAB-TSP-HEURISTICS"]
+validators = ["impl:LAB-TSP-HEURISTICS"]
+tests = ["every_reference_heuristic_returns_a_valid_hamiltonian_cycle"]
+
+[[requirement]]
+id = "LAB-TSP-METRICS-001"
+title = "Exact TSP metric observations name their producing representation and work cost"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#metrics-and-controlled-tsp-experiments"
+implementations = ["impl:LAB-TSP-METRICS"]
+validators = ["impl:LAB-METRIC-AVAILABILITY-VALIDATOR"]
+tests = ["metric_observations_reference_exact_producing_representations"]
+
+[[requirement]]
+id = "LAB-DECISION-EXPERIMENT-001"
+title = "All TSP decision alternatives execute from one immutable state with separate outcome dimensions"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#metrics-and-controlled-tsp-experiments"
+implementations = ["impl:LAB-DECISION-EXPERIMENT"]
+validators = ["impl:LAB-DECISION-EXPERIMENT"]
+tests = ["paired_experiment_is_semantic_deterministic_and_ignores_timing"]
+
+[[requirement]]
+id = "LAB-RESEARCH-LEDGER-001"
+title = "Research events are versioned content-addressed records with canonical parent provenance"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#metrics-and-controlled-tsp-experiments"
+implementations = ["impl:LAB-RESEARCH-LEDGER"]
+validators = ["impl:LAB-RESEARCH-LEDGER"]
+tests = ["research_ledger_hashes_semantic_content_and_parent_order_canonically"]

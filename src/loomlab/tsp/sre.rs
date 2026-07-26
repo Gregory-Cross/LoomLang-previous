@@ -37,7 +37,39 @@ pub struct DeterministicTspInstance {
     pub rectilinear_points: Option<RectilinearPointConfiguration>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TspInstanceFamily {
+    Rectilinear,
+    ClusteredRectilinear,
+    WeightedTreeMetric,
+    NearTreeMetric,
+    GeneralFiniteMetric,
+}
+
+impl TspInstanceFamily {
+    pub const ALL: [Self; 5] = [
+        Self::Rectilinear,
+        Self::ClusteredRectilinear,
+        Self::WeightedTreeMetric,
+        Self::NearTreeMetric,
+        Self::GeneralFiniteMetric,
+    ];
+}
+
 impl DeterministicTspInstance {
+    pub fn for_family(family: TspInstanceFamily, seed: u64, city_count: usize) -> Self {
+        match family {
+            TspInstanceFamily::Rectilinear => Self::rectilinear(seed, city_count),
+            TspInstanceFamily::ClusteredRectilinear => {
+                Self::clustered_rectilinear(seed, city_count)
+            }
+            TspInstanceFamily::WeightedTreeMetric => Self::weighted_tree_metric(seed, city_count),
+            TspInstanceFamily::NearTreeMetric => Self::near_tree_metric(seed, city_count),
+            TspInstanceFamily::GeneralFiniteMetric => Self::general_finite_metric(seed, city_count),
+        }
+    }
+
     pub fn rectilinear(seed: u64, city_count: usize) -> Self {
         assert!((6..=10).contains(&city_count));
         let mut state = seed;
@@ -64,6 +96,120 @@ impl DeterministicTspInstance {
         }
     }
 
+    pub fn clustered_rectilinear(seed: u64, city_count: usize) -> Self {
+        assert!((6..=10).contains(&city_count));
+        let mut state = seed;
+        let mut points = Vec::with_capacity(city_count);
+        for index in 0..city_count {
+            let cluster = index % 3;
+            let x = (cluster as i64) * 200 + (next_bounded(&mut state, 19) as i64);
+            let y = (cluster as i64) * 137 + (next_bounded(&mut state, 19) as i64);
+            points.push(RectilinearPoint { x, y });
+        }
+        Self::from_rectilinear_points(points)
+    }
+
+    pub fn weighted_tree_metric(seed: u64, city_count: usize) -> Self {
+        assert!((6..=10).contains(&city_count));
+        let mut state = seed;
+        let mut edges = Vec::with_capacity(city_count - 1);
+        for city in 1..city_count {
+            let parent = next_bounded(&mut state, city as u64) as usize;
+            let weight = 1 + next_bounded(&mut state, 97);
+            edges.push((parent, city, weight));
+        }
+        Self::from_shortest_path_edges(city_count, &edges)
+    }
+
+    pub fn near_tree_metric(seed: u64, city_count: usize) -> Self {
+        assert!((6..=10).contains(&city_count));
+        let mut state = seed;
+        let mut edges = Vec::with_capacity(city_count + 2);
+        for city in 1..city_count {
+            let parent = next_bounded(&mut state, city as u64) as usize;
+            let weight = 3 + next_bounded(&mut state, 89);
+            edges.push((parent, city, weight));
+        }
+        for _ in 0..3 {
+            let left = next_bounded(&mut state, city_count as u64) as usize;
+            let mut right = next_bounded(&mut state, city_count as u64) as usize;
+            if right == left {
+                right = (right + 1) % city_count;
+            }
+            edges.push((left, right, 1 + next_bounded(&mut state, 113)));
+        }
+        Self::from_shortest_path_edges(city_count, &edges)
+    }
+
+    pub fn general_finite_metric(seed: u64, city_count: usize) -> Self {
+        assert!((6..=10).contains(&city_count));
+        let mut state = seed;
+        let mut edges = Vec::new();
+        for city in 0..city_count {
+            edges.push((
+                city,
+                (city + 1) % city_count,
+                1 + next_bounded(&mut state, 127),
+            ));
+        }
+        for left in 0..city_count {
+            for right in (left + 2)..city_count {
+                if (left + 1) % city_count == right || (right + 1) % city_count == left {
+                    continue;
+                }
+                if next_bounded(&mut state, 3) != 0 {
+                    edges.push((left, right, 1 + next_bounded(&mut state, 191)));
+                }
+            }
+        }
+        Self::from_shortest_path_edges(city_count, &edges)
+    }
+
+    fn from_rectilinear_points(points: Vec<RectilinearPoint>) -> Self {
+        let points = RectilinearPointConfiguration {
+            content_hash: hash_points(&points),
+            points: points.into_boxed_slice(),
+        };
+        let matrix = matrix_from_rectilinear_points(&points).expect("bounded L1 instance");
+        Self {
+            matrix,
+            rectilinear_points: Some(points),
+        }
+    }
+
+    fn from_shortest_path_edges(city_count: usize, edges: &[(usize, usize, u64)]) -> Self {
+        const INF: u64 = u64::MAX / 4;
+        let mut distances = vec![vec![INF; city_count]; city_count];
+        for (city, row) in distances.iter_mut().enumerate() {
+            row[city] = 0;
+        }
+        for &(left, right, weight) in edges {
+            distances[left][right] = distances[left][right].min(weight);
+            distances[right][left] = distances[right][left].min(weight);
+        }
+        for via in 0..city_count {
+            for left in 0..city_count {
+                for right in 0..city_count {
+                    let candidate = distances[left][via]
+                        .checked_add(distances[via][right])
+                        .unwrap_or(INF);
+                    distances[left][right] = distances[left][right].min(candidate);
+                }
+            }
+        }
+        let mut upper_triangle = Vec::with_capacity(city_count * (city_count - 1) / 2);
+        for (left, row) in distances.iter().enumerate() {
+            for &distance in row.iter().skip(left + 1) {
+                assert!(
+                    distance < INF,
+                    "deterministic generator must remain connected"
+                );
+                upper_triangle.push(distance);
+            }
+        }
+        Self::from_upper_triangle(city_count as u16, upper_triangle)
+    }
+
     pub fn from_upper_triangle(city_count: u16, upper_triangle: Vec<u64>) -> Self {
         let content_hash = hash_matrix(city_count, &upper_triangle);
         Self {
@@ -75,6 +221,13 @@ impl DeterministicTspInstance {
             rectilinear_points: None,
         }
     }
+}
+
+fn next_bounded(state: &mut u64, upper: u64) -> u64 {
+    *state = state
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    (*state >> 24) % upper
 }
 
 /// Implements `impl:LAB-TSP-SRE`.
