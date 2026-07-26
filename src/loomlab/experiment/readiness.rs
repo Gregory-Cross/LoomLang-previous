@@ -9,16 +9,16 @@ use crate::loomlab::metrics::{
 use crate::loomlab::representation::{RepresentationArtifactRef, RepresentationSearchStopReason};
 use crate::loomlab::tsp::{
     CorpusIdentity, CorpusPartition, CuratedTspKnowledgeSource, ExactTspError,
-    RepresentationSearchBudget, TspCorpus, TspCorpusConfig, TspDecisionOperator, TspInstanceFamily,
-    construct_tsp_representation_graph, exhaustive_tsp, generate_corpus, generate_research_corpora,
-    held_karp, observe_deployable_metrics_with_acquisition, run_heuristic,
-    validate_tsp_representation_result,
+    RepresentationSearchBudget, TspCorpus, TspCorpusConfig, TspDecisionOperator,
+    TspGenerationParameters, TspInstanceFamily, construct_tsp_representation_graph, exhaustive_tsp,
+    generate_corpus, generate_research_corpora, held_karp,
+    observe_deployable_metrics_with_acquisition, run_heuristic, validate_tsp_representation_result,
 };
 use serde::Serialize;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const READINESS_REPORT_SCHEMA_VERSION: u32 = 1;
+pub const READINESS_REPORT_SCHEMA_VERSION: u32 = 2;
 pub const BUDGET_CONSTRAINED_ORACLE_WORK_LIMIT: WorkUnits = WorkUnits(2_048);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -58,6 +58,8 @@ pub struct InstanceMetricValue {
 pub struct TspInstanceAudit {
     /// Generator family is research provenance and is not policy-facing input.
     pub research_family: TspInstanceFamily,
+    /// Generator parameters are research provenance and are not policy-facing input.
+    pub research_generator_parameters: TspGenerationParameters,
     pub city_count: usize,
     pub ordinal: usize,
     pub problem_hash: StableProblemHash,
@@ -184,6 +186,75 @@ pub struct AggregateDecisionGain {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SelectorDecisionTrace {
+    pub operator: TspDecisionOperator,
+    pub tour_cost: u64,
+    pub deterministic_work: WorkUnits,
+    pub allocations: u64,
+    pub two_opt: Option<TwoOptAuditSummary>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SelectorHeadroomCase {
+    pub problem: StableProblemHash,
+    /// Research-only provenance. This field is excluded from deployable snapshots.
+    pub research_family: TspInstanceFamily,
+    /// Research-only provenance. This field is excluded from deployable snapshots.
+    pub research_generator_parameters: TspGenerationParameters,
+    pub city_count: usize,
+    pub ordinal: usize,
+    pub fixed_decision: TspDecisionOperator,
+    pub fixed_cost: u64,
+    pub oracle_decision: TspDecisionOperator,
+    pub oracle_cost: u64,
+    pub absolute_gain: u64,
+    pub exact_relative_gain: ExactRatio,
+    pub admitted_representations: Box<[StableRepresentationSchemaFingerprint]>,
+    pub deployable_metrics: Box<[InstanceMetricValue]>,
+    pub decision_traces: Box<[SelectorDecisionTrace]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SelectorMetricRange {
+    pub metric: MetricKey,
+    pub minimum: Option<u64>,
+    pub maximum: Option<u64>,
+    pub observed_cases: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SelectorExceptionPattern {
+    pub one_alternative_wins_every_case: Option<TspDecisionOperator>,
+    pub one_family_contains_every_case: Option<TspInstanceFamily>,
+    pub one_city_count_contains_every_case: Option<usize>,
+    pub deployable_metric_ranges: Box<[SelectorMetricRange]>,
+    pub all_gains_are_one_unit: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SelectorHeadroom {
+    pub strict_improvement_instances: usize,
+    pub total_absolute_gain: u128,
+    pub total_exact_relative_gain: ExactRegretAggregate,
+    pub maximum_instance_gain: ExactRatio,
+    pub median_positive_gain: Option<ExactRatio>,
+    pub fixed_quality_outcome: AggregateDecisionCost,
+    pub oracle_quality_outcome: AggregateDecisionCost,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FixedDecisionDominanceAudit {
+    pub decision: TspDecisionOperator,
+    pub unique_wins: usize,
+    pub tied_wins: usize,
+    pub losses: usize,
+    pub base_tours_improved_by_two_opt: usize,
+    pub average_committed_two_opt_moves: ExactRatio,
+    pub worst_regret: ExactRegret,
+    pub families_where_never_loses: Box<[TspInstanceFamily]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct BudgetConstrainedOracle {
     pub max_total_work_per_instance: WorkUnits,
     pub feasible_instances: usize,
@@ -244,6 +315,10 @@ pub struct PolicyInductionReadinessReport {
     pub best_fixed_cost: AggregateDecisionCost,
     pub quality_oracle_cost: AggregateDecisionCost,
     pub selector_headroom: AggregateDecisionGain,
+    pub selector_headroom_cases: Box<[SelectorHeadroomCase]>,
+    pub selector_exception_pattern: SelectorExceptionPattern,
+    pub selector_headroom_detail: SelectorHeadroom,
+    pub fixed_decision_dominance: FixedDecisionDominanceAudit,
     pub budget_constrained_oracle: BudgetConstrainedOracle,
     pub candidate_partition_signals: Box<[PartitionSignal]>,
     pub exact_cross_check_count: usize,
@@ -271,6 +346,25 @@ impl ExactAggregate {
             added.mul_u64(regret.excess_cost);
             numerator.add_assign(&added);
             denominator.mul_u64(regret.optimal_cost.get());
+            count += 1;
+        }
+        Self {
+            numerator,
+            denominator,
+            count,
+        }
+    }
+
+    fn from_ratios(ratios: impl IntoIterator<Item = ExactRatio>) -> Self {
+        let mut numerator = BigUnsigned::zero();
+        let mut denominator = BigUnsigned::one();
+        let mut count = 0;
+        for ratio in ratios {
+            numerator.mul_u64(ratio.denominator);
+            let mut added = denominator.clone();
+            added.mul_u64(ratio.numerator);
+            numerator.add_assign(&added);
+            denominator.mul_u64(ratio.denominator);
             count += 1;
         }
         Self {
@@ -590,6 +684,7 @@ pub fn build_policy_induction_readiness_report(
         admitted_schema_fingerprints.dedup();
         audits.push(TspInstanceAudit {
             research_family: corpus_instance.family,
+            research_generator_parameters: corpus_instance.parameters.clone(),
             city_count: corpus_instance.city_count,
             ordinal: corpus_instance.ordinal,
             problem_hash: corpus_instance.problem_hash,
@@ -645,6 +740,16 @@ fn finalize_report(
         &quality_choices,
         best_fixed_decision,
     );
+    let selector_headroom_cases =
+        selector_headroom_cases(&audits, best_fixed_decision, &quality_choices);
+    let selector_exception_pattern = selector_exception_pattern(&selector_headroom_cases);
+    let selector_headroom_detail = selector_headroom_detail(
+        &selector_headroom_cases,
+        best_fixed_cost.clone(),
+        quality_oracle_cost.clone(),
+    );
+    let fixed_decision_dominance =
+        fixed_decision_dominance(&audits, &heuristic_profiles, best_fixed_decision);
     let budget_constrained_oracle = budget_oracle(&audits, BUDGET_CONSTRAINED_ORACLE_WORK_LIMIT);
     let candidate_partition_signals =
         representation_partition_signals(&audits, knowledge, best_fixed_decision, &best_fixed_cost);
@@ -711,6 +816,10 @@ fn finalize_report(
         best_fixed_cost,
         quality_oracle_cost,
         selector_headroom,
+        selector_headroom_cases: selector_headroom_cases.into_boxed_slice(),
+        selector_exception_pattern,
+        selector_headroom_detail,
+        fixed_decision_dominance,
         budget_constrained_oracle,
         candidate_partition_signals: candidate_partition_signals.into_boxed_slice(),
         exact_cross_check_count,
@@ -1287,6 +1396,176 @@ fn gain_against_fixed(
     }
 }
 
+fn selector_headroom_cases(
+    audits: &[TspInstanceAudit],
+    fixed_operator: TspDecisionOperator,
+    oracle_choices: &[TspDecisionOperator],
+) -> Vec<SelectorHeadroomCase> {
+    let mut cases = audits
+        .iter()
+        .zip(oracle_choices)
+        .filter_map(|(audit, oracle_operator)| {
+            let fixed = decision(audit, fixed_operator);
+            let oracle = decision(audit, *oracle_operator);
+            (oracle.tour_cost < fixed.tour_cost).then(|| SelectorHeadroomCase {
+                problem: audit.problem_hash,
+                research_family: audit.research_family,
+                research_generator_parameters: audit.research_generator_parameters.clone(),
+                city_count: audit.city_count,
+                ordinal: audit.ordinal,
+                fixed_decision: fixed_operator,
+                fixed_cost: fixed.tour_cost,
+                oracle_decision: *oracle_operator,
+                oracle_cost: oracle.tour_cost,
+                absolute_gain: fixed.tour_cost - oracle.tour_cost,
+                exact_relative_gain: ExactRatio::new(
+                    fixed.tour_cost - oracle.tour_cost,
+                    fixed.tour_cost,
+                )
+                .expect("positive fixed tour cost"),
+                admitted_representations: audit.admitted_schema_fingerprints.clone(),
+                deployable_metrics: audit.metric_values.clone(),
+                decision_traces: audit
+                    .decisions
+                    .iter()
+                    .map(|decision| SelectorDecisionTrace {
+                        operator: decision.operator,
+                        tour_cost: decision.tour_cost,
+                        deterministic_work: decision.deterministic_work,
+                        allocations: decision.allocations,
+                        two_opt: decision.two_opt.clone(),
+                    })
+                    .collect(),
+            })
+        })
+        .collect::<Vec<_>>();
+    cases.sort_unstable_by_key(|case| case.problem);
+    cases
+}
+
+fn selector_exception_pattern(cases: &[SelectorHeadroomCase]) -> SelectorExceptionPattern {
+    let common_winner = cases.first().and_then(|first| {
+        cases
+            .iter()
+            .all(|case| case.oracle_decision == first.oracle_decision)
+            .then_some(first.oracle_decision)
+    });
+    let common_family = cases.first().and_then(|first| {
+        cases
+            .iter()
+            .all(|case| case.research_family == first.research_family)
+            .then_some(first.research_family)
+    });
+    let common_size = cases.first().and_then(|first| {
+        cases
+            .iter()
+            .all(|case| case.city_count == first.city_count)
+            .then_some(first.city_count)
+    });
+    let ranges = MetricKey::DEPLOYABLE
+        .into_iter()
+        .map(|metric| {
+            let values = cases
+                .iter()
+                .filter_map(|case| {
+                    case.deployable_metrics
+                        .iter()
+                        .find(|value| value.metric == metric)
+                        .map(|value| value.value)
+                })
+                .collect::<Vec<_>>();
+            SelectorMetricRange {
+                metric,
+                minimum: values.iter().copied().min(),
+                maximum: values.iter().copied().max(),
+                observed_cases: values.len(),
+            }
+        })
+        .collect();
+    SelectorExceptionPattern {
+        one_alternative_wins_every_case: common_winner,
+        one_family_contains_every_case: common_family,
+        one_city_count_contains_every_case: common_size,
+        deployable_metric_ranges: ranges,
+        all_gains_are_one_unit: cases.iter().all(|case| case.absolute_gain == 1),
+    }
+}
+
+fn selector_headroom_detail(
+    cases: &[SelectorHeadroomCase],
+    fixed_quality_outcome: AggregateDecisionCost,
+    oracle_quality_outcome: AggregateDecisionCost,
+) -> SelectorHeadroom {
+    let mut gains = cases
+        .iter()
+        .map(|case| case.exact_relative_gain)
+        .collect::<Vec<_>>();
+    gains.sort_by(|left, right| left.cmp_value(*right));
+    let aggregate = ExactAggregate::from_ratios(gains.iter().copied()).report(false);
+    SelectorHeadroom {
+        strict_improvement_instances: cases.len(),
+        total_absolute_gain: cases
+            .iter()
+            .map(|case| u128::from(case.absolute_gain))
+            .sum(),
+        total_exact_relative_gain: aggregate,
+        maximum_instance_gain: gains.last().copied().unwrap_or(ExactRatio {
+            numerator: 0,
+            denominator: 1,
+        }),
+        median_positive_gain: (!gains.is_empty()).then(|| gains[(gains.len() - 1) / 2]),
+        fixed_quality_outcome,
+        oracle_quality_outcome,
+    }
+}
+
+fn fixed_decision_dominance(
+    audits: &[TspInstanceAudit],
+    profiles: &[HeuristicProfile],
+    fixed_operator: TspDecisionOperator,
+) -> FixedDecisionDominanceAudit {
+    let profile = profiles
+        .iter()
+        .find(|profile| profile.operator == fixed_operator)
+        .expect("fixed profile");
+    let base_operator = match fixed_operator {
+        TspDecisionOperator::NearestNeighborThenTwoOpt => TspDecisionOperator::NearestNeighbor,
+        TspDecisionOperator::CheapestInsertionThenTwoOpt => TspDecisionOperator::CheapestInsertion,
+        TspDecisionOperator::FarthestInsertionThenTwoOpt => TspDecisionOperator::FarthestInsertion,
+        operator => operator,
+    };
+    let commits = audits
+        .iter()
+        .filter_map(|audit| decision(audit, fixed_operator).two_opt.as_ref())
+        .map(|trace| trace.swaps_committed)
+        .sum::<u64>();
+    let families_where_never_loses = TspInstanceFamily::ALL
+        .into_iter()
+        .filter(|family| {
+            audits
+                .iter()
+                .filter(|audit| audit.research_family == *family)
+                .all(|audit| decision(audit, fixed_operator).tied_for_best)
+        })
+        .collect();
+    FixedDecisionDominanceAudit {
+        decision: fixed_operator,
+        unique_wins: profile.strict_wins,
+        tied_wins: profile.tied_wins,
+        losses: profile.losses,
+        base_tours_improved_by_two_opt: audits
+            .iter()
+            .filter(|audit| {
+                decision(audit, fixed_operator).tour_cost < decision(audit, base_operator).tour_cost
+            })
+            .count(),
+        average_committed_two_opt_moves: ExactRatio::new(commits, audits.len() as u64)
+            .expect("nonempty corpus"),
+        worst_regret: profile.maximum_regret,
+        families_where_never_loses,
+    }
+}
+
 fn representation_partition_signals(
     audits: &[TspInstanceAudit],
     knowledge: &CuratedTspKnowledgeSource,
@@ -1463,6 +1742,79 @@ mod tests {
                     .iter()
                     .any(|value| { value.metric == MetricKey::RectilinearClusterSeparation }))
         );
+    }
+
+    #[test]
+    fn research_headroom_report_names_the_three_known_oracle_exceptions_exactly() {
+        let report =
+            build_policy_induction_readiness_report(&TspCorpusConfig::research_baseline()).unwrap();
+        let expected = BTreeSet::from([
+            StableProblemHash(crate::loomlab::fingerprint::StableFingerprint([
+                6382377562687983542,
+                8123467792431848447,
+                9966239872487696988,
+                6954518474167072816,
+            ])),
+            StableProblemHash(crate::loomlab::fingerprint::StableFingerprint([
+                899304873620792632,
+                12607898645360977289,
+                17835998226820576242,
+                5135315014559408454,
+            ])),
+            StableProblemHash(crate::loomlab::fingerprint::StableFingerprint([
+                3857477819306385974,
+                15424741417863004757,
+                8689536361563366908,
+                12675625644732961660,
+            ])),
+        ]);
+        assert_eq!(
+            report
+                .selector_headroom_cases
+                .iter()
+                .map(|case| case.problem)
+                .collect::<BTreeSet<_>>(),
+            expected
+        );
+        assert!(
+            report
+                .selector_headroom_cases
+                .windows(2)
+                .all(|pair| pair[0].problem < pair[1].problem)
+        );
+        assert_eq!(report.selector_headroom_detail.total_absolute_gain, 60);
+        assert_eq!(
+            report.selector_headroom_detail.maximum_instance_gain,
+            ExactRatio::new(2, 27).unwrap()
+        );
+        assert_eq!(
+            report.selector_headroom_detail.median_positive_gain,
+            Some(ExactRatio::new(17, 458).unwrap())
+        );
+        assert_eq!(
+            report
+                .selector_exception_pattern
+                .one_alternative_wins_every_case,
+            None
+        );
+        assert_eq!(
+            report
+                .selector_exception_pattern
+                .one_family_contains_every_case,
+            None
+        );
+        assert_eq!(
+            report
+                .selector_exception_pattern
+                .one_city_count_contains_every_case,
+            None
+        );
+        assert!(report.selector_headroom_cases.iter().all(|case| {
+            let snapshot = serde_json::to_string(&case.deployable_metrics).unwrap();
+            !snapshot.contains("research_family")
+                && !snapshot.contains("generator")
+                && case.absolute_gain == case.fixed_cost - case.oracle_cost
+        }));
     }
 
     #[test]

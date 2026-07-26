@@ -1368,3 +1368,33 @@ spec = "docs/research/loomlab/03_metrics_and_experiments.md#policy-induction-rea
 implementations = ["impl:LAB-BASELINE-VALIDATOR"]
 validators = ["impl:LAB-BASELINE-VALIDATOR"]
 tests = ["internal_sha256_matches_the_standard_empty_digest"]
+
+[[requirement]]
+id = "LAB-TSP-HEADROOM-001"
+title = "Selector headroom is reported per instance and in exact aggregate form"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#selector-headroom-anatomy"
+implementations = ["impl:LAB-POLICY-READINESS-AUDIT"]
+validators = ["impl:LAB-POLICY-READINESS-AUDIT"]
+tests = ["research_headroom_report_names_the_three_known_oracle_exceptions_exactly"]
+
+[[requirement]]
+id = "LAB-TSP-HEADROOM-PROVENANCE-001"
+title = "Research generator provenance never enters deployable policy observations"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#selector-headroom-anatomy"
+implementations = ["impl:LAB-POLICY-READINESS-AUDIT"]
+validators = ["impl:LAB-POLICY-READINESS-AUDIT"]
+tests = ["research_headroom_report_names_the_three_known_oracle_exceptions_exactly"]
+
+[[requirement]]
+id = "LAB-TSP-FIXED-DOMINANCE-001"
+title = "The best fixed TSP decision has a deterministic dominance and refinement audit"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#selector-headroom-anatomy"
+implementations = ["impl:LAB-POLICY-READINESS-AUDIT"]
+validators = ["impl:LAB-POLICY-READINESS-AUDIT"]
+tests = ["research_headroom_report_names_the_three_known_oracle_exceptions_exactly"]

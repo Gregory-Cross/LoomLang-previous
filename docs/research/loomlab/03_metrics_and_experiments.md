@@ -75,3 +75,20 @@ heterogeneity, quality-oracle headroom, a varying deployable representation or
 metric signal, complete acquisition attribution, catalog fixpoints, exact
 cross-check coverage, and an intact oracle firewall. Generator-family names
 remain research provenance and cannot be expressed as readiness predicates.
+
+## Selector-headroom anatomy
+
+Before the decision vocabulary changes, the report preserves every discovery
+instance on which the quality oracle strictly beats the best fixed decision.
+Each case records exact cost gain, research-only generator provenance, admitted
+semantic representation schemas, deployable observations, and deterministic
+decision traces. Generator family and generator parameters are audit fields;
+they are not members of a deployable metric snapshot.
+
+The aggregate headroom audit sums exact rational gains without floating point
+and reports decision work separately. It records whether exception winners,
+families, sizes, or deployable metric ranges repeat. The best fixed decision has
+a dominance audit covering unique wins, tied wins, losses, strict 2-opt changes,
+average committed refinements, worst regret, and families where it never loses.
+This checkpoint diagnoses whether selector headroom is substantive before any
+policy language is introduced.

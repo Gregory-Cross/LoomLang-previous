@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "update_reason": "Establish Checkpoint 3.5 TSP readiness baseline",
-  "report_sha256": "8c3bb0a7562afd736a551e821d471099d96e7f4acce1a4b9782f85963b69fc79",
+  "update_reason": "Add Checkpoint 3.6A selector headroom anatomy",
+  "report_sha256": "727a339a8e7acd342b68de69a1b678bec33529bd929046953937bc961c2a14d6",
   "semantic": {
     "adapter_rejection_total": 60,
     "admitted_view_total": 640,
@@ -30,7 +30,7 @@
       ],
       "status": "not_ready"
     },
-    "report_schema_version": 1,
+    "report_schema_version": 2,
     "sealed_corpus_hash": [
       4197807994966250994,
       4123011155641967393,
@@ -75,10 +75,10 @@
       "strictly_better": true
     },
     "semantic_hash": [
-      8137438413358823499,
-      5482979170774964066,
-      4946947944914147881,
-      14031622025592990165
+      10977169301169077013,
+      2116962794741471552,
+      12440109074783072835,
+      1344228125969586407
     ]
   }
 }
