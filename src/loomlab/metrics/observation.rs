@@ -1,6 +1,8 @@
 use crate::loomlab::fingerprint::{StableMetricSnapshotHash, StableRepresentationHash};
 use crate::loomlab::metrics::{MetricAvailability, MetricKey};
 use serde::Serialize;
+use std::cmp::Ordering;
+use std::num::NonZeroU64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct ExactRatio {
@@ -18,6 +20,31 @@ impl ExactRatio {
             numerator: numerator / divisor,
             denominator: denominator / divisor,
         })
+    }
+
+    pub fn cmp_value(self, other: Self) -> Ordering {
+        (u128::from(self.numerator) * u128::from(other.denominator))
+            .cmp(&(u128::from(other.numerator) * u128::from(self.denominator)))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ExactRegret {
+    pub excess_cost: u64,
+    pub optimal_cost: NonZeroU64,
+}
+
+impl ExactRegret {
+    pub fn new(tour_cost: u64, optimal_cost: u64) -> Option<Self> {
+        Some(Self {
+            excess_cost: tour_cost.checked_sub(optimal_cost)?,
+            optimal_cost: NonZeroU64::new(optimal_cost)?,
+        })
+    }
+
+    pub fn cmp_value(self, other: Self) -> Ordering {
+        (u128::from(self.excess_cost) * u128::from(other.optimal_cost.get()))
+            .cmp(&(u128::from(other.excess_cost) * u128::from(self.optimal_cost.get())))
     }
 }
 

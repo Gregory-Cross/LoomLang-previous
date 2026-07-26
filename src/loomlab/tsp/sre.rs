@@ -166,6 +166,7 @@ impl DeterministicTspInstance {
         assert!((6..=10).contains(&city_count));
         let mut state = seed;
         let mut points = Vec::new();
+        let mut occupied = BTreeSet::new();
         for index in 0..city_count {
             let dispersion = u64::from(coordinate_dispersion.max(1));
             let hull = if hull_bias != 0 && index % 2 == 0 {
@@ -174,11 +175,14 @@ impl DeterministicTspInstance {
                 0
             };
             let x = next_bounded(&mut state, dispersion) as i64 * i64::from(aspect_x) + hull;
-            let y = if collinear_period != 0 && index % usize::from(collinear_period) == 0 {
+            let mut y = if collinear_period != 0 && index % usize::from(collinear_period) == 0 {
                 i64::from(aspect_y) * 3
             } else {
                 next_bounded(&mut state, dispersion) as i64 * i64::from(aspect_y) + index as i64
             };
+            while !occupied.insert((x, y)) {
+                y += 1;
+            }
             points.push(RectilinearPoint { x, y });
         }
         Self::from_rectilinear_points(points)
@@ -201,13 +205,18 @@ impl DeterministicTspInstance {
         assert!((6..=10).contains(&city_count));
         let mut state = seed;
         let mut points = Vec::with_capacity(city_count);
+        let mut occupied = BTreeSet::new();
         for index in 0..city_count {
             let biased = index + usize::from(cluster_size_imbalance) * (index % 2);
             let cluster = biased % usize::from(cluster_count.max(1));
             let separation = i64::from(inter_cluster_separation);
             let radius = u64::from(intra_cluster_radius.max(1));
             let x = cluster as i64 * separation + next_bounded(&mut state, radius) as i64;
-            let y = cluster as i64 * (separation / 2 + 1) + next_bounded(&mut state, radius) as i64;
+            let mut y =
+                cluster as i64 * (separation / 2 + 1) + next_bounded(&mut state, radius) as i64;
+            while !occupied.insert((x, y)) {
+                y += 1;
+            }
             points.push(RectilinearPoint { x, y });
         }
         Self::from_rectilinear_points(points)
@@ -713,6 +722,22 @@ mod tests {
     fn metric_enrichment_rejects_triangle_violation_without_publication() {
         let knowledge = CuratedTspKnowledgeSource::new(false);
         let instance = DeterministicTspInstance::from_upper_triangle(3, vec![1, 9, 1]);
+        assert!(!is_finite_metric(&instance.matrix));
+        let result = construct_tsp_representation_graph(instance, &knowledge, budget()).unwrap();
+        assert!(
+            result
+                .graph
+                .views
+                .values()
+                .all(|view| view.schema_fingerprint
+                    != knowledge.schema_fingerprint(knowledge.schemas.metric))
+        );
+    }
+
+    #[test]
+    fn metric_enrichment_rejects_zero_distance_between_distinct_points() {
+        let knowledge = CuratedTspKnowledgeSource::new(false);
+        let instance = DeterministicTspInstance::from_upper_triangle(3, vec![0, 1, 1]);
         assert!(!is_finite_metric(&instance.matrix));
         let result = construct_tsp_representation_graph(instance, &knowledge, budget()).unwrap();
         assert!(

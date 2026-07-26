@@ -2,7 +2,7 @@ use crate::loomlab::fingerprint::{StableExperimentHash, StableRepresentationGrap
 use crate::loomlab::ids::{
     DecisionOperatorId, DecisionStateId, MetricSnapshotId, ProblemInstanceId,
 };
-use crate::loomlab::metrics::AcquisitionCost;
+use crate::loomlab::metrics::{AcquisitionCost, ExactRatio, WorkUnits};
 use serde::Serialize;
 
 use super::DecisionOutcome;
@@ -10,6 +10,10 @@ use super::DecisionOutcome;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum EvaluationProfile {
     QualityFirst,
+    QualitySubjectToWorkBudget { max_total_work: WorkUnits },
+    MinimizeWorkSubjectToQuality { max_approximation_ratio: ExactRatio },
+    Pareto,
+    DeploymentUtility { profile_version: u32 },
 }
 
 #[derive(Clone, Debug)]

@@ -35,6 +35,18 @@ pub enum MetricKey {
 }
 
 impl MetricKey {
+    pub const DEPLOYABLE: [Self; 9] = [
+        Self::CityCount,
+        Self::MinimumEdgeWeight,
+        Self::MaximumEdgeWeight,
+        Self::EdgeWeightDispersion,
+        Self::MstWeight,
+        Self::MaximumMstDegree,
+        Self::LargestMstEdgeGap,
+        Self::TriangleInequalitySlack,
+        Self::RectilinearClusterSeparation,
+    ];
+
     pub const fn availability(self) -> MetricAvailability {
         match self {
             Self::OptimalTourCost

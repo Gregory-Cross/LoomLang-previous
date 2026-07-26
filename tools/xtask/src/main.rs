@@ -88,13 +88,222 @@ fn main() -> ExitCode {
                 }
             }
         }
+        [command, mode, rest @ ..]
+            if command == "loomlab-baseline" && (mode == "check" || mode == "update") =>
+        {
+            match loomlab_baseline(&workspace_root(), mode, rest) {
+                Ok(message) => {
+                    println!("{message}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         _ => {
             eprintln!(
-                "usage:\n  cargo xtask spec-check <manifest|resolved>\n  cargo xtask optimizer-baseline <check|update> --report <json> [--baseline <json>] [--reason <text>]"
+                "usage:\n  cargo xtask spec-check <manifest|resolved>\n  cargo xtask optimizer-baseline <check|update> --report <json> [--baseline <json>] [--reason <text>]\n  cargo xtask loomlab-baseline <check|update> [--report <json>] [--baseline <json>] [--reason <text>]"
             );
             ExitCode::FAILURE
         }
     }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct LoomlabBaseline {
+    schema_version: u32,
+    update_reason: String,
+    report_sha256: String,
+    semantic: BTreeMap<String, Value>,
+}
+
+/// Implements `impl:LAB-BASELINE-VALIDATOR`.
+fn loomlab_baseline(root: &Path, mode: &str, args: &[String]) -> Result<String, String> {
+    let report_path = optional_path(args, "--report")
+        .unwrap_or_else(|| root.join("target/loomlab-tsp-policy-readiness.json"));
+    let baseline_path = optional_path(args, "--baseline").unwrap_or_else(|| {
+        root.join("docs/research/loomlab/baselines/tsp-policy-readiness.json")
+    });
+    let report_bytes = fs::read(&report_path)
+        .map_err(|error| format!("{}: {error}", report_path.display()))?;
+    let report: Value = serde_json::from_slice(&report_bytes)
+        .map_err(|error| format!("{}: {error}", report_path.display()))?;
+    let current = LoomlabBaseline {
+        schema_version: 1,
+        update_reason: String::new(),
+        report_sha256: sha256_hex(&report_bytes),
+        semantic: loomlab_semantic_baseline(&report)?,
+    };
+    if mode == "update" {
+        let reason = option_string(args, "--reason")?;
+        if reason.trim().is_empty() {
+            return Err("--reason must not be empty".into());
+        }
+        let baseline = LoomlabBaseline {
+            update_reason: reason.clone(),
+            ..current
+        };
+        if let Some(parent) = baseline_path.parent() {
+            fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+        }
+        fs::write(
+            &baseline_path,
+            format!("{}\n", serde_json::to_string_pretty(&baseline).expect("baseline JSON")),
+        )
+        .map_err(|error| format!("{}: {error}", baseline_path.display()))?;
+        return Ok(format!("updated {} ({reason})", baseline_path.display()));
+    }
+    let baseline_text = fs::read_to_string(&baseline_path)
+        .map_err(|error| format!("{}: {error}", baseline_path.display()))?;
+    let baseline: LoomlabBaseline = serde_json::from_str(&baseline_text)
+        .map_err(|error| format!("{}: {error}", baseline_path.display()))?;
+    if baseline.schema_version != 1 {
+        return Err(format!("unsupported LoomLab baseline schema {}", baseline.schema_version));
+    }
+    if baseline.report_sha256 != current.report_sha256 {
+        return Err(format!(
+            "report SHA-256 changed: expected {}, got {}",
+            baseline.report_sha256, current.report_sha256
+        ));
+    }
+    if baseline.semantic != current.semantic {
+        return Err("LoomLab semantic baseline changed".into());
+    }
+    Ok(format!("loomlab baseline: passed ({})", baseline_path.display()))
+}
+
+fn loomlab_semantic_baseline(report: &Value) -> Result<BTreeMap<String, Value>, String> {
+    let mut semantic = BTreeMap::new();
+    for (name, pointer) in [
+        ("report_schema_version", "/schema_version"),
+        ("discovery_corpus_hash", "/discovery_corpus/corpus_hash"),
+        ("adversarial_corpus_hash", "/adversarial_corpus/corpus_hash"),
+        ("sealed_corpus_hash", "/sealed_corpus/corpus_hash"),
+        ("discovery_instances", "/discovery_corpus/instance_count"),
+        ("adversarial_instances", "/adversarial_corpus/instance_count"),
+        ("sealed_instances", "/sealed_corpus/instance_count"),
+        ("best_fixed_decision", "/best_fixed_decision"),
+        ("selector_headroom", "/selector_headroom"),
+        ("exact_cross_check_count", "/exact_cross_check_count"),
+        ("ordinary_fixpoint_count", "/ordinary_fixpoint_count"),
+        ("readiness", "/readiness"),
+        ("semantic_hash", "/semantic_hash"),
+    ] {
+        semantic.insert(
+            name.into(),
+            report
+                .pointer(pointer)
+                .cloned()
+                .ok_or_else(|| format!("report is missing {pointer}"))?,
+        );
+    }
+    let audits = report
+        .get("instance_audits")
+        .and_then(Value::as_array)
+        .ok_or("report is missing instance_audits")?;
+    semantic.insert(
+        "admitted_view_total".into(),
+        Value::from(
+            audits
+                .iter()
+                .filter_map(|audit| audit.get("admitted_views").and_then(Value::as_u64))
+                .sum::<u64>(),
+        ),
+    );
+    semantic.insert(
+        "adapter_rejection_total".into(),
+        Value::from(
+            audits
+                .iter()
+                .filter_map(|audit| audit.get("adapter_rejections").and_then(Value::as_u64))
+                .sum::<u64>(),
+        ),
+    );
+    semantic.insert(
+        "heuristic_validity_count".into(),
+        Value::from(
+            audits
+                .iter()
+                .filter_map(|audit| audit.get("decisions").and_then(Value::as_array))
+                .map(|decisions| decisions.len() as u64)
+                .sum::<u64>(),
+        ),
+    );
+    semantic.insert(
+        "deployable_metric_count".into(),
+        Value::from(
+            report
+                .get("metric_profiles")
+                .and_then(Value::as_array)
+                .map(|metrics| metrics.len() as u64)
+                .ok_or("report is missing metric_profiles")?,
+        ),
+    );
+    Ok(semantic)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    const INITIAL: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    const K: [u32; 64] = [
+        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+        0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+        0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+        0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+        0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
+    ];
+    let bit_len = (bytes.len() as u64).wrapping_mul(8);
+    let mut padded = bytes.to_vec();
+    padded.push(0x80);
+    while padded.len() % 64 != 56 {
+        padded.push(0);
+    }
+    padded.extend_from_slice(&bit_len.to_be_bytes());
+    let mut state = INITIAL;
+    for chunk in padded.chunks_exact(64) {
+        let mut words = [0_u32; 64];
+        for (index, word) in words.iter_mut().take(16).enumerate() {
+            *word = u32::from_be_bytes(chunk[index * 4..index * 4 + 4].try_into().unwrap());
+        }
+        for index in 16..64 {
+            let s0 = words[index - 15].rotate_right(7)
+                ^ words[index - 15].rotate_right(18)
+                ^ (words[index - 15] >> 3);
+            let s1 = words[index - 2].rotate_right(17)
+                ^ words[index - 2].rotate_right(19)
+                ^ (words[index - 2] >> 10);
+            words[index] = words[index - 16]
+                .wrapping_add(s0)
+                .wrapping_add(words[index - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
+        for index in 0..64 {
+            let big1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let choose = (e & f) ^ ((!e) & g);
+            let temp1 = h
+                .wrapping_add(big1)
+                .wrapping_add(choose)
+                .wrapping_add(K[index])
+                .wrapping_add(words[index]);
+            let big0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let majority = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = big0.wrapping_add(majority);
+            h = g; g = f; f = e; e = d.wrapping_add(temp1);
+            d = c; c = b; b = a; a = temp1.wrapping_add(temp2);
+        }
+        for (slot, value) in state.iter_mut().zip([a,b,c,d,e,f,g,h]) {
+            *slot = slot.wrapping_add(value);
+        }
+    }
+    state.iter().map(|word| format!("{word:08x}")).collect()
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -935,6 +1144,14 @@ mod tests {
     fn unix_epoch_and_known_date_convert_deterministically() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(20_652), (2026, 7, 18));
+    }
+
+    #[test]
+    fn internal_sha256_matches_the_standard_empty_digest() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
     }
 
     #[test]

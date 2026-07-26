@@ -1,5 +1,8 @@
 use crate::loomlab::fingerprint::StableRepresentationHash;
-use crate::loomlab::metrics::{ExactMetricValue, MetricBundle, MetricKey, MetricObservation};
+use crate::loomlab::metrics::{
+    ExactMetricValue, MetricAcquisitionReport, MetricBundle, MetricKey, MetricObservation,
+    ReuseScope, WorkUnits,
+};
 use crate::loomlab::representation::{
     MinimumSpanningTree, RectilinearPointConfiguration, SymmetricDistanceMatrix,
 };
@@ -12,33 +15,66 @@ pub fn observe_deployable_metrics(
     mst: Option<(&MinimumSpanningTree, StableRepresentationHash)>,
     points: Option<(&RectilinearPointConfiguration, StableRepresentationHash)>,
 ) -> MetricBundle {
+    observe_deployable_metrics_with_acquisition(matrix, matrix_view, mst, points).bundle
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuditedMetricObservations {
+    pub bundle: MetricBundle,
+    pub acquisition: Box<[MetricAcquisitionReport]>,
+}
+
+/// Implements `impl:LAB-TSP-METRIC-ACQUISITION`.
+pub fn observe_deployable_metrics_with_acquisition(
+    matrix: &SymmetricDistanceMatrix,
+    matrix_view: StableRepresentationHash,
+    mst: Option<(&MinimumSpanningTree, StableRepresentationHash)>,
+    points: Option<(&RectilinearPointConfiguration, StableRepresentationHash)>,
+) -> AuditedMetricObservations {
     let mut observations = Vec::new();
-    observations.push(integer(
+    let mut acquisition = Vec::new();
+    push_metric(
+        &mut observations,
+        &mut acquisition,
         MetricKey::CityCount,
         matrix_view,
         u64::from(matrix.city_count),
         1,
-    ));
+        "SymmetricDistanceMatrix",
+        false,
+    );
     let minimum = matrix.upper_triangle.iter().copied().min().unwrap_or(0);
     let maximum = matrix.upper_triangle.iter().copied().max().unwrap_or(0);
-    observations.push(integer(
+    push_metric(
+        &mut observations,
+        &mut acquisition,
         MetricKey::MinimumEdgeWeight,
         matrix_view,
         minimum,
         matrix.upper_triangle.len() as u64,
-    ));
-    observations.push(integer(
+        "SymmetricDistanceMatrix",
+        true,
+    );
+    push_metric(
+        &mut observations,
+        &mut acquisition,
         MetricKey::MaximumEdgeWeight,
         matrix_view,
         maximum,
         matrix.upper_triangle.len() as u64,
-    ));
-    observations.push(integer(
+        "SymmetricDistanceMatrix",
+        true,
+    );
+    push_metric(
+        &mut observations,
+        &mut acquisition,
         MetricKey::EdgeWeightDispersion,
         matrix_view,
         maximum.saturating_sub(minimum),
         matrix.upper_triangle.len() as u64,
-    ));
+        "SymmetricDistanceMatrix",
+        true,
+    );
     let n = usize::from(matrix.city_count);
     let mut slack = u64::MAX;
     let mut slack_work = 0;
@@ -54,19 +90,27 @@ pub fn observe_deployable_metrics(
             }
         }
     }
-    observations.push(integer(
+    push_metric(
+        &mut observations,
+        &mut acquisition,
         MetricKey::TriangleInequalitySlack,
         matrix_view,
         slack,
         slack_work,
-    ));
+        "SymmetricDistanceMatrix",
+        true,
+    );
     if let Some((mst, view)) = mst {
-        observations.push(integer(
+        push_metric(
+            &mut observations,
+            &mut acquisition,
             MetricKey::MstWeight,
             view,
             mst.total_weight,
             mst.edges.len() as u64,
-        ));
+            "MinimumSpanningTree",
+            false,
+        );
         let mut degree = vec![0_u64; usize::from(mst.city_count)];
         let mut weights = mst.edges.iter().map(|edge| edge.weight).collect::<Vec<_>>();
         for edge in &mst.edges {
@@ -79,18 +123,26 @@ pub fn observe_deployable_metrics(
             .map(|pair| pair[1] - pair[0])
             .max()
             .unwrap_or(0);
-        observations.push(integer(
+        push_metric(
+            &mut observations,
+            &mut acquisition,
             MetricKey::MaximumMstDegree,
             view,
             degree.into_iter().max().unwrap_or(0),
             mst.edges.len() as u64,
-        ));
-        observations.push(integer(
+            "MinimumSpanningTree",
+            true,
+        );
+        push_metric(
+            &mut observations,
+            &mut acquisition,
             MetricKey::LargestMstEdgeGap,
             view,
             gap,
             mst.edges.len() as u64,
-        ));
+            "MinimumSpanningTree",
+            true,
+        );
     }
     if let Some((points, view)) = points {
         let mut xs = points
@@ -105,14 +157,21 @@ pub fn observe_deployable_metrics(
         } else {
             xs[middle].abs_diff(xs[middle - 1])
         };
-        observations.push(integer(
+        push_metric(
+            &mut observations,
+            &mut acquisition,
             MetricKey::RectilinearClusterSeparation,
             view,
             separation,
             xs.len() as u64,
-        ));
+            "RectilinearPointConfiguration2D",
+            false,
+        );
     }
-    MetricBundle::new(observations)
+    AuditedMetricObservations {
+        bundle: MetricBundle::new(observations),
+        acquisition: acquisition.into_boxed_slice(),
+    }
 }
 
 fn integer(
@@ -128,4 +187,26 @@ fn integer(
         value: ExactMetricValue::Integer(value),
         deterministic_work: work,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_metric(
+    observations: &mut Vec<MetricObservation>,
+    acquisition: &mut Vec<MetricAcquisitionReport>,
+    metric: MetricKey,
+    representation: StableRepresentationHash,
+    value: u64,
+    work: u64,
+    source_representation: &str,
+    reused: bool,
+) {
+    observations.push(integer(metric, representation, value, work));
+    acquisition.push(MetricAcquisitionReport {
+        metric,
+        source_representation: source_representation.into(),
+        construction_work_charged: WorkUnits(u64::from(!reused)),
+        metric_work_charged: WorkUnits(work),
+        reused_existing_representation: reused,
+        reuse_scope: ReuseScope::PerInstanceRepresentation,
+    });
 }

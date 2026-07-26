@@ -109,6 +109,7 @@ impl CuratedTspKnowledgeSource {
                 RepresentationSemanticRole::EnrichedStructure,
                 &[
                     "nonnegative",
+                    "positive-separation",
                     "symmetric",
                     "zero-diagonal",
                     "triangle-inequality",
@@ -434,9 +435,10 @@ pub fn execute_curated_adapter(
                 relation: RepresentationRelation::Enrichment {
                     added_properties: Box::new([
                         (PropertyId::new(0), "nonnegative".into()),
-                        (PropertyId::new(1), "symmetry".into()),
-                        (PropertyId::new(2), "zero-diagonal".into()),
-                        (PropertyId::new(3), "triangle-inequality".into()),
+                        (PropertyId::new(1), "positive-separation".into()),
+                        (PropertyId::new(2), "symmetry".into()),
+                        (PropertyId::new(3), "zero-diagonal".into()),
+                        (PropertyId::new(4), "triangle-inequality".into()),
                     ]),
                 },
                 witness: RepresentationWitness::LawSet { certificate },
@@ -625,14 +627,16 @@ pub fn matrix_distance(matrix: &SymmetricDistanceMatrix, left: usize, right: usi
 /// Implements `impl:LAB-TSP-METRIC-VALIDATOR`.
 pub fn is_finite_metric(matrix: &SymmetricDistanceMatrix) -> bool {
     let n = usize::from(matrix.city_count);
-    (0..n).all(|a| {
-        (0..n).all(|b| {
-            (0..n).all(|c| {
-                matrix_distance(matrix, a, c)
-                    <= matrix_distance(matrix, a, b).saturating_add(matrix_distance(matrix, b, c))
+    (0..n).all(|a| (0..n).all(|b| a == b || matrix_distance(matrix, a, b) > 0))
+        && (0..n).all(|a| {
+            (0..n).all(|b| {
+                (0..n).all(|c| {
+                    matrix_distance(matrix, a, c)
+                        <= matrix_distance(matrix, a, b)
+                            .saturating_add(matrix_distance(matrix, b, c))
+                })
             })
         })
-    })
 }
 
 pub fn minimum_spanning_tree(

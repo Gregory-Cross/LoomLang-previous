@@ -49,3 +49,7 @@ required-features = ["heap-vector-pilot", "laminar-matroid-pilot"]
 [[example]]
 name = "loomlab_tsp_representation_graph"
 required-features = ["loomlab-representation-pilot"]
+
+[[example]]
+name = "loomlab_tsp_policy_readiness"
+required-features = ["loomlab-representation-pilot"]

@@ -42,3 +42,36 @@ explicit post-freeze evaluation entry point. Canonical problem hashes must be
 disjoint across partitions. Ordinary curated representation expansion ends at
 `CatalogFixpointReached`; resource-limit reasons describe deliberately bounded
 partial searches.
+
+## Policy-induction readiness audit
+
+Checkpoint 3.5 evaluates the complete discovery corpus without inducing a
+policy. Per-instance quality is represented by exact absolute regret and exact
+rational approximation ratios. The best fixed decision minimizes the exact sum
+of normalized regrets, then worst regret, deterministic decision work,
+allocations, and stable operator identity. Raw tour costs from differently
+scaled instances are not summed as the cross-instance objective.
+
+Quality, representation work, metric work, decision work, allocations, and
+peak memory remain separate dimensions. The report contains both an
+unattainable per-instance quality oracle and a named deterministic-work-budget
+oracle. No hardware scaling factor converts computational work into TSP edge
+cost.
+
+Strict-improvement 2-opt records and independently validates every committed
+reversal. Each commit preserves tour validity, agrees with whole-tour cost
+recomputation, and strictly reduces exact integer cost. Equality between a base
+and refined decision therefore requires zero committed swaps.
+
+Metric acquisition reports charge each source representation once per instance
+and record incremental work for every observation. Corpus diagnostics retain
+missingness, exact ranges, distinct counts, constant columns, exact duplicate
+columns, and exact affine observational relations. Affine relations require
+identical observation domains and are facts about this corpus only; they do not
+merge semantic metric identities.
+
+The readiness result is fail-closed. It requires repeated strict decision
+heterogeneity, quality-oracle headroom, a varying deployable representation or
+metric signal, complete acquisition attribution, catalog fixpoints, exact
+cross-check coverage, and an intact oracle firewall. Generator-family names
+remain research provenance and cannot be expressed as readiness predicates.

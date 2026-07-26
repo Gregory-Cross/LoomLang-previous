@@ -9,6 +9,10 @@ pub enum ExactTspError {
     CostOverflow,
     #[error("tour is not a Hamiltonian cycle rooted at city zero")]
     InvalidTour,
+    #[error("2-opt refinement trace violates its strict-improvement contract")]
+    InvalidRefinementTrace,
+    #[error("LoomLab corpus or audit invariant failed")]
+    InvalidCorpus,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

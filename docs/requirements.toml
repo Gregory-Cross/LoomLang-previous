@@ -1305,3 +1305,66 @@ spec = "docs/research/loomlab/03_metrics_and_experiments.md#deterministic-corpus
 implementations = ["impl:LAB-TSP-SRE"]
 validators = ["impl:LAB-TSP-SRE-VALIDATOR"]
 tests = ["ordinary_corpus_expansion_reaches_catalog_fixpoint"]
+
+[[requirement]]
+id = "LAB-TSP-REGRET-001"
+title = "Cross-instance TSP baselines use exact normalized regret rather than raw aggregate tour cost"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#policy-induction-readiness-audit"
+implementations = ["impl:LAB-POLICY-READINESS-AUDIT"]
+validators = ["impl:LAB-POLICY-READINESS-AUDIT"]
+tests = [
+    "exact_regret_comparison_uses_rational_cross_products",
+    "raw_tour_cost_aggregation_is_not_the_fixed_baseline_objective",
+]
+
+[[requirement]]
+id = "LAB-TSP-TWO-OPT-001"
+title = "Every 2-opt commit is a validated strict exact-cost improvement"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#policy-induction-readiness-audit"
+implementations = ["impl:LAB-TSP-TWO-OPT-VALIDATOR"]
+validators = ["impl:LAB-TSP-TWO-OPT-VALIDATOR"]
+tests = ["strict_two_opt_contract_holds_for_every_refined_reference_operator"]
+
+[[requirement]]
+id = "LAB-TSP-METRIC-ACQUISITION-001"
+title = "Metric work and reusable representation construction work are attributed separately"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#policy-induction-readiness-audit"
+implementations = ["impl:LAB-TSP-METRIC-ACQUISITION"]
+validators = ["impl:LAB-POLICY-READINESS-AUDIT"]
+tests = ["smoke_readiness_report_is_deterministic_and_keeps_oracles_out_of_metrics"]
+
+[[requirement]]
+id = "LAB-TSP-METRIC-REDUNDANCY-001"
+title = "Metric redundancy is diagnosed exactly over identical corpus observation domains"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#policy-induction-readiness-audit"
+implementations = ["impl:LAB-POLICY-READINESS-AUDIT"]
+validators = ["impl:LAB-POLICY-READINESS-AUDIT"]
+tests = ["exact_affine_analysis_requires_identical_missingness"]
+
+[[requirement]]
+id = "LAB-POLICY-READINESS-001"
+title = "Policy induction remains blocked until deterministic readiness gates pass"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#policy-induction-readiness-audit"
+implementations = ["impl:LAB-POLICY-READINESS-AUDIT"]
+validators = ["impl:LAB-POLICY-READINESS-AUDIT"]
+tests = ["smoke_readiness_report_is_deterministic_and_keeps_oracles_out_of_metrics"]
+
+[[requirement]]
+id = "LAB-BASELINE-001"
+title = "The LoomLab research report has an explicit deterministic semantic baseline"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/03_metrics_and_experiments.md#policy-induction-readiness-audit"
+implementations = ["impl:LAB-BASELINE-VALIDATOR"]
+validators = ["impl:LAB-BASELINE-VALIDATOR"]
+tests = ["internal_sha256_matches_the_standard_empty_digest"]

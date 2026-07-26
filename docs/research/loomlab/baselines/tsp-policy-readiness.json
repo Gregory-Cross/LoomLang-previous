@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "update_reason": "Establish Checkpoint 3.5 TSP readiness baseline",
+  "report_sha256": "8c3bb0a7562afd736a551e821d471099d96e7f4acce1a4b9782f85963b69fc79",
+  "semantic": {
+    "adapter_rejection_total": 60,
+    "admitted_view_total": 640,
+    "adversarial_corpus_hash": [
+      2526934787107737790,
+      7713537928152447719,
+      2075214648830660700,
+      6220971102802462248
+    ],
+    "adversarial_instances": 50,
+    "best_fixed_decision": "farthest_insertion_then_two_opt",
+    "deployable_metric_count": 9,
+    "discovery_corpus_hash": [
+      8724215654848597912,
+      833637634367794085,
+      4908644898710558522,
+      1215132504986765710
+    ],
+    "discovery_instances": 100,
+    "exact_cross_check_count": 45,
+    "heuristic_validity_count": 600,
+    "ordinary_fixpoint_count": 100,
+    "readiness": {
+      "reasons": [
+        "insufficient_repeated_decision_heterogeneity"
+      ],
+      "status": "not_ready"
+    },
+    "report_schema_version": 1,
+    "sealed_corpus_hash": [
+      4197807994966250994,
+      4123011155641967393,
+      17137338314272830816,
+      12985406934165516696
+    ],
+    "sealed_instances": 50,
+    "selector_headroom": {
+      "fixed_cost": {
+        "allocations": 100,
+        "decision_work": 14303,
+        "maximum_regret": {
+          "excess_cost": 2,
+          "optimal_cost": 25
+        },
+        "metric_work": 0,
+        "normalized_regret": {
+          "denominator_hex": "1f1c7dcb2741752e0909050756806a8f060f627ac02e4b97f199fb335ace0393bfee215c1c7cb1d4fe69263994599e4764a4104ab920d5d662bbc9eedb8a2b7cf56199f293a4b448bb32f4900000000000000000000000000000000000000",
+          "numerator_hex": "62089df403559aa235f62c5271405d9cbc68597e37c02c25364e50e3c99bad7e84edebd9166ee213516136bb13df0bc938be755ff7da8845a29f326f19e35396d6a4cca8583381167404a300000000000000000000000000000000000000",
+          "sample_count": 100
+        },
+        "peak_bytes": 20,
+        "representation_work": 0
+      },
+      "instances_strictly_improved": 3,
+      "selected_cost": {
+        "allocations": 100,
+        "decision_work": 5995,
+        "maximum_regret": {
+          "excess_cost": 2,
+          "optimal_cost": 70
+        },
+        "metric_work": 0,
+        "normalized_regret": {
+          "denominator_hex": "1f1c7dcb2741752e0909050756806a8f060f627ac02e4b97f199fb335ace0393bfee215c1c7cb1d4fe69263994599e4764a4104ab920d5d662bbc9eedb8a2b7cf56199f293a4b448bb32f4900000000000000000000000000000000000000",
+          "numerator_hex": "1b72326ee82fa466bc180053f96cc6e021fe1c6420ea09cfb31eedbbf7c7ccdc55e0b7fcc382c80bb127103f742cce8783b663ac6a14b90968935854eaecac1a92f04cbdd9657bf1d443c500000000000000000000000000000000000000",
+          "sample_count": 100
+        },
+        "peak_bytes": 20,
+        "representation_work": 0
+      },
+      "strictly_better": true
+    },
+    "semantic_hash": [
+      8137438413358823499,
+      5482979170774964066,
+      4946947944914147881,
+      14031622025592990165
+    ]
+  }
+}
