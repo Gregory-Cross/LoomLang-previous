@@ -14,3 +14,6 @@ pub mod egraph;
 pub mod mae;
 pub mod sre;
 pub mod structure_graph;
+
+#[cfg(feature = "loomlab-representation-pilot")]
+pub mod loomlab;

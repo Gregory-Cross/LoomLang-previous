@@ -74,3 +74,36 @@ inferred from an arbitrary independence predicate.
 Thermodynamic descriptions and annealing controls are research-only. Production
 saturation terminates through explicit semantic completion or hard resource
 limits.
+
+## ADL-ADOPT-005
+
+The feature-gated LoomLab foundation is a certified `RepresentationGraph`.
+Semantic schemas are distinct from Rust artifact kinds: several views may
+share one typed artifact while carrying different checked properties and
+evidence. Graph identity is content-addressed and independent of arena order.
+
+## ADL-SUPER-003
+
+The thermodynamic LoomLab Controller is superseded by explicit relation
+witnesses, deterministic budgets, measurements, and controlled experiments.
+
+## ADL-SUPER-004
+
+The compiler-as-Kolmogorov-compressor claim is superseded by directly measured
+acquisition work and decision quality. Compression may remain research
+telemetry but is not truth or correctness.
+
+## ADL-SUPER-005
+
+Finite probes do not certify adjunctions or universal laws. Admitted structure
+requires construction, replayable certificates, checked laws, or formal proof.
+
+## ADL-SUPER-006
+
+PCG topology is not a causal model. LoomLab uses paired interventions and
+explicit provenance when studying decision effects.
+
+## ADL-SUPER-007
+
+There is no zero-prior discovery requirement. Any effective method may propose
+a candidate; only evidence controls admission or production authorization.

@@ -9,7 +9,7 @@ use serde_json::Value;
 
 const REQUIREMENT_NAMESPACES: &[&str] = &[
     "CAT", "REP", "ABI", "OWN", "FIX", "SUM", "EVID", "DICT", "TRAV", "COLL", "BACKEND", "OPT",
-    "ADL",
+    "ADL", "LAB",
 ];
 
 const DECISION_STATUSES: &[(&str, &str)] = &[

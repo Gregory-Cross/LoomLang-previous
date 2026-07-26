@@ -80,3 +80,51 @@ status = "ResearchOnly"
 authority = "docs/archive/architecture-decision-ledger.md#adl-research-002"
 reason = "Entropy, temperature, and annealing are optional LoomLab telemetry or search experiments, not correctness or default stopping criteria."
 replacement = "Hard bounded saturation with explicit iteration, node, growth, memory, and time limits"
+
+[[decision]]
+id = "ADL-ADOPT-005"
+title = "RepresentationGraph as the LoomLab foundation"
+status = "Adopted"
+authority = "docs/archive/architecture-decision-ledger.md#adl-adopt-005"
+reason = "LoomLab representation research requires content-addressed semantic views, explicit relation witnesses, typed artifact arenas, provenance, and bounded deterministic construction."
+replacement = ""
+
+[[decision]]
+id = "ADL-SUPER-003"
+title = "Thermodynamic LoomLab controller"
+status = "Superseded"
+authority = "docs/archive/architecture-decision-ledger.md#adl-super-003"
+reason = "Temperature and entropy metaphors do not establish representation validity, stopping, or causal effect."
+replacement = "Certified RepresentationGraph plus deterministic work budgets and explicit experiments"
+
+[[decision]]
+id = "ADL-SUPER-004"
+title = "Compiler as Kolmogorov compressor"
+status = "Superseded"
+authority = "docs/archive/architecture-decision-ledger.md#adl-super-004"
+reason = "Compression may rank research hypotheses but is neither computable in general nor a correctness criterion."
+replacement = "Explicit artifact fingerprints, acquisition costs, and paired decision outcomes"
+
+[[decision]]
+id = "ADL-SUPER-005"
+title = "Finite-probe adjunction certification"
+status = "Superseded"
+authority = "docs/archive/architecture-decision-ledger.md#adl-super-005"
+reason = "Finite probes cannot certify universal categorical structure."
+replacement = "Construction, law-set, round-trip, certificate, or formal evidence"
+
+[[decision]]
+id = "ADL-SUPER-006"
+title = "PCG topology as causal attribution"
+status = "Superseded"
+authority = "docs/archive/architecture-decision-ledger.md#adl-super-006"
+reason = "Graph proximity and topology do not identify causal credit for a decision."
+replacement = "Controlled paired experiments and explicit provenance"
+
+[[decision]]
+id = "ADL-SUPER-007"
+title = "Zero-prior discovery requirement"
+status = "Superseded"
+authority = "docs/archive/architecture-decision-ledger.md#adl-super-007"
+reason = "Candidate-generation methods may be probabilistic; only evidence controls admission."
+replacement = "Method-agnostic candidate generation with proof-gated production authorization"

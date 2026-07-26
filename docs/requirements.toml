@@ -1102,3 +1102,66 @@ spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical
 implementations = ["impl:TRAV-VECTOR-BOUNDS-ELISION-VALIDATOR"]
 validators = ["impl:TRAV-VECTOR-BOUNDS-ELISION-VALIDATOR"]
 tests = ["consumed_vector_map_runs_native_with_one_capability_and_no_per_element_bounds_check"]
+
+[[requirement]]
+id = "LAB-REP-GRAPH-001"
+title = "LoomLab representation graphs bind complete problems to admitted semantic views"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/01_representation_graph.md#certified-representation-graph"
+implementations = ["impl:LAB-REP-GRAPH"]
+validators = ["impl:LAB-REP-GRAPH-VALIDATOR"]
+tests = ["problem_root_distinguishes_objective_over_identical_instance_data"]
+
+[[requirement]]
+id = "LAB-REP-RELATION-001"
+title = "Representation edges state exact relation semantics rather than generic equivalence"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/01_representation_graph.md#certified-representation-graph"
+implementations = ["impl:LAB-REP-RELATION"]
+validators = ["impl:LAB-REP-RELATION-VALIDATOR"]
+tests = ["relaxation_requires_named_forgotten_constraints"]
+
+[[requirement]]
+id = "LAB-REP-WITNESS-001"
+title = "Every admitted representation relation carries evidence appropriate to its claim"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/02_evidence_and_trust.md#representation-evidence-and-trust"
+implementations = ["impl:LAB-REP-WITNESS"]
+validators = ["impl:LAB-REP-WITNESS-VALIDATOR"]
+tests = [
+    "exact_isomorphism_requires_an_inverse_round_trip_witness",
+    "approximation_requires_distortion_witness",
+]
+
+[[requirement]]
+id = "LAB-REP-DETERMINISM-001"
+title = "RepresentationGraph identity excludes local IDs and registration order"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/01_representation_graph.md#certified-representation-graph"
+implementations = ["impl:LAB-REP-DETERMINISM"]
+validators = ["impl:LAB-REP-DETERMINISM-VALIDATOR"]
+tests = ["graph_hash_excludes_local_ids_and_insertion_order"]
+
+[[requirement]]
+id = "LAB-REP-BUDGET-001"
+title = "Budget exhaustion returns a valid transactionally constructed partial graph"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/01_representation_graph.md#certified-representation-graph"
+implementations = ["impl:LAB-REP-BUDGET"]
+validators = ["impl:LAB-REP-BUDGET-VALIDATOR"]
+tests = ["duplicate_views_are_content_addressed_and_budget_failure_is_transactional"]
+
+[[requirement]]
+id = "LAB-REP-ACQUISITION-001"
+title = "Representation acquisition records deterministic work and evidence-scoped complexity claims"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/02_evidence_and_trust.md#representation-evidence-and-trust"
+implementations = ["impl:LAB-REP-ACQUISITION"]
+validators = ["impl:LAB-REP-ACQUISITION-VALIDATOR"]
+tests = ["acquisition_costs_do_not_require_unsupported_complexity_claims"]
