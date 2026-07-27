@@ -149,3 +149,27 @@ Observed B2.5 ranking equivalence may group reported single policies, but it can
 Every evaluated candidate has a certificate binding its grammar and ordered term identity, metric registry, discovery corpus, fold manifest, executor semantics, work contract, four exact fold results, and independently reaggregated result. The checker reconstructs fold and aggregate results from per-instance run hashes, verifies fold membership, recomputes policy and certificate identities, and independently validates all Pareto and robust-frontier claims.
 
 Metric-identity, term-order, fold-assignment, aggregate-result, certificate-hash, and frontier tampering fail closed. A separate reexecution verifier reruns a certified policy through the discovery-only executor and trace validator. The complete report is deterministically serialized and hashed; regenerating it must be byte-identical. B3 stops at the frozen discovery frontier and performs no CatGraph lowering or access to adversarial or sealed outcomes.
+
+## B3.5 symmetry and selected-MST representative audit
+
+### Canonical endpoint orientation
+
+Symmetric TSP edges are mathematically unoriented. `CanonicalEdgeId` orders endpoints only for serialization, so endpoint U and endpoint V have `CanonicalSerializationOnly` orientation. B3.5 evaluates the U-incident and V-incident rank observations on every admissible edge along the frozen pair's discovery trajectories. Any changed observation under exchanging these nonsemantic roles rejects an endpoint-asymmetric policy as a deployable structural policy.
+
+### Layered relabeling audit
+
+For every discovery instance, B3.5 constructs identity, reversal, cyclic-rotation, stable-fingerprint, and fixed-derangement permutations. Each distance matrix is rebuilt from the raw permuted instance and verified pointwise as an isomorphism. The deterministic selected MST is then recomputed rather than copied from the original.
+
+The audit separately records exact selected-representative matches, equivalent minimum-weight representative changes, raw metric-value and state-matched preorder equivariance, canonical final tie-break sensitivity, and execution equivariance defects. Post-divergence states are never attributed to metric sensitivity. The three frozen policies are all-tied, minimum replacement slack, and minimum replacement slack followed by endpoint-V incident rank. No policy search occurs.
+
+### Exact MST ambiguity severity
+
+MST uniqueness is witnessed by strictly positive replacement slack for every non-tree edge; zero slack provides an exact non-uniqueness witness. Every zero-slack one-edge exchange records its removable path-maximum edge, affected vertices, and exact degree, leaf-count, and diameter changes.
+
+For every instance, B3.5 also solves a lexicographic graphic-matroid objective: first minimize original tree weight, then minimize retained canonical-MST edges. A checked composite `i128` weight with a dominating factor greater than the tree size constructs a minimum-weight witness with maximum edge-set divergence from the selected tree. Degree, leaf, and diameter values describe that witness only; they are not claimed globally maximal.
+
+### Executable gate result
+
+The discovery-only report found endpoint-role asymmetry on 21,514 of 26,161 observations and on all 200 instances. The best aggregate pair exhibited state-matched semantic metric sensitivity in 700 of 1,000 relabeling cases. Of the 200 selected MSTs, 167 were unique and 33 non-unique; reconstructed relabelings changed the selected representative in 83 of 1,000 instance-relabeling cases, with maximum edge symmetric difference eight.
+
+Therefore B3.5 records `RejectedEndpointSerializationSensitivity`. The nine-completion B3 gain remains an experimental artifact finding, but the pair is not deployable. The gate explicitly leaves B3.5b continuation analysis and B3.5c replication unauthorized. No replication corpus is preregistered, and adversarial and sealed partitions remain unread. The next reviewable work is a B2d checkpoint defining endpoint-symmetric observations; B3.5 itself adds no replacement metric, conditional, pruning rule, or candidate frontier.

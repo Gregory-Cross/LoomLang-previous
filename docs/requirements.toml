@@ -1918,3 +1918,46 @@ tests = [
     "policy_certificate_reaggregates_and_reexecutes_independently",
     "certificate_tampering_fails_closed",
 ]
+
+[[requirement]]
+id = "LAB-ATOMIC-ENDPOINT-ORIENTATION-001"
+title = "Symmetric TSP endpoints are explicitly serialization-oriented and endpoint-asymmetric metrics are audited"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#canonical-endpoint-orientation"
+implementations = ["impl:LAB-ATOMIC-SYMMETRY-AUDIT"]
+validators = ["impl:LAB-ATOMIC-SYMMETRY-AUDIT"]
+tests = [
+    "endpoint_orientation_is_serialization_only_and_swap_sensitive",
+    "b35_rejects_nonstructural_profiles_before_corpus_execution",
+]
+
+[[requirement]]
+id = "LAB-ATOMIC-RELABELING-AUDIT-001"
+title = "Frozen policies are audited layer-by-layer under deterministic raw-instance relabelings"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#layered-relabeling-audit"
+implementations = ["impl:LAB-ATOMIC-SYMMETRY-AUDIT"]
+validators = ["impl:LAB-ATOMIC-TRACK-ISOLATION"]
+tests = ["relabeled_matrix_is_an_exact_isomorphism_but_rebuilds_its_mst"]
+
+[[requirement]]
+id = "LAB-ATOMIC-MST-AMBIGUITY-001"
+title = "Selected-MST uniqueness and maximum edge-set ambiguity have exact witnesses"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#exact-mst-ambiguity-severity"
+implementations = ["impl:LAB-ATOMIC-SYMMETRY-AUDIT"]
+validators = ["impl:LAB-ATOMIC-SELECTED-MST-PATH-INDEX"]
+tests = ["mst_uniqueness_and_maximal_edge_divergence_are_exact"]
+
+[[requirement]]
+id = "LAB-ATOMIC-B35-REPLICATION-GATE-001"
+title = "Semantic relabeling sensitivity blocks continuation analysis and replication preregistration"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#executable-gate-result"
+implementations = ["impl:LAB-ATOMIC-B35-REPLICATION-GATE"]
+validators = ["impl:LAB-TSP-CORPUS-ACCESS-VALIDATOR"]
+tests = ["endpoint_orientation_is_serialization_only_and_swap_sensitive"]

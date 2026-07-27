@@ -69,6 +69,7 @@ stable_identity!(StableAlgorithmId);
 stable_identity!(StableFoldResultHash);
 stable_identity!(StableAggregateResultHash);
 stable_identity!(StablePolicyEvaluationCertificateHash);
+stable_identity!(StableSymmetryAuditHash);
 stable_identity!(StableExecutorSemanticsId);
 stable_identity!(StableWorkContractId);
 stable_identity!(StableDecisionTraceFingerprint);

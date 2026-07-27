@@ -17,6 +17,8 @@ pub mod policy_evaluation;
 pub mod policy_frontier;
 pub mod readiness;
 pub mod runner;
+#[cfg(feature = "loomlab-atomic-metric-pilot")]
+pub mod symmetry_audit;
 
 pub use decision::*;
 #[cfg(feature = "loomlab-atomic-metric-pilot")]
@@ -37,3 +39,5 @@ pub use policy_evaluation::*;
 pub use policy_frontier::*;
 pub use readiness::*;
 pub use runner::*;
+#[cfg(feature = "loomlab-atomic-metric-pilot")]
+pub use symmetry_audit::*;
