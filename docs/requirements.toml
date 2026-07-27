@@ -1842,3 +1842,26 @@ spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#dynamic-co
 implementations = ["impl:LAB-ATOMIC-STATE-MATCHED-COMPLEMENTARITY"]
 validators = ["impl:LAB-ATOMIC-SEMANTIC-STATE-FINGERPRINT"]
 tests = ["equivalence_and_complementarity_use_identical_semantic_states"]
+
+[[requirement]]
+id = "LAB-ATOMIC-BOUNDED-POLICY-GRAMMAR-001"
+title = "B3 policies contain only all-tied, one exact term, or one ordered pair of distinct exact terms"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#grammar-and-identity"
+implementations = ["impl:LAB-ATOMIC-BOUNDED-POLICY-GRAMMAR"]
+validators = ["impl:LAB-ATOMIC-TRACK-ISOLATION"]
+tests = ["grammar_is_exactly_all_tied_singles_and_full_ordered_pairs"]
+
+[[requirement]]
+id = "LAB-ATOMIC-STAGED-POLICY-ACQUISITION-001"
+title = "Lexicographic secondary acquisition is exact, top-tier-only, short-circuited, and transactionally fail-closed"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#staged-transactional-acquisition"
+implementations = ["impl:LAB-ATOMIC-STAGED-POLICY-ACQUISITION"]
+validators = ["impl:LAB-ATOMIC-BUDGET-RESERVATION", "impl:LAB-ATOMIC-METRIC-TRANSACTION"]
+tests = [
+    "reversed_terms_share_dependencies_but_can_consume_different_work",
+    "failed_secondary_reservation_commits_no_record_or_cache_entry",
+]

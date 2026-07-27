@@ -60,6 +60,13 @@ stable_identity!(ExecutionSnapshotFingerprint);
 stable_identity!(MetricObservationBundleFingerprint);
 stable_identity!(MetricInterventionId);
 stable_identity!(DynamicMetricReportHash);
+stable_identity!(StablePolicyFingerprint);
+stable_identity!(StableMetricRegistryFingerprint);
+stable_identity!(StableFoldManifestHash);
+stable_identity!(StableFoldHash);
+stable_identity!(StablePolicyReportHash);
+stable_identity!(StableExecutorSemanticsId);
+stable_identity!(StableWorkContractId);
 stable_identity!(StableDecisionTraceFingerprint);
 
 pub fn semantic_identity(domain: &'static str, name: &str) -> StableFingerprint {

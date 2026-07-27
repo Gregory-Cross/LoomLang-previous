@@ -109,3 +109,17 @@ B2.5c aggregates only discovery trajectories by intervention, instance family, c
 Ranking-equivalence classes require identical semantic-state domains and identical ordered tiers on every compared state. Pairwise complementarity is computed only on intersections of `(problem, SemanticStateFingerprint)` keys. Equal decision depths reached through different selected-edge sets are never compared. The readiness disposition is a descriptive review result: repeated complementarity requires each member of at least one metric pair to uniquely expose support-preserving top-tier actions on two or more shared states. This fixed review threshold is not a policy parameter and creates no deployable learner.
 
 The report is generated through the induction-only corpus API, contains the discovery corpus identity, executes the all-tied control and all 34 exact single-metric orientations, and is hashed after deterministic canonical serialization. Adversarial and sealed instances remain inaccessible. B2.5 ends at this report; it defines no policy grammar, metric combination, threshold, geometry, pruning rule, or multiple-candidate search.
+
+## Bounded exact metric policies
+
+### Grammar and identity
+
+B3 admits exactly `AllTied`, one exact `MetricTerm`, or one ordered `Lexicographic2` pair of distinct terms. A term is a registered metric identity plus minimize/maximize direction; Boolean prefer-false/prefer-true behavior is the corresponding exact ordering. The registry currently contains 17 metrics and therefore 34 legal directional terms. The complete grammar is consequently 1 all-tied control, 34 singles, and 34 × 33 ordered pairs: 1,157 candidates. All-tied is not a metric term and cannot appear inside a pair.
+
+Policy fingerprints bind the grammar variant, exact metric identities, directions, and term order. No policy can inspect family, size, partition, oracle support, optimal cost, named Track A results, or previous experimental outcomes. B3 contains no threshold, conditional, ratio, coefficient, normalization, third term, geometry case, pruning decision, or branching search.
+
+### Staged transactional acquisition
+
+Single policies acquire one exact immutable bundle over the complete admissible action set. A pair first quotes, reserves, and transactionally computes its primary metric over every admissible action. If the primary top tier is a singleton, the secondary is not acquired. Otherwise the secondary is quoted and reserved only over that top tier, then refines it exactly. Lower primary tiers remain ordered only by the primary metric, so the recorded result is explicitly a selection-equivalent preorder rather than a falsely complete secondary ordering.
+
+Each stage has exact quote/actual parity. Failure to reserve the secondary leaves the partial-tour state and decision trace unchanged, publishes no observation bundle, and commits no cache mutation. Primary work already executed remains charged. Reversing the terms preserves the canonical possible metric and representation dependency set but may change actual work, cache behavior, and the selected trajectory.

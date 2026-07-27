@@ -323,6 +323,25 @@ pub struct DecisionWorkQuote {
     pub metric_work: WorkUnits,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RemainingDecisionBudget {
+    pub admissible_action_measurements: u64,
+    pub metric_work: WorkUnits,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BudgetedRanking {
+    Complete {
+        preorder: ActionPreorder,
+        consumed: DecisionWorkQuote,
+    },
+    Exhausted {
+        resource: BudgetResource,
+        required: WorkUnits,
+        consumed: DecisionWorkQuote,
+    },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum RankError {
     Unavailable,
@@ -337,7 +356,7 @@ pub struct DecisionWorkReservation {
 }
 
 impl DecisionWorkReservation {
-    fn new(quote: DecisionWorkQuote) -> Self {
+    pub(crate) fn new(quote: DecisionWorkQuote) -> Self {
         Self {
             quote,
             consumed_measurements: 0,
@@ -369,7 +388,7 @@ impl DecisionWorkReservation {
         Ok(())
     }
 
-    fn finish(self) -> Result<(), RankError> {
+    pub(crate) fn finish(self) -> Result<(), RankError> {
         if self.consumed_measurements != self.quote.admissible_action_measurements {
             return Err(RankError::ActionMeasurementContractViolation);
         }
@@ -423,6 +442,36 @@ pub trait AdmissibleActionRanker {
         actions: &[AdmissibleEdge],
         reservation: &mut DecisionWorkReservation,
     ) -> Result<ActionPreorder, RankError>;
+
+    fn rank_with_budget(
+        &self,
+        context: &DecisionContext<'_>,
+        actions: &[AdmissibleEdge],
+        remaining: RemainingDecisionBudget,
+    ) -> Result<BudgetedRanking, RankError> {
+        let quote = self.quote(context, actions)?;
+        if quote.admissible_action_measurements > remaining.admissible_action_measurements {
+            return Ok(BudgetedRanking::Exhausted {
+                resource: BudgetResource::AdmissibleActionMeasurements,
+                required: WorkUnits(quote.admissible_action_measurements),
+                consumed: DecisionWorkQuote::default(),
+            });
+        }
+        if quote.metric_work.0 > remaining.metric_work.0 {
+            return Ok(BudgetedRanking::Exhausted {
+                resource: BudgetResource::MetricWork,
+                required: quote.metric_work,
+                consumed: DecisionWorkQuote::default(),
+            });
+        }
+        let mut reservation = DecisionWorkReservation::new(quote);
+        let preorder = self.rank(context, actions, &mut reservation)?;
+        reservation.finish()?;
+        Ok(BudgetedRanking::Complete {
+            preorder,
+            consumed: quote,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -820,23 +869,19 @@ pub fn execute_single_trajectory(
             state: &state,
             representations,
         };
-        let quote = match ranker.quote(&context, &action_set.actions) {
-            Ok(quote) => quote,
-            Err(error) => {
-                return ExecutorOutcome::InvariantViolation {
-                    diagnostic: ExecutorInvariantError::RankerFailed(error),
-                };
-            }
+        let remaining = RemainingDecisionBudget {
+            admissible_action_measurements: config
+                .budget
+                .max_admissible_actions_measured
+                .saturating_sub(work.admissible_action_measurements),
+            metric_work: WorkUnits(
+                config
+                    .budget
+                    .max_metric_work
+                    .0
+                    .saturating_sub(work.metric_work.0),
+            ),
         };
-        if let Some(details) =
-            ranking_budget_failure(config.budget, work, quote, action_set.actions.len(), &state)
-        {
-            return ExecutorOutcome::BudgetExhausted {
-                details,
-                trace,
-                work,
-            };
-        }
         if timeout_reached(started, config.budget.wall_clock_timeout) {
             return ExecutorOutcome::EmergencyTimeout {
                 elapsed_millis: started.elapsed().as_millis(),
@@ -844,9 +889,8 @@ pub fn execute_single_trajectory(
                 deterministic_work_consumed: work.deterministic_total(),
             };
         }
-        let mut reservation = DecisionWorkReservation::new(quote);
-        let preorder = match ranker.rank(&context, &action_set.actions, &mut reservation) {
-            Ok(preorder) => preorder,
+        let ranking = match ranker.rank_with_budget(&context, &action_set.actions, remaining) {
+            Ok(ranking) => ranking,
             Err(RankError::MetricWorkContractViolation) => {
                 return ExecutorOutcome::InvariantViolation {
                     diagnostic: ExecutorInvariantError::MetricWorkContractViolation,
@@ -863,19 +907,49 @@ pub fn execute_single_trajectory(
                 };
             }
         };
-        if let Err(error) = reservation.finish() {
-            return ExecutorOutcome::InvariantViolation {
-                diagnostic: match error {
-                    RankError::MetricWorkContractViolation => {
-                        ExecutorInvariantError::MetricWorkContractViolation
-                    }
-                    RankError::ActionMeasurementContractViolation => {
-                        ExecutorInvariantError::ActionMeasurementContractViolation
-                    }
-                    other => ExecutorInvariantError::RankerFailed(other),
-                },
-            };
-        }
+        let (preorder, quote) = match ranking {
+            BudgetedRanking::Complete { preorder, consumed } => (preorder, consumed),
+            BudgetedRanking::Exhausted {
+                resource,
+                required,
+                consumed,
+            } => {
+                work.admissible_action_measurements = work
+                    .admissible_action_measurements
+                    .saturating_add(consumed.admissible_action_measurements);
+                work.metric_work =
+                    WorkUnits(work.metric_work.0.saturating_add(consumed.metric_work.0));
+                let remaining = match resource {
+                    BudgetResource::AdmissibleActionMeasurements => WorkUnits(
+                        config
+                            .budget
+                            .max_admissible_actions_measured
+                            .saturating_sub(work.admissible_action_measurements),
+                    ),
+                    BudgetResource::MetricWork => WorkUnits(
+                        config
+                            .budget
+                            .max_metric_work
+                            .0
+                            .saturating_sub(work.metric_work.0),
+                    ),
+                    BudgetResource::States => WorkUnits(0),
+                };
+                return ExecutorOutcome::BudgetExhausted {
+                    details: BudgetExhaustion {
+                        phase: BudgetPhase::DecisionRanking,
+                        resource,
+                        remaining,
+                        required,
+                        admissible_action_count: action_set.actions.len(),
+                        state_step: state.step(),
+                        state_fingerprint: state.stable_fingerprint,
+                    },
+                    trace,
+                    work,
+                };
+            }
+        };
         if let Err(diagnostic) = preorder.validate(&action_set.actions) {
             return ExecutorOutcome::InvariantViolation { diagnostic };
         }
@@ -924,39 +998,6 @@ pub fn execute_single_trajectory(
         trace.refresh_fingerprint();
         state = next_state;
     }
-}
-
-fn ranking_budget_failure(
-    budget: ExecutorBudget,
-    work: ExecutionWork,
-    quote: DecisionWorkQuote,
-    action_count: usize,
-    state: &PartialTourState,
-) -> Option<BudgetExhaustion> {
-    let remaining_measurements = budget
-        .max_admissible_actions_measured
-        .saturating_sub(work.admissible_action_measurements);
-    if quote.admissible_action_measurements > remaining_measurements {
-        return Some(BudgetExhaustion {
-            phase: BudgetPhase::DecisionRanking,
-            resource: BudgetResource::AdmissibleActionMeasurements,
-            remaining: WorkUnits(remaining_measurements),
-            required: WorkUnits(quote.admissible_action_measurements),
-            admissible_action_count: action_count,
-            state_step: state.step(),
-            state_fingerprint: state.stable_fingerprint,
-        });
-    }
-    let remaining_metric_work = budget.max_metric_work.0.saturating_sub(work.metric_work.0);
-    (quote.metric_work.0 > remaining_metric_work).then_some(BudgetExhaustion {
-        phase: BudgetPhase::DecisionRanking,
-        resource: BudgetResource::MetricWork,
-        remaining: WorkUnits(remaining_metric_work),
-        required: quote.metric_work,
-        admissible_action_count: action_count,
-        state_step: state.step(),
-        state_fingerprint: state.stable_fingerprint,
-    })
 }
 
 fn timeout_reached(started: Instant, timeout: Option<Duration>) -> bool {

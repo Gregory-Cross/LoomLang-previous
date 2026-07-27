@@ -7,11 +7,13 @@
 mod action_metrics;
 mod edge_knowledge;
 mod executor;
+mod policy;
 mod selected_mst;
 
 pub use action_metrics::*;
 pub use edge_knowledge::*;
 pub use executor::*;
+pub use policy::*;
 pub use selected_mst::*;
 
 #[cfg(test)]

@@ -893,7 +893,7 @@ fn complete_bundle(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub enum MetricDirection {
     Minimize,
     Maximize,
