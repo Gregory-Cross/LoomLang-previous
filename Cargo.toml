@@ -58,3 +58,7 @@ required-features = ["loomlab-representation-pilot"]
 [[example]]
 name = "loomlab_atomic_metric_audit"
 required-features = ["loomlab-atomic-metric-pilot"]
+
+[[example]]
+name = "loomlab_dynamic_metric_audit"
+required-features = ["loomlab-atomic-metric-pilot"]

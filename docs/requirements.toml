@@ -1822,3 +1822,23 @@ spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#state-matc
 implementations = ["impl:LAB-ATOMIC-DYNAMIC-OPTIMAL-SUPPORT"]
 validators = ["impl:LAB-ATOMIC-BUDGET-RESERVATION"]
 tests = ["budget_exhaustion_is_right_censored_not_semantic_divergence"]
+
+[[requirement]]
+id = "LAB-ATOMIC-DYNAMIC-METRIC-REPORT-001"
+title = "The discovery-only B2.5 report preserves dynamic discrimination, support, outcome, and resource dimensions"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#dynamic-complementarity-and-review-gate"
+implementations = ["impl:LAB-ATOMIC-DYNAMIC-METRIC-REPORT"]
+validators = ["impl:LAB-TSP-CORPUS-ACCESS-VALIDATOR"]
+tests = ["dynamic_metric_report_is_byte_identical_and_discovery_only"]
+
+[[requirement]]
+id = "LAB-ATOMIC-STATE-MATCHED-COMPLEMENTARITY-001"
+title = "Ranking equivalence and metric complementarity compare only identical semantic decision states"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#dynamic-complementarity-and-review-gate"
+implementations = ["impl:LAB-ATOMIC-STATE-MATCHED-COMPLEMENTARITY"]
+validators = ["impl:LAB-ATOMIC-SEMANTIC-STATE-FINGERPRINT"]
+tests = ["equivalence_and_complementarity_use_identical_semantic_states"]
