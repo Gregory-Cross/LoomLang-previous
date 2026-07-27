@@ -1961,3 +1961,29 @@ spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#executable
 implementations = ["impl:LAB-ATOMIC-B35-REPLICATION-GATE"]
 validators = ["impl:LAB-TSP-CORPUS-ACCESS-VALIDATOR"]
 tests = ["endpoint_orientation_is_serialization_only_and_swap_sensitive"]
+
+[[requirement]]
+id = "LAB-ATOMIC-METRIC-SYMMETRY-001"
+title = "Every atomic TSP action metric declares an executable endpoint-symmetry and representation-dependence contract"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#executable-action-metric-symmetry-contracts"
+implementations = ["impl:LAB-ATOMIC-METRIC-SYMMETRY-CONTRACT"]
+validators = ["impl:LAB-ATOMIC-METRIC-SYMMETRY-CONTRACT"]
+tests = [
+    "endpoint_serialization_metrics_are_research_only_without_identity_changes",
+    "deployable_undirected_metrics_have_executable_symmetry_contracts",
+]
+
+[[requirement]]
+id = "LAB-ATOMIC-METRIC-DEPLOYMENT-001"
+title = "Serialization-dependent endpoint metrics retain historical identities but are excluded from deployable policy enumeration"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#executable-action-metric-symmetry-contracts"
+implementations = ["impl:LAB-ATOMIC-METRIC-SYMMETRY-CONTRACT"]
+validators = ["impl:LAB-ATOMIC-BOUNDED-POLICY-GRAMMAR"]
+tests = [
+    "endpoint_serialization_metrics_are_research_only_without_identity_changes",
+    "grammar_is_exactly_all_tied_singles_and_full_ordered_pairs",
+]

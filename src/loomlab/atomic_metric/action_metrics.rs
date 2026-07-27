@@ -12,6 +12,7 @@ use crate::loomlab::fingerprint::{
 };
 use crate::loomlab::metrics::{MetricAvailability, WorkUnits};
 use serde::Serialize;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
@@ -36,6 +37,39 @@ pub enum MetricFidelity {
     ExactSelectedRepresentative,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionMetricSymmetry {
+    UndirectedEndpointInvariant,
+    DirectedEdgeEquivariant,
+    CanonicalSerializationDependent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum RepresentationDependence {
+    RepresentationInvariant,
+    SelectedRepresentative {
+        schema: StableRepresentationSchemaFingerprint,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MetricDeploymentStatus {
+    Deployable,
+    ResearchOnly,
+}
+
+/// Executable semantic registration contract for an action metric.
+/// Implements `impl:LAB-ATOMIC-METRIC-SYMMETRY-CONTRACT`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub struct MetricSemanticContract {
+    pub symmetry: ActionMetricSymmetry,
+    pub representation_dependence: RepresentationDependence,
+    pub deployment: MetricDeploymentStatus,
+}
+
 /// Implements `impl:LAB-ATOMIC-METRIC-CONTRACT`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct MetricDefinition {
@@ -48,6 +82,7 @@ pub struct MetricDefinition {
     /// Rust implementation identity for the pilot kernel.
     pub kernel: ExecutableMetricKernelId,
     pub evidence: StableCertificateHash,
+    pub semantic_contract: MetricSemanticContract,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
@@ -145,18 +180,23 @@ impl AtomicMetricKey {
         let name = self.name();
         let state_metric = Self::PARTIAL_STATE.contains(&self);
         let selected_mst_metric = Self::SELECTED_MST.contains(&self);
+        let semantic_schema = StableRepresentationSchemaFingerprint(semantic_identity(
+            "loom.lab.representation-schema",
+            if state_metric {
+                "PartialTourForestComponentPartition"
+            } else if selected_mst_metric {
+                "DeterministicSelectedMinimumSpanningTree"
+            } else {
+                "SymmetricDistanceMatrix"
+            },
+        ));
+        let serialization_dependent = matches!(
+            self,
+            Self::EndpointUIncidentWeightRank | Self::EndpointVIncidentWeightRank
+        );
         MetricDefinition {
             id: MetricDefinitionId(semantic_identity("loom.lab.atomic.metric", name)),
-            semantic_schema: StableRepresentationSchemaFingerprint(semantic_identity(
-                "loom.lab.representation-schema",
-                if state_metric {
-                    "PartialTourForestComponentPartition"
-                } else if selected_mst_metric {
-                    "DeterministicSelectedMinimumSpanningTree"
-                } else {
-                    "SymmetricDistanceMatrix"
-                },
-            )),
+            semantic_schema,
             scope: AcquisitionScope::PerAction,
             availability: MetricAvailability::OnlineDecisionTime,
             fidelity: if state_metric {
@@ -174,12 +214,108 @@ impl AtomicMetricKey {
                 "loom.lab.atomic.metric-evidence",
                 name,
             )),
+            semantic_contract: MetricSemanticContract {
+                symmetry: if serialization_dependent {
+                    ActionMetricSymmetry::CanonicalSerializationDependent
+                } else {
+                    ActionMetricSymmetry::UndirectedEndpointInvariant
+                },
+                representation_dependence: if selected_mst_metric {
+                    RepresentationDependence::SelectedRepresentative {
+                        schema: semantic_schema,
+                    }
+                } else {
+                    RepresentationDependence::RepresentationInvariant
+                },
+                deployment: if serialization_dependent {
+                    MetricDeploymentStatus::ResearchOnly
+                } else {
+                    MetricDeploymentStatus::Deployable
+                },
+            },
         }
+    }
+
+    pub fn is_deployable(self) -> bool {
+        self.definition().semantic_contract.deployment == MetricDeploymentStatus::Deployable
     }
 }
 
 /// Implements `impl:LAB-ATOMIC-EXACT-METRIC-CODOMAIN`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct ExactIncidentRankInterval {
+    pub lower_numerator: u32,
+    pub upper_numerator: u32,
+    pub denominator: u32,
+}
+
+impl ExactIncidentRankInterval {
+    pub fn new(
+        lower_numerator: u32,
+        upper_numerator: u32,
+        denominator: u32,
+    ) -> Result<Self, MetricAcquisitionError> {
+        if denominator == 0 || lower_numerator > upper_numerator || upper_numerator > denominator {
+            return Err(MetricAcquisitionError::IncompleteBundle);
+        }
+        let divisor = gcd(gcd(lower_numerator, upper_numerator), denominator).max(1);
+        Ok(Self {
+            lower_numerator: lower_numerator / divisor,
+            upper_numerator: upper_numerator / divisor,
+            denominator: denominator / divisor,
+        })
+    }
+
+    fn compare_fraction(
+        left_numerator: u32,
+        left_denominator: u32,
+        right_numerator: u32,
+        right_denominator: u32,
+    ) -> Ordering {
+        let left = u128::from(left_numerator) * u128::from(right_denominator);
+        let right = u128::from(right_numerator) * u128::from(left_denominator);
+        left.cmp(&right)
+    }
+}
+
+const fn gcd(mut left: u32, mut right: u32) -> u32 {
+    while right != 0 {
+        let remainder = left % right;
+        left = right;
+        right = remainder;
+    }
+    left
+}
+
+impl Ord for ExactIncidentRankInterval {
+    fn cmp(&self, other: &Self) -> Ordering {
+        Self::compare_fraction(
+            self.lower_numerator,
+            self.denominator,
+            other.lower_numerator,
+            other.denominator,
+        )
+        .then_with(|| {
+            Self::compare_fraction(
+                self.upper_numerator,
+                self.denominator,
+                other.upper_numerator,
+                other.denominator,
+            )
+        })
+        .then_with(|| self.lower_numerator.cmp(&other.lower_numerator))
+        .then_with(|| self.upper_numerator.cmp(&other.upper_numerator))
+        .then_with(|| self.denominator.cmp(&other.denominator))
+    }
+}
+
+impl PartialOrd for ExactIncidentRankInterval {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExactMetricValue {
     Boolean(bool),
@@ -194,6 +330,68 @@ pub enum ExactMetricValue {
         tied: u32,
         total: u32,
     },
+    IncidentRankInterval(ExactIncidentRankInterval),
+}
+
+impl ExactMetricValue {
+    fn variant_order(&self) -> u8 {
+        match self {
+            Self::Boolean(_) => 0,
+            Self::Unsigned(_) => 1,
+            Self::Signed(_) => 2,
+            Self::UnsignedPair { .. } => 3,
+            Self::Rank { .. } => 4,
+            Self::IncidentRankInterval(_) => 5,
+        }
+    }
+}
+
+impl Ord for ExactMetricValue {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.variant_order()
+            .cmp(&other.variant_order())
+            .then_with(|| match (self, other) {
+                (Self::Boolean(left), Self::Boolean(right)) => left.cmp(right),
+                (Self::Unsigned(left), Self::Unsigned(right)) => left.cmp(right),
+                (Self::Signed(left), Self::Signed(right)) => left.cmp(right),
+                (
+                    Self::UnsignedPair {
+                        first: left_first,
+                        second: left_second,
+                    },
+                    Self::UnsignedPair {
+                        first: right_first,
+                        second: right_second,
+                    },
+                ) => (left_first, left_second).cmp(&(right_first, right_second)),
+                (
+                    Self::Rank {
+                        strictly_better: left_better,
+                        tied: left_tied,
+                        total: left_total,
+                    },
+                    Self::Rank {
+                        strictly_better: right_better,
+                        tied: right_tied,
+                        total: right_total,
+                    },
+                ) => (left_better, left_tied, left_total).cmp(&(
+                    right_better,
+                    right_tied,
+                    right_total,
+                )),
+                (Self::IncidentRankInterval(left), Self::IncidentRankInterval(right)) => {
+                    left.cmp(right)
+                }
+                _ => Ordering::Equal,
+            })
+    }
+}
+
+impl PartialOrd for ExactMetricValue {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -1060,6 +1258,64 @@ mod tests {
     ) -> AvailableRepresentationBundle {
         let selected = DeterministicSelectedMinimumSpanningTree::current_prim(instance).unwrap();
         AvailableRepresentationBundle::default().with_selected_mst(selected)
+    }
+
+    #[test]
+    fn endpoint_serialization_metrics_are_research_only_without_identity_changes() {
+        for metric in [
+            AtomicMetricKey::EndpointUIncidentWeightRank,
+            AtomicMetricKey::EndpointVIncidentWeightRank,
+        ] {
+            let definition = metric.definition();
+            assert_eq!(
+                definition.id,
+                MetricDefinitionId(semantic_identity("loom.lab.atomic.metric", metric.name()))
+            );
+            assert_eq!(
+                definition.semantic_contract.symmetry,
+                ActionMetricSymmetry::CanonicalSerializationDependent
+            );
+            assert_eq!(
+                definition.semantic_contract.deployment,
+                MetricDeploymentStatus::ResearchOnly
+            );
+            assert!(!metric.is_deployable());
+        }
+    }
+
+    #[test]
+    fn deployable_undirected_metrics_have_executable_symmetry_contracts() {
+        for metric in AtomicMetricKey::ALL {
+            if matches!(
+                metric,
+                AtomicMetricKey::EndpointUIncidentWeightRank
+                    | AtomicMetricKey::EndpointVIncidentWeightRank
+            ) {
+                continue;
+            }
+            let definition = metric.definition();
+            assert_eq!(
+                definition.semantic_contract.symmetry,
+                ActionMetricSymmetry::UndirectedEndpointInvariant
+            );
+            assert_eq!(
+                definition.semantic_contract.deployment,
+                MetricDeploymentStatus::Deployable
+            );
+            assert!(metric.is_deployable());
+        }
+    }
+
+    #[test]
+    fn exact_rank_interval_compares_tie_width_without_floating_point() {
+        let unique_best = ExactIncidentRankInterval::new(0, 1, 20).unwrap();
+        let broad_tie = ExactIncidentRankInterval::new(0, 20, 20).unwrap();
+        assert!(unique_best < broad_tie);
+        assert_eq!(
+            ExactIncidentRankInterval::new(1, 2, 4).unwrap(),
+            ExactIncidentRankInterval::new(2, 4, 8).unwrap(),
+            "equal rational intervals have one canonical serialization"
+        );
     }
 
     #[test]

@@ -546,6 +546,7 @@ fn write_term(hash: &mut crate::loomlab::fingerprint::StableHashWriter, term: Me
 pub fn exact_metric_terms() -> Box<[MetricTerm]> {
     AtomicMetricKey::ALL
         .into_iter()
+        .filter(|key| key.is_deployable())
         .flat_map(|key| {
             [
                 MetricTerm::new(key, MetricDirection::Minimize),
@@ -619,12 +620,17 @@ mod tests {
     #[test]
     fn grammar_is_exactly_all_tied_singles_and_full_ordered_pairs() {
         let terms = exact_metric_terms();
-        assert_eq!(terms.len(), 34);
-        assert_eq!(all_bounded_policies().len(), 1 + 34 + 34 * 33);
+        assert_eq!(terms.len(), 30);
+        assert_eq!(all_bounded_policies().len(), 1 + 30 + 30 * 29);
         assert!(
             all_bounded_policies()
                 .iter()
                 .all(|policy| policy.validate().is_ok())
+        );
+        assert!(
+            terms
+                .iter()
+                .all(|term| { term.key().is_some_and(AtomicMetricKey::is_deployable) })
         );
     }
 

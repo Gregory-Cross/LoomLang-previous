@@ -173,3 +173,11 @@ For every instance, B3.5 also solves a lexicographic graphic-matroid objective: 
 The discovery-only report found endpoint-role asymmetry on 21,514 of 26,161 observations and on all 200 instances. The best aggregate pair exhibited state-matched semantic metric sensitivity in 700 of 1,000 relabeling cases. Of the 200 selected MSTs, 167 were unique and 33 non-unique; reconstructed relabelings changed the selected representative in 83 of 1,000 instance-relabeling cases, with maximum edge symmetric difference eight.
 
 Therefore B3.5 records `RejectedEndpointSerializationSensitivity`. The nine-completion B3 gain remains an experimental artifact finding, but the pair is not deployable. The gate explicitly leaves B3.5b continuation analysis and B3.5c replication unauthorized. No replication corpus is preregistered, and adversarial and sealed partitions remain unread. The next reviewable work is a B2d checkpoint defining endpoint-symmetric observations; B3.5 itself adds no replacement metric, conditional, pruning rule, or candidate frontier.
+
+## Executable action-metric symmetry contracts
+
+B2d makes symmetry and representation dependence part of each metric's registered semantic contract. An undirected endpoint metric may be deployable only when its exact observations are invariant under swapping the endpoints and equivariant under city relabeling. A metric may instead declare genuine directed-edge equivariance, or declare that it intentionally depends on canonical serialization. The latter classification is research-only and cannot enter newly enumerated deployable policies.
+
+The historical endpoint-U and endpoint-V incident-rank identities and comparison semantics remain unchanged for certificate replay. Their contracts now say `CanonicalSerializationDependent` and `ResearchOnly`. All selected-MST metrics separately declare dependence on the deterministic selected representative; endpoint symmetry never erases that representation qualification.
+
+Exact endpoint-rank repair uses a normalized rational interval recording the fraction of incident actions strictly better and the fraction no worse. Ordering first compares the exact lower endpoints and then exact upper endpoints by widened integer cross-products. No floating-point rank normalization enters values, comparisons, identities, or reports.
