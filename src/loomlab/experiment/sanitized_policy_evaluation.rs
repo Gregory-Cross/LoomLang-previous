@@ -653,6 +653,10 @@ fn fold_hash(result: &SanitizedFoldEvaluation) -> StableFoldResultHash {
     hash.write_str(&result.summed_normalized_regret.numerator_hex);
     hash.write_str(&result.summed_normalized_regret.denominator_hex);
     hash.write_u64(result.deterministic_work.0);
+    hash.write_u64(result.cache_hits);
+    hash.write_u64(result.cache_misses);
+    hash.write_u64(result.secondary_activations);
+    hash.write_u64(result.secondary_action_changes);
     hash.write_u64(result.tie_break_reliance);
     hash.write_u64(result.average_top_tier_size.numerator);
     hash.write_u64(result.average_top_tier_size.denominator);
@@ -668,6 +672,10 @@ fn aggregate_hash(result: &SanitizedPolicyAggregate) -> StableAggregateResultHas
     hash.write_str(&result.summed_normalized_regret.numerator_hex);
     hash.write_str(&result.summed_normalized_regret.denominator_hex);
     hash.write_u64(result.deterministic_work.0);
+    hash.write_u64(result.cache_hits);
+    hash.write_u64(result.cache_misses);
+    hash.write_u64(result.secondary_activations);
+    hash.write_u64(result.secondary_action_changes);
     hash.write_u64(result.tie_break_reliance);
     hash.write_u64(result.average_top_tier_size.numerator);
     hash.write_u64(result.average_top_tier_size.denominator);
