@@ -6,9 +6,9 @@ use crate::loomlab::atomic_metric::{
     AdmissibleEdge, CanonicalEdgeId, DecisionContext, DecisionWorkQuote,
 };
 use crate::loomlab::fingerprint::{
-    StableArtifactHash, StableCertificateHash, StableExecutorInstanceFingerprint,
-    StableFingerprint, StableRepresentationSchemaFingerprint, StableStateFingerprint,
-    semantic_identity, writer,
+    SemanticStateFingerprint, StableArtifactHash, StableCertificateHash,
+    StableExecutorInstanceFingerprint, StableFingerprint, StableRepresentationSchemaFingerprint,
+    StableStateFingerprint, semantic_identity, writer,
 };
 use crate::loomlab::metrics::{MetricAvailability, WorkUnits};
 use serde::Serialize;
@@ -278,7 +278,7 @@ impl MetricRequest {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct MetricCacheKey {
     instance: StableExecutorInstanceFingerprint,
-    state: StableStateFingerprint,
+    state: SemanticStateFingerprint,
     metrics: Box<[MetricDefinitionId]>,
     actions: Box<[CanonicalEdgeId]>,
     selected_mst: Option<StableArtifactHash>,
@@ -501,7 +501,7 @@ fn cache_key(
     }
     Ok(MetricCacheKey {
         instance: context.instance.stable_fingerprint,
-        state: context.state.stable_fingerprint,
+        state: context.state.semantic_fingerprint,
         metrics: request
             .definitions()
             .map(|definition| definition.id)

@@ -73,3 +73,19 @@ Replacement slack must be nonnegative for every complete-graph edge. A negative 
 The review-gate evaluator reports every B2 metric independently. It records exact observation coverage, missing values, distinct values, quote and actual work, selected-MST representation-construction work and representative dependence, cache hits and misses, and unique versus tied top tiers. Audit orientations are descriptive single-metric configurations, not deployable policies or a policy grammar.
 
 Evaluator-only optimal-edge labels add descriptive alignment counts: required edges in the top tier, excluded edges in the bottom tier, pairwise ordering across required/optional/excluded support, and instances where a metric makes no distinction. Oracle labels never enter an execution context, metric definition, observation, source artifact, cache key, or ranker. This is descriptive alignment, not causal utility.
+
+## Dynamic decision-state metric audit
+
+### Canonical semantic state identity
+
+B2.5 distinguishes mathematical state identity from replay diagnostics. `SemanticStateFingerprint` hashes a versioned, domain-separated serialization of the executor-instance identity and sorted selected-edge set. It excludes transition order, step number, work, cache contents, metric observations, ranker identity, and tie-break history. This semantic identity is authoritative for cross-intervention state matching and metric-cache identity.
+
+The existing full derived-state fingerprint remains an integrity snapshot over degrees, canonical components, accumulated cost, and selected edges. `ExecutionSnapshotFingerprint` may additionally bind a semantic state to deterministic work and a trace prefix; it is never used for semantic reconvergence. Exhaustive small-state checks require every legally commuting transition order that reaches one selected-edge set to produce equal degrees, components, cost, and semantic identity.
+
+### Live single-metric trajectories
+
+B2.5a runs the unchanged width-one executor with `SearchMode::SingleTrajectory` and `EdgePruningMode::None`. Each intervention contains exactly one exact metric in each meaningful orientation; Boolean observations use prefer-true/prefer-false and all other exact codomains use minimize/maximize. A separate all-tied intervention supplies the mechanical canonical control. These interventions are evaluator configurations, not policies, and no grammar, threshold, ratio, coefficient, combination, geometry, pruning, or candidate frontier exists.
+
+Every successful decision records its semantic state, complete admissible edge set, observation-bundle fingerprint, complete ordered tiers, selected edge, exact quoted and actual metric work, cache telemetry, and replayable transition delta. The executor alone performs canonical tie-breaking. Metric bundles are published transactionally, and a failed decision produces no dynamic trace entry. Cache-enabled and cache-disabled runs must have identical semantic traces; action input permutation cannot alter tiers.
+
+The discovery runner uses only the existing induction access boundary. It executes all 34 meaningful single-metric orientations plus the all-tied reference on discovery instances and cannot request adversarial or sealed corpus data.

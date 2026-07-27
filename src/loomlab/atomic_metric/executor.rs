@@ -1,6 +1,6 @@
 use crate::loomlab::fingerprint::{
-    StableDecisionTraceFingerprint, StableExecutorInstanceFingerprint, StableRepresentationHash,
-    StableStateFingerprint, writer,
+    SemanticStateFingerprint, StableDecisionTraceFingerprint, StableExecutorInstanceFingerprint,
+    StableRepresentationHash, StableStateFingerprint, writer,
 };
 use crate::loomlab::metrics::WorkUnits;
 use crate::loomlab::representation::SymmetricDistanceMatrix;
@@ -60,6 +60,10 @@ impl CanonicalComponentPartition {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PartialTourState {
+    /// Path-independent mathematical identity used for cross-intervention
+    /// state matching and metric caches.
+    pub semantic_fingerprint: SemanticStateFingerprint,
+    /// Full derived-state integrity snapshot used by exact replay validation.
     pub stable_fingerprint: StableStateFingerprint,
     pub instance: StableExecutorInstanceFingerprint,
     pub selected_edges: CanonicalEdgeSet,
@@ -72,6 +76,12 @@ impl PartialTourState {
     pub fn initial(instance: &TspExecutorInstance) -> Self {
         let city_count = instance.city_count();
         let mut state = Self {
+            semantic_fingerprint: SemanticStateFingerprint(
+                crate::loomlab::fingerprint::semantic_identity(
+                    "loom.lab.atomic.semantic-state-placeholder",
+                    "pending",
+                ),
+            ),
             stable_fingerprint: StableStateFingerprint(
                 crate::loomlab::fingerprint::semantic_identity(
                     "loom.lab.atomic.state-placeholder",
@@ -98,6 +108,7 @@ impl PartialTourState {
     }
 
     fn refresh_fingerprint(&mut self) {
+        self.semantic_fingerprint = semantic_state_fingerprint(self);
         self.stable_fingerprint = state_fingerprint(self);
     }
 }
@@ -612,7 +623,7 @@ pub struct HamiltonianTour {
     pub cost: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum SearchMode {
     SingleTrajectory,
 }
@@ -1084,7 +1095,22 @@ pub(super) fn validate_state_shape(
     if state.stable_fingerprint != state_fingerprint(state) {
         return Err(ExecutorInvariantError::StateFingerprintMismatch);
     }
+    if state.semantic_fingerprint != semantic_state_fingerprint(state) {
+        return Err(ExecutorInvariantError::StateFingerprintMismatch);
+    }
     Ok(())
+}
+
+/// Implements `impl:LAB-ATOMIC-SEMANTIC-STATE-FINGERPRINT`.
+fn semantic_state_fingerprint(state: &PartialTourState) -> SemanticStateFingerprint {
+    let mut hash = writer("loom.lab.atomic.semantic-partial-tour-state-v1");
+    state.instance.0.write_canonical(&mut hash);
+    hash.write_len(state.selected_edges.0.len());
+    for edge in &state.selected_edges.0 {
+        hash.write_u32(u32::from(edge.left));
+        hash.write_u32(u32::from(edge.right));
+    }
+    SemanticStateFingerprint(hash.finish())
 }
 
 fn state_fingerprint(state: &PartialTourState) -> StableStateFingerprint {
@@ -1754,5 +1780,67 @@ mod tests {
             }
         }
         assert!(!states.is_empty());
+    }
+
+    #[test]
+    fn legally_commuting_transitions_have_one_semantic_state_identity() {
+        let instance = matrix(5);
+        let initial = PartialTourState::initial(&instance);
+        let apply_edge = |state: PartialTourState, edge: CanonicalEdgeId| {
+            let action = admissible_actions(&instance, &state)
+                .unwrap()
+                .actions
+                .iter()
+                .find(|action| action.edge == edge)
+                .copied()
+                .unwrap();
+            apply_transition(&instance, state, action).unwrap().0
+        };
+        let a = CanonicalEdgeId::new(0, 1).unwrap();
+        let b = CanonicalEdgeId::new(2, 3).unwrap();
+        let a_then_b = apply_edge(apply_edge(initial.clone(), a), b);
+        let b_then_a = apply_edge(apply_edge(initial, b), a);
+        assert_eq!(a_then_b.selected_edges, b_then_a.selected_edges);
+        assert_eq!(a_then_b.degrees, b_then_a.degrees);
+        assert_eq!(a_then_b.components, b_then_a.components);
+        assert_eq!(a_then_b.accumulated_cost, b_then_a.accumulated_cost);
+        assert_eq!(a_then_b.semantic_fingerprint, b_then_a.semantic_fingerprint);
+    }
+
+    #[test]
+    fn every_small_legal_route_to_one_edge_set_has_one_semantic_fingerprint() {
+        fn visit(
+            instance: &TspExecutorInstance,
+            state: PartialTourState,
+            remaining_depth: usize,
+            seen: &mut BTreeMap<Vec<CanonicalEdgeId>, PartialTourState>,
+        ) {
+            let key = state.selected_edges.0.to_vec();
+            if let Some(previous) = seen.get(&key) {
+                assert_eq!(previous.degrees, state.degrees);
+                assert_eq!(previous.components, state.components);
+                assert_eq!(previous.accumulated_cost, state.accumulated_cost);
+                assert_eq!(previous.semantic_fingerprint, state.semantic_fingerprint);
+            } else {
+                seen.insert(key, state.clone());
+            }
+            if remaining_depth == 0 {
+                return;
+            }
+            for action in admissible_actions(instance, &state).unwrap().actions {
+                let next = apply_transition(instance, state.clone(), action).unwrap().0;
+                visit(instance, next, remaining_depth - 1, seen);
+            }
+        }
+
+        let instance = matrix(4);
+        let mut seen = BTreeMap::new();
+        visit(
+            &instance,
+            PartialTourState::initial(&instance),
+            3,
+            &mut seen,
+        );
+        assert!(seen.len() > instance.canonical_edges.len());
     }
 }

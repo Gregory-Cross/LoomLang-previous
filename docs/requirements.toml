@@ -1760,3 +1760,35 @@ spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#independen
 implementations = ["impl:LAB-ATOMIC-METRIC-KERNEL-AUDIT"]
 validators = ["impl:LAB-ATOMIC-TRACK-ISOLATION"]
 tests = ["every_exact_kernel_emits_an_independent_evaluator_only_audit"]
+
+[[requirement]]
+id = "LAB-ATOMIC-SEMANTIC-STATE-FINGERPRINT-001"
+title = "Dynamic audits match states by path-independent semantic identity"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#canonical-semantic-state-identity"
+implementations = ["impl:LAB-ATOMIC-SEMANTIC-STATE-FINGERPRINT"]
+validators = ["impl:LAB-ATOMIC-STATE-VALIDATOR"]
+tests = [
+    "legally_commuting_transitions_have_one_semantic_state_identity",
+    "every_small_legal_route_to_one_edge_set_has_one_semantic_fingerprint",
+]
+
+[[requirement]]
+id = "LAB-ATOMIC-LIVE-METRIC-TRAJECTORY-001"
+title = "B2.5a runs every exact metric orientation as an isolated live trajectory"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#live-single-metric-trajectories"
+implementations = ["impl:LAB-ATOMIC-LIVE-METRIC-TRAJECTORY"]
+validators = [
+    "impl:LAB-ATOMIC-SINGLE-TRAJECTORY",
+    "impl:LAB-ATOMIC-NO-EDGE-PRUNING",
+    "impl:LAB-ATOMIC-TRACK-ISOLATION",
+]
+tests = [
+    "live_single_metric_trace_replays_with_exact_work_and_full_tiers",
+    "cache_mode_and_action_input_order_do_not_change_semantic_tiers",
+    "all_tied_reference_keeps_tiebreaking_in_the_executor",
+    "discovery_runner_executes_every_orientation_without_oracle_context",
+]

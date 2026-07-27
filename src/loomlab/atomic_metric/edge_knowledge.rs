@@ -3,7 +3,7 @@ use crate::loomlab::atomic_metric::{
     admissible_actions,
 };
 use crate::loomlab::fingerprint::{
-    StableCertificateHash, StableFingerprint, StableStateFingerprint,
+    SemanticStateFingerprint, StableCertificateHash, StableFingerprint,
 };
 use serde::Serialize;
 
@@ -15,7 +15,7 @@ pub struct BranchAssumptionSetId(pub StableFingerprint);
 #[serde(rename_all = "snake_case")]
 pub enum EdgeFactScope {
     InstanceGlobal,
-    CandidateState { state: StableStateFingerprint },
+    CandidateState { state: SemanticStateFingerprint },
     BranchSubspace { assumptions: BranchAssumptionSetId },
 }
 
@@ -24,7 +24,7 @@ impl EdgeFactScope {
     /// cannot be applied at the instance-global boundary.
     pub fn applies_to(
         self,
-        state: StableStateFingerprint,
+        state: SemanticStateFingerprint,
         branch: Option<BranchAssumptionSetId>,
     ) -> bool {
         match self {
@@ -210,7 +210,7 @@ impl VerifiedRequiredEdge {
         branch: Option<BranchAssumptionSetId>,
     ) -> bool {
         self.instance == instance.stable_fingerprint
-            && self.scope.applies_to(state.stable_fingerprint, branch)
+            && self.scope.applies_to(state.semantic_fingerprint, branch)
     }
 }
 
@@ -238,7 +238,7 @@ impl VerifiedExcludedEdge {
         branch: Option<BranchAssumptionSetId>,
     ) -> bool {
         self.instance == instance.stable_fingerprint
-            && self.scope.applies_to(state.stable_fingerprint, branch)
+            && self.scope.applies_to(state.semantic_fingerprint, branch)
     }
 }
 
@@ -329,19 +329,19 @@ mod tests {
                 .0
         };
         let candidate = EdgeFactScope::CandidateState {
-            state: state.stable_fingerprint,
+            state: state.semantic_fingerprint,
         };
-        assert!(candidate.applies_to(state.stable_fingerprint, None));
-        assert!(!candidate.applies_to(other_state.stable_fingerprint, None));
+        assert!(candidate.applies_to(state.semantic_fingerprint, None));
+        assert!(!candidate.applies_to(other_state.semantic_fingerprint, None));
 
         let branch = BranchAssumptionSetId(semantic_identity("test.branch", "left"));
         let other_branch = BranchAssumptionSetId(semantic_identity("test.branch", "right"));
         let scoped = EdgeFactScope::BranchSubspace {
             assumptions: branch,
         };
-        assert!(scoped.applies_to(state.stable_fingerprint, Some(branch)));
-        assert!(!scoped.applies_to(state.stable_fingerprint, Some(other_branch)));
-        assert!(!scoped.applies_to(state.stable_fingerprint, None));
+        assert!(scoped.applies_to(state.semantic_fingerprint, Some(branch)));
+        assert!(!scoped.applies_to(state.semantic_fingerprint, Some(other_branch)));
+        assert!(!scoped.applies_to(state.semantic_fingerprint, None));
     }
 
     #[test]

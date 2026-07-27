@@ -55,6 +55,11 @@ stable_identity!(StableDecisionOperatorFingerprint);
 stable_identity!(StableDecisionVocabularyHash);
 stable_identity!(StableExecutorInstanceFingerprint);
 stable_identity!(StableStateFingerprint);
+stable_identity!(SemanticStateFingerprint);
+stable_identity!(ExecutionSnapshotFingerprint);
+stable_identity!(MetricObservationBundleFingerprint);
+stable_identity!(MetricInterventionId);
+stable_identity!(DynamicMetricReportHash);
 stable_identity!(StableDecisionTraceFingerprint);
 
 pub fn semantic_identity(domain: &'static str, name: &str) -> StableFingerprint {
@@ -70,6 +75,7 @@ pub(crate) fn writer(domain: &'static str) -> StableHashWriter {
     writer
 }
 
+#[derive(Clone)]
 pub(crate) struct StableHashWriter {
     lanes: [u64; 4],
 }
