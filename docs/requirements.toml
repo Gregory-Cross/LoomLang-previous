@@ -1611,3 +1611,30 @@ tests = [
     "b1_5_defines_no_deployable_certificate_constructor_or_pruning_authority",
     "track_b_source_does_not_import_named_heuristics_or_oracle_decisions",
 ]
+
+[[requirement]]
+id = "LAB-ATOMIC-ORACLE-EDGE-SUPPORT-001"
+title = "Evaluator-only dynamic programming labels exact support across every optimal tour"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#evaluator-only-optimal-edge-support"
+implementations = ["impl:LAB-ATOMIC-ORACLE-EDGE-SUPPORT"]
+validators = ["impl:LAB-ATOMIC-ORACLE-EDGE-SUPPORT"]
+tests = [
+    "unique_optimum_distinguishes_required_and_excluded_edges",
+    "multiple_optima_preserve_optional_support_instead_of_forcing_edges",
+    "support_optimum_matches_existing_exact_oracle",
+]
+
+[[requirement]]
+id = "LAB-ATOMIC-ORACLE-ISOLATION-001"
+title = "Exact edge-support labels remain outside executor, observation, and ranker contexts"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#evaluator-only-optimal-edge-support"
+implementations = ["impl:LAB-ATOMIC-ORACLE-EDGE-SUPPORT"]
+validators = ["impl:LAB-ATOMIC-TRACK-ISOLATION"]
+tests = [
+    "structural_v2_discovery_audit_labels_every_edge_deterministically",
+    "track_b_source_does_not_import_named_heuristics_or_oracle_decisions",
+]

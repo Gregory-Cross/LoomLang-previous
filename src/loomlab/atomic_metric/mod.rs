@@ -39,6 +39,8 @@ mod dependency_firewall {
             ["SelectorDecision", "Trace"].concat(),
             ["held_", "karp"].concat(),
             ["ExactTour", "Solution"].concat(),
+            ["OracleEdge", "SupportLabel"].concat(),
+            ["support_labels", "_by_edge"].concat(),
         ];
         for path in sources {
             let source = fs::read_to_string(&path).expect("Track B source must be UTF-8");
