@@ -9,18 +9,71 @@ use crate::loomlab::experiment::{
     FoldId, NullBaselineDifferential, OptimalCompletionEvaluator, build_discovery_fold_manifest,
 };
 use crate::loomlab::fingerprint::{
-    StableAggregateResultHash, StableFoldResultHash, StablePolicyFingerprint, StableProblemHash,
-    semantic_identity, writer,
+    StablePolicyFingerprint, StableProblemHash, StableSanitizedAggregateHash,
+    StableSanitizedFoldHash, StableSanitizedRunHash, semantic_identity, writer,
 };
 use crate::loomlab::metrics::{ExactRegret, WorkUnits};
 use crate::loomlab::tsp::{CorpusPartition, CorpusProfile, TspCorpusConfig, load_for_induction};
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::num::{NonZeroU64, NonZeroUsize};
+use std::sync::{Arc, Mutex, mpsc};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct ExactCountRatio {
-    pub numerator: u64,
-    pub denominator: u64,
+pub const B3R_PINNED_PHYSICAL_WORKERS: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct B3rPhysicalEvaluationConfig {
+    pub schedule_version: u32,
+    pub workers: NonZeroUsize,
+}
+
+impl B3rPhysicalEvaluationConfig {
+    pub fn pinned() -> Self {
+        Self {
+            schedule_version: 1,
+            workers: NonZeroUsize::new(B3R_PINNED_PHYSICAL_WORKERS).unwrap(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct B3rExecutionProvenance {
+    pub schedule_version: u32,
+    pub requested_workers: u16,
+    pub effective_workers: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum ExactCountRatio {
+    NoObservations,
+    Finite {
+        numerator: u64,
+        denominator: NonZeroU64,
+    },
+}
+
+impl Default for ExactCountRatio {
+    fn default() -> Self {
+        Self::NoObservations
+    }
+}
+
+impl ExactCountRatio {
+    pub fn new(numerator: u64, denominator: u64) -> Result<Self, SanitizedPolicyEvaluationError> {
+        if denominator == 0 {
+            return if numerator == 0 {
+                Ok(Self::NoObservations)
+            } else {
+                Err(SanitizedPolicyEvaluationError::Ratio)
+            };
+        }
+        let divisor = gcd(numerator, denominator);
+        Ok(Self::Finite {
+            numerator: numerator / divisor,
+            denominator: NonZeroU64::new(denominator / divisor).unwrap(),
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -45,7 +98,9 @@ pub struct SanitizedPolicyRunResult {
     pub tie_break_reliance: u64,
     pub counterfactual_null: NullBaselineDifferential,
     pub trace_hash: crate::loomlab::fingerprint::StableDecisionTraceFingerprint,
-    pub policy_bundle_hash: StableFoldResultHash,
+    pub cache_namespace: crate::loomlab::fingerprint::StablePolicyCacheNamespaceHash,
+    pub acquisition_evidence: Box<[SanitizedPolicyDecisionRecord]>,
+    pub policy_bundle_hash: StableSanitizedRunHash,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -68,8 +123,8 @@ pub struct SanitizedFoldEvaluation {
     pub maximum_top_tier_size: u16,
     pub tie_break_reliance: u64,
     pub counterfactual_null: NullBaselineDifferential,
-    pub run_hashes: Box<[StableFoldResultHash]>,
-    pub result_hash: StableFoldResultHash,
+    pub run_hashes: Box<[StableSanitizedRunHash]>,
+    pub result_hash: StableSanitizedFoldHash,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -90,7 +145,7 @@ pub struct SanitizedPolicyAggregate {
     pub maximum_top_tier_size: u16,
     pub tie_break_reliance: u64,
     pub counterfactual_null: NullBaselineDifferential,
-    pub aggregate_hash: StableAggregateResultHash,
+    pub aggregate_hash: StableSanitizedAggregateHash,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -114,11 +169,25 @@ pub enum SanitizedPolicyEvaluationError {
     Oracle,
     #[error("sanitized policy result arithmetic overflowed")]
     Overflow,
+    #[error("certified B3r evaluation forbids wall-clock budgets")]
+    NonDeterministicBudget,
+    #[error("non-canonical exact ratio")]
+    Ratio,
 }
 
 #[derive(Default)]
 struct Accumulator {
     runs: Vec<SanitizedPolicyRunResult>,
+}
+
+struct EvaluationJob {
+    policy_index: usize,
+    problem: StableProblemHash,
+    fold: FoldId,
+    instance: Arc<TspExecutorInstance>,
+    evaluator: Arc<EnumeratedOptimalCompletionEvaluator>,
+    policy: SanitizedDecisionPolicy,
+    budget: ExecutorBudget,
 }
 
 /// Discovery-only B3r evaluation. The executor receives an empty
@@ -128,10 +197,61 @@ pub fn evaluate_sanitized_policies(
     config: &TspCorpusConfig,
     budget: ExecutorBudget,
     policies: &[SanitizedDecisionPolicy],
-) -> Result<(DiscoveryFoldManifest, Box<[SanitizedPolicyEvaluation]>), SanitizedPolicyEvaluationError>
-{
+) -> Result<
+    (
+        DiscoveryFoldManifest,
+        Box<[SanitizedPolicyEvaluation]>,
+        B3rExecutionProvenance,
+    ),
+    SanitizedPolicyEvaluationError,
+> {
+    evaluate_sanitized_policies_with_physical_config(
+        config,
+        budget,
+        policies,
+        B3rPhysicalEvaluationConfig::pinned(),
+    )
+}
+
+/// Implements `impl:LAB-ATOMIC-B3R-SANITIZED-EVALUATION`.
+pub fn evaluate_sanitized_policies_with_physical_config(
+    config: &TspCorpusConfig,
+    budget: ExecutorBudget,
+    policies: &[SanitizedDecisionPolicy],
+    physical: B3rPhysicalEvaluationConfig,
+) -> Result<
+    (
+        DiscoveryFoldManifest,
+        Box<[SanitizedPolicyEvaluation]>,
+        B3rExecutionProvenance,
+    ),
+    SanitizedPolicyEvaluationError,
+> {
+    evaluate_sanitized_policies_selected(config, budget, policies, physical, None)
+}
+
+fn evaluate_sanitized_policies_selected(
+    config: &TspCorpusConfig,
+    budget: ExecutorBudget,
+    policies: &[SanitizedDecisionPolicy],
+    physical: B3rPhysicalEvaluationConfig,
+    selected_problems: Option<&std::collections::BTreeSet<StableProblemHash>>,
+) -> Result<
+    (
+        DiscoveryFoldManifest,
+        Box<[SanitizedPolicyEvaluation]>,
+        B3rExecutionProvenance,
+    ),
+    SanitizedPolicyEvaluationError,
+> {
     if config.profile != CorpusProfile::StructuralExtremesV2 {
         return Err(SanitizedPolicyEvaluationError::Corpus);
+    }
+    if budget.wall_clock_timeout.is_some() {
+        return Err(SanitizedPolicyEvaluationError::NonDeterministicBudget);
+    }
+    if policies.is_empty() {
+        return Err(SanitizedPolicyEvaluationError::Policy);
     }
     let corpus = load_for_induction(config, CorpusPartition::Discovery)
         .map_err(|_| SanitizedPolicyEvaluationError::Corpus)?;
@@ -155,63 +275,114 @@ pub fn evaluate_sanitized_policies(
         return Err(SanitizedPolicyEvaluationError::Policy);
     }
 
-    for corpus_instance in corpus.instances.iter() {
-        let instance = TspExecutorInstance::new(corpus_instance.instance.matrix.clone())
-            .map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
-        let fold = manifest
-            .fold_for(corpus_instance.problem_hash)
-            .ok_or(SanitizedPolicyEvaluationError::Corpus)?;
-        // The oracle is evaluator-only. It is never stored in the policy
-        // acquisition context or the executor representation bundle.
-        let evaluator = EnumeratedOptimalCompletionEvaluator::build(&instance)
-            .map_err(|_| SanitizedPolicyEvaluationError::Oracle)?;
-        let workers = std::thread::available_parallelism()
-            .map_or(1, usize::from)
-            .min(policies.len().max(1));
-        let chunk_size = policies.len().div_ceil(workers);
-        let batch = std::thread::scope(|scope| {
-            let mut handles = Vec::new();
-            for chunk in policies.chunks(chunk_size) {
-                let evaluator = &evaluator;
-                let instance = &instance;
-                handles.push(scope.spawn(move || {
-                    chunk
-                        .iter()
-                        .map(|policy| {
-                            let fingerprint = policy
-                                .fingerprint()
-                                .map_err(|_| SanitizedPolicyEvaluationError::Policy)?;
-                            evaluate_run(
-                                corpus_instance.problem_hash,
-                                fold,
-                                instance,
-                                evaluator,
-                                policy,
-                                budget,
-                            )
-                            .map(|run| (fingerprint, run))
-                        })
-                        .collect::<Result<Vec<_>, SanitizedPolicyEvaluationError>>()
-                }));
-            }
-            let mut batch = Vec::with_capacity(policies.len());
-            for handle in handles {
-                batch.extend(
-                    handle
-                        .join()
-                        .map_err(|_| SanitizedPolicyEvaluationError::Execution)??,
-                );
-            }
-            Ok::<_, SanitizedPolicyEvaluationError>(batch)
-        })?;
-        for (fingerprint, run) in batch {
-            accumulators
-                .get_mut(&fingerprint)
-                .ok_or(SanitizedPolicyEvaluationError::Policy)?
-                .runs
-                .push(run);
+    let effective_workers = physical.workers.get().min(policies.len());
+    std::thread::scope(|scope| -> Result<(), SanitizedPolicyEvaluationError> {
+        let (job_sender, job_receiver) = mpsc::channel::<EvaluationJob>();
+        let job_receiver = Arc::new(Mutex::new(job_receiver));
+        let (result_sender, result_receiver) = mpsc::channel();
+        let mut workers = Vec::with_capacity(effective_workers);
+        for _ in 0..effective_workers {
+            let jobs = Arc::clone(&job_receiver);
+            let results = result_sender.clone();
+            workers.push(scope.spawn(move || {
+                loop {
+                    let job = match jobs.lock() {
+                        Ok(receiver) => receiver.recv(),
+                        Err(_) => return,
+                    };
+                    let Ok(job) = job else { return };
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        job.policy
+                            .fingerprint()
+                            .map_err(|_| SanitizedPolicyEvaluationError::Policy)
+                            .and_then(|fingerprint| {
+                                evaluate_run(
+                                    job.problem,
+                                    job.fold,
+                                    &job.instance,
+                                    &*job.evaluator,
+                                    &job.policy,
+                                    job.budget,
+                                )
+                                .map(|run| (fingerprint, run))
+                            })
+                    }))
+                    .unwrap_or(Err(SanitizedPolicyEvaluationError::Execution));
+                    if results.send((job.policy_index, result)).is_err() {
+                        return;
+                    }
+                }
+            }));
         }
-    }
+        drop(result_sender);
+
+        for corpus_instance in corpus.instances.iter() {
+            if selected_problems
+                .is_some_and(|selected| !selected.contains(&corpus_instance.problem_hash))
+            {
+                continue;
+            }
+            let instance = Arc::new(
+                TspExecutorInstance::new(corpus_instance.instance.matrix.clone())
+                    .map_err(|_| SanitizedPolicyEvaluationError::Execution)?,
+            );
+            let fold = manifest
+                .fold_for(corpus_instance.problem_hash)
+                .ok_or(SanitizedPolicyEvaluationError::Corpus)?;
+            let evaluator = Arc::new(
+                EnumeratedOptimalCompletionEvaluator::build(&instance)
+                    .map_err(|_| SanitizedPolicyEvaluationError::Oracle)?,
+            );
+            for (policy_index, policy) in policies.iter().enumerate() {
+                job_sender
+                    .send(EvaluationJob {
+                        policy_index,
+                        problem: corpus_instance.problem_hash,
+                        fold,
+                        instance: Arc::clone(&instance),
+                        evaluator: Arc::clone(&evaluator),
+                        policy: policy.clone(),
+                        budget,
+                    })
+                    .map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
+            }
+            let mut ordered = vec![None; policies.len()];
+            let mut first_error = None;
+            for _ in 0..policies.len() {
+                let (index, result) = result_receiver
+                    .recv()
+                    .map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
+                if index >= ordered.len() || ordered[index].is_some() {
+                    first_error.get_or_insert(SanitizedPolicyEvaluationError::Execution);
+                    continue;
+                }
+                match result {
+                    Ok(value) => ordered[index] = Some(value),
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
+                }
+            }
+            if let Some(error) = first_error {
+                return Err(error);
+            }
+            for item in ordered {
+                let (fingerprint, run) = item.ok_or(SanitizedPolicyEvaluationError::Execution)?;
+                accumulators
+                    .get_mut(&fingerprint)
+                    .ok_or(SanitizedPolicyEvaluationError::Policy)?
+                    .runs
+                    .push(run);
+            }
+        }
+        drop(job_sender);
+        for worker in workers {
+            worker
+                .join()
+                .map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
+        }
+        Ok(())
+    })?;
 
     let mut evaluations = policies
         .iter()
@@ -230,14 +401,30 @@ pub fn evaluate_sanitized_policies(
         })
         .collect::<Result<Vec<_>, _>>()?;
     evaluations.sort_unstable_by_key(|evaluation| evaluation.policy_fingerprint);
-    Ok((manifest, evaluations.into_boxed_slice()))
+    Ok((
+        manifest,
+        evaluations.into_boxed_slice(),
+        B3rExecutionProvenance {
+            schedule_version: physical.schedule_version,
+            requested_workers: u16::try_from(physical.workers.get())
+                .map_err(|_| SanitizedPolicyEvaluationError::Overflow)?,
+            effective_workers: u16::try_from(effective_workers)
+                .map_err(|_| SanitizedPolicyEvaluationError::Overflow)?,
+        },
+    ))
 }
 
 pub fn evaluate_complete_sanitized_grammar(
     config: &TspCorpusConfig,
     budget: ExecutorBudget,
-) -> Result<(DiscoveryFoldManifest, Box<[SanitizedPolicyEvaluation]>), SanitizedPolicyEvaluationError>
-{
+) -> Result<
+    (
+        DiscoveryFoldManifest,
+        Box<[SanitizedPolicyEvaluation]>,
+        B3rExecutionProvenance,
+    ),
+    SanitizedPolicyEvaluationError,
+> {
     evaluate_sanitized_policies(config, budget, &sanitized_policies())
 }
 
@@ -304,8 +491,10 @@ fn evaluate_run(
                     != record.selection_preorder.selected_top_tier.first()
         })
         .count() as u64;
-    let policy_bundle_hash = run_hash(policy, problem, &trace, &records, session.cache_namespace)?;
-    Ok(SanitizedPolicyRunResult {
+    let cache_hits = checked_sum_u64(records.iter().map(|record| u64::from(record.cache_hits)))?;
+    let cache_misses =
+        checked_sum_u64(records.iter().map(|record| u64::from(record.cache_misses)))?;
+    let mut result = SanitizedPolicyRunResult {
         problem,
         fold,
         completed,
@@ -316,14 +505,8 @@ fn evaluate_run(
         optimal_cost,
         regret,
         work,
-        cache_hits: records
-            .iter()
-            .map(|record| u64::from(record.cache_hits))
-            .sum(),
-        cache_misses: records
-            .iter()
-            .map(|record| u64::from(record.cache_misses))
-            .sum(),
+        cache_hits,
+        cache_misses,
         secondary_activations,
         secondary_action_changes,
         total_top_tier_members: trace.tie_telemetry.total_top_tier_members,
@@ -333,8 +516,15 @@ fn evaluate_run(
         tie_break_reliance: trace.tie_telemetry.tie_break_reliance_count,
         counterfactual_null: null,
         trace_hash: trace.fingerprint,
-        policy_bundle_hash,
-    })
+        cache_namespace: session.cache_namespace,
+        acquisition_evidence: records.into_boxed_slice(),
+        policy_bundle_hash: StableSanitizedRunHash(semantic_identity(
+            "loom.lab.atomic.b3r-policy-run-v2",
+            "pending",
+        )),
+    };
+    result.policy_bundle_hash = run_hash(policy, &result)?;
+    Ok(result)
 }
 
 fn validate_records(
@@ -477,6 +667,11 @@ fn aggregate_policy(
     policy_fingerprint: StablePolicyFingerprint,
     mut runs: Vec<SanitizedPolicyRunResult>,
 ) -> Result<SanitizedPolicyEvaluation, SanitizedPolicyEvaluationError> {
+    for run in &runs {
+        if run_hash(&policy, run)? != run.policy_bundle_hash {
+            return Err(SanitizedPolicyEvaluationError::Execution);
+        }
+    }
     runs.sort_unstable_by_key(|run| (run.fold, run.problem));
     let folds = (0..4)
         .map(|fold| {
@@ -513,88 +708,92 @@ fn aggregate_fold<'a>(
     runs: impl Iterator<Item = &'a SanitizedPolicyRunResult>,
 ) -> Result<SanitizedFoldEvaluation, SanitizedPolicyEvaluationError> {
     let runs = runs.collect::<Vec<_>>();
+    let total_top_tier_members =
+        checked_sum_u64(runs.iter().map(|run| run.total_top_tier_members))?;
+    let decision_count = checked_sum_u64(runs.iter().map(|run| run.decision_count))?;
     let mut result = SanitizedFoldEvaluation {
         fold,
-        instance_count: runs.len() as u32,
-        exact_completions: runs.iter().map(|run| u32::from(run.optimal)).sum(),
-        completed: runs.iter().map(|run| u32::from(run.completed)).sum(),
-        budget_exhausted: runs.iter().map(|run| u32::from(run.budget_exhausted)).sum(),
-        dead_ends: runs.iter().map(|run| u32::from(run.dead_end)).sum(),
+        instance_count: u32::try_from(runs.len())
+            .map_err(|_| SanitizedPolicyEvaluationError::Overflow)?,
+        exact_completions: checked_sum_u32(runs.iter().map(|run| u32::from(run.optimal)))?,
+        completed: checked_sum_u32(runs.iter().map(|run| u32::from(run.completed)))?,
+        budget_exhausted: checked_sum_u32(runs.iter().map(|run| u32::from(run.budget_exhausted)))?,
+        dead_ends: checked_sum_u32(runs.iter().map(|run| u32::from(run.dead_end)))?,
         invariant_failures: 0,
-        summed_normalized_regret: crate::loomlab::experiment::aggregate_exact_regrets(
+        summed_normalized_regret: crate::loomlab::experiment::aggregate_exact_regrets_canonical(
             runs.iter().filter_map(|run| run.regret),
         ),
         maximum_regret: maximum_regret(runs.iter().filter_map(|run| run.regret)),
-        deterministic_work: WorkUnits(
-            runs.iter()
-                .map(|run| run.work.deterministic_total().0)
-                .sum(),
-        ),
-        cache_hits: runs.iter().map(|run| run.cache_hits).sum(),
-        cache_misses: runs.iter().map(|run| run.cache_misses).sum(),
-        secondary_activations: runs.iter().map(|run| run.secondary_activations).sum(),
-        secondary_action_changes: runs.iter().map(|run| run.secondary_action_changes).sum(),
-        average_top_tier_size: ExactCountRatio {
-            numerator: runs.iter().map(|run| run.total_top_tier_members).sum(),
-            denominator: runs.iter().map(|run| run.decision_count).sum(),
-        },
+        deterministic_work: WorkUnits(checked_sum_u64(
+            runs.iter().map(|run| run.work.deterministic_total().0),
+        )?),
+        cache_hits: checked_sum_u64(runs.iter().map(|run| run.cache_hits))?,
+        cache_misses: checked_sum_u64(runs.iter().map(|run| run.cache_misses))?,
+        secondary_activations: checked_sum_u64(runs.iter().map(|run| run.secondary_activations))?,
+        secondary_action_changes: checked_sum_u64(
+            runs.iter().map(|run| run.secondary_action_changes),
+        )?,
+        average_top_tier_size: ExactCountRatio::new(total_top_tier_members, decision_count)?,
         maximum_top_tier_size: runs
             .iter()
             .map(|run| run.maximum_top_tier_size)
             .max()
             .unwrap_or(0),
-        tie_break_reliance: runs.iter().map(|run| run.tie_break_reliance).sum(),
+        tie_break_reliance: checked_sum_u64(runs.iter().map(|run| run.tie_break_reliance))?,
         counterfactual_null: merge_null(runs.iter().map(|run| run.counterfactual_null))?,
         run_hashes: runs
             .iter()
             .map(|run| run.policy_bundle_hash)
             .collect::<Vec<_>>()
             .into_boxed_slice(),
-        result_hash: StableFoldResultHash(semantic_identity("loom.lab.atomic.b3r-fold", "pending")),
+        result_hash: StableSanitizedFoldHash(semantic_identity(
+            "loom.lab.atomic.b3r-fold-v2",
+            "pending",
+        )),
     };
-    result.result_hash = fold_hash(&result);
+    result.result_hash = fold_hash(&result)?;
     Ok(result)
 }
 
 fn aggregate_all(
     runs: &[SanitizedPolicyRunResult],
 ) -> Result<SanitizedPolicyAggregate, SanitizedPolicyEvaluationError> {
+    let total_top_tier_members =
+        checked_sum_u64(runs.iter().map(|run| run.total_top_tier_members))?;
+    let decision_count = checked_sum_u64(runs.iter().map(|run| run.decision_count))?;
     let mut result = SanitizedPolicyAggregate {
-        exact_completions: runs.iter().map(|run| u32::from(run.optimal)).sum(),
-        completed: runs.iter().map(|run| u32::from(run.completed)).sum(),
-        budget_exhausted: runs.iter().map(|run| u32::from(run.budget_exhausted)).sum(),
-        dead_ends: runs.iter().map(|run| u32::from(run.dead_end)).sum(),
+        exact_completions: checked_sum_u32(runs.iter().map(|run| u32::from(run.optimal)))?,
+        completed: checked_sum_u32(runs.iter().map(|run| u32::from(run.completed)))?,
+        budget_exhausted: checked_sum_u32(runs.iter().map(|run| u32::from(run.budget_exhausted)))?,
+        dead_ends: checked_sum_u32(runs.iter().map(|run| u32::from(run.dead_end)))?,
         invariant_failures: 0,
-        summed_normalized_regret: crate::loomlab::experiment::aggregate_exact_regrets(
+        summed_normalized_regret: crate::loomlab::experiment::aggregate_exact_regrets_canonical(
             runs.iter().filter_map(|run| run.regret),
         ),
         maximum_regret: maximum_regret(runs.iter().filter_map(|run| run.regret)),
-        deterministic_work: WorkUnits(
-            runs.iter()
-                .map(|run| run.work.deterministic_total().0)
-                .sum(),
-        ),
-        cache_hits: runs.iter().map(|run| run.cache_hits).sum(),
-        cache_misses: runs.iter().map(|run| run.cache_misses).sum(),
-        secondary_activations: runs.iter().map(|run| run.secondary_activations).sum(),
-        secondary_action_changes: runs.iter().map(|run| run.secondary_action_changes).sum(),
-        average_top_tier_size: ExactCountRatio {
-            numerator: runs.iter().map(|run| run.total_top_tier_members).sum(),
-            denominator: runs.iter().map(|run| run.decision_count).sum(),
-        },
+        deterministic_work: WorkUnits(checked_sum_u64(
+            runs.iter().map(|run| run.work.deterministic_total().0),
+        )?),
+        cache_hits: checked_sum_u64(runs.iter().map(|run| run.cache_hits))?,
+        cache_misses: checked_sum_u64(runs.iter().map(|run| run.cache_misses))?,
+        secondary_activations: checked_sum_u64(runs.iter().map(|run| run.secondary_activations))?,
+        secondary_action_changes: checked_sum_u64(
+            runs.iter().map(|run| run.secondary_action_changes),
+        )?,
+        average_top_tier_size: ExactCountRatio::new(total_top_tier_members, decision_count)?,
         maximum_top_tier_size: runs
             .iter()
             .map(|run| run.maximum_top_tier_size)
             .max()
             .unwrap_or(0),
-        tie_break_reliance: runs.iter().map(|run| run.tie_break_reliance).sum(),
+        tie_break_reliance: checked_sum_u64(runs.iter().map(|run| run.tie_break_reliance))?,
         counterfactual_null: merge_null(runs.iter().map(|run| run.counterfactual_null))?,
-        aggregate_hash: StableAggregateResultHash(semantic_identity(
-            "loom.lab.atomic.b3r-aggregate",
+        aggregate_hash: StableSanitizedAggregateHash(semantic_identity(
+            "loom.lab.atomic.b3r-aggregate-v2",
             "pending",
         )),
     };
-    result.aggregate_hash = aggregate_hash(&result);
+    result.aggregate_hash = aggregate_hash(&result)?;
     Ok(result)
 }
 
@@ -623,63 +822,247 @@ fn maximum_regret(values: impl Iterator<Item = ExactRegret>) -> Option<ExactRegr
 
 fn run_hash(
     policy: &SanitizedDecisionPolicy,
-    problem: StableProblemHash,
-    trace: &DecisionTrace,
-    records: &[SanitizedPolicyDecisionRecord],
-    namespace: crate::loomlab::fingerprint::StablePolicyCacheNamespaceHash,
-) -> Result<StableFoldResultHash, SanitizedPolicyEvaluationError> {
-    let mut hash = writer("loom.lab.atomic.b3r-policy-run-v1");
+    result: &SanitizedPolicyRunResult,
+) -> Result<StableSanitizedRunHash, SanitizedPolicyEvaluationError> {
+    let mut hash = writer("loom.lab.atomic.b3r-policy-run-v2");
     policy
         .fingerprint()
         .map_err(|_| SanitizedPolicyEvaluationError::Policy)?
         .0
         .write_canonical(&mut hash);
-    problem.0.write_canonical(&mut hash);
-    namespace.0.write_canonical(&mut hash);
-    trace.fingerprint.0.write_canonical(&mut hash);
-    let bytes =
-        serde_json::to_vec(records).map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
-    hash.write_u64(bytes.len() as u64);
-    hash.write_str(
-        std::str::from_utf8(&bytes).map_err(|_| SanitizedPolicyEvaluationError::Execution)?,
-    );
-    Ok(StableFoldResultHash(hash.finish()))
+    result.problem.0.write_canonical(&mut hash);
+    hash.write_u8(result.fold.0);
+    hash.write_u8(u8::from(result.completed));
+    hash.write_u8(u8::from(result.budget_exhausted));
+    hash.write_u8(u8::from(result.dead_end));
+    hash.write_u8(u8::from(result.optimal));
+    write_option_u64(&mut hash, result.tour_cost);
+    hash.write_u64(result.optimal_cost);
+    write_option_regret(&mut hash, result.regret);
+    write_execution_work(&mut hash, result.work);
+    hash.write_u64(result.cache_hits);
+    hash.write_u64(result.cache_misses);
+    hash.write_u64(result.secondary_activations);
+    hash.write_u64(result.secondary_action_changes);
+    hash.write_u64(result.total_top_tier_members);
+    hash.write_u64(result.decision_count);
+    hash.write_u32(u32::from(result.maximum_top_tier_size));
+    hash.write_u64(result.tie_break_reliance);
+    write_null(&mut hash, result.counterfactual_null);
+    result.trace_hash.0.write_canonical(&mut hash);
+    result.cache_namespace.0.write_canonical(&mut hash);
+    hash.write_u64(result.acquisition_evidence.len() as u64);
+    for record in result.acquisition_evidence.iter() {
+        record.state.0.write_canonical(&mut hash);
+        write_acquisition_hash(&mut hash, &record.primary);
+        if let Some(secondary) = &record.secondary {
+            hash.write_u8(1);
+            write_acquisition_hash(&mut hash, secondary);
+        } else {
+            hash.write_u8(0);
+        }
+        if let Some(bundle) = record.primary_bundle {
+            hash.write_u8(1);
+            bundle.0.write_canonical(&mut hash);
+        } else {
+            hash.write_u8(0);
+        }
+        if let Some(bundle) = record.secondary_bundle {
+            hash.write_u8(1);
+            bundle.0.write_canonical(&mut hash);
+        } else {
+            hash.write_u8(0);
+        }
+        hash.write_u32(record.cache_hits);
+        hash.write_u32(record.cache_misses);
+        hash.write_u64(record.selection_preorder.primary_tiers.len() as u64);
+        for tier in record.selection_preorder.primary_tiers.iter() {
+            hash.write_u64(tier.len() as u64);
+            for edge in tier.iter() {
+                hash.write_u32(u32::from(edge.left));
+                hash.write_u32(u32::from(edge.right));
+            }
+        }
+        hash.write_u64(record.selection_preorder.refined_primary_top.len() as u64);
+        for tier in record.selection_preorder.refined_primary_top.iter() {
+            hash.write_u64(tier.len() as u64);
+            for edge in tier.iter() {
+                hash.write_u32(u32::from(edge.left));
+                hash.write_u32(u32::from(edge.right));
+            }
+        }
+        hash.write_u64(record.selection_preorder.selected_top_tier.len() as u64);
+        for edge in record.selection_preorder.selected_top_tier.iter() {
+            hash.write_u32(u32::from(edge.left));
+            hash.write_u32(u32::from(edge.right));
+        }
+        hash.write_u64(record.published_artifacts.len() as u64);
+        for artifact in record.published_artifacts.iter() {
+            artifact.0.write_canonical(&mut hash);
+        }
+    }
+    Ok(StableSanitizedRunHash(hash.finish()))
 }
 
-fn fold_hash(result: &SanitizedFoldEvaluation) -> StableFoldResultHash {
-    let mut hash = writer("loom.lab.atomic.b3r-fold-result-v1");
+fn write_acquisition_hash(
+    hash: &mut crate::loomlab::fingerprint::StableHashWriter,
+    quote: &crate::loomlab::atomic_metric::AcquisitionWorkQuote,
+) {
+    hash.write_u64(quote.fingerprint_computation_work.0);
+    hash.write_u64(quote.cache_lookup_work.0);
+    hash.write_u64(quote.artifact_validation_work.0);
+    hash.write_u64(quote.missing_representation_work.0);
+    hash.write_u64(quote.observation_work.0);
+    hash.write_u64(quote.total_work.0);
+    hash.write_u64(quote.required_representations.len() as u64);
+    for requirement in quote.required_representations.iter() {
+        requirement.schema.0.write_canonical(hash);
+        hash.write_u8(match requirement.scope {
+            crate::loomlab::atomic_metric::RepresentationAcquisitionScope::Instance => 0,
+            crate::loomlab::atomic_metric::RepresentationAcquisitionScope::SemanticState => 1,
+            crate::loomlab::atomic_metric::RepresentationAcquisitionScope::Action => 2,
+        });
+        requirement.source_fingerprint.0.write_canonical(hash);
+    }
+    hash.write_u64(quote.already_published.len() as u64);
+    for artifact in quote.already_published.iter() {
+        artifact.0.write_canonical(hash);
+    }
+    hash.write_u64(quote.missing.len() as u64);
+    for schema in quote.missing.iter() {
+        schema.0.write_canonical(hash);
+    }
+}
+
+fn fold_hash(
+    result: &SanitizedFoldEvaluation,
+) -> Result<StableSanitizedFoldHash, SanitizedPolicyEvaluationError> {
+    let mut hash = writer("loom.lab.atomic.b3r-fold-result-v2");
     hash.write_u8(result.fold.0);
+    hash.write_u32(result.instance_count);
     hash.write_u32(result.exact_completions);
-    hash.write_str(&result.summed_normalized_regret.numerator_hex);
-    hash.write_str(&result.summed_normalized_regret.denominator_hex);
+    hash.write_u32(result.completed);
+    hash.write_u32(result.budget_exhausted);
+    hash.write_u32(result.dead_ends);
+    hash.write_u32(result.invariant_failures);
+    write_regret_aggregate(&mut hash, &result.summed_normalized_regret)?;
+    write_option_regret(&mut hash, result.maximum_regret);
     hash.write_u64(result.deterministic_work.0);
     hash.write_u64(result.cache_hits);
     hash.write_u64(result.cache_misses);
     hash.write_u64(result.secondary_activations);
     hash.write_u64(result.secondary_action_changes);
+    write_ratio(&mut hash, result.average_top_tier_size);
+    hash.write_u32(u32::from(result.maximum_top_tier_size));
     hash.write_u64(result.tie_break_reliance);
-    hash.write_u64(result.average_top_tier_size.numerator);
-    hash.write_u64(result.average_top_tier_size.denominator);
+    write_null(&mut hash, result.counterfactual_null);
+    hash.write_u64(result.run_hashes.len() as u64);
     for run in result.run_hashes.iter() {
         run.0.write_canonical(&mut hash);
     }
-    StableFoldResultHash(hash.finish())
+    Ok(StableSanitizedFoldHash(hash.finish()))
 }
 
-fn aggregate_hash(result: &SanitizedPolicyAggregate) -> StableAggregateResultHash {
-    let mut hash = writer("loom.lab.atomic.b3r-aggregate-result-v1");
+fn aggregate_hash(
+    result: &SanitizedPolicyAggregate,
+) -> Result<StableSanitizedAggregateHash, SanitizedPolicyEvaluationError> {
+    let mut hash = writer("loom.lab.atomic.b3r-aggregate-result-v2");
     hash.write_u32(result.exact_completions);
-    hash.write_str(&result.summed_normalized_regret.numerator_hex);
-    hash.write_str(&result.summed_normalized_regret.denominator_hex);
+    hash.write_u32(result.completed);
+    hash.write_u32(result.budget_exhausted);
+    hash.write_u32(result.dead_ends);
+    hash.write_u32(result.invariant_failures);
+    write_regret_aggregate(&mut hash, &result.summed_normalized_regret)?;
+    write_option_regret(&mut hash, result.maximum_regret);
     hash.write_u64(result.deterministic_work.0);
     hash.write_u64(result.cache_hits);
     hash.write_u64(result.cache_misses);
     hash.write_u64(result.secondary_activations);
     hash.write_u64(result.secondary_action_changes);
+    write_ratio(&mut hash, result.average_top_tier_size);
+    hash.write_u32(u32::from(result.maximum_top_tier_size));
     hash.write_u64(result.tie_break_reliance);
-    hash.write_u64(result.average_top_tier_size.numerator);
-    hash.write_u64(result.average_top_tier_size.denominator);
-    StableAggregateResultHash(hash.finish())
+    write_null(&mut hash, result.counterfactual_null);
+    Ok(StableSanitizedAggregateHash(hash.finish()))
+}
+
+fn write_option_u64(hash: &mut crate::loomlab::fingerprint::StableHashWriter, value: Option<u64>) {
+    match value {
+        Some(value) => {
+            hash.write_u8(1);
+            hash.write_u64(value);
+        }
+        None => hash.write_u8(0),
+    }
+}
+
+fn write_option_regret(
+    hash: &mut crate::loomlab::fingerprint::StableHashWriter,
+    value: Option<ExactRegret>,
+) {
+    match value {
+        Some(value) => {
+            hash.write_u8(1);
+            hash.write_u64(value.excess_cost);
+            hash.write_u64(value.optimal_cost.get());
+        }
+        None => hash.write_u8(0),
+    }
+}
+
+fn write_execution_work(
+    hash: &mut crate::loomlab::fingerprint::StableHashWriter,
+    work: ExecutionWork,
+) {
+    hash.write_u64(work.states_expanded);
+    hash.write_u64(work.admissible_action_measurements);
+    hash.write_u64(work.metric_work.0);
+    hash.write_u64(work.transition_work.0);
+    hash.write_u64(work.admissibility_work.edges_examined);
+    hash.write_u64(work.admissibility_work.selected_edge_checks);
+    hash.write_u64(work.admissibility_work.degree_checks);
+    hash.write_u64(work.admissibility_work.component_checks);
+    hash.write_u64(work.admissibility_work.final_closure_checks);
+}
+
+fn write_null(
+    hash: &mut crate::loomlab::fingerprint::StableHashWriter,
+    value: NullBaselineDifferential,
+) {
+    hash.write_u64(value.metric_only_preserves);
+    hash.write_u64(value.null_only_preserves);
+    hash.write_u64(value.both_preserve);
+    hash.write_u64(value.neither_preserves);
+    hash.write_u64(value.decisions_changed_from_null);
+}
+
+fn write_ratio(hash: &mut crate::loomlab::fingerprint::StableHashWriter, ratio: ExactCountRatio) {
+    match ratio {
+        ExactCountRatio::NoObservations => hash.write_u8(0),
+        ExactCountRatio::Finite {
+            numerator,
+            denominator,
+        } => {
+            hash.write_u8(1);
+            hash.write_u64(numerator);
+            hash.write_u64(denominator.get());
+        }
+    }
+}
+
+fn write_regret_aggregate(
+    hash: &mut crate::loomlab::fingerprint::StableHashWriter,
+    value: &DynamicExactRegretAggregate,
+) -> Result<(), SanitizedPolicyEvaluationError> {
+    value
+        .validate_canonical()
+        .map_err(|_| SanitizedPolicyEvaluationError::Ratio)?;
+    hash.write_str(&value.numerator_hex);
+    hash.write_str(&value.denominator_hex);
+    hash.write_u64(
+        u64::try_from(value.sample_count).map_err(|_| SanitizedPolicyEvaluationError::Overflow)?,
+    );
+    Ok(())
 }
 
 fn checked_add(left: u64, right: u64) -> Result<u64, SanitizedPolicyEvaluationError> {
@@ -687,13 +1070,48 @@ fn checked_add(left: u64, right: u64) -> Result<u64, SanitizedPolicyEvaluationEr
         .ok_or(SanitizedPolicyEvaluationError::Overflow)
 }
 
+fn checked_sum_u64(
+    values: impl IntoIterator<Item = u64>,
+) -> Result<u64, SanitizedPolicyEvaluationError> {
+    values.into_iter().try_fold(0_u64, checked_add)
+}
+
+fn checked_sum_u32(
+    values: impl IntoIterator<Item = u32>,
+) -> Result<u32, SanitizedPolicyEvaluationError> {
+    values.into_iter().try_fold(0_u32, |sum, value| {
+        sum.checked_add(value)
+            .ok_or(SanitizedPolicyEvaluationError::Overflow)
+    })
+}
+
+const fn gcd(mut left: u64, mut right: u64) -> u64 {
+    while right != 0 {
+        let next = left % right;
+        left = right;
+        right = next;
+    }
+    if left == 0 { 1 } else { left }
+}
+
 pub(crate) fn compare_ratio(left: ExactCountRatio, right: ExactCountRatio) -> std::cmp::Ordering {
-    match (left.denominator, right.denominator) {
-        (0, 0) => std::cmp::Ordering::Equal,
-        (0, _) => std::cmp::Ordering::Greater,
-        (_, 0) => std::cmp::Ordering::Less,
-        _ => (u128::from(left.numerator) * u128::from(right.denominator))
-            .cmp(&(u128::from(right.numerator) * u128::from(left.denominator))),
+    match (left, right) {
+        (ExactCountRatio::NoObservations, ExactCountRatio::NoObservations) => {
+            std::cmp::Ordering::Equal
+        }
+        (ExactCountRatio::NoObservations, _) => std::cmp::Ordering::Greater,
+        (_, ExactCountRatio::NoObservations) => std::cmp::Ordering::Less,
+        (
+            ExactCountRatio::Finite {
+                numerator: left_num,
+                denominator: left_den,
+            },
+            ExactCountRatio::Finite {
+                numerator: right_num,
+                denominator: right_den,
+            },
+        ) => (u128::from(left_num) * u128::from(right_den.get()))
+            .cmp(&(u128::from(right_num) * u128::from(left_den.get()))),
     }
 }
 
@@ -729,10 +1147,10 @@ mod tests {
                 term: term(AtomicMetricKey::SelectedMstReplacementSlack),
             },
         ];
-        let (_, first) = evaluate_sanitized_policies(&config, budget(), &policies).unwrap();
+        let (_, first, _) = evaluate_sanitized_policies(&config, budget(), &policies).unwrap();
         let mut reversed = policies.clone();
         reversed.reverse();
-        let (_, second) = evaluate_sanitized_policies(&config, budget(), &reversed).unwrap();
+        let (_, second, _) = evaluate_sanitized_policies(&config, budget(), &reversed).unwrap();
         let first = first
             .iter()
             .map(|item| (item.policy_fingerprint, item.aggregate.clone()))
@@ -750,5 +1168,160 @@ mod tests {
             evaluate_sanitized_policies(&TspCorpusConfig::ci_smoke(), budget(), &[]),
             Err(SanitizedPolicyEvaluationError::Corpus)
         );
+    }
+
+    #[test]
+    fn exact_count_ratio_is_canonical_and_distinguishes_no_observations() {
+        assert_eq!(
+            ExactCountRatio::new(2, 4).unwrap(),
+            ExactCountRatio::Finite {
+                numerator: 1,
+                denominator: NonZeroU64::new(2).unwrap(),
+            }
+        );
+        assert_eq!(
+            ExactCountRatio::new(0, 17).unwrap(),
+            ExactCountRatio::Finite {
+                numerator: 0,
+                denominator: NonZeroU64::new(1).unwrap(),
+            }
+        );
+        assert_eq!(
+            ExactCountRatio::new(0, 0).unwrap(),
+            ExactCountRatio::NoObservations
+        );
+        assert_eq!(
+            ExactCountRatio::new(3, 0),
+            Err(SanitizedPolicyEvaluationError::Ratio)
+        );
+    }
+
+    #[test]
+    fn certified_evaluation_rejects_wall_clock_and_empty_policy_set() {
+        let config = TspCorpusConfig::structural_extremes_v2();
+        let mut timed = budget();
+        timed.wall_clock_timeout = Some(std::time::Duration::ZERO);
+        assert_eq!(
+            evaluate_sanitized_policies(&config, timed, &[SanitizedDecisionPolicy::AllTied]),
+            Err(SanitizedPolicyEvaluationError::NonDeterministicBudget)
+        );
+        assert_eq!(
+            evaluate_sanitized_policies(&config, budget(), &[]),
+            Err(SanitizedPolicyEvaluationError::Policy)
+        );
+    }
+
+    #[test]
+    fn pinned_parallel_schedule_is_repeatable_for_semantic_results() {
+        let config = TspCorpusConfig::structural_extremes_v2();
+        let policies = [
+            SanitizedDecisionPolicy::AllTied,
+            SanitizedDecisionPolicy::Single {
+                term: term(AtomicMetricKey::CandidateEdgeWeight),
+            },
+            SanitizedDecisionPolicy::Single {
+                term: term(AtomicMetricKey::SelectedMstReplacementSlack),
+            },
+        ];
+        let one = B3rPhysicalEvaluationConfig {
+            schedule_version: 1,
+            workers: NonZeroUsize::new(1).unwrap(),
+        };
+        let pinned = B3rPhysicalEvaluationConfig::pinned();
+        let two = B3rPhysicalEvaluationConfig {
+            schedule_version: 1,
+            workers: NonZeroUsize::new(2).unwrap(),
+        };
+        let (_, serial, _) =
+            evaluate_sanitized_policies_with_physical_config(&config, budget(), &policies, one)
+                .unwrap();
+        let (_, parallel_two, _) =
+            evaluate_sanitized_policies_with_physical_config(&config, budget(), &policies, two)
+                .unwrap();
+        let (_, parallel_a, _) =
+            evaluate_sanitized_policies_with_physical_config(&config, budget(), &policies, pinned)
+                .unwrap();
+        let (_, parallel_b, _) =
+            evaluate_sanitized_policies_with_physical_config(&config, budget(), &policies, pinned)
+                .unwrap();
+        assert_eq!(serial, parallel_a);
+        assert_eq!(serial, parallel_two);
+        assert_eq!(parallel_a, parallel_b);
+
+        let base = serial[0].clone();
+        let assert_tampered = |mut evaluation: SanitizedPolicyEvaluation| {
+            assert_eq!(
+                reaggregate_sanitized(&evaluation),
+                Err(SanitizedPolicyEvaluationError::Execution)
+            );
+            // Prevent accidental optimization of the mutable binding in this
+            // test helper from hiding ownership mistakes in future edits.
+            evaluation.runs = Box::new([]);
+        };
+        let mut changed = base.clone();
+        changed.runs[0].completed = !changed.runs[0].completed;
+        assert_tampered(changed);
+        let mut changed = base.clone();
+        changed.runs[0].fold = FoldId((changed.runs[0].fold.0 + 1) % 4);
+        assert_tampered(changed);
+        let mut changed = base.clone();
+        changed.runs[0].work.metric_work.0 += 1;
+        assert_tampered(changed);
+        let mut changed = base.clone();
+        changed.runs[0].counterfactual_null.both_preserve += 1;
+        assert_tampered(changed);
+        let mut changed = base.clone();
+        changed.runs[0].cache_hits += 1;
+        assert_tampered(changed);
+        let mut changed = base;
+        changed.runs[0].acquisition_evidence[0].cache_hits += 1;
+        assert_tampered(changed);
+    }
+
+    #[test]
+    #[ignore = "exhaustive 1/2/pinned scheduling matrix over the complete grammar"]
+    fn complete_grammar_is_schedule_independent_on_predeclared_smoke_instances() {
+        let config = TspCorpusConfig::structural_extremes_v2();
+        let corpus = load_for_induction(&config, CorpusPartition::Discovery).unwrap();
+        let mut selected = std::collections::BTreeSet::new();
+        let mut families = std::collections::BTreeSet::new();
+        for instance in corpus.instances.iter() {
+            if families.insert(instance.family) {
+                selected.insert(instance.problem_hash);
+            }
+        }
+        selected.insert(
+            corpus
+                .instances
+                .iter()
+                .find(|instance| instance.instance.matrix.city_count == 6)
+                .unwrap()
+                .problem_hash,
+        );
+        selected.insert(
+            corpus
+                .instances
+                .iter()
+                .find(|instance| instance.instance.matrix.city_count == 10)
+                .unwrap()
+                .problem_hash,
+        );
+        let policies = sanitized_policies();
+        let run = |workers| {
+            evaluate_sanitized_policies_selected(
+                &config,
+                budget(),
+                &policies,
+                B3rPhysicalEvaluationConfig {
+                    schedule_version: 1,
+                    workers: NonZeroUsize::new(workers).unwrap(),
+                },
+                Some(&selected),
+            )
+            .unwrap()
+            .1
+        };
+        assert_eq!(run(1), run(2));
+        assert_eq!(run(1), run(B3R_PINNED_PHYSICAL_WORKERS));
     }
 }

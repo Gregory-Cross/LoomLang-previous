@@ -22,6 +22,8 @@ pub mod sanitized_policy_evaluation;
 #[cfg(feature = "loomlab-atomic-metric-pilot")]
 pub mod sanitized_policy_frontier;
 #[cfg(feature = "loomlab-atomic-metric-pilot")]
+pub mod sanitized_policy_invariance;
+#[cfg(feature = "loomlab-atomic-metric-pilot")]
 pub mod symmetric_metric_audit;
 #[cfg(feature = "loomlab-atomic-metric-pilot")]
 pub mod symmetry_audit;
@@ -49,6 +51,8 @@ pub use runner::*;
 pub use sanitized_policy_evaluation::*;
 #[cfg(feature = "loomlab-atomic-metric-pilot")]
 pub use sanitized_policy_frontier::*;
+#[cfg(feature = "loomlab-atomic-metric-pilot")]
+pub use sanitized_policy_invariance::*;
 #[cfg(feature = "loomlab-atomic-metric-pilot")]
 pub use symmetric_metric_audit::*;
 #[cfg(feature = "loomlab-atomic-metric-pilot")]

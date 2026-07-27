@@ -49,6 +49,45 @@ pub struct DynamicExactRegretAggregate {
     pub sample_count: usize,
 }
 
+impl DynamicExactRegretAggregate {
+    pub fn validate_canonical(&self) -> Result<(), &'static str> {
+        fn canonical_hex(value: &str) -> bool {
+            !value.is_empty()
+                && (value == "0" || !value.starts_with('0'))
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        }
+        if !canonical_hex(&self.numerator_hex) || !canonical_hex(&self.denominator_hex) {
+            return Err("non-canonical hexadecimal rational");
+        }
+        let numerator = BigUnsigned::from_hex(&self.numerator_hex);
+        let denominator = BigUnsigned::from_hex(&self.denominator_hex);
+        if denominator.is_zero() {
+            return Err("zero denominator");
+        }
+        if self.sample_count == 0 {
+            return if numerator.is_zero() && denominator == BigUnsigned::one() {
+                Ok(())
+            } else {
+                Err("empty aggregate must be 0/1")
+            };
+        }
+        if numerator.is_zero() {
+            return if denominator == BigUnsigned::one() {
+                Ok(())
+            } else {
+                Err("zero aggregate must be 0/1")
+            };
+        }
+        if BigUnsigned::coprime(numerator, denominator) {
+            Ok(())
+        } else {
+            Err("aggregate fraction is not reduced")
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct OutcomeResourceProfile {
     pub completed: u64,
@@ -522,6 +561,62 @@ pub(crate) fn aggregate_exact_regrets(
     aggregate.report()
 }
 
+#[derive(Clone, Debug, Default)]
+struct CanonicalExactAggregate {
+    numerator: BigUnsigned,
+    denominator: BigUnsigned,
+    count: usize,
+}
+
+impl CanonicalExactAggregate {
+    fn push(&mut self, regret: ExactRegret) {
+        if self.count == 0 {
+            self.denominator = BigUnsigned::one();
+        }
+        let mut numerator = regret.excess_cost;
+        let mut denominator = regret.optimal_cost.get();
+        let term_gcd = gcd_u64(numerator, denominator);
+        numerator /= term_gcd;
+        denominator /= term_gcd;
+        let common = gcd_u64(self.denominator.mod_u64(denominator), denominator);
+        let mut left = self.numerator.clone();
+        left.mul_u64(denominator / common);
+        let mut right = self.denominator.div_u64_exact(common);
+        right.mul_u64(numerator);
+        left.add_assign(&right);
+        let post = gcd_u64(left.mod_u64(common), common);
+        self.numerator = left.div_u64_exact(post);
+        self.denominator = self.denominator.div_u64_exact(common);
+        self.denominator.mul_u64(denominator);
+        self.denominator = self.denominator.div_u64_exact(post);
+        self.count += 1;
+    }
+
+    fn report(&self) -> DynamicExactRegretAggregate {
+        let report = DynamicExactRegretAggregate {
+            numerator_hex: self.numerator.hexadecimal(),
+            denominator_hex: if self.count == 0 {
+                "1".into()
+            } else {
+                self.denominator.hexadecimal()
+            },
+            sample_count: self.count,
+        };
+        debug_assert!(report.validate_canonical().is_ok());
+        report
+    }
+}
+
+pub(crate) fn aggregate_exact_regrets_canonical(
+    regrets: impl Iterator<Item = ExactRegret>,
+) -> DynamicExactRegretAggregate {
+    let mut aggregate = CanonicalExactAggregate::default();
+    for regret in regrets {
+        aggregate.push(regret);
+    }
+    aggregate.report()
+}
+
 pub(crate) fn compare_exact_regret_aggregates(
     left: &DynamicExactRegretAggregate,
     right: &DynamicExactRegretAggregate,
@@ -550,6 +645,62 @@ impl PartialOrd for BigUnsigned {
 impl BigUnsigned {
     fn one() -> Self {
         Self(vec![1])
+    }
+    fn is_zero(&self) -> bool {
+        self.0.is_empty()
+    }
+    fn is_even(&self) -> bool {
+        self.0.first().is_none_or(|digit| digit & 1 == 0)
+    }
+    fn shift_right_one(&mut self) {
+        let mut carry = 0_u32;
+        for digit in self.0.iter_mut().rev() {
+            let next = *digit & 1;
+            *digit = (*digit >> 1) | (carry << 31);
+            carry = next;
+        }
+        self.normalize();
+    }
+    fn subtract_assign(&mut self, other: &Self) {
+        debug_assert!(&*self >= other);
+        let mut borrow = 0_i64;
+        for index in 0..self.0.len() {
+            let value = i64::from(self.0[index])
+                - i64::from(other.0.get(index).copied().unwrap_or(0))
+                - borrow;
+            if value < 0 {
+                self.0[index] = (value + (1_i64 << 32)) as u32;
+                borrow = 1;
+            } else {
+                self.0[index] = value as u32;
+                borrow = 0;
+            }
+        }
+        debug_assert_eq!(borrow, 0);
+        self.normalize();
+    }
+    fn coprime(mut left: Self, mut right: Self) -> bool {
+        if left.is_zero() || right.is_zero() {
+            return false;
+        }
+        if left.is_even() && right.is_even() {
+            return false;
+        }
+        while left.is_even() {
+            left.shift_right_one();
+        }
+        loop {
+            while right.is_even() {
+                right.shift_right_one();
+            }
+            if left > right {
+                std::mem::swap(&mut left, &mut right);
+            }
+            right.subtract_assign(&left);
+            if right.is_zero() {
+                return left == Self::one();
+            }
+        }
     }
     fn normalize(&mut self) {
         while self.0.last() == Some(&0) {
@@ -631,6 +782,28 @@ impl BigUnsigned {
         value.normalize();
         value
     }
+    fn mod_u64(&self, divisor: u64) -> u64 {
+        assert_ne!(divisor, 0);
+        let mut remainder = 0_u128;
+        for digit in self.0.iter().rev() {
+            remainder = ((remainder << 32) + u128::from(*digit)) % u128::from(divisor);
+        }
+        remainder as u64
+    }
+    fn div_u64_exact(&self, divisor: u64) -> Self {
+        assert_ne!(divisor, 0);
+        let mut quotient = vec![0_u32; self.0.len()];
+        let mut remainder = 0_u128;
+        for index in (0..self.0.len()).rev() {
+            let value = (remainder << 32) + u128::from(self.0[index]);
+            quotient[index] = (value / u128::from(divisor)) as u32;
+            remainder = value % u128::from(divisor);
+        }
+        assert_eq!(remainder, 0);
+        let mut result = Self(quotient);
+        result.normalize();
+        result
+    }
     fn hexadecimal(&self) -> String {
         if self.0.is_empty() {
             return "0".into();
@@ -642,6 +815,15 @@ impl BigUnsigned {
         }
         output
     }
+}
+
+const fn gcd_u64(mut left: u64, mut right: u64) -> u64 {
+    while right != 0 {
+        let next = left % right;
+        left = right;
+        right = next;
+    }
+    if left == 0 { 1 } else { left }
 }
 
 /// Implements `impl:LAB-ATOMIC-DYNAMIC-METRIC-REPORT` and
@@ -1115,5 +1297,43 @@ mod tests {
                 .iter()
                 .all(|cell| cell.states_shared > 0)
         );
+    }
+
+    #[test]
+    fn exact_regret_aggregates_are_stored_in_reduced_canonical_form() {
+        let historical = aggregate_exact_regrets([ExactRegret::new(6, 4).unwrap()].into_iter());
+        assert_eq!(
+            (
+                historical.numerator_hex.as_str(),
+                historical.denominator_hex.as_str()
+            ),
+            ("2", "4")
+        );
+
+        let aggregate = aggregate_exact_regrets_canonical(
+            [
+                ExactRegret::new(6, 4).unwrap(),
+                ExactRegret::new(3, 2).unwrap(),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(aggregate.numerator_hex, "1");
+        assert_eq!(aggregate.denominator_hex, "1");
+        assert_eq!(aggregate.sample_count, 2);
+        assert!(aggregate.validate_canonical().is_ok());
+
+        let zero = aggregate_exact_regrets_canonical([ExactRegret::new(4, 4).unwrap()].into_iter());
+        assert_eq!(
+            (zero.numerator_hex.as_str(), zero.denominator_hex.as_str()),
+            ("0", "1")
+        );
+        assert!(zero.validate_canonical().is_ok());
+
+        let noncanonical = DynamicExactRegretAggregate {
+            numerator_hex: "2".into(),
+            denominator_hex: "4".into(),
+            sample_count: 1,
+        };
+        assert!(noncanonical.validate_canonical().is_err());
     }
 }

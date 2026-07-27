@@ -2048,3 +2048,31 @@ spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#replacemen
 implementations = ["impl:LAB-ATOMIC-SYMMETRIC-TIE-REFINEMENT"]
 validators = ["impl:LAB-ATOMIC-DYNAMIC-OPTIMAL-SUPPORT"]
 tests = ["report_verifier_rejects_symmetry_and_hash_tampering"]
+
+[[requirement]]
+id = "LAB-ATOMIC-B3R-SCHEDULE-001"
+title = "B3r physical workers map only and produce schedule-independent semantic evaluations"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#b3r-deterministic-evaluation-and-certificate-boundary"
+implementations = ["impl:LAB-ATOMIC-B3R-SANITIZED-EVALUATION"]
+validators = ["impl:LAB-ATOMIC-TRACK-ISOLATION"]
+tests = [
+    "pinned_parallel_schedule_is_repeatable_for_semantic_results",
+    "complete_grammar_is_schedule_independent_on_predeclared_smoke_instances",
+    "certified_evaluation_rejects_wall_clock_and_empty_policy_set",
+]
+
+[[requirement]]
+id = "LAB-ATOMIC-B3R-CERTIFICATE-001"
+title = "B3r v2 certificates bind complete canonical run, fold, aggregate, and evaluation records"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#b3r-deterministic-evaluation-and-certificate-boundary"
+implementations = ["impl:LAB-ATOMIC-B3R-SANITIZED-CERTIFICATE"]
+validators = ["impl:LAB-ATOMIC-B3R-SANITIZED-CERTIFICATE"]
+tests = [
+    "pinned_parallel_schedule_is_repeatable_for_semantic_results",
+    "exact_count_ratio_is_canonical_and_distinguishes_no_observations",
+    "exact_regret_aggregates_are_stored_in_reduced_canonical_form",
+]

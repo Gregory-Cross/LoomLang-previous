@@ -631,7 +631,7 @@ pub(crate) fn map_edge(edge: CanonicalEdgeId, map: &[u16]) -> CanonicalEdgeId {
     CanonicalEdgeId::new(map[usize::from(edge.left)], map[usize::from(edge.right)]).unwrap()
 }
 
-fn compare_representatives(
+pub(crate) fn compare_representatives(
     original: &DeterministicSelectedMinimumSpanningTree,
     permuted: &DeterministicSelectedMinimumSpanningTree,
     permutation: &CityPermutation,
@@ -661,7 +661,7 @@ fn compare_representatives(
     }
 }
 
-fn trace_preorders_equivariant(
+pub(crate) fn trace_preorders_equivariant(
     original: &DecisionTrace,
     permuted: &DecisionTrace,
     permutation: &CityPermutation,
@@ -694,7 +694,7 @@ fn trace_preorders_equivariant(
             })
 }
 
-fn trace_actions_equivariant(
+pub(crate) fn trace_actions_equivariant(
     original: &DecisionTrace,
     permuted: &DecisionTrace,
     permutation: &CityPermutation,
@@ -709,13 +709,13 @@ fn trace_actions_equivariant(
             })
 }
 
-fn inverse_map_tour(tour: &[u16], permutation: &CityPermutation) -> Vec<u16> {
+pub(crate) fn inverse_map_tour(tour: &[u16], permutation: &CityPermutation) -> Vec<u16> {
     tour.iter()
         .map(|&city| permutation.inverse[usize::from(city)])
         .collect()
 }
 
-fn cycles_equivalent(left: &[u16], right: &[u16]) -> bool {
+pub(crate) fn cycles_equivalent(left: &[u16], right: &[u16]) -> bool {
     canonical_cycle(left) == canonical_cycle(right)
 }
 

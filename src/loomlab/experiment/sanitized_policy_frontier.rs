@@ -3,17 +3,18 @@ use crate::loomlab::atomic_metric::{
     sanitized_grammar_manifest,
 };
 use crate::loomlab::experiment::{
-    DiscoveryFoldManifest, DynamicExactRegretAggregate, ExactCountRatio, FoldId,
-    SanitizedFoldEvaluation, SanitizedPolicyAggregate, SanitizedPolicyEvaluation,
-    SanitizedPolicyEvaluationError, compare_exact_regret_aggregates, compare_ratio,
-    evaluate_complete_sanitized_grammar, reaggregate_sanitized,
+    B3rExecutionProvenance, DiscoveryFoldManifest, DynamicExactRegretAggregate, ExactCountRatio,
+    FinalPolicyInvarianceAudit, FoldId, SanitizedFoldEvaluation, SanitizedPolicyAggregate,
+    SanitizedPolicyEvaluation, SanitizedPolicyEvaluationError, audit_sanitized_policy_invariance,
+    compare_exact_regret_aggregates, compare_ratio, evaluate_complete_sanitized_grammar,
+    reaggregate_sanitized,
 };
 use crate::loomlab::fingerprint::{
-    StableAggregateResultHash, StableB3rReportHash, StableCorpusHash, StableExecutorSemanticsId,
-    StableFoldManifestHash, StableFoldResultHash, StableMetricContractHash,
-    StablePolicyEvaluationCertificateHash, StablePolicyFingerprint,
-    StablePolicyGrammarManifestHash, StablePolicySelectionProfileHash, StableWorkContractId,
-    semantic_identity, writer,
+    StableCorpusHash, StableExecutorSemanticsId, StableFoldManifestHash, StableMetricContractHash,
+    StablePolicyFingerprint, StablePolicyGrammarManifestHash, StablePolicySelectionProfileHash,
+    StableSanitizedAggregateHash, StableSanitizedEvaluationCertificateHash,
+    StableSanitizedFoldHash, StableSanitizedReportHash, StableWorkContractId, semantic_identity,
+    writer,
 };
 use crate::loomlab::metrics::{ExactRegret, WorkUnits};
 use crate::loomlab::tsp::TspCorpusConfig;
@@ -90,9 +91,9 @@ pub struct SanitizedPolicyEvaluationCertificate {
     pub executor_semantics_id: StableExecutorSemanticsId,
     pub work_contract_id: StableWorkContractId,
     pub cache_mode: PolicyEvaluationCacheMode,
-    pub fold_result_hashes: [StableFoldResultHash; 4],
-    pub aggregate_result_hash: StableAggregateResultHash,
-    pub certificate_hash: StablePolicyEvaluationCertificateHash,
+    pub fold_result_hashes: [StableSanitizedFoldHash; 4],
+    pub aggregate_result_hash: StableSanitizedAggregateHash,
+    pub certificate_hash: StableSanitizedEvaluationCertificateHash,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -112,10 +113,13 @@ pub struct B3rPolicyReport {
     pub held_out_baselines: [HeldOutBaselineSelection; 4],
     pub evaluations: Box<[SanitizedPolicyEvaluationSummary]>,
     pub frontiers: SanitizedPolicyFrontiers,
+    pub best_single_policy: StablePolicyFingerprint,
     pub quality_first_policy: Option<StablePolicyFingerprint>,
+    pub invariance_audits: Box<[FinalPolicyInvarianceAudit]>,
     pub certificates: Box<[SanitizedPolicyEvaluationCertificate]>,
     pub review_outcome: B3rReviewOutcome,
-    pub report_hash: StableB3rReportHash,
+    pub execution_provenance: B3rExecutionProvenance,
+    pub report_hash: StableSanitizedReportHash,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -146,6 +150,7 @@ pub fn b3r_work_contract_id() -> StableWorkContractId {
     ))
 }
 
+/// Implements `impl:LAB-ATOMIC-B3R-SANITIZED-CERTIFICATE`.
 pub fn sanitized_policy_certificate(
     evaluation: &SanitizedPolicyEvaluation,
     grammar: &PolicyGrammarManifest,
@@ -165,7 +170,7 @@ pub fn sanitized_policy_certificate(
         cache_mode: PolicyEvaluationCacheMode::Cold,
         fold_result_hashes: std::array::from_fn(|index| evaluation.per_fold[index].result_hash),
         aggregate_result_hash: evaluation.aggregate.aggregate_hash,
-        certificate_hash: StablePolicyEvaluationCertificateHash(semantic_identity(
+        certificate_hash: StableSanitizedEvaluationCertificateHash(semantic_identity(
             "loom.lab.atomic.b3r-certificate",
             "pending",
         )),
@@ -229,13 +234,16 @@ pub fn build_b3r_policy_report(
     config: &TspCorpusConfig,
     budget: crate::loomlab::atomic_metric::ExecutorBudget,
 ) -> Result<B3rPolicyReport, SanitizedPolicyEvaluationError> {
-    let (folds, evaluations) = evaluate_complete_sanitized_grammar(config, budget)?;
-    build_b3r_report_from_evaluations(folds, evaluations)
+    let (folds, evaluations, provenance) = evaluate_complete_sanitized_grammar(config, budget)?;
+    build_b3r_report_from_evaluations(config, budget, folds, evaluations, provenance)
 }
 
 pub fn build_b3r_report_from_evaluations(
+    config: &TspCorpusConfig,
+    budget: crate::loomlab::atomic_metric::ExecutorBudget,
     folds: DiscoveryFoldManifest,
     evaluations: Box<[SanitizedPolicyEvaluation]>,
+    provenance: B3rExecutionProvenance,
 ) -> Result<B3rPolicyReport, SanitizedPolicyEvaluationError> {
     let grammar = sanitized_grammar_manifest();
     if evaluations.len() != grammar.policy_count as usize {
@@ -315,6 +323,16 @@ pub fn build_b3r_report_from_evaluations(
             quality_cmp(&training_vector(left, None), &training_vector(right, None))
         })
         .ok_or(SanitizedPolicyEvaluationError::Policy)?;
+    let mut audited_policies = robust
+        .iter()
+        .map(|evaluation| evaluation.policy.clone())
+        .collect::<Vec<_>>();
+    if !audited_policies.contains(&best_single.policy) {
+        audited_policies.push(best_single.policy.clone());
+    }
+    audited_policies.sort_by_key(|policy| policy.fingerprint().expect("validated policy"));
+    let invariance_audits = audit_sanitized_policy_invariance(config, budget, &audited_policies)
+        .map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
     let aggregate_better_pair = evaluations.iter().any(|candidate| {
         matches!(
             candidate.policy,
@@ -360,10 +378,13 @@ pub fn build_b3r_report_from_evaluations(
         held_out_baselines,
         evaluations: summaries.into_boxed_slice(),
         frontiers,
+        best_single_policy: best_single.policy_fingerprint,
         quality_first_policy,
+        invariance_audits,
         certificates: certificates.into_boxed_slice(),
         review_outcome,
-        report_hash: StableB3rReportHash(semantic_identity(
+        execution_provenance: provenance,
+        report_hash: StableSanitizedReportHash(semantic_identity(
             "loom.lab.atomic.b3r-report",
             "pending",
         )),
@@ -383,6 +404,15 @@ pub fn verify_b3r_report(
         || report.candidate_count as usize != evaluations.len()
         || report.evaluations.len() != evaluations.len()
         || report.certificates.len() != evaluations.len()
+        || report.invariance_audits.len()
+            != report
+                .frontiers
+                .robust
+                .iter()
+                .map(|point| point.policy)
+                .chain(std::iter::once(report.best_single_policy))
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
         || report.report_hash
             != report_hash(report).map_err(|_| SanitizedCertificateError::Report)?
     {
@@ -458,23 +488,38 @@ fn training_vector(
         .collect::<Vec<_>>();
     TrainingObjectiveVector {
         policy: evaluation.policy_fingerprint,
-        exact_completions: runs.iter().map(|run| u32::from(run.optimal)).sum(),
-        summed_regret: crate::loomlab::experiment::aggregate_exact_regrets(
+        exact_completions: runs
+            .iter()
+            .try_fold(0_u32, |sum, run| sum.checked_add(u32::from(run.optimal)))
+            .expect("corpus manifest bounds completion count"),
+        summed_regret: crate::loomlab::experiment::aggregate_exact_regrets_canonical(
             runs.iter().filter_map(|run| run.regret),
         ),
         maximum_regret: runs
             .iter()
             .filter_map(|run| run.regret)
             .max_by(|left, right| left.cmp_value(*right)),
-        tie_break_reliance: runs.iter().map(|run| run.tie_break_reliance).sum(),
-        average_top_tier_size: ExactCountRatio {
-            numerator: runs.iter().map(|run| run.total_top_tier_members).sum(),
-            denominator: runs.iter().map(|run| run.decision_count).sum(),
-        },
+        tie_break_reliance: runs
+            .iter()
+            .try_fold(0_u64, |sum, run| sum.checked_add(run.tie_break_reliance))
+            .expect("corpus manifest bounds tie count"),
+        average_top_tier_size: ExactCountRatio::new(
+            runs.iter()
+                .try_fold(0_u64, |sum, run| {
+                    sum.checked_add(run.total_top_tier_members)
+                })
+                .expect("manifest-bounded top-tier total"),
+            runs.iter()
+                .try_fold(0_u64, |sum, run| sum.checked_add(run.decision_count))
+                .expect("manifest-bounded decision total"),
+        )
+        .expect("nonzero decisions or canonical no-observations"),
         deterministic_work: WorkUnits(
             runs.iter()
-                .map(|run| run.work.deterministic_total().0)
-                .sum(),
+                .try_fold(0_u64, |sum, run| {
+                    sum.checked_add(run.work.deterministic_total().0)
+                })
+                .expect("corpus and work manifests bound deterministic work"),
         ),
     }
 }
@@ -613,10 +658,11 @@ fn policy_contracts(policy: &SanitizedDecisionPolicy) -> Box<[StableMetricContra
 
 fn certificate_hash(
     certificate: &SanitizedPolicyEvaluationCertificate,
-) -> StablePolicyEvaluationCertificateHash {
+) -> StableSanitizedEvaluationCertificateHash {
     let mut hash = writer("loom.lab.atomic.b3r-policy-certificate-v2");
     hash.write_u32(certificate.schema_version);
     certificate.policy_fingerprint.0.write_canonical(&mut hash);
+    hash.write_u64(certificate.term_contracts.len() as u64);
     for contract in certificate.term_contracts.iter() {
         contract.0.write_canonical(&mut hash);
     }
@@ -638,6 +684,10 @@ fn certificate_hash(
         .0
         .write_canonical(&mut hash);
     certificate.work_contract_id.0.write_canonical(&mut hash);
+    hash.write_u8(match certificate.cache_mode {
+        PolicyEvaluationCacheMode::Cold => 0,
+    });
+    hash.write_u64(certificate.fold_result_hashes.len() as u64);
     for fold in certificate.fold_result_hashes {
         fold.0.write_canonical(&mut hash);
     }
@@ -645,18 +695,28 @@ fn certificate_hash(
         .aggregate_result_hash
         .0
         .write_canonical(&mut hash);
-    StablePolicyEvaluationCertificateHash(hash.finish())
+    StableSanitizedEvaluationCertificateHash(hash.finish())
 }
 
-fn report_hash(report: &B3rPolicyReport) -> Result<StableB3rReportHash, SanitizedCertificateError> {
+fn report_hash(
+    report: &B3rPolicyReport,
+) -> Result<StableSanitizedReportHash, SanitizedCertificateError> {
     let mut canonical = report.clone();
-    canonical.report_hash =
-        StableB3rReportHash(semantic_identity("loom.lab.atomic.b3r-report", "pending"));
+    canonical.report_hash = StableSanitizedReportHash(semantic_identity(
+        "loom.lab.atomic.b3r-report-v2",
+        "pending",
+    ));
+    // Execution provenance is intentionally outside the scientific payload.
+    canonical.execution_provenance = B3rExecutionProvenance {
+        schedule_version: 0,
+        requested_workers: 0,
+        effective_workers: 0,
+    };
     let bytes = serde_json::to_vec(&canonical).map_err(|_| SanitizedCertificateError::Report)?;
-    let mut hash = writer("loom.lab.atomic.b3r-policy-report-v1");
+    let mut hash = writer("loom.lab.atomic.b3r-policy-report-v2");
     hash.write_u64(bytes.len() as u64);
     hash.write_str(std::str::from_utf8(&bytes).map_err(|_| SanitizedCertificateError::Report)?);
-    Ok(StableB3rReportHash(hash.finish()))
+    Ok(StableSanitizedReportHash(hash.finish()))
 }
 
 #[cfg(test)]

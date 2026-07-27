@@ -207,3 +207,27 @@ Worst endpoint incident rank was the strongest lawful refiner: it reduced those 
 The tie-ceiling report makes no automorphism claim. Of 1,095 ambiguous primary sets, at least one repaired metric produced a singleton for 679 and a strict but still-tied refinement for 383. Only 33 were equal under the complete current B2d basis; these are `CurrentMetricBasisIndistinguishable` and `UnresolvedInvariantTie`, not structurally indistinguishable. `CertifiedAutomorphic` remains zero because B2d adds no automorphism subsystem.
 
 The executable review disposition is `SymmetricMetricUsefulAndStable`, corresponding to B2d Outcome A. This authorizes review of a future sanitized B3 rerun, but B2d itself promotes no pair, reads no adversarial or sealed instance, and adds no conditional, threshold, pruning rule, geometry, or multi-trajectory execution.
+
+## B3r deterministic evaluation and certificate boundary
+
+B3r admits only deployable metric terms and evaluates each policy-instance
+trajectory in a cold, policy-local acquisition session. Physical workers perform
+only indexed policy mapping. A single evaluation-local pool is reused across the
+discovery run; complete instance batches are reassembled in policy order before
+all checked aggregation, Pareto construction, baseline selection, certificate
+assembly, and serialization on the coordinator thread.
+
+Certified evaluation rejects wall-clock budgets. Worker count and schedule
+version are execution provenance only: they do not enter policy identity,
+deterministic work, Pareto coordinates, or the semantic report hash. Serial,
+two-worker, and pinned-worker fixtures must produce identical semantic runs,
+trace hashes, acquisition evidence, aggregates, and certificates.
+
+B3r v2 run, fold, aggregate, evaluation-certificate, and report hashes have
+distinct domains. Canonical writers bind every serialized scientific field,
+presence and enum tags, acquisition scopes, and length-prefixed sequences.
+Run evidence includes the cold cache namespace and complete staged acquisition
+records, allowing independent reaggregation to reject any field tampering.
+Rational-like B3r values are reduced at construction and use an explicit
+`NoObservations` variant; historical B3/B3.5/B2d aggregate encodings remain
+unchanged.
