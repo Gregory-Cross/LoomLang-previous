@@ -11,6 +11,8 @@ pub mod metric_kernel_audit;
 #[cfg(feature = "loomlab-atomic-metric-pilot")]
 pub mod metric_trajectory;
 pub mod outcome;
+#[cfg(feature = "loomlab-atomic-metric-pilot")]
+pub mod policy_evaluation;
 pub mod readiness;
 pub mod runner;
 
@@ -27,5 +29,7 @@ pub use metric_kernel_audit::*;
 #[cfg(feature = "loomlab-atomic-metric-pilot")]
 pub use metric_trajectory::*;
 pub use outcome::*;
+#[cfg(feature = "loomlab-atomic-metric-pilot")]
+pub use policy_evaluation::*;
 pub use readiness::*;
 pub use runner::*;

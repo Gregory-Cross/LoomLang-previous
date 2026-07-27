@@ -196,9 +196,26 @@ impl AdmissibleActionRanker for ExactPolicyRanker {
         // The ordinary executor path is used by AllTied and Single. The staged
         // override below is authoritative for Lexicographic2.
         match &self.policy {
-            DecisionPolicy::AllTied => Ok(ActionPreorder {
-                tiers: vec![actions.to_vec()],
-            }),
+            DecisionPolicy::AllTied => {
+                let preorder = ActionPreorder {
+                    tiers: vec![actions.to_vec()],
+                };
+                self.records.borrow_mut().push(PolicyDecisionRecord {
+                    state: context.state.semantic_fingerprint,
+                    plan: acquisition_plan(
+                        context,
+                        [None, None],
+                        DecisionWorkQuote::default(),
+                        None,
+                    ),
+                    primary_bundle: None,
+                    secondary_bundle: None,
+                    selection_preorder: selection_summary(&preorder, &preorder),
+                    cache_hits: 0,
+                    cache_misses: 0,
+                });
+                Ok(preorder)
+            }
             DecisionPolicy::Single { term } => {
                 let key = term.key().ok_or(RankError::Unavailable)?;
                 let request = MetricRequest::single(key);

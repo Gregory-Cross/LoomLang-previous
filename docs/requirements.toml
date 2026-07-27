@@ -1865,3 +1865,30 @@ tests = [
     "reversed_terms_share_dependencies_but_can_consume_different_work",
     "failed_secondary_reservation_commits_no_record_or_cache_entry",
 ]
+
+[[requirement]]
+id = "LAB-ATOMIC-DISCOVERY-FOLDS-001"
+title = "B3 uses four outcome-independent, perfectly stratified, deterministic discovery folds"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#stratified-discovery-folds"
+implementations = ["impl:LAB-ATOMIC-DISCOVERY-FOLDS"]
+validators = ["impl:LAB-TSP-CORPUS-ACCESS-VALIDATOR"]
+tests = [
+    "structural_v2_folds_are_exactly_stratified_and_byte_stable",
+    "non_structural_or_non_discovery_b3_input_fails_closed",
+]
+
+[[requirement]]
+id = "LAB-ATOMIC-POLICY-FOLD-EVALUATION-001"
+title = "Every bounded policy is evaluated and replayed across all four discovery folds with exact accounting"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#exhaustive-fold-evaluation"
+implementations = ["impl:LAB-ATOMIC-POLICY-FOLD-EVALUATION"]
+validators = [
+    "impl:LAB-ATOMIC-SINGLE-TRAJECTORY",
+    "impl:LAB-ATOMIC-NO-EDGE-PRUNING",
+    "impl:LAB-ATOMIC-TRACK-ISOLATION",
+]
+tests = ["fold_evaluation_uses_discovery_only_and_replays_every_policy_trace"]

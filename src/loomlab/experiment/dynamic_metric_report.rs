@@ -512,6 +512,16 @@ impl ExactAggregate {
     }
 }
 
+pub(crate) fn aggregate_exact_regrets(
+    regrets: impl Iterator<Item = ExactRegret>,
+) -> DynamicExactRegretAggregate {
+    let mut aggregate = ExactAggregate::default();
+    for regret in regrets {
+        aggregate.push(regret);
+    }
+    aggregate.report()
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct BigUnsigned(Vec<u32>);
 

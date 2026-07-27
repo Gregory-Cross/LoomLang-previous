@@ -123,3 +123,15 @@ Policy fingerprints bind the grammar variant, exact metric identities, direction
 Single policies acquire one exact immutable bundle over the complete admissible action set. A pair first quotes, reserves, and transactionally computes its primary metric over every admissible action. If the primary top tier is a singleton, the secondary is not acquired. Otherwise the secondary is quoted and reserved only over that top tier, then refines it exactly. Lower primary tiers remain ordered only by the primary metric, so the recorded result is explicitly a selection-equivalent preorder rather than a falsely complete secondary ordering.
 
 Each stage has exact quote/actual parity. Failure to reserve the secondary leaves the partial-tour state and decision trace unchanged, publishes no observation bundle, and commits no cache mutation. Primary work already executed remains charged. Reversing the terms preserves the canonical possible metric and representation dependency set but may change actual work, cache behavior, and the selected trajectory.
+
+### Stratified discovery folds
+
+B3 derives four folds solely from the structural-v2 discovery corpus. Within each `(family, city_count)` cell, the eight stable problem fingerprints are sorted and assigned by index modulo four. Each fold therefore contains exactly two instances from each of 25 cells, for 50 instances total. The versioned manifest binds the discovery corpus hash, assignment algorithm identity, every problem assignment, four fold hashes, and a manifest hash. Regeneration must be byte-identical.
+
+The B3 loader rejects every profile other than structural-v2 discovery. The adversarial and sealed partitions remain inaccessible through the induction API. Fold construction does not inspect metrics, tour outcomes, oracle costs, or policy behavior.
+
+### Exhaustive fold evaluation
+
+Every legal policy is executed with `SingleTrajectory` and `EdgePruningMode::None` on all 200 discovery instances. The experiment runner may physically reuse one immutable selected-MST artifact and one offline optimal-completion evaluator per instance, but each policy is charged the representation work it would require independently. Oracle evaluation begins only after executor completion and is unreachable from metric acquisition and ranking.
+
+Every decision trace is replayed. Its policy records must match the semantic state, exact staged acquisition quote, selected top tier, primary and optional secondary bundle fingerprints, and cache receipts. Fold and aggregate results preserve exact-optimal completion counts, exact normalized regret, maximum regret, deterministic work, cache behavior, tie reliance, termination counts, and state-matched null differentials. Invariant failure or emergency timeout makes the evaluation fail closed; atomic budget exhaustion and dead-end termination remain explicitly reportable outcomes.
