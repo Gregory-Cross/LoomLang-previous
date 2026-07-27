@@ -1638,3 +1638,53 @@ tests = [
     "structural_v2_discovery_audit_labels_every_edge_deterministically",
     "track_b_source_does_not_import_named_heuristics_or_oracle_decisions",
 ]
+
+[[requirement]]
+id = "LAB-ATOMIC-METRIC-CONTRACT-001"
+title = "Track B metrics bind Rust kernels to Loom semantic schemas without a Loom Type ontology"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#exact-action-metric-contracts"
+implementations = ["impl:LAB-ATOMIC-METRIC-CONTRACT"]
+validators = ["impl:LAB-ATOMIC-EXACT-METRIC-CODOMAIN"]
+tests = ["distance_observations_are_exact_and_preserve_rank_ties"]
+
+[[requirement]]
+id = "LAB-ATOMIC-METRIC-TRANSACTION-001"
+title = "Metric quote, computation, ranking, cache, and bundle publication are atomic"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#exact-action-metric-contracts"
+implementations = [
+    "impl:LAB-ATOMIC-METRIC-QUOTE",
+    "impl:LAB-ATOMIC-METRIC-TRANSACTION",
+]
+validators = ["impl:LAB-ATOMIC-METRIC-TRANSACTION"]
+tests = [
+    "cache_transactions_publish_only_after_commit_and_preserve_values",
+    "atomic_budget_failure_executes_no_kernel_and_publishes_no_cache",
+    "underquoted_distance_kernel_fails_before_cache_publication",
+]
+
+[[requirement]]
+id = "LAB-ATOMIC-DISTANCE-METRICS-001"
+title = "B2a distance metrics are exact, order-independent, and preserve ties"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#exact-symmetric-distance-metrics"
+implementations = ["impl:LAB-ATOMIC-DISTANCE-METRICS"]
+validators = ["impl:LAB-ATOMIC-METRIC-TRANSACTION"]
+tests = [
+    "distance_observations_are_exact_and_preserve_rank_ties",
+    "permuting_admissible_inputs_does_not_change_distance_observations",
+]
+
+[[requirement]]
+id = "LAB-ATOMIC-SINGLE-METRIC-FIXTURE-001"
+title = "The B2 ranker validates one metric under tests and is never a policy"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#exact-symmetric-distance-metrics"
+implementations = ["impl:LAB-ATOMIC-SINGLE-METRIC-FIXTURE"]
+validators = ["impl:LAB-ATOMIC-TRACK-ISOLATION"]
+tests = ["single_metric_fixture_preserves_ties_and_canonical_order_is_executor_only"]

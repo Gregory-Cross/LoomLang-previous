@@ -4,9 +4,11 @@
 //! heuristics, their traces, and exact-oracle decisions are deliberately absent.
 //! Implements `impl:LAB-ATOMIC-TRACK-ISOLATION`.
 
+mod action_metrics;
 mod edge_knowledge;
 mod executor;
 
+pub use action_metrics::*;
 pub use edge_knowledge::*;
 pub use executor::*;
 

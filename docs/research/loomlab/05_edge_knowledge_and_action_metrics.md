@@ -21,3 +21,25 @@ The B1.5b evaluator computes exact edge support over every optimal tour. For eac
 The dynamic program carries both the union and intersection of edge sets across tied optimal paths. It also counts rooted directed tour presentations so the audit can distinguish one undirected optimum from multiple undirected optima. The aggregate report accounts for every edge of every discovery instance and records exact oracle work.
 
 These labels are evaluation truth, not deployable certificates. They live outside `loomlab::atomic_metric`; they cannot enter `DecisionContext`, action observations, ranker caches, legality, or transitions. The audit loads only the discovery partition through the existing induction-access boundary. It never constructs an edge requirement or exclusion certificate.
+
+## Exact action metric contracts
+
+Track B action metrics use Rust-typed kernels with Loom-level semantic schema identities. The contract introduces no Loom `TypeId` or conventional type ontology. Every definition records a stable semantic schema, acquisition scope, deployability, fidelity, executable-kernel identity, and evidence identity.
+
+Observations use exact ordered codomains: Boolean, unsigned integer, signed integer, exact unsigned pair, or a tie-preserving rank triple. Each observation records its metric, value, source artifact, stable state, admissible action, and exact work receipt. Floating point, approximate normalization, ratios, coefficients, and scalar mixtures are absent.
+
+Metric acquisition is transactional. `quote()` reads context and cache state without mutation. The executor reserves the complete action-set quote before invoking a kernel. Computation produces an unpublished immutable candidate bundle; actual work must exactly match the quote. Cache insertion and observation publication happen only after complete bundle validation and successful ranking. Budget failure or work-contract failure publishes neither observations nor cache state.
+
+## Exact symmetric-distance metrics
+
+The B2a source is the lossless exact `SymmetricDistanceMatrix`. Five per-action metrics are admitted:
+
+- candidate edge weight;
+- tie-preserving weight rank across the complete admissible set;
+- exact gap from the minimum admissible weight;
+- exact incident-weight rank at the canonical left endpoint; and
+- exact incident-weight rank at the canonical right endpoint.
+
+All ranks preserve tied action tiers. Metric computation canonicalizes action order, so permuting the supplied admissible slice does not change observations. Canonical edge order remains solely the executor's final tie-break.
+
+`SingleMetricRanker` exists only under test configuration to validate one kernel at a time. It is not a named TSP procedure, deployable policy, catalog entry, or policy-enumeration mechanism.
