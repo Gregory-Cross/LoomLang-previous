@@ -51,3 +51,25 @@ The B2b source is the exact current `PartialTourForest` and canonical component 
 Kernels read but never mutate `PartialTourState`. Endpoint presentation order cannot change an observation. State fingerprints, degrees, components, selected edges, and accumulated cost are revalidated before quoting or execution; a forged fingerprint or inconsistent state fails before a kernel runs.
 
 `component_count_after` is intentionally absent because it is constant across ordinary admissible inter-component actions. Continuation count is also absent: it is a future expensive metric requiring a hypothetical transition and complete admissibility recomputation for every action.
+
+## Exact selected-MST metrics
+
+B2c admits one `DeterministicSelectedMinimumSpanningTree` artifact for an executor instance. Its provenance identifies the artifact content, construction algorithm, and tie-break rule. The current deterministic Prim construction is explicitly `DeterministicRepresentativeDependent`: observations describe that selected tree and are not claimed invariant across every MST or city relabeling. An isomorphism-invariant claim must pass a separate equivariance audit.
+
+Construction validates the tree against the source matrix, checks connectivity and acyclicity, verifies the total weight, and checks the MST cycle property. It then builds exact all-pairs tables for path weight, hop count, maximum path-edge weight, and selected-edge membership. This construction work is charged once as per-instance representation work; action kernels perform exact table lookups.
+
+The five selected-representative metrics are:
+
+- whether the candidate is an edge of the selected MST;
+- selected-MST path hop count;
+- selected-MST path weight;
+- maximum selected-MST edge weight on the endpoint path; and
+- replacement slack, defined as candidate weight minus the maximum edge weight on that path.
+
+Replacement slack must be nonnegative for every complete-graph edge. A negative result is an executable minimum-property violation, not a signed observation. Selected-MST metric acquisition requires a matching admitted artifact, incorporates its fingerprint into the cache identity, and fails closed on missing or foreign artifacts.
+
+## Independent metric-kernel audit
+
+The review-gate evaluator reports every B2 metric independently. It records exact observation coverage, missing values, distinct values, quote and actual work, selected-MST representation-construction work and representative dependence, cache hits and misses, and unique versus tied top tiers. Audit orientations are descriptive single-metric configurations, not deployable policies or a policy grammar.
+
+Evaluator-only optimal-edge labels add descriptive alignment counts: required edges in the top tier, excluded edges in the bottom tier, pairwise ordering across required/optional/excluded support, and instances where a metric makes no distinction. Oracle labels never enter an execution context, metric definition, observation, source artifact, cache key, or ranker. This is descriptive alignment, not causal utility.

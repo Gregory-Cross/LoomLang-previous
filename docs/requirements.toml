@@ -1714,3 +1714,49 @@ tests = [
     "partial_state_fingerprint_mismatch_fails_before_metric_execution",
     "equal_partial_states_produce_identical_exact_bundles",
 ]
+
+[[requirement]]
+id = "LAB-ATOMIC-SELECTED-MST-PROVENANCE-001"
+title = "Selected-MST metrics identify one deterministic representative without an unjustified canonicality claim"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#exact-selected-mst-metrics"
+implementations = ["impl:LAB-ATOMIC-SELECTED-MST-PROVENANCE"]
+validators = ["impl:LAB-ATOMIC-SELECTED-MST-PROVENANCE"]
+tests = ["selected_mst_path_index_is_exact_and_records_representative_dependence"]
+
+[[requirement]]
+id = "LAB-ATOMIC-SELECTED-MST-PATH-INDEX-001"
+title = "The selected-MST path index is exact, validated, and charged once per instance"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#exact-selected-mst-metrics"
+implementations = ["impl:LAB-ATOMIC-SELECTED-MST-PATH-INDEX"]
+validators = ["impl:LAB-ATOMIC-SELECTED-MST-PATH-INDEX"]
+tests = [
+    "selected_mst_path_index_is_exact_and_records_representative_dependence",
+    "invalid_tree_weight_and_minimum_property_fail_closed",
+]
+
+[[requirement]]
+id = "LAB-ATOMIC-SELECTED-MST-METRICS-001"
+title = "B2c selected-MST metrics are exact, representative-scoped, and preserve nonnegative replacement slack"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#exact-selected-mst-metrics"
+implementations = ["impl:LAB-ATOMIC-SELECTED-MST-METRICS"]
+validators = ["impl:LAB-ATOMIC-SELECTED-MST-PATH-INDEX"]
+tests = [
+    "selected_mst_metrics_are_exact_and_replacement_slack_is_nonnegative",
+    "selected_mst_metrics_require_a_matching_admitted_artifact",
+]
+
+[[requirement]]
+id = "LAB-ATOMIC-METRIC-KERNEL-AUDIT-001"
+title = "Each B2 metric has an independent exact-work audit with evaluator-only edge-support alignment"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#independent-metric-kernel-audit"
+implementations = ["impl:LAB-ATOMIC-METRIC-KERNEL-AUDIT"]
+validators = ["impl:LAB-ATOMIC-TRACK-ISOLATION"]
+tests = ["every_exact_kernel_emits_an_independent_evaluator_only_audit"]

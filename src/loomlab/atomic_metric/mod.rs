@@ -7,10 +7,12 @@
 mod action_metrics;
 mod edge_knowledge;
 mod executor;
+mod selected_mst;
 
 pub use action_metrics::*;
 pub use edge_knowledge::*;
 pub use executor::*;
+pub use selected_mst::*;
 
 #[cfg(test)]
 mod dependency_firewall {

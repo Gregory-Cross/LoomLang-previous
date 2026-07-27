@@ -1,6 +1,9 @@
+#[cfg(test)]
 use crate::loomlab::atomic_metric::{
-    ActionPreorder, AdmissibleActionRanker, AdmissibleEdge, CanonicalEdgeId, DecisionContext,
-    DecisionWorkQuote, DecisionWorkReservation, RankError,
+    ActionPreorder, AdmissibleActionRanker, DecisionWorkReservation, RankError,
+};
+use crate::loomlab::atomic_metric::{
+    AdmissibleEdge, CanonicalEdgeId, DecisionContext, DecisionWorkQuote,
 };
 use crate::loomlab::fingerprint::{
     StableArtifactHash, StableCertificateHash, StableExecutorInstanceFingerprint,
@@ -62,6 +65,11 @@ pub enum AtomicMetricKey {
     MergedComponentSizeAfter,
     ComponentSizeImbalanceBefore,
     FinalCycleClosure,
+    CandidateIsSelectedMstEdge,
+    SelectedMstPathHopCount,
+    SelectedMstPathWeight,
+    MaximumSelectedMstEdgeOnPath,
+    SelectedMstReplacementSlack,
 }
 
 impl AtomicMetricKey {
@@ -83,6 +91,34 @@ impl AtomicMetricKey {
         Self::FinalCycleClosure,
     ];
 
+    pub const SELECTED_MST: [Self; 5] = [
+        Self::CandidateIsSelectedMstEdge,
+        Self::SelectedMstPathHopCount,
+        Self::SelectedMstPathWeight,
+        Self::MaximumSelectedMstEdgeOnPath,
+        Self::SelectedMstReplacementSlack,
+    ];
+
+    pub const ALL: [Self; 17] = [
+        Self::CandidateEdgeWeight,
+        Self::CandidateEdgeWeightRank,
+        Self::GapFromMinimumAdmissibleWeight,
+        Self::EndpointUIncidentWeightRank,
+        Self::EndpointVIncidentWeightRank,
+        Self::EndpointDegreePairBefore,
+        Self::EndpointTotalSlackAfter,
+        Self::SmallerComponentSizeBefore,
+        Self::LargerComponentSizeBefore,
+        Self::MergedComponentSizeAfter,
+        Self::ComponentSizeImbalanceBefore,
+        Self::FinalCycleClosure,
+        Self::CandidateIsSelectedMstEdge,
+        Self::SelectedMstPathHopCount,
+        Self::SelectedMstPathWeight,
+        Self::MaximumSelectedMstEdgeOnPath,
+        Self::SelectedMstReplacementSlack,
+    ];
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::CandidateEdgeWeight => "candidate_edge_weight",
@@ -97,18 +133,26 @@ impl AtomicMetricKey {
             Self::MergedComponentSizeAfter => "merged_component_size_after",
             Self::ComponentSizeImbalanceBefore => "component_size_imbalance_before",
             Self::FinalCycleClosure => "final_cycle_closure",
+            Self::CandidateIsSelectedMstEdge => "candidate_is_selected_mst_edge",
+            Self::SelectedMstPathHopCount => "selected_mst_path_hop_count",
+            Self::SelectedMstPathWeight => "selected_mst_path_weight",
+            Self::MaximumSelectedMstEdgeOnPath => "maximum_selected_mst_edge_on_path",
+            Self::SelectedMstReplacementSlack => "selected_mst_replacement_slack",
         }
     }
 
     pub fn definition(self) -> MetricDefinition {
         let name = self.name();
         let state_metric = Self::PARTIAL_STATE.contains(&self);
+        let selected_mst_metric = Self::SELECTED_MST.contains(&self);
         MetricDefinition {
             id: MetricDefinitionId(semantic_identity("loom.lab.atomic.metric", name)),
             semantic_schema: StableRepresentationSchemaFingerprint(semantic_identity(
                 "loom.lab.representation-schema",
                 if state_metric {
                     "PartialTourForestComponentPartition"
+                } else if selected_mst_metric {
+                    "DeterministicSelectedMinimumSpanningTree"
                 } else {
                     "SymmetricDistanceMatrix"
                 },
@@ -117,6 +161,8 @@ impl AtomicMetricKey {
             availability: MetricAvailability::OnlineDecisionTime,
             fidelity: if state_metric {
                 MetricFidelity::ExactExecutorState
+            } else if selected_mst_metric {
+                MetricFidelity::ExactSelectedRepresentative
             } else {
                 MetricFidelity::ExactLosslessRepresentation
             },
@@ -235,6 +281,7 @@ struct MetricCacheKey {
     state: StableStateFingerprint,
     metrics: Box<[MetricDefinitionId]>,
     actions: Box<[CanonicalEdgeId]>,
+    selected_mst: Option<StableArtifactHash>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -426,6 +473,12 @@ pub enum MetricAcquisitionError {
     MeasurementWorkContractViolation { quoted: u64, actual: u64 },
     #[error("metric kernel could not produce a complete exact observation bundle")]
     IncompleteBundle,
+    #[error("selected-MST metric requires an admitted deterministic selected MST")]
+    MissingSelectedMst,
+    #[error("selected MST belongs to a different executor instance")]
+    SelectedMstInstanceMismatch,
+    #[error("selected-MST replacement slack violated the MST minimum property")]
+    SelectedMstMinimumPropertyViolation,
 }
 
 fn cache_key(
@@ -454,6 +507,23 @@ fn cache_key(
             .map(|definition| definition.id)
             .collect(),
         actions: canonical_actions.into_boxed_slice(),
+        selected_mst: request
+            .metrics
+            .iter()
+            .any(|metric| AtomicMetricKey::SELECTED_MST.contains(metric))
+            .then(|| {
+                context
+                    .representations
+                    .selected_mst
+                    .as_ref()
+                    .ok_or(MetricAcquisitionError::MissingSelectedMst)
+                    .and_then(|selected| {
+                        (selected.instance == context.instance.stable_fingerprint)
+                            .then_some(selected.provenance.artifact_fingerprint)
+                            .ok_or(MetricAcquisitionError::SelectedMstInstanceMismatch)
+                    })
+            })
+            .transpose()?,
     })
 }
 
@@ -485,6 +555,11 @@ fn quote_uncached_work_for_context(
                 .and_then(|work| work.checked_add(1))
                 .ok_or(MetricAcquisitionError::WorkOverflow)?,
             AtomicMetricKey::FinalCycleClosure => 1,
+            AtomicMetricKey::CandidateIsSelectedMstEdge
+            | AtomicMetricKey::SelectedMstPathHopCount
+            | AtomicMetricKey::SelectedMstPathWeight
+            | AtomicMetricKey::MaximumSelectedMstEdgeOnPath => 1,
+            AtomicMetricKey::SelectedMstReplacementSlack => 3,
         };
         total = total
             .checked_add(
@@ -517,6 +592,8 @@ fn compute_observations(
                         work,
                         StableArtifactHash(context.state.stable_fingerprint.0),
                     )
+                } else if AtomicMetricKey::SELECTED_MST.contains(metric) {
+                    selected_mst_value(context, *metric, action.edge)?
                 } else {
                     let (value, work) = distance_value(context, &canonical, *metric, action.edge)?;
                     (value, work, context.instance.matrix.content_hash)
@@ -536,6 +613,68 @@ fn compute_observations(
         }
     }
     Ok(observations)
+}
+
+/// Implements `impl:LAB-ATOMIC-SELECTED-MST-METRICS`.
+fn selected_mst_value(
+    context: &DecisionContext<'_>,
+    metric: AtomicMetricKey,
+    edge: CanonicalEdgeId,
+) -> Result<(ExactMetricValue, WorkUnits, StableArtifactHash), MetricAcquisitionError> {
+    let selected = context
+        .representations
+        .selected_mst
+        .as_ref()
+        .ok_or(MetricAcquisitionError::MissingSelectedMst)?;
+    if selected.instance != context.instance.stable_fingerprint {
+        return Err(MetricAcquisitionError::SelectedMstInstanceMismatch);
+    }
+    let selected_edge = *selected
+        .paths
+        .selected_edge
+        .get(edge.left, edge.right)
+        .ok_or(MetricAcquisitionError::MalformedActionSet)?;
+    let hops = *selected
+        .paths
+        .path_hops
+        .get(edge.left, edge.right)
+        .ok_or(MetricAcquisitionError::MalformedActionSet)?;
+    let path_weight = *selected
+        .paths
+        .path_weight
+        .get(edge.left, edge.right)
+        .ok_or(MetricAcquisitionError::MalformedActionSet)?;
+    let maximum = *selected
+        .paths
+        .maximum_edge_weight
+        .get(edge.left, edge.right)
+        .ok_or(MetricAcquisitionError::MalformedActionSet)?;
+    let (value, work) = match metric {
+        AtomicMetricKey::CandidateIsSelectedMstEdge => {
+            (ExactMetricValue::Boolean(selected_edge), WorkUnits(1))
+        }
+        AtomicMetricKey::SelectedMstPathHopCount => {
+            (ExactMetricValue::Unsigned(u64::from(hops)), WorkUnits(1))
+        }
+        AtomicMetricKey::SelectedMstPathWeight => {
+            (ExactMetricValue::Unsigned(path_weight), WorkUnits(1))
+        }
+        AtomicMetricKey::MaximumSelectedMstEdgeOnPath => {
+            (ExactMetricValue::Unsigned(maximum), WorkUnits(1))
+        }
+        AtomicMetricKey::SelectedMstReplacementSlack => {
+            let candidate_weight = context
+                .instance
+                .edge_cost(edge)
+                .ok_or(MetricAcquisitionError::MalformedActionSet)?;
+            let slack = candidate_weight
+                .checked_sub(maximum)
+                .ok_or(MetricAcquisitionError::SelectedMstMinimumPropertyViolation)?;
+            (ExactMetricValue::Unsigned(slack), WorkUnits(3))
+        }
+        _ => return Err(MetricAcquisitionError::IncompleteBundle),
+    };
+    Ok((value, work, selected.provenance.artifact_fingerprint))
 }
 
 /// Implements `impl:LAB-ATOMIC-PARTIAL-STATE-METRICS`.
@@ -754,12 +893,13 @@ fn complete_bundle(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum MetricDirection {
     Minimize,
     Maximize,
 }
 
+#[cfg(test)]
 fn preorder_for_single_metric(
     actions: &[AdmissibleEdge],
     bundle: &MetricObservationBundle,
@@ -887,8 +1027,9 @@ impl AdmissibleActionRanker for SingleMetricRanker {
 mod tests {
     use super::*;
     use crate::loomlab::atomic_metric::{
-        AvailableRepresentationBundle, ExecutorBudget, ExecutorConfig, ExecutorOutcome,
-        PartialTourState, TspExecutorInstance, admissible_actions, execute_single_trajectory,
+        AvailableRepresentationBundle, DeterministicSelectedMinimumSpanningTree, ExecutorBudget,
+        ExecutorConfig, ExecutorOutcome, PartialTourState, TspExecutorInstance, admissible_actions,
+        execute_single_trajectory,
     };
     use crate::loomlab::fingerprint::{StableArtifactHash, semantic_identity};
     use crate::loomlab::representation::SymmetricDistanceMatrix;
@@ -912,6 +1053,13 @@ mod tests {
             state,
             representations,
         }
+    }
+
+    fn representations_with_selected_mst(
+        instance: &TspExecutorInstance,
+    ) -> AvailableRepresentationBundle {
+        let selected = DeterministicSelectedMinimumSpanningTree::current_prim(instance).unwrap();
+        AvailableRepresentationBundle::default().with_selected_mst(selected)
     }
 
     #[test]
@@ -1200,5 +1348,99 @@ mod tests {
             .begin(&second_context, &actions, &request, second_quote)
             .unwrap();
         assert_eq!(first.bundle(), second.bundle());
+    }
+
+    #[test]
+    fn selected_mst_metrics_are_exact_and_replacement_slack_is_nonnegative() {
+        let instance = instance();
+        let state = PartialTourState::initial(&instance);
+        let representations = representations_with_selected_mst(&instance);
+        let context = context(&instance, &state, &representations);
+        let actions = admissible_actions(&instance, &state).unwrap().actions;
+        let request = MetricRequest::new(AtomicMetricKey::SELECTED_MST.to_vec()).unwrap();
+        let engine = MetricAcquisitionEngine::new(MetricObservationCache::disabled());
+        let quote = engine.quote(&context, &actions, &request).unwrap();
+        let transaction = engine.begin(&context, &actions, &request, quote).unwrap();
+        let edge = CanonicalEdgeId::new(1, 3).unwrap();
+        let value = |metric: AtomicMetricKey| {
+            transaction
+                .bundle()
+                .observation(metric.definition().id, edge)
+                .unwrap()
+                .value
+                .clone()
+        };
+        assert_eq!(
+            value(AtomicMetricKey::CandidateIsSelectedMstEdge),
+            ExactMetricValue::Boolean(false)
+        );
+        assert_eq!(
+            value(AtomicMetricKey::SelectedMstPathHopCount),
+            ExactMetricValue::Unsigned(3)
+        );
+        assert_eq!(
+            value(AtomicMetricKey::SelectedMstPathWeight),
+            ExactMetricValue::Unsigned(5)
+        );
+        assert_eq!(
+            value(AtomicMetricKey::MaximumSelectedMstEdgeOnPath),
+            ExactMetricValue::Unsigned(3)
+        );
+        assert_eq!(
+            value(AtomicMetricKey::SelectedMstReplacementSlack),
+            ExactMetricValue::Unsigned(1)
+        );
+        assert!(transaction.bundle().observations.iter().all(|observation| {
+            observation.source_artifact
+                == representations
+                    .selected_mst
+                    .as_ref()
+                    .unwrap()
+                    .provenance
+                    .artifact_fingerprint
+        }));
+        assert!(
+            transaction
+                .bundle()
+                .observations
+                .iter()
+                .filter(|observation| {
+                    observation.metric
+                        == AtomicMetricKey::SelectedMstReplacementSlack.definition().id
+                })
+                .all(|observation| matches!(observation.value, ExactMetricValue::Unsigned(_)))
+        );
+        assert_eq!(transaction.bundle().work.actual, quote.metric_work);
+    }
+
+    #[test]
+    fn selected_mst_metrics_require_a_matching_admitted_artifact() {
+        let instance = instance();
+        let state = PartialTourState::initial(&instance);
+        let actions = admissible_actions(&instance, &state).unwrap().actions;
+        let engine = MetricAcquisitionEngine::new(MetricObservationCache::disabled());
+        let missing = AvailableRepresentationBundle::default();
+        let missing_context = context(&instance, &state, &missing);
+        let request = MetricRequest::single(AtomicMetricKey::SelectedMstPathWeight);
+        assert_eq!(
+            engine.quote(&missing_context, &actions, &request),
+            Err(MetricAcquisitionError::MissingSelectedMst)
+        );
+
+        let other = TspExecutorInstance::new(SymmetricDistanceMatrix {
+            city_count: 4,
+            upper_triangle: Box::new([2, 2, 5, 3, 5, 4]),
+            content_hash: StableArtifactHash(semantic_identity(
+                "test.matrix",
+                "distance-metrics-other",
+            )),
+        })
+        .unwrap();
+        let foreign = representations_with_selected_mst(&other);
+        let foreign_context = context(&instance, &state, &foreign);
+        assert_eq!(
+            engine.quote(&foreign_context, &actions, &request),
+            Err(MetricAcquisitionError::SelectedMstInstanceMismatch)
+        );
     }
 }

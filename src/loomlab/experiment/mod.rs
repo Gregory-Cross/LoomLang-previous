@@ -2,6 +2,8 @@ pub mod decision;
 #[cfg(feature = "loomlab-atomic-metric-pilot")]
 pub mod edge_support;
 pub mod ledger;
+#[cfg(feature = "loomlab-atomic-metric-pilot")]
+pub mod metric_kernel_audit;
 pub mod outcome;
 pub mod readiness;
 pub mod runner;
@@ -10,6 +12,8 @@ pub use decision::*;
 #[cfg(feature = "loomlab-atomic-metric-pilot")]
 pub use edge_support::*;
 pub use ledger::*;
+#[cfg(feature = "loomlab-atomic-metric-pilot")]
+pub use metric_kernel_audit::*;
 pub use outcome::*;
 pub use readiness::*;
 pub use runner::*;

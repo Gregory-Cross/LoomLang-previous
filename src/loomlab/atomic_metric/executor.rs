@@ -160,6 +160,8 @@ impl TspExecutorInstance {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AvailableRepresentationBundle {
     pub admitted: Box<[StableRepresentationHash]>,
+    pub selected_mst:
+        Option<crate::loomlab::atomic_metric::DeterministicSelectedMinimumSpanningTree>,
 }
 
 impl AvailableRepresentationBundle {
@@ -172,7 +174,16 @@ impl AvailableRepresentationBundle {
         }
         Ok(Self {
             admitted: admitted.into_boxed_slice(),
+            selected_mst: None,
         })
+    }
+
+    pub fn with_selected_mst(
+        mut self,
+        selected_mst: crate::loomlab::atomic_metric::DeterministicSelectedMinimumSpanningTree,
+    ) -> Self {
+        self.selected_mst = Some(selected_mst);
+        self
     }
 }
 
