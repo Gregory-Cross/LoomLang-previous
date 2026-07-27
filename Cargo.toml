@@ -70,3 +70,7 @@ required-features = ["loomlab-atomic-metric-pilot"]
 [[example]]
 name = "loomlab_b35_symmetry_audit"
 required-features = ["loomlab-atomic-metric-pilot"]
+
+[[example]]
+name = "loomlab_b2d_symmetric_metric_audit"
+required-features = ["loomlab-atomic-metric-pilot"]

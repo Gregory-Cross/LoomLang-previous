@@ -933,7 +933,7 @@ pub struct EndpointIncidentSummary {
 }
 
 impl EndpointIncidentSummary {
-    fn build(
+    pub(crate) fn build(
         context: &DecisionContext<'_>,
         actions: &[AdmissibleEdge],
     ) -> Result<Self, MetricAcquisitionError> {
@@ -956,6 +956,55 @@ impl EndpointIncidentSummary {
             minimum_admissible_weight: minimum_admissible_weight.into_boxed_slice(),
             work: WorkUnits(work),
         })
+    }
+}
+
+pub(crate) fn symmetric_endpoint_value_from_roles(
+    context: &DecisionContext<'_>,
+    actions: &[AdmissibleEdge],
+    incident_summary: &EndpointIncidentSummary,
+    metric: AtomicMetricKey,
+    left: u16,
+    right: u16,
+    weight: u64,
+) -> Result<ExactMetricValue, MetricAcquisitionError> {
+    match metric {
+        AtomicMetricKey::EndpointIncidentRankBest | AtomicMetricKey::EndpointIncidentRankWorst => {
+            let (left_rank, right_rank) =
+                exact_endpoint_rank_intervals(context, actions, left, right, weight)?;
+            Ok(ExactMetricValue::IncidentRankInterval(
+                if metric == AtomicMetricKey::EndpointIncidentRankBest {
+                    left_rank.min(right_rank)
+                } else {
+                    left_rank.max(right_rank)
+                },
+            ))
+        }
+        AtomicMetricKey::EndpointIncidentExcessBest
+        | AtomicMetricKey::EndpointIncidentExcessWorst => {
+            let minimum = |endpoint: u16| {
+                incident_summary
+                    .minimum_admissible_weight
+                    .get(usize::from(endpoint))
+                    .copied()
+                    .flatten()
+                    .ok_or(MetricAcquisitionError::IncompleteBundle)
+            };
+            let left_excess = weight
+                .checked_sub(minimum(left)?)
+                .ok_or(MetricAcquisitionError::IncompleteBundle)?;
+            let right_excess = weight
+                .checked_sub(minimum(right)?)
+                .ok_or(MetricAcquisitionError::IncompleteBundle)?;
+            Ok(ExactMetricValue::Unsigned(
+                if metric == AtomicMetricKey::EndpointIncidentExcessBest {
+                    left_excess.min(right_excess)
+                } else {
+                    left_excess.max(right_excess)
+                },
+            ))
+        }
+        _ => Err(MetricAcquisitionError::IncompleteBundle),
     }
 }
 

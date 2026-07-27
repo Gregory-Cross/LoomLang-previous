@@ -2005,3 +2005,46 @@ tests = [
     "symmetric_endpoint_metric_cache_is_transactional_and_semantic",
     "exact_rank_interval_compares_tie_width_without_floating_point",
 ]
+
+[[requirement]]
+id = "LAB-ATOMIC-METRIC-RELABELING-001"
+title = "Deployable endpoint metrics are exactly invariant on the versioned B3.5 state corpus under endpoint swaps, relabeling, and cache modes"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#b2d-symmetry-and-live-trajectory-audit"
+implementations = ["impl:LAB-ATOMIC-SYMMETRIC-METRIC-AUDIT"]
+validators = [
+    "impl:LAB-ATOMIC-METRIC-SYMMETRY-CONTRACT",
+    "impl:LAB-ATOMIC-TRACK-ISOLATION",
+]
+tests = [
+    "symmetric_endpoint_aggregation_is_invariant_under_role_swap",
+    "report_verifier_rejects_symmetry_and_hash_tampering",
+]
+
+[[requirement]]
+id = "LAB-ATOMIC-SYMMETRIC-METRIC-AUDIT-001"
+title = "B2d runs four complete discovery-only symmetric metric trajectories with exact resources and evaluator-only support"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#b2d-symmetry-and-live-trajectory-audit"
+implementations = ["impl:LAB-ATOMIC-SYMMETRIC-METRIC-AUDIT"]
+validators = [
+    "impl:LAB-ATOMIC-SINGLE-TRAJECTORY",
+    "impl:LAB-ATOMIC-NO-EDGE-PRUNING",
+    "impl:LAB-TSP-CORPUS-ACCESS-VALIDATOR",
+]
+tests = [
+    "b2d_rejects_non_structural_profiles_before_corpus_execution",
+    "report_verifier_rejects_symmetry_and_hash_tampering",
+]
+
+[[requirement]]
+id = "LAB-ATOMIC-SYMMETRIC-TIE-REFINEMENT-001"
+title = "B2d audits invariant metrics inside replacement-slack ties without promoting or executing a composed policy"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#replacement-slack-tie-refinement"
+implementations = ["impl:LAB-ATOMIC-SYMMETRIC-TIE-REFINEMENT"]
+validators = ["impl:LAB-ATOMIC-DYNAMIC-OPTIMAL-SUPPORT"]
+tests = ["report_verifier_rejects_symmetry_and_hash_tampering"]

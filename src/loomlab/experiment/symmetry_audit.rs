@@ -273,10 +273,10 @@ pub enum SymmetryAuditError {
 }
 
 #[derive(Clone)]
-struct CityPermutation {
-    kind: RelabelingKind,
-    forward: Box<[u16]>,
-    inverse: Box<[u16]>,
+pub(crate) struct CityPermutation {
+    pub(crate) kind: RelabelingKind,
+    pub(crate) forward: Box<[u16]>,
+    pub(crate) inverse: Box<[u16]>,
 }
 
 struct AuditedExecution {
@@ -515,7 +515,10 @@ pub fn build_b35_symmetry_audit(
     Ok(report)
 }
 
-fn relabeling_suite(problem: StableProblemHash, city_count: u16) -> [CityPermutation; 5] {
+pub(crate) fn relabeling_suite(
+    problem: StableProblemHash,
+    city_count: u16,
+) -> [CityPermutation; 5] {
     let n = usize::from(city_count);
     let identity = (0..city_count).collect::<Vec<_>>();
     let reversal = (0..city_count).map(|city| city_count - 1 - city).collect();
@@ -559,7 +562,7 @@ fn permutation(kind: RelabelingKind, forward: Vec<u16>) -> CityPermutation {
     }
 }
 
-fn permute_matrix(
+pub(crate) fn permute_matrix(
     matrix: &SymmetricDistanceMatrix,
     permutation: &CityPermutation,
 ) -> Result<SymmetricDistanceMatrix, SymmetryAuditError> {
@@ -588,7 +591,7 @@ fn permute_matrix(
     })
 }
 
-fn verify_isomorphism(
+pub(crate) fn verify_isomorphism(
     original: &TspExecutorInstance,
     permuted: &TspExecutorInstance,
     permutation: &CityPermutation,
@@ -624,7 +627,7 @@ fn run_policy(
     }
 }
 
-fn map_edge(edge: CanonicalEdgeId, map: &[u16]) -> CanonicalEdgeId {
+pub(crate) fn map_edge(edge: CanonicalEdgeId, map: &[u16]) -> CanonicalEdgeId {
     CanonicalEdgeId::new(map[usize::from(edge.left)], map[usize::from(edge.right)]).unwrap()
 }
 

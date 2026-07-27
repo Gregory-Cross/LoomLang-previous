@@ -189,3 +189,21 @@ The repaired basis contains exactly four new metrics: best and worst endpoint in
 Rank acquisition scans the admissible frontier once per candidate to construct both endpoint intervals, then shares that orientation-neutral result between the best and worst observations. Excess acquisition constructs one immutable `EndpointIncidentSummary` per semantic state with a single frontier pass and two endpoint-minimum updates per edge. Both excess metrics use constant-time lookups into that summary. Shared construction work is charged once, per-action lookups are charged exactly, and cache publication remains transactional.
 
 The new observations depend only on the exact distance matrix, partial-tour state, and complete certified admissible frontier. Their result values contain no city identities. Missing endpoint minima for an admissible action, a zero rank denominator, arithmetic overflow, or quote/actual mismatch is an invariant failure rather than an approximate observation.
+
+### B2d symmetry and live-trajectory audit
+
+The B2d report regenerates the frozen B3.5 semantic-state corpus from discovery data: 1,600 states and 26,161 admissible-edge observations across all 200 instances. Each repaired metric is checked on every state under endpoint exchange, five deterministic city relabelings, disabled cache, cold transactional cache, and equivalent warm cache. Relabeled states are constructed from permuted raw distance matrices and mapped partial-tour edges. The offline optimal-completion evaluator is constructed only after live execution and is absent from metric definitions, contexts, observations, and caches.
+
+All four repaired metrics recorded zero endpoint-swap, exact-value relabeling, preorder relabeling, and cache-equivalence failures. The historical endpoint-V metric remained an expected negative control, producing 46,866 exact-value failures and 5,227 preorder failures. Every repaired single-metric trajectory completed under its deterministic budget without invariant failure.
+
+The complete single-metric results, in best-rank, worst-rank, best-excess, worst-excess order, produced 97, 111, 88, and 108 exact tours out of 200. These are descriptive interventions, not selected policies. Their exact work, regret, top-tier, cache, and state-matched null differentials remain separate report dimensions.
+
+### Replacement-slack tie refinement
+
+B2d evaluates repaired metrics offline only within ambiguous top tiers from the frozen minimum selected-MST replacement-slack trajectory. It does not promote, execute, or fingerprint a lexicographic pair. Across 1,600 primary decisions, replacement slack left 1,095 ambiguous top tiers containing 5,436 actions.
+
+Worst endpoint incident rank was the strongest lawful refiner: it reduced those tiers to 1,902 actions, changed 674 mechanical choices, rescued 47 still-live optima, harmed 25, and had positive net rescue in all four discovery folds. Best endpoint rank recorded 28 rescues and 12 harms, also positive in all four folds. Best excess was net harmful; worst excess was mixed across folds.
+
+The tie-ceiling report makes no automorphism claim. Of 1,095 ambiguous primary sets, at least one repaired metric produced a singleton for 679 and a strict but still-tied refinement for 383. Only 33 were equal under the complete current B2d basis; these are `CurrentMetricBasisIndistinguishable` and `UnresolvedInvariantTie`, not structurally indistinguishable. `CertifiedAutomorphic` remains zero because B2d adds no automorphism subsystem.
+
+The executable review disposition is `SymmetricMetricUsefulAndStable`, corresponding to B2d Outcome A. This authorizes review of a future sanitized B3 rerun, but B2d itself promotes no pair, reads no adversarial or sealed instance, and adds no conditional, threshold, pruning rule, geometry, or multi-trajectory execution.
