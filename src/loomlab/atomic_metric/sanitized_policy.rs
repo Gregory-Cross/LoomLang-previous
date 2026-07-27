@@ -350,6 +350,10 @@ impl SanitizedPolicyRanker {
             session.engine.commit(primary_transaction);
             session.selected_mst = working_mst;
             let published = published_artifacts(session.selected_mst.as_ref());
+            let cache_hits = u32::from(primary_hit)
+                + u32::try_from(primary_acquisition.already_published.len()).unwrap_or(u32::MAX);
+            let cache_misses = u32::from(!primary_hit)
+                + u32::try_from(primary_acquisition.missing.len()).unwrap_or(u32::MAX);
             session.records.push(SanitizedPolicyDecisionRecord {
                 state: context.state.semantic_fingerprint,
                 primary: primary_acquisition,
@@ -357,8 +361,8 @@ impl SanitizedPolicyRanker {
                 primary_bundle: Some(primary_bundle),
                 secondary_bundle: None,
                 selection_preorder: selection_summary(&primary_preorder, &primary_preorder),
-                cache_hits: u32::from(primary_hit),
-                cache_misses: u32::from(!primary_hit),
+                cache_hits,
+                cache_misses,
                 published_artifacts: published,
             });
             return Ok(BudgetedRanking::Complete {
@@ -428,6 +432,14 @@ impl SanitizedPolicyRanker {
         session.engine.commit(secondary_transaction);
         session.selected_mst = working_mst;
         let published = published_artifacts(session.selected_mst.as_ref());
+        let cache_hits = u32::from(primary_hit)
+            + u32::from(secondary_hit)
+            + u32::try_from(primary_acquisition.already_published.len()).unwrap_or(u32::MAX)
+            + u32::try_from(secondary_acquisition.already_published.len()).unwrap_or(u32::MAX);
+        let cache_misses = u32::from(!primary_hit)
+            + u32::from(!secondary_hit)
+            + u32::try_from(primary_acquisition.missing.len()).unwrap_or(u32::MAX)
+            + u32::try_from(secondary_acquisition.missing.len()).unwrap_or(u32::MAX);
         session.records.push(SanitizedPolicyDecisionRecord {
             state: context.state.semantic_fingerprint,
             primary: primary_acquisition,
@@ -435,8 +447,8 @@ impl SanitizedPolicyRanker {
             primary_bundle: Some(primary_bundle),
             secondary_bundle: Some(secondary_bundle),
             selection_preorder: selection_summary(&primary_preorder, &refined),
-            cache_hits: u32::from(primary_hit) + u32::from(secondary_hit),
-            cache_misses: u32::from(!primary_hit) + u32::from(!secondary_hit),
+            cache_hits,
+            cache_misses,
             published_artifacts: published,
         });
         Ok(BudgetedRanking::Complete {
@@ -742,6 +754,9 @@ fn write_sanitized_term(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::loomlab::atomic_metric::{
+        ExecutorBudget, ExecutorConfig, ExecutorOutcome, SearchMode, execute_single_trajectory,
+    };
     use crate::loomlab::fingerprint::StableArtifactHash;
     use crate::loomlab::representation::SymmetricDistanceMatrix;
 
@@ -816,5 +831,80 @@ mod tests {
         term.semantic_contract_hash =
             StableMetricContractHash(semantic_identity("tamper", "contract"));
         assert_eq!(term.validate(), Err(SanitizedPolicyError::ContractMismatch));
+    }
+
+    #[test]
+    fn stage_two_mst_miss_charges_construction_and_stage_two_hit_charges_lookup_validation() {
+        let instance = instance("staged-mst");
+        let problem = StableProblemHash(instance.stable_fingerprint.0);
+        let final_closure = SanitizedMetricTerm::from_term(MetricTerm::new(
+            AtomicMetricKey::FinalCycleClosure,
+            MetricDirection::Maximize,
+        ))
+        .unwrap();
+        let mst_membership = SanitizedMetricTerm::from_term(MetricTerm::new(
+            AtomicMetricKey::CandidateIsSelectedMstEdge,
+            MetricDirection::Maximize,
+        ))
+        .unwrap();
+        let mst_path = SanitizedMetricTerm::from_term(MetricTerm::new(
+            AtomicMetricKey::SelectedMstPathWeight,
+            MetricDirection::Minimize,
+        ))
+        .unwrap();
+        let config = ExecutorConfig {
+            mode: SearchMode::SingleTrajectory,
+            budget: ExecutorBudget {
+                max_metric_work: WorkUnits(1_000_000),
+                ..ExecutorBudget::default()
+            },
+        };
+
+        let miss = SanitizedPolicyRanker::new(
+            SanitizedDecisionPolicy::Lexicographic2 {
+                primary: final_closure,
+                secondary: mst_path,
+            },
+            problem,
+            0,
+        )
+        .unwrap();
+        assert!(matches!(
+            execute_single_trajectory(
+                &instance,
+                &AvailableRepresentationBundle::default(),
+                &miss,
+                config,
+            ),
+            ExecutorOutcome::Completed { .. }
+        ));
+        let miss_records = miss.take_records();
+        let miss_stage = miss_records[0].secondary.as_ref().unwrap();
+        assert!(miss_stage.missing_representation_work.0 > 0);
+        assert_eq!(miss_stage.artifact_validation_work, WorkUnits(0));
+
+        let hit = SanitizedPolicyRanker::new(
+            SanitizedDecisionPolicy::Lexicographic2 {
+                primary: mst_membership,
+                secondary: mst_path,
+            },
+            problem,
+            0,
+        )
+        .unwrap();
+        assert!(matches!(
+            execute_single_trajectory(
+                &instance,
+                &AvailableRepresentationBundle::default(),
+                &hit,
+                config,
+            ),
+            ExecutorOutcome::Completed { .. }
+        ));
+        let hit_records = hit.take_records();
+        let hit_stage = hit_records[0].secondary.as_ref().unwrap();
+        assert_eq!(hit_stage.missing_representation_work, WorkUnits(0));
+        assert_eq!(hit_stage.cache_lookup_work, ARTIFACT_CACHE_LOOKUP_WORK);
+        assert_eq!(hit_stage.artifact_validation_work, ARTIFACT_VALIDATION_WORK);
     }
 }
