@@ -11,6 +11,7 @@ traversal-fusion-pilot = ["categorical-egraph-pilot"]
 laminar-matroid-pilot = ["matroid-selection-pilot"]
 heap-vector-pilot = ["traversal-fusion-pilot"]
 loomlab-representation-pilot = []
+loomlab-atomic-metric-pilot = ["loomlab-representation-pilot"]
 
 [dependencies]
 egg = "0.9.4"

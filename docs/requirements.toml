@@ -1494,3 +1494,77 @@ tests = [
     "grounded_decision_vocabulary_is_valid_and_preserves_the_v1_corpus",
     "structural_extremes_v2_readiness_is_deterministic_and_blocks_induction",
 ]
+
+[[requirement]]
+id = "LAB-ATOMIC-TRACK-ISOLATION-001"
+title = "Track B cannot import named TSP heuristics, traces, or oracle decisions"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/04_atomic_metric_executor.md#branch-and-dependency-boundary"
+implementations = ["impl:LAB-ATOMIC-TRACK-ISOLATION"]
+validators = ["impl:LAB-ATOMIC-TRACK-ISOLATION"]
+tests = ["track_b_source_does_not_import_named_heuristics_or_oracle_decisions"]
+
+[[requirement]]
+id = "LAB-ATOMIC-ADMISSIBILITY-001"
+title = "Track B ranks only completely enumerated witnessed admissible actions"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/04_atomic_metric_executor.md#certified-admissible-actions"
+implementations = ["impl:LAB-ATOMIC-ADMISSIBILITY"]
+validators = ["impl:LAB-ATOMIC-STATE-VALIDATOR"]
+tests = [
+    "reference_admissibility_enforces_degrees_subtours_and_exact_final_closure",
+    "exhaustive_small_states_match_an_independent_legality_checker",
+    "all_metric_callbacks_receive_only_independently_admissible_edges",
+    "state_validation_rederives_degrees_components_and_cost",
+]
+
+[[requirement]]
+id = "LAB-ATOMIC-BUDGET-001"
+title = "Decision ranking reserves exact whole-action-set work atomically"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/04_atomic_metric_executor.md#atomic-decision-ranking"
+implementations = ["impl:LAB-ATOMIC-BUDGET-RESERVATION"]
+validators = ["impl:LAB-ATOMIC-BUDGET-RESERVATION"]
+tests = [
+    "decision_budget_reservation_fails_atomically_before_any_measurement",
+    "metric_work_contract_violations_fail_closed_without_a_trace_commit",
+]
+
+[[requirement]]
+id = "LAB-ATOMIC-TRANSITION-001"
+title = "Atomic TSP transitions consume state and produce replayable deltas"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/04_atomic_metric_executor.md#single-trajectory-state-and-trace"
+implementations = ["impl:LAB-ATOMIC-TRANSITION"]
+validators = ["impl:LAB-ATOMIC-STATE-VALIDATOR"]
+tests = ["transition_deltas_replay_without_hidden_state_mutation"]
+
+[[requirement]]
+id = "LAB-ATOMIC-EXECUTOR-001"
+title = "B1 executes one deterministic trajectory with distinct terminal outcomes"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/04_atomic_metric_executor.md#single-trajectory-state-and-trace"
+implementations = ["impl:LAB-ATOMIC-SINGLE-TRAJECTORY"]
+validators = ["impl:LAB-ATOMIC-TRACE-REPLAY"]
+tests = [
+    "consuming_transition_and_trace_replay_are_exact_and_deterministic",
+    "timeout_and_frontier_configuration_never_become_valid_results",
+]
+
+[[requirement]]
+id = "LAB-ATOMIC-TIE-TELEMETRY-001"
+title = "Metric ties remain explicit before canonical executor tie-breaking"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/04_atomic_metric_executor.md#single-trajectory-state-and-trace"
+implementations = ["impl:LAB-ATOMIC-TIE-TELEMETRY"]
+validators = ["impl:LAB-ATOMIC-TRACE-REPLAY"]
+tests = [
+    "admissibility_work_is_complete_recomputation_and_ties_are_explicit",
+    "no_partial_or_duplicate_preorder_can_be_committed",
+]

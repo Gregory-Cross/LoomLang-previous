@@ -12,3 +12,6 @@ pub mod ids;
 pub mod metrics;
 pub mod representation;
 pub mod tsp;
+
+#[cfg(feature = "loomlab-atomic-metric-pilot")]
+pub mod atomic_metric;

@@ -53,6 +53,9 @@ stable_identity!(StableObservationDomainHash);
 stable_identity!(StableReadinessReportHash);
 stable_identity!(StableDecisionOperatorFingerprint);
 stable_identity!(StableDecisionVocabularyHash);
+stable_identity!(StableExecutorInstanceFingerprint);
+stable_identity!(StableStateFingerprint);
+stable_identity!(StableDecisionTraceFingerprint);
 
 pub fn semantic_identity(domain: &'static str, name: &str) -> StableFingerprint {
     let mut writer = StableHashWriter::new(domain);
