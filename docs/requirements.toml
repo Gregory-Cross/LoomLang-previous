@@ -1568,3 +1568,46 @@ tests = [
     "admissibility_work_is_complete_recomputation_and_ties_are_explicit",
     "no_partial_or_duplicate_preorder_can_be_committed",
 ]
+
+[[requirement]]
+id = "LAB-ATOMIC-EDGE-KNOWLEDGE-001"
+title = "Legality, certified optimal support, and metric tendency are orthogonal"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#orthogonal-edge-knowledge"
+implementations = ["impl:LAB-ATOMIC-EDGE-KNOWLEDGE"]
+validators = ["impl:LAB-ATOMIC-EDGE-CERTIFICATE-VERIFIER"]
+tests = ["legality_certificates_and_metric_tendencies_are_orthogonal"]
+
+[[requirement]]
+id = "LAB-ATOMIC-EDGE-SCOPE-001"
+title = "Candidate and branch edge facts never widen to instance-global authority"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#orthogonal-edge-knowledge"
+implementations = ["impl:LAB-ATOMIC-EDGE-SCOPE"]
+validators = ["impl:LAB-ATOMIC-EDGE-SCOPE"]
+tests = ["candidate_and_branch_scopes_never_widen_to_global_scope"]
+
+[[requirement]]
+id = "LAB-ATOMIC-EDGE-CERTIFICATE-001"
+title = "Required and excluded edge authority requires independent certificate verification"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#orthogonal-edge-knowledge"
+implementations = ["impl:LAB-ATOMIC-EDGE-CERTIFICATE-VERIFIER"]
+validators = ["impl:LAB-ATOMIC-EDGE-CERTIFICATE-VERIFIER"]
+tests = ["b1_5_defines_no_deployable_certificate_constructor_or_pruning_authority"]
+
+[[requirement]]
+id = "LAB-ATOMIC-NO-EDGE-PRUNING-001"
+title = "The initial metric baseline applies no certified or metric-derived edge pruning"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#orthogonal-edge-knowledge"
+implementations = ["impl:LAB-ATOMIC-NO-EDGE-PRUNING"]
+validators = ["impl:LAB-ATOMIC-TRACK-ISOLATION"]
+tests = [
+    "b1_5_defines_no_deployable_certificate_constructor_or_pruning_authority",
+    "track_b_source_does_not_import_named_heuristics_or_oracle_decisions",
+]

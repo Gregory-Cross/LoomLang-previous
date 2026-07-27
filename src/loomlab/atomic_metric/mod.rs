@@ -4,8 +4,10 @@
 //! heuristics, their traces, and exact-oracle decisions are deliberately absent.
 //! Implements `impl:LAB-ATOMIC-TRACK-ISOLATION`.
 
+mod edge_knowledge;
 mod executor;
 
+pub use edge_knowledge::*;
 pub use executor::*;
 
 #[cfg(test)]
