@@ -420,7 +420,7 @@ fn budget_failure(
     })
 }
 
-fn rank_bundle(
+pub(crate) fn rank_bundle(
     actions: &[AdmissibleEdge],
     bundle: &MetricObservationBundle,
     metric: MetricDefinitionId,
@@ -462,13 +462,16 @@ fn compare(
     }
 }
 
-fn combine_preorders(primary: &ActionPreorder, refined: &ActionPreorder) -> ActionPreorder {
+pub(crate) fn combine_preorders(
+    primary: &ActionPreorder,
+    refined: &ActionPreorder,
+) -> ActionPreorder {
     let mut tiers = refined.tiers.clone();
     tiers.extend(primary.tiers.iter().skip(1).cloned());
     ActionPreorder { tiers }
 }
 
-fn selection_summary(
+pub(crate) fn selection_summary(
     primary: &ActionPreorder,
     refined: &ActionPreorder,
 ) -> SelectionEquivalentPreorder {

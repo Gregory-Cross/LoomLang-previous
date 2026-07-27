@@ -561,6 +561,28 @@ impl MetricAcquisitionEngine {
         self.cache.entry_count()
     }
 
+    /// Exact cold-cache kernel quote used by B3r before a derived
+    /// representation has been constructed. This deliberately excludes
+    /// representation acquisition; the policy-local acquisition session
+    /// quotes and reserves that work separately.
+    pub(crate) fn quote_uncached(
+        context: &DecisionContext<'_>,
+        action_count: usize,
+        request: &MetricRequest,
+    ) -> Result<DecisionWorkQuote, MetricAcquisitionError> {
+        if action_count == 0 {
+            return Err(MetricAcquisitionError::MalformedActionSet);
+        }
+        let measurements = action_count
+            .checked_mul(request.metrics.len())
+            .and_then(|count| u64::try_from(count).ok())
+            .ok_or(MetricAcquisitionError::WorkOverflow)?;
+        Ok(DecisionWorkQuote {
+            admissible_action_measurements: measurements,
+            metric_work: quote_uncached_work_for_context(context, action_count, &request.metrics)?,
+        })
+    }
+
     /// Read-only exact quote. Implements `impl:LAB-ATOMIC-METRIC-QUOTE`.
     pub fn quote(
         &self,
