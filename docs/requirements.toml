@@ -1892,3 +1892,29 @@ validators = [
     "impl:LAB-ATOMIC-TRACK-ISOLATION",
 ]
 tests = ["fold_evaluation_uses_discovery_only_and_replays_every_policy_trace"]
+
+[[requirement]]
+id = "LAB-ATOMIC-POLICY-FRONTIER-001"
+title = "B3 preserves an exact aggregate Pareto frontier and a leave-one-fold-out robust frontier"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#pareto-and-fold-robust-frontiers"
+implementations = ["impl:LAB-ATOMIC-POLICY-FRONTIER"]
+validators = ["impl:LAB-ATOMIC-POLICY-FRONTIER"]
+tests = [
+    "pareto_frontier_and_profile_selections_recompute_deterministically",
+    "frontier_checker_rejects_tampering",
+]
+
+[[requirement]]
+id = "LAB-ATOMIC-POLICY-CERTIFICATE-001"
+title = "Every B3 policy result is bound by an independently checked replayable evaluation certificate"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#replayable-policy-certificates"
+implementations = ["impl:LAB-ATOMIC-POLICY-CERTIFICATE"]
+validators = ["impl:LAB-ATOMIC-POLICY-CERTIFICATE"]
+tests = [
+    "policy_certificate_reaggregates_and_reexecutes_independently",
+    "certificate_tampering_fails_closed",
+]

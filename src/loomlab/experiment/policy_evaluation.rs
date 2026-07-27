@@ -228,6 +228,7 @@ pub struct PolicyFoldResult {
     pub cache_misses: u64,
     pub tie_break_reliance: u64,
     pub counterfactual_null: NullBaselineDifferential,
+    pub run_hashes: Box<[StableFoldResultHash]>,
     pub result_hash: StableFoldResultHash,
 }
 
@@ -298,23 +299,50 @@ pub fn evaluate_bounded_policies(
         let fold = manifest
             .fold_for(corpus_instance.problem_hash)
             .ok_or(PolicyEvaluationError::FoldManifest)?;
-        for policy in policies {
-            let run = evaluate_policy_run(
-                corpus_instance.problem_hash,
-                fold,
-                &instance,
-                &representations,
-                representation_work,
-                &evaluator,
-                policy,
-                budget,
-            )?;
+        let workers = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(policies.len().max(1));
+        let chunk_size = policies.len().div_ceil(workers);
+        let batch = std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for chunk in policies.chunks(chunk_size) {
+                handles.push(scope.spawn(|| {
+                    chunk
+                        .iter()
+                        .map(|policy| {
+                            let run = evaluate_policy_run(
+                                corpus_instance.problem_hash,
+                                fold,
+                                &instance,
+                                &representations,
+                                representation_work,
+                                &evaluator,
+                                policy,
+                                budget,
+                            )?;
+                            Ok((
+                                policy
+                                    .fingerprint()
+                                    .map_err(|_| PolicyEvaluationError::Policy)?,
+                                run,
+                            ))
+                        })
+                        .collect::<Result<Vec<_>, PolicyEvaluationError>>()
+                }));
+            }
+            let mut batch = Vec::with_capacity(policies.len());
+            for handle in handles {
+                batch.extend(
+                    handle
+                        .join()
+                        .map_err(|_| PolicyEvaluationError::Execution)??,
+                );
+            }
+            Ok::<_, PolicyEvaluationError>(batch)
+        })?;
+        for (fingerprint, run) in batch {
             accumulators
-                .get_mut(
-                    &policy
-                        .fingerprint()
-                        .map_err(|_| PolicyEvaluationError::Policy)?,
-                )
+                .get_mut(&fingerprint)
                 .expect("policy accumulator")
                 .runs
                 .push(run);
@@ -560,6 +588,16 @@ fn aggregate_policy(
     })
 }
 
+pub(crate) fn independently_reaggregate_policy(
+    evaluation: &PolicyEvaluation,
+) -> Result<PolicyEvaluation, PolicyEvaluationError> {
+    aggregate_policy(
+        evaluation.policy.clone(),
+        evaluation.policy_fingerprint,
+        evaluation.runs.to_vec(),
+    )
+}
+
 fn aggregate_fold<'a>(
     fold: FoldId,
     runs: impl Iterator<Item = &'a PolicyRunResult>,
@@ -580,6 +618,11 @@ fn aggregate_fold<'a>(
         cache_misses: 0,
         tie_break_reliance: 0,
         counterfactual_null: NullBaselineDifferential::default(),
+        run_hashes: runs
+            .iter()
+            .map(|run| run.policy_bundle_hash)
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
         result_hash: StableFoldResultHash(semantic_identity(
             "loom.lab.atomic.policy-fold-result",
             "pending",
@@ -705,6 +748,9 @@ fn fold_result_hash(result: &PolicyFoldResult) -> StableFoldResultHash {
     hash.write_str(&result.summed_exact_normalized_regret.denominator_hex);
     hash.write_u64(result.deterministic_work.0);
     hash.write_u64(result.tie_break_reliance);
+    for run in result.run_hashes.iter() {
+        run.0.write_canonical(&mut hash);
+    }
     StableFoldResultHash(hash.finish())
 }
 

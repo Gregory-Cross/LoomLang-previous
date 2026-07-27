@@ -135,3 +135,17 @@ The B3 loader rejects every profile other than structural-v2 discovery. The adve
 Every legal policy is executed with `SingleTrajectory` and `EdgePruningMode::None` on all 200 discovery instances. The experiment runner may physically reuse one immutable selected-MST artifact and one offline optimal-completion evaluator per instance, but each policy is charged the representation work it would require independently. Oracle evaluation begins only after executor completion and is unreachable from metric acquisition and ranking.
 
 Every decision trace is replayed. Its policy records must match the semantic state, exact staged acquisition quote, selected top tier, primary and optional secondary bundle fingerprints, and cache receipts. Fold and aggregate results preserve exact-optimal completion counts, exact normalized regret, maximum regret, deterministic work, cache behavior, tie reliance, termination counts, and state-matched null differentials. Invariant failure or emergency timeout makes the evaluation fail closed; atomic budget exhaustion and dead-end termination remain explicitly reportable outcomes.
+
+### Pareto and fold-robust frontiers
+
+B3 never collapses quality and physical cost into a weighted score. Aggregate dominance compares exact-optimal completions, summed exact normalized regret, maximum regret, deterministic work, and canonical tie reliance independently. The exploratory frontier contains every aggregate non-dominated candidate.
+
+The frozen robust frontier adds a leave-one-fold-out firewall. For each held-out fold, the comparison single metric is selected using only the other three folds. A frozen candidate must be aggregate non-dominated and must not be strictly dominated on any held-out fold by either all-tied or that training-selected single. Quality-first, work-first, and low-tie-reliance profiles are deterministic named views over this frontier, not new scalar objectives. No more than four distinct frozen candidates advance to review.
+
+Observed B2.5 ranking equivalence may group reported single policies, but it cannot prune ordered pair terms. Only identical action-tier traces on identical observed states are claimed, never universal metric equivalence.
+
+### Replayable policy certificates
+
+Every evaluated candidate has a certificate binding its grammar and ordered term identity, metric registry, discovery corpus, fold manifest, executor semantics, work contract, four exact fold results, and independently reaggregated result. The checker reconstructs fold and aggregate results from per-instance run hashes, verifies fold membership, recomputes policy and certificate identities, and independently validates all Pareto and robust-frontier claims.
+
+Metric-identity, term-order, fold-assignment, aggregate-result, certificate-hash, and frontier tampering fail closed. A separate reexecution verifier reruns a certified policy through the discovery-only executor and trace validator. The complete report is deterministically serialized and hashed; regenerating it must be byte-identical. B3 stops at the frozen discovery frontier and performs no CatGraph lowering or access to adversarial or sealed outcomes.

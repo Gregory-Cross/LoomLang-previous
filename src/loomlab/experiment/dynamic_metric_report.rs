@@ -522,6 +522,13 @@ pub(crate) fn aggregate_exact_regrets(
     aggregate.report()
 }
 
+pub(crate) fn compare_exact_regret_aggregates(
+    left: &DynamicExactRegretAggregate,
+    right: &DynamicExactRegretAggregate,
+) -> Ordering {
+    ExactAggregate::from_report(left).cmp_value(&ExactAggregate::from_report(right))
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct BigUnsigned(Vec<u32>);
 
