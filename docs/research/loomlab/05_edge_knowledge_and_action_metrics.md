@@ -89,3 +89,15 @@ B2.5a runs the unchanged width-one executor with `SearchMode::SingleTrajectory` 
 Every successful decision records its semantic state, complete admissible edge set, observation-bundle fingerprint, complete ordered tiers, selected edge, exact quoted and actual metric work, cache telemetry, and replayable transition delta. The executor alone performs canonical tie-breaking. Metric bundles are published transactionally, and a failed decision produces no dynamic trace entry. Cache-enabled and cache-disabled runs must have identical semantic traces; action input permutation cannot alter tiers.
 
 The discovery runner uses only the existing induction access boundary. It executes all 34 meaningful single-metric orientations plus the all-tied reference on discovery instances and cannot request adversarial or sealed corpus data.
+
+### Offline dynamic optimal support
+
+B2.5b replays a completed metric trajectory through an evaluator-only `OptimalCompletionEvaluator`. The interface defines exact optimum cost, surviving-optimum counts, and action classification without requiring the executor to materialize every optimal tour. The bounded pilot implementation enumerates a canonical optimal-tour family behind that interface; a constrained exact solver or compressed family may replace it without changing the audit contract. No evaluator object, support label, or oracle-derived cache entry is reachable from action generation, metric acquisition, ranking, or transition application.
+
+Support is conditional on the exact partial state. An action is required when every globally optimal tour still compatible with that state contains it, optional when compatible optima exist both with and without it, absent when compatible optima exist but none contains it, and `NoGlobalOptimumRemaining` only after an earlier transition destroyed all global support. Replay records the first irreversible divergence and stops assigning invented support credit after that point.
+
+### State-matched null and budget censoring
+
+The decision-local null is evaluated from the same `SemanticStateFingerprint`, admissible action set, and surviving-optimum family as the metric intervention. It replaces the semantic preorder with one flat tier and lets the executor's canonical ordering choose. The report distinguishes metric-only preservation, null-only preservation, joint preservation, joint failure, and complete top- and bottom-tier support composition. The standalone all-tied trajectory remains a whole-run control, but decisions at equal numeric depths on different states are never treated as counterfactuals.
+
+Trajectory termination is orthogonal to semantic divergence. Budget exhaustion commits no partial decision, computes no final regret, and is recorded as `NotObservedBeforeTermination` when every completed prefix transition preserved a global optimum. Valid prefix decisions remain available for depth-conditioned reporting with explicit at-risk and censored denominators. Incomplete trajectories never enter completed-tour regret aggregates.

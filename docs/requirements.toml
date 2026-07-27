@@ -1792,3 +1792,33 @@ tests = [
     "all_tied_reference_keeps_tiebreaking_in_the_executor",
     "discovery_runner_executes_every_orientation_without_oracle_context",
 ]
+
+[[requirement]]
+id = "LAB-ATOMIC-DYNAMIC-OPTIMAL-SUPPORT-001"
+title = "Dynamic support is classified offline against globally optimal completions conditional on the exact live state"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#offline-dynamic-optimal-support"
+implementations = ["impl:LAB-ATOMIC-DYNAMIC-OPTIMAL-SUPPORT"]
+validators = ["impl:LAB-ATOMIC-TRACK-ISOLATION"]
+tests = ["exact_dynamic_evaluator_matches_required_optional_and_absent_semantics"]
+
+[[requirement]]
+id = "LAB-ATOMIC-STATE-MATCHED-NULL-001"
+title = "Every decision-local null comparison uses the identical semantic state and admissible action set"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#state-matched-null-and-budget-censoring"
+implementations = ["impl:LAB-ATOMIC-STATE-MATCHED-NULL"]
+validators = ["impl:LAB-ATOMIC-STATE-VALIDATOR"]
+tests = ["replay_records_first_irreversible_divergence_and_state_matched_null"]
+
+[[requirement]]
+id = "LAB-ATOMIC-BUDGET-CENSORING-001"
+title = "Budget exhaustion remains distinct from semantic divergence and final regret"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#state-matched-null-and-budget-censoring"
+implementations = ["impl:LAB-ATOMIC-DYNAMIC-OPTIMAL-SUPPORT"]
+validators = ["impl:LAB-ATOMIC-BUDGET-RESERVATION"]
+tests = ["budget_exhaustion_is_right_censored_not_semantic_divergence"]

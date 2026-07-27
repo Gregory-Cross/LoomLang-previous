@@ -1,5 +1,7 @@
 pub mod decision;
 #[cfg(feature = "loomlab-atomic-metric-pilot")]
+pub mod dynamic_optimal_support;
+#[cfg(feature = "loomlab-atomic-metric-pilot")]
 pub mod edge_support;
 pub mod ledger;
 #[cfg(feature = "loomlab-atomic-metric-pilot")]
@@ -11,6 +13,8 @@ pub mod readiness;
 pub mod runner;
 
 pub use decision::*;
+#[cfg(feature = "loomlab-atomic-metric-pilot")]
+pub use dynamic_optimal_support::*;
 #[cfg(feature = "loomlab-atomic-metric-pilot")]
 pub use edge_support::*;
 pub use ledger::*;
