@@ -620,8 +620,8 @@ mod tests {
     #[test]
     fn grammar_is_exactly_all_tied_singles_and_full_ordered_pairs() {
         let terms = exact_metric_terms();
-        assert_eq!(terms.len(), 30);
-        assert_eq!(all_bounded_policies().len(), 1 + 30 + 30 * 29);
+        assert_eq!(terms.len(), 38);
+        assert_eq!(all_bounded_policies().len(), 1 + 38 + 38 * 37);
         assert!(
             all_bounded_policies()
                 .iter()

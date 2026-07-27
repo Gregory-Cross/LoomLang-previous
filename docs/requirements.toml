@@ -1987,3 +1987,21 @@ tests = [
     "endpoint_serialization_metrics_are_research_only_without_identity_changes",
     "grammar_is_exactly_all_tied_singles_and_full_ordered_pairs",
 ]
+
+[[requirement]]
+id = "LAB-ATOMIC-ENDPOINT-SYMMETRIC-METRICS-001"
+title = "Four exact endpoint-symmetric metrics share transactional per-state acquisition and tie-aware rational ranks"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#minimal-endpoint-symmetric-basis"
+implementations = ["impl:LAB-ATOMIC-ENDPOINT-SYMMETRIC-METRICS"]
+validators = [
+    "impl:LAB-ATOMIC-METRIC-SYMMETRY-CONTRACT",
+    "impl:LAB-ATOMIC-METRIC-TRANSACTION",
+]
+tests = [
+    "symmetric_endpoint_metrics_are_exact_and_share_state_summaries",
+    "symmetric_endpoint_aggregation_is_invariant_under_role_swap",
+    "symmetric_endpoint_metric_cache_is_transactional_and_semantic",
+    "exact_rank_interval_compares_tie_width_without_floating_point",
+]

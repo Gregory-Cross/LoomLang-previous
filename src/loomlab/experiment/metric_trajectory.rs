@@ -102,7 +102,7 @@ impl MetricIntervention {
 
 pub fn all_metric_interventions() -> Result<Box<[MetricIntervention]>, MetricTrajectoryError> {
     let mut interventions = vec![MetricIntervention::all_tied()];
-    for key in AtomicMetricKey::ALL {
+    for key in AtomicMetricKey::B25_HISTORICAL {
         let directions: [MetricInterventionDirection; 2] = if matches!(
             key,
             AtomicMetricKey::FinalCycleClosure | AtomicMetricKey::CandidateIsSelectedMstEdge
@@ -842,7 +842,7 @@ mod tests {
         let trajectories =
             run_discovery_metric_trajectories(&TspCorpusConfig::ci_smoke(), true, budget())
                 .unwrap();
-        let expected_interventions = 1 + AtomicMetricKey::ALL.len() * 2;
+        let expected_interventions = 1 + AtomicMetricKey::B25_HISTORICAL.len() * 2;
         assert_eq!(trajectories.len() % expected_interventions, 0);
         assert!(trajectories.iter().all(|trajectory| {
             trajectory.search_mode == SearchMode::SingleTrajectory

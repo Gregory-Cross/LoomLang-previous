@@ -93,6 +93,10 @@ pub enum AtomicMetricKey {
     GapFromMinimumAdmissibleWeight,
     EndpointUIncidentWeightRank,
     EndpointVIncidentWeightRank,
+    EndpointIncidentRankBest,
+    EndpointIncidentRankWorst,
+    EndpointIncidentExcessBest,
+    EndpointIncidentExcessWorst,
     EndpointDegreePairBefore,
     EndpointTotalSlackAfter,
     SmallerComponentSizeBefore,
@@ -108,12 +112,16 @@ pub enum AtomicMetricKey {
 }
 
 impl AtomicMetricKey {
-    pub const DISTANCE: [Self; 5] = [
+    pub const DISTANCE: [Self; 9] = [
         Self::CandidateEdgeWeight,
         Self::CandidateEdgeWeightRank,
         Self::GapFromMinimumAdmissibleWeight,
         Self::EndpointUIncidentWeightRank,
         Self::EndpointVIncidentWeightRank,
+        Self::EndpointIncidentRankBest,
+        Self::EndpointIncidentRankWorst,
+        Self::EndpointIncidentExcessBest,
+        Self::EndpointIncidentExcessWorst,
     ];
 
     pub const PARTIAL_STATE: [Self; 7] = [
@@ -134,7 +142,32 @@ impl AtomicMetricKey {
         Self::SelectedMstReplacementSlack,
     ];
 
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 21] = [
+        Self::CandidateEdgeWeight,
+        Self::CandidateEdgeWeightRank,
+        Self::GapFromMinimumAdmissibleWeight,
+        Self::EndpointUIncidentWeightRank,
+        Self::EndpointVIncidentWeightRank,
+        Self::EndpointIncidentRankBest,
+        Self::EndpointIncidentRankWorst,
+        Self::EndpointIncidentExcessBest,
+        Self::EndpointIncidentExcessWorst,
+        Self::EndpointDegreePairBefore,
+        Self::EndpointTotalSlackAfter,
+        Self::SmallerComponentSizeBefore,
+        Self::LargerComponentSizeBefore,
+        Self::MergedComponentSizeAfter,
+        Self::ComponentSizeImbalanceBefore,
+        Self::FinalCycleClosure,
+        Self::CandidateIsSelectedMstEdge,
+        Self::SelectedMstPathHopCount,
+        Self::SelectedMstPathWeight,
+        Self::MaximumSelectedMstEdgeOnPath,
+        Self::SelectedMstReplacementSlack,
+    ];
+
+    /// Frozen B2/B2.5 intervention vocabulary retained for historical report replay.
+    pub const B25_HISTORICAL: [Self; 17] = [
         Self::CandidateEdgeWeight,
         Self::CandidateEdgeWeightRank,
         Self::GapFromMinimumAdmissibleWeight,
@@ -161,6 +194,10 @@ impl AtomicMetricKey {
             Self::GapFromMinimumAdmissibleWeight => "gap_from_minimum_admissible_weight",
             Self::EndpointUIncidentWeightRank => "endpoint_u_incident_weight_rank",
             Self::EndpointVIncidentWeightRank => "endpoint_v_incident_weight_rank",
+            Self::EndpointIncidentRankBest => "endpoint_incident_rank_best",
+            Self::EndpointIncidentRankWorst => "endpoint_incident_rank_worst",
+            Self::EndpointIncidentExcessBest => "endpoint_incident_excess_best",
+            Self::EndpointIncidentExcessWorst => "endpoint_incident_excess_worst",
             Self::EndpointDegreePairBefore => "endpoint_degree_pair_before",
             Self::EndpointTotalSlackAfter => "endpoint_total_slack_after",
             Self::SmallerComponentSizeBefore => "smaller_component_size_before",
@@ -600,14 +637,7 @@ impl MetricAcquisitionEngine {
             });
         }
 
-        let observations = compute_observations(context, actions, request)?;
-        let actual = WorkUnits(
-            observations
-                .iter()
-                .map(|observation| observation.work.actual.0)
-                .try_fold(0_u64, u64::checked_add)
-                .ok_or(MetricAcquisitionError::WorkOverflow)?,
-        );
+        let (observations, actual) = compute_observations(context, actions, request)?;
         if actual != expected.metric_work {
             return Err(MetricAcquisitionError::MetricWorkContractViolation {
                 metric: request.metrics.first().map(|metric| metric.definition().id),
@@ -734,12 +764,51 @@ fn quote_uncached_work_for_context(
     let city_count = u64::try_from(context.instance.city_count())
         .map_err(|_| MetricAcquisitionError::WorkOverflow)?;
     let mut total = 0_u64;
+    let symmetric_rank_requested = metrics.iter().any(|metric| {
+        matches!(
+            metric,
+            AtomicMetricKey::EndpointIncidentRankBest | AtomicMetricKey::EndpointIncidentRankWorst
+        )
+    });
+    let endpoint_excess_requested = metrics.iter().any(|metric| {
+        matches!(
+            metric,
+            AtomicMetricKey::EndpointIncidentExcessBest
+                | AtomicMetricKey::EndpointIncidentExcessWorst
+        )
+    });
+    if symmetric_rank_requested {
+        total = total
+            .checked_add(
+                count
+                    .checked_mul(
+                        count
+                            .checked_add(4)
+                            .ok_or(MetricAcquisitionError::WorkOverflow)?,
+                    )
+                    .ok_or(MetricAcquisitionError::WorkOverflow)?,
+            )
+            .ok_or(MetricAcquisitionError::WorkOverflow)?;
+    }
+    if endpoint_excess_requested {
+        total = total
+            .checked_add(
+                count
+                    .checked_mul(3)
+                    .ok_or(MetricAcquisitionError::WorkOverflow)?,
+            )
+            .ok_or(MetricAcquisitionError::WorkOverflow)?;
+    }
     for metric in metrics {
         let per_action = match metric {
             AtomicMetricKey::CandidateEdgeWeight => 1,
             AtomicMetricKey::CandidateEdgeWeightRank
             | AtomicMetricKey::EndpointUIncidentWeightRank
             | AtomicMetricKey::EndpointVIncidentWeightRank => count,
+            AtomicMetricKey::EndpointIncidentRankBest
+            | AtomicMetricKey::EndpointIncidentRankWorst => 1,
+            AtomicMetricKey::EndpointIncidentExcessBest
+            | AtomicMetricKey::EndpointIncidentExcessWorst => 6,
             AtomicMetricKey::GapFromMinimumAdmissibleWeight => count.saturating_add(1),
             AtomicMetricKey::EndpointDegreePairBefore => 3,
             AtomicMetricKey::EndpointTotalSlackAfter => 4,
@@ -775,10 +844,42 @@ fn compute_observations(
     context: &DecisionContext<'_>,
     actions: &[AdmissibleEdge],
     request: &MetricRequest,
-) -> Result<Vec<MetricObservation>, MetricAcquisitionError> {
+) -> Result<(Vec<MetricObservation>, WorkUnits), MetricAcquisitionError> {
     let mut canonical = actions.to_vec();
     canonical.sort_unstable_by_key(|action| action.edge);
+    let rank_summary = request
+        .metrics
+        .iter()
+        .any(|metric| {
+            matches!(
+                metric,
+                AtomicMetricKey::EndpointIncidentRankBest
+                    | AtomicMetricKey::EndpointIncidentRankWorst
+            )
+        })
+        .then(|| EndpointRankSummary::build(context, &canonical))
+        .transpose()?;
+    let incident_summary = request
+        .metrics
+        .iter()
+        .any(|metric| {
+            matches!(
+                metric,
+                AtomicMetricKey::EndpointIncidentExcessBest
+                    | AtomicMetricKey::EndpointIncidentExcessWorst
+            )
+        })
+        .then(|| EndpointIncidentSummary::build(context, &canonical))
+        .transpose()?;
     let mut observations = Vec::with_capacity(canonical.len() * request.metrics.len());
+    let mut total_actual = rank_summary.as_ref().map_or(0, |summary| summary.work.0);
+    total_actual = total_actual
+        .checked_add(
+            incident_summary
+                .as_ref()
+                .map_or(0, |summary| summary.work.0),
+        )
+        .ok_or(MetricAcquisitionError::WorkOverflow)?;
     for metric in &request.metrics {
         let definition = metric.definition();
         for action in &canonical {
@@ -793,9 +894,19 @@ fn compute_observations(
                 } else if AtomicMetricKey::SELECTED_MST.contains(metric) {
                     selected_mst_value(context, *metric, action.edge)?
                 } else {
-                    let (value, work) = distance_value(context, &canonical, *metric, action.edge)?;
+                    let (value, work) = distance_value(
+                        context,
+                        &canonical,
+                        rank_summary.as_ref(),
+                        incident_summary.as_ref(),
+                        *metric,
+                        action.edge,
+                    )?;
                     (value, work, context.instance.matrix.content_hash)
                 };
+            total_actual = total_actual
+                .checked_add(actual.0)
+                .ok_or(MetricAcquisitionError::WorkOverflow)?;
             observations.push(MetricObservation {
                 metric: definition.id,
                 value,
@@ -810,7 +921,79 @@ fn compute_observations(
             });
         }
     }
-    Ok(observations)
+    Ok((observations, WorkUnits(total_actual)))
+}
+
+/// One-pass, per-state endpoint minimums shared by both exact excess metrics.
+/// Implements `impl:LAB-ATOMIC-ENDPOINT-SYMMETRIC-METRICS`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndpointIncidentSummary {
+    pub minimum_admissible_weight: Box<[Option<u64>]>,
+    work: WorkUnits,
+}
+
+impl EndpointIncidentSummary {
+    fn build(
+        context: &DecisionContext<'_>,
+        actions: &[AdmissibleEdge],
+    ) -> Result<Self, MetricAcquisitionError> {
+        let mut minimum_admissible_weight = vec![None::<u64>; context.instance.city_count()];
+        let mut work = 0_u64;
+        for action in actions {
+            let weight = context
+                .instance
+                .edge_cost(action.edge)
+                .ok_or(MetricAcquisitionError::MalformedActionSet)?;
+            work = work
+                .checked_add(3)
+                .ok_or(MetricAcquisitionError::WorkOverflow)?;
+            for endpoint in [action.edge.left, action.edge.right] {
+                let entry = &mut minimum_admissible_weight[usize::from(endpoint)];
+                *entry = Some(entry.map_or(weight, |current| current.min(weight)));
+            }
+        }
+        Ok(Self {
+            minimum_admissible_weight: minimum_admissible_weight.into_boxed_slice(),
+            work: WorkUnits(work),
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+struct EndpointRankSummary {
+    values: BTreeMap<CanonicalEdgeId, (ExactIncidentRankInterval, ExactIncidentRankInterval)>,
+    work: WorkUnits,
+}
+
+impl EndpointRankSummary {
+    fn build(
+        context: &DecisionContext<'_>,
+        actions: &[AdmissibleEdge],
+    ) -> Result<Self, MetricAcquisitionError> {
+        let mut values = BTreeMap::new();
+        let mut work = 0_u64;
+        for action in actions {
+            let weight = context
+                .instance
+                .edge_cost(action.edge)
+                .ok_or(MetricAcquisitionError::MalformedActionSet)?;
+            let (left, right) = exact_endpoint_rank_intervals(
+                context,
+                actions,
+                action.edge.left,
+                action.edge.right,
+                weight,
+            )?;
+            work = work
+                .checked_add(actions.len() as u64 + 4)
+                .ok_or(MetricAcquisitionError::WorkOverflow)?;
+            values.insert(action.edge, (left, right));
+        }
+        Ok(Self {
+            values,
+            work: WorkUnits(work),
+        })
+    }
 }
 
 /// Implements `impl:LAB-ATOMIC-SELECTED-MST-METRICS`.
@@ -967,6 +1150,8 @@ fn state_value_for_vertices(
 fn distance_value(
     context: &DecisionContext<'_>,
     actions: &[AdmissibleEdge],
+    rank_summary: Option<&EndpointRankSummary>,
+    incident_summary: Option<&EndpointIncidentSummary>,
     metric: AtomicMetricKey,
     edge: CanonicalEdgeId,
 ) -> Result<(ExactMetricValue, WorkUnits), MetricAcquisitionError> {
@@ -1038,9 +1223,114 @@ fn distance_value(
             )?;
             (rank, actions.len() as u64)
         }
+        AtomicMetricKey::EndpointIncidentRankBest | AtomicMetricKey::EndpointIncidentRankWorst => {
+            let (left, right) = rank_summary
+                .and_then(|summary| summary.values.get(&edge))
+                .copied()
+                .ok_or(MetricAcquisitionError::IncompleteBundle)?;
+            let value = if metric == AtomicMetricKey::EndpointIncidentRankBest {
+                left.min(right)
+            } else {
+                left.max(right)
+            };
+            (ExactMetricValue::IncidentRankInterval(value), 1)
+        }
+        AtomicMetricKey::EndpointIncidentExcessBest
+        | AtomicMetricKey::EndpointIncidentExcessWorst => {
+            let summary = incident_summary.ok_or(MetricAcquisitionError::IncompleteBundle)?;
+            let left_minimum = summary
+                .minimum_admissible_weight
+                .get(usize::from(edge.left))
+                .copied()
+                .flatten()
+                .ok_or(MetricAcquisitionError::IncompleteBundle)?;
+            let right_minimum = summary
+                .minimum_admissible_weight
+                .get(usize::from(edge.right))
+                .copied()
+                .flatten()
+                .ok_or(MetricAcquisitionError::IncompleteBundle)?;
+            let left_excess = weight
+                .checked_sub(left_minimum)
+                .ok_or(MetricAcquisitionError::IncompleteBundle)?;
+            let right_excess = weight
+                .checked_sub(right_minimum)
+                .ok_or(MetricAcquisitionError::IncompleteBundle)?;
+            let value = if metric == AtomicMetricKey::EndpointIncidentExcessBest {
+                left_excess.min(right_excess)
+            } else {
+                left_excess.max(right_excess)
+            };
+            (ExactMetricValue::Unsigned(value), 6)
+        }
         _ => return Err(MetricAcquisitionError::IncompleteBundle),
     };
     Ok((value.0, WorkUnits(value.1)))
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct RankCounts {
+    strictly_better: u32,
+    tied: u32,
+    total: u32,
+}
+
+impl RankCounts {
+    fn observe(&mut self, value: u64, target: u64) -> Result<(), MetricAcquisitionError> {
+        self.total = self
+            .total
+            .checked_add(1)
+            .ok_or(MetricAcquisitionError::WorkOverflow)?;
+        if value < target {
+            self.strictly_better = self
+                .strictly_better
+                .checked_add(1)
+                .ok_or(MetricAcquisitionError::WorkOverflow)?;
+        } else if value == target {
+            self.tied = self
+                .tied
+                .checked_add(1)
+                .ok_or(MetricAcquisitionError::WorkOverflow)?;
+        }
+        Ok(())
+    }
+
+    fn interval(self) -> Result<ExactIncidentRankInterval, MetricAcquisitionError> {
+        if self.tied == 0 {
+            return Err(MetricAcquisitionError::IncompleteBundle);
+        }
+        ExactIncidentRankInterval::new(
+            self.strictly_better,
+            self.strictly_better
+                .checked_add(self.tied)
+                .ok_or(MetricAcquisitionError::WorkOverflow)?,
+            self.total,
+        )
+    }
+}
+
+fn exact_endpoint_rank_intervals(
+    context: &DecisionContext<'_>,
+    actions: &[AdmissibleEdge],
+    left: u16,
+    right: u16,
+    target: u64,
+) -> Result<(ExactIncidentRankInterval, ExactIncidentRankInterval), MetricAcquisitionError> {
+    let mut left_rank = RankCounts::default();
+    let mut right_rank = RankCounts::default();
+    for action in actions {
+        let weight = context
+            .instance
+            .edge_cost(action.edge)
+            .ok_or(MetricAcquisitionError::MalformedActionSet)?;
+        if action.edge.left == left || action.edge.right == left {
+            left_rank.observe(weight, target)?;
+        }
+        if action.edge.left == right || action.edge.right == right {
+            right_rank.observe(weight, target)?;
+        }
+    }
+    Ok((left_rank.interval()?, right_rank.interval()?))
 }
 
 fn exact_rank(
@@ -1329,7 +1619,7 @@ mod tests {
         let request = MetricRequest::new(AtomicMetricKey::DISTANCE.to_vec()).unwrap();
         let quote = engine.quote(&context, &actions, &request).unwrap();
         let transaction = engine.begin(&context, &actions, &request, quote).unwrap();
-        assert_eq!(transaction.bundle().observations.len(), actions.len() * 5);
+        assert_eq!(transaction.bundle().observations.len(), actions.len() * 9);
         let rank = transaction
             .bundle()
             .observation(
@@ -1347,6 +1637,124 @@ mod tests {
         );
         assert_eq!(transaction.bundle().work.quoted, quote.metric_work);
         assert_eq!(transaction.bundle().work.actual, quote.metric_work);
+    }
+
+    #[test]
+    fn symmetric_endpoint_metrics_are_exact_and_share_state_summaries() {
+        let instance = instance();
+        let state = PartialTourState::initial(&instance);
+        let representations = AvailableRepresentationBundle::default();
+        let context = context(&instance, &state, &representations);
+        let actions = admissible_actions(&instance, &state).unwrap().actions;
+        let metrics = [
+            AtomicMetricKey::EndpointIncidentRankBest,
+            AtomicMetricKey::EndpointIncidentRankWorst,
+            AtomicMetricKey::EndpointIncidentExcessBest,
+            AtomicMetricKey::EndpointIncidentExcessWorst,
+        ];
+        let request = MetricRequest::new(metrics.to_vec()).unwrap();
+        let engine = MetricAcquisitionEngine::new(MetricObservationCache::disabled());
+        let quote = engine.quote(&context, &actions, &request).unwrap();
+        let transaction = engine.begin(&context, &actions, &request, quote).unwrap();
+        assert_eq!(quote.metric_work, WorkUnits(162));
+        assert_eq!(transaction.bundle().work.actual, quote.metric_work);
+        let edge = CanonicalEdgeId::new(0, 1).unwrap();
+        assert_eq!(
+            transaction
+                .bundle()
+                .observation(
+                    AtomicMetricKey::EndpointIncidentRankBest.definition().id,
+                    edge
+                )
+                .unwrap()
+                .value,
+            ExactMetricValue::IncidentRankInterval(
+                ExactIncidentRankInterval::new(0, 1, 3).unwrap()
+            )
+        );
+        assert_eq!(
+            transaction
+                .bundle()
+                .observation(
+                    AtomicMetricKey::EndpointIncidentRankWorst.definition().id,
+                    edge
+                )
+                .unwrap()
+                .value,
+            ExactMetricValue::IncidentRankInterval(
+                ExactIncidentRankInterval::new(0, 2, 3).unwrap()
+            )
+        );
+        let unequal_excess = CanonicalEdgeId::new(0, 3).unwrap();
+        assert_eq!(
+            transaction
+                .bundle()
+                .observation(
+                    AtomicMetricKey::EndpointIncidentExcessBest.definition().id,
+                    unequal_excess,
+                )
+                .unwrap()
+                .value,
+            ExactMetricValue::Unsigned(1)
+        );
+        assert_eq!(
+            transaction
+                .bundle()
+                .observation(
+                    AtomicMetricKey::EndpointIncidentExcessWorst.definition().id,
+                    unequal_excess,
+                )
+                .unwrap()
+                .value,
+            ExactMetricValue::Unsigned(3)
+        );
+    }
+
+    #[test]
+    fn symmetric_endpoint_aggregation_is_invariant_under_role_swap() {
+        let instance = instance();
+        let state = PartialTourState::initial(&instance);
+        let representations = AvailableRepresentationBundle::default();
+        let context = context(&instance, &state, &representations);
+        let actions = admissible_actions(&instance, &state).unwrap().actions;
+        let edge = CanonicalEdgeId::new(0, 3).unwrap();
+        let weight = instance.edge_cost(edge).unwrap();
+        let forward =
+            exact_endpoint_rank_intervals(&context, &actions, edge.left, edge.right, weight)
+                .unwrap();
+        let reversed =
+            exact_endpoint_rank_intervals(&context, &actions, edge.right, edge.left, weight)
+                .unwrap();
+        assert_eq!(forward, (reversed.1, reversed.0));
+        assert_eq!(forward.0.min(forward.1), reversed.0.min(reversed.1));
+        assert_eq!(forward.0.max(forward.1), reversed.0.max(reversed.1));
+    }
+
+    #[test]
+    fn symmetric_endpoint_metric_cache_is_transactional_and_semantic() {
+        let instance = instance();
+        let state = PartialTourState::initial(&instance);
+        let representations = AvailableRepresentationBundle::default();
+        let context = context(&instance, &state, &representations);
+        let actions = admissible_actions(&instance, &state).unwrap().actions;
+        let request = MetricRequest::new(vec![
+            AtomicMetricKey::EndpointIncidentExcessBest,
+            AtomicMetricKey::EndpointIncidentExcessWorst,
+        ])
+        .unwrap();
+        let mut engine = MetricAcquisitionEngine::new(MetricObservationCache::enabled());
+        let quote = engine.quote(&context, &actions, &request).unwrap();
+        let transaction = engine.begin(&context, &actions, &request, quote).unwrap();
+        let values = transaction.bundle().semantic_values();
+        assert_eq!(engine.cache_entry_count(), 0);
+        engine.commit(transaction);
+        let hit_quote = engine.quote(&context, &actions, &request).unwrap();
+        assert_eq!(hit_quote.metric_work, WorkUnits(1));
+        let hit = engine
+            .begin(&context, &actions, &request, hit_quote)
+            .unwrap();
+        assert!(hit.bundle().work.cache_hit);
+        assert_eq!(hit.bundle().semantic_values(), values);
     }
 
     #[test]

@@ -181,3 +181,11 @@ B2d makes symmetry and representation dependence part of each metric's registere
 The historical endpoint-U and endpoint-V incident-rank identities and comparison semantics remain unchanged for certificate replay. Their contracts now say `CanonicalSerializationDependent` and `ResearchOnly`. All selected-MST metrics separately declare dependence on the deterministic selected representative; endpoint symmetry never erases that representation qualification.
 
 Exact endpoint-rank repair uses a normalized rational interval recording the fraction of incident actions strictly better and the fraction no worse. Ordering first compares the exact lower endpoints and then exact upper endpoints by widened integer cross-products. No floating-point rank normalization enters values, comparisons, identities, or reports.
+
+### Minimal endpoint-symmetric basis
+
+The repaired basis contains exactly four new metrics: best and worst endpoint incident-rank intervals, plus best and worst endpoint incident excess. Minimum and maximum summarize the unordered endpoint pair without inventing an orientation, sum, ratio, coefficient, or normalization.
+
+Rank acquisition scans the admissible frontier once per candidate to construct both endpoint intervals, then shares that orientation-neutral result between the best and worst observations. Excess acquisition constructs one immutable `EndpointIncidentSummary` per semantic state with a single frontier pass and two endpoint-minimum updates per edge. Both excess metrics use constant-time lookups into that summary. Shared construction work is charged once, per-action lookups are charged exactly, and cache publication remains transactional.
+
+The new observations depend only on the exact distance matrix, partial-tour state, and complete certified admissible frontier. Their result values contain no city identities. Missing endpoint minima for an admissible action, a zero rank denominator, arithmetic overflow, or quote/actual mismatch is an invariant failure rather than an approximate observation.
