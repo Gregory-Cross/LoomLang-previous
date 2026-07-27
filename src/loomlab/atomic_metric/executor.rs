@@ -993,7 +993,7 @@ fn build_hamiltonian_tour(
 }
 
 /// Implements `impl:LAB-ATOMIC-STATE-VALIDATOR`.
-fn validate_state_shape(
+pub(super) fn validate_state_shape(
     instance: &TspExecutorInstance,
     state: &PartialTourState,
 ) -> Result<(), ExecutorInvariantError> {

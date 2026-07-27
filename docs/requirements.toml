@@ -1688,3 +1688,29 @@ spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#exact-symm
 implementations = ["impl:LAB-ATOMIC-SINGLE-METRIC-FIXTURE"]
 validators = ["impl:LAB-ATOMIC-TRACK-ISOLATION"]
 tests = ["single_metric_fixture_preserves_ties_and_canonical_order_is_executor_only"]
+
+[[requirement]]
+id = "LAB-ATOMIC-PARTIAL-STATE-METRICS-001"
+title = "B2b metrics observe only exact current partial-tour and component state"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#exact-partial-tour-state-metrics"
+implementations = ["impl:LAB-ATOMIC-PARTIAL-STATE-METRICS"]
+validators = ["impl:LAB-ATOMIC-STATE-VALIDATOR"]
+tests = [
+    "partial_state_observations_match_independent_recomputation_without_mutation",
+    "partial_state_metrics_are_endpoint_order_invariant",
+]
+
+[[requirement]]
+id = "LAB-ATOMIC-PARTIAL-STATE-INTEGRITY-001"
+title = "Partial-state metric acquisition rejects forged state identity before execution"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#exact-partial-tour-state-metrics"
+implementations = ["impl:LAB-ATOMIC-PARTIAL-STATE-METRICS"]
+validators = ["impl:LAB-ATOMIC-STATE-VALIDATOR"]
+tests = [
+    "partial_state_fingerprint_mismatch_fails_before_metric_execution",
+    "equal_partial_states_produce_identical_exact_bundles",
+]

@@ -55,6 +55,13 @@ pub enum AtomicMetricKey {
     GapFromMinimumAdmissibleWeight,
     EndpointUIncidentWeightRank,
     EndpointVIncidentWeightRank,
+    EndpointDegreePairBefore,
+    EndpointTotalSlackAfter,
+    SmallerComponentSizeBefore,
+    LargerComponentSizeBefore,
+    MergedComponentSizeAfter,
+    ComponentSizeImbalanceBefore,
+    FinalCycleClosure,
 }
 
 impl AtomicMetricKey {
@@ -66,6 +73,16 @@ impl AtomicMetricKey {
         Self::EndpointVIncidentWeightRank,
     ];
 
+    pub const PARTIAL_STATE: [Self; 7] = [
+        Self::EndpointDegreePairBefore,
+        Self::EndpointTotalSlackAfter,
+        Self::SmallerComponentSizeBefore,
+        Self::LargerComponentSizeBefore,
+        Self::MergedComponentSizeAfter,
+        Self::ComponentSizeImbalanceBefore,
+        Self::FinalCycleClosure,
+    ];
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::CandidateEdgeWeight => "candidate_edge_weight",
@@ -73,20 +90,36 @@ impl AtomicMetricKey {
             Self::GapFromMinimumAdmissibleWeight => "gap_from_minimum_admissible_weight",
             Self::EndpointUIncidentWeightRank => "endpoint_u_incident_weight_rank",
             Self::EndpointVIncidentWeightRank => "endpoint_v_incident_weight_rank",
+            Self::EndpointDegreePairBefore => "endpoint_degree_pair_before",
+            Self::EndpointTotalSlackAfter => "endpoint_total_slack_after",
+            Self::SmallerComponentSizeBefore => "smaller_component_size_before",
+            Self::LargerComponentSizeBefore => "larger_component_size_before",
+            Self::MergedComponentSizeAfter => "merged_component_size_after",
+            Self::ComponentSizeImbalanceBefore => "component_size_imbalance_before",
+            Self::FinalCycleClosure => "final_cycle_closure",
         }
     }
 
     pub fn definition(self) -> MetricDefinition {
         let name = self.name();
+        let state_metric = Self::PARTIAL_STATE.contains(&self);
         MetricDefinition {
             id: MetricDefinitionId(semantic_identity("loom.lab.atomic.metric", name)),
             semantic_schema: StableRepresentationSchemaFingerprint(semantic_identity(
                 "loom.lab.representation-schema",
-                "SymmetricDistanceMatrix",
+                if state_metric {
+                    "PartialTourForestComponentPartition"
+                } else {
+                    "SymmetricDistanceMatrix"
+                },
             )),
             scope: AcquisitionScope::PerAction,
             availability: MetricAvailability::OnlineDecisionTime,
-            fidelity: MetricFidelity::ExactLosslessRepresentation,
+            fidelity: if state_metric {
+                MetricFidelity::ExactExecutorState
+            } else {
+                MetricFidelity::ExactLosslessRepresentation
+            },
             kernel: ExecutableMetricKernelId(semantic_identity(
                 "loom.lab.atomic.metric-kernel",
                 name,
@@ -262,7 +295,7 @@ impl MetricAcquisitionEngine {
         let metric_work = if self.cache.enabled && self.cache.entries.contains_key(&key) {
             WorkUnits(1)
         } else {
-            quote_uncached_work(actions.len(), &request.metrics)?
+            quote_uncached_work_for_context(context, actions.len(), &request.metrics)?
         };
         Ok(DecisionWorkQuote {
             admissible_action_measurements: measurement_count,
@@ -322,7 +355,7 @@ impl MetricAcquisitionEngine {
             });
         }
 
-        let observations = compute_distance_observations(context, actions, request)?;
+        let observations = compute_observations(context, actions, request)?;
         let actual = WorkUnits(
             observations
                 .iter()
@@ -400,6 +433,8 @@ fn cache_key(
     actions: &[AdmissibleEdge],
     request: &MetricRequest,
 ) -> Result<MetricCacheKey, MetricAcquisitionError> {
+    super::executor::validate_state_shape(context.instance, context.state)
+        .map_err(|_| MetricAcquisitionError::MalformedActionSet)?;
     if actions.is_empty() {
         return Err(MetricAcquisitionError::MalformedActionSet);
     }
@@ -422,11 +457,14 @@ fn cache_key(
     })
 }
 
-fn quote_uncached_work(
+fn quote_uncached_work_for_context(
+    context: &DecisionContext<'_>,
     action_count: usize,
     metrics: &[AtomicMetricKey],
 ) -> Result<WorkUnits, MetricAcquisitionError> {
     let count = u64::try_from(action_count).map_err(|_| MetricAcquisitionError::WorkOverflow)?;
+    let city_count = u64::try_from(context.instance.city_count())
+        .map_err(|_| MetricAcquisitionError::WorkOverflow)?;
     let mut total = 0_u64;
     for metric in metrics {
         let per_action = match metric {
@@ -435,6 +473,18 @@ fn quote_uncached_work(
             | AtomicMetricKey::EndpointUIncidentWeightRank
             | AtomicMetricKey::EndpointVIncidentWeightRank => count,
             AtomicMetricKey::GapFromMinimumAdmissibleWeight => count.saturating_add(1),
+            AtomicMetricKey::EndpointDegreePairBefore => 3,
+            AtomicMetricKey::EndpointTotalSlackAfter => 4,
+            AtomicMetricKey::SmallerComponentSizeBefore
+            | AtomicMetricKey::LargerComponentSizeBefore => city_count
+                .checked_mul(2)
+                .ok_or(MetricAcquisitionError::WorkOverflow)?,
+            AtomicMetricKey::MergedComponentSizeAfter
+            | AtomicMetricKey::ComponentSizeImbalanceBefore => city_count
+                .checked_mul(2)
+                .and_then(|work| work.checked_add(1))
+                .ok_or(MetricAcquisitionError::WorkOverflow)?,
+            AtomicMetricKey::FinalCycleClosure => 1,
         };
         total = total
             .checked_add(
@@ -448,7 +498,7 @@ fn quote_uncached_work(
 }
 
 /// Implements `impl:LAB-ATOMIC-DISTANCE-METRICS`.
-fn compute_distance_observations(
+fn compute_observations(
     context: &DecisionContext<'_>,
     actions: &[AdmissibleEdge],
     request: &MetricRequest,
@@ -459,11 +509,22 @@ fn compute_distance_observations(
     for metric in &request.metrics {
         let definition = metric.definition();
         for action in &canonical {
-            let (value, actual) = distance_value(context, &canonical, *metric, action.edge)?;
+            let (value, actual, source_artifact) =
+                if AtomicMetricKey::PARTIAL_STATE.contains(metric) {
+                    let (value, work) = state_value(context, *metric, action.edge)?;
+                    (
+                        value,
+                        work,
+                        StableArtifactHash(context.state.stable_fingerprint.0),
+                    )
+                } else {
+                    let (value, work) = distance_value(context, &canonical, *metric, action.edge)?;
+                    (value, work, context.instance.matrix.content_hash)
+                };
             observations.push(MetricObservation {
                 metric: definition.id,
                 value,
-                source_artifact: context.instance.matrix.content_hash,
+                source_artifact,
                 state: context.state.stable_fingerprint,
                 action: action.edge,
                 work: WorkReceipt {
@@ -475,6 +536,95 @@ fn compute_distance_observations(
         }
     }
     Ok(observations)
+}
+
+/// Implements `impl:LAB-ATOMIC-PARTIAL-STATE-METRICS`.
+fn state_value(
+    context: &DecisionContext<'_>,
+    metric: AtomicMetricKey,
+    edge: CanonicalEdgeId,
+) -> Result<(ExactMetricValue, WorkUnits), MetricAcquisitionError> {
+    state_value_for_vertices(context, metric, edge.left, edge.right)
+}
+
+fn state_value_for_vertices(
+    context: &DecisionContext<'_>,
+    metric: AtomicMetricKey,
+    left: u16,
+    right: u16,
+) -> Result<(ExactMetricValue, WorkUnits), MetricAcquisitionError> {
+    let left_index = usize::from(left);
+    let right_index = usize::from(right);
+    if left_index >= context.instance.city_count()
+        || right_index >= context.instance.city_count()
+        || left_index == right_index
+    {
+        return Err(MetricAcquisitionError::MalformedActionSet);
+    }
+    let left_degree = u64::from(context.state.degrees.0[left_index]);
+    let right_degree = u64::from(context.state.degrees.0[right_index]);
+    let (minimum_degree, maximum_degree) = if left_degree <= right_degree {
+        (left_degree, right_degree)
+    } else {
+        (right_degree, left_degree)
+    };
+    let left_component = context.state.components.0[left_index];
+    let right_component = context.state.components.0[right_index];
+    let mut left_size = 0_u64;
+    let mut right_size = 0_u64;
+    for component in context.state.components.0.iter().copied() {
+        left_size += u64::from(component == left_component);
+        right_size += u64::from(component == right_component);
+    }
+    let (smaller, larger) = if left_size <= right_size {
+        (left_size, right_size)
+    } else {
+        (right_size, left_size)
+    };
+    let city_count = context.instance.city_count() as u64;
+    let scan_work = city_count
+        .checked_mul(2)
+        .ok_or(MetricAcquisitionError::WorkOverflow)?;
+    match metric {
+        AtomicMetricKey::EndpointDegreePairBefore => Ok((
+            ExactMetricValue::UnsignedPair {
+                first: minimum_degree,
+                second: maximum_degree,
+            },
+            WorkUnits(3),
+        )),
+        AtomicMetricKey::EndpointTotalSlackAfter => Ok((
+            ExactMetricValue::Unsigned(
+                2_u64
+                    .checked_sub(left_degree + right_degree)
+                    .ok_or(MetricAcquisitionError::MalformedActionSet)?,
+            ),
+            WorkUnits(4),
+        )),
+        AtomicMetricKey::SmallerComponentSizeBefore => {
+            Ok((ExactMetricValue::Unsigned(smaller), WorkUnits(scan_work)))
+        }
+        AtomicMetricKey::LargerComponentSizeBefore => {
+            Ok((ExactMetricValue::Unsigned(larger), WorkUnits(scan_work)))
+        }
+        AtomicMetricKey::MergedComponentSizeAfter => Ok((
+            ExactMetricValue::Unsigned(if left_component == right_component {
+                left_size
+            } else {
+                left_size + right_size
+            }),
+            WorkUnits(scan_work + 1),
+        )),
+        AtomicMetricKey::ComponentSizeImbalanceBefore => Ok((
+            ExactMetricValue::Unsigned(larger - smaller),
+            WorkUnits(scan_work + 1),
+        )),
+        AtomicMetricKey::FinalCycleClosure => Ok((
+            ExactMetricValue::Boolean(left_component == right_component),
+            WorkUnits(1),
+        )),
+        _ => Err(MetricAcquisitionError::IncompleteBundle),
+    }
 }
 
 fn distance_value(
@@ -551,6 +701,7 @@ fn distance_value(
             )?;
             (rank, actions.len() as u64)
         }
+        _ => return Err(MetricAcquisitionError::IncompleteBundle),
     };
     Ok((value.0, WorkUnits(value.1)))
 }
@@ -920,5 +1071,134 @@ mod tests {
             trace.entries[0].selected_action,
             CanonicalEdgeId::new(0, 1).unwrap()
         );
+    }
+
+    fn one_edge_state(instance: &TspExecutorInstance) -> PartialTourState {
+        let state = PartialTourState::initial(instance);
+        let action = admissible_actions(instance, &state)
+            .unwrap()
+            .actions
+            .iter()
+            .find(|action| action.edge == CanonicalEdgeId::new(0, 1).unwrap())
+            .copied()
+            .unwrap();
+        crate::loomlab::atomic_metric::apply_transition(instance, state, action)
+            .unwrap()
+            .0
+    }
+
+    #[test]
+    fn partial_state_observations_match_independent_recomputation_without_mutation() {
+        let instance = instance();
+        let state = one_edge_state(&instance);
+        let original = state.clone();
+        let representations = AvailableRepresentationBundle::default();
+        let context = context(&instance, &state, &representations);
+        let actions = admissible_actions(&instance, &state).unwrap().actions;
+        let request = MetricRequest::new(AtomicMetricKey::PARTIAL_STATE.to_vec()).unwrap();
+        let engine = MetricAcquisitionEngine::new(MetricObservationCache::disabled());
+        let quote = engine.quote(&context, &actions, &request).unwrap();
+        let transaction = engine.begin(&context, &actions, &request, quote).unwrap();
+        let edge = CanonicalEdgeId::new(1, 2).unwrap();
+        let bundle = transaction.bundle();
+        let value = |metric: AtomicMetricKey| {
+            bundle
+                .observation(metric.definition().id, edge)
+                .unwrap()
+                .value
+                .clone()
+        };
+        assert_eq!(
+            value(AtomicMetricKey::EndpointDegreePairBefore),
+            ExactMetricValue::UnsignedPair {
+                first: 0,
+                second: 1,
+            }
+        );
+        assert_eq!(
+            value(AtomicMetricKey::EndpointTotalSlackAfter),
+            ExactMetricValue::Unsigned(1)
+        );
+        assert_eq!(
+            value(AtomicMetricKey::SmallerComponentSizeBefore),
+            ExactMetricValue::Unsigned(1)
+        );
+        assert_eq!(
+            value(AtomicMetricKey::LargerComponentSizeBefore),
+            ExactMetricValue::Unsigned(2)
+        );
+        assert_eq!(
+            value(AtomicMetricKey::MergedComponentSizeAfter),
+            ExactMetricValue::Unsigned(3)
+        );
+        assert_eq!(
+            value(AtomicMetricKey::ComponentSizeImbalanceBefore),
+            ExactMetricValue::Unsigned(1)
+        );
+        assert_eq!(
+            value(AtomicMetricKey::FinalCycleClosure),
+            ExactMetricValue::Boolean(false)
+        );
+        assert_eq!(state, original);
+        assert!(bundle.observations.iter().all(|observation| {
+            observation.source_artifact == StableArtifactHash(state.stable_fingerprint.0)
+        }));
+    }
+
+    #[test]
+    fn partial_state_metrics_are_endpoint_order_invariant() {
+        let instance = instance();
+        let state = one_edge_state(&instance);
+        let representations = AvailableRepresentationBundle::default();
+        let context = context(&instance, &state, &representations);
+        for metric in AtomicMetricKey::PARTIAL_STATE {
+            assert_eq!(
+                state_value_for_vertices(&context, metric, 1, 2).unwrap(),
+                state_value_for_vertices(&context, metric, 2, 1).unwrap(),
+                "metric {metric:?} must not depend on endpoint presentation"
+            );
+        }
+    }
+
+    #[test]
+    fn partial_state_fingerprint_mismatch_fails_before_metric_execution() {
+        let instance = instance();
+        let mut state = one_edge_state(&instance);
+        state.stable_fingerprint =
+            StableStateFingerprint(semantic_identity("test.invalid-state", "forged"));
+        let representations = AvailableRepresentationBundle::default();
+        let context = context(&instance, &state, &representations);
+        let actions: &[AdmissibleEdge] = &[];
+        let engine = MetricAcquisitionEngine::new(MetricObservationCache::disabled());
+        assert_eq!(
+            engine.quote(
+                &context,
+                actions,
+                &MetricRequest::single(AtomicMetricKey::FinalCycleClosure)
+            ),
+            Err(MetricAcquisitionError::MalformedActionSet)
+        );
+    }
+
+    #[test]
+    fn equal_partial_states_produce_identical_exact_bundles() {
+        let instance = instance();
+        let state = one_edge_state(&instance);
+        let equal_state = state.clone();
+        let representations = AvailableRepresentationBundle::default();
+        let actions = admissible_actions(&instance, &state).unwrap().actions;
+        let request = MetricRequest::new(AtomicMetricKey::PARTIAL_STATE.to_vec()).unwrap();
+        let engine = MetricAcquisitionEngine::new(MetricObservationCache::disabled());
+        let first_context = context(&instance, &state, &representations);
+        let first_quote = engine.quote(&first_context, &actions, &request).unwrap();
+        let first = engine
+            .begin(&first_context, &actions, &request, first_quote)
+            .unwrap();
+        let second_context = context(&instance, &equal_state, &representations);
+        let second_quote = engine.quote(&second_context, &actions, &request).unwrap();
+        let second = engine
+            .begin(&second_context, &actions, &request, second_quote)
+            .unwrap();
+        assert_eq!(first.bundle(), second.bundle());
     }
 }

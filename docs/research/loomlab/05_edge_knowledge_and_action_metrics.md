@@ -43,3 +43,11 @@ The B2a source is the lossless exact `SymmetricDistanceMatrix`. Five per-action 
 All ranks preserve tied action tiers. Metric computation canonicalizes action order, so permuting the supplied admissible slice does not change observations. Canonical edge order remains solely the executor's final tie-break.
 
 `SingleMetricRanker` exists only under test configuration to validate one kernel at a time. It is not a named TSP procedure, deployable policy, catalog entry, or policy-enumeration mechanism.
+
+## Exact partial-tour state metrics
+
+The B2b source is the exact current `PartialTourForest` and canonical component partition. The action-varying observations are the canonical endpoint-degree pair before transition, total endpoint degree slack after transition, smaller and larger endpoint-component sizes, merged size after transition, component-size imbalance, and exact final-cycle-closure Boolean.
+
+Kernels read but never mutate `PartialTourState`. Endpoint presentation order cannot change an observation. State fingerprints, degrees, components, selected edges, and accumulated cost are revalidated before quoting or execution; a forged fingerprint or inconsistent state fails before a kernel runs.
+
+`component_count_after` is intentionally absent because it is constant across ordinary admissible inter-component actions. Continuation count is also absent: it is a future expensive metric requiring a hypothetical transition and complete admissibility recomputation for every action.
