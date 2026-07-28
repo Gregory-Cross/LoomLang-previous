@@ -505,14 +505,14 @@ mod tests {
         let summary = VectorI64CallableSummary::eligible(entry);
         let inner = lower_consumed_vector_i64_map(
             model,
-            representation,
+            representation.clone(),
             VectorI64ElementCallable::WrappingAdd(1),
             summary,
         )
         .unwrap();
         let outer = lower_consumed_vector_i64_map(
             model,
-            representation,
+            representation.clone(),
             VectorI64ElementCallable::WrappingMultiply(2),
             summary,
         )

@@ -19,11 +19,16 @@ use crate::compiler::heap_traversal::{
 };
 use crate::compiler::operational_semantics::TraversalExecutionContract;
 use crate::compiler::optimizer_fingerprint::{RepresentationSemanticFingerprint, StableHashWriter};
+use crate::compiler::representation_classifier::RepresentationClassifier;
 use crate::compiler::target_layout::{SelectedTarget, TargetLayoutFingerprint};
 use crate::compiler::unique_traversal::{
     ConsumedUniqueTraversalReuseEvidence, ElementRepresentationReuse, StableBufferIdentity,
     UniqueElementTransformContract, UniqueOwnershipProof, ValidatedConsumedUniqueTraversalReuse,
     validate_consumed_unique_traversal_reuse,
+};
+use crate::compiler::vector_element_layout::{
+    VectorElementEvidence, VectorElementLayout, checked_vector_allocation,
+    derive_vector_element_layout,
 };
 use crate::lir::module::{OwnershipClass, Representation, RepresentationKind, RepresentationTable};
 use crate::lir::types::ConcreteMorphismSignature;
@@ -51,7 +56,7 @@ pub struct VectorSemanticIdentity {
     pub element: StructureId,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct VectorI64RepresentationPlan {
     pub carrier: CollectionCarrierId,
     pub element: RepresentationSemanticFingerprint,
@@ -59,10 +64,16 @@ pub struct VectorI64RepresentationPlan {
     pub element_stride: u32,
     pub element_alignment: u32,
     pub header_payload_layout_version: u32,
+    /// Concrete classifier-derived element memory geometry. It is excluded
+    /// from the historical Vector<I64> semantic hash because the old scalar
+    /// fields already bind the accepted ABI; its own stable fingerprint binds
+    /// the generic V2.1 plan.
+    #[serde(skip)]
+    pub element_layout: VectorElementLayout,
 }
 
 impl VectorI64RepresentationPlan {
-    pub fn semantic_fingerprint(self) -> RepresentationSemanticFingerprint {
+    pub fn semantic_fingerprint(&self) -> RepresentationSemanticFingerprint {
         let mut writer = StableHashWriter::new("loom.representation.vector-i64");
         writer.write_u32(self.carrier.as_u32());
         self.element.0.write_canonical(&mut writer);
@@ -87,6 +98,7 @@ pub struct VectorI64RuntimeDescriptor {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VectorStatus {
     OutOfMemory,
+    AllocationSizeExceeded,
     IndexOutOfBounds,
     InvalidHandle,
     RepresentationMismatch,
@@ -158,6 +170,12 @@ impl VectorArtifact {
             return Err(VectorStatus::TargetLayoutMismatch);
         }
         let capacity = u32::try_from(values.len()).map_err(|_| VectorStatus::OutOfMemory)?;
+        checked_vector_allocation(
+            u64::from(capacity),
+            &self.inner.representation.element_layout,
+            &self.inner.target.layout,
+        )
+        .map_err(|_| VectorStatus::AllocationSizeExceeded)?;
         let mut construction = HeapTraversalConstruction::allocate(
             TraversalDescriptor {
                 id: TraversalDescriptorId(0),
@@ -191,8 +209,8 @@ impl VectorArtifact {
             length: capacity,
             capacity,
             representation: self.inner.representation.semantic_fingerprint(),
-            element_stride: VECTOR_I64_STRIDE,
-            element_alignment: VECTOR_I64_ALIGNMENT,
+            element_stride: self.inner.representation.element_layout.stride,
+            element_alignment: self.inner.representation.element_layout.alignment,
             layout_version: VECTOR_LAYOUT_VERSION,
         };
         let object = Rc::new(RefCell::new(NativeVectorObject {
@@ -250,8 +268,10 @@ impl NativeVectorHandle {
             || object.descriptor.representation
                 != self.artifact.representation.semantic_fingerprint()
             || object.descriptor.length > object.descriptor.capacity
-            || object.descriptor.element_stride != VECTOR_I64_STRIDE
-            || object.descriptor.element_alignment != VECTOR_I64_ALIGNMENT
+            || object.descriptor.element_stride
+                != self.artifact.representation.element_layout.stride
+            || object.descriptor.element_alignment
+                != self.artifact.representation.element_layout.alignment
         {
             return Err(VectorStatus::RepresentationMismatch);
         }
@@ -301,7 +321,7 @@ impl NativeVectorHandle {
     }
 
     pub fn artifact_representation(&self) -> VectorI64RepresentationPlan {
-        self.artifact.representation
+        self.artifact.representation.clone()
     }
 
     pub fn consume(&self) -> Result<ConsumedVectorI64, VectorStatus> {
@@ -745,12 +765,12 @@ pub fn certify_vector_i64_unique_reuse(
         element_representation: ElementRepresentationReuse {
             source: handle.artifact.representation.element,
             target: handle.artifact.representation.element,
-            source_size: 8,
-            target_size: 8,
-            source_alignment: 8,
-            target_alignment: 8,
-            source_stride: 8,
-            target_stride: 8,
+            source_size: handle.artifact.representation.element_layout.size,
+            target_size: handle.artifact.representation.element_layout.size,
+            source_alignment: handle.artifact.representation.element_layout.alignment,
+            target_alignment: handle.artifact.representation.element_layout.alignment,
+            source_stride: handle.artifact.representation.element_layout.stride,
+            target_stride: handle.artifact.representation.element_layout.stride,
         },
         length: object.descriptor.length,
         capacity: object.descriptor.capacity,
@@ -810,12 +830,12 @@ pub fn execute_consumed_vector_i64_map_native(
         element_representation: ElementRepresentationReuse {
             source: consumed.artifact.representation.element,
             target: consumed.artifact.representation.element,
-            source_size: 8,
-            target_size: 8,
-            source_alignment: 8,
-            target_alignment: 8,
-            source_stride: 8,
-            target_stride: 8,
+            source_size: consumed.artifact.representation.element_layout.size,
+            target_size: consumed.artifact.representation.element_layout.size,
+            source_alignment: consumed.artifact.representation.element_layout.alignment,
+            target_alignment: consumed.artifact.representation.element_layout.alignment,
+            source_stride: consumed.artifact.representation.element_layout.stride,
+            target_stride: consumed.artifact.representation.element_layout.stride,
         },
         length,
         capacity,
@@ -837,8 +857,12 @@ pub fn execute_consumed_vector_i64_map_native(
         planning_context: context,
     })
     .map_err(|_| VectorMapError::NotUnique)?;
-    let kernel = compile_vector_i64_kernel(&consumed.artifact.target, plan.callable.native())
-        .map_err(|error| VectorMapError::Native(error.to_string()))?;
+    let kernel = compile_vector_i64_kernel(
+        &consumed.artifact.target,
+        &consumed.artifact.representation.element_layout,
+        plan.callable.native(),
+    )
+    .map_err(|error| VectorMapError::Native(error.to_string()))?;
     {
         let mut object = consumed.object.borrow_mut();
         kernel.run(object.values.as_mut_ptr(), object.values.len());
@@ -874,11 +898,40 @@ pub fn register_vector_i64(
     ),
     VectorStatus,
 > {
+    let mut staged_structures = structures.clone();
+    let mut staged_representations = representations.clone();
     let constructor = CollectionCarrierId::from_u32(0);
-    let element = structures
+    let element = staged_structures
         .nodes
         .push(ConcreteStructure::Scalar(ScalarStructure::I64));
-    let application = structures.register_carrier_application(
+    let element_representation = RepresentationClassifier::classify_vector_element(
+        element,
+        &staged_structures,
+        &mut staged_representations,
+        &target.layout,
+    )
+    .map_err(|_| VectorStatus::RepresentationMismatch)?;
+    let element_layout = derive_vector_element_layout(
+        element,
+        element_representation,
+        &staged_structures,
+        &staged_representations,
+        target,
+        VectorElementEvidence::Static,
+    )
+    .map_err(|_| VectorStatus::RepresentationMismatch)?;
+    if (
+        element_layout.size,
+        element_layout.alignment,
+        element_layout.stride,
+    ) != (VECTOR_I64_STRIDE, VECTOR_I64_ALIGNMENT, VECTOR_I64_STRIDE)
+        || element_layout.components.len() != 1
+        || element_layout.components[0].ty != LirType::I64
+        || element_layout.components[0].offset != 0
+    {
+        return Err(VectorStatus::RepresentationMismatch);
+    }
+    let application = staged_structures.register_carrier_application(
         ConcreteStructure::Scalar(ScalarStructure::Pointer),
         constructor,
         smallvec![element],
@@ -887,7 +940,7 @@ pub fn register_vector_i64(
         .layout
         .scalar(&LirType::EnvironmentRef)
         .map_err(|_| VectorStatus::TargetLayoutMismatch)?;
-    let representation = representations.entries.push(Representation {
+    let representation = staged_representations.entries.push(Representation {
         kind: RepresentationKind::collection(constructor)
             .map_err(|_| VectorStatus::RepresentationMismatch)?,
         components: smallvec![LirType::EnvironmentRef],
@@ -906,7 +959,10 @@ pub fn register_vector_i64(
         element_stride: VECTOR_I64_STRIDE,
         element_alignment: VECTOR_I64_ALIGNMENT,
         header_payload_layout_version: VECTOR_LAYOUT_VERSION,
+        element_layout,
     };
+    *structures = staged_structures;
+    *representations = staged_representations;
     Ok((
         VectorSemanticIdentity {
             constructor,
@@ -1058,7 +1114,7 @@ mod tests {
         .unwrap();
         let plan = lower_consumed_vector_i64_map(
             model,
-            representation,
+            representation.clone(),
             callable,
             VectorI64CallableSummary::eligible(entry_signature),
         )
@@ -1125,7 +1181,7 @@ mod tests {
         assert_eq!(
             lower_consumed_vector_i64_map(
                 model,
-                representation,
+                representation.clone(),
                 VectorI64ElementCallable::WrappingAdd(1),
                 summary,
             ),

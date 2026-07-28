@@ -1,5 +1,7 @@
 use super::{NativeJitError, NativeJitResult, target};
 use crate::compiler::target_layout::SelectedTarget;
+use crate::compiler::vector_element_layout::VectorElementLayout;
+use crate::lir::types::LirType;
 use cranelift_codegen::ir::{AbiParam, BlockArg, InstBuilder, MemFlagsData, UserFuncName, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::{JITBuilder, JITModule};
@@ -75,8 +77,25 @@ impl Drop for NativeVectorI64Kernel {
 /// provide the backend memory semantics.
 pub fn compile_vector_i64_kernel(
     target_layout: &SelectedTarget,
+    element_layout: &VectorElementLayout,
     transform: NativeVectorI64Transform,
 ) -> NativeJitResult<NativeVectorI64Kernel> {
+    let [component] = element_layout.components.as_ref() else {
+        return Err(NativeJitError::UnsupportedValueShape(
+            "Vector<I64> requires exactly one physical component".into(),
+        ));
+    };
+    if component.ty != LirType::I64
+        || element_layout.size != 8
+        || element_layout.alignment != 8
+        || element_layout.stride < element_layout.size
+    {
+        return Err(NativeJitError::UnsupportedValueShape(
+            "Vector<I64> element layout does not match the I64 machine contract".into(),
+        ));
+    }
+    let stride = i64::from(element_layout.stride);
+    let component_offset = i64::from(component.offset);
     let isa = target::host_isa(target_layout)?;
     let jit_builder = JITBuilder::with_isa(isa, default_libcall_names());
     let mut module = JITModule::new(jit_builder);
@@ -140,8 +159,9 @@ pub fn compile_vector_i64_kernel(
 
         builder.switch_to_block(body);
         let params = builder.block_params(body).to_vec();
-        let byte_offset = builder.ins().imul_imm(params[2], 8);
-        let address = builder.ins().iadd(params[0], byte_offset);
+        let byte_offset = builder.ins().imul_imm(params[2], stride);
+        let element_base = builder.ins().iadd(params[0], byte_offset);
+        let address = builder.ins().iadd_imm(element_base, component_offset);
         let value = builder
             .ins()
             .load(types::I64, MemFlagsData::trusted(), address, 0);

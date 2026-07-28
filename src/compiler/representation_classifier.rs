@@ -299,6 +299,36 @@ impl RepresentationClassifier {
         }
     }
 
+    /// Classifies one concrete element representation transactionally for a
+    /// representation-parametric collection carrier.
+    ///
+    /// The main module classifier and collection carriers share this entry
+    /// point so collection layout never grows a second scalar/product table.
+    /// A failure leaves the caller's representation table unchanged.
+    pub fn classify_vector_element(
+        structure: StructureId,
+        structures: &StructureGraph,
+        representations: &mut RepresentationTable,
+        target: &TargetDataLayout,
+    ) -> Result<RepresentationId, ClassificationError> {
+        let mut staged_representations = representations.clone();
+        let mut classifier = Self::new();
+        let mut structure_representations = SecondaryMap::new();
+        let mut sums = SecondaryMap::new();
+        classifier.classify_structure(
+            structure,
+            structures,
+            &mut structure_representations,
+            &mut staged_representations,
+            target,
+            &mut sums,
+        )?;
+        let representation = structure_representations[structure]
+            .ok_or(ClassificationError::MissingStructure(structure))?;
+        *representations = staged_representations;
+        Ok(representation)
+    }
+
     pub fn classify(
         input: SignedMonoCatModule,
     ) -> Result<LowerableMonoCatModule, ClassificationError> {
