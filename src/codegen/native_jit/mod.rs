@@ -13,6 +13,8 @@ mod runtime;
 mod target;
 #[cfg(feature = "heap-vector-pilot")]
 mod vector_kernel;
+#[cfg(feature = "heap-vector-pilot")]
+mod vector_pair_kernel;
 
 pub use artifact::{
     ExecutionOutcome, JitArtifact, NativeArgument, NativeClosureHandle, NativeClosureOutcome,
@@ -23,6 +25,10 @@ pub use runtime::{NativeRcDescriptor, NativeRuntimeState, NormalizedOwnershipEve
 pub use vector_kernel::{
     NativeVectorI64Kernel, NativeVectorI64KernelAudit, NativeVectorI64PrimitiveTransform,
     NativeVectorI64Transform, compile_vector_i64_kernel,
+};
+#[cfg(feature = "heap-vector-pilot")]
+pub use vector_pair_kernel::{
+    NativeVectorPairI64Kernel, NativeVectorPairI64KernelAudit, compile_vector_pair_i64_kernel,
 };
 
 use crate::lir::backend_legal::BackendLegalLirModule;

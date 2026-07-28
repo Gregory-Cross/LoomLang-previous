@@ -117,6 +117,8 @@ impl VectorElementLayoutCache {
     }
 }
 
+/// Implements `impl:COLL-VECTOR-ELEMENT-LAYOUT`.
+/// Validates `impl:COLL-VECTOR-ELEMENT-LAYOUT-VALIDATOR`.
 pub fn derive_vector_element_layout(
     semantic_structure: StructureId,
     representation: RepresentationId,
@@ -301,6 +303,8 @@ pub fn maximum_safe_allocation_bytes(
     Ok(target_limit.min(isize::MAX as u64))
 }
 
+/// Implements `impl:COLL-VECTOR-ALLOCATION-ARITHMETIC`.
+/// Validates `impl:COLL-VECTOR-ALLOCATION-ARITHMETIC-VALIDATOR`.
 pub fn checked_vector_allocation(
     length: u64,
     layout: &VectorElementLayout,
@@ -453,6 +457,35 @@ mod tests {
         assert!(checked_vector_element_address(3, 3, &layout, allocation).is_err());
         assert_eq!(
             checked_vector_allocation(u64::MAX, &layout, &target.layout),
+            Err(VectorElementLayoutError::AllocationSizeExceeded)
+        );
+
+        let mut header_overflow = layout.clone();
+        header_overflow.size = 1;
+        header_overflow.alignment = 1;
+        header_overflow.stride = 1;
+        assert_eq!(
+            checked_vector_allocation(u64::MAX - 32, &header_overflow, &target.layout),
+            Err(VectorElementLayoutError::AllocationSizeExceeded)
+        );
+
+        let mut align_overflow = header_overflow;
+        align_overflow.alignment = 8;
+        let payload_offset = 56_u64;
+        assert_eq!(
+            checked_vector_allocation(
+                u64::MAX - payload_offset - 3,
+                &align_overflow,
+                &target.layout,
+            ),
+            Err(VectorElementLayoutError::AllocationSizeExceeded)
+        );
+
+        let mut narrow_target = target.layout.clone();
+        narrow_target.pointer_size = 4;
+        narrow_target.pointer_alignment = 4;
+        assert_eq!(
+            checked_vector_allocation(1_u64 << 30, &layout, &narrow_target),
             Err(VectorElementLayoutError::AllocationSizeExceeded)
         );
     }

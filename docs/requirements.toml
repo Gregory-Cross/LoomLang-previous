@@ -1104,6 +1104,63 @@ validators = ["impl:TRAV-VECTOR-BOUNDS-ELISION-VALIDATOR"]
 tests = ["consumed_vector_map_runs_native_with_one_capability_and_no_per_element_bounds_check"]
 
 [[requirement]]
+id = "COLL-VECTOR-ELEMENT-LAYOUT-001"
+title = "Vector element geometry is derived from one concrete representation-classifier result"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:COLL-VECTOR-ELEMENT-LAYOUT"]
+validators = ["impl:COLL-VECTOR-ELEMENT-LAYOUT-VALIDATOR"]
+tests = [
+    "classifier_derived_i64_layout_matches_the_historical_contract",
+    "layout_cache_is_transactional_and_cold_warm_equivalent",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-ALLOCATION-ARITHMETIC-001"
+title = "Vector allocation and element addressing use complete target-bounded checked arithmetic"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:COLL-VECTOR-ALLOCATION-ARITHMETIC"]
+validators = ["impl:COLL-VECTOR-ALLOCATION-ARITHMETIC-VALIDATOR"]
+tests = ["vector_allocation_and_access_arithmetic_is_checked_end_to_end"]
+
+[[requirement]]
+id = "COLL-VECTOR-DIRECT-PRODUCT-001"
+title = "A Vector direct product preserves semantic fields through classifier-derived memory layout"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:COLL-VECTOR-DIRECT-PRODUCT"]
+validators = ["impl:COLL-VECTOR-DIRECT-PRODUCT-VALIDATOR"]
+tests = [
+    "pair_layout_is_classifier_derived_direct_and_stable",
+    "cat_lir_and_native_pair_vectors_are_differentially_equal",
+    "empty_and_singleton_pair_vectors_preserve_bounds_status",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-COMPONENT-LOWERING-001"
+title = "Direct product vector elements lower as path-addressed scalar components without padding access"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:COLL-VECTOR-COMPONENT-LOWERING"]
+validators = ["impl:COLL-VECTOR-COMPONENT-LOWERING-VALIDATOR"]
+tests = ["component_lowering_is_scalar_and_never_touches_padding_or_ownership"]
+
+[[requirement]]
+id = "COLL-VECTOR-PRODUCT-INSPECTION-001"
+title = "Product vector inspection marshals owned tuples through semantic component paths"
+severity = "critical"
+enforced = true
+spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
+implementations = ["impl:COLL-VECTOR-PRODUCT-INSPECTION"]
+validators = ["impl:COLL-VECTOR-DIRECT-PRODUCT-VALIDATOR"]
+tests = ["inspection_uses_semantic_paths_and_rejects_wrong_fingerprint"]
+
+[[requirement]]
 id = "LAB-REP-GRAPH-001"
 title = "LoomLab representation graphs bind complete problems to admitted semantic views"
 severity = "critical"

@@ -64,6 +64,8 @@ pub mod vector_element_layout;
 pub mod vector_fusion;
 #[cfg(feature = "heap-vector-pilot")]
 pub mod vector_i64;
+#[cfg(feature = "heap-vector-pilot")]
+pub mod vector_pair_i64;
 
 pub use lifetime_verifier::{AllocationPlan, AllocationStrategy};
 pub use linker::SemanticNavigator;
