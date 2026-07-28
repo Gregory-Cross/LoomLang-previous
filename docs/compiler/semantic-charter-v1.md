@@ -1,16 +1,16 @@
-# Loom Semantic Charter v1
+# Loom Semantic Charter v1.1
 
 Status: **normative design charter**  
 Scope: semantic identities and compiler-layer boundaries  
-Version: 1
+Version: 1.1
 
 This charter fixes the vocabulary and phase boundaries that Loom's first
 normative semantic schema must obey. It is deliberately smaller than a
 language reference. It does not define source punctuation, target layouts, or
 planned features as if they were implemented.
 
-The charter governs the forthcoming MasterGraph Schema v1 and Semantic Kernel
-Specification v1. Existing implementation artifacts conform where stated in
+The charter governs MasterGraph Schema v1.1 and Semantic Kernel Specification
+v1.1. Existing implementation artifacts conform where stated in
 the conformance audit; otherwise they remain experimental or incomplete.
 
 ## 1. Semantic ontology
@@ -47,6 +47,29 @@ Functorial behavior requires a separately named morphism schema and accepted
 evidence for its laws. Constructors may instead be contravariant,
 bifunctorial, constrained, relational, or have no lawful mapping action.
 
+### SEM-CHARTER-EQUALITY-001 — Semantic equality has explicit strata
+
+Loom distinguishes declaration identity, versioned definitional equality,
+evidenced propositional equality, and explicit isomorphism. These relations are
+not interchangeable. In particular, an associator may prove two product
+expressions isomorphic without making their stable semantic identities equal.
+
+Physical representation equivalence is a compiler-planning relation outside
+MasterGraph. Stable keys are computed from canonical elaborated syntax under a
+versioned normalization contract; they are not computed by asking an external
+kernel whether arbitrary expressions reduce definitionally.
+
+### SEM-CHARTER-IDENTITY-001 — Declaration and content identities are separate
+
+A declaration key names one entity from one qualified source and provenance.
+A semantic-content fingerprint names normalized mathematical content. Equal
+content fingerprints do not merge declarations automatically; any equivalence
+between independently declared entities requires an explicit semantic witness.
+
+Current compiler support, import eligibility, and implicit-resolution policy
+are overlays keyed by semantic identity. Changing compiler capability must not
+change mathematical identity.
+
 ## 2. Theories, laws, models, and evidence
 
 ### SEM-CHARTER-LAW-001 — Laws are quantified propositions
@@ -65,32 +88,31 @@ incompatible interpretations fail closed. Evidence quality remains explicit;
 declared, tested, certificate-checked, trusted, and formally verified claims
 must not be silently conflated.
 
-### SEM-CHARTER-EVIDENCE-001 — Reifiability and evidence are independent
+### SEM-CHARTER-EVIDENCE-001 — Reifiability, proof erasure, and dispatch are independent
 
 Semantic entities are classified independently along at least these axes:
 
 ```text
-RuntimeReifiability:
+SemanticReifiability:
     Never
     AfterConcreteInstantiation
     ConcreteRuntimeValue
 
-EvidenceDisposition:
-    NotEvidence
-    StaticErased
-    RuntimeDictionaryEligible
+ProofRuntimeDisposition:
+    AlwaysErased
+    ReflectiveProofEligible
 
-ImportSupport:
-    Executable
-    SemanticOnly
-    Unsupported
+ModelDispatchDisposition:
+    StaticOnly
+    RuntimeDictionaryEligible
 ```
 
 A theory is normally never a runtime value. A parameterized carrier may become
-reifiable after concrete instantiation. Static evidence is erased. Dynamic
-evidence requested explicitly by a program may be materialized as a normal
+reifiable after concrete instantiation. Proof evidence is erased. A model
+interface requested explicitly by a program may be materialized as a normal
 runtime dictionary with ordinary representation, ABI, ownership, and drop
-rules.
+rules. The dictionary contains operations and distinguished values, not raw
+proof objects.
 
 ### SEM-CHARTER-EVIDENCE-ERASURE-001 — Static evidence ends before physical planning
 
@@ -106,6 +128,17 @@ identity when it cannot be observed by the running program.
 
 An explicitly dynamic dictionary is not an exception to erasure: it is a
 separately materialized runtime value authorized by semantic evidence.
+
+### SEM-CHARTER-FIRST-ORDER-001 — Schema v1.1 is first-order many-sorted algebra
+
+MasterGraph Schema v1.1 represents first-order many-sorted algebra,
+parameterized value-space constructors, closed propositions, models, theory
+morphisms, and structure-preserving model morphisms. It does not normalize
+dependent families, indexed hom-sorts, general categories, or general functors
+as if they belonged to that first-order fragment.
+
+Such declarations may remain losslessly represented in an importer-specific
+normalized IR with a `SemanticOnly` or precise `Unsupported` disposition.
 
 ## 3. Parameterization and concreteness
 
@@ -156,7 +189,7 @@ representation.
 
 ### SEM-CHARTER-IMPORT-001 — Importability is not executability
 
-Imported knowledge and executable code have separate eligibility statuses.
+Imported knowledge and executable code have separate capability overlays.
 An importer may preserve a declaration, proposition, universe parameter, or
 dependency as semantic-only knowledge even when the physical compiler cannot
 lower it.
@@ -167,8 +200,9 @@ compile-time metadata. An executable lowering requires a concrete supported
 instantiation; unresolved universe polymorphism never becomes runtime data.
 
 Unsupported dependent or higher-order constructions must receive a precise
-`SemanticOnly` or `Unsupported` disposition. They must not be unsoundly
-identified with a simpler executable Loom entity.
+`SemanticOnly` or `Unsupported` support record. They must not be unsoundly
+identified with a simpler executable Loom entity. That support record is not
+part of the declaration's stable mathematical identity.
 
 ## 6. Phase contract
 
@@ -200,4 +234,3 @@ Changes to these charter rules require a versioned semantic decision and a
 conformance update. Implementation expediency, source-syntax convenience, or
 an external proof assistant's ontology is not sufficient reason to weaken a
 boundary silently.
-
