@@ -78,3 +78,7 @@ required-features = ["loomlab-atomic-metric-pilot"]
 [[example]]
 name = "loomlab_b3r_sanitized_policy_frontier"
 required-features = ["loomlab-atomic-metric-pilot"]
+
+[[example]]
+name = "loomlab_b3r_evidence_bundle"
+required-features = ["loomlab-atomic-metric-pilot"]

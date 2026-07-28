@@ -162,9 +162,16 @@ pub struct B3rExecutionAttemptV2 {
     pub requested_workers: u16,
     pub verified_shards_at_start: u32,
     pub new_shards_published: u32,
+    pub retained_shard_count: u32,
+    pub estimated_retained_evidence_bytes: u64,
+    pub peak_instance_shard_bytes: u64,
     pub process_id: u32,
     pub host: String,
     pub target: String,
+    pub toolchain: String,
+    pub started_unix_millis: u128,
+    pub finished_unix_millis: Option<u128>,
+    pub resume_reason: String,
     pub termination: B3rAttemptTerminationV2,
 }
 
@@ -214,6 +221,29 @@ impl B3rEvidenceBundleWriterV2 {
         if stored != manifest || experiment_manifest_hash_v2(&stored) != stored.experiment_hash {
             return Err(B3rEvidenceBundleError::Manifest);
         }
+        Ok(Self {
+            root,
+            manifest,
+            folds,
+            _lock: lock,
+        })
+    }
+
+    pub fn open_scoped(
+        root: impl AsRef<Path>,
+        config: &TspCorpusConfig,
+        ordered_problems: &[StableProblemHash],
+        policies: &[SanitizedDecisionPolicy],
+    ) -> Result<Self, B3rEvidenceBundleError> {
+        let root = root.as_ref().to_path_buf();
+        fs::create_dir_all(root.join("shards")).map_err(|_| B3rEvidenceBundleError::Io)?;
+        fs::create_dir_all(root.join("audits")).map_err(|_| B3rEvidenceBundleError::Io)?;
+        fs::create_dir_all(root.join("attempts")).map_err(|_| B3rEvidenceBundleError::Io)?;
+        let (manifest, folds) =
+            build_b3r_experiment_manifest_scope_v2(config, ordered_problems, policies)?;
+        let lock = EvidenceBundleWriterLock::acquire(root.join("writer.lock"), &manifest)?;
+        quarantine_temporary_files(&root)?;
+        publish_json_immutable(&root.join("experiment-manifest.json"), &manifest)?;
         Ok(Self {
             root,
             manifest,
@@ -275,8 +305,23 @@ impl B3rEvidenceBundleWriterV2 {
         physical: B3rPhysicalEvaluationConfig,
         progress: B3rProgressLog,
     ) -> Result<B3rExecutionProvenance, B3rEvidenceBundleError> {
+        self.evaluate_missing_instance_shards_limited(config, budget, physical, progress, None)
+    }
+
+    pub fn evaluate_missing_instance_shards_limited(
+        &self,
+        config: &TspCorpusConfig,
+        budget: ExecutorBudget,
+        physical: B3rPhysicalEvaluationConfig,
+        progress: B3rProgressLog,
+        maximum_new_shards: Option<usize>,
+    ) -> Result<B3rExecutionProvenance, B3rEvidenceBundleError> {
         let prefix_len = self.verified_instance_prefix()?.len();
-        let problems = self.manifest.ordered_instances[prefix_len..]
+        let remaining = &self.manifest.ordered_instances[prefix_len..];
+        let count = maximum_new_shards
+            .unwrap_or(remaining.len())
+            .min(remaining.len());
+        let problems = remaining[..count]
             .iter()
             .map(|instance| instance.problem)
             .collect::<Vec<_>>();
@@ -288,7 +333,7 @@ impl B3rEvidenceBundleWriterV2 {
                 effective_workers: 0,
             });
         }
-        let policies = sanitized_policies();
+        let policies = resolve_manifest_policies_v2(&self.manifest)?;
         let (_, provenance) = evaluate_sanitized_policy_instance_batches(
             config,
             budget,
@@ -330,6 +375,7 @@ impl B3rEvidenceBundleWriterV2 {
         Ok(provenance)
     }
 
+    /// Implements `impl:LAB-ATOMIC-B3R-RESUMABLE-LEDGER`.
     pub fn publish_instance_shard(
         &self,
         shard: &B3rInstanceShardV2,
@@ -364,24 +410,46 @@ impl B3rEvidenceBundleWriterV2 {
     }
 
     pub fn next_attempt_ordinal(&self) -> Result<u32, B3rEvidenceBundleError> {
-        let count = fs::read_dir(self.root.join("attempts"))
+        let maximum = fs::read_dir(self.root.join("attempts"))
             .map_err(|_| B3rEvidenceBundleError::Io)?
             .filter_map(Result::ok)
-            .filter(|entry| {
-                entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| name.starts_with("attempt-") && name.ends_with(".json"))
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let name = name.to_str()?;
+                name.strip_prefix("attempt-")?.get(..4)?.parse::<u32>().ok()
             })
-            .count();
-        u32::try_from(count + 1).map_err(|_| B3rEvidenceBundleError::Io)
+            .max()
+            .unwrap_or(0);
+        maximum.checked_add(1).ok_or(B3rEvidenceBundleError::Io)
+    }
+
+    pub fn publish_attempt_started(
+        &self,
+        attempt: &B3rExecutionAttemptV2,
+    ) -> Result<(), B3rEvidenceBundleError> {
+        if attempt.experiment_hash != self.manifest.experiment_hash
+            || attempt.termination != B3rAttemptTerminationV2::Running
+            || attempt.finished_unix_millis.is_some()
+        {
+            return Err(B3rEvidenceBundleError::Manifest);
+        }
+        publish_json_immutable(
+            &self.root.join("attempts").join(format!(
+                "attempt-{:04}-started.json",
+                attempt.attempt_ordinal
+            )),
+            attempt,
+        )
     }
 
     pub fn publish_attempt(
         &self,
         attempt: &B3rExecutionAttemptV2,
     ) -> Result<(), B3rEvidenceBundleError> {
-        if attempt.experiment_hash != self.manifest.experiment_hash {
+        if attempt.experiment_hash != self.manifest.experiment_hash
+            || attempt.termination == B3rAttemptTerminationV2::Running
+            || attempt.finished_unix_millis.is_none()
+        {
             return Err(B3rEvidenceBundleError::Manifest);
         }
         publish_json_immutable(
@@ -391,6 +459,27 @@ impl B3rEvidenceBundleWriterV2 {
                 .join(format!("attempt-{:04}.json", attempt.attempt_ordinal)),
             attempt,
         )
+    }
+
+    pub fn memory_telemetry(&self) -> Result<(u32, u64, u64), B3rEvidenceBundleError> {
+        let mut count = 0_u32;
+        let mut total = 0_u64;
+        let mut peak = 0_u64;
+        for entry in
+            fs::read_dir(self.root.join("shards")).map_err(|_| B3rEvidenceBundleError::Io)?
+        {
+            let path = entry.map_err(|_| B3rEvidenceBundleError::Io)?.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("ledger") {
+                continue;
+            }
+            let bytes = fs::metadata(path)
+                .map_err(|_| B3rEvidenceBundleError::Io)?
+                .len();
+            count = count.checked_add(1).ok_or(B3rEvidenceBundleError::Io)?;
+            total = total.checked_add(bytes).ok_or(B3rEvidenceBundleError::Io)?;
+            peak = peak.max(bytes);
+        }
+        Ok((count, total, peak))
     }
 
     fn instance_shard_path(&self, ordinal: u32, problem: StableProblemHash) -> PathBuf {
@@ -437,15 +526,49 @@ impl Drop for EvidenceBundleWriterLock {
     }
 }
 
+/// Implements `impl:LAB-ATOMIC-B3R-EVIDENCE-MANIFEST`.
 pub fn build_b3r_experiment_manifest_v2(
     config: &TspCorpusConfig,
+) -> Result<(B3rExperimentManifestV2, DiscoveryFoldManifest), B3rEvidenceBundleError> {
+    let corpus = load_for_induction(config, CorpusPartition::Discovery)
+        .map_err(|_| B3rEvidenceBundleError::Manifest)?;
+    let policies = sanitized_policies();
+    let problems = corpus
+        .instances
+        .iter()
+        .map(|instance| instance.problem_hash)
+        .collect::<Vec<_>>();
+    build_b3r_experiment_manifest_scope_v2(config, &problems, &policies)
+}
+
+pub fn build_b3r_experiment_manifest_scope_v2(
+    config: &TspCorpusConfig,
+    ordered_problems: &[StableProblemHash],
+    policies: &[SanitizedDecisionPolicy],
 ) -> Result<(B3rExperimentManifestV2, DiscoveryFoldManifest), B3rEvidenceBundleError> {
     let corpus = load_for_induction(config, CorpusPartition::Discovery)
         .map_err(|_| B3rEvidenceBundleError::Manifest)?;
     let folds =
         build_discovery_fold_manifest(config).map_err(|_| B3rEvidenceBundleError::Manifest)?;
     let grammar = sanitized_grammar_manifest();
-    let policies = sanitized_policies();
+    let by_problem = corpus
+        .instances
+        .iter()
+        .map(|instance| (instance.problem_hash, instance))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    if policies.is_empty()
+        || ordered_problems.is_empty()
+        || ordered_problems
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            != ordered_problems.len()
+        || ordered_problems
+            .iter()
+            .any(|problem| !by_problem.contains_key(problem))
+    {
+        return Err(B3rEvidenceBundleError::Manifest);
+    }
     let mut manifest = B3rExperimentManifestV2 {
         schema_version: B3R_EVIDENCE_BUNDLE_SCHEMA_V2,
         grammar_manifest_hash: grammar.manifest_hash,
@@ -456,13 +579,12 @@ pub fn build_b3r_experiment_manifest_v2(
         quality_profile_hash: grammar.selection_profile.stable_hash,
         executor_semantics_id: b3r_executor_semantics_id(),
         work_contract_id: b3r_work_contract_id(),
-        ordered_instances: corpus
-            .instances
+        ordered_instances: ordered_problems
             .iter()
             .enumerate()
-            .map(|(ordinal, instance)| B3rManifestInstanceV2 {
+            .map(|(ordinal, problem)| B3rManifestInstanceV2 {
                 ordinal: u32::try_from(ordinal).expect("bounded discovery corpus"),
-                problem: instance.problem_hash,
+                problem: *problem,
             })
             .collect::<Vec<_>>()
             .into_boxed_slice(),
@@ -478,6 +600,30 @@ pub fn build_b3r_experiment_manifest_v2(
     };
     manifest.experiment_hash = experiment_manifest_hash_v2(&manifest);
     Ok((manifest, folds))
+}
+
+pub(crate) fn resolve_manifest_policies_v2(
+    manifest: &B3rExperimentManifestV2,
+) -> Result<Vec<SanitizedDecisionPolicy>, B3rEvidenceBundleError> {
+    let mut catalog = std::collections::BTreeMap::new();
+    for policy in sanitized_policies() {
+        let fingerprint = policy
+            .fingerprint()
+            .map_err(|_| B3rEvidenceBundleError::Manifest)?;
+        if catalog.insert(fingerprint, policy).is_some() {
+            return Err(B3rEvidenceBundleError::Manifest);
+        }
+    }
+    manifest
+        .ordered_policies
+        .iter()
+        .map(|fingerprint| {
+            catalog
+                .get(fingerprint)
+                .cloned()
+                .ok_or(B3rEvidenceBundleError::Manifest)
+        })
+        .collect()
 }
 
 pub fn wrap_sanitized_run_v2(
@@ -787,18 +933,60 @@ pub fn experiment_manifest_hash_v2(manifest: &B3rExperimentManifestV2) -> Stable
     StableB3rExperimentHash(hash.finish())
 }
 
-fn canonical_json_hash(
+pub(crate) fn canonical_json_hash(
     domain: &'static str,
     value: &serde_json::Value,
 ) -> Result<crate::loomlab::fingerprint::StableFingerprint, B3rEvidenceBundleError> {
-    let bytes = serde_json::to_vec(value).map_err(|_| B3rEvidenceBundleError::Serialization)?;
     let mut hash = writer(domain);
-    hash.write_u64(bytes.len() as u64);
-    hash.write_str(std::str::from_utf8(&bytes).map_err(|_| B3rEvidenceBundleError::Serialization)?);
+    write_canonical_json_value(&mut hash, value)?;
     Ok(hash.finish())
 }
 
-fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, B3rEvidenceBundleError> {
+fn write_canonical_json_value(
+    hash: &mut crate::loomlab::fingerprint::StableHashWriter,
+    value: &serde_json::Value,
+) -> Result<(), B3rEvidenceBundleError> {
+    match value {
+        serde_json::Value::Null => hash.write_u8(0),
+        serde_json::Value::Bool(value) => {
+            hash.write_u8(1);
+            hash.write_u8(u8::from(*value));
+        }
+        serde_json::Value::Number(value) => {
+            hash.write_u8(2);
+            hash.write_str(&value.to_string());
+        }
+        serde_json::Value::String(value) => {
+            hash.write_u8(3);
+            hash.write_str(value);
+        }
+        serde_json::Value::Array(values) => {
+            hash.write_u8(4);
+            hash.write_u64(values.len() as u64);
+            for value in values {
+                write_canonical_json_value(hash, value)?;
+            }
+        }
+        serde_json::Value::Object(values) => {
+            hash.write_u8(5);
+            hash.write_u64(values.len() as u64);
+            let mut keys = values.keys().collect::<Vec<_>>();
+            keys.sort_unstable();
+            for key in keys {
+                hash.write_str(key);
+                write_canonical_json_value(
+                    hash,
+                    values
+                        .get(key)
+                        .ok_or(B3rEvidenceBundleError::Serialization)?,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, B3rEvidenceBundleError> {
     let mut bytes = Vec::new();
     File::open(path)
         .map_err(|_| B3rEvidenceBundleError::Io)?
@@ -807,7 +995,10 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, B3rEvidenceBundleErr
     serde_json::from_slice(&bytes).map_err(|_| B3rEvidenceBundleError::Serialization)
 }
 
-fn publish_json_immutable<T>(path: &Path, value: &T) -> Result<(), B3rEvidenceBundleError>
+pub(crate) fn publish_json_immutable<T>(
+    path: &Path,
+    value: &T,
+) -> Result<(), B3rEvidenceBundleError>
 where
     T: Serialize + DeserializeOwned + PartialEq,
 {
@@ -1014,6 +1205,27 @@ mod tests {
         assert!(matches!(
             writer.verified_instance_prefix(),
             Err(B3rEvidenceBundleError::InvalidPublishedShard)
+        ));
+        drop(writer);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn b3r_v2_resume_rejects_a_noncontiguous_published_shard_set() {
+        let root = test_directory("b3r-v2-shard-gap");
+        let _ = fs::remove_dir_all(&root);
+        let writer = synthetic_writer(&root, 2);
+        let second = build_instance_shard_v2(
+            &writer.manifest,
+            1,
+            writer.manifest.ordered_instances[1].problem,
+            Box::new([]),
+        )
+        .unwrap();
+        writer.publish_instance_shard(&second).unwrap();
+        assert!(matches!(
+            writer.verified_instance_prefix(),
+            Err(B3rEvidenceBundleError::NonContiguousShardSequence)
         ));
         drop(writer);
         fs::remove_dir_all(root).unwrap();

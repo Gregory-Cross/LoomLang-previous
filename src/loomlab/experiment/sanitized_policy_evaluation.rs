@@ -42,6 +42,24 @@ impl B3rProgressLog {
         if self.enabled {
             eprintln!("B3R_PROGRESS phase={phase} completed={completed} total={total}");
             let _ = std::io::stderr().flush();
+            if let Ok(path) = std::env::var("LOOMLAB_B3R_PROGRESS_PATH")
+                && let Ok(mut file) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+            {
+                let event = serde_json::json!({
+                    "phase": phase,
+                    "completed": completed,
+                    "total": total,
+                });
+                let _ = serde_json::to_writer(&mut file, &event);
+                let _ = file.write_all(b"\n");
+                let _ = file.flush();
+                if phase.ends_with("completed") || phase.contains("shutdown") {
+                    let _ = file.sync_data();
+                }
+            }
         }
     }
 }

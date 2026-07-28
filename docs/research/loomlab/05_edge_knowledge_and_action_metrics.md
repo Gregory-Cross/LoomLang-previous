@@ -231,3 +231,30 @@ records, allowing independent reaggregation to reject any field tampering.
 Rational-like B3r values are reduced at construction and use an explicit
 `NoObservations` variant; historical B3/B3.5/B2d aggregate encodings remain
 unchanged.
+
+### Resumable evidence bundle v2
+
+The exhaustive B3r result is a directory of immutable, canonical evidence
+rather than one all-or-nothing JSON document. An experiment manifest binds the
+unchanged grammar, deployable registry and contracts, discovery corpus and
+folds, quality profile, executor and work semantics, and the complete ordered
+instance and policy identities. Physical worker, host, time, memory, and resume
+data are recorded per attempt outside that semantic identity.
+
+One OS-backed writer lock admits exactly one publishing process. The coordinator
+evaluates one complete instance-by-policy batch, validates and orders it, writes
+a same-directory temporary shard with `create_new`, flushes and synchronizes it,
+reopens and independently verifies it, and finally renames it to an immutable
+ledger. Missing shards may be recomputed. Invalid published shards, duplicate
+ordinals, stale experiment identities, and non-contiguous shard sequences fail
+closed. A restart reconstructs compact checked accumulators by streaming the
+contiguous verified prefix, so a crash loses at most the active instance batch.
+
+After all instance ledgers verify, the coordinator reconstructs fold and global
+aggregates, QualityFirstV1 held-out baselines, and both Pareto frontiers. Required
+relabeling audits are published as independently resumable per-policy ledgers.
+The checker distrusts the summary and certificates: it streams the run ledgers
+in canonical order and recomputes every aggregate, baseline, frontier,
+certificate, audit root, and semantic bundle root. `complete-manifest.json` is
+published last and is the sole accepted-result marker; an incomplete directory
+is resumable evidence only.
