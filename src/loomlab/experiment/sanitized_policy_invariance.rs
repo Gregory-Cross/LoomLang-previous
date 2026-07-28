@@ -6,9 +6,9 @@ use crate::loomlab::atomic_metric::{
     admissible_actions, apply_transition, execute_single_trajectory,
 };
 use crate::loomlab::experiment::{
-    RepresentationEquivariance, compare_representatives, cycles_equivalent, inverse_map_tour,
-    permute_matrix, relabeling_suite, trace_actions_equivariant, trace_preorders_equivariant,
-    verify_isomorphism,
+    B3rProgressLog, RepresentationEquivariance, compare_representatives, cycles_equivalent,
+    inverse_map_tour, permute_matrix, relabeling_suite, trace_actions_equivariant,
+    trace_preorders_equivariant, verify_isomorphism,
 };
 use crate::loomlab::fingerprint::{
     StablePolicyFingerprint, StablePolicyInvarianceAuditHash, StableProblemHash, semantic_identity,
@@ -92,6 +92,20 @@ pub fn audit_sanitized_policy_invariance(
     budget: ExecutorBudget,
     policies: &[SanitizedDecisionPolicy],
 ) -> Result<Box<[FinalPolicyInvarianceAudit]>, SanitizedInvarianceError> {
+    audit_sanitized_policy_invariance_with_progress(
+        config,
+        budget,
+        policies,
+        B3rProgressLog::silent(),
+    )
+}
+
+pub fn audit_sanitized_policy_invariance_with_progress(
+    config: &TspCorpusConfig,
+    budget: ExecutorBudget,
+    policies: &[SanitizedDecisionPolicy],
+    progress: B3rProgressLog,
+) -> Result<Box<[FinalPolicyInvarianceAudit]>, SanitizedInvarianceError> {
     if config.profile != CorpusProfile::StructuralExtremesV2 {
         return Err(SanitizedInvarianceError::Corpus);
     }
@@ -129,7 +143,8 @@ pub fn audit_sanitized_policy_invariance(
         })
         .collect::<Result<std::collections::BTreeMap<_, _>, SanitizedInvarianceError>>()?;
 
-    for corpus_instance in corpus.instances.iter() {
+    progress.emit("invariance.started", 0, corpus.instances.len());
+    for (instance_index, corpus_instance) in corpus.instances.iter().enumerate() {
         let original = TspExecutorInstance::new(corpus_instance.instance.matrix.clone())
             .map_err(|_| SanitizedInvarianceError::Execution)?;
         let original_mst = DeterministicSelectedMinimumSpanningTree::current_prim(&original)
@@ -204,6 +219,11 @@ pub fn audit_sanitized_policy_invariance(
                 }
             }
         }
+        progress.emit(
+            "invariance.instance_completed",
+            instance_index + 1,
+            corpus.instances.len(),
+        );
     }
 
     let expected_cases = u64::try_from(corpus.instances.len() * 5)
@@ -227,6 +247,11 @@ pub fn audit_sanitized_policy_invariance(
         result.validation = validation.into_boxed_slice();
         result.audit_hash = invariance_hash(result);
     }
+    progress.emit(
+        "invariance.completed",
+        corpus.instances.len(),
+        corpus.instances.len(),
+    );
     Ok(results.into_values().collect::<Vec<_>>().into_boxed_slice())
 }
 

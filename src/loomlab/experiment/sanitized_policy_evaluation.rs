@@ -16,10 +16,35 @@ use crate::loomlab::metrics::{ExactRegret, WorkUnits};
 use crate::loomlab::tsp::{CorpusPartition, CorpusProfile, TspCorpusConfig, load_for_induction};
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::{Arc, Mutex, mpsc};
 
 pub const B3R_PINNED_PHYSICAL_WORKERS: usize = 16;
+
+/// Operational progress only. These events never enter policy identities,
+/// deterministic work, certificates, report hashes, or corpus semantics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct B3rProgressLog {
+    enabled: bool,
+}
+
+impl B3rProgressLog {
+    pub const fn silent() -> Self {
+        Self { enabled: false }
+    }
+
+    pub const fn stderr() -> Self {
+        Self { enabled: true }
+    }
+
+    pub fn emit(self, phase: &'static str, completed: usize, total: usize) {
+        if self.enabled {
+            eprintln!("B3R_PROGRESS phase={phase} completed={completed} total={total}");
+            let _ = std::io::stderr().flush();
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct B3rPhysicalEvaluationConfig {
@@ -227,7 +252,56 @@ pub fn evaluate_sanitized_policies_with_physical_config(
     ),
     SanitizedPolicyEvaluationError,
 > {
-    evaluate_sanitized_policies_selected(config, budget, policies, physical, None)
+    evaluate_sanitized_policies_selected(
+        config,
+        budget,
+        policies,
+        physical,
+        None,
+        B3rProgressLog::silent(),
+    )
+}
+
+pub fn evaluate_sanitized_policies_with_progress(
+    config: &TspCorpusConfig,
+    budget: ExecutorBudget,
+    policies: &[SanitizedDecisionPolicy],
+    physical: B3rPhysicalEvaluationConfig,
+    progress: B3rProgressLog,
+) -> Result<
+    (
+        DiscoveryFoldManifest,
+        Box<[SanitizedPolicyEvaluation]>,
+        B3rExecutionProvenance,
+    ),
+    SanitizedPolicyEvaluationError,
+> {
+    evaluate_sanitized_policies_selected(config, budget, policies, physical, None, progress)
+}
+
+pub fn evaluate_sanitized_policies_on_selected_problems(
+    config: &TspCorpusConfig,
+    budget: ExecutorBudget,
+    policies: &[SanitizedDecisionPolicy],
+    physical: B3rPhysicalEvaluationConfig,
+    selected_problems: &std::collections::BTreeSet<StableProblemHash>,
+    progress: B3rProgressLog,
+) -> Result<
+    (
+        DiscoveryFoldManifest,
+        Box<[SanitizedPolicyEvaluation]>,
+        B3rExecutionProvenance,
+    ),
+    SanitizedPolicyEvaluationError,
+> {
+    evaluate_sanitized_policies_selected(
+        config,
+        budget,
+        policies,
+        physical,
+        Some(selected_problems),
+        progress,
+    )
 }
 
 fn evaluate_sanitized_policies_selected(
@@ -236,6 +310,7 @@ fn evaluate_sanitized_policies_selected(
     policies: &[SanitizedDecisionPolicy],
     physical: B3rPhysicalEvaluationConfig,
     selected_problems: Option<&std::collections::BTreeSet<StableProblemHash>>,
+    progress: B3rProgressLog,
 ) -> Result<
     (
         DiscoveryFoldManifest,
@@ -255,6 +330,18 @@ fn evaluate_sanitized_policies_selected(
     }
     let corpus = load_for_induction(config, CorpusPartition::Discovery)
         .map_err(|_| SanitizedPolicyEvaluationError::Corpus)?;
+    let selected_instance_count = corpus
+        .instances
+        .iter()
+        .filter(|instance| {
+            selected_problems.is_none_or(|selected| selected.contains(&instance.problem_hash))
+        })
+        .count();
+    progress.emit(
+        "evaluation.corpus_loaded",
+        selected_instance_count,
+        selected_instance_count,
+    );
     let manifest = build_discovery_fold_manifest(config)
         .map_err(|_| SanitizedPolicyEvaluationError::Corpus)?;
     let mut accumulators = policies
@@ -276,6 +363,11 @@ fn evaluate_sanitized_policies_selected(
     }
 
     let effective_workers = physical.workers.get().min(policies.len());
+    progress.emit(
+        "evaluation.pool_started",
+        effective_workers,
+        effective_workers,
+    );
     std::thread::scope(|scope| -> Result<(), SanitizedPolicyEvaluationError> {
         let (job_sender, job_receiver) = mpsc::channel::<EvaluationJob>();
         let job_receiver = Arc::new(Mutex::new(job_receiver));
@@ -316,12 +408,18 @@ fn evaluate_sanitized_policies_selected(
         }
         drop(result_sender);
 
+        let mut completed_instances = 0_usize;
         for corpus_instance in corpus.instances.iter() {
             if selected_problems
                 .is_some_and(|selected| !selected.contains(&corpus_instance.problem_hash))
             {
                 continue;
             }
+            progress.emit(
+                "evaluation.instance_started",
+                completed_instances,
+                selected_instance_count,
+            );
             let instance = Arc::new(
                 TspExecutorInstance::new(corpus_instance.instance.matrix.clone())
                     .map_err(|_| SanitizedPolicyEvaluationError::Execution)?,
@@ -374,33 +472,55 @@ fn evaluate_sanitized_policies_selected(
                     .runs
                     .push(run);
             }
+            completed_instances = completed_instances
+                .checked_add(1)
+                .ok_or(SanitizedPolicyEvaluationError::Overflow)?;
+            progress.emit(
+                "evaluation.instance_completed",
+                completed_instances,
+                selected_instance_count,
+            );
         }
+        progress.emit("evaluation.pool_shutdown_started", 0, effective_workers);
         drop(job_sender);
-        for worker in workers {
+        for (index, worker) in workers.into_iter().enumerate() {
             worker
                 .join()
                 .map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
+            progress.emit("evaluation.worker_joined", index + 1, effective_workers);
         }
+        progress.emit(
+            "evaluation.pool_shutdown_completed",
+            effective_workers,
+            effective_workers,
+        );
         Ok(())
     })?;
 
+    progress.emit("evaluation.aggregation_started", 0, policies.len());
     let mut evaluations = policies
         .iter()
-        .map(|policy| {
+        .enumerate()
+        .map(|(index, policy)| {
             let fingerprint = policy
                 .fingerprint()
                 .map_err(|_| SanitizedPolicyEvaluationError::Policy)?;
-            aggregate_policy(
+            let evaluation = aggregate_policy(
                 policy.clone(),
                 fingerprint,
                 accumulators
                     .remove(&fingerprint)
                     .ok_or(SanitizedPolicyEvaluationError::Policy)?
                     .runs,
-            )
+            )?;
+            if index + 1 == policies.len() || (index + 1) % 25 == 0 {
+                progress.emit("evaluation.policy_aggregated", index + 1, policies.len());
+            }
+            Ok(evaluation)
         })
         .collect::<Result<Vec<_>, _>>()?;
     evaluations.sort_unstable_by_key(|evaluation| evaluation.policy_fingerprint);
+    progress.emit("evaluation.completed", evaluations.len(), policies.len());
     Ok((
         manifest,
         evaluations.into_boxed_slice(),
@@ -1317,6 +1437,7 @@ mod tests {
                     workers: NonZeroUsize::new(workers).unwrap(),
                 },
                 Some(&selected),
+                B3rProgressLog::silent(),
             )
             .unwrap()
             .1

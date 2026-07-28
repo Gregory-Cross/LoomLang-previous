@@ -1,12 +1,14 @@
 use crate::loomlab::atomic_metric::{
-    PolicyEvaluationCacheMode, PolicyGrammarManifest, SanitizedDecisionPolicy,
-    sanitized_grammar_manifest,
+    AtomicMetricKey, MetricDirection, MetricTerm, PolicyEvaluationCacheMode, PolicyGrammarManifest,
+    SanitizedDecisionPolicy, SanitizedMetricTerm, sanitized_grammar_manifest,
 };
 use crate::loomlab::experiment::{
-    B3rExecutionProvenance, DiscoveryFoldManifest, DynamicExactRegretAggregate, ExactCountRatio,
-    FinalPolicyInvarianceAudit, FoldId, SanitizedFoldEvaluation, SanitizedPolicyAggregate,
-    SanitizedPolicyEvaluation, SanitizedPolicyEvaluationError, audit_sanitized_policy_invariance,
-    compare_exact_regret_aggregates, compare_ratio, evaluate_complete_sanitized_grammar,
+    B3rExecutionProvenance, B3rPhysicalEvaluationConfig, B3rProgressLog, DiscoveryFoldManifest,
+    DynamicExactRegretAggregate, ExactCountRatio, FinalPolicyInvarianceAudit, FoldId,
+    SanitizedFoldEvaluation, SanitizedPolicyAggregate, SanitizedPolicyEvaluation,
+    SanitizedPolicyEvaluationError, audit_sanitized_policy_invariance_with_progress,
+    compare_exact_regret_aggregates, compare_ratio,
+    evaluate_sanitized_policies_on_selected_problems, evaluate_sanitized_policies_with_progress,
     reaggregate_sanitized,
 };
 use crate::loomlab::fingerprint::{
@@ -17,7 +19,9 @@ use crate::loomlab::fingerprint::{
     writer,
 };
 use crate::loomlab::metrics::{ExactRegret, WorkUnits};
-use crate::loomlab::tsp::TspCorpusConfig;
+use crate::loomlab::tsp::{
+    CorpusPartition, TspCorpusConfig, TspInstanceFamily, load_for_induction,
+};
 use serde::Serialize;
 use std::cmp::Ordering;
 
@@ -118,6 +122,21 @@ pub struct B3rPolicyReport {
     pub invariance_audits: Box<[FinalPolicyInvarianceAudit]>,
     pub certificates: Box<[SanitizedPolicyEvaluationCertificate]>,
     pub review_outcome: B3rReviewOutcome,
+    pub execution_provenance: B3rExecutionProvenance,
+    pub report_hash: StableSanitizedReportHash,
+}
+
+/// Non-scientific coordinator exercise. It is intentionally a distinct type
+/// and hash domain and cannot be mistaken for an accepted B3r policy report.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct B3rCoordinatorSmokeReport {
+    pub schema_version: u32,
+    pub non_scientific_smoke: bool,
+    pub selected_problem_count: u32,
+    pub policy_count: u32,
+    pub evaluations: Box<[SanitizedPolicyEvaluation]>,
+    pub exploratory_frontier: Box<[SanitizedPolicyParetoPoint]>,
+    pub certificates: Box<[SanitizedPolicyEvaluationCertificate]>,
     pub execution_provenance: B3rExecutionProvenance,
     pub report_hash: StableSanitizedReportHash,
 }
@@ -234,8 +253,30 @@ pub fn build_b3r_policy_report(
     config: &TspCorpusConfig,
     budget: crate::loomlab::atomic_metric::ExecutorBudget,
 ) -> Result<B3rPolicyReport, SanitizedPolicyEvaluationError> {
-    let (folds, evaluations, provenance) = evaluate_complete_sanitized_grammar(config, budget)?;
-    build_b3r_report_from_evaluations(config, budget, folds, evaluations, provenance)
+    build_b3r_policy_report_with_progress(config, budget, B3rProgressLog::silent())
+}
+
+pub fn build_b3r_policy_report_with_progress(
+    config: &TspCorpusConfig,
+    budget: crate::loomlab::atomic_metric::ExecutorBudget,
+    progress: B3rProgressLog,
+) -> Result<B3rPolicyReport, SanitizedPolicyEvaluationError> {
+    let policies = crate::loomlab::atomic_metric::sanitized_policies();
+    let (folds, evaluations, provenance) = evaluate_sanitized_policies_with_progress(
+        config,
+        budget,
+        &policies,
+        B3rPhysicalEvaluationConfig::pinned(),
+        progress,
+    )?;
+    build_b3r_report_from_evaluations_with_progress(
+        config,
+        budget,
+        folds,
+        evaluations,
+        provenance,
+        progress,
+    )
 }
 
 pub fn build_b3r_report_from_evaluations(
@@ -244,6 +285,24 @@ pub fn build_b3r_report_from_evaluations(
     folds: DiscoveryFoldManifest,
     evaluations: Box<[SanitizedPolicyEvaluation]>,
     provenance: B3rExecutionProvenance,
+) -> Result<B3rPolicyReport, SanitizedPolicyEvaluationError> {
+    build_b3r_report_from_evaluations_with_progress(
+        config,
+        budget,
+        folds,
+        evaluations,
+        provenance,
+        B3rProgressLog::silent(),
+    )
+}
+
+pub fn build_b3r_report_from_evaluations_with_progress(
+    config: &TspCorpusConfig,
+    budget: crate::loomlab::atomic_metric::ExecutorBudget,
+    folds: DiscoveryFoldManifest,
+    evaluations: Box<[SanitizedPolicyEvaluation]>,
+    provenance: B3rExecutionProvenance,
+    progress: B3rProgressLog,
 ) -> Result<B3rPolicyReport, SanitizedPolicyEvaluationError> {
     let grammar = sanitized_grammar_manifest();
     if evaluations.len() != grammar.policy_count as usize {
@@ -257,6 +316,7 @@ pub fn build_b3r_report_from_evaluations(
         .iter()
         .filter(|evaluation| matches!(evaluation.policy, SanitizedDecisionPolicy::Single { .. }))
         .collect::<Vec<_>>();
+    progress.emit("report.frontier_started", 0, evaluations.len());
     let held_out_baselines = std::array::from_fn(|fold| {
         held_out_selection(
             &singles,
@@ -308,14 +368,30 @@ pub fn build_b3r_report_from_evaluations(
             quality_cmp(&training_vector(left, None), &training_vector(right, None))
         })
         .map(|evaluation| evaluation.policy_fingerprint);
+    progress.emit(
+        "report.frontier_completed",
+        evaluations.len(),
+        evaluations.len(),
+    );
+    progress.emit("report.certificates_started", 0, evaluations.len());
     let certificates = evaluations
         .iter()
         .map(|evaluation| sanitized_policy_certificate(evaluation, &grammar, &folds))
         .collect::<Vec<_>>();
-    for (certificate, evaluation) in certificates.iter().zip(evaluations.iter()) {
+    for (index, (certificate, evaluation)) in
+        certificates.iter().zip(evaluations.iter()).enumerate()
+    {
         check_sanitized_policy_certificate(certificate, evaluation, &grammar, &folds)
             .map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
+        if (index + 1) % 25 == 0 || index + 1 == evaluations.len() {
+            progress.emit("report.certificate_checked", index + 1, evaluations.len());
+        }
     }
+    progress.emit(
+        "report.certificates_completed",
+        evaluations.len(),
+        evaluations.len(),
+    );
     let best_single = singles
         .iter()
         .copied()
@@ -331,8 +407,13 @@ pub fn build_b3r_report_from_evaluations(
         audited_policies.push(best_single.policy.clone());
     }
     audited_policies.sort_by_key(|policy| policy.fingerprint().expect("validated policy"));
-    let invariance_audits = audit_sanitized_policy_invariance(config, budget, &audited_policies)
-        .map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
+    let invariance_audits = audit_sanitized_policy_invariance_with_progress(
+        config,
+        budget,
+        &audited_policies,
+        progress,
+    )
+    .map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
     let aggregate_better_pair = evaluations.iter().any(|candidate| {
         matches!(
             candidate.policy,
@@ -370,6 +451,7 @@ pub fn build_b3r_report_from_evaluations(
             robustness: robustness[&evaluation.policy_fingerprint].clone(),
         })
         .collect::<Vec<_>>();
+    progress.emit("report.assembly_started", 0, 1);
     let mut report = B3rPolicyReport {
         schema_version: 1,
         grammar,
@@ -391,9 +473,159 @@ pub fn build_b3r_report_from_evaluations(
     };
     report.report_hash =
         report_hash(&report).map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
+    progress.emit("report.verification_started", 0, 1);
     verify_b3r_report(&report, &evaluations)
         .map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
+    progress.emit("report.verification_completed", 1, 1);
     Ok(report)
+}
+
+/// Exercises pool shutdown, sequential aggregation, Pareto construction,
+/// certificate checking, and report hashing without evaluating the full B3r
+/// grammar or producing a scientific result.
+pub fn build_b3r_coordinator_smoke_report(
+    config: &TspCorpusConfig,
+    budget: crate::loomlab::atomic_metric::ExecutorBudget,
+    physical: B3rPhysicalEvaluationConfig,
+    progress: B3rProgressLog,
+) -> Result<B3rCoordinatorSmokeReport, SanitizedPolicyEvaluationError> {
+    let corpus = load_for_induction(config, CorpusPartition::Discovery)
+        .map_err(|_| SanitizedPolicyEvaluationError::Corpus)?;
+    let instances = &corpus.instances;
+    let selected = TspInstanceFamily::ALL
+        .into_iter()
+        .flat_map(|family| {
+            [6_usize, 10_usize]
+                .into_iter()
+                .filter_map(move |city_count| {
+                    instances
+                        .iter()
+                        .find(|instance| {
+                            instance.family == family && instance.city_count == city_count
+                        })
+                        .map(|instance| instance.problem_hash)
+                })
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    if selected.len() != 10 {
+        return Err(SanitizedPolicyEvaluationError::Corpus);
+    }
+    let candidate = smoke_term(AtomicMetricKey::CandidateEdgeWeight);
+    let mst = smoke_term(AtomicMetricKey::SelectedMstReplacementSlack);
+    let endpoint = smoke_term(AtomicMetricKey::EndpointIncidentRankWorst);
+    let policies = vec![
+        SanitizedDecisionPolicy::AllTied,
+        SanitizedDecisionPolicy::Single { term: candidate },
+        SanitizedDecisionPolicy::Single { term: mst },
+        SanitizedDecisionPolicy::Single { term: endpoint },
+        SanitizedDecisionPolicy::Lexicographic2 {
+            primary: mst,
+            secondary: endpoint,
+        },
+        SanitizedDecisionPolicy::Lexicographic2 {
+            primary: endpoint,
+            secondary: mst,
+        },
+    ];
+    let (folds, evaluations, provenance) = evaluate_sanitized_policies_on_selected_problems(
+        config, budget, &policies, physical, &selected, progress,
+    )?;
+    progress.emit("smoke.frontier_started", 0, evaluations.len());
+    let exploratory_frontier = pareto(&evaluations)
+        .into_iter()
+        .map(pareto_point)
+        .collect::<Vec<_>>()
+        .into_boxed_slice();
+    progress.emit(
+        "smoke.frontier_completed",
+        evaluations.len(),
+        evaluations.len(),
+    );
+    let grammar = sanitized_grammar_manifest();
+    let certificates = evaluations
+        .iter()
+        .map(|evaluation| sanitized_policy_certificate(evaluation, &grammar, &folds))
+        .collect::<Vec<_>>();
+    for (index, (certificate, evaluation)) in
+        certificates.iter().zip(evaluations.iter()).enumerate()
+    {
+        check_sanitized_policy_certificate(certificate, evaluation, &grammar, &folds)
+            .map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
+        progress.emit("smoke.certificate_checked", index + 1, evaluations.len());
+    }
+    let mut report = B3rCoordinatorSmokeReport {
+        schema_version: 1,
+        non_scientific_smoke: true,
+        selected_problem_count: selected.len() as u32,
+        policy_count: policies.len() as u32,
+        evaluations,
+        exploratory_frontier,
+        certificates: certificates.into_boxed_slice(),
+        execution_provenance: provenance,
+        report_hash: StableSanitizedReportHash(semantic_identity(
+            "loom.lab.atomic.b3r-coordinator-smoke",
+            "pending",
+        )),
+    };
+    report.report_hash = coordinator_smoke_hash(&report)?;
+    verify_b3r_coordinator_smoke_report(&report, &folds)?;
+    progress.emit("smoke.verification_completed", 1, 1);
+    Ok(report)
+}
+
+pub fn verify_b3r_coordinator_smoke_report(
+    report: &B3rCoordinatorSmokeReport,
+    folds: &DiscoveryFoldManifest,
+) -> Result<(), SanitizedPolicyEvaluationError> {
+    if !report.non_scientific_smoke
+        || report.policy_count as usize != report.evaluations.len()
+        || report.certificates.len() != report.evaluations.len()
+        || report.report_hash != coordinator_smoke_hash(report)?
+    {
+        return Err(SanitizedPolicyEvaluationError::Execution);
+    }
+    let grammar = sanitized_grammar_manifest();
+    for (certificate, evaluation) in report.certificates.iter().zip(report.evaluations.iter()) {
+        check_sanitized_policy_certificate(certificate, evaluation, &grammar, folds)
+            .map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
+    }
+    let expected = pareto(&report.evaluations)
+        .into_iter()
+        .map(pareto_point)
+        .collect::<Vec<_>>()
+        .into_boxed_slice();
+    if expected != report.exploratory_frontier {
+        return Err(SanitizedPolicyEvaluationError::Execution);
+    }
+    Ok(())
+}
+
+fn smoke_term(key: AtomicMetricKey) -> SanitizedMetricTerm {
+    SanitizedMetricTerm::from_term(MetricTerm::new(key, MetricDirection::Minimize))
+        .expect("smoke terms are deployable")
+}
+
+fn coordinator_smoke_hash(
+    report: &B3rCoordinatorSmokeReport,
+) -> Result<StableSanitizedReportHash, SanitizedPolicyEvaluationError> {
+    let mut canonical = report.clone();
+    canonical.report_hash = StableSanitizedReportHash(semantic_identity(
+        "loom.lab.atomic.b3r-coordinator-smoke-v1",
+        "pending",
+    ));
+    canonical.execution_provenance = B3rExecutionProvenance {
+        schedule_version: 0,
+        requested_workers: 0,
+        effective_workers: 0,
+    };
+    let bytes =
+        serde_json::to_vec(&canonical).map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
+    let mut hash = writer("loom.lab.atomic.b3r-coordinator-smoke-v1");
+    hash.write_u64(bytes.len() as u64);
+    hash.write_str(
+        std::str::from_utf8(&bytes).map_err(|_| SanitizedPolicyEvaluationError::Execution)?,
+    );
+    Ok(StableSanitizedReportHash(hash.finish()))
 }
 
 pub fn verify_b3r_report(
@@ -746,5 +978,59 @@ mod tests {
             MetricDirection::Minimize,
         );
         assert!(SanitizedMetricTerm::from_term(raw).is_err());
+    }
+
+    #[test]
+    fn b3r_coordinator_smoke_exits_and_publishes_atomically() {
+        let config = TspCorpusConfig::structural_extremes_v2();
+        let budget = crate::loomlab::atomic_metric::ExecutorBudget {
+            max_states_expanded: 20,
+            max_admissible_actions_measured: 10_000_000,
+            max_metric_work: WorkUnits(1_000_000_000),
+            max_frontier_states: 1,
+            wall_clock_timeout: None,
+        };
+        let report = build_b3r_coordinator_smoke_report(
+            &config,
+            budget,
+            B3rPhysicalEvaluationConfig {
+                schedule_version: 1,
+                workers: std::num::NonZeroUsize::new(2).unwrap(),
+            },
+            B3rProgressLog::silent(),
+        )
+        .unwrap();
+        assert!(report.non_scientific_smoke);
+        assert_eq!(report.selected_problem_count, 10);
+        assert_eq!(report.policy_count, 6);
+        assert_eq!(report.certificates.len(), report.evaluations.len());
+        assert!(!report.exploratory_frontier.is_empty());
+
+        let directory = std::env::temp_dir().join(format!(
+            "loomlab-b3r-coordinator-smoke-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let output = directory.join("report.json");
+        let _ = std::fs::remove_file(&output);
+        crate::loomlab::experiment::publish_b3r_json_atomically(
+            &output,
+            &report,
+            B3rProgressLog::silent(),
+        )
+        .unwrap();
+        crate::loomlab::experiment::publish_b3r_json_atomically(
+            &output,
+            &report,
+            B3rProgressLog::silent(),
+        )
+        .unwrap();
+        assert!(output.is_file());
+        assert_eq!(
+            std::fs::read(&output).unwrap(),
+            format!("{}\n", serde_json::to_string_pretty(&report).unwrap()).as_bytes()
+        );
+        std::fs::remove_file(output).unwrap();
+        std::fs::remove_dir(directory).unwrap();
     }
 }

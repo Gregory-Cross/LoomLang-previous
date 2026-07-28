@@ -1,3 +1,5 @@
+#[cfg(feature = "loomlab-atomic-metric-pilot")]
+pub mod b3r_publication;
 pub mod decision;
 #[cfg(feature = "loomlab-atomic-metric-pilot")]
 pub mod dynamic_metric_report;
@@ -28,6 +30,8 @@ pub mod symmetric_metric_audit;
 #[cfg(feature = "loomlab-atomic-metric-pilot")]
 pub mod symmetry_audit;
 
+#[cfg(feature = "loomlab-atomic-metric-pilot")]
+pub use b3r_publication::*;
 pub use decision::*;
 #[cfg(feature = "loomlab-atomic-metric-pilot")]
 pub use dynamic_metric_report::*;

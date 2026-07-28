@@ -2076,3 +2076,16 @@ tests = [
     "exact_count_ratio_is_canonical_and_distinguishes_no_observations",
     "exact_regret_aggregates_are_stored_in_reduced_canonical_form",
 ]
+
+[[requirement]]
+id = "LAB-ATOMIC-B3R-COORDINATOR-001"
+title = "B3r reports expose coordinator progress and publish complete verified JSON atomically"
+severity = "critical"
+enforced = true
+spec = "docs/research/loomlab/05_edge_knowledge_and_action_metrics.md#b3r-deterministic-evaluation-and-certificate-boundary"
+implementations = ["impl:LAB-ATOMIC-B3R-COORDINATOR-PUBLICATION"]
+validators = ["impl:LAB-ATOMIC-B3R-SANITIZED-CERTIFICATE"]
+tests = [
+    "atomic_publication_accepts_identical_output_and_rejects_mismatch",
+    "b3r_coordinator_smoke_exits_and_publishes_atomically",
+]
