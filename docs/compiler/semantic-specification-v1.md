@@ -1,10 +1,10 @@
-# Loom Semantic Kernel Specification v1
+# Loom Semantic Kernel Specification v1.1
 
 Status: **normative semantic specification; conformance varies by requirement**  
 Depends on:
 
-- [Loom Semantic Charter v1](semantic-charter-v1.md)
-- [MasterGraph Schema v1](mastergraph-schema-v1.md)
+- [Loom Semantic Charter v1.1](semantic-charter-v1.md)
+- [MasterGraph Schema v1.1](mastergraph-schema-v1.md)
 
 This document defines the semantic kernel that Loom's compiler phases and
 knowledge importers must preserve. It is not a surface-language reference and
@@ -30,13 +30,35 @@ representations.
 
 ### SEM-IDENTITY-001 — Persisted identity is canonical semantic content
 
-Persisted semantic identity consists of a domain-separated stable key and a
-canonical content fingerprint as defined by MasterGraph Schema v1. Arena IDs,
-insertion order, local paths, source spans, and target data do not participate.
+Persisted semantic identity consists of a stable declaration key and a separate
+canonical semantic-content fingerprint as defined by MasterGraph Schema v1.1.
+Arena IDs, insertion order, local paths, source spans, and target data do not
+participate.
 
 Semantic equality must not be inferred from compatible physical layouts or
 equal source spelling. Imported entities additionally require compatible
 qualified provenance.
+
+### SEM-DECLARATION-IDENTITY-001 — Declaration identity preserves source identity
+
+A stable declaration key names one qualified declaration from one structured
+source artifact under one normalization contract. Independently declared
+entities remain distinct even when their normalized mathematical content is
+equal.
+
+### SEM-CONTENT-EQUIVALENCE-001 — Content equality does not merge declarations
+
+A semantic-content fingerprint supports deduplication diagnostics and
+candidate equivalence checks. Equal content fingerprints do not merge stable
+declaration keys. Linking declarations requires an explicit definitional,
+propositional, or isomorphism witness.
+
+### SEM-IDENTITY-CAPABILITY-SEPARATION-001 — Compiler capability is an overlay
+
+Current import support, executable lowering support, compiler capability
+version, and implicit-resolution policy do not participate in mathematical
+identity. A compiler upgrade may change a support overlay without changing the
+declaration key or semantic-content fingerprint.
 
 ### SEM-UNIVERSE-001 — Universe metadata is static
 
@@ -46,12 +68,66 @@ components. An unresolved universe expression is admissible for semantic-only
 knowledge but blocks executable lowering until a supported concrete
 instantiation exists.
 
+### SEM-UNIVERSE-IMAX-001 — Universe expressions preserve Lean `imax`
+
+Persisted universe syntax admits `Zero`, parameters, successor, binary `Max`,
+and binary `IMax`. `IMax` is not rewritten to `Max`; it carries Lean's
+impredicative function-space behavior when the codomain is `Prop`.
+
+### SEM-UNIVERSE-NONCUMULATIVE-001 — Lean universe checking is non-cumulative
+
+An imported `Sort u` is not silently accepted as `Sort v` merely because
+`u < v`. `Max` and `IMax` remain ordered binary syntax unless a versioned
+normalization contract explicitly authorizes a canonical rewrite.
+
+### SEM-UNIVERSE-CLOSED-IMPORT-001 — Persisted universes contain no metavariables
+
+Every universe metavariable introduced during Lean elaboration must be solved
+before a declaration is persisted. Each universe binder records whether it was
+explicitly declared or inferred. Universe expressions remain static metadata.
+
 ### SEM-VALUE-EXPR-001 — Value-space expressions are structural
 
-Schema v1 admits concrete spaces, sort parameters, constructor applications,
+Schema v1.1 admits concrete spaces, value-space parameters, constructor applications,
 finite products, finite coproducts, exponentials, and unit. Expression
 association is semantic: `(A × B) × C` and `A × (B × C)` are not identical
 expressions merely because a later representation could flatten them.
+
+### SEM-STRUCTURAL-ASSOCIATION-001 — Structural constructors preserve binary trees
+
+Product and coproduct expressions are binary. `(A × B) × C` and
+`A × (B × C)` have different stable structural identities. Proposition
+conjunction is likewise binary in Schema v1.1. Associativity may be expressed
+through an explicit witnessed isomorphism or proposition, never by silently
+flattening the syntax tree.
+
+### SEM-CANONICAL-COLLECTION-001 — Every sequence declares collection semantics
+
+Every variable-length field declares whether it is `Ordered`, a
+`CanonicalSet`, or a `CanonicalMultiset`. Binder lists, operation arguments,
+and theory members by ordinal are ordered. Direct dependency edges are
+canonical sets. Serialization must not sort, flatten, deduplicate, or
+reassociate a field without that field's declared collection contract.
+
+## 1.1 Semantic equality
+
+### SEM-EQUALITY-STRATA-001 — Equality kinds are not interchangeable
+
+Loom distinguishes identical declarations, definitional equality under a
+versioned contract, propositionally evidenced equality, and explicit
+isomorphism. Physical representation equivalence remains outside MasterGraph.
+
+### SEM-DEFINITIONAL-EQUALITY-001 — Definitional equality is contract-bound
+
+Definitional equality records the normalization contract and external kernel
+version that authorize it. Stable keys are computed from canonical elaborated
+syntax, not by invoking arbitrary Lean reduction during hashing.
+
+### SEM-ISOMORPHISM-NOT-IDENTITY-001 — Isomorphism does not collapse structure
+
+An explicit isomorphism permits transport and authorized rewrites but does not
+make its endpoints identical. Categorical associators relate the two binary
+product trees without erasing their association.
 
 ## 2. Parameterized value-space constructors
 
@@ -78,8 +154,10 @@ lawful `Vector` map is additional structure.
 ### SEM-MORPHISM-001 — Morphisms have exact semantic signatures
 
 Every morphism has one exact domain and codomain value-space expression.
-Composition `outer ∘ inner` is valid only when the codomain of `inner` equals
-the domain of `outer` under admitted semantic equality.
+Composition `outer ∘ inner` is valid only when the codomain of `inner` is
+identical or definitionally equal to the domain of `outer` under the phase's
+declared normalization contract. Propositional equality or isomorphism
+requires an explicit transport morphism.
 
 Source binding names and physical component counts are not part of morphism
 identity. A morphism schema may remain parameterized in `CatGraph`; a morphism
@@ -272,7 +350,7 @@ component layout.
 
 ### SEM-RUNTIME-REIFIABILITY-001 — Reifiability is explicit and monotone by phase
 
-Every MasterGraph entity has an explicit `RuntimeReifiability`. A `Never`
+Every MasterGraph entity has an explicit `SemanticReifiability`. A `Never`
 entity cannot become a runtime value. An `AfterConcreteInstantiation` entity
 may become `ConcreteRuntimeValue` only through a validated specialization.
 
@@ -287,6 +365,15 @@ evidence provenance but prohibits executable lowering. `Executable` still
 requires successful concrete specialization and representation
 classification. `Unsupported` records a stable diagnostic reason and creates
 no approximate executable entity.
+
+Import support is a compiler-capability overlay keyed by declaration and
+capability version. It is not canonical mathematical content.
+
+### SEM-RESOLUTION-POLICY-OVERLAY-001 — Canonical model choice is contextual policy
+
+Whether a model participates in implicit lookup is recorded in a resolution
+policy overlay keyed by model declaration and scope/build policy. It is not
+part of the model's stable mathematical content.
 
 ## 10. Effects, failure, and partiality
 
@@ -454,8 +541,19 @@ fails closed.
 | --- | --- |
 | `SEM-VALUE-SPACE-001` | value-space meaning |
 | `SEM-IDENTITY-001` | stable semantic identity |
+| `SEM-DECLARATION-IDENTITY-001` | source-qualified declaration identity |
+| `SEM-CONTENT-EQUIVALENCE-001` | content equivalence without merging |
+| `SEM-IDENTITY-CAPABILITY-SEPARATION-001` | capability overlays |
 | `SEM-UNIVERSE-001` | static universe metadata |
+| `SEM-UNIVERSE-IMAX-001` | Lean `imax` preservation |
+| `SEM-UNIVERSE-NONCUMULATIVE-001` | non-cumulative universes |
+| `SEM-UNIVERSE-CLOSED-IMPORT-001` | closed imported universe expressions |
 | `SEM-VALUE-EXPR-001` | structural value-space expressions |
+| `SEM-STRUCTURAL-ASSOCIATION-001` | binary structural association |
+| `SEM-CANONICAL-COLLECTION-001` | sequence collection semantics |
+| `SEM-EQUALITY-STRATA-001` | semantic equality kinds |
+| `SEM-DEFINITIONAL-EQUALITY-001` | contract-bound definitional equality |
+| `SEM-ISOMORPHISM-NOT-IDENTITY-001` | isomorphism versus identity |
 | `SEM-CONSTRUCTOR-001` | constructor application |
 | `SEM-CONSTRUCTOR-NOT-FUNCTOR-001` | no implicit functor action |
 | `SEM-MORPHISM-001` | exact morphism signatures |
@@ -480,6 +578,7 @@ fails closed.
 | `SEM-VECTOR-CONCRETION-001` | concrete vector elements |
 | `SEM-RUNTIME-REIFIABILITY-001` | explicit reifiability |
 | `SEM-IMPORT-EXECUTION-SEPARATION-001` | import versus execution |
+| `SEM-RESOLUTION-POLICY-OVERLAY-001` | contextual implicit-model policy |
 | `SEM-EFFECT-001` | observable effect identity |
 | `SEM-PARTIALITY-001` | explicit failure semantics |
 | `SEM-OPTIMIZATION-AUTHORITY-001` | operational rewrite authority |
@@ -498,4 +597,3 @@ fails closed.
 | `SEM-FAIL-CLOSED-001` | fail-closed semantics |
 | `SEM-PROVENANCE-001` | stable import provenance |
 | `SEM-MASTERGRAPH-TRANSACTION-001` | atomic graph updates |
-
