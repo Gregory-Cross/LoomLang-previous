@@ -182,6 +182,13 @@ pub struct SanitizedPolicyEvaluation {
     pub runs: Box<[SanitizedPolicyRunResult]>,
 }
 
+pub struct SanitizedPolicyInstanceBatch {
+    pub manifest_ordinal: u32,
+    pub problem: StableProblemHash,
+    pub fold: FoldId,
+    pub ordered_runs: Box<[(StablePolicyFingerprint, SanitizedPolicyRunResult)]>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SanitizedPolicyEvaluationError {
     #[error("B3r may load only the structural-v2 discovery corpus")]
@@ -302,6 +309,194 @@ pub fn evaluate_sanitized_policies_on_selected_problems(
         Some(selected_problems),
         progress,
     )
+}
+
+/// Maps one complete, policy-ordered instance batch at a time through one
+/// evaluation-local worker pool. The coordinator callback runs sequentially
+/// and must finish before the next instance is scheduled.
+pub fn evaluate_sanitized_policy_instance_batches<F>(
+    config: &TspCorpusConfig,
+    budget: ExecutorBudget,
+    policies: &[SanitizedDecisionPolicy],
+    physical: B3rPhysicalEvaluationConfig,
+    first_manifest_ordinal: u32,
+    ordered_problems: &[StableProblemHash],
+    progress: B3rProgressLog,
+    mut publish_batch: F,
+) -> Result<(DiscoveryFoldManifest, B3rExecutionProvenance), SanitizedPolicyEvaluationError>
+where
+    F: FnMut(SanitizedPolicyInstanceBatch) -> Result<(), SanitizedPolicyEvaluationError>,
+{
+    if config.profile != CorpusProfile::StructuralExtremesV2 {
+        return Err(SanitizedPolicyEvaluationError::Corpus);
+    }
+    if budget.wall_clock_timeout.is_some() {
+        return Err(SanitizedPolicyEvaluationError::NonDeterministicBudget);
+    }
+    if policies.is_empty() || ordered_problems.is_empty() {
+        return Err(SanitizedPolicyEvaluationError::Policy);
+    }
+    let corpus = load_for_induction(config, CorpusPartition::Discovery)
+        .map_err(|_| SanitizedPolicyEvaluationError::Corpus)?;
+    let by_problem = corpus
+        .instances
+        .iter()
+        .map(|instance| (instance.problem_hash, instance))
+        .collect::<BTreeMap<_, _>>();
+    if ordered_problems
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        != ordered_problems.len()
+        || ordered_problems
+            .iter()
+            .any(|problem| !by_problem.contains_key(problem))
+    {
+        return Err(SanitizedPolicyEvaluationError::Corpus);
+    }
+    for policy in policies {
+        policy
+            .validate()
+            .map_err(|_| SanitizedPolicyEvaluationError::Policy)?;
+    }
+    let manifest = build_discovery_fold_manifest(config)
+        .map_err(|_| SanitizedPolicyEvaluationError::Corpus)?;
+    let effective_workers = physical.workers.get().min(policies.len());
+    progress.emit("ledger.pool_started", effective_workers, effective_workers);
+    std::thread::scope(|scope| -> Result<(), SanitizedPolicyEvaluationError> {
+        let (job_sender, job_receiver) = mpsc::channel::<EvaluationJob>();
+        let job_receiver = Arc::new(Mutex::new(job_receiver));
+        let (result_sender, result_receiver) = mpsc::channel();
+        let mut workers = Vec::with_capacity(effective_workers);
+        for _ in 0..effective_workers {
+            let jobs = Arc::clone(&job_receiver);
+            let results = result_sender.clone();
+            workers.push(scope.spawn(move || {
+                loop {
+                    let job = match jobs.lock() {
+                        Ok(receiver) => receiver.recv(),
+                        Err(_) => return,
+                    };
+                    let Ok(job) = job else { return };
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        job.policy
+                            .fingerprint()
+                            .map_err(|_| SanitizedPolicyEvaluationError::Policy)
+                            .and_then(|fingerprint| {
+                                evaluate_run(
+                                    job.problem,
+                                    job.fold,
+                                    &job.instance,
+                                    &*job.evaluator,
+                                    &job.policy,
+                                    job.budget,
+                                )
+                                .map(|run| (fingerprint, run))
+                            })
+                    }))
+                    .unwrap_or(Err(SanitizedPolicyEvaluationError::Execution));
+                    if results.send((job.policy_index, result)).is_err() {
+                        return;
+                    }
+                }
+            }));
+        }
+        drop(result_sender);
+        for (ordinal, problem) in ordered_problems.iter().copied().enumerate() {
+            progress.emit("ledger.instance_started", ordinal, ordered_problems.len());
+            let corpus_instance = by_problem
+                .get(&problem)
+                .ok_or(SanitizedPolicyEvaluationError::Corpus)?;
+            let instance = Arc::new(
+                TspExecutorInstance::new(corpus_instance.instance.matrix.clone())
+                    .map_err(|_| SanitizedPolicyEvaluationError::Execution)?,
+            );
+            let fold = manifest
+                .fold_for(problem)
+                .ok_or(SanitizedPolicyEvaluationError::Corpus)?;
+            let evaluator = Arc::new(
+                EnumeratedOptimalCompletionEvaluator::build(&instance)
+                    .map_err(|_| SanitizedPolicyEvaluationError::Oracle)?,
+            );
+            for (policy_index, policy) in policies.iter().enumerate() {
+                job_sender
+                    .send(EvaluationJob {
+                        policy_index,
+                        problem,
+                        fold,
+                        instance: Arc::clone(&instance),
+                        evaluator: Arc::clone(&evaluator),
+                        policy: policy.clone(),
+                        budget,
+                    })
+                    .map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
+            }
+            let mut ordered = vec![None; policies.len()];
+            let mut first_error = None;
+            for _ in 0..policies.len() {
+                let (index, result) = result_receiver
+                    .recv()
+                    .map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
+                if index >= ordered.len() || ordered[index].is_some() {
+                    first_error.get_or_insert(SanitizedPolicyEvaluationError::Execution);
+                    continue;
+                }
+                match result {
+                    Ok(value) => ordered[index] = Some(value),
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
+                }
+            }
+            if let Some(error) = first_error {
+                return Err(error);
+            }
+            publish_batch(SanitizedPolicyInstanceBatch {
+                manifest_ordinal: first_manifest_ordinal
+                    .checked_add(
+                        u32::try_from(ordinal)
+                            .map_err(|_| SanitizedPolicyEvaluationError::Overflow)?,
+                    )
+                    .ok_or(SanitizedPolicyEvaluationError::Overflow)?,
+                problem,
+                fold,
+                ordered_runs: ordered
+                    .into_iter()
+                    .map(|run| run.ok_or(SanitizedPolicyEvaluationError::Execution))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into_boxed_slice(),
+            })?;
+            progress.emit(
+                "ledger.instance_completed",
+                ordinal + 1,
+                ordered_problems.len(),
+            );
+        }
+        progress.emit("ledger.pool_shutdown_started", 0, effective_workers);
+        drop(job_sender);
+        for (index, worker) in workers.into_iter().enumerate() {
+            worker
+                .join()
+                .map_err(|_| SanitizedPolicyEvaluationError::Execution)?;
+            progress.emit("ledger.worker_joined", index + 1, effective_workers);
+        }
+        progress.emit(
+            "ledger.pool_shutdown_completed",
+            effective_workers,
+            effective_workers,
+        );
+        Ok(())
+    })?;
+    Ok((
+        manifest,
+        B3rExecutionProvenance {
+            schedule_version: physical.schedule_version,
+            requested_workers: u16::try_from(physical.workers.get())
+                .map_err(|_| SanitizedPolicyEvaluationError::Overflow)?,
+            effective_workers: u16::try_from(effective_workers)
+                .map_err(|_| SanitizedPolicyEvaluationError::Overflow)?,
+        },
+    ))
 }
 
 fn evaluate_sanitized_policies_selected(
