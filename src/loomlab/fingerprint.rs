@@ -1,12 +1,14 @@
 //! Versioned, domain-separated LoomLab identities.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const LOOMLAB_REPRESENTATION_FINGERPRINT_VERSION: u32 = 1;
 
 macro_rules! stable_identity {
     ($name:ident) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+        #[derive(
+            Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+        )]
         pub struct $name(pub StableFingerprint);
 
         impl $name {
@@ -17,7 +19,7 @@ macro_rules! stable_identity {
     };
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct StableFingerprint(pub [u64; 4]);
 
 impl StableFingerprint {
@@ -85,6 +87,15 @@ stable_identity!(StableSanitizedReportHash);
 stable_identity!(StableExecutorSemanticsId);
 stable_identity!(StableWorkContractId);
 stable_identity!(StableDecisionTraceFingerprint);
+stable_identity!(StableB3rExperimentHash);
+stable_identity!(StableB3rInstanceShardHash);
+stable_identity!(StableB3rPolicyAuditHash);
+stable_identity!(StableB3rRunRecordHash);
+stable_identity!(StableB3rLedgerRoot);
+stable_identity!(StableB3rSummaryHash);
+stable_identity!(StableB3rCertificateRoot);
+stable_identity!(StableB3rSemanticBundleRoot);
+stable_identity!(StableB3rCompleteManifestHash);
 
 pub fn semantic_identity(domain: &'static str, name: &str) -> StableFingerprint {
     let mut writer = StableHashWriter::new(domain);
