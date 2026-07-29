@@ -1,4 +1,5 @@
 //! Canonical concrete-model construction and exact first-order substitution.
+//! Traceability: impl:SEM-MODEL-TOTALITY-001.
 
 use crate::canonical::{
     CanonicalDomain, CanonicalEncodingError, CanonicalWriter, Sha256V1, StableDigestAlgorithm,

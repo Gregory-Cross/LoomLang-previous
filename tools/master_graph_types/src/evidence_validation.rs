@@ -1,4 +1,9 @@
 //! Independent finite-certificate replay and certified-model materialization.
+//!
+//! Traceability: impl:SEM-MODEL-EVIDENCE-001,
+//! impl:SEM-EVIDENCE-VERIFICATION-METHOD-001, impl:SEM-EVIDENCE-TRUST-BASE-001,
+//! impl:SEM-EVIDENCE-ASSUMPTIONS-001, impl:SEM-EVIDENCE-ERASURE-001.
+//! Independent replay: impl:SEM-MASTERGRAPH-CERTIFIED-MODEL-VALIDATOR.
 
 use crate::canonical::{
     CanonicalDomain, CanonicalEncodingError, CanonicalReader, CanonicalWriter, Sha256V1,

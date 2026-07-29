@@ -2833,3 +2833,83 @@ tests = [
     "stale_theory_commit_is_rejected_without_overwrite",
     "invalid_theory_aborts_without_publishing_children",
 ]
+
+[[requirement]]
+id = "SEM-MODEL-TOTALITY-001"
+title = "Concrete algebraic models are exact total interpretations"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/semantic-specification-v1.md#sem-model-totality-001-a-model-is-a-complete-compatible-interpretation"
+implementations = ["impl:SEM-MODEL-TOTALITY-001"]
+validators = ["impl:SEM-MASTERGRAPH-CERTIFIED-MODEL-VALIDATOR"]
+tests = ["incomplete_or_incompatible_models_fail_before_publication", "bool_and_semigroup_commits_queries_and_round_trips_canonically"]
+
+[[requirement]]
+id = "SEM-MODEL-EVIDENCE-001"
+title = "Law evidence binds the exact model-instantiated proposition"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/semantic-specification-v1.md#sem-model-evidence-001-evidence-discharges-the-interpreted-law"
+implementations = ["impl:SEM-MODEL-EVIDENCE-001"]
+validators = ["impl:SEM-MASTERGRAPH-CERTIFIED-MODEL-VALIDATOR"]
+tests = ["tampered_model_evidence_and_edges_are_rejected_by_replay", "evidence_policy_and_certificate_failures_are_structured"]
+
+[[requirement]]
+id = "SEM-MODEL-RESOLUTION-001"
+title = "Implicit model resolution is unique and evidence-policy-bound"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/semantic-specification-v1.md#sem-model-resolution-001-implicit-resolution-is-unique-and-policy-bound"
+implementations = ["impl:SEM-MODEL-RESOLUTION-001"]
+validators = ["impl:SEM-MASTERGRAPH-CERTIFIED-MODEL-VALIDATOR"]
+tests = ["resolution_overlay_is_separate_exact_and_fail_closed", "ambiguous_canonical_models_are_rejected"]
+
+[[requirement]]
+id = "SEM-EVIDENCE-QUALITY-001"
+title = "Evidence verification quality is represented structurally"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/semantic-specification-v1.md#sem-evidence-quality-001-evidence-quality-is-structured"
+implementations = ["impl:SEM-EVIDENCE-QUALITY-001"]
+validators = ["impl:SEM-MASTERGRAPH-CERTIFIED-MODEL-VALIDATOR"]
+tests = ["evidence_policy_and_certificate_failures_are_structured"]
+
+[[requirement]]
+id = "SEM-EVIDENCE-VERIFICATION-METHOD-001"
+title = "Loom certificate evidence records its exact verification method"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/semantic-specification-v1.md#sem-evidence-verification-method-001-verification-method-is-exact"
+implementations = ["impl:SEM-EVIDENCE-VERIFICATION-METHOD-001", "impl:SEM-EVIDENCE-TRUST-BASE-001"]
+validators = ["impl:SEM-MASTERGRAPH-CERTIFIED-MODEL-VALIDATOR"]
+tests = ["finite_bool_associativity_certificate_replays_all_eight_rows", "certificate_row_order_result_and_binding_tampering_fail_closed"]
+
+[[requirement]]
+id = "SEM-EVIDENCE-ASSUMPTIONS-001"
+title = "Evidence assumptions are explicit and policy checked"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/semantic-specification-v1.md#sem-evidence-assumptions-001-assumption-dependencies-are-explicit"
+implementations = ["impl:SEM-EVIDENCE-ASSUMPTIONS-001"]
+validators = ["impl:SEM-MASTERGRAPH-CERTIFIED-MODEL-VALIDATOR"]
+tests = ["evidence_policy_and_certificate_failures_are_structured", "resolution_overlay_is_separate_exact_and_fail_closed"]
+
+[[requirement]]
+id = "SEM-EVIDENCE-ERASURE-001"
+title = "Static model evidence is explicitly runtime erased"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/semantic-specification-v1.md#sem-evidence-erasure-001-static-evidence-has-no-runtime-representation"
+implementations = ["impl:SEM-EVIDENCE-ERASURE-001"]
+validators = ["impl:SEM-MASTERGRAPH-CERTIFIED-MODEL-VALIDATOR"]
+tests = ["bool_and_semigroup_commits_queries_and_round_trips_canonically"]
+
+[[requirement]]
+id = "SEM-RESOLUTION-POLICY-OVERLAY-001"
+title = "Resolution policy has a separate non-mathematical root"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/semantic-specification-v1.md#sem-resolution-policy-overlay-001-canonical-model-choice-is-contextual-policy"
+implementations = ["impl:SEM-RESOLUTION-POLICY-OVERLAY-001"]
+validators = ["impl:SEM-MASTERGRAPH-CERTIFIED-MODEL-VALIDATOR"]
+tests = ["model_construction_order_source_identity_and_policy_are_separated", "resolution_overlay_is_separate_exact_and_fail_closed"]
