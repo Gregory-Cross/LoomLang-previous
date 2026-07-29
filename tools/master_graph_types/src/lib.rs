@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 
 pub mod canonical;
 pub mod identity;
+pub mod model;
+mod model_validation;
 pub mod snapshot;
 pub mod theory;
 mod theory_validation;
@@ -23,6 +25,8 @@ pub use identity::{
     StableSourceArtifactKey, StructuredName, StructuredNameSegment, TermExpr, content_fingerprint,
     declaration_group_key, declaration_key, source_artifact_key,
 };
+pub use model::*;
+pub use model_validation::ModelValidationError;
 pub use snapshot::{
     DeclarationRecordInput, Graph, MasterGraphSnapshot, SnapshotCompatibility,
     SnapshotValidationError, StableSnapshotIndexes, StoredDeclaration, StoredDeclarationGroup,

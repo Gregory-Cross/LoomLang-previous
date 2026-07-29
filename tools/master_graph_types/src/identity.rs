@@ -121,6 +121,8 @@ pub enum SemanticDeclarationDomain {
     Proposition = 4,
     DeclarationGroup = 5,
     AlgebraicTheory = 6,
+    AlgebraicModel = 7,
+    Evidence = 8,
 }
 
 impl SemanticDeclarationDomain {
