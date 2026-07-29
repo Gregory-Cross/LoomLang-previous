@@ -96,7 +96,7 @@ incremental fingerprint implementation.
 | Charter invariant | Status | Current source, test, or explicit gap |
 | --- | --- | --- |
 | `SEM-CHARTER-VALUE-SPACE-001` | Partially implemented | `StructureGraph`, categorical signatures, and representation IDs are distinct compiler concepts, but there is no implemented MasterGraph value-space ontology. |
-| `SEM-CHARTER-MASTERGRAPH-001` | Planned | The current MasterGraph types crate is a placeholder. Target-independent Schema v1.2 nodes, typed edges, stable keys, and validation are not implemented. |
+| `SEM-CHARTER-MASTERGRAPH-001` | Partially implemented | MG1 provides canonical identities, immutable snapshots, and atomic publication; MG2 adds target-independent first-order theory bundles and independently reconstructed typed edges. Models, evidence, and the remaining schema arenas are deferred. |
 | `SEM-CHARTER-CONSTRUCTOR-001` | Implemented | Collection carrier identity and the separately registered vector functor model demonstrate that parameterized carrier construction does not imply functor evidence. General constructor schema support remains narrower than the charter. |
 | `SEM-CHARTER-EQUALITY-001` | Partially implemented | Semantic signatures distinguish identities and the compiler uses explicit compatibility/evidence checks, but MasterGraph equality strata and witnessed semantic isomorphisms are not implemented. |
 | `SEM-CHARTER-IDENTITY-001` | Partially implemented | Several subsystems distinguish stable fingerprints from local IDs. The declaration-key/content-fingerprint split and recursive declaration-group keys are planned. |
@@ -123,7 +123,7 @@ incremental fingerprint implementation.
 | `SEM-DECLARATION-IDENTITY-001` | Planned | No structured cross-snapshot declaration key or source-artifact identity is implemented. |
 | `SEM-CONTENT-EQUIVALENCE-001` | Planned | No independent normalized mathematical-content fingerprint or equivalence index exists in MasterGraph. |
 | `SEM-IDENTITY-CAPABILITY-SEPARATION-001` | Partially implemented | Current feature gates and support checks remain outside semantic identities, but no versioned MasterGraph support overlay exists. |
-| `SEM-UNIVERSE-001` | Planned | No universe-expression or universe-parameter entity exists in current semantic source. |
+| `SEM-UNIVERSE-001` | Implemented | MG2 stores owner-relative universe parameters and exact `Zero`, parameter, successor, `Max`, and `IMax` expressions as static semantic metadata. |
 | `SEM-UNIVERSE-IMAX-001` | Planned | No Lean `imax` expression or canonical universe encoder exists. |
 | `SEM-UNIVERSE-NONCUMULATIVE-001` | Planned | The importer does not yet validate Lean's non-cumulative universe constraints. |
 | `SEM-UNIVERSE-CLOSED-IMPORT-001` | Planned | No import boundary rejects unresolved universe metavariables. |
@@ -161,12 +161,12 @@ incremental fingerprint implementation.
 
 | Requirement | Status | Current source, test, or explicit gap |
 | --- | --- | --- |
-| `SEM-THEORY-001` | Partially implemented | `AlgebraicTheory` records sort count, operations, and law names. Universe parameters, relation symbols, quantified propositions, provenance, and stable MasterGraph identity are absent. |
+| `SEM-THEORY-001` | Partially implemented | MG2 implements stable atomic theory bundles with universes, sorts, operations, propositions, laws, provenance identity, canonical hashing, and typed edges. Relations, theory parameters, and extensions remain deferred. |
 | `SEM-VALUE-SPACE-PARAMETER-001` | Partially implemented | Compiler-local carrier applications carry ordered parameters, but no stable MasterGraph `ValueSpaceParameterId` category exists. |
 | `SEM-THEORY-PARAMETER-001` | Planned | Theory parameters distinct from carrier sorts are not represented. |
-| `SEM-THEORY-SORT-001` | Partially implemented | The evidence registry uses numbered sorts, but they have no typed stable MasterGraph identity or universe metadata. |
-| `SEM-OPERATION-001` | Partially implemented | `TheoryOperation` is distinct from `ResolvedOperation`, and a model selects a primitive, function, or constant. Signatures currently use compiler-local concrete structures rather than Schema v1.2 value-space expressions. |
-| `SEM-OPERATION-ARITY-001` | Partially implemented | Current operations preserve compiler-local argument counts and signatures; source curried/tupled convention is not imported or hashed. |
+| `SEM-THEORY-SORT-001` | Implemented | MG2 theory sorts have typed snapshot-local IDs, owner-relative stable keys, dense ordinals, and exact universe metadata. |
+| `SEM-OPERATION-001` | Partially implemented | MG2 implements uninterpreted first-order operation symbols over theory sorts and unit. Constructor applications and theory parameters remain deferred. |
+| `SEM-OPERATION-ARITY-001` | Implemented | MG2 hashes authoritative algebraic arity and source application convention, and recursively checks every term application against exact argument count and semantic sorts. |
 | `SEM-OPERATION-CATEGORICAL-REALIZATION-001` | Partially implemented | Categorical argument structure is explicit in compiled programs, but no theory-operation-to-associated-product derivation is validated. |
 | `SEM-RELATION-001` | Planned | No normalized distinction among `RelationSymbol`, computable predicate, and decidability evidence exists in current compiler semantic records. |
 | `SEM-THEORY-MORPHISM-001` | Planned | No complete sort/operation/relation/law mapping entity exists. |
@@ -174,16 +174,16 @@ incremental fingerprint implementation.
 | `SEM-THEORY-FLATTENING-001` | Planned | There is no derived inherited-view index or origin-preservation validator. |
 | `SEM-THEORY-MORPHISM-VARIANCE-001` | Planned | No implemented theory-morphism or contravariant model-reduct convention exists. |
 | `SEM-THEORY-EXTENSION-COHERENCE-001` | Planned | No imported inheritance-diamond validator or coherence witness exists. |
-| `SEM-LAW-001` | Partially implemented | `TheoryLaw` correctly states that a law is never lowered as a nullary Boolean, and per-law evidence is tested. It stores only a theorem name, not variables or proposition terms. |
-| `SEM-PROPOSITION-CLOSED-001` | Planned | No proposition arena, binder validator, or closed-term check exists. |
-| `SEM-LAW-QUANTIFICATION-001` | Planned | The authoritative `ForAll` proposition representation is not implemented. |
-| `SEM-PROPOSITION-DEPENDENCY-001` | Planned | There is no proposition arena or dependency graph. Imported theorem dependency edges are not implemented. |
+| `SEM-LAW-001` | Implemented | MG2 laws name one closed proposition and explicitly defer evidence discharge to the later model/evidence milestone. |
+| `SEM-PROPOSITION-CLOSED-001` | Implemented | MG2 validates persisted propositions at depth zero, rejects unbound De Bruijn variables, and recursively enforces exact term sorts. |
+| `SEM-LAW-QUANTIFICATION-001` | Implemented | MG2 stores quantification only in the proposition expression; laws carry no duplicate binder list. |
+| `SEM-PROPOSITION-DEPENDENCY-001` | Implemented | MG2 reconstructs canonical direct and closure dependency indexes from proposition terms and owning theory signatures and rejects tampering. |
 | `SEM-PROPOSITION-FIRST-ORDER-COMPLETE-001` | Planned | The full reviewed first-order connective grammar is not implemented. |
 | `SEM-NEGATION-NORMALIZATION-001` | Planned | No proposition normalizer canonicalizes negation to implication-to-false. |
 | `SEM-PROPOSITION-FAMILY-001` | Planned | No universe/value/term-parameterized proposition-family arena exists. |
 | `SEM-EVIDENCE-SCHEMA-001` | Planned | Generic proof declarations and evidence-schema instantiation are absent. |
-| `SEM-ALPHA-EQUIVALENCE-001` | Planned | No proposition-content hasher proves binder-name irrelevance. |
-| `SEM-BOUND-VARIABLE-CANONICALIZATION-001` | Planned | No de Bruijn canonicalizer or batched-binder scope validator exists. |
+| `SEM-ALPHA-EQUIVALENCE-001` | Implemented | MG2 proposition fingerprints omit binder display names; the Semigroup crucible proves alpha-renaming invariance. |
+| `SEM-BOUND-VARIABLE-CANONICALIZATION-001` | Implemented | MG2 encodes bound variables as explicit little-endian `u32` De Bruijn indices and validates nearest-binder batched scope. |
 
 ### Models and evidence
 
@@ -215,9 +215,9 @@ incremental fingerprint implementation.
 | `SEM-VECTOR-CONCRETION-001` | Partially implemented | The baseline implements concrete `Vector<I64>` and exact carrier identity. Classifier-derived `VectorElementLayout` and direct-product coverage exist in isolated commits `2985ff8`/`658d754` but are not merged into this baseline; managed elements remain planned. |
 | `SEM-DECLARATION-GROUP-001` | Planned | No normalized mutual-declaration group entity or group-level hashing exists. |
 | `SEM-RECURSIVE-IDENTITY-001` | Planned | Recursive members have no persisted group-key-plus-ordinal identity. |
-| `SEM-OWNED-DECLARATION-BUNDLE-001` | Planned | Theory-owned members do not yet use owner-relative persistent keys. |
+| `SEM-OWNED-DECLARATION-BUNDLE-001` | Implemented | MG2 hashes a theory and its children as one bundle, using theory key, child-domain tag, and dense canonical ordinal without recursive key dependence. |
 | `SEM-STABLE-HASH-CYCLE-001` | Planned | No SCC condensation or model-core/certification identity split is implemented. |
-| `SEM-SCHEMA-FIRST-ORDER-BOUNDARY-001` | Planned | No MasterGraph transaction validator enforces the reviewed first-order many-sorted subset. |
+| `SEM-SCHEMA-FIRST-ORDER-BOUNDARY-001` | Partially implemented | MG2 enforces the controlled many-sorted operation/equality/quantifier subset. Relations, morphism applications, and semantic-only import dispositions remain deferred. |
 | `SEM-INDEXED-SORT-DEFERRED-001` | Planned | Imported indexed/dependent sorts have no lossless deferral classification. |
 | `SEM-RUNTIME-REIFIABILITY-001` | Planned | The three-way `SemanticReifiability` metadata and validated state transition are not implemented. Current subsystems establish reifiability indirectly. |
 | `SEM-IMPORT-EXECUTION-SEPARATION-001` | Planned | No `ImportSupport` metadata or semantic-only MasterGraph import path exists. |
@@ -280,8 +280,8 @@ incremental fingerprint implementation.
 | --- | --- | --- |
 | `SEM-FAIL-CLOSED-001` | Partially implemented | Evidence resolution, representation classification, ownership validation, optimization, and backend preflight fail closed. MasterGraph and Lean import boundaries do not yet exist, and early phase coverage is not uniform. |
 | `SEM-PROVENANCE-001` | Partially implemented | PCG nodes carry `SourceAnchor`, and many certificate systems use stable content fingerprints. Imported ecosystem/module/version/dependency provenance and normalized declaration identities are planned. |
-| `SEM-MASTERGRAPH-TRANSACTION-001` | Planned | There is no implemented MasterGraph root, stable-key index, import transaction, or rollback validator. |
-| `SEM-MASTERGRAPH-SNAPSHOT-001` | Planned | No immutable typed arena snapshot or atomic root publication exists. |
+| `SEM-MASTERGRAPH-TRANSACTION-001` | Implemented | MG1/MG2 provide bounded terminal-abort transactions, stale-base CAS publication, and atomic whole-theory staging with rollback crucibles. |
+| `SEM-MASTERGRAPH-SNAPSHOT-001` | Implemented | Immutable snapshots canonically round-trip generic declarations and MG2 theory bundles, independently reconstruct indexes, typed edges, child ownership, and semantic roots. |
 | `SEM-MASTERGRAPH-QUERY-LAYER-001` | Planned | No Salsa layer exists; the documented identity firewall is therefore unimplemented but also not violated. |
 
 ## 5. Coverage check

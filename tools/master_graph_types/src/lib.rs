@@ -7,6 +7,9 @@ pub mod theory;
 mod theory_validation;
 pub mod transaction;
 
+#[cfg(test)]
+mod semigroup_crucible;
+
 pub use canonical::{
     CanonicalDomain, CanonicalEncodingError, CanonicalEncodingLimits, CanonicalReader,
     CanonicalWriter, StableDigest, StableHashAlgorithm, StableNormalizationContractId,

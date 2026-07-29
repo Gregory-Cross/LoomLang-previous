@@ -9,7 +9,7 @@ use serde_json::Value;
 
 const REQUIREMENT_NAMESPACES: &[&str] = &[
     "CAT", "REP", "ABI", "OWN", "FIX", "SUM", "EVID", "DICT", "TRAV", "COLL", "BACKEND", "OPT",
-    "ADL", "LAB",
+    "ADL", "LAB", "SEM",
 ];
 
 const DECISION_STATUSES: &[(&str, &str)] = &[
@@ -598,6 +598,9 @@ fn check_manifest(root: &Path) -> Result<Vec<String>, Vec<String>> {
 
     let mut marker_counts = collect_markers(&root.join("src"), &mut errors);
     for (marker, count) in collect_markers(&root.join("tools/xtask/src"), &mut errors) {
+        *marker_counts.entry(marker).or_default() += count;
+    }
+    for (marker, count) in collect_markers(&root.join("tools/master_graph_types/src"), &mut errors) {
         *marker_counts.entry(marker).or_default() += count;
     }
     for (marker, count) in &marker_counts {

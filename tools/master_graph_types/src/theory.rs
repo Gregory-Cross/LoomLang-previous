@@ -310,6 +310,70 @@ pub struct StagedAlgebraicTheory {
     pub laws: Box<[StagedLaw]>,
 }
 
+#[derive(Clone, Debug)]
+pub struct StagedAlgebraicTheoryBuilder {
+    source_artifact: StableSourceArtifactKey,
+    qualified_name: StructuredName,
+    display_name: Option<Box<str>>,
+    universe_parameters: Vec<StagedUniverseParameter>,
+    sorts: Vec<StagedTheorySort>,
+    operations: Vec<StagedOperationSymbol>,
+    propositions: Vec<StagedProposition>,
+    laws: Vec<StagedLaw>,
+}
+
+impl StagedAlgebraicTheoryBuilder {
+    pub fn new(
+        source_artifact: StableSourceArtifactKey,
+        qualified_name: StructuredName,
+        display_name: Option<Box<str>>,
+    ) -> Self {
+        Self {
+            source_artifact,
+            qualified_name,
+            display_name,
+            universe_parameters: Vec::new(),
+            sorts: Vec::new(),
+            operations: Vec::new(),
+            propositions: Vec::new(),
+            laws: Vec::new(),
+        }
+    }
+
+    pub fn stage_universe_parameter(&mut self, value: StagedUniverseParameter) {
+        self.universe_parameters.push(value);
+    }
+
+    pub fn stage_sort(&mut self, value: StagedTheorySort) {
+        self.sorts.push(value);
+    }
+
+    pub fn stage_operation(&mut self, value: StagedOperationSymbol) {
+        self.operations.push(value);
+    }
+
+    pub fn stage_proposition(&mut self, value: StagedProposition) {
+        self.propositions.push(value);
+    }
+
+    pub fn stage_law(&mut self, value: StagedLaw) {
+        self.laws.push(value);
+    }
+
+    pub fn finish(self) -> StagedAlgebraicTheory {
+        StagedAlgebraicTheory {
+            source_artifact: self.source_artifact,
+            qualified_name: self.qualified_name,
+            display_name: self.display_name,
+            universe_parameters: self.universe_parameters.into_boxed_slice(),
+            sorts: self.sorts.into_boxed_slice(),
+            operations: self.operations.into_boxed_slice(),
+            propositions: self.propositions.into_boxed_slice(),
+            laws: self.laws.into_boxed_slice(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlgebraicTheory {
     pub id: AlgebraicTheoryId,
