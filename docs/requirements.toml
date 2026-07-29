@@ -2129,3 +2129,86 @@ tests = [
     "b3r_v2_full_corpus_representative_policy_schedule_rehearsal",
     "b3r_v2_full_grammar_ten_instance_schedule_rehearsal",
 ]
+
+[[requirement]]
+id = "SEM-THEORY-001"
+title = "Algebraic theories publish complete owner-relative signatures atomically"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/semantic-specification-v1.md#sem-theory-001-a-theory-is-a-many-sorted-specification"
+implementations = ["impl:SEM-THEORY-001", "impl:SEM-OWNED-DECLARATION-BUNDLE-001"]
+validators = ["impl:SEM-MASTERGRAPH-THEORY-BUNDLE-VALIDATOR"]
+tests = [
+    "canonical_semigroup_fixture_commits_queries_and_round_trips",
+    "construction_order_and_alpha_renaming_preserve_semantic_identity",
+    "malformed_ordinals_and_references_fail_closed",
+]
+
+[[requirement]]
+id = "SEM-OPERATION-ARITY-001"
+title = "First-order operation applications have exact arity and semantic sorts"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/semantic-specification-v1.md#sem-operation-arity-001-operation-arity-and-source-convention-are-preserved"
+implementations = ["impl:SEM-OPERATION-ARITY-001"]
+validators = ["impl:SEM-MASTERGRAPH-THEORY-BUNDLE-VALIDATOR"]
+tests = [
+    "malformed_terms_are_rejected_recursively",
+    "wrong_argument_and_equality_sorts_are_rejected",
+    "operation_arity_argument_order_and_child_ordinal_change_identity",
+]
+
+[[requirement]]
+id = "SEM-PROPOSITION-CLOSED-001"
+title = "Persisted propositions are closed and exactly well-sorted"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/semantic-specification-v1.md#sem-proposition-closed-001-persisted-propositions-are-closed"
+implementations = ["impl:SEM-PROPOSITION-CLOSED-001"]
+validators = ["impl:SEM-MASTERGRAPH-THEORY-BUNDLE-VALIDATOR"]
+tests = [
+    "de_bruijn_batch_is_nearest_first_and_names_are_diagnostic_only",
+    "malformed_terms_are_rejected_recursively",
+    "expression_depth_limit_rejects_before_publication",
+]
+
+[[requirement]]
+id = "SEM-PROPOSITION-DEPENDENCY-001"
+title = "Proposition direct and closure dependencies are independently reconstructed"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/semantic-specification-v1.md#sem-proposition-dependency-001-proposition-dependencies-are-explicit"
+implementations = ["impl:SEM-PROPOSITION-DEPENDENCY-001"]
+validators = ["impl:SEM-MASTERGRAPH-THEORY-BUNDLE-VALIDATOR"]
+tests = [
+    "canonical_semigroup_fixture_commits_queries_and_round_trips",
+    "direct_and_closure_dependency_tampering_is_rejected",
+    "tampered_typed_edges_fail_independent_validation",
+]
+
+[[requirement]]
+id = "SEM-ALPHA-EQUIVALENCE-001"
+title = "Bound-variable display names do not enter proposition content identity"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/semantic-specification-v1.md#sem-alpha-equivalence-001-binder-names-do-not-affect-content-identity"
+implementations = ["impl:SEM-ALPHA-EQUIVALENCE-001"]
+validators = ["impl:SEM-MASTERGRAPH-THEORY-BUNDLE-VALIDATOR"]
+tests = [
+    "construction_order_and_alpha_renaming_preserve_semantic_identity",
+    "binder_order_with_distinct_sorts_changes_proposition_identity",
+]
+
+[[requirement]]
+id = "SEM-MASTERGRAPH-THEORY-TRANSACTION-001"
+title = "Complete algebraic-theory bundles commit atomically or abort terminally"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/mastergraph-storage-v1.md#2-staged-transactions"
+implementations = ["impl:SEM-THEORY-001"]
+validators = ["impl:SEM-MASTERGRAPH-THEORY-BUNDLE-VALIDATOR"]
+tests = [
+    "aborting_at_each_prepublication_phase_preserves_every_published_index",
+    "stale_theory_commit_is_rejected_without_overwrite",
+    "invalid_theory_aborts_without_publishing_children",
+]

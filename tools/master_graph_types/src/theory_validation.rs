@@ -1,4 +1,9 @@
 //! Canonicalization, type checking, and independent validation for atomic theories.
+//!
+//! Traceability: impl:SEM-THEORY-001, impl:SEM-OPERATION-ARITY-001,
+//! impl:SEM-PROPOSITION-CLOSED-001, impl:SEM-PROPOSITION-DEPENDENCY-001,
+//! impl:SEM-ALPHA-EQUIVALENCE-001, impl:SEM-OWNED-DECLARATION-BUNDLE-001.
+//! The independent rebuild path is impl:SEM-MASTERGRAPH-THEORY-BUNDLE-VALIDATOR.
 
 use crate::canonical::{
     CanonicalDomain, CanonicalEncodingError, CanonicalReader, CanonicalWriter, Sha256V1,
