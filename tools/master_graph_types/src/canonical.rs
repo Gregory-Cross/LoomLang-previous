@@ -41,6 +41,16 @@ pub enum CanonicalDomain {
     TheoryOwnedChild = 11,
     OperationContent = 12,
     LawContent = 13,
+    ValueSpaceContent = 14,
+    MorphismContent = 15,
+    AlgebraicModelContent = 16,
+    InstantiatedProposition = 17,
+    ConcreteModelBundle = 18,
+    EvidenceContent = 19,
+    FiniteCertificate = 20,
+    ModelTypedEdges = 21,
+    ResolutionOverlay = 22,
+    SupportOverlay = 23,
 }
 
 impl CanonicalDomain {
