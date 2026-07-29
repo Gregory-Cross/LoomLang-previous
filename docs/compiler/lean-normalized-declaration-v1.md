@@ -18,11 +18,20 @@ Lean environment/export
 ## 1. Source artifact identity
 
 ```rust
+pub enum LeanNameSegmentV1 {
+    String(Box<str>),
+    Numeric(u64),
+}
+
+pub struct LeanQualifiedName {
+    pub segments: Box<[LeanNameSegmentV1]>,
+}
+
 pub struct LeanSourceArtifactIdentityV1 {
     pub ecosystem: Box<str>,
     pub package_name: Box<str>,
     pub package_version: Box<str>,
-    pub module_name: Box<str>,
+    pub module_name: LeanQualifiedName,
     pub source_content_hash: StableSemanticFingerprint,
     pub lean_version: Box<str>,
     pub environment_fingerprint: StableSemanticFingerprint,
@@ -50,6 +59,7 @@ pub struct LeanNormalizedDeclarationV1 {
     pub declaration_group: Option<LeanDeclarationGroupMemberV1>,
     pub transparency: LeanTransparencyV1,
     pub execution_status: LeanExecutionStatusV1,
+    pub instance_metadata: Option<LeanInstanceMetadataV1>,
     pub normalized_fingerprint: StableSemanticFingerprint,
 }
 ```
@@ -58,6 +68,9 @@ Every ordered field has a canonical ordering contract. Semantically unordered
 attributes and dependencies are sorted and deduplicated before hashing.
 Binders, universe parameters, applications, and declaration-group members
 preserve source-semantic order.
+
+Qualified names and module names retain string and numeric segments exactly.
+A rendered dotted name is diagnostic output only and never canonical identity.
 
 ## 3. Binders and parameters
 
@@ -83,11 +96,30 @@ pub struct LeanBinderV1 {
     pub role: LeanParameterRoleV1,
     pub binder_type: LeanExprV1,
 }
+
+pub enum LeanInstanceScopeV1 {
+    Global,
+    Local,
+    Scoped(LeanQualifiedName),
+}
+
+pub struct LeanInstanceMetadataV1 {
+    pub priority: u32,
+    pub scope: LeanInstanceScopeV1,
+    pub is_default_instance: bool,
+    pub parameter_roles: Box<[LeanParameterRoleV1]>,
+}
 ```
 
 Names are diagnostic hints; ordinal scope is authoritative. The importer does
 not collapse implicit, strict-implicit, instance, output, or semi-output
 parameters into ordinary explicit arguments.
+
+Lean instance priority, default status, scope, and input/output/semi-output
+roles are preserved import metadata. They describe Lean elaboration search;
+they do not automatically make an imported instance a canonical Loom model.
+A separate versioned extraction policy may admit it as named, explicit-only,
+canonical, or semantic-only.
 
 ## 4. Declaration kind, transparency, and execution
 
@@ -222,6 +254,18 @@ space, or mark it executable. Native quotient support requires a later schema
 with equivalence evidence, respectful elimination, semantic equality, and an
 explicit representation policy.
 
+## 7.1 Inductive normalization boundary
+
+The normalized declaration IR preserves inductive declarations, constructors,
+recursors, mutual groups, universe binders, and dependencies. MasterGraph
+Schema v1.2 does not yet normalize general recursive or inductive value spaces,
+including general executable `Nat`, `List`, and `Option` imports.
+
+Such declarations receive `SemanticOnly { InductiveNormalizationDeferred }`
+or a more specific unsupported diagnostic. Existing Loom-native carriers with
+independently specified semantics are unaffected; the importer must not infer
+their identity from an unimplemented Lean inductive extraction.
+
 ## 8. Recursive declaration groups
 
 Mutual definitions and mutual inductives are normalized as one ordered group.
@@ -269,12 +313,17 @@ The first controlled fixtures are universe-polymorphic `Semigroup` and
 - exact operation arities and application conventions;
 - closed quantified law propositions;
 - extension/inclusion structure and inherited member origins;
+- parent-instance metadata and coherent multiple-inheritance paths;
 - theorem dependencies, trust metadata, and structured provenance.
 
 The controlled fixtures precede real Mathlib input. A Mathlib `Semigroup`
 declaration is the first reality check after the transaction validator and
 round-trip serialization are implemented. `Functor` and quotient-heavy
 structures remain outside the first pilot.
+
+The real Mathlib `Monoid` reality check occurs only after `Semigroup` and must
+verify the actual parent graph rather than a flattened folklore signature.
+Every path to a common ancestor must induce coherent mappings.
 
 ## 11. Transaction boundary
 

@@ -137,6 +137,9 @@ published support overlays unchanged.
 - every sequence declares ordered/set/multiset semantics;
 - binary product, coproduct, and conjunction association is preserved;
 - universe expressions contain no unresolved metavariables;
+- declaration bundles use owner-relative member ordinals;
+- dependency strongly connected components are condensed before hashing;
+- model certification cannot feed back into `ModelCore` identity;
 - exact values and semantic hash writers use canonical encodings;
 - every enum/option has a tag and every sequence has a length boundary.
 
@@ -160,6 +163,8 @@ published support overlays unchanged.
 - parameter, sort, operation, relation, law, and extension ordinals are unique;
 - operation arities and theory expressions are well formed;
 - theory morphism maps are total and signature-compatible;
+- extension inclusions run `parent -> child`, with contravariant model reducts;
+- every inheritance diamond induces coherent shared-ancestor mappings;
 - theory extensions preserve parent origins;
 - flattened inherited views are derived and never authoritative.
 

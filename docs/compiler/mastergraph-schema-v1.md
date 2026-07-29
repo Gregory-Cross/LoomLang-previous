@@ -66,8 +66,14 @@ pub struct StableDeclarationKey {
     pub schema_version: u32,
     pub domain: SemanticIdentityDomain,
     pub source_artifact: StableSourceArtifactKey,
-    pub qualified_name: Box<str>,
+    pub qualified_name: StructuredDeclarationName,
     pub declaration_fingerprint: StableSemanticFingerprint,
+}
+
+pub struct StableOwnedMemberKey {
+    pub owner: StableDeclarationKey,
+    pub member_kind: OwnedMemberKind,
+    pub ordinal: u32,
 }
 
 pub struct StableSemanticContentFingerprint(
@@ -83,13 +89,38 @@ locations, target layouts, timestamps, compiler capability, and resolution
 policy. External references in canonical content use stable declaration keys,
 never local IDs.
 
+### 1.1 Owner-relative declaration bundles
+
+Canonical identity is computed over declaration bundles, not by recursively
+hashing every referenced child declaration key. A theory is one bundle: its
+sorts, operations, relations, and laws are encoded as ordered owner-relative
+records. Their persistent identities are the theory key plus member kind and
+ordinal. Parent-owned references inside the bundle use relative ordinals.
+
+```text
+theory operation identity = theory key + Operation + ordinal
+theory relation identity  = theory key + Relation  + ordinal
+theory law identity       = theory key + Law       + ordinal
+```
+
+The canonical dependency graph is condensed into strongly connected
+components before bundle hashing. References inside one component use stable
+member ordinals; references leaving it use completed stable bundle keys. This
+rule covers ordinary ownership cycles as well as explicit mutual declaration
+groups.
+
+A model is split into `ModelCore` and `ModelCertification`. The core binds the
+theory and interpretations and owns the model declaration key. Certification
+binds law evidence to that completed core key. Evidence may refer to the model
+core without making the model's own identity recursively depend on evidence.
+
+### 1.2 Equality strata
+
 Two entities with equal machine layouts are not thereby semantically equal.
 Two imported declarations with equal surface names are not equal unless their
 qualified provenance agrees. Two declarations with equal semantic-content
 fingerprints remain distinct declarations unless an explicit equality or
 isomorphism witness relates them.
-
-### 1.1 Equality strata
 
 ```rust
 pub enum SemanticEqualityKind {
@@ -124,7 +155,7 @@ are definitionally equal. Definitional equality depends on transparency,
 reduction policy, and Lean version and remains a separately checkable relation.
 Physical representation equivalence is outside MasterGraph.
 
-### 1.2 Recursive declaration groups
+### 1.3 Recursive declaration groups
 
 Mutually recursive and mutually inductive declarations are hashed as one
 group, avoiding circular stable-key dependencies:
@@ -715,7 +746,7 @@ pub struct LawEvidenceBinding {
     pub evidence: EvidenceId,
 }
 
-pub struct AlgebraicModel {
+pub struct ModelCore {
     pub id: ModelId,
     pub declaration_key: StableDeclarationKey,
     pub content_fingerprint: StableSemanticContentFingerprint,
@@ -724,10 +755,20 @@ pub struct AlgebraicModel {
     pub sort_interpretations: Box<[SortInterpretation]>,
     pub operation_interpretations: Box<[OperationInterpretation]>,
     pub relation_interpretations: Box<[RelationInterpretation]>,
-    pub law_evidence: Box<[LawEvidenceBinding]>,
     pub dispatch: ModelDispatchDisposition,
     pub disposition: SemanticDisposition,
     pub provenance: Option<ImportProvenanceId>,
+}
+
+pub struct ModelCertification {
+    pub model: ModelId,
+    pub law_evidence: Box<[LawEvidenceBinding]>,
+    pub certification_fingerprint: StableSemanticFingerprint,
+}
+
+pub struct AlgebraicModel {
+    pub core: ModelCore,
+    pub certification: ModelCertification,
 }
 
 pub struct ModelHomomorphism {
@@ -886,10 +927,19 @@ pub enum ImportEcosystem {
     Other(Box<str>),
 }
 
+pub enum StructuredNameSegment {
+    String(Box<str>),
+    Numeric(u64),
+}
+
+pub struct StructuredDeclarationName {
+    pub segments: Box<[StructuredNameSegment]>,
+}
+
 pub struct LeanSourceArtifactIdentity {
     pub package_name: Box<str>,
     pub package_version: Box<str>,
-    pub module_name: Box<str>,
+    pub module_name: StructuredDeclarationName,
     pub source_content_fingerprint: StableSemanticFingerprint,
     pub lean_version: Box<str>,
     pub environment_fingerprint: StableSemanticFingerprint,
@@ -898,7 +948,7 @@ pub struct LeanSourceArtifactIdentity {
 pub struct ImportDeclaration {
     pub id: ImportDeclarationId,
     pub ecosystem: ImportEcosystem,
-    pub qualified_name: Box<str>,
+    pub qualified_name: StructuredDeclarationName,
     pub source_artifact: LeanSourceArtifactIdentity,
     pub declaration_kind: ImportedDeclarationKind,
     pub normalized_declaration_fingerprint: StableSemanticFingerprint,
