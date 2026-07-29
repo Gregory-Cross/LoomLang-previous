@@ -43,6 +43,8 @@ ModelHomomorphismId
 SemanticIsomorphismId
 EvidenceId
 PropositionId
+PropositionFamilyId
+DecisionProcedureSchemaId
 
 SemanticDeclarationGroupId
 
@@ -433,6 +435,16 @@ pub struct Proposition {
     pub dependencies: Box<[PropositionId]>,
     pub provenance: Option<ImportProvenanceId>,
 }
+
+pub struct DecisionProcedureSchema {
+    pub id: DecisionProcedureSchemaId,
+    pub declaration_key: StableDeclarationKey,
+    pub proposition_family: PropositionFamilyId,
+    pub value_space_parameters: Box<[ValueSpaceParameterId]>,
+    pub decider: MorphismSchemaId,
+    pub true_implies_proposition: EvidenceId,
+    pub false_implies_negation: EvidenceId,
+}
 ```
 
 Every persisted proposition is closed: all local variables are bound by an
@@ -443,6 +455,16 @@ quantifier list.
 Schema v1.1 does not claim a complete dependent term language. An imported term
 outside this normalized subset receives `SemanticOnly` or `Unsupported`
 without being approximated as an executable predicate.
+
+`Prop` and `Bool` are not interchangeable. Runtime control flow over a
+proposition requires a `DecisionProcedureSchema` whose executable decider and
+correctness evidence bridge the proposition family to a concrete Boolean
+result. The proposition and proofs remain erased.
+
+Quotient primitives are preserved in the lossless Lean normalized declaration
+IR but are not normalized into `ValueSpaceExpr` in Schema v1.1. Semantic
+extraction records `QuotientNormalizationDeferred`; executable lowering is
+prohibited.
 
 ## 6. Algebraic theories
 
@@ -708,6 +730,12 @@ ownership plan are not MasterGraph entities and contain no law proofs.
 
 ## 9. Import provenance
 
+The lossless pre-extraction contract is specified by
+[Lean Normalized Declaration IR v1](lean-normalized-declaration-v1.md).
+MasterGraph stores structured source identity and the result of semantic
+extraction; it does not treat a package version string as sufficient
+provenance.
+
 ```rust
 pub enum ImportEcosystem {
     Lean4,
@@ -715,15 +743,24 @@ pub enum ImportEcosystem {
     Other(Box<str>),
 }
 
+pub struct LeanSourceArtifactIdentity {
+    pub package_name: Box<str>,
+    pub package_version: Box<str>,
+    pub module_name: Box<str>,
+    pub source_content_fingerprint: StableSemanticFingerprint,
+    pub lean_version: Box<str>,
+    pub environment_fingerprint: StableSemanticFingerprint,
+}
+
 pub struct ImportDeclaration {
     pub id: ImportDeclarationId,
     pub ecosystem: ImportEcosystem,
     pub qualified_name: Box<str>,
-    pub module_name: Box<str>,
-    pub source_version: Box<str>,
+    pub source_artifact: LeanSourceArtifactIdentity,
+    pub declaration_kind: ImportedDeclarationKind,
     pub normalized_declaration_fingerprint: StableSemanticFingerprint,
     pub direct_dependencies: Box<[ImportDeclarationId]>,
-    pub support: ImportSupport,
+    pub declaration_group: Option<SemanticDeclarationGroupId>,
 }
 
 pub struct ImportProvenance {
@@ -734,16 +771,50 @@ pub struct ImportProvenance {
     pub importer_version: Box<str>,
     pub normalization_contract: StableSemanticFingerprint,
 }
+
+pub struct SemanticExtractionRecord {
+    pub source_declaration: ImportDeclarationId,
+    pub field_dispositions: Box<[SemanticFieldDisposition]>,
+    pub produced_declarations: Box<[StableDeclarationKey]>,
+    pub support_record: CompilerSupportRecord,
+    pub diagnostics: Box<[SemanticImportDiagnostic]>,
+}
+
+pub enum SemanticFieldDisposition {
+    Represented {
+        field: ImportedFieldPath,
+        target: StableDeclarationKey,
+    },
+    ErasedStatic {
+        field: ImportedFieldPath,
+        reason: StaticErasureReason,
+    },
+    SemanticOnly {
+        field: ImportedFieldPath,
+        reason: UnsupportedSemanticReason,
+    },
+    Unsupported {
+        field: ImportedFieldPath,
+        reason: UnsupportedSemanticReason,
+    },
+}
 ```
 
 Absolute local paths and wall-clock timestamps are diagnostic attempt data,
 not semantic provenance. Incremental import identity is derived from the
-normalized declaration, its semantic dependencies, the source version, and
-the normalization contract.
+normalized declaration, its semantic dependencies, structured source artifact
+identity, and the normalization contract.
 
-For the first Lean pilot, `Semigroup`, `Monoid`, and `Group` are the target
-corpus. `Functor` is deferred until category and universe handling has a
-reviewed schema.
+Every semantically relevant normalized field has exactly one extraction
+disposition. A successful import cannot silently drop a binder, law,
+dependency, quotient primitive, or execution qualifier. Compiler support is a
+versioned overlay and is not stored inside the authoritative mathematical
+declaration.
+
+For the first Lean pilot, controlled `Semigroup` and `Monoid` fixtures precede
+the real Mathlib `Semigroup` reality check. `Group`, `Functor`, and
+quotient-heavy declarations follow only after the narrower transaction and
+round-trip contracts pass.
 
 ## 10. Typed edges
 
@@ -771,6 +842,9 @@ TheoryMorphismMapsLaw
 
 LawStatesProposition
 PropositionDependsOn
+DecisionProcedureDecidesProposition
+DecisionProcedureUsesMorphism
+DecisionProcedureHasCorrectnessEvidence
 
 ModelInterpretsTheory
 ModelMapsSort
@@ -792,6 +866,8 @@ ImportedFromDeclaration
 ImportedFromModule
 DeclarationDependsOn
 DeclarationBelongsToGroup
+ExtractionRepresentsField
+ExtractionDefersField
 ```
 
 Generic string-labelled edges are not authoritative. Unknown edge variants
