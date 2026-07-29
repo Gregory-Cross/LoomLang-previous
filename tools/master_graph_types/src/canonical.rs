@@ -51,6 +51,12 @@ pub enum CanonicalDomain {
     ModelTypedEdges = 21,
     ResolutionOverlay = 22,
     SupportOverlay = 23,
+    TheoryExtensionBundle = 24,
+    TheoryMorphism = 25,
+    TheoryFlattenedView = 26,
+    ModelReduct = 27,
+    FiniteIdentityCertificate = 28,
+    ExtensionTypedEdges = 29,
 }
 
 impl CanonicalDomain {
