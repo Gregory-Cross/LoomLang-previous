@@ -40,7 +40,9 @@ TheoryExtensionId
 
 ModelId
 ModelHomomorphismId
-SemanticIsomorphismId
+ValueSpaceIsomorphismId
+ModelIsomorphismId
+TheoryIsomorphismId
 EvidenceId
 EvidenceSchemaId
 PropositionId
@@ -103,6 +105,12 @@ pub struct SemanticEqualityWitness {
     pub proposition: Option<PropositionId>,
     pub evidence: Option<EvidenceId>,
     pub isomorphism: Option<IsomorphismWitness>,
+}
+
+pub enum IsomorphismWitness {
+    ValueSpace(ValueSpaceIsomorphismId),
+    Model(ModelIsomorphismId),
+    Theory(TheoryIsomorphismId),
 }
 ```
 
@@ -252,7 +260,7 @@ are non-cumulative: `Sort u` is not silently accepted as `Sort v` merely
 because `u < v`. `Max` and `IMax` remain binary and ordered unless the active
 normalization contract explicitly proves and records a canonical rewrite.
 
-Schema v1.1 separates propositions from value-space sorts. Lean `Prop` imports
+Schema v1.2 separates propositions from value-space sorts. Lean `Prop` imports
 to the proposition/evidence domain. Lean `Type u` supplies universe metadata
 for a value-space parameter. An unresolved universe expression is legal
 semantic metadata but is not a physical runtime value.
@@ -663,9 +671,17 @@ not declared by the theory.
 
 Operation arity is authoritative. The categorical tupled realization
 `A₁ × ... × Aₙ -> B` is derived explicitly with the declared binary
-association; it is not the operation symbol itself. Theory extensions preserve
-parent origins. A flattened inherited view may be cached for lookup and model
-validation but is derived data and never replaces the extension graph.
+association; it is not the operation symbol itself. Zero arguments derive
+`Unit -> B`, one argument derives `A -> B`, and two or more derive the declared
+binary product tree to `B`.
+
+For a child theory extending a parent, the inclusion direction is `parent ->
+child`: parent symbols map into their child interpretations. Model reduct is
+contravariant, taking `Model(child) -> Model(parent)`. Theory extensions
+preserve parent origins. A flattened inherited view may be cached for lookup
+and model validation but is derived data and never replaces the extension
+graph. Diamond paths to one ancestor must induce identical mappings or carry a
+reviewed coherence witness; otherwise the extension transaction fails.
 
 ## 7. Models
 
@@ -720,17 +736,56 @@ pub struct ModelHomomorphism {
     pub source_model: ModelId,
     pub target_model: ModelId,
     pub sort_maps: Box<[MorphismId]>,
-    pub operation_preservation: Box<[LawEvidenceBinding]>,
-    pub relation_preservation: Box<[LawEvidenceBinding]>,
+    pub operation_preservation: Box<[OperationPreservationWitness]>,
+    pub relation_preservation: Box<[RelationPreservationWitness]>,
 }
 
-pub struct SemanticIsomorphism {
-    pub id: SemanticIsomorphismId,
+pub struct OperationPreservationWitness {
+    pub operation: OperationSymbolId,
+    pub proposition: PropositionId,
+    pub evidence: EvidenceId,
+}
+
+pub enum RelationPreservationMode {
+    ForwardPreserving,
+    Reflecting,
+    Equivalent,
+}
+
+pub struct RelationPreservationWitness {
+    pub relation: RelationSymbolId,
+    pub mode: RelationPreservationMode,
+    pub proposition: PropositionId,
+    pub evidence: EvidenceId,
+}
+
+pub struct ModelIsomorphism {
+    pub id: ModelIsomorphismId,
     pub declaration_key: StableDeclarationKey,
     pub forward: ModelHomomorphismId,
     pub inverse: ModelHomomorphismId,
     pub left_inverse: EvidenceId,
     pub right_inverse: EvidenceId,
+}
+
+pub struct ValueSpaceIsomorphism {
+    pub id: ValueSpaceIsomorphismId,
+    pub declaration_key: StableDeclarationKey,
+    pub source: ValueSpaceExpr,
+    pub target: ValueSpaceExpr,
+    pub forward: MorphismSchemaId,
+    pub inverse: MorphismSchemaId,
+    pub left_inverse: EvidenceSchemaId,
+    pub right_inverse: EvidenceSchemaId,
+}
+
+pub struct TheoryIsomorphism {
+    pub id: TheoryIsomorphismId,
+    pub declaration_key: StableDeclarationKey,
+    pub forward: TheoryMorphismId,
+    pub inverse: TheoryMorphismId,
+    pub left_inverse: EvidenceSchemaId,
+    pub right_inverse: EvidenceSchemaId,
 }
 ```
 
@@ -747,35 +802,46 @@ A model is admitted only when:
 Implicit model resolution consults a separate `ResolutionPolicyRecord` and is
 valid only when one eligible policy-selected model matches. Named model
 selection remains explicit and deterministic. A model homomorphism is a
-separately evidenced structure-preserving family of morphisms; a raw morphism
-does not acquire that meaning automatically.
+separately evidenced structure-preserving family of morphisms. Its preservation
+propositions are generated commuting or relation diagrams, not reused theory
+laws. A raw morphism does not acquire that meaning automatically.
 
 ## 8. Evidence
 
-Schema v1.1 records verification method and trust base rather than one vague
+Schema v1.2 records a method-specific verification payload rather than one vague
 `FormallyVerified` label:
 
 ```rust
-pub enum EvidenceVerificationMethod {
-    Assumed,
-    Tested,
-    TrustedBuiltin,
-    LoomCertificateChecker,
-    LeanKernelChecked,
-    ExternalIndependentChecker,
-}
-
 pub struct EvidenceCheckerIdentity {
     pub checker_domain: Box<str>,
     pub checker_version: Box<str>,
     pub contract_fingerprint: StableSemanticFingerprint,
 }
 
-pub struct EvidenceTrustBase {
-    pub checker_identity: EvidenceCheckerIdentity,
-    pub environment_fingerprint: StableSemanticFingerprint,
-    pub assumption_dependencies: Box<[ImportedAxiomKey]>,
-    pub checked_artifact_fingerprint: Option<StableSemanticFingerprint>,
+pub enum EvidenceVerificationRecord {
+    Assumed {
+        assumptions: Box<[AssumptionKey]>,
+    },
+    Tested {
+        test_manifest: StableTestManifestKey,
+    },
+    TrustedBuiltin {
+        trust_root: StableTrustRootKey,
+    },
+    LeanKernelChecked {
+        checker: EvidenceCheckerIdentity,
+        environment: StableSemanticFingerprint,
+        assumptions: Box<[AssumptionKey]>,
+        artifact: StableSemanticFingerprint,
+    },
+    LoomCertificateChecked {
+        checker: EvidenceCheckerIdentity,
+        certificate: StableSemanticFingerprint,
+    },
+    ExternalIndependentChecked {
+        checker: EvidenceCheckerIdentity,
+        artifact: StableSemanticFingerprint,
+    },
 }
 
 pub struct Evidence {
@@ -784,10 +850,8 @@ pub struct Evidence {
     pub content_fingerprint: StableSemanticContentFingerprint,
     pub proposition: PropositionId,
     pub model: Option<ModelId>,
-    pub verification_method: EvidenceVerificationMethod,
-    pub trust_base: EvidenceTrustBase,
-    pub certificate_fingerprint: Option<StableSemanticFingerprint>,
-    pub disposition: ProofRuntimeDisposition, // `AlwaysErased` in v1.1
+    pub verification: EvidenceVerificationRecord,
+    pub disposition: ProofRuntimeDisposition, // `AlwaysErased` in v1.2
     pub provenance: Option<ImportProvenanceId>,
 }
 ```
@@ -993,7 +1057,7 @@ normalized dependency identity match.
 
 ## 12. Explicit exclusions
 
-The following must not enter MasterGraph Schema v1.1:
+The following must not enter MasterGraph Schema v1.2:
 
 ```text
 RepresentationId
@@ -1027,5 +1091,5 @@ Schema changes require:
 3. updated semantic requirements and conformance status;
 4. deterministic round-trip and tampering tests once implemented.
 
-Schema v1.1 must not be inferred retroactively from the placeholder
+Schema v1.2 must not be inferred retroactively from the placeholder
 `master_graph_types` crate or from archived design conversations.
