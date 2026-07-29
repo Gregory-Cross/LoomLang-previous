@@ -655,7 +655,33 @@ The importer must not reject generic `Semigroup`, `Monoid`, or `Group` merely
 because they quantify over `Type u`. Executable compilation nevertheless
 requires a supported concrete instantiation.
 
-### SEM-LEAN-NORMALIZATION-001 — Lean import uses normalized records
+### SEM-LEAN-BINDER-001 — Lean binder modes survive normalization
+
+Explicit, implicit, strict-implicit, and instance binders retain their modes,
+ordinals, types, and parameter roles. Output and semi-output class parameters
+are not collapsed into ordinary explicit arguments.
+
+### SEM-LEAN-DECLARATION-KIND-001 — Declaration kind is preserved
+
+Axiom, theorem, definition, abbreviation, opaque declaration, inductive,
+constructor, recursor, projection, instance, and quotient primitive remain
+distinct normalized declaration kinds. Semantic extraction may map them into
+different MasterGraph categories but may not erase the source distinction.
+
+### SEM-LEAN-TRANSPARENCY-001 — Transparency is contract-bound
+
+Reducibility, opacity, and the active Lean transparency/reduction contract are
+preserved wherever they affect definitional equality or declaration
+dependencies. No importer-global Boolean defines arbitrary equality.
+
+### SEM-LEAN-EXECUTION-STATUS-001 — Execution status is independent
+
+Safe, noncomputable, partial, unsafe, and meta declarations retain separate
+execution dispositions. Semantic importability does not grant executable
+eligibility, and a runtime compiler path fails closed on an unsupported
+disposition.
+
+### SEM-LEAN-NORMALIZATION-001 — Lean import uses lossless normalized records
 
 The importer pipeline is:
 
@@ -667,8 +693,58 @@ Lean environment/export
 ```
 
 Generating Loom source and reparsing it is not the normative import path.
-Stable qualified names, source/module versions, universe parameters, fields,
-theorem statements, and direct dependency edges must survive normalization.
+Stable qualified names, structured source artifacts, universe parameters,
+binder modes, declaration kinds, declared types and bodies, attributes,
+recursive groups, theorem statements, execution status, quotient primitives,
+and direct dependency edges must survive normalization.
+
+### SEM-LEAN-NORMAL-FORM-001 — Normalization is versioned and lossless in scope
+
+The normalized declaration fingerprint binds the exact supported core
+expression tree, binary universe association, declaration group, and ordered
+binders under a named normalization contract. Normalization may resolve
+notation and environment references but may not approximate an unsupported
+construct into a simpler executable one.
+
+### SEM-LEAN-CLASS-EXTRACTION-001 — Class extraction is field-total
+
+Every semantically relevant normalized class field receives exactly one
+disposition: represented, statically erased, semantic-only, or unsupported.
+Successful extraction cannot silently omit a carrier, operation, relation,
+law, inherited origin, dependency, or execution qualifier.
+
+### SEM-DECIDABILITY-BRIDGE-001 — Decisions bridge propositions to execution
+
+A decision procedure is an executable morphism over concrete arguments plus
+static evidence connecting its Boolean result to a proposition family. Static
+resolution may specialize it; explicit dynamic resolution may place the
+decider callable in a runtime model dictionary.
+
+### SEM-LEAN-DECIDABLE-001 — Lean Decidable imports as a decision bridge
+
+Lean `Decidable p` is normalized as the explicit computational mechanism for
+deciding `p`, not as the proposition itself. Any imported executable control
+flow depending on `p` must route through a supported materialized or
+specialized decider with accepted correctness evidence.
+
+### SEM-PROP-NOT-BOOL-001 — Prop is never silently cast to Bool
+
+`Prop` is erased semantic content; `Bool` is a concrete value space. The
+importer, semantic graph, and lowerer may not branch on a proof term or silently
+reinterpret a proposition as a Boolean.
+
+### SEM-QUOTIENT-DEFERRED-001 — Quotient normalization is deferred
+
+Schema v1.1 has no authoritative quotient value-space expression. A
+declaration whose extracted meaning requires `Quot`, quotient construction, or
+respectful quotient elimination receives `SemanticOnly` with reason
+`QuotientNormalizationDeferred`; executable lowering is prohibited.
+
+### SEM-LEAN-QUOTIENT-PRESERVATION-001 — Lean quotient primitives remain lossless
+
+`Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind`, and their proof dependencies remain
+in the normalized Lean declaration IR and provenance graph. Deferral must not
+discard them or identify a quotient with its representative space.
 
 ### SEM-LEAN-SUPPORT-001 — Unsupported constructs have explicit eligibility
 
@@ -677,8 +753,10 @@ Each imported declaration receives `Executable`, `SemanticOnly`, or
 dependent or higher-order constructs must not be approximated as simpler Loom
 declarations.
 
-The first pilot corpus is `Semigroup`, `Monoid`, and `Group`. `Functor` is
-deferred until the category and universe schema is reviewed.
+The first pilot uses controlled universe-polymorphic `Semigroup` and `Monoid`
+fixtures, followed by a real Mathlib `Semigroup` reality check. `Group`,
+`Functor`, and quotient-heavy structures are deferred until that narrower
+transaction and round-trip path succeeds.
 
 ## 14. Fail-closed diagnostics and provenance
 
@@ -691,10 +769,12 @@ missing invariant. No phase may guess an identity or physical fallback.
 
 ### SEM-PROVENANCE-001 — Imported semantic identity has reproducible provenance
 
-Imported entities record ecosystem, qualified declaration name, module,
-source version, normalized declaration fingerprint, normalization contract,
-and direct dependencies. Absolute local paths, timestamps, and importer
-process details are attempt provenance and do not affect semantic identity.
+Imported entities record ecosystem, qualified declaration name, structured
+source artifact identity, normalized declaration fingerprint, normalization
+contract, declaration-group membership, and direct dependencies. The source
+artifact binds package name/version, module, source content, Lean version, and
+checked environment. Absolute local paths, timestamps, and importer process
+details are attempt provenance and do not affect semantic identity.
 
 ### SEM-MASTERGRAPH-TRANSACTION-001 — Graph updates are atomic
 
@@ -804,7 +884,18 @@ delta passes the ordinary non-query transaction validator before publication.
 | `SEM-PHASE-TRANSACTION-001` | transactional phase failure |
 | `SEM-LEAN-PROP-001` | Lean propositions |
 | `SEM-LEAN-UNIVERSE-001` | Lean universe metadata |
+| `SEM-LEAN-BINDER-001` | Lean binder modes and roles |
+| `SEM-LEAN-DECLARATION-KIND-001` | normalized declaration categories |
+| `SEM-LEAN-TRANSPARENCY-001` | reduction-policy fidelity |
+| `SEM-LEAN-EXECUTION-STATUS-001` | execution eligibility status |
 | `SEM-LEAN-NORMALIZATION-001` | normalized import pipeline |
+| `SEM-LEAN-NORMAL-FORM-001` | versioned lossless normal form |
+| `SEM-LEAN-CLASS-EXTRACTION-001` | field-total class extraction |
+| `SEM-DECIDABILITY-BRIDGE-001` | executable proposition decisions |
+| `SEM-LEAN-DECIDABLE-001` | Lean Decidable mapping |
+| `SEM-PROP-NOT-BOOL-001` | proposition/Boolean separation |
+| `SEM-QUOTIENT-DEFERRED-001` | deferred quotient normalization |
+| `SEM-LEAN-QUOTIENT-PRESERVATION-001` | lossless quotient import |
 | `SEM-LEAN-SUPPORT-001` | import eligibility |
 | `SEM-FAIL-CLOSED-001` | fail-closed semantics |
 | `SEM-PROVENANCE-001` | stable import provenance |
