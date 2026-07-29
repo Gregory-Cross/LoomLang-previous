@@ -169,11 +169,11 @@ incremental fingerprint implementation.
 | `SEM-OPERATION-ARITY-001` | Implemented | MG2 hashes authoritative algebraic arity and source application convention, and recursively checks every term application against exact argument count and semantic sorts. |
 | `SEM-OPERATION-CATEGORICAL-REALIZATION-001` | Partially implemented | Categorical argument structure is explicit in compiled programs, but no theory-operation-to-associated-product derivation is validated. |
 | `SEM-RELATION-001` | Planned | No normalized distinction among `RelationSymbol`, computable predicate, and decidability evidence exists in current compiler semantic records. |
-| `SEM-THEORY-MORPHISM-001` | Planned | No complete sort/operation/relation/law mapping entity exists. |
-| `SEM-THEORY-EXTENSION-001` | Planned | Imported theory inheritance and inclusion morphisms are not represented. |
-| `SEM-THEORY-FLATTENING-001` | Planned | There is no derived inherited-view index or origin-preservation validator. |
-| `SEM-THEORY-MORPHISM-VARIANCE-001` | Planned | No implemented theory-morphism or contravariant model-reduct convention exists. |
-| `SEM-THEORY-EXTENSION-COHERENCE-001` | Planned | No imported inheritance-diamond validator or coherence witness exists. |
+| `SEM-THEORY-MORPHISM-001` | Partially implemented | MG4 validates complete sort/operation/law mappings for the controlled Semigroup-to-Monoid inclusion. Relation maps are represented and diamond-tested synthetically; relation declarations remain deferred. |
+| `SEM-THEORY-EXTENSION-001` | Implemented | MG4 publishes the controlled Monoid child, explicit parent, and parent-to-child inclusion atomically without copying inherited declarations. |
+| `SEM-THEORY-FLATTENING-001` | Implemented | MG4 independently reconstructs the effective inherited view, preserves parent-owned identities, and rejects typed-edge or flattened-view tampering. |
+| `SEM-THEORY-MORPHISM-VARIANCE-001` | Implemented | MG4 fixes inclusion at parent-to-child and derives the BoolAndMonoid-to-BoolAndSemigroup reduct contravariantly. |
+| `SEM-THEORY-EXTENSION-COHERENCE-001` | Partially implemented | MG4 compares composed diamond paths pointwise by stable sort/operation/relation/law identity. Reviewed coherence witnesses and general multi-parent extraction remain deferred. |
 | `SEM-LAW-001` | Implemented | MG2 laws name one closed proposition and explicitly defer evidence discharge to the later model/evidence milestone. |
 | `SEM-PROPOSITION-CLOSED-001` | Implemented | MG2 validates persisted propositions at depth zero, rejects unbound De Bruijn variables, and recursively enforces exact term sorts. |
 | `SEM-LAW-QUANTIFICATION-001` | Implemented | MG2 stores quantification only in the proposition expression; laws carry no duplicate binder list. |

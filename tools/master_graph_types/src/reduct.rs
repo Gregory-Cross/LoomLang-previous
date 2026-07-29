@@ -3,6 +3,8 @@
 //! A reduct is not a declaration. It is a canonical projection through a
 //! parent-to-child inclusion and may resolve to an existing named model only
 //! after full canonical projected bytes compare equal.
+//! The MG4 inventory maps this derived view to the authoritative theory
+//! variance and model-evidence requirement markers.
 
 use crate::canonical::{
     CanonicalDomain, CanonicalWriter, Sha256V1, StableDigest, StableDigestAlgorithm,
