@@ -9,6 +9,7 @@ pub mod identity;
 pub mod model;
 mod model_validation;
 pub mod overlay;
+pub mod reduct;
 pub mod snapshot;
 pub mod theory;
 mod theory_validation;
@@ -22,6 +23,9 @@ mod semigroup_crucible;
 
 #[cfg(test)]
 mod extension_crucible;
+
+#[cfg(test)]
+mod reduct_crucible;
 
 pub use canonical::{
     CanonicalDomain, CanonicalEncodingError, CanonicalEncodingLimits, CanonicalReader,
@@ -49,6 +53,7 @@ pub use identity::{
 pub use model::*;
 pub use model_validation::ModelValidationError;
 pub use overlay::*;
+pub use reduct::*;
 pub use snapshot::{
     DeclarationRecordInput, Graph, MasterGraphSnapshot, SnapshotCompatibility,
     SnapshotValidationError, StableSnapshotIndexes, StoredDeclaration, StoredDeclarationGroup,
