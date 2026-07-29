@@ -5,6 +5,8 @@ use crate::identity::{
     IdentityLimits, NormalizedDeclarationGroup, StableDeclarationKey, StableMasterGraphRoot,
 };
 use crate::snapshot::{DeclarationRecordInput, MasterGraphSnapshot, SnapshotValidationError};
+use crate::theory::StagedAlgebraicTheory;
+use crate::theory_validation::build_theory_bundles;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -107,6 +109,7 @@ pub struct MasterGraphTransaction {
     limits: MasterGraphTransactionLimits,
     staged_declarations: Vec<DeclarationRecordInput>,
     staged_groups: Vec<NormalizedDeclarationGroup>,
+    staged_theories: Vec<StagedAlgebraicTheory>,
     candidate: Option<Arc<MasterGraphSnapshot>>,
     phase: MasterGraphTransactionPhase,
 }
@@ -120,6 +123,7 @@ impl MasterGraphTransaction {
             limits,
             staged_declarations: Vec::new(),
             staged_groups: Vec::new(),
+            staged_theories: Vec::new(),
             candidate: None,
             phase: MasterGraphTransactionPhase::Open,
         }
@@ -149,6 +153,20 @@ impl MasterGraphTransaction {
     ) -> Result<(), MasterGraphTransactionError> {
         self.require_phase(MasterGraphTransactionPhase::Open)?;
         self.staged_groups.push(group);
+        if let Err(error) = self.validate_resource_limits() {
+            self.abort();
+            Err(error)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn stage_theory(
+        &mut self,
+        theory: StagedAlgebraicTheory,
+    ) -> Result<(), MasterGraphTransactionError> {
+        self.require_phase(MasterGraphTransactionPhase::Open)?;
+        self.staged_theories.push(theory);
         if let Err(error) = self.validate_resource_limits() {
             self.abort();
             Err(error)
@@ -227,6 +245,14 @@ impl MasterGraphTransaction {
             self.abort();
             return Err(error.into());
         }
+        if let Err(error) =
+            build_theory_bundles(&self.staged_theories, self.limits.identity_limits())
+        {
+            self.abort();
+            return Err(MasterGraphTransactionError::Snapshot(
+                SnapshotValidationError::Theory(error),
+            ));
+        }
         self.phase = MasterGraphTransactionPhase::LocallyValidated;
         Ok(())
     }
@@ -244,6 +270,14 @@ impl MasterGraphTransaction {
                 return Err(error.into());
             }
         };
+        let candidate =
+            match candidate.extend_theories(&self.staged_theories, self.limits.identity_limits()) {
+                Ok(candidate) => candidate,
+                Err(error) => {
+                    self.abort();
+                    return Err(error.into());
+                }
+            };
         self.candidate = Some(Arc::new(candidate));
         self.phase = MasterGraphTransactionPhase::Canonicalized;
         Ok(())
@@ -274,6 +308,7 @@ impl MasterGraphTransaction {
     pub fn abort(&mut self) {
         self.staged_declarations.clear();
         self.staged_groups.clear();
+        self.staged_theories.clear();
         self.candidate = None;
         self.phase = MasterGraphTransactionPhase::Aborted;
     }
@@ -335,9 +370,23 @@ impl MasterGraphTransaction {
             sum.checked_add(members)
                 .ok_or(MasterGraphTransactionError::CounterOverflow)
         })?;
+        let theory_entity_count = self.staged_theories.iter().try_fold(0_u64, |sum, theory| {
+            let count = 1_usize
+                .checked_add(theory.universe_parameters.len())
+                .and_then(|value| value.checked_add(theory.sorts.len()))
+                .and_then(|value| value.checked_add(theory.operations.len()))
+                .and_then(|value| value.checked_add(theory.propositions.len()))
+                .and_then(|value| value.checked_add(theory.laws.len()))
+                .ok_or(MasterGraphTransactionError::CounterOverflow)?;
+            sum.checked_add(
+                u64::try_from(count).map_err(|_| MasterGraphTransactionError::CounterOverflow)?,
+            )
+            .ok_or(MasterGraphTransactionError::CounterOverflow)
+        })?;
         let staged_entities = declaration_count
             .checked_add(group_count)
             .and_then(|value| value.checked_add(member_count))
+            .and_then(|value| value.checked_add(theory_entity_count))
             .ok_or(MasterGraphTransactionError::CounterOverflow)?;
         if staged_entities > self.limits.max_staged_entities {
             return Err(MasterGraphTransactionError::StagedEntityLimitExceeded {
@@ -424,10 +473,12 @@ impl MasterGraphStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TheoryValidationError;
     use crate::identity::{
         SemanticContent, SemanticDeclarationDomain, SourceArtifactIdentity, StructuredName,
         StructuredNameSegment, source_artifact_key,
     };
+    use crate::theory::*;
 
     fn declaration(name: &str, tag: u16) -> DeclarationRecordInput {
         DeclarationRecordInput {
@@ -461,6 +512,61 @@ mod tests {
         let limits = MasterGraphTransactionLimits::default();
         let empty = Arc::new(MasterGraphSnapshot::empty(limits.identity_limits()).unwrap());
         MasterGraphStore::new(empty, limits.identity_limits()).unwrap()
+    }
+
+    fn atomic_theory() -> StagedAlgebraicTheory {
+        StagedAlgebraicTheory {
+            source_artifact: declaration("theory-source", 9).source_artifact,
+            qualified_name: StructuredName::from_strings(["Fixture", "UnaryTheory"]),
+            display_name: Some("UnaryTheory".into()),
+            universe_parameters: vec![StagedUniverseParameter {
+                ordinal: UniverseParameterOrdinal(0),
+                display_name: Some("u".into()),
+                mode: UniverseBinderMode::Implicit,
+            }]
+            .into_boxed_slice(),
+            sorts: vec![StagedTheorySort {
+                ordinal: TheorySortOrdinal(0),
+                display_name: Some("A".into()),
+                universe: StagedUniverseExpr::Parameter(UniverseParameterOrdinal(0)),
+            }]
+            .into_boxed_slice(),
+            operations: vec![StagedOperationSymbol {
+                ordinal: OperationOrdinal(0),
+                display_name: Some("id".into()),
+                algebraic_arity: 1,
+                arguments: vec![StagedTheoryValueSpaceExpr::Sort(TheorySortOrdinal(0))]
+                    .into_boxed_slice(),
+                result: StagedTheoryValueSpaceExpr::Sort(TheorySortOrdinal(0)),
+                source_application: SourceApplicationConvention::Curried,
+            }]
+            .into_boxed_slice(),
+            propositions: vec![StagedProposition {
+                ordinal: PropositionOrdinal(0),
+                expression: StagedPropositionExpr::ForAll {
+                    variables: vec![StagedPropositionTermParameter {
+                        display_name: Some("a".into()),
+                        value_space: StagedTheoryValueSpaceExpr::Sort(TheorySortOrdinal(0)),
+                    }]
+                    .into_boxed_slice(),
+                    body: Box::new(StagedPropositionExpr::Equal {
+                        left: StagedTermExpr::ApplyOperation {
+                            operation: OperationOrdinal(0),
+                            arguments: vec![StagedTermExpr::BoundVariable(BoundVariableIndex(0))]
+                                .into_boxed_slice(),
+                        },
+                        right: StagedTermExpr::BoundVariable(BoundVariableIndex(0)),
+                    }),
+                },
+            }]
+            .into_boxed_slice(),
+            laws: vec![StagedLaw {
+                ordinal: LawOrdinal(0),
+                display_name: Some("id_eq".into()),
+                proposition: PropositionOrdinal(0),
+            }]
+            .into_boxed_slice(),
+        }
     }
 
     #[test]
@@ -550,5 +656,61 @@ mod tests {
             Err(MasterGraphTransactionError::UnresolvedDependency(_))
         ));
         assert_eq!(transaction.phase(), MasterGraphTransactionPhase::Aborted);
+    }
+
+    #[test]
+    fn complete_theory_bundle_publishes_and_round_trips_atomically() {
+        let store = store();
+        let limits = MasterGraphTransactionLimits::default();
+        let mut transaction = store.begin(limits).unwrap();
+        transaction.stage_theory(atomic_theory()).unwrap();
+        transaction.prepare().unwrap();
+        let snapshot = transaction.commit(&store).unwrap();
+        assert_eq!(snapshot.theory_bundles.len(), 1);
+        assert_eq!(snapshot.typed_semantic_edges.theory_has_sort.len(), 1);
+        assert_eq!(
+            MasterGraphSnapshot::from_canonical_bytes(
+                &snapshot
+                    .to_canonical_bytes(limits.identity_limits())
+                    .unwrap(),
+                limits.identity_limits(),
+            )
+            .unwrap(),
+            *snapshot
+        );
+    }
+
+    #[test]
+    fn invalid_theory_aborts_without_publishing_children() {
+        let store = store();
+        let root = store.current().unwrap().semantic_root;
+        let limits = MasterGraphTransactionLimits::default();
+        let mut theory = atomic_theory();
+        theory.operations[0].algebraic_arity = 2;
+        let mut transaction = store.begin(limits).unwrap();
+        transaction.stage_theory(theory).unwrap();
+        assert!(transaction.prepare().is_err());
+        assert_eq!(transaction.phase(), MasterGraphTransactionPhase::Aborted);
+        let current = store.current().unwrap();
+        assert_eq!(current.semantic_root, root);
+        assert!(current.theory_bundles.is_empty());
+        assert!(current.typed_semantic_edges.theory_has_sort.is_empty());
+    }
+
+    #[test]
+    fn tampered_typed_edges_fail_independent_validation() {
+        let limits = MasterGraphTransactionLimits::default();
+        let snapshot = MasterGraphSnapshot::empty(limits.identity_limits())
+            .unwrap()
+            .extend_theories(&[atomic_theory()], limits.identity_limits())
+            .unwrap();
+        let mut tampered = snapshot.clone();
+        tampered.typed_semantic_edges.theory_has_operation = Box::new([]);
+        assert!(matches!(
+            tampered.validate(limits.identity_limits()),
+            Err(SnapshotValidationError::Theory(
+                TheoryValidationError::TypedEdgeMismatch
+            ))
+        ));
     }
 }

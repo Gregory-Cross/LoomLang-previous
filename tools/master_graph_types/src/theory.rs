@@ -133,6 +133,7 @@ pub enum SourceApplicationConvention {
 pub struct StagedOperationSymbol {
     pub ordinal: OperationOrdinal,
     pub display_name: Option<Box<str>>,
+    pub algebraic_arity: u16,
     pub arguments: Box<[StagedTheoryValueSpaceExpr]>,
     pub result: StagedTheoryValueSpaceExpr,
     pub source_application: SourceApplicationConvention,
@@ -146,6 +147,7 @@ pub struct OperationSymbol {
     pub content_fingerprint: StableSemanticContentFingerprint,
     pub ordinal: OperationOrdinal,
     pub display_name: Option<Box<str>>,
+    pub algebraic_arity: u16,
     pub arguments: Box<[TheoryValueSpaceExpr]>,
     pub result: TheoryValueSpaceExpr,
     pub source_application: SourceApplicationConvention,
