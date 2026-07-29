@@ -66,7 +66,7 @@ fn associativity(names: [&str; 3]) -> StagedProposition {
     }
 }
 
-fn semigroup_fixture(
+pub(crate) fn semigroup_fixture(
     source_byte: u8,
     binder_names: [&str; 3],
     reverse_physical_staging: bool,

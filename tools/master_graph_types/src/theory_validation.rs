@@ -20,7 +20,7 @@ use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u16)]
-enum TheoryChildDomain {
+pub(crate) enum TheoryChildDomain {
     UniverseParameter = 1,
     Sort = 2,
     Operation = 3,
@@ -821,7 +821,7 @@ fn materialize(
     })
 }
 
-fn child_key(
+pub(crate) fn child_key(
     theory: StableDeclarationKey,
     domain: TheoryChildDomain,
     ordinal: u16,

@@ -10,6 +10,13 @@ use crate::evidence_validation::{
     decode_model_edges, encode_model_artifact, encode_model_edges, reconstruct_model_edges,
     staged_from_certified_bundle, validate_model_storage,
 };
+use crate::extension::{ExtensionTypedSemanticEdges, StagedTheoryExtension, TheoryExtensionBundle};
+use crate::extension_validation::{
+    ExtensionValidationError, build_extension_bundles, decode_extension_artifact,
+    decode_extension_edges, encode_extension_artifact, encode_extension_edges,
+    extension_semantic_bytes, reconstruct_extension_edges, staged_from_extension_bundle,
+    validate_extension_storage,
+};
 use crate::identity::{
     DeclarationId, DeclarationIdentityInput, IdentityLimits, NormalizedDeclarationGroup,
     SemanticContent, StableDeclarationGroupKey, StableDeclarationKey, StableIdentityError,
@@ -72,9 +79,11 @@ pub struct MasterGraphSnapshot {
     pub declaration_groups: Box<[StoredDeclarationGroup]>,
     pub theory_bundles: Box<[AlgebraicTheoryBundle]>,
     pub certified_model_bundles: Box<[CertifiedModelBundle]>,
+    pub theory_extension_bundles: Box<[TheoryExtensionBundle]>,
     pub indexes: StableSnapshotIndexes,
     pub typed_semantic_edges: TypedSemanticEdges,
     pub model_typed_semantic_edges: ModelTypedSemanticEdges,
+    pub extension_typed_semantic_edges: ExtensionTypedSemanticEdges,
     pub semantic_root: StableMasterGraphRoot,
     pub artifact_byte_hash: StableSnapshotByteHash,
 }
@@ -110,6 +119,7 @@ pub enum SnapshotValidationError {
     Identity(StableIdentityError),
     Theory(TheoryValidationError),
     Evidence(EvidenceValidationError),
+    Extension(ExtensionValidationError),
     Encoding(CanonicalEncodingError),
     StableHashCollision { digest: StableDigest },
     DuplicateDeclarationConflict { declaration: StableDeclarationKey },
@@ -163,6 +173,12 @@ impl From<TheoryValidationError> for SnapshotValidationError {
 impl From<EvidenceValidationError> for SnapshotValidationError {
     fn from(value: EvidenceValidationError) -> Self {
         Self::Evidence(value)
+    }
+}
+
+impl From<ExtensionValidationError> for SnapshotValidationError {
+    fn from(value: ExtensionValidationError) -> Self {
+        Self::Extension(value)
     }
 }
 
@@ -241,6 +257,7 @@ impl MasterGraphSnapshot {
         )?;
         snapshot.install_theories(self.theory_bundles.clone(), limits, &Sha256V1)?;
         snapshot.install_models(self.certified_model_bundles.clone(), limits, &Sha256V1)?;
+        snapshot.install_extensions(self.theory_extension_bundles.clone(), limits, &Sha256V1)?;
         Ok(snapshot)
     }
 
@@ -286,6 +303,38 @@ impl MasterGraphSnapshot {
         Ok(snapshot)
     }
 
+    pub fn extend_theory_extensions(
+        &self,
+        extensions: &[StagedTheoryExtension],
+        limits: IdentityLimits,
+    ) -> Result<Self, SnapshotValidationError> {
+        self.validate(limits)?;
+        let parent_by_key: BTreeMap<_, _> = self
+            .theory_bundles
+            .iter()
+            .map(|p| (p.theory.declaration_key, p))
+            .collect();
+        let mut all = self
+            .theory_extension_bundles
+            .iter()
+            .map(|bundle| {
+                let parent = parent_by_key
+                    .get(&bundle.parent_declaration_key)
+                    .copied()
+                    .ok_or(ExtensionValidationError::MissingParent(
+                        bundle.parent_declaration_key,
+                    ))?;
+                staged_from_extension_bundle(bundle, parent)
+            })
+            .collect::<Result<Vec<_>, ExtensionValidationError>>()?;
+        all.extend_from_slice(extensions);
+        let bundles = build_extension_bundles(&all, &self.theory_bundles, limits)?;
+        let mut snapshot = self.clone();
+        snapshot.install_extensions(bundles, limits, &Sha256V1)?;
+        snapshot.validate(limits)?;
+        Ok(snapshot)
+    }
+
     fn from_stored_with_algorithm(
         mut stored_declarations: Vec<StoredDeclaration>,
         mut stored_groups: Vec<StoredDeclarationGroup>,
@@ -310,6 +359,7 @@ impl MasterGraphSnapshot {
             &stored_groups,
             &[],
             &[],
+            &[],
             limits,
             algorithm,
         )?;
@@ -321,9 +371,11 @@ impl MasterGraphSnapshot {
             declaration_groups: stored_groups.into_boxed_slice(),
             theory_bundles: Box::new([]),
             certified_model_bundles: Box::new([]),
+            theory_extension_bundles: Box::new([]),
             indexes,
             typed_semantic_edges: TypedSemanticEdges::default(),
             model_typed_semantic_edges: ModelTypedSemanticEdges::default(),
+            extension_typed_semantic_edges: ExtensionTypedSemanticEdges::default(),
             semantic_root,
             artifact_byte_hash: StableSnapshotByteHash(StableDigest::ZERO),
         };
@@ -346,6 +398,7 @@ impl MasterGraphSnapshot {
             &self.declaration_groups,
             &self.theory_bundles,
             &self.certified_model_bundles,
+            &self.theory_extension_bundles,
             limits,
             algorithm,
         )?;
@@ -368,6 +421,29 @@ impl MasterGraphSnapshot {
             &self.declaration_groups,
             &self.theory_bundles,
             &self.certified_model_bundles,
+            &self.theory_extension_bundles,
+            limits,
+            algorithm,
+        )?;
+        let artifact = self.encode_artifact(limits)?;
+        self.artifact_byte_hash = StableSnapshotByteHash(algorithm.digest(&artifact));
+        Ok(())
+    }
+
+    fn install_extensions(
+        &mut self,
+        bundles: Box<[TheoryExtensionBundle]>,
+        limits: IdentityLimits,
+        algorithm: &dyn StableDigestAlgorithm,
+    ) -> Result<(), SnapshotValidationError> {
+        self.extension_typed_semantic_edges = reconstruct_extension_edges(&bundles);
+        self.theory_extension_bundles = bundles;
+        self.semantic_root = compute_semantic_root(
+            &self.declarations,
+            &self.declaration_groups,
+            &self.theory_bundles,
+            &self.certified_model_bundles,
+            &self.theory_extension_bundles,
             limits,
             algorithm,
         )?;
@@ -444,11 +520,18 @@ impl MasterGraphSnapshot {
             &self.model_typed_semantic_edges,
             limits,
         )?;
+        validate_extension_storage(
+            &self.theory_extension_bundles,
+            &self.theory_bundles,
+            &self.extension_typed_semantic_edges,
+            limits,
+        )?;
         let root = compute_semantic_root(
             &self.declarations,
             &self.declaration_groups,
             &self.theory_bundles,
             &self.certified_model_bundles,
+            &self.theory_extension_bundles,
             limits,
             algorithm,
         )?;
@@ -555,6 +638,32 @@ impl MasterGraphSnapshot {
             let edges = decode_model_edges(&mut reader)?;
             (bundles, edges)
         };
+        let (theory_extension_bundles, extension_typed_semantic_edges) = if reader.is_finished() {
+            (
+                Vec::<TheoryExtensionBundle>::new().into_boxed_slice(),
+                ExtensionTypedSemanticEdges::default(),
+            )
+        } else {
+            let tag = reader.read_u16()?;
+            if tag != 0x1204 {
+                return Err(SnapshotValidationError::InvalidArtifactTag {
+                    domain: "MasterGraph theory extension section",
+                    tag: u64::from(tag),
+                });
+            }
+            let mut staged = Vec::with_capacity(reader.read_len()?);
+            for _ in 0..staged.capacity() {
+                staged.push(decode_extension_artifact(&mut reader)?);
+            }
+            let bundles = build_extension_bundles(&staged, &theory_bundles, limits)?;
+            let decoded = decode_extension_edges(&mut reader)?;
+            if decoded != reconstruct_extension_edges(&bundles) {
+                return Err(SnapshotValidationError::Extension(
+                    ExtensionValidationError::TypedEdgeMismatch,
+                ));
+            }
+            (bundles, decoded)
+        };
         if !reader.is_finished() {
             return Err(SnapshotValidationError::TrailingArtifactBytes);
         }
@@ -566,9 +675,11 @@ impl MasterGraphSnapshot {
             declaration_groups: declaration_groups.into_boxed_slice(),
             theory_bundles,
             certified_model_bundles,
+            theory_extension_bundles,
             indexes,
             typed_semantic_edges,
             model_typed_semantic_edges,
+            extension_typed_semantic_edges,
             semantic_root,
             artifact_byte_hash: StableSnapshotByteHash(Sha256V1.digest(bytes)),
         };
@@ -622,12 +733,31 @@ impl MasterGraphSnapshot {
             }
             encode_typed_edges(&self.typed_semantic_edges, &mut writer)?;
         }
-        if !self.certified_model_bundles.is_empty() {
+        if !self.certified_model_bundles.is_empty() || !self.theory_extension_bundles.is_empty() {
             writer.write_len(self.certified_model_bundles.len())?;
             for bundle in &self.certified_model_bundles {
                 encode_model_artifact(&staged_from_certified_bundle(bundle)?, &mut writer)?;
             }
             encode_model_edges(&self.model_typed_semantic_edges, &mut writer)?;
+        }
+        if !self.theory_extension_bundles.is_empty() {
+            writer.write_u16(0x1204)?;
+            writer.write_len(self.theory_extension_bundles.len())?;
+            let parents: BTreeMap<_, _> = self
+                .theory_bundles
+                .iter()
+                .map(|p| (p.theory.declaration_key, p))
+                .collect();
+            for bundle in &self.theory_extension_bundles {
+                let parent = parents.get(&bundle.parent_declaration_key).copied().ok_or(
+                    ExtensionValidationError::MissingParent(bundle.parent_declaration_key),
+                )?;
+                encode_extension_artifact(
+                    &staged_from_extension_bundle(bundle, parent)?,
+                    &mut writer,
+                )?;
+            }
+            encode_extension_edges(&self.extension_typed_semantic_edges, &mut writer)?;
         }
         Ok(writer.into_bytes())
     }
@@ -710,7 +840,82 @@ impl MasterGraphSnapshot {
         self.theory_bundles
             .iter()
             .map(|bundle| &bundle.theory)
+            .chain(
+                self.theory_extension_bundles
+                    .iter()
+                    .map(|bundle| &bundle.theory),
+            )
             .find(|theory| theory.declaration_key == key)
+    }
+
+    pub fn theory_parents(
+        &self,
+        theory: AlgebraicTheoryId,
+    ) -> impl Iterator<Item = AlgebraicTheoryId> + '_ {
+        self.theory_extension_bundles
+            .iter()
+            .filter(move |b| b.theory.id == theory)
+            .map(|b| b.extension.parent)
+    }
+    pub fn theory_extensions(
+        &self,
+        theory: AlgebraicTheoryId,
+    ) -> impl Iterator<Item = &crate::extension::TheoryExtension> {
+        self.theory_extension_bundles
+            .iter()
+            .filter(move |b| b.theory.id == theory)
+            .map(|b| &b.extension)
+    }
+    pub fn theory_local_operations(&self, theory: AlgebraicTheoryId) -> Option<&[OperationSymbol]> {
+        self.theory_extension_bundles
+            .iter()
+            .find(|b| b.theory.id == theory)
+            .map(|b| b.local_operations.as_ref())
+            .or_else(|| {
+                self.theory_bundles
+                    .iter()
+                    .find(|b| b.theory.id == theory)
+                    .map(|b| b.operations.as_ref())
+            })
+    }
+    pub fn theory_effective_operations(
+        &self,
+        theory: AlgebraicTheoryId,
+    ) -> Option<&[crate::extension::EffectiveTheoryMember<crate::theory::OperationSymbolId>]> {
+        self.theory_extension_bundles
+            .iter()
+            .find(|b| b.theory.id == theory)
+            .map(|b| b.flattened_view.operations.as_ref())
+    }
+    pub fn theory_local_laws(&self, theory: AlgebraicTheoryId) -> Option<&[Law]> {
+        self.theory_extension_bundles
+            .iter()
+            .find(|b| b.theory.id == theory)
+            .map(|b| b.local_laws.as_ref())
+            .or_else(|| {
+                self.theory_bundles
+                    .iter()
+                    .find(|b| b.theory.id == theory)
+                    .map(|b| b.laws.as_ref())
+            })
+    }
+    pub fn theory_effective_laws(
+        &self,
+        theory: AlgebraicTheoryId,
+    ) -> Option<&[crate::extension::EffectiveTheoryMember<crate::theory::LawId>]> {
+        self.theory_extension_bundles
+            .iter()
+            .find(|b| b.theory.id == theory)
+            .map(|b| b.flattened_view.laws.as_ref())
+    }
+    pub fn theory_inclusion(
+        &self,
+        theory: AlgebraicTheoryId,
+    ) -> Option<&crate::extension::TheoryMorphism> {
+        self.theory_extension_bundles
+            .iter()
+            .find(|b| b.theory.id == theory)
+            .map(|b| &b.inclusion)
     }
 
     pub fn theory_sorts(&self, theory: AlgebraicTheoryId) -> Option<&[TheorySort]> {
@@ -908,6 +1113,7 @@ fn compute_semantic_root(
     groups: &[StoredDeclarationGroup],
     theories: &[AlgebraicTheoryBundle],
     models: &[CertifiedModelBundle],
+    extensions: &[TheoryExtensionBundle],
     limits: IdentityLimits,
     algorithm: &dyn StableDigestAlgorithm,
 ) -> Result<StableMasterGraphRoot, SnapshotValidationError> {
@@ -952,6 +1158,15 @@ fn compute_semantic_root(
             writer.write_digest(bundle.core.model.declaration_key.0)?;
             writer.write_digest(bundle.core.model.content_fingerprint.0)?;
             writer.write_bytes(&bundle.canonical_bundle_bytes)?;
+        }
+    }
+    if !extensions.is_empty() {
+        writer.write_u16(0x1204)?;
+        writer.write_len(extensions.len())?;
+        for bundle in extensions {
+            writer.write_digest(bundle.theory.declaration_key.0)?;
+            writer.write_digest(bundle.theory.content_fingerprint.0)?;
+            writer.write_bytes(extension_semantic_bytes(bundle))?;
         }
     }
     Ok(StableMasterGraphRoot(algorithm.digest(writer.as_bytes())))
