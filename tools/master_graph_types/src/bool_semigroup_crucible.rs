@@ -41,7 +41,7 @@ fn mul(left: StagedTermExpr, right: StagedTermExpr) -> StagedTermExpr {
     }
 }
 
-fn semigroup() -> StagedAlgebraicTheory {
+pub(crate) fn semigroup() -> StagedAlgebraicTheory {
     StagedAlgebraicTheory {
         source_artifact: source("Semigroup", 1),
         qualified_name: StructuredName::from_strings(["Fixture", "LoomSemigroupFixture"]),
@@ -117,14 +117,17 @@ fn semigroup() -> StagedAlgebraicTheory {
     }
 }
 
-fn theory_snapshot() -> MasterGraphSnapshot {
+pub(crate) fn theory_snapshot() -> MasterGraphSnapshot {
     MasterGraphSnapshot::empty(IdentityLimits::default())
         .unwrap()
         .extend_theories(&[semigroup()], IdentityLimits::default())
         .unwrap()
 }
 
-fn certified_model(theory: &AlgebraicTheoryBundle, model_source: u8) -> StagedCertifiedModelBundle {
+pub(crate) fn certified_model(
+    theory: &AlgebraicTheoryBundle,
+    model_source: u8,
+) -> StagedCertifiedModelBundle {
     StagedCertifiedModelBundle {
         core: StagedConcreteModelCore {
             value_spaces: vec![StagedValueSpace {
@@ -194,7 +197,7 @@ fn certified_model(theory: &AlgebraicTheoryBundle, model_source: u8) -> StagedCe
     }
 }
 
-fn complete_snapshot() -> MasterGraphSnapshot {
+pub(crate) fn complete_snapshot() -> MasterGraphSnapshot {
     let theory = theory_snapshot();
     theory
         .extend_certified_models(
