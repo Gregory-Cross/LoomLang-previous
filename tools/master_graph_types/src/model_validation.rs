@@ -60,7 +60,7 @@ impl From<StableIdentityError> for ModelValidationError {
     }
 }
 
-pub fn prepare_concrete_model_core(
+pub(crate) fn prepare_concrete_model_core(
     staged: &StagedConcreteModelCore,
     theories: &[AlgebraicTheoryBundle],
     limits: IdentityLimits,
@@ -214,6 +214,7 @@ pub fn prepare_concrete_model_core(
             .map(|proposition| proposition.id)
             .collect::<Vec<_>>()
             .into_boxed_slice(),
+        law_evidence: Box::new([]),
     };
     Ok(PreparedConcreteModelCore {
         value_spaces: value_spaces.into_boxed_slice(),

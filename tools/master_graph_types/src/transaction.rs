@@ -1,6 +1,8 @@
 //! Bounded staged transactions and stale-base-safe snapshot publication.
 
 use crate::canonical::CanonicalEncodingLimits;
+use crate::evidence::StagedCertifiedModelBundle;
+use crate::evidence_validation::build_certified_model_bundles;
 use crate::identity::{
     IdentityLimits, NormalizedDeclarationGroup, StableDeclarationKey, StableMasterGraphRoot,
 };
@@ -110,6 +112,7 @@ pub struct MasterGraphTransaction {
     staged_declarations: Vec<DeclarationRecordInput>,
     staged_groups: Vec<NormalizedDeclarationGroup>,
     staged_theories: Vec<StagedAlgebraicTheory>,
+    staged_models: Vec<StagedCertifiedModelBundle>,
     candidate: Option<Arc<MasterGraphSnapshot>>,
     phase: MasterGraphTransactionPhase,
 }
@@ -124,6 +127,7 @@ impl MasterGraphTransaction {
             staged_declarations: Vec::new(),
             staged_groups: Vec::new(),
             staged_theories: Vec::new(),
+            staged_models: Vec::new(),
             candidate: None,
             phase: MasterGraphTransactionPhase::Open,
         }
@@ -167,6 +171,20 @@ impl MasterGraphTransaction {
     ) -> Result<(), MasterGraphTransactionError> {
         self.require_phase(MasterGraphTransactionPhase::Open)?;
         self.staged_theories.push(theory);
+        if let Err(error) = self.validate_resource_limits() {
+            self.abort();
+            Err(error)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn stage_certified_model(
+        &mut self,
+        model: StagedCertifiedModelBundle,
+    ) -> Result<(), MasterGraphTransactionError> {
+        self.require_phase(MasterGraphTransactionPhase::Open)?;
+        self.staged_models.push(model);
         if let Err(error) = self.validate_resource_limits() {
             self.abort();
             Err(error)
@@ -253,6 +271,16 @@ impl MasterGraphTransaction {
                 SnapshotValidationError::Theory(error),
             ));
         }
+        if let Err(error) = build_certified_model_bundles(
+            &self.staged_models,
+            &self.base.theory_bundles,
+            self.limits.identity_limits(),
+        ) {
+            self.abort();
+            return Err(MasterGraphTransactionError::Snapshot(
+                SnapshotValidationError::Evidence(error),
+            ));
+        }
         self.phase = MasterGraphTransactionPhase::LocallyValidated;
         Ok(())
     }
@@ -278,6 +306,15 @@ impl MasterGraphTransaction {
                     return Err(error.into());
                 }
             };
+        let candidate = match candidate
+            .extend_certified_models(&self.staged_models, self.limits.identity_limits())
+        {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                self.abort();
+                return Err(error.into());
+            }
+        };
         self.candidate = Some(Arc::new(candidate));
         self.phase = MasterGraphTransactionPhase::Canonicalized;
         Ok(())
@@ -309,6 +346,7 @@ impl MasterGraphTransaction {
         self.staged_declarations.clear();
         self.staged_groups.clear();
         self.staged_theories.clear();
+        self.staged_models.clear();
         self.candidate = None;
         self.phase = MasterGraphTransactionPhase::Aborted;
     }
@@ -383,10 +421,26 @@ impl MasterGraphTransaction {
             )
             .ok_or(MasterGraphTransactionError::CounterOverflow)
         })?;
+        let model_entity_count = self.staged_models.iter().try_fold(0_u64, |sum, bundle| {
+            let count = 1_usize
+                .checked_add(bundle.core.value_spaces.len())
+                .and_then(|value| value.checked_add(bundle.core.morphisms.len()))
+                .and_then(|value| value.checked_add(bundle.core.model.sort_interpretations.len()))
+                .and_then(|value| {
+                    value.checked_add(bundle.core.model.operation_interpretations.len())
+                })
+                .and_then(|value| value.checked_add(bundle.law_evidence.len()))
+                .ok_or(MasterGraphTransactionError::CounterOverflow)?;
+            sum.checked_add(
+                u64::try_from(count).map_err(|_| MasterGraphTransactionError::CounterOverflow)?,
+            )
+            .ok_or(MasterGraphTransactionError::CounterOverflow)
+        })?;
         let staged_entities = declaration_count
             .checked_add(group_count)
             .and_then(|value| value.checked_add(member_count))
             .and_then(|value| value.checked_add(theory_entity_count))
+            .and_then(|value| value.checked_add(model_entity_count))
             .ok_or(MasterGraphTransactionError::CounterOverflow)?;
         if staged_entities > self.limits.max_staged_entities {
             return Err(MasterGraphTransactionError::StagedEntityLimitExceeded {
