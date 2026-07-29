@@ -573,6 +573,21 @@ A recursive member's persistent identity is the declaration-group key plus
 its stable member ordinal. Flattening, unfolding, or allocating snapshot-local
 arena IDs must not erase its group membership or source declaration identity.
 
+### SEM-OWNED-DECLARATION-BUNDLE-001 — Owned declarations hash as bundles
+
+A theory's sorts, operations, relations, and laws use owner-relative member
+identities derived from the theory key, member kind, and ordinal. Canonical
+theory content encodes those child records by relative ordinal rather than
+recursively embedding child declaration keys.
+
+### SEM-STABLE-HASH-CYCLE-001 — Canonical hashing terminates on cycles
+
+The declaration dependency graph is condensed into strongly connected
+components before hashing. References within a component use stable member
+ordinals; outbound references use completed bundle keys. A model core is
+identified before its separate certification binds evidence, preventing the
+model/evidence cycle from defining identity recursively.
+
 ### SEM-SCHEMA-FIRST-ORDER-BOUNDARY-001 — Schema v1.2 is first-order
 
 Schema v1.2 authoritatively models first-order many-sorted algebra with
@@ -731,6 +746,12 @@ Explicit, implicit, strict-implicit, and instance binders retain their modes,
 ordinals, types, and parameter roles. Output and semi-output class parameters
 are not collapsed into ordinary explicit arguments.
 
+### SEM-LEAN-NAME-STRUCTURE-001 — Lean names preserve segment kinds
+
+Lean declaration and module names are ordered sequences of string or numeric
+segments. Display strings are derived diagnostics and cannot serve as
+canonical identity because numeric and textual components are distinct.
+
 ### SEM-LEAN-DECLARATION-KIND-001 — Declaration kind is preserved
 
 Axiom, theorem, definition, abbreviation, opaque declaration, inductive,
@@ -750,6 +771,24 @@ Safe, noncomputable, partial, unsafe, and meta declarations retain separate
 execution dispositions. Semantic importability does not grant executable
 eligibility, and a runtime compiler path fails closed on an unsupported
 disposition.
+
+### SEM-LEAN-INSTANCE-METADATA-001 — Instance search metadata is preserved
+
+Normalized Lean instances retain priority, scope, default-instance status, and
+input/output/semi-output parameter roles. These fields describe Lean
+elaboration-time search and participate in normalized import fidelity.
+
+### SEM-LEAN-INSTANCE-NOT-LOOM-COHERENCE-001 — Lean search does not choose Loom models
+
+Importing a Lean instance does not automatically mark a Loom model canonical.
+A separate versioned extraction policy chooses named, explicit-only,
+canonical, or semantic-only disposition under Loom's ambiguity rules.
+
+### SEM-LEAN-PARENT-INSTANCE-001 — Parent recovery remains explicit
+
+Lean parent-class instance paths and inherited field origins are preserved.
+Extraction validates their theory-morphism direction and diamond coherence
+rather than treating a flattened structure record as authoritative.
 
 ### SEM-LEAN-NORMALIZATION-001 — Lean import uses lossless normalized records
 
@@ -816,6 +855,13 @@ respectful quotient elimination receives `SemanticOnly` with reason
 `Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind`, and their proof dependencies remain
 in the normalized Lean declaration IR and provenance graph. Deferral must not
 discard them or identify a quotient with its representative space.
+
+### SEM-LEAN-INDUCTIVE-DEFERRED-001 — General inductive normalization is deferred
+
+The normalized IR preserves inductives, constructors, recursors, and mutual
+groups. Schema v1.2 does not normalize general recursive or inductive value
+spaces for MasterGraph execution; extraction records a semantic-only or
+unsupported reason without discarding dependencies.
 
 ### SEM-LEAN-SUPPORT-001 — Unsupported constructs have explicit eligibility
 
@@ -947,6 +993,8 @@ delta passes the ordinary non-query transaction validator before publication.
 | `SEM-VECTOR-CONCRETION-001` | concrete vector elements |
 | `SEM-DECLARATION-GROUP-001` | mutual declaration groups |
 | `SEM-RECURSIVE-IDENTITY-001` | recursive member identity |
+| `SEM-OWNED-DECLARATION-BUNDLE-001` | owner-relative member keys |
+| `SEM-STABLE-HASH-CYCLE-001` | terminating cyclic identity hashing |
 | `SEM-SCHEMA-FIRST-ORDER-BOUNDARY-001` | first-order schema scope |
 | `SEM-INDEXED-SORT-DEFERRED-001` | indexed-sort deferral |
 | `SEM-RUNTIME-REIFIABILITY-001` | explicit reifiability |
@@ -966,9 +1014,13 @@ delta passes the ordinary non-query transaction validator before publication.
 | `SEM-LEAN-PROP-001` | Lean propositions |
 | `SEM-LEAN-UNIVERSE-001` | Lean universe metadata |
 | `SEM-LEAN-BINDER-001` | Lean binder modes and roles |
+| `SEM-LEAN-NAME-STRUCTURE-001` | structured Lean names |
 | `SEM-LEAN-DECLARATION-KIND-001` | normalized declaration categories |
 | `SEM-LEAN-TRANSPARENCY-001` | reduction-policy fidelity |
 | `SEM-LEAN-EXECUTION-STATUS-001` | execution eligibility status |
+| `SEM-LEAN-INSTANCE-METADATA-001` | Lean search metadata |
+| `SEM-LEAN-INSTANCE-NOT-LOOM-COHERENCE-001` | search/coherence separation |
+| `SEM-LEAN-PARENT-INSTANCE-001` | explicit parent-class recovery |
 | `SEM-LEAN-NORMALIZATION-001` | normalized import pipeline |
 | `SEM-LEAN-NORMAL-FORM-001` | versioned lossless normal form |
 | `SEM-LEAN-CLASS-EXTRACTION-001` | field-total class extraction |
@@ -977,6 +1029,7 @@ delta passes the ordinary non-query transaction validator before publication.
 | `SEM-PROP-NOT-BOOL-001` | proposition/Boolean separation |
 | `SEM-QUOTIENT-DEFERRED-001` | deferred quotient normalization |
 | `SEM-LEAN-QUOTIENT-PRESERVATION-001` | lossless quotient import |
+| `SEM-LEAN-INDUCTIVE-DEFERRED-001` | deferred inductive normalization |
 | `SEM-LEAN-SUPPORT-001` | import eligibility |
 | `SEM-FAIL-CLOSED-001` | fail-closed semantics |
 | `SEM-PROVENANCE-001` | stable import provenance |
