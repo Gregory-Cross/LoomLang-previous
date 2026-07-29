@@ -2,10 +2,11 @@ use serde::{Deserialize, Serialize};
 
 pub mod canonical;
 pub mod identity;
+pub mod snapshot;
 
 pub use canonical::{
-    CanonicalDomain, CanonicalEncodingError, CanonicalEncodingLimits, CanonicalWriter,
-    StableDigest, StableHashAlgorithm, StableNormalizationContractId,
+    CanonicalDomain, CanonicalEncodingError, CanonicalEncodingLimits, CanonicalReader,
+    CanonicalWriter, StableDigest, StableHashAlgorithm, StableNormalizationContractId,
 };
 pub use identity::{
     ComputedDeclarationGroup, ComputedIdentity, DeclarationGroupId, DeclarationId,
@@ -16,6 +17,11 @@ pub use identity::{
     StableSourceArtifactKey, StructuredName, StructuredNameSegment, TermExpr, content_fingerprint,
     declaration_group_key, declaration_key, source_artifact_key,
 };
+pub use snapshot::{
+    DeclarationRecordInput, Graph, MasterGraphSnapshot, SnapshotCompatibility,
+    SnapshotValidationError, StableSnapshotIndexes, StoredDeclaration, StoredDeclarationGroup,
+    assess_snapshot_compatibility,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct OperationId(pub usize);
@@ -25,8 +31,6 @@ pub struct RelationId(pub usize);
 pub struct StructureId(pub usize);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Sort(pub usize);
-
-pub type Graph = ();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct AlgorithmId(pub usize);

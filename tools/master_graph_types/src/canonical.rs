@@ -88,6 +88,130 @@ pub enum CanonicalEncodingError {
     ByteLimitExceeded { requested: u64, maximum: u64 },
     SequenceLimitExceeded { requested: u64, maximum: u64 },
     LengthDoesNotFitU64,
+    UnexpectedEnd,
+    InvalidPreamble,
+    InvalidTag { domain: &'static str, tag: u64 },
+    InvalidUtf8,
+}
+
+#[derive(Clone, Debug)]
+pub struct CanonicalReader<'a> {
+    bytes: &'a [u8],
+    cursor: usize,
+    limits: CanonicalEncodingLimits,
+}
+
+impl<'a> CanonicalReader<'a> {
+    pub fn semantic(
+        bytes: &'a [u8],
+        expected_domain: CanonicalDomain,
+        normalization: StableNormalizationContractId,
+        limits: CanonicalEncodingLimits,
+    ) -> Result<Self, CanonicalEncodingError> {
+        let byte_len =
+            u64::try_from(bytes.len()).map_err(|_| CanonicalEncodingError::LengthDoesNotFitU64)?;
+        if byte_len > limits.maximum_bytes {
+            return Err(CanonicalEncodingError::ByteLimitExceeded {
+                requested: byte_len,
+                maximum: limits.maximum_bytes,
+            });
+        }
+        let mut reader = Self {
+            bytes,
+            cursor: 0,
+            limits,
+        };
+        if reader.read_fixed(MAGIC.len())? != MAGIC
+            || reader.read_u32()? != HASH_FORMAT_VERSION
+            || reader.read_u32()? != SCHEMA_MAJOR
+            || reader.read_u32()? != SCHEMA_MINOR
+            || reader.read_digest()? != normalization.0
+            || reader.read_u16()? != StableHashAlgorithm::Sha256V1.tag()
+            || reader.read_u16()? != expected_domain.tag()
+        {
+            return Err(CanonicalEncodingError::InvalidPreamble);
+        }
+        Ok(reader)
+    }
+
+    pub fn artifact(
+        bytes: &'a [u8],
+        limits: CanonicalEncodingLimits,
+    ) -> Result<Self, CanonicalEncodingError> {
+        Self::semantic(
+            bytes,
+            CanonicalDomain::SnapshotArtifact,
+            StableNormalizationContractId::MASTERGRAPH_V1_2,
+            limits,
+        )
+    }
+
+    pub fn read_fixed(&mut self, length: usize) -> Result<&'a [u8], CanonicalEncodingError> {
+        let end = self
+            .cursor
+            .checked_add(length)
+            .ok_or(CanonicalEncodingError::UnexpectedEnd)?;
+        let value = self
+            .bytes
+            .get(self.cursor..end)
+            .ok_or(CanonicalEncodingError::UnexpectedEnd)?;
+        self.cursor = end;
+        Ok(value)
+    }
+
+    pub fn read_u8(&mut self) -> Result<u8, CanonicalEncodingError> {
+        Ok(self.read_fixed(1)?[0])
+    }
+
+    pub fn read_u16(&mut self) -> Result<u16, CanonicalEncodingError> {
+        Ok(u16::from_le_bytes(
+            self.read_fixed(2)?.try_into().expect("two bytes"),
+        ))
+    }
+
+    pub fn read_u32(&mut self) -> Result<u32, CanonicalEncodingError> {
+        Ok(u32::from_le_bytes(
+            self.read_fixed(4)?.try_into().expect("four bytes"),
+        ))
+    }
+
+    pub fn read_u64(&mut self) -> Result<u64, CanonicalEncodingError> {
+        Ok(u64::from_le_bytes(
+            self.read_fixed(8)?.try_into().expect("eight bytes"),
+        ))
+    }
+
+    pub fn read_digest(&mut self) -> Result<StableDigest, CanonicalEncodingError> {
+        Ok(StableDigest(
+            self.read_fixed(32)?.try_into().expect("32 bytes"),
+        ))
+    }
+
+    pub fn read_len(&mut self) -> Result<usize, CanonicalEncodingError> {
+        let value = self.read_u64()?;
+        if value > self.limits.maximum_sequence_length {
+            return Err(CanonicalEncodingError::SequenceLimitExceeded {
+                requested: value,
+                maximum: self.limits.maximum_sequence_length,
+            });
+        }
+        usize::try_from(value).map_err(|_| CanonicalEncodingError::LengthDoesNotFitU64)
+    }
+
+    pub fn read_bytes(&mut self) -> Result<&'a [u8], CanonicalEncodingError> {
+        let length = self.read_len()?;
+        self.read_fixed(length)
+    }
+
+    pub fn read_string(&mut self) -> Result<Box<str>, CanonicalEncodingError> {
+        std::str::from_utf8(self.read_bytes()?)
+            .map(Box::<str>::from)
+            .map_err(|_| CanonicalEncodingError::InvalidUtf8)
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.cursor == self.bytes.len()
+    }
 }
 
 impl fmt::Display for CanonicalEncodingError {
