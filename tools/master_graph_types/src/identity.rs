@@ -570,22 +570,34 @@ pub(crate) fn declaration_group_key_with(
     let key = StableDeclarationGroupKey(algorithm.digest(&canonical_bytes));
     let mut member_keys = Vec::with_capacity(members.len());
     for member in members {
-        let mut member_writer = CanonicalWriter::semantic(
-            CanonicalDomain::DeclarationGroupMember,
-            StableNormalizationContractId::MASTERGRAPH_V1_2,
-            limits.encoding,
-        )?;
-        member_writer.write_digest(key.0)?;
-        member_writer.write_u32(member.canonical_ordinal)?;
-        member_keys.push(StableDeclarationKey(
-            algorithm.digest(member_writer.as_bytes()),
-        ));
+        member_keys.push(declaration_group_member_key_with(
+            key,
+            member.canonical_ordinal,
+            limits,
+            algorithm,
+        )?);
     }
     Ok(ComputedDeclarationGroup {
         key,
         member_keys: member_keys.into_boxed_slice(),
         canonical_bytes,
     })
+}
+
+pub(crate) fn declaration_group_member_key_with(
+    group: StableDeclarationGroupKey,
+    canonical_ordinal: u32,
+    limits: IdentityLimits,
+    algorithm: &dyn StableDigestAlgorithm,
+) -> Result<StableDeclarationKey, StableIdentityError> {
+    let mut writer = CanonicalWriter::semantic(
+        CanonicalDomain::DeclarationGroupMember,
+        StableNormalizationContractId::MASTERGRAPH_V1_2,
+        limits.encoding,
+    )?;
+    writer.write_digest(group.0)?;
+    writer.write_u32(canonical_ordinal)?;
+    Ok(StableDeclarationKey(algorithm.digest(writer.as_bytes())))
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 pub mod canonical;
 pub mod identity;
 pub mod snapshot;
+pub mod transaction;
 
 pub use canonical::{
     CanonicalDomain, CanonicalEncodingError, CanonicalEncodingLimits, CanonicalReader,
@@ -21,6 +22,10 @@ pub use snapshot::{
     DeclarationRecordInput, Graph, MasterGraphSnapshot, SnapshotCompatibility,
     SnapshotValidationError, StableSnapshotIndexes, StoredDeclaration, StoredDeclarationGroup,
     assess_snapshot_compatibility,
+};
+pub use transaction::{
+    MasterGraphStore, MasterGraphTransaction, MasterGraphTransactionError,
+    MasterGraphTransactionLimits, MasterGraphTransactionPhase,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
