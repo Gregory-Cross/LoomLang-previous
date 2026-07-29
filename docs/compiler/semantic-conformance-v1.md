@@ -1,8 +1,10 @@
-# Semantic Kernel v1 Conformance Audit
+# Semantic Kernel v1.1 Conformance Audit
 
 Status: **implementation audit at commit `358ad94`**  
-Normative source: [Semantic Kernel Specification v1](semantic-specification-v1.md)  
-Schema source: [MasterGraph Schema v1](mastergraph-schema-v1.md)
+Normative source: [Semantic Kernel Specification v1.1](semantic-specification-v1.md)
+Schema source: [MasterGraph Schema v1.1](mastergraph-schema-v1.md)
+Import boundary: [Lean Normalized Declaration IR v1](lean-normalized-declaration-v1.md)
+Storage boundary: [MasterGraph Storage and Transaction Contract v1](mastergraph-storage-v1.md)
 
 This audit separates normative semantics from current implementation. It is
 not a feature roadmap disguised as a compliance report.
@@ -52,7 +54,7 @@ not counted as merged conformance.
 [`tools/master_graph_types/src/lib.rs`](../../tools/master_graph_types/src/lib.rs)
 contains typed placeholders but defines `Graph = ()` and
 `MasterGraphNode::Dummy`. Compiler files that mention a richer MasterGraph are
-not exported by [`src/compiler/mod.rs`](../../src/compiler/mod.rs). Schema v1
+not exported by [`src/compiler/mod.rs`](../../src/compiler/mod.rs). Schema v1.1
 is therefore wholly normative; no current source is treated as a conforming
 MasterGraph transaction engine.
 
@@ -61,7 +63,7 @@ MasterGraph transaction engine.
 [`src/compiler/evidence.rs`](../../src/compiler/evidence.rs) implements theory,
 model, evidence-quality, unique-resolution, specialization, and static-erasure
 mechanisms. Its `TheoryLaw` stores only a stable theorem name, not the quantified
-proposition required by Schema v1. The implementation is strong compiler
+proposition required by Schema v1.1. The implementation is strong compiler
 precedent but not a complete semantic knowledge graph.
 
 ### Dynamic evidence is represented physically
@@ -94,14 +96,17 @@ incremental fingerprint implementation.
 | Charter invariant | Status | Current source, test, or explicit gap |
 | --- | --- | --- |
 | `SEM-CHARTER-VALUE-SPACE-001` | Partially implemented | `StructureGraph`, categorical signatures, and representation IDs are distinct compiler concepts, but there is no implemented MasterGraph value-space ontology. |
-| `SEM-CHARTER-MASTERGRAPH-001` | Planned | The current MasterGraph types crate is a placeholder. Target-independent Schema v1 nodes, typed edges, stable keys, and validation are not implemented. |
+| `SEM-CHARTER-MASTERGRAPH-001` | Planned | The current MasterGraph types crate is a placeholder. Target-independent Schema v1.1 nodes, typed edges, stable keys, and validation are not implemented. |
 | `SEM-CHARTER-CONSTRUCTOR-001` | Implemented | Collection carrier identity and the separately registered vector functor model demonstrate that parameterized carrier construction does not imply functor evidence. General constructor schema support remains narrower than the charter. |
+| `SEM-CHARTER-EQUALITY-001` | Partially implemented | Semantic signatures distinguish identities and the compiler uses explicit compatibility/evidence checks, but MasterGraph equality strata and witnessed semantic isomorphisms are not implemented. |
+| `SEM-CHARTER-IDENTITY-001` | Partially implemented | Several subsystems distinguish stable fingerprints from local IDs. The declaration-key/content-fingerprint split and recursive declaration-group keys are planned. |
 | `SEM-CHARTER-LAW-001` | Partially implemented | `TheoryLaw` is explicitly non-runtime and per-law evidence is checked, but quantified proposition terms are not represented. |
-| `SEM-CHARTER-MODEL-001` | Partially implemented | The compiler-local evidence registry checks total sort/operation/status counts and signatures. Schema v1 relations and proposition-substituted evidence are absent. |
-| `SEM-CHARTER-EVIDENCE-001` | Partially implemented | Static versus runtime evidence has executable support. The independent `RuntimeReifiability`, `EvidenceDisposition`, and `ImportSupport` metadata model is not implemented. |
+| `SEM-CHARTER-MODEL-001` | Partially implemented | The compiler-local evidence registry checks total sort/operation/status counts and signatures. Schema v1.1 relations and proposition-substituted evidence are absent. |
+| `SEM-CHARTER-EVIDENCE-001` | Partially implemented | Static versus runtime evidence has executable support. The independent `SemanticReifiability`, proof disposition, model-dispatch disposition, and `ImportSupport` model is not implemented. |
 | `SEM-CHARTER-EVIDENCE-ERASURE-001` | Implemented | Static evidence erasure and its reject-on-leftover validator are implemented; explicitly dynamic evidence follows the separate dictionary path. |
+| `SEM-CHARTER-FIRST-ORDER-001` | Planned | The reviewed first-order many-sorted MasterGraph boundary exists only in documentation; no validator currently enforces it. |
 | `SEM-CHARTER-PARAMETERIZATION-001` | Partially implemented | `CatGraph` precedes monomorphization and physical planning, but does not yet carry the complete parameterized value-space schema. |
-| `SEM-CHARTER-MONOMORPHIZATION-001` | Partially implemented | A distinct `MonoCatModule` and fail-closed representation classifier exist. One sealed validator does not yet establish every Schema v1 concreteness rule at module construction. |
+| `SEM-CHARTER-MONOMORPHIZATION-001` | Partially implemented | A distinct `MonoCatModule` and fail-closed representation classifier exist. One sealed validator does not yet establish every Schema v1.1 concreteness rule at module construction. |
 | `SEM-CHARTER-REPRESENTATION-001` | Implemented | Semantic callable/carrier identities remain distinct from target-specific representation IDs, layouts, and ABIs throughout current lowering. |
 | `SEM-CHARTER-OWNERSHIP-001` | Implemented | Ownership atoms, cleanup sets, borrow roots, RC actions, and drop glue live in compiler/LIR state rather than the semantic structure graph. |
 | `SEM-CHARTER-FAIL-CLOSED-001` | Partially implemented | Evidence, representation, ownership, optimization, and backend boundaries fail closed. MasterGraph/import boundaries are not available to validate. |
@@ -115,8 +120,19 @@ incremental fingerprint implementation.
 | --- | --- | --- |
 | `SEM-VALUE-SPACE-001` | Partially implemented | [`src/structure_graph.rs`](../../src/structure_graph.rs) separates `StructureId` and concrete structure shapes from later representation IDs. It does not implement stable MasterGraph `ValueSpace` entities. |
 | `SEM-IDENTITY-001` | Partially implemented | Optimizer and LoomLab subsystems use domain-separated stable fingerprints and exclude many local IDs. MasterGraph stable semantic keys and imported identity are planned. |
+| `SEM-DECLARATION-IDENTITY-001` | Planned | No structured cross-snapshot declaration key or source-artifact identity is implemented. |
+| `SEM-CONTENT-EQUIVALENCE-001` | Planned | No independent normalized mathematical-content fingerprint or equivalence index exists in MasterGraph. |
+| `SEM-IDENTITY-CAPABILITY-SEPARATION-001` | Partially implemented | Current feature gates and support checks remain outside semantic identities, but no versioned MasterGraph support overlay exists. |
 | `SEM-UNIVERSE-001` | Planned | No universe-expression or universe-parameter entity exists in current semantic source. |
+| `SEM-UNIVERSE-IMAX-001` | Planned | No Lean `imax` expression or canonical universe encoder exists. |
+| `SEM-UNIVERSE-NONCUMULATIVE-001` | Planned | The importer does not yet validate Lean's non-cumulative universe constraints. |
+| `SEM-UNIVERSE-CLOSED-IMPORT-001` | Planned | No import boundary rejects unresolved universe metavariables. |
 | `SEM-VALUE-EXPR-001` | Partially implemented | `ConcreteStructure::{Unit, Product, Sum, Closure, Scalar}` and semantic signatures cover implemented compiler shapes. Parameter, constructor-application, and general exponential expressions are not one normalized MasterGraph expression language. |
+| `SEM-STRUCTURAL-ASSOCIATION-001` | Partially implemented | Current product/sum compiler shapes preserve explicit trees, but no canonical MasterGraph validator covers imported binary association. |
+| `SEM-CANONICAL-COLLECTION-001` | Partially implemented | Stable hash writers often sort or preserve order explicitly; no schema-wide collection-semantics validator exists. |
+| `SEM-EQUALITY-STRATA-001` | Planned | Identical, definitional, propositional, and isomorphic equality are not represented as distinct MasterGraph relations. |
+| `SEM-DEFINITIONAL-EQUALITY-001` | Planned | No named Lean transparency/reduction contract or definitional-equality witness is stored. |
+| `SEM-ISOMORPHISM-NOT-IDENTITY-001` | Partially implemented | Physical compatibility does not generally merge semantic identities, but explicit semantic-isomorphism records and transport validation are planned. |
 
 ### Parameterized constructors
 
@@ -130,6 +146,11 @@ incremental fingerprint implementation.
 | Requirement | Status | Current source, test, or explicit gap |
 | --- | --- | --- |
 | `SEM-MORPHISM-001` | Implemented | [`src/pcg/cat_node.rs`](../../src/pcg/cat_node.rs), [`src/compiler/semantic_signature.rs`](../../src/compiler/semantic_signature.rs), and callable-signature tables enforce exact source/target identities for current categorical nodes. `public_linker_rejects_ambiguous_identity_signature` is a fail-closed boundary test. |
+| `SEM-MORPHISM-UNIVERSE-001` | Planned | Current morphism schemas do not carry normalized universe binders. |
+| `SEM-MORPHISM-INSTANTIATION-001` | Partially implemented | Compiler-local specialization resolves concrete operation/model choices, but there is no unified universe/value/evidence substitution record. |
+| `SEM-MORPHISM-TOTALITY-001` | Partially implemented | Partiality and status behavior are represented in implemented compiler paths; no universal MasterGraph totality contract exists. |
+| `SEM-MORPHISM-EFFECTS-001` | Partially implemented | Operational effect checks exist for optimized/compiler-local morphisms, but no complete semantic effect-signature arena exists. |
+| `SEM-MORPHISM-COMPUTABILITY-001` | Partially implemented | Executable lowering fails on unsupported constructs in many paths, but noncomputable/semantic-only morphism disposition is not normalized in MasterGraph. |
 | `SEM-EVALUATION-ORDER-001` | Implemented | Categorical composition, conditionals, LIR control flow, and [`src/compiler/operational_semantics.rs`](../../src/compiler/operational_semantics.rs) preserve strict status/evaluation semantics. `exact_resource_failure_semantics_are_the_default` covers the operational contract. |
 | `SEM-PRODUCT-001` | Implemented | Product association and component identity are carried through semantic signatures and LIR representation bundles. `callable_products_preserve_field_identity_and_flat_memory_paths` and aggregate-consume tests cover represented behavior. |
 | `SEM-COPRODUCT-001` | Implemented | Materialized sums use tag-sensitive variant-disjoint layouts and drop glue. `materialized_sum_case_matches_native_for_both_variants`, `callable_sum_drop_glue_is_tag_sensitive_and_native`, and corrupt-tag tests cover the current implementation. |
@@ -141,9 +162,19 @@ incremental fingerprint implementation.
 | Requirement | Status | Current source, test, or explicit gap |
 | --- | --- | --- |
 | `SEM-THEORY-001` | Partially implemented | `AlgebraicTheory` records sort count, operations, and law names. Universe parameters, relation symbols, quantified propositions, provenance, and stable MasterGraph identity are absent. |
-| `SEM-OPERATION-001` | Partially implemented | `TheoryOperation` is distinct from `ResolvedOperation`, and a model selects a primitive, function, or constant. Signatures currently use compiler-local concrete structures rather than Schema v1 `ValueSpaceExpr`. |
+| `SEM-VALUE-SPACE-PARAMETER-001` | Partially implemented | Compiler-local carrier applications carry ordered parameters, but no stable MasterGraph `ValueSpaceParameterId` category exists. |
+| `SEM-THEORY-PARAMETER-001` | Planned | Theory parameters distinct from carrier sorts are not represented. |
+| `SEM-THEORY-SORT-001` | Partially implemented | The evidence registry uses numbered sorts, but they have no typed stable MasterGraph identity or universe metadata. |
+| `SEM-OPERATION-001` | Partially implemented | `TheoryOperation` is distinct from `ResolvedOperation`, and a model selects a primitive, function, or constant. Signatures currently use compiler-local concrete structures rather than Schema v1.1 value-space expressions. |
+| `SEM-OPERATION-ARITY-001` | Partially implemented | Current operations preserve compiler-local argument counts and signatures; source curried/tupled convention is not imported or hashed. |
+| `SEM-OPERATION-CATEGORICAL-REALIZATION-001` | Partially implemented | Categorical argument structure is explicit in compiled programs, but no theory-operation-to-associated-product derivation is validated. |
 | `SEM-RELATION-001` | Planned | No normalized distinction among `RelationSymbol`, computable predicate, and decidability evidence exists in current compiler semantic records. |
+| `SEM-THEORY-MORPHISM-001` | Planned | No complete sort/operation/relation/law mapping entity exists. |
+| `SEM-THEORY-EXTENSION-001` | Planned | Imported theory inheritance and inclusion morphisms are not represented. |
+| `SEM-THEORY-FLATTENING-001` | Planned | There is no derived inherited-view index or origin-preservation validator. |
 | `SEM-LAW-001` | Partially implemented | `TheoryLaw` correctly states that a law is never lowered as a nullary Boolean, and per-law evidence is tested. It stores only a theorem name, not variables or proposition terms. |
+| `SEM-PROPOSITION-CLOSED-001` | Planned | No proposition arena, binder validator, or closed-term check exists. |
+| `SEM-LAW-QUANTIFICATION-001` | Planned | The authoritative `ForAll` proposition representation is not implemented. |
 | `SEM-PROPOSITION-DEPENDENCY-001` | Planned | There is no proposition arena or dependency graph. Imported theorem dependency edges are not implemented. |
 
 ### Models and evidence
@@ -153,19 +184,32 @@ incremental fingerprint implementation.
 | `SEM-MODEL-TOTALITY-001` | Partially implemented | `EvidenceRegistry::register_model_with_law_statuses` checks exact sort, operation, law-evidence counts and operation signatures transactionally. Relation mappings and proposition-substitution checks cannot be performed because those schema entities do not yet exist. |
 | `SEM-MODEL-EVIDENCE-001` | Partially implemented | Every model points to one `EvidenceRecord`, which records one status per declared law. Evidence does not yet reference a normalized proposition under model substitution. |
 | `SEM-MODEL-RESOLUTION-001` | Implemented | `resolve_with_policy` rejects missing, ambiguous, incompatible explicit, and insufficient-quality models. Tests include `resolves_unique_static_i64_equality_model` and `missing_model_is_structured_and_fail_closed`. |
-| `SEM-EVIDENCE-QUALITY-001` | Implemented | `EvidenceStatus` and `EvidencePolicy` use explicit acceptance tables and per-law validation. `evidence_status_is_recorded_per_law_not_as_runtime_boolean` covers the distinction. |
+| `SEM-MODEL-HOMOMORPHISM-001` | Planned | No structure-preserving maps between complete model interpretations are represented. |
+| `SEM-SEMANTIC-ISOMORPHISM-001` | Planned | No forward/inverse model-homomorphism record with inverse-law evidence exists. |
+| `SEM-EVIDENCE-QUALITY-001` | Partially implemented | `EvidenceStatus` and `EvidencePolicy` use explicit acceptance tables and per-law validation, but the status is less structured than the v1.1 verification/trust record. |
+| `SEM-EVIDENCE-VERIFICATION-METHOD-001` | Partially implemented | Compiler-local statuses distinguish several evidence sources; exact checker identity and checked artifact are not uniformly recorded. |
+| `SEM-EVIDENCE-TRUST-BASE-001` | Planned | Checker contract, environment fingerprint, and checked-artifact identity are not one validated record. |
+| `SEM-EVIDENCE-ASSUMPTIONS-001` | Planned | Transitive axiom/assumption dependencies are not stored or policy-checked. |
+| `SEM-PROOF-IRRELEVANCE-001` | Partially implemented | Runtime behavior does not depend on proof-term identity, but normalized proposition/proof identities do not yet exist. |
 | `SEM-EVIDENCE-ERASURE-001` | Implemented | `EvidenceErasure` replaces `CatEvidenceOperation` with the selected operation and `EvidenceErasedModule::validate` rejects leftovers. Tests cover intrinsic and direct-static-call erasure with no runtime dictionary traffic. Existing requirement `EVID-STATIC-ERASURE-001` is executable traceability. |
+| `SEM-PROOF-ERASURE-001` | Implemented | Static evidence values are eliminated before represented lowering; validators reject residual evidence nodes and proof objects receive no ABI/storage identity. |
 | `SEM-DYNAMIC-EVIDENCE-001` | Implemented | Dictionary schemas, exact callable fields, static/stack/heap storage, borrow projection, promotion, and drop glue are implemented and traced by existing `DICT-*` requirements and tests. |
+| `SEM-MODEL-RUNTIME-DISPATCH-001` | Implemented | Phase 9B dictionaries materialize selected operations and values rather than theorem proofs or raw model IDs. |
 
 ### Parameterization, concretion, and reifiability
 
 | Requirement | Status | Current source, test, or explicit gap |
 | --- | --- | --- |
-| `SEM-CAT-PARAMETERIZATION-001` | Partially implemented | `CatGraph` precedes physical classification and can carry generic categorical shape, but it has no complete Schema v1 value-space-expression or theory-requirement representation. |
+| `SEM-CAT-PARAMETERIZATION-001` | Partially implemented | `CatGraph` precedes physical classification and can carry generic categorical shape, but it has no complete Schema v1.1 value-space-expression or theory-requirement representation. |
 | `SEM-MONOMORPHIZATION-001` | Partially implemented | `Monomorphizer` creates a distinct `MonoCatModule`, and `RepresentationClassifier` requires classifiable structures. Some signatures are intentionally filled by later semantic analysis, so one sealed “all values concrete” validator is still missing. |
 | `SEM-VECTOR-CONCRETION-001` | Partially implemented | The baseline implements concrete `Vector<I64>` and exact carrier identity. Classifier-derived `VectorElementLayout` and direct-product coverage exist in isolated commits `2985ff8`/`658d754` but are not merged into this baseline; managed elements remain planned. |
-| `SEM-RUNTIME-REIFIABILITY-001` | Planned | The three-way `RuntimeReifiability` metadata and validated state transition are not implemented. Current subsystems establish reifiability indirectly. |
+| `SEM-DECLARATION-GROUP-001` | Planned | No normalized mutual-declaration group entity or group-level hashing exists. |
+| `SEM-RECURSIVE-IDENTITY-001` | Planned | Recursive members have no persisted group-key-plus-ordinal identity. |
+| `SEM-SCHEMA-FIRST-ORDER-BOUNDARY-001` | Planned | No MasterGraph transaction validator enforces the reviewed first-order many-sorted subset. |
+| `SEM-INDEXED-SORT-DEFERRED-001` | Planned | Imported indexed/dependent sorts have no lossless deferral classification. |
+| `SEM-RUNTIME-REIFIABILITY-001` | Planned | The three-way `SemanticReifiability` metadata and validated state transition are not implemented. Current subsystems establish reifiability indirectly. |
 | `SEM-IMPORT-EXECUTION-SEPARATION-001` | Planned | No `ImportSupport` metadata or semantic-only MasterGraph import path exists. |
+| `SEM-RESOLUTION-POLICY-OVERLAY-001` | Partially implemented | Current evidence resolution takes explicit policy and rejects ambiguity, but no persisted model-keyed scope overlay exists. |
 
 ### Effects, failure, and optimization authority
 
@@ -199,7 +243,18 @@ incremental fingerprint implementation.
 | --- | --- | --- |
 | `SEM-LEAN-PROP-001` | Planned | The Lean transpiler has no proposition normalization or static-evidence import. |
 | `SEM-LEAN-UNIVERSE-001` | Planned | No Lean universe binder/expression record or erased-universe validator exists. |
+| `SEM-LEAN-BINDER-001` | Planned | Explicit/implicit/strict/instance binder modes and parameter roles are not normalized. |
+| `SEM-LEAN-DECLARATION-KIND-001` | Planned | Lean declaration categories are not preserved in an importer IR. |
+| `SEM-LEAN-TRANSPARENCY-001` | Planned | No versioned transparency/reduction contract is imported. |
+| `SEM-LEAN-EXECUTION-STATUS-001` | Planned | Safe, noncomputable, partial, unsafe, and meta dispositions are not normalized. |
 | `SEM-LEAN-NORMALIZATION-001` | Planned | There is no parsed declaration IR, normalized record, or transactional MasterGraph insertion pipeline. |
+| `SEM-LEAN-NORMAL-FORM-001` | Planned | No canonical lossless core-expression encoder or normalized fingerprint exists. |
+| `SEM-LEAN-CLASS-EXTRACTION-001` | Planned | No field-total extraction record or omitted-field validator exists. |
+| `SEM-DECIDABILITY-BRIDGE-001` | Planned | Proposition families, decision morphisms, and correctness evidence are not connected in MasterGraph. |
+| `SEM-LEAN-DECIDABLE-001` | Planned | Lean `Decidable` instances are not imported or specialized. |
+| `SEM-PROP-NOT-BOOL-001` | Partially implemented | Existing compiler logic distinguishes Boolean values from evidence nodes, but the Lean import firewall is absent. |
+| `SEM-QUOTIENT-DEFERRED-001` | Planned | Quotient-dependent declarations do not yet receive a stable semantic-only disposition. |
+| `SEM-LEAN-QUOTIENT-PRESERVATION-001` | Planned | The placeholder importer cannot preserve quotient primitives or dependencies. |
 | `SEM-LEAN-SUPPORT-001` | Planned | `Executable`/`SemanticOnly`/`Unsupported` classification and structured unsupported diagnostics are absent. |
 
 ### Failure, provenance, and graph transactions
@@ -209,6 +264,8 @@ incremental fingerprint implementation.
 | `SEM-FAIL-CLOSED-001` | Partially implemented | Evidence resolution, representation classification, ownership validation, optimization, and backend preflight fail closed. MasterGraph and Lean import boundaries do not yet exist, and early phase coverage is not uniform. |
 | `SEM-PROVENANCE-001` | Partially implemented | PCG nodes carry `SourceAnchor`, and many certificate systems use stable content fingerprints. Imported ecosystem/module/version/dependency provenance and normalized declaration identities are planned. |
 | `SEM-MASTERGRAPH-TRANSACTION-001` | Planned | There is no implemented MasterGraph root, stable-key index, import transaction, or rollback validator. |
+| `SEM-MASTERGRAPH-SNAPSHOT-001` | Planned | No immutable typed arena snapshot or atomic root publication exists. |
+| `SEM-MASTERGRAPH-QUERY-LAYER-001` | Planned | No Salsa layer exists; the documented identity firewall is therefore unimplemented but also not violated. |
 
 ## 5. Coverage check
 
