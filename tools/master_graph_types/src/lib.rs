@@ -1,5 +1,22 @@
 use serde::{Deserialize, Serialize};
 
+pub mod canonical;
+pub mod identity;
+
+pub use canonical::{
+    CanonicalDomain, CanonicalEncodingError, CanonicalEncodingLimits, CanonicalWriter,
+    StableDigest, StableHashAlgorithm, StableNormalizationContractId,
+};
+pub use identity::{
+    ComputedDeclarationGroup, ComputedIdentity, DeclarationGroupId, DeclarationId,
+    DeclarationIdentityInput, GroupReference, IdentityLimits, NormalizedDeclarationGroup,
+    NormalizedGroupMember, PropositionExpr, SemanticContent, SemanticDeclarationDomain,
+    SourceArtifactIdentity, StableDeclarationGroupKey, StableDeclarationKey, StableIdentityError,
+    StableMasterGraphRoot, StableSemanticContentFingerprint, StableSnapshotByteHash,
+    StableSourceArtifactKey, StructuredName, StructuredNameSegment, TermExpr, content_fingerprint,
+    declaration_group_key, declaration_key, source_artifact_key,
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct OperationId(pub usize);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
