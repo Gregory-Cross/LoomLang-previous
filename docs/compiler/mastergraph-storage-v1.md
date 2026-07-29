@@ -1,4 +1,4 @@
-# MasterGraph Storage and Transaction Contract v1
+# MasterGraph Storage and Transaction Contract v1.2
 
 Status: **normative architecture decision; implementation planned**
 
@@ -16,8 +16,13 @@ pub struct MasterGraphSnapshot {
 
     pub value_spaces: PrimaryMap<ValueSpaceId, ValueSpace>,
     pub constructors: PrimaryMap<ValueSpaceConstructorId, ValueSpaceConstructor>,
+    pub universe_parameters: PrimaryMap<UniverseParameterId, UniverseParameter>,
+    pub value_space_parameters:
+        PrimaryMap<ValueSpaceParameterId, ValueSpaceParameter>,
     pub morphisms: PrimaryMap<MorphismId, Morphism>,
     pub morphism_schemas: PrimaryMap<MorphismSchemaId, MorphismSchema>,
+    pub effect_signatures: PrimaryMap<EffectSignatureId, EffectSignature>,
+    pub failure_signatures: PrimaryMap<FailureSignatureId, FailureSignature>,
 
     pub theories: PrimaryMap<AlgebraicTheoryId, AlgebraicTheory>,
     pub theory_parameters: PrimaryMap<TheoryParameterId, TheoryParameter>,
@@ -25,17 +30,27 @@ pub struct MasterGraphSnapshot {
     pub operations: PrimaryMap<OperationSymbolId, OperationSymbol>,
     pub relations: PrimaryMap<RelationSymbolId, RelationSymbol>,
     pub propositions: PrimaryMap<PropositionId, Proposition>,
+    pub proposition_families:
+        PrimaryMap<PropositionFamilyId, PropositionFamily>,
+    pub decision_procedures:
+        PrimaryMap<DecisionProcedureSchemaId, DecisionProcedureSchema>,
     pub laws: PrimaryMap<LawId, Law>,
     pub theory_morphisms: PrimaryMap<TheoryMorphismId, TheoryMorphism>,
     pub theory_extensions: PrimaryMap<TheoryExtensionId, TheoryExtension>,
 
     pub models: PrimaryMap<ModelId, AlgebraicModel>,
     pub model_homomorphisms: PrimaryMap<ModelHomomorphismId, ModelHomomorphism>,
-    pub isomorphisms: PrimaryMap<SemanticIsomorphismId, SemanticIsomorphism>,
+    pub value_space_isomorphisms:
+        PrimaryMap<ValueSpaceIsomorphismId, ValueSpaceIsomorphism>,
+    pub model_isomorphisms: PrimaryMap<ModelIsomorphismId, ModelIsomorphism>,
     pub evidence: PrimaryMap<EvidenceId, Evidence>,
+    pub evidence_schemas: PrimaryMap<EvidenceSchemaId, EvidenceSchema>,
 
     pub declaration_groups:
         PrimaryMap<SemanticDeclarationGroupId, SemanticDeclarationGroup>,
+    pub import_declarations: PrimaryMap<ImportDeclarationId, ImportDeclaration>,
+    pub extraction_records:
+        PrimaryMap<ImportDeclarationId, SemanticExtractionRecord>,
     pub provenance: PrimaryMap<ImportProvenanceId, ImportProvenance>,
 
     pub declaration_index: StableDeclarationKeyIndex,
@@ -43,6 +58,16 @@ pub struct MasterGraphSnapshot {
     pub typed_edges: TypedSemanticEdges,
 }
 ```
+
+`CompilerSupportRecord` and `ResolutionPolicyRecord` are explicitly external,
+versioned overlays keyed by stable declaration identity. They do not enter the
+semantic root. `SemanticEqualityWitness` values live in the typed equality-edge
+store and are authoritative there rather than duplicated in a primary arena.
+
+The schema-coverage validator requires every persistent `*Id` category to have
+exactly one authoritative arena, authoritative typed-edge store, derived index,
+or explicitly external overlay store. An ID category that exists only in prose
+rejects snapshot sealing.
 
 Dense typed IDs are fast category-safe references inside one snapshot. They
 are not serialized as cross-snapshot identity and need not retain the same
@@ -244,4 +269,3 @@ MG8  exact Mathlib Semigroup reality check
 
 No step authorizes source-syntax changes, physical representation planning, or
 direct Salsa publication into MasterGraph.
-

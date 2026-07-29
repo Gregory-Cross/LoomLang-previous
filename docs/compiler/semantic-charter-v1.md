@@ -1,16 +1,16 @@
-# Loom Semantic Charter v1.1
+# Loom Semantic Charter v1.2
 
 Status: **normative design charter**  
 Scope: semantic identities and compiler-layer boundaries  
-Version: 1.1
+Version: 1.2
 
 This charter fixes the vocabulary and phase boundaries that Loom's first
 normative semantic schema must obey. It is deliberately smaller than a
 language reference. It does not define source punctuation, target layouts, or
 planned features as if they were implemented.
 
-The charter governs MasterGraph Schema v1.1 and Semantic Kernel Specification
-v1.1. Existing implementation artifacts conform where stated in
+The charter governs MasterGraph Schema v1.2 and Semantic Kernel Specification
+v1.2. Existing implementation artifacts conform where stated in
 the conformance audit; otherwise they remain experimental or incomplete.
 
 ## 1. Semantic ontology
@@ -129,9 +129,9 @@ identity when it cannot be observed by the running program.
 An explicitly dynamic dictionary is not an exception to erasure: it is a
 separately materialized runtime value authorized by semantic evidence.
 
-### SEM-CHARTER-FIRST-ORDER-001 — Schema v1.1 is first-order many-sorted algebra
+### SEM-CHARTER-FIRST-ORDER-001 — Schema v1.2 is first-order many-sorted algebra
 
-MasterGraph Schema v1.1 represents first-order many-sorted algebra,
+MasterGraph Schema v1.2 represents first-order many-sorted algebra,
 parameterized value-space constructors, closed propositions, models, theory
 morphisms, and structure-preserving model morphisms. It does not normalize
 dependent families, indexed hom-sorts, general categories, or general functors
