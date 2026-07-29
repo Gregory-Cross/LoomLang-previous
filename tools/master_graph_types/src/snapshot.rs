@@ -8,7 +8,8 @@ use crate::identity::{
     DeclarationId, DeclarationIdentityInput, IdentityLimits, NormalizedDeclarationGroup,
     SemanticContent, StableDeclarationGroupKey, StableDeclarationKey, StableIdentityError,
     StableMasterGraphRoot, StableSemanticContentFingerprint, StableSnapshotByteHash,
-    content_fingerprint_with, declaration_group_key_with, declaration_key_with,
+    content_fingerprint_with, declaration_group_key_with, declaration_group_member_key_with,
+    declaration_key_with,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -89,6 +90,9 @@ pub enum SnapshotValidationError {
     Identity(StableIdentityError),
     Encoding(CanonicalEncodingError),
     StableHashCollision { digest: StableDigest },
+    DuplicateDeclarationConflict { declaration: StableDeclarationKey },
+    DuplicateGroupConflict { group: StableDeclarationGroupKey },
+    GroupMemberKeyMismatch { group: StableDeclarationGroupKey },
     DeclarationOrder,
     GroupOrder,
     DeclarationIndexMismatch,
@@ -171,11 +175,6 @@ impl MasterGraphSnapshot {
                 dependencies: dependencies.into_boxed_slice(),
             });
         }
-        stored_declarations.sort_unstable_by(|left, right| {
-            (left.declaration_key, &left.declaration_key_encoding)
-                .cmp(&(right.declaration_key, &right.declaration_key_encoding))
-        });
-
         let mut stored_groups = Vec::with_capacity(groups.len());
         for group in groups {
             let computed = declaration_group_key_with(group, limits, algorithm)?;
@@ -185,12 +184,42 @@ impl MasterGraphSnapshot {
                 member_keys: computed.member_keys,
             });
         }
+        Self::from_stored_with_algorithm(stored_declarations, stored_groups, limits, algorithm)
+    }
+
+    pub fn extend(
+        &self,
+        declarations: &[DeclarationRecordInput],
+        groups: &[NormalizedDeclarationGroup],
+        limits: IdentityLimits,
+    ) -> Result<Self, SnapshotValidationError> {
+        self.validate(limits)?;
+        let delta = Self::build(declarations, groups, limits)?;
+        let mut stored_declarations = self.declarations.to_vec();
+        stored_declarations.extend_from_slice(&delta.declarations);
+        let mut stored_groups = self.declaration_groups.to_vec();
+        stored_groups.extend_from_slice(&delta.declaration_groups);
+        Self::from_stored_with_algorithm(stored_declarations, stored_groups, limits, &Sha256V1)
+    }
+
+    fn from_stored_with_algorithm(
+        mut stored_declarations: Vec<StoredDeclaration>,
+        mut stored_groups: Vec<StoredDeclarationGroup>,
+        limits: IdentityLimits,
+        algorithm: &dyn StableDigestAlgorithm,
+    ) -> Result<Self, SnapshotValidationError> {
+        stored_declarations.sort_unstable_by(|left, right| {
+            (left.declaration_key, &left.declaration_key_encoding)
+                .cmp(&(right.declaration_key, &right.declaration_key_encoding))
+        });
         stored_groups.sort_unstable_by(|left, right| {
             (left.group_key, &left.canonical_encoding)
                 .cmp(&(right.group_key, &right.canonical_encoding))
         });
-
         detect_collisions(&stored_declarations, &stored_groups)?;
+        deduplicate_declarations(&mut stored_declarations)?;
+        deduplicate_groups(&mut stored_groups)?;
+        validate_group_member_keys(&stored_groups, limits, algorithm)?;
         let indexes = reconstruct_indexes(&stored_declarations)?;
         let semantic_root =
             compute_semantic_root(&stored_declarations, &stored_groups, limits, algorithm)?;
@@ -245,6 +274,7 @@ impl MasterGraphSnapshot {
             return Err(SnapshotValidationError::GroupOrder);
         }
         detect_collisions(&self.declarations, &self.declaration_groups)?;
+        validate_group_member_keys(&self.declaration_groups, limits, algorithm)?;
         for declaration in &self.declarations {
             if algorithm.digest(&declaration.declaration_key_encoding)
                 != declaration.declaration_key.0
@@ -398,6 +428,58 @@ impl MasterGraphSnapshot {
         encode_indexes(&self.indexes, &mut writer)?;
         Ok(writer.into_bytes())
     }
+}
+
+fn deduplicate_declarations(
+    declarations: &mut Vec<StoredDeclaration>,
+) -> Result<(), SnapshotValidationError> {
+    for pair in declarations.windows(2) {
+        if pair[0].declaration_key == pair[1].declaration_key && pair[0] != pair[1] {
+            return Err(SnapshotValidationError::DuplicateDeclarationConflict {
+                declaration: pair[0].declaration_key,
+            });
+        }
+    }
+    declarations.dedup();
+    Ok(())
+}
+
+fn deduplicate_groups(
+    groups: &mut Vec<StoredDeclarationGroup>,
+) -> Result<(), SnapshotValidationError> {
+    for pair in groups.windows(2) {
+        if pair[0].group_key == pair[1].group_key && pair[0] != pair[1] {
+            return Err(SnapshotValidationError::DuplicateGroupConflict {
+                group: pair[0].group_key,
+            });
+        }
+    }
+    groups.dedup();
+    Ok(())
+}
+
+fn validate_group_member_keys(
+    groups: &[StoredDeclarationGroup],
+    limits: IdentityLimits,
+    algorithm: &dyn StableDigestAlgorithm,
+) -> Result<(), SnapshotValidationError> {
+    for group in groups {
+        for (ordinal, actual) in group.member_keys.iter().enumerate() {
+            let ordinal = u32::try_from(ordinal).map_err(|_| {
+                SnapshotValidationError::GroupMemberKeyMismatch {
+                    group: group.group_key,
+                }
+            })?;
+            let expected =
+                declaration_group_member_key_with(group.group_key, ordinal, limits, algorithm)?;
+            if *actual != expected {
+                return Err(SnapshotValidationError::GroupMemberKeyMismatch {
+                    group: group.group_key,
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 fn detect_collisions(
@@ -581,7 +663,9 @@ fn decode_indexes(
 mod tests {
     use super::*;
     use crate::canonical::{StableDigestAlgorithm, StableHashAlgorithm};
-    use crate::identity::{SemanticDeclarationDomain, StableSourceArtifactKey, StructuredName};
+    use crate::identity::{
+        NormalizedGroupMember, SemanticDeclarationDomain, StableSourceArtifactKey, StructuredName,
+    };
 
     fn input(name: &str, payload: u8) -> DeclarationRecordInput {
         DeclarationRecordInput {
@@ -685,6 +769,40 @@ mod tests {
             snapshot.validate(limits),
             Err(SnapshotValidationError::DeclarationIndexMismatch)
         );
+    }
+
+    #[test]
+    fn tampered_group_member_key_is_rejected() {
+        let limits = IdentityLimits::default();
+        let group = NormalizedDeclarationGroup {
+            source_artifact: StableSourceArtifactKey(StableDigest([4; 32])),
+            qualified_name: StructuredName::from_strings(["Fixture", "Cycle"]),
+            members: vec![NormalizedGroupMember {
+                canonical_ordinal: 0,
+                display_name: Some("member".into()),
+                content: SemanticContent::Atom {
+                    semantic_tag: 1,
+                    payload: vec![1].into_boxed_slice(),
+                },
+                references: Box::new([]),
+            }]
+            .into_boxed_slice(),
+        };
+        let mut snapshot = MasterGraphSnapshot::build(&[], &[group], limits).unwrap();
+        snapshot.declaration_groups[0].member_keys[0] = StableDeclarationKey(StableDigest([8; 32]));
+        assert!(matches!(
+            snapshot.validate(limits),
+            Err(SnapshotValidationError::GroupMemberKeyMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn extending_with_identical_evidence_is_idempotent() {
+        let limits = IdentityLimits::default();
+        let snapshot = MasterGraphSnapshot::build(&[input("a", 1)], &[], limits).unwrap();
+        let extended = snapshot.extend(&[input("a", 1)], &[], limits).unwrap();
+        assert_eq!(snapshot.semantic_root, extended.semantic_root);
+        assert_eq!(snapshot.declarations, extended.declarations);
     }
 
     struct CollidingHash;
