@@ -120,6 +120,7 @@ pub enum SemanticDeclarationDomain {
     Morphism = 3,
     Proposition = 4,
     DeclarationGroup = 5,
+    AlgebraicTheory = 6,
 }
 
 impl SemanticDeclarationDomain {
