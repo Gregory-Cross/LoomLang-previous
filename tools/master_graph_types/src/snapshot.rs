@@ -1,0 +1,716 @@
+//! Immutable MasterGraph snapshots and independently reconstructed indexes.
+
+use crate::canonical::{
+    CanonicalDomain, CanonicalEncodingError, CanonicalReader, CanonicalWriter, Sha256V1,
+    StableDigest, StableDigestAlgorithm, StableNormalizationContractId,
+};
+use crate::identity::{
+    DeclarationId, DeclarationIdentityInput, IdentityLimits, NormalizedDeclarationGroup,
+    SemanticContent, StableDeclarationGroupKey, StableDeclarationKey, StableIdentityError,
+    StableMasterGraphRoot, StableSemanticContentFingerprint, StableSnapshotByteHash,
+    content_fingerprint_with, declaration_group_key_with, declaration_key_with,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fmt;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeclarationRecordInput {
+    pub domain: crate::identity::SemanticDeclarationDomain,
+    pub source_artifact: crate::identity::StableSourceArtifactKey,
+    pub qualified_name: crate::identity::StructuredName,
+    pub content: SemanticContent,
+    pub dependencies: Box<[StableDeclarationKey]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredDeclaration {
+    pub declaration_key: StableDeclarationKey,
+    pub declaration_key_encoding: Box<[u8]>,
+    pub content_fingerprint: StableSemanticContentFingerprint,
+    pub content_encoding: Box<[u8]>,
+    pub dependencies: Box<[StableDeclarationKey]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredDeclarationGroup {
+    pub group_key: StableDeclarationGroupKey,
+    pub canonical_encoding: Box<[u8]>,
+    pub member_keys: Box<[StableDeclarationKey]>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StableSnapshotIndexes {
+    pub declarations_by_digest: BTreeMap<StableDigest, Box<[DeclarationId]>>,
+    pub content_by_digest: BTreeMap<StableDigest, Box<[DeclarationId]>>,
+    pub dependents_by_declaration: BTreeMap<StableDeclarationKey, Box<[DeclarationId]>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MasterGraphSnapshot {
+    pub schema_major: u32,
+    pub schema_minor: u32,
+    pub normalization_contract: StableNormalizationContractId,
+    pub declarations: Box<[StoredDeclaration]>,
+    pub declaration_groups: Box<[StoredDeclarationGroup]>,
+    pub indexes: StableSnapshotIndexes,
+    pub semantic_root: StableMasterGraphRoot,
+    pub artifact_byte_hash: StableSnapshotByteHash,
+}
+
+pub type Graph = MasterGraphSnapshot;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotCompatibility {
+    Exact,
+    RequiresExplicitMigration,
+    Unsupported,
+}
+
+pub fn assess_snapshot_compatibility(
+    schema_major: u32,
+    schema_minor: u32,
+    normalization_contract: StableNormalizationContractId,
+) -> SnapshotCompatibility {
+    if schema_major == crate::canonical::SCHEMA_MAJOR
+        && schema_minor == crate::canonical::SCHEMA_MINOR
+        && normalization_contract == StableNormalizationContractId::MASTERGRAPH_V1_2
+    {
+        SnapshotCompatibility::Exact
+    } else if schema_major == crate::canonical::SCHEMA_MAJOR {
+        SnapshotCompatibility::RequiresExplicitMigration
+    } else {
+        SnapshotCompatibility::Unsupported
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SnapshotValidationError {
+    Identity(StableIdentityError),
+    Encoding(CanonicalEncodingError),
+    StableHashCollision { digest: StableDigest },
+    DeclarationOrder,
+    GroupOrder,
+    DeclarationIndexMismatch,
+    ContentIndexMismatch,
+    DependencyIndexMismatch,
+    SemanticRootMismatch,
+    ArtifactHashMismatch,
+    InvalidSchemaVersion { major: u32, minor: u32 },
+    InvalidNormalizationContract,
+    InvalidArtifactTag { domain: &'static str, tag: u64 },
+    TrailingArtifactBytes,
+    DiagnosticSerialization(Box<str>),
+}
+
+impl fmt::Display for SnapshotValidationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{self:?}")
+    }
+}
+
+impl std::error::Error for SnapshotValidationError {}
+
+impl From<StableIdentityError> for SnapshotValidationError {
+    fn from(value: StableIdentityError) -> Self {
+        match value {
+            StableIdentityError::StableHashCollision { digest } => {
+                Self::StableHashCollision { digest }
+            }
+            other => Self::Identity(other),
+        }
+    }
+}
+
+impl From<CanonicalEncodingError> for SnapshotValidationError {
+    fn from(value: CanonicalEncodingError) -> Self {
+        Self::Encoding(value)
+    }
+}
+
+impl MasterGraphSnapshot {
+    pub fn empty(limits: IdentityLimits) -> Result<Self, SnapshotValidationError> {
+        Self::build(&[], &[], limits)
+    }
+
+    pub fn build(
+        declarations: &[DeclarationRecordInput],
+        groups: &[NormalizedDeclarationGroup],
+        limits: IdentityLimits,
+    ) -> Result<Self, SnapshotValidationError> {
+        Self::build_with_algorithm(declarations, groups, limits, &Sha256V1)
+    }
+
+    pub(crate) fn build_with_algorithm(
+        declarations: &[DeclarationRecordInput],
+        groups: &[NormalizedDeclarationGroup],
+        limits: IdentityLimits,
+        algorithm: &dyn StableDigestAlgorithm,
+    ) -> Result<Self, SnapshotValidationError> {
+        let mut stored_declarations = Vec::with_capacity(declarations.len());
+        for declaration in declarations {
+            let content = content_fingerprint_with(&declaration.content, limits, algorithm)?;
+            let key = declaration_key_with(
+                &DeclarationIdentityInput {
+                    domain: declaration.domain,
+                    source_artifact: declaration.source_artifact,
+                    qualified_name: declaration.qualified_name.clone(),
+                    content_fingerprint: content.identity,
+                },
+                limits,
+                algorithm,
+            )?;
+            let mut dependencies = declaration.dependencies.to_vec();
+            dependencies.sort_unstable();
+            dependencies.dedup();
+            stored_declarations.push(StoredDeclaration {
+                declaration_key: key.identity,
+                declaration_key_encoding: key.canonical_bytes,
+                content_fingerprint: content.identity,
+                content_encoding: content.canonical_bytes,
+                dependencies: dependencies.into_boxed_slice(),
+            });
+        }
+        stored_declarations.sort_unstable_by(|left, right| {
+            (left.declaration_key, &left.declaration_key_encoding)
+                .cmp(&(right.declaration_key, &right.declaration_key_encoding))
+        });
+
+        let mut stored_groups = Vec::with_capacity(groups.len());
+        for group in groups {
+            let computed = declaration_group_key_with(group, limits, algorithm)?;
+            stored_groups.push(StoredDeclarationGroup {
+                group_key: computed.key,
+                canonical_encoding: computed.canonical_bytes,
+                member_keys: computed.member_keys,
+            });
+        }
+        stored_groups.sort_unstable_by(|left, right| {
+            (left.group_key, &left.canonical_encoding)
+                .cmp(&(right.group_key, &right.canonical_encoding))
+        });
+
+        detect_collisions(&stored_declarations, &stored_groups)?;
+        let indexes = reconstruct_indexes(&stored_declarations)?;
+        let semantic_root =
+            compute_semantic_root(&stored_declarations, &stored_groups, limits, algorithm)?;
+        let mut snapshot = Self {
+            schema_major: crate::canonical::SCHEMA_MAJOR,
+            schema_minor: crate::canonical::SCHEMA_MINOR,
+            normalization_contract: StableNormalizationContractId::MASTERGRAPH_V1_2,
+            declarations: stored_declarations.into_boxed_slice(),
+            declaration_groups: stored_groups.into_boxed_slice(),
+            indexes,
+            semantic_root,
+            artifact_byte_hash: StableSnapshotByteHash(StableDigest::ZERO),
+        };
+        let artifact = snapshot.encode_artifact(limits)?;
+        snapshot.artifact_byte_hash = StableSnapshotByteHash(algorithm.digest(&artifact));
+        Ok(snapshot)
+    }
+
+    pub fn validate(&self, limits: IdentityLimits) -> Result<(), SnapshotValidationError> {
+        self.validate_with_algorithm(limits, &Sha256V1)
+    }
+
+    fn validate_with_algorithm(
+        &self,
+        limits: IdentityLimits,
+        algorithm: &dyn StableDigestAlgorithm,
+    ) -> Result<(), SnapshotValidationError> {
+        if (self.schema_major, self.schema_minor)
+            != (
+                crate::canonical::SCHEMA_MAJOR,
+                crate::canonical::SCHEMA_MINOR,
+            )
+        {
+            return Err(SnapshotValidationError::InvalidSchemaVersion {
+                major: self.schema_major,
+                minor: self.schema_minor,
+            });
+        }
+        if self.normalization_contract != StableNormalizationContractId::MASTERGRAPH_V1_2 {
+            return Err(SnapshotValidationError::InvalidNormalizationContract);
+        }
+        if !self.declarations.windows(2).all(|pair| {
+            (&pair[0].declaration_key, &pair[0].declaration_key_encoding)
+                <= (&pair[1].declaration_key, &pair[1].declaration_key_encoding)
+        }) {
+            return Err(SnapshotValidationError::DeclarationOrder);
+        }
+        if !self.declaration_groups.windows(2).all(|pair| {
+            (&pair[0].group_key, &pair[0].canonical_encoding)
+                <= (&pair[1].group_key, &pair[1].canonical_encoding)
+        }) {
+            return Err(SnapshotValidationError::GroupOrder);
+        }
+        detect_collisions(&self.declarations, &self.declaration_groups)?;
+        for declaration in &self.declarations {
+            if algorithm.digest(&declaration.declaration_key_encoding)
+                != declaration.declaration_key.0
+                || algorithm.digest(&declaration.content_encoding)
+                    != declaration.content_fingerprint.0
+            {
+                return Err(SnapshotValidationError::SemanticRootMismatch);
+            }
+        }
+        for group in &self.declaration_groups {
+            if algorithm.digest(&group.canonical_encoding) != group.group_key.0 {
+                return Err(SnapshotValidationError::SemanticRootMismatch);
+            }
+        }
+        let expected_indexes = reconstruct_indexes(&self.declarations)?;
+        if self.indexes.declarations_by_digest != expected_indexes.declarations_by_digest {
+            return Err(SnapshotValidationError::DeclarationIndexMismatch);
+        }
+        if self.indexes.content_by_digest != expected_indexes.content_by_digest {
+            return Err(SnapshotValidationError::ContentIndexMismatch);
+        }
+        if self.indexes.dependents_by_declaration != expected_indexes.dependents_by_declaration {
+            return Err(SnapshotValidationError::DependencyIndexMismatch);
+        }
+        let root = compute_semantic_root(
+            &self.declarations,
+            &self.declaration_groups,
+            limits,
+            algorithm,
+        )?;
+        if root != self.semantic_root {
+            return Err(SnapshotValidationError::SemanticRootMismatch);
+        }
+        let artifact = self.encode_artifact(limits)?;
+        if StableSnapshotByteHash(algorithm.digest(&artifact)) != self.artifact_byte_hash {
+            return Err(SnapshotValidationError::ArtifactHashMismatch);
+        }
+        Ok(())
+    }
+
+    pub fn to_canonical_bytes(
+        &self,
+        limits: IdentityLimits,
+    ) -> Result<Box<[u8]>, SnapshotValidationError> {
+        self.validate(limits)?;
+        Ok(self.encode_artifact(limits)?.into_boxed_slice())
+    }
+
+    pub fn from_canonical_bytes(
+        bytes: &[u8],
+        limits: IdentityLimits,
+    ) -> Result<Self, SnapshotValidationError> {
+        let mut reader = CanonicalReader::artifact(bytes, limits.encoding)?;
+        let schema_major = reader.read_u32()?;
+        let schema_minor = reader.read_u32()?;
+        let normalization_contract = StableNormalizationContractId(reader.read_digest()?);
+        let semantic_root = StableMasterGraphRoot(reader.read_digest()?);
+
+        let declaration_count = reader.read_len()?;
+        let mut declarations = Vec::with_capacity(declaration_count);
+        for _ in 0..declaration_count {
+            let declaration_key = StableDeclarationKey(reader.read_digest()?);
+            let declaration_key_encoding = reader.read_bytes()?.to_vec().into_boxed_slice();
+            let content_fingerprint = StableSemanticContentFingerprint(reader.read_digest()?);
+            let content_encoding = reader.read_bytes()?.to_vec().into_boxed_slice();
+            let dependency_count = reader.read_len()?;
+            let mut dependencies = Vec::with_capacity(dependency_count);
+            for _ in 0..dependency_count {
+                dependencies.push(StableDeclarationKey(reader.read_digest()?));
+            }
+            declarations.push(StoredDeclaration {
+                declaration_key,
+                declaration_key_encoding,
+                content_fingerprint,
+                content_encoding,
+                dependencies: dependencies.into_boxed_slice(),
+            });
+        }
+
+        let group_count = reader.read_len()?;
+        let mut declaration_groups = Vec::with_capacity(group_count);
+        for _ in 0..group_count {
+            let group_key = StableDeclarationGroupKey(reader.read_digest()?);
+            let canonical_encoding = reader.read_bytes()?.to_vec().into_boxed_slice();
+            let member_count = reader.read_len()?;
+            let mut member_keys = Vec::with_capacity(member_count);
+            for _ in 0..member_count {
+                member_keys.push(StableDeclarationKey(reader.read_digest()?));
+            }
+            declaration_groups.push(StoredDeclarationGroup {
+                group_key,
+                canonical_encoding,
+                member_keys: member_keys.into_boxed_slice(),
+            });
+        }
+        let indexes = decode_indexes(&mut reader)?;
+        if !reader.is_finished() {
+            return Err(SnapshotValidationError::TrailingArtifactBytes);
+        }
+        let mut snapshot = Self {
+            schema_major,
+            schema_minor,
+            normalization_contract,
+            declarations: declarations.into_boxed_slice(),
+            declaration_groups: declaration_groups.into_boxed_slice(),
+            indexes,
+            semantic_root,
+            artifact_byte_hash: StableSnapshotByteHash(Sha256V1.digest(bytes)),
+        };
+        snapshot.validate(limits)?;
+        let regenerated = snapshot.encode_artifact(limits)?;
+        if regenerated != bytes {
+            return Err(SnapshotValidationError::ArtifactHashMismatch);
+        }
+        snapshot.artifact_byte_hash = StableSnapshotByteHash(Sha256V1.digest(&regenerated));
+        Ok(snapshot)
+    }
+
+    pub fn diagnostic_json(&self) -> Result<String, SnapshotValidationError> {
+        serde_json::to_string_pretty(self).map_err(|error| {
+            SnapshotValidationError::DiagnosticSerialization(error.to_string().into())
+        })
+    }
+
+    fn encode_artifact(&self, limits: IdentityLimits) -> Result<Vec<u8>, SnapshotValidationError> {
+        let mut writer = CanonicalWriter::artifact(limits.encoding)?;
+        writer.write_u32(self.schema_major)?;
+        writer.write_u32(self.schema_minor)?;
+        writer.write_digest(self.normalization_contract.0)?;
+        writer.write_digest(self.semantic_root.0)?;
+        writer.write_len(self.declarations.len())?;
+        for declaration in &self.declarations {
+            writer.write_digest(declaration.declaration_key.0)?;
+            writer.write_bytes(&declaration.declaration_key_encoding)?;
+            writer.write_digest(declaration.content_fingerprint.0)?;
+            writer.write_bytes(&declaration.content_encoding)?;
+            writer.write_len(declaration.dependencies.len())?;
+            for dependency in &declaration.dependencies {
+                writer.write_digest(dependency.0)?;
+            }
+        }
+        writer.write_len(self.declaration_groups.len())?;
+        for group in &self.declaration_groups {
+            writer.write_digest(group.group_key.0)?;
+            writer.write_bytes(&group.canonical_encoding)?;
+            writer.write_len(group.member_keys.len())?;
+            for member in &group.member_keys {
+                writer.write_digest(member.0)?;
+            }
+        }
+        encode_indexes(&self.indexes, &mut writer)?;
+        Ok(writer.into_bytes())
+    }
+}
+
+fn detect_collisions(
+    declarations: &[StoredDeclaration],
+    groups: &[StoredDeclarationGroup],
+) -> Result<(), SnapshotValidationError> {
+    let mut declaration_bytes: BTreeMap<StableDigest, &[u8]> = BTreeMap::new();
+    let mut content_bytes: BTreeMap<StableDigest, &[u8]> = BTreeMap::new();
+    for declaration in declarations {
+        insert_collision_checked(
+            &mut declaration_bytes,
+            declaration.declaration_key.0,
+            &declaration.declaration_key_encoding,
+        )?;
+        insert_collision_checked(
+            &mut content_bytes,
+            declaration.content_fingerprint.0,
+            &declaration.content_encoding,
+        )?;
+    }
+    let mut group_bytes: BTreeMap<StableDigest, &[u8]> = BTreeMap::new();
+    for group in groups {
+        insert_collision_checked(
+            &mut group_bytes,
+            group.group_key.0,
+            &group.canonical_encoding,
+        )?;
+    }
+    Ok(())
+}
+
+fn insert_collision_checked<'a>(
+    index: &mut BTreeMap<StableDigest, &'a [u8]>,
+    digest: StableDigest,
+    bytes: &'a [u8],
+) -> Result<(), SnapshotValidationError> {
+    if let Some(previous) = index.get(&digest) {
+        if *previous != bytes {
+            return Err(SnapshotValidationError::StableHashCollision { digest });
+        }
+    } else {
+        index.insert(digest, bytes);
+    }
+    Ok(())
+}
+
+fn reconstruct_indexes(
+    declarations: &[StoredDeclaration],
+) -> Result<StableSnapshotIndexes, SnapshotValidationError> {
+    let mut declaration = BTreeMap::<StableDigest, Vec<DeclarationId>>::new();
+    let mut content = BTreeMap::<StableDigest, Vec<DeclarationId>>::new();
+    let mut dependencies = BTreeMap::<StableDeclarationKey, Vec<DeclarationId>>::new();
+    for (index, item) in declarations.iter().enumerate() {
+        let id = DeclarationId(
+            u32::try_from(index).map_err(|_| SnapshotValidationError::DeclarationIndexMismatch)?,
+        );
+        declaration
+            .entry(item.declaration_key.0)
+            .or_default()
+            .push(id);
+        content
+            .entry(item.content_fingerprint.0)
+            .or_default()
+            .push(id);
+        for dependency in &item.dependencies {
+            dependencies.entry(*dependency).or_default().push(id);
+        }
+    }
+    Ok(StableSnapshotIndexes {
+        declarations_by_digest: boxed_index(declaration),
+        content_by_digest: boxed_index(content),
+        dependents_by_declaration: boxed_index(dependencies),
+    })
+}
+
+fn boxed_index<K: Ord>(
+    input: BTreeMap<K, Vec<DeclarationId>>,
+) -> BTreeMap<K, Box<[DeclarationId]>> {
+    input
+        .into_iter()
+        .map(|(key, values)| (key, values.into_boxed_slice()))
+        .collect()
+}
+
+fn compute_semantic_root(
+    declarations: &[StoredDeclaration],
+    groups: &[StoredDeclarationGroup],
+    limits: IdentityLimits,
+    algorithm: &dyn StableDigestAlgorithm,
+) -> Result<StableMasterGraphRoot, SnapshotValidationError> {
+    let mut writer = CanonicalWriter::semantic(
+        CanonicalDomain::SnapshotSemanticRoot,
+        StableNormalizationContractId::MASTERGRAPH_V1_2,
+        limits.encoding,
+    )?;
+    writer.write_len(declarations.len())?;
+    for declaration in declarations {
+        writer.write_digest(declaration.declaration_key.0)?;
+        writer.write_bytes(&declaration.declaration_key_encoding)?;
+        writer.write_digest(declaration.content_fingerprint.0)?;
+        writer.write_bytes(&declaration.content_encoding)?;
+        writer.write_len(declaration.dependencies.len())?;
+        for dependency in &declaration.dependencies {
+            writer.write_digest(dependency.0)?;
+        }
+    }
+    writer.write_len(groups.len())?;
+    for group in groups {
+        writer.write_digest(group.group_key.0)?;
+        writer.write_bytes(&group.canonical_encoding)?;
+        writer.write_len(group.member_keys.len())?;
+        for member in &group.member_keys {
+            writer.write_digest(member.0)?;
+        }
+    }
+    Ok(StableMasterGraphRoot(algorithm.digest(writer.as_bytes())))
+}
+
+fn encode_id_index<K>(
+    index: &BTreeMap<K, Box<[DeclarationId]>>,
+    writer: &mut CanonicalWriter,
+    mut encode_key: impl FnMut(&K, &mut CanonicalWriter) -> Result<(), CanonicalEncodingError>,
+) -> Result<(), CanonicalEncodingError> {
+    writer.write_len(index.len())?;
+    for (key, ids) in index {
+        encode_key(key, writer)?;
+        writer.write_len(ids.len())?;
+        for id in ids {
+            writer.write_u32(id.0)?;
+        }
+    }
+    Ok(())
+}
+
+fn encode_indexes(
+    indexes: &StableSnapshotIndexes,
+    writer: &mut CanonicalWriter,
+) -> Result<(), CanonicalEncodingError> {
+    encode_id_index(&indexes.declarations_by_digest, writer, |key, writer| {
+        writer.write_digest(*key)
+    })?;
+    encode_id_index(&indexes.content_by_digest, writer, |key, writer| {
+        writer.write_digest(*key)
+    })?;
+    encode_id_index(&indexes.dependents_by_declaration, writer, |key, writer| {
+        writer.write_digest(key.0)
+    })
+}
+
+fn decode_id_index<K: Ord>(
+    reader: &mut CanonicalReader<'_>,
+    mut decode_key: impl FnMut(&mut CanonicalReader<'_>) -> Result<K, CanonicalEncodingError>,
+) -> Result<BTreeMap<K, Box<[DeclarationId]>>, CanonicalEncodingError> {
+    let count = reader.read_len()?;
+    let mut output = BTreeMap::new();
+    for _ in 0..count {
+        let key = decode_key(reader)?;
+        let id_count = reader.read_len()?;
+        let mut ids = Vec::with_capacity(id_count);
+        for _ in 0..id_count {
+            ids.push(DeclarationId(reader.read_u32()?));
+        }
+        output.insert(key, ids.into_boxed_slice());
+    }
+    Ok(output)
+}
+
+fn decode_indexes(
+    reader: &mut CanonicalReader<'_>,
+) -> Result<StableSnapshotIndexes, CanonicalEncodingError> {
+    Ok(StableSnapshotIndexes {
+        declarations_by_digest: decode_id_index(reader, |reader| reader.read_digest())?,
+        content_by_digest: decode_id_index(reader, |reader| reader.read_digest())?,
+        dependents_by_declaration: decode_id_index(reader, |reader| {
+            Ok(StableDeclarationKey(reader.read_digest()?))
+        })?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::canonical::{StableDigestAlgorithm, StableHashAlgorithm};
+    use crate::identity::{SemanticDeclarationDomain, StableSourceArtifactKey, StructuredName};
+
+    fn input(name: &str, payload: u8) -> DeclarationRecordInput {
+        DeclarationRecordInput {
+            domain: SemanticDeclarationDomain::Fixture,
+            source_artifact: StableSourceArtifactKey(StableDigest([payload; 32])),
+            qualified_name: StructuredName::from_strings(["Fixture", name]),
+            content: SemanticContent::Atom {
+                semantic_tag: 1,
+                payload: vec![payload].into_boxed_slice(),
+            },
+            dependencies: Box::new([]),
+        }
+    }
+
+    #[test]
+    fn insertion_order_and_local_ids_do_not_change_root() {
+        let limits = IdentityLimits::default();
+        let left =
+            MasterGraphSnapshot::build(&[input("a", 1), input("b", 2)], &[], limits).unwrap();
+        let right =
+            MasterGraphSnapshot::build(&[input("b", 2), input("a", 1)], &[], limits).unwrap();
+        assert_eq!(left.semantic_root, right.semantic_root);
+        assert_eq!(
+            left.to_canonical_bytes(limits).unwrap(),
+            right.to_canonical_bytes(limits).unwrap()
+        );
+    }
+
+    #[test]
+    fn declaration_identity_and_content_identity_are_distinct() {
+        let limits = IdentityLimits::default();
+        let left = MasterGraphSnapshot::build(&[input("source_a", 7)], &[], limits).unwrap();
+        let right = MasterGraphSnapshot::build(&[input("source_b", 7)], &[], limits).unwrap();
+        assert_eq!(
+            left.declarations[0].content_fingerprint,
+            right.declarations[0].content_fingerprint
+        );
+        assert_ne!(
+            left.declarations[0].declaration_key,
+            right.declarations[0].declaration_key
+        );
+    }
+
+    #[test]
+    fn snapshots_are_never_silently_reinterpreted() {
+        assert_eq!(
+            assess_snapshot_compatibility(
+                crate::canonical::SCHEMA_MAJOR,
+                crate::canonical::SCHEMA_MINOR,
+                StableNormalizationContractId::MASTERGRAPH_V1_2,
+            ),
+            SnapshotCompatibility::Exact
+        );
+        assert_eq!(
+            assess_snapshot_compatibility(
+                crate::canonical::SCHEMA_MAJOR,
+                crate::canonical::SCHEMA_MINOR + 1,
+                StableNormalizationContractId::MASTERGRAPH_V1_2,
+            ),
+            SnapshotCompatibility::RequiresExplicitMigration
+        );
+        assert_eq!(
+            assess_snapshot_compatibility(
+                crate::canonical::SCHEMA_MAJOR + 1,
+                0,
+                StableNormalizationContractId::MASTERGRAPH_V1_2,
+            ),
+            SnapshotCompatibility::Unsupported
+        );
+    }
+
+    #[test]
+    fn artifact_round_trip_is_exact() {
+        let limits = IdentityLimits::default();
+        let snapshot = MasterGraphSnapshot::build(&[input("a", 1)], &[], limits).unwrap();
+        let bytes = snapshot.to_canonical_bytes(limits).unwrap();
+        let decoded = MasterGraphSnapshot::from_canonical_bytes(&bytes, limits).unwrap();
+        assert_eq!(decoded, snapshot);
+        assert_eq!(decoded.to_canonical_bytes(limits).unwrap(), bytes);
+    }
+
+    #[test]
+    fn one_byte_semantic_mutation_changes_root() {
+        let limits = IdentityLimits::default();
+        assert_ne!(
+            MasterGraphSnapshot::build(&[input("a", 1)], &[], limits)
+                .unwrap()
+                .semantic_root,
+            MasterGraphSnapshot::build(&[input("a", 2)], &[], limits)
+                .unwrap()
+                .semantic_root
+        );
+    }
+
+    #[test]
+    fn tampered_index_is_rejected() {
+        let limits = IdentityLimits::default();
+        let mut snapshot = MasterGraphSnapshot::build(&[input("a", 1)], &[], limits).unwrap();
+        snapshot.indexes.declarations_by_digest.clear();
+        assert_eq!(
+            snapshot.validate(limits),
+            Err(SnapshotValidationError::DeclarationIndexMismatch)
+        );
+    }
+
+    struct CollidingHash;
+
+    impl StableDigestAlgorithm for CollidingHash {
+        fn identity(&self) -> StableHashAlgorithm {
+            StableHashAlgorithm::Sha256V1
+        }
+
+        fn digest(&self, _canonical_bytes: &[u8]) -> StableDigest {
+            StableDigest([7; 32])
+        }
+    }
+
+    #[test]
+    fn digest_collision_with_different_bytes_fails_closed() {
+        let error = MasterGraphSnapshot::build_with_algorithm(
+            &[input("a", 1), input("b", 2)],
+            &[],
+            IdentityLimits::default(),
+            &CollidingHash,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            SnapshotValidationError::StableHashCollision { .. }
+        ));
+    }
+}
