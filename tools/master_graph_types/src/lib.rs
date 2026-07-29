@@ -4,6 +4,7 @@ pub mod canonical;
 pub mod identity;
 pub mod snapshot;
 pub mod theory;
+mod theory_validation;
 pub mod transaction;
 
 pub use canonical::{
@@ -25,6 +26,7 @@ pub use snapshot::{
     assess_snapshot_compatibility,
 };
 pub use theory::*;
+pub use theory_validation::TheoryValidationError;
 pub use transaction::{
     MasterGraphStore, MasterGraphTransaction, MasterGraphTransactionError,
     MasterGraphTransactionLimits, MasterGraphTransactionPhase,

@@ -11,6 +11,15 @@ use crate::identity::{
     content_fingerprint_with, declaration_group_key_with, declaration_group_member_key_with,
     declaration_key_with,
 };
+use crate::theory::{
+    AlgebraicTheory, AlgebraicTheoryBundle, AlgebraicTheoryId, Law, OperationSymbol, Proposition,
+    SemanticDependency, StagedAlgebraicTheory, TheorySort, TypedSemanticEdges,
+};
+use crate::theory_validation::{
+    TheoryValidationError, build_theory_bundles, decode_theory_artifact, decode_typed_edges,
+    encode_theory_artifact, encode_typed_edges, reconstruct_typed_edges, staged_from_bundle,
+    validate_theory_storage,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -54,7 +63,9 @@ pub struct MasterGraphSnapshot {
     pub normalization_contract: StableNormalizationContractId,
     pub declarations: Box<[StoredDeclaration]>,
     pub declaration_groups: Box<[StoredDeclarationGroup]>,
+    pub theory_bundles: Box<[AlgebraicTheoryBundle]>,
     pub indexes: StableSnapshotIndexes,
+    pub typed_semantic_edges: TypedSemanticEdges,
     pub semantic_root: StableMasterGraphRoot,
     pub artifact_byte_hash: StableSnapshotByteHash,
 }
@@ -88,6 +99,7 @@ pub fn assess_snapshot_compatibility(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SnapshotValidationError {
     Identity(StableIdentityError),
+    Theory(TheoryValidationError),
     Encoding(CanonicalEncodingError),
     StableHashCollision { digest: StableDigest },
     DuplicateDeclarationConflict { declaration: StableDeclarationKey },
@@ -129,6 +141,12 @@ impl From<StableIdentityError> for SnapshotValidationError {
 impl From<CanonicalEncodingError> for SnapshotValidationError {
     fn from(value: CanonicalEncodingError) -> Self {
         Self::Encoding(value)
+    }
+}
+
+impl From<TheoryValidationError> for SnapshotValidationError {
+    fn from(value: TheoryValidationError) -> Self {
+        Self::Theory(value)
     }
 }
 
@@ -199,7 +217,29 @@ impl MasterGraphSnapshot {
         stored_declarations.extend_from_slice(&delta.declarations);
         let mut stored_groups = self.declaration_groups.to_vec();
         stored_groups.extend_from_slice(&delta.declaration_groups);
-        Self::from_stored_with_algorithm(stored_declarations, stored_groups, limits, &Sha256V1)
+        let mut snapshot = Self::from_stored_with_algorithm(
+            stored_declarations,
+            stored_groups,
+            limits,
+            &Sha256V1,
+        )?;
+        snapshot.install_theories(self.theory_bundles.clone(), limits, &Sha256V1)?;
+        Ok(snapshot)
+    }
+
+    pub fn extend_theories(
+        &self,
+        theories: &[StagedAlgebraicTheory],
+        limits: IdentityLimits,
+    ) -> Result<Self, SnapshotValidationError> {
+        self.validate(limits)?;
+        let mut all: Vec<_> = self.theory_bundles.iter().map(staged_from_bundle).collect();
+        all.extend_from_slice(theories);
+        let bundles = build_theory_bundles(&all, limits)?;
+        let mut snapshot = self.clone();
+        snapshot.install_theories(bundles, limits, &Sha256V1)?;
+        snapshot.validate(limits)?;
+        Ok(snapshot)
     }
 
     fn from_stored_with_algorithm(
@@ -222,20 +262,43 @@ impl MasterGraphSnapshot {
         validate_group_member_keys(&stored_groups, limits, algorithm)?;
         let indexes = reconstruct_indexes(&stored_declarations)?;
         let semantic_root =
-            compute_semantic_root(&stored_declarations, &stored_groups, limits, algorithm)?;
+            compute_semantic_root(&stored_declarations, &stored_groups, &[], limits, algorithm)?;
         let mut snapshot = Self {
             schema_major: crate::canonical::SCHEMA_MAJOR,
             schema_minor: crate::canonical::SCHEMA_MINOR,
             normalization_contract: StableNormalizationContractId::MASTERGRAPH_V1_2,
             declarations: stored_declarations.into_boxed_slice(),
             declaration_groups: stored_groups.into_boxed_slice(),
+            theory_bundles: Box::new([]),
             indexes,
+            typed_semantic_edges: TypedSemanticEdges::default(),
             semantic_root,
             artifact_byte_hash: StableSnapshotByteHash(StableDigest::ZERO),
         };
         let artifact = snapshot.encode_artifact(limits)?;
         snapshot.artifact_byte_hash = StableSnapshotByteHash(algorithm.digest(&artifact));
         Ok(snapshot)
+    }
+
+    fn install_theories(
+        &mut self,
+        bundles: Box<[AlgebraicTheoryBundle]>,
+        limits: IdentityLimits,
+        algorithm: &dyn StableDigestAlgorithm,
+    ) -> Result<(), SnapshotValidationError> {
+        let edges = reconstruct_typed_edges(&bundles)?;
+        self.theory_bundles = bundles;
+        self.typed_semantic_edges = edges;
+        self.semantic_root = compute_semantic_root(
+            &self.declarations,
+            &self.declaration_groups,
+            &self.theory_bundles,
+            limits,
+            algorithm,
+        )?;
+        let artifact = self.encode_artifact(limits)?;
+        self.artifact_byte_hash = StableSnapshotByteHash(algorithm.digest(&artifact));
+        Ok(())
     }
 
     pub fn validate(&self, limits: IdentityLimits) -> Result<(), SnapshotValidationError> {
@@ -299,9 +362,11 @@ impl MasterGraphSnapshot {
         if self.indexes.dependents_by_declaration != expected_indexes.dependents_by_declaration {
             return Err(SnapshotValidationError::DependencyIndexMismatch);
         }
+        validate_theory_storage(&self.theory_bundles, &self.typed_semantic_edges, limits)?;
         let root = compute_semantic_root(
             &self.declarations,
             &self.declaration_groups,
+            &self.theory_bundles,
             limits,
             algorithm,
         )?;
@@ -371,6 +436,28 @@ impl MasterGraphSnapshot {
             });
         }
         let indexes = decode_indexes(&mut reader)?;
+        let (theory_bundles, typed_semantic_edges) = if reader.is_finished() {
+            (
+                Vec::<AlgebraicTheoryBundle>::new().into_boxed_slice(),
+                TypedSemanticEdges::default(),
+            )
+        } else {
+            let tag = reader.read_u16()?;
+            if tag != 0x1202 {
+                return Err(SnapshotValidationError::InvalidArtifactTag {
+                    domain: "MasterGraph optional theory section",
+                    tag: u64::from(tag),
+                });
+            }
+            let count = reader.read_len()?;
+            let mut staged = Vec::with_capacity(count);
+            for _ in 0..count {
+                staged.push(decode_theory_artifact(&mut reader)?);
+            }
+            let bundles = build_theory_bundles(&staged, limits)?;
+            let edges = decode_typed_edges(&mut reader)?;
+            (bundles, edges)
+        };
         if !reader.is_finished() {
             return Err(SnapshotValidationError::TrailingArtifactBytes);
         }
@@ -380,7 +467,9 @@ impl MasterGraphSnapshot {
             normalization_contract,
             declarations: declarations.into_boxed_slice(),
             declaration_groups: declaration_groups.into_boxed_slice(),
+            theory_bundles,
             indexes,
+            typed_semantic_edges,
             semantic_root,
             artifact_byte_hash: StableSnapshotByteHash(Sha256V1.digest(bytes)),
         };
@@ -426,7 +515,77 @@ impl MasterGraphSnapshot {
             }
         }
         encode_indexes(&self.indexes, &mut writer)?;
+        if !self.theory_bundles.is_empty() {
+            writer.write_u16(0x1202)?;
+            writer.write_len(self.theory_bundles.len())?;
+            for bundle in &self.theory_bundles {
+                encode_theory_artifact(&staged_from_bundle(bundle), &mut writer)?;
+            }
+            encode_typed_edges(&self.typed_semantic_edges, &mut writer)?;
+        }
         Ok(writer.into_bytes())
+    }
+
+    pub fn theory_by_declaration_key(&self, key: StableDeclarationKey) -> Option<&AlgebraicTheory> {
+        self.theory_bundles
+            .iter()
+            .map(|bundle| &bundle.theory)
+            .find(|theory| theory.declaration_key == key)
+    }
+
+    pub fn theory_sorts(&self, theory: AlgebraicTheoryId) -> Option<&[TheorySort]> {
+        self.theory_bundles
+            .iter()
+            .find(|bundle| bundle.theory.id == theory)
+            .map(|bundle| bundle.sorts.as_ref())
+    }
+
+    pub fn theory_operations(&self, theory: AlgebraicTheoryId) -> Option<&[OperationSymbol]> {
+        self.theory_bundles
+            .iter()
+            .find(|bundle| bundle.theory.id == theory)
+            .map(|bundle| bundle.operations.as_ref())
+    }
+
+    pub fn theory_laws(&self, theory: AlgebraicTheoryId) -> Option<&[Law]> {
+        self.theory_bundles
+            .iter()
+            .find(|bundle| bundle.theory.id == theory)
+            .map(|bundle| bundle.laws.as_ref())
+    }
+
+    pub fn law_proposition(&self, law: crate::theory::LawId) -> Option<&Proposition> {
+        let proposition = self
+            .theory_bundles
+            .iter()
+            .flat_map(|bundle| bundle.laws.iter())
+            .find(|candidate| candidate.id == law)?
+            .proposition;
+        self.theory_bundles
+            .iter()
+            .flat_map(|bundle| bundle.propositions.iter())
+            .find(|candidate| candidate.id == proposition)
+    }
+
+    pub fn proposition_dependencies(
+        &self,
+        proposition: crate::theory::PropositionId,
+    ) -> Option<(&[SemanticDependency], &[SemanticDependency])> {
+        let direct = self
+            .typed_semantic_edges
+            .proposition_direct_dependencies
+            .iter()
+            .find(|(candidate, _)| *candidate == proposition)?
+            .1
+            .as_ref();
+        let closure = self
+            .typed_semantic_edges
+            .proposition_dependency_closure
+            .iter()
+            .find(|(candidate, _)| *candidate == proposition)?
+            .1
+            .as_ref();
+        Some((direct, closure))
     }
 }
 
@@ -567,6 +726,7 @@ fn boxed_index<K: Ord>(
 fn compute_semantic_root(
     declarations: &[StoredDeclaration],
     groups: &[StoredDeclarationGroup],
+    theories: &[AlgebraicTheoryBundle],
     limits: IdentityLimits,
     algorithm: &dyn StableDigestAlgorithm,
 ) -> Result<StableMasterGraphRoot, SnapshotValidationError> {
@@ -593,6 +753,15 @@ fn compute_semantic_root(
         writer.write_len(group.member_keys.len())?;
         for member in &group.member_keys {
             writer.write_digest(member.0)?;
+        }
+    }
+    if !theories.is_empty() {
+        writer.write_u16(0x1202)?;
+        writer.write_len(theories.len())?;
+        for bundle in theories {
+            writer.write_digest(bundle.theory.declaration_key.0)?;
+            writer.write_digest(bundle.theory.content_fingerprint.0)?;
+            writer.write_bytes(&bundle.canonical_theory_bytes)?;
         }
     }
     Ok(StableMasterGraphRoot(algorithm.digest(writer.as_bytes())))
