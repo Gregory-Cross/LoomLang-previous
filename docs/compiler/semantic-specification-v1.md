@@ -3,7 +3,7 @@
 Status: **normative semantic specification; conformance varies by requirement**  
 Depends on:
 
-- [Loom Semantic Charter v1.1](semantic-charter-v1.md)
+- [Loom Semantic Charter v1.2](semantic-charter-v1.md)
 - [MasterGraph Schema v1.2](mastergraph-schema-v1.md)
 
 This document defines the semantic kernel that Loom's compiler phases and
@@ -31,7 +31,7 @@ representations.
 ### SEM-IDENTITY-001 — Persisted identity is canonical semantic content
 
 Persisted semantic identity consists of a stable declaration key and a separate
-canonical semantic-content fingerprint as defined by MasterGraph Schema v1.1.
+canonical semantic-content fingerprint as defined by MasterGraph Schema v1.2.
 Arena IDs, insertion order, local paths, source spans, and target data do not
 participate.
 
@@ -88,7 +88,7 @@ explicitly declared or inferred. Universe expressions remain static metadata.
 
 ### SEM-VALUE-EXPR-001 — Value-space expressions are structural
 
-Schema v1.1 admits concrete spaces, value-space parameters, constructor applications,
+Schema v1.2 admits concrete spaces, value-space parameters, constructor applications,
 finite products, finite coproducts, exponentials, and unit. Expression
 association is semantic: `(A × B) × C` and `A × (B × C)` are not identical
 expressions merely because a later representation could flatten them.
@@ -97,7 +97,7 @@ expressions merely because a later representation could flatten them.
 
 Product and coproduct expressions are binary. `(A × B) × C` and
 `A × (B × C)` have different stable structural identities. Proposition
-conjunction is likewise binary in Schema v1.1. Associativity may be expressed
+conjunction is likewise binary in Schema v1.2. Associativity may be expressed
 through an explicit witnessed isomorphism or proposition, never by silently
 flattening the syntax tree.
 
@@ -311,6 +311,18 @@ A flattened view may accelerate lookup and model validation, but it is derived
 from the extension graph. It does not replace origin identity or participate
 as independent authoritative theory content.
 
+### SEM-THEORY-MORPHISM-VARIANCE-001 — Extension inclusions have fixed direction
+
+If a child extends a parent, the signature inclusion is `parent -> child`.
+The induced reduct on models runs contravariantly from a child model to its
+parent model. Importers and validators may not reverse this convention.
+
+### SEM-THEORY-EXTENSION-COHERENCE-001 — Inheritance diamonds commute
+
+Two extension paths from a child to the same ancestor must induce identical
+sort, operation, relation, and law mappings or carry an explicit reviewed
+coherence witness. An incoherent diamond rejects theory extraction.
+
 ## 5. Quantified laws and propositions
 
 ### SEM-LAW-001 — A law names one proposition
@@ -419,14 +431,30 @@ two selected implementations share a native ABI.
 
 A model homomorphism is an explicitly evidenced family of morphisms between
 corresponding sort interpretations that preserves every required operation
-and relation. A raw carrier morphism does not acquire this meaning
-automatically.
+and relation. Each preservation witness records the generated commuting or
+relation proposition and its evidence; it is not a reused theory-law binding.
+A raw carrier morphism does not acquire this meaning automatically.
 
 ### SEM-SEMANTIC-ISOMORPHISM-001 — Isomorphisms carry inverse evidence
 
-A semantic isomorphism records forward and inverse model homomorphisms plus
-evidence for both inverse laws. It authorizes explicit transports but does not
-merge declaration identities or erase binary structural association.
+Isomorphisms are typed as value-space, model, or theory isomorphisms. Each
+records the appropriate forward and inverse maps plus evidence or evidence
+schemas for both inverse laws. An isomorphism authorizes explicit transports
+but does not merge declaration identities or erase binary structural
+association.
+
+### SEM-HOMOMORPHISM-PRESERVATION-WITNESS-001 — Preservation diagrams are dedicated
+
+Operation and relation preservation use dedicated generated propositions.
+Relation preservation additionally states whether it is forward-preserving,
+reflecting, or equivalent. These witnesses cannot be substituted by arbitrary
+law evidence from the interpreted theory.
+
+### SEM-ISOMORPHISM-TYPING-001 — Isomorphism categories are not conflated
+
+Value-space associators use morphism schemas, model isomorphisms use model
+homomorphisms, and theory isomorphisms use theory morphisms. Equality witnesses
+carry a tagged isomorphism category and validators reject cross-category IDs.
 
 ## 7. Evidence and erasure
 
@@ -445,11 +473,12 @@ Loom certificate checking, Lean kernel checking, and an external independent
 checker. Importing a theorem declaration does not upgrade it to a stronger
 verification method than the checker that actually accepted it.
 
-### SEM-EVIDENCE-TRUST-BASE-001 — The trust base is reproducible
+### SEM-EVIDENCE-TRUST-BASE-001 — The trust payload is method-specific
 
-The checker contract, checker version, checked environment, and checked
-artifact fingerprint are semantic evidence metadata. Host paths, timestamps,
-and process identities remain execution provenance.
+Assumed, tested, trusted-builtin, Lean-kernel, Loom-certificate, and external
+independent evidence carry different required payloads. A checker is required
+only for methods that actually run one. Host paths, timestamps, and process
+identities remain execution provenance.
 
 ### SEM-EVIDENCE-ASSUMPTIONS-001 — Assumption dependencies are explicit
 
@@ -477,7 +506,7 @@ observable.
 
 ### SEM-PROOF-ERASURE-001 — Proof values never enter ordinary execution
 
-Schema v1.1 classifies proof evidence as always erased. No theorem, law,
+Schema v1.2 classifies proof evidence as always erased. No theorem, law,
 `EvidenceId`, or proof term receives a representation, ownership atom, ABI
 position, or LIR value. A future reflective proof feature requires a separately
 versioned schema and cannot arise from ordinary evidence resolution.
@@ -544,9 +573,9 @@ A recursive member's persistent identity is the declaration-group key plus
 its stable member ordinal. Flattening, unfolding, or allocating snapshot-local
 arena IDs must not erase its group membership or source declaration identity.
 
-### SEM-SCHEMA-FIRST-ORDER-BOUNDARY-001 — Schema v1.1 is first-order
+### SEM-SCHEMA-FIRST-ORDER-BOUNDARY-001 — Schema v1.2 is first-order
 
-Schema v1.1 authoritatively models first-order many-sorted algebra with
+Schema v1.2 authoritatively models first-order many-sorted algebra with
 explicit parameters and universe metadata. It does not claim dependent sorts,
 higher inductive types, quotient normalization, arbitrary higher-order
 unification, or a complete dependent term language.
@@ -777,7 +806,7 @@ reinterpret a proposition as a Boolean.
 
 ### SEM-QUOTIENT-DEFERRED-001 — Quotient normalization is deferred
 
-Schema v1.1 has no authoritative quotient value-space expression. A
+Schema v1.2 has no authoritative quotient value-space expression. A
 declaration whose extracted meaning requires `Quot`, quotient construction, or
 respectful quotient elimination receives `SemanticOnly` with reason
 `QuotientNormalizationDeferred`; executable lowering is prohibited.
@@ -885,6 +914,8 @@ delta passes the ordinary non-query transaction validator before publication.
 | `SEM-THEORY-MORPHISM-001` | complete theory mappings |
 | `SEM-THEORY-EXTENSION-001` | explicit theory inheritance |
 | `SEM-THEORY-FLATTENING-001` | derived inherited views |
+| `SEM-THEORY-MORPHISM-VARIANCE-001` | extension/reduct direction |
+| `SEM-THEORY-EXTENSION-COHERENCE-001` | coherent inheritance diamonds |
 | `SEM-LAW-001` | quantified laws |
 | `SEM-PROPOSITION-CLOSED-001` | closed propositions |
 | `SEM-LAW-QUANTIFICATION-001` | single quantifier authority |
@@ -900,6 +931,8 @@ delta passes the ordinary non-query transaction validator before publication.
 | `SEM-MODEL-RESOLUTION-001` | deterministic model resolution |
 | `SEM-MODEL-HOMOMORPHISM-001` | structure-preserving model maps |
 | `SEM-SEMANTIC-ISOMORPHISM-001` | witnessed inverse model maps |
+| `SEM-HOMOMORPHISM-PRESERVATION-WITNESS-001` | generated preservation diagrams |
+| `SEM-ISOMORPHISM-TYPING-001` | typed isomorphism categories |
 | `SEM-EVIDENCE-QUALITY-001` | evidence trust status |
 | `SEM-EVIDENCE-VERIFICATION-METHOD-001` | exact verification method |
 | `SEM-EVIDENCE-TRUST-BASE-001` | reproducible checker trust base |

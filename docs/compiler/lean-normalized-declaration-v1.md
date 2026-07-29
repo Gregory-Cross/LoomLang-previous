@@ -206,7 +206,7 @@ Quot.ind
 Quot.sound
 ```
 
-Schema v1.1 does not add a `ValueSpaceExpr::Quotient`. Semantic extraction of
+Schema v1.2 does not add a `ValueSpaceExpr::Quotient`. Semantic extraction of
 a declaration whose meaning depends on quotient construction or elimination
 records:
 

@@ -43,6 +43,7 @@ pub struct MasterGraphSnapshot {
     pub value_space_isomorphisms:
         PrimaryMap<ValueSpaceIsomorphismId, ValueSpaceIsomorphism>,
     pub model_isomorphisms: PrimaryMap<ModelIsomorphismId, ModelIsomorphism>,
+    pub theory_isomorphisms: PrimaryMap<TheoryIsomorphismId, TheoryIsomorphism>,
     pub evidence: PrimaryMap<EvidenceId, Evidence>,
     pub evidence_schemas: PrimaryMap<EvidenceSchemaId, EvidenceSchema>,
 
