@@ -188,6 +188,7 @@ pub struct AlgebraicModel {
     pub sort_interpretations: Box<[SortInterpretation]>,
     pub operation_interpretations: Box<[OperationInterpretation]>,
     pub instantiated_propositions: Box<[InstantiatedPropositionId]>,
+    pub law_evidence: Box<[crate::evidence::LawEvidenceBinding]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

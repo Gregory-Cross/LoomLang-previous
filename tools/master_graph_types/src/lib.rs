@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 pub mod canonical;
+pub mod evidence;
+mod evidence_validation;
 pub mod identity;
 pub mod model;
 mod model_validation;
@@ -15,6 +17,12 @@ mod semigroup_crucible;
 pub use canonical::{
     CanonicalDomain, CanonicalEncodingError, CanonicalEncodingLimits, CanonicalReader,
     CanonicalWriter, StableDigest, StableHashAlgorithm, StableNormalizationContractId,
+};
+pub use evidence::*;
+pub use evidence_validation::{
+    EvidenceValidationError, bool_associativity_checker_identity,
+    bool_finite_environment_fingerprint, canonical_bool_and_certificate,
+    verify_bool_associativity_certificate,
 };
 pub use identity::{
     ComputedDeclarationGroup, ComputedIdentity, DeclarationGroupId, DeclarationId,
