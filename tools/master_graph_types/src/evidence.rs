@@ -86,6 +86,43 @@ pub struct FiniteAssociativityCertificate {
     pub fingerprint: StableCertificateFingerprint,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum IdentityLawSide {
+    OneMul,
+    MulOne,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct BoolIdentityLawRow {
+    pub input: CanonicalBool,
+    pub bool_true: CanonicalBool,
+    pub conjunction: CanonicalBool,
+    pub expected: CanonicalBool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StagedFiniteIdentityCertificate {
+    pub side: IdentityLawSide,
+    pub rows: Box<[BoolIdentityLawRow]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FiniteIdentityCertificate {
+    pub side: IdentityLawSide,
+    pub bool_value_space: StableDeclarationKey,
+    pub bool_and_morphism: StableDeclarationKey,
+    pub bool_true_morphism: StableDeclarationKey,
+    pub theory: StableDeclarationKey,
+    pub law: StableDeclarationKey,
+    pub model: StableDeclarationKey,
+    pub instantiated_proposition: StableInstantiatedPropositionKey,
+    pub checker_contract: StableCheckerContractFingerprint,
+    pub environment: StableDigest,
+    pub assumptions: Box<[AssumptionKey]>,
+    pub rows: Box<[BoolIdentityLawRow]>,
+    pub fingerprint: StableCertificateFingerprint,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StagedEvidenceVerificationRecord {
     Assumed {

@@ -8,6 +8,8 @@ mod extension_validation;
 pub mod identity;
 pub mod model;
 mod model_validation;
+pub mod monoid;
+mod monoid_validation;
 pub mod overlay;
 pub mod reduct;
 pub mod snapshot;
@@ -26,6 +28,9 @@ mod extension_crucible;
 
 #[cfg(test)]
 mod reduct_crucible;
+
+#[cfg(test)]
+mod bool_monoid_crucible;
 
 pub use canonical::{
     CanonicalDomain, CanonicalEncodingError, CanonicalEncodingLimits, CanonicalReader,
@@ -52,6 +57,11 @@ pub use identity::{
 };
 pub use model::*;
 pub use model_validation::ModelValidationError;
+pub use monoid::*;
+pub use monoid_validation::{
+    BoolMonoidValidationError, bool_identity_checker_identity, canonical_identity_certificate,
+    verify_identity_certificate,
+};
 pub use overlay::*;
 pub use reduct::*;
 pub use snapshot::{

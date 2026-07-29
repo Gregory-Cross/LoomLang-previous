@@ -46,7 +46,7 @@ fn variable() -> StagedExtensionTermExpr {
     StagedExtensionTermExpr::BoundVariable(BoundVariableIndex(0))
 }
 
-fn monoid(parent: &AlgebraicTheoryBundle, reverse: bool) -> StagedTheoryExtension {
+pub(crate) fn monoid(parent: &AlgebraicTheoryBundle, reverse: bool) -> StagedTheoryExtension {
     let parameter = || StagedExtensionTermParameter {
         display_name: Some("a".into()),
         value_space: StagedExtensionValueSpaceExpr::InheritedSort(TheorySortOrdinal(0)),
@@ -284,4 +284,113 @@ fn composed_diamond_maps_must_agree_by_stable_identity() {
             ..
         })
     ));
+}
+
+#[test]
+fn incomplete_reversed_and_tampered_extensions_fail_closed() {
+    let base = semigroup_snapshot();
+    let parent = &base.theory_bundles[0];
+    let mut incomplete = monoid(parent, false);
+    incomplete.inclusion.operation_mappings = Box::new([]);
+    assert!(matches!(
+        base.extend_theory_extensions(&[incomplete], IdentityLimits::default()),
+        Err(SnapshotValidationError::Extension(
+            ExtensionValidationError::IncompleteMapping {
+                domain: TheoryMemberDomain::Operation
+            }
+        ))
+    ));
+
+    let snapshot = base
+        .extend_theory_extensions(&[monoid(parent, false)], IdentityLimits::default())
+        .unwrap();
+    let mut tampered = snapshot.clone();
+    tampered.theory_extension_bundles[0]
+        .flattened_view
+        .operations = Box::new([]);
+    assert!(matches!(
+        tampered.validate(IdentityLimits::default()),
+        Err(SnapshotValidationError::Extension(
+            ExtensionValidationError::FlattenedViewMismatch
+        ))
+    ));
+    let mut edge_tampered = snapshot.clone();
+    edge_tampered
+        .extension_typed_semantic_edges
+        .theory_morphism_maps_law = Box::new([]);
+    assert!(matches!(
+        edge_tampered.validate(IdentityLimits::default()),
+        Err(SnapshotValidationError::Extension(
+            ExtensionValidationError::TypedEdgeMismatch
+        ))
+    ));
+}
+
+#[test]
+fn every_diamond_member_domain_is_compared_pointwise() {
+    let source = StableDeclarationKey(StableDigest([50; 32]));
+    let target = StableDeclarationKey(StableDigest([51; 32]));
+    let wrong = StableDeclarationKey(StableDigest([52; 32]));
+    for domain in [
+        TheoryMemberDomain::Sort,
+        TheoryMemberDomain::Operation,
+        TheoryMemberDomain::Relation,
+        TheoryMemberDomain::Law,
+    ] {
+        let mapping = vec![StableTheoryMemberMapping { source, target }].into_boxed_slice();
+        let differing = vec![StableTheoryMemberMapping {
+            source,
+            target: wrong,
+        }]
+        .into_boxed_slice();
+        let empty = || Box::new([]);
+        let left = ComposedTheoryMappings {
+            sorts: if domain == TheoryMemberDomain::Sort {
+                mapping.clone()
+            } else {
+                empty()
+            },
+            operations: if domain == TheoryMemberDomain::Operation {
+                mapping.clone()
+            } else {
+                empty()
+            },
+            relations: if domain == TheoryMemberDomain::Relation {
+                mapping.clone()
+            } else {
+                empty()
+            },
+            laws: if domain == TheoryMemberDomain::Law {
+                mapping.clone()
+            } else {
+                empty()
+            },
+        };
+        let right = ComposedTheoryMappings {
+            sorts: if domain == TheoryMemberDomain::Sort {
+                differing.clone()
+            } else {
+                empty()
+            },
+            operations: if domain == TheoryMemberDomain::Operation {
+                differing.clone()
+            } else {
+                empty()
+            },
+            relations: if domain == TheoryMemberDomain::Relation {
+                differing.clone()
+            } else {
+                empty()
+            },
+            laws: if domain == TheoryMemberDomain::Law {
+                differing.clone()
+            } else {
+                empty()
+            },
+        };
+        assert!(matches!(
+            validate_diamond_coherence(&left, &right),
+            Err(ExtensionValidationError::IncoherentDiamond { domain: actual, .. }) if actual == domain
+        ));
+    }
 }

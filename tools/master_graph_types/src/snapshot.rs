@@ -25,6 +25,14 @@ use crate::identity::{
     declaration_key_with,
 };
 use crate::model::{AlgebraicModel, Morphism, ValueSpace};
+use crate::monoid::{
+    BoolAndMonoidBundle, MonoidModelTypedSemanticEdges, StagedBoolAndMonoidBundle,
+};
+use crate::monoid_validation::{
+    BoolMonoidValidationError, build_bool_monoid_bundles, decode_bool_monoid_artifact,
+    decode_monoid_edges, encode_bool_monoid_artifact, encode_monoid_edges,
+    reconstruct_monoid_model_edges, validate_bool_monoid_storage,
+};
 use crate::theory::{
     AlgebraicTheory, AlgebraicTheoryBundle, AlgebraicTheoryId, Law, OperationSymbol, Proposition,
     SemanticDependency, StagedAlgebraicTheory, TheorySort, TypedSemanticEdges,
@@ -80,10 +88,12 @@ pub struct MasterGraphSnapshot {
     pub theory_bundles: Box<[AlgebraicTheoryBundle]>,
     pub certified_model_bundles: Box<[CertifiedModelBundle]>,
     pub theory_extension_bundles: Box<[TheoryExtensionBundle]>,
+    pub bool_monoid_bundles: Box<[BoolAndMonoidBundle]>,
     pub indexes: StableSnapshotIndexes,
     pub typed_semantic_edges: TypedSemanticEdges,
     pub model_typed_semantic_edges: ModelTypedSemanticEdges,
     pub extension_typed_semantic_edges: ExtensionTypedSemanticEdges,
+    pub monoid_model_typed_semantic_edges: MonoidModelTypedSemanticEdges,
     pub semantic_root: StableMasterGraphRoot,
     pub artifact_byte_hash: StableSnapshotByteHash,
 }
@@ -120,6 +130,7 @@ pub enum SnapshotValidationError {
     Theory(TheoryValidationError),
     Evidence(EvidenceValidationError),
     Extension(ExtensionValidationError),
+    BoolMonoid(BoolMonoidValidationError),
     Encoding(CanonicalEncodingError),
     StableHashCollision { digest: StableDigest },
     DuplicateDeclarationConflict { declaration: StableDeclarationKey },
@@ -179,6 +190,11 @@ impl From<EvidenceValidationError> for SnapshotValidationError {
 impl From<ExtensionValidationError> for SnapshotValidationError {
     fn from(value: ExtensionValidationError) -> Self {
         Self::Extension(value)
+    }
+}
+impl From<BoolMonoidValidationError> for SnapshotValidationError {
+    fn from(value: BoolMonoidValidationError) -> Self {
+        Self::BoolMonoid(value)
     }
 }
 
@@ -258,6 +274,7 @@ impl MasterGraphSnapshot {
         snapshot.install_theories(self.theory_bundles.clone(), limits, &Sha256V1)?;
         snapshot.install_models(self.certified_model_bundles.clone(), limits, &Sha256V1)?;
         snapshot.install_extensions(self.theory_extension_bundles.clone(), limits, &Sha256V1)?;
+        snapshot.install_bool_monoids(self.bool_monoid_bundles.clone(), limits, &Sha256V1)?;
         Ok(snapshot)
     }
 
@@ -335,6 +352,31 @@ impl MasterGraphSnapshot {
         Ok(snapshot)
     }
 
+    pub fn extend_bool_monoid_models(
+        &self,
+        models: &[StagedBoolAndMonoidBundle],
+        limits: IdentityLimits,
+    ) -> Result<Self, SnapshotValidationError> {
+        self.validate(limits)?;
+        let mut all = self
+            .bool_monoid_bundles
+            .iter()
+            .map(|b| b.normalized_source.clone())
+            .collect::<Vec<_>>();
+        all.extend_from_slice(models);
+        let bundles = build_bool_monoid_bundles(
+            &all,
+            &self.theory_extension_bundles,
+            &self.theory_bundles,
+            &self.certified_model_bundles,
+            limits,
+        )?;
+        let mut snapshot = self.clone();
+        snapshot.install_bool_monoids(bundles, limits, &Sha256V1)?;
+        snapshot.validate(limits)?;
+        Ok(snapshot)
+    }
+
     fn from_stored_with_algorithm(
         mut stored_declarations: Vec<StoredDeclaration>,
         mut stored_groups: Vec<StoredDeclarationGroup>,
@@ -360,6 +402,7 @@ impl MasterGraphSnapshot {
             &[],
             &[],
             &[],
+            &[],
             limits,
             algorithm,
         )?;
@@ -372,10 +415,12 @@ impl MasterGraphSnapshot {
             theory_bundles: Box::new([]),
             certified_model_bundles: Box::new([]),
             theory_extension_bundles: Box::new([]),
+            bool_monoid_bundles: Box::new([]),
             indexes,
             typed_semantic_edges: TypedSemanticEdges::default(),
             model_typed_semantic_edges: ModelTypedSemanticEdges::default(),
             extension_typed_semantic_edges: ExtensionTypedSemanticEdges::default(),
+            monoid_model_typed_semantic_edges: MonoidModelTypedSemanticEdges::default(),
             semantic_root,
             artifact_byte_hash: StableSnapshotByteHash(StableDigest::ZERO),
         };
@@ -399,6 +444,7 @@ impl MasterGraphSnapshot {
             &self.theory_bundles,
             &self.certified_model_bundles,
             &self.theory_extension_bundles,
+            &self.bool_monoid_bundles,
             limits,
             algorithm,
         )?;
@@ -422,6 +468,7 @@ impl MasterGraphSnapshot {
             &self.theory_bundles,
             &self.certified_model_bundles,
             &self.theory_extension_bundles,
+            &self.bool_monoid_bundles,
             limits,
             algorithm,
         )?;
@@ -444,6 +491,30 @@ impl MasterGraphSnapshot {
             &self.theory_bundles,
             &self.certified_model_bundles,
             &self.theory_extension_bundles,
+            &self.bool_monoid_bundles,
+            limits,
+            algorithm,
+        )?;
+        let artifact = self.encode_artifact(limits)?;
+        self.artifact_byte_hash = StableSnapshotByteHash(algorithm.digest(&artifact));
+        Ok(())
+    }
+
+    fn install_bool_monoids(
+        &mut self,
+        bundles: Box<[BoolAndMonoidBundle]>,
+        limits: IdentityLimits,
+        algorithm: &dyn StableDigestAlgorithm,
+    ) -> Result<(), SnapshotValidationError> {
+        self.monoid_model_typed_semantic_edges = reconstruct_monoid_model_edges(&bundles);
+        self.bool_monoid_bundles = bundles;
+        self.semantic_root = compute_semantic_root(
+            &self.declarations,
+            &self.declaration_groups,
+            &self.theory_bundles,
+            &self.certified_model_bundles,
+            &self.theory_extension_bundles,
+            &self.bool_monoid_bundles,
             limits,
             algorithm,
         )?;
@@ -526,12 +597,21 @@ impl MasterGraphSnapshot {
             &self.extension_typed_semantic_edges,
             limits,
         )?;
+        validate_bool_monoid_storage(
+            &self.bool_monoid_bundles,
+            &self.theory_extension_bundles,
+            &self.theory_bundles,
+            &self.certified_model_bundles,
+            &self.monoid_model_typed_semantic_edges,
+            limits,
+        )?;
         let root = compute_semantic_root(
             &self.declarations,
             &self.declaration_groups,
             &self.theory_bundles,
             &self.certified_model_bundles,
             &self.theory_extension_bundles,
+            &self.bool_monoid_bundles,
             limits,
             algorithm,
         )?;
@@ -664,6 +744,38 @@ impl MasterGraphSnapshot {
             }
             (bundles, decoded)
         };
+        let (bool_monoid_bundles, monoid_model_typed_semantic_edges) = if reader.is_finished() {
+            (
+                Vec::<BoolAndMonoidBundle>::new().into_boxed_slice(),
+                MonoidModelTypedSemanticEdges::default(),
+            )
+        } else {
+            let tag = reader.read_u16()?;
+            if tag != 0x1401 {
+                return Err(SnapshotValidationError::InvalidArtifactTag {
+                    domain: "MasterGraph Bool Monoid section",
+                    tag: u64::from(tag),
+                });
+            }
+            let mut staged = Vec::with_capacity(reader.read_len()?);
+            for _ in 0..staged.capacity() {
+                staged.push(decode_bool_monoid_artifact(&mut reader)?);
+            }
+            let bundles = build_bool_monoid_bundles(
+                &staged,
+                &theory_extension_bundles,
+                &theory_bundles,
+                &certified_model_bundles,
+                limits,
+            )?;
+            let edges = decode_monoid_edges(&mut reader)?;
+            if edges != reconstruct_monoid_model_edges(&bundles) {
+                return Err(SnapshotValidationError::BoolMonoid(
+                    BoolMonoidValidationError::TypedEdgeMismatch,
+                ));
+            }
+            (bundles, edges)
+        };
         if !reader.is_finished() {
             return Err(SnapshotValidationError::TrailingArtifactBytes);
         }
@@ -676,10 +788,12 @@ impl MasterGraphSnapshot {
             theory_bundles,
             certified_model_bundles,
             theory_extension_bundles,
+            bool_monoid_bundles,
             indexes,
             typed_semantic_edges,
             model_typed_semantic_edges,
             extension_typed_semantic_edges,
+            monoid_model_typed_semantic_edges,
             semantic_root,
             artifact_byte_hash: StableSnapshotByteHash(Sha256V1.digest(bytes)),
         };
@@ -759,6 +873,14 @@ impl MasterGraphSnapshot {
             }
             encode_extension_edges(&self.extension_typed_semantic_edges, &mut writer)?;
         }
+        if !self.bool_monoid_bundles.is_empty() {
+            writer.write_u16(0x1401)?;
+            writer.write_len(self.bool_monoid_bundles.len())?;
+            for bundle in &self.bool_monoid_bundles {
+                encode_bool_monoid_artifact(&bundle.normalized_source, &mut writer)?;
+            }
+            encode_monoid_edges(&self.monoid_model_typed_semantic_edges, &mut writer)?;
+        }
         Ok(writer.into_bytes())
     }
 
@@ -773,6 +895,11 @@ impl MasterGraphSnapshot {
         self.certified_model_bundles
             .iter()
             .flat_map(|bundle| bundle.core.morphisms.iter())
+            .chain(
+                self.bool_monoid_bundles
+                    .iter()
+                    .map(|bundle| &bundle.bool_true),
+            )
             .find(|value| value.declaration_key == key)
     }
 
@@ -780,6 +907,7 @@ impl MasterGraphSnapshot {
         self.certified_model_bundles
             .iter()
             .map(|bundle| &bundle.core.model)
+            .chain(self.bool_monoid_bundles.iter().map(|bundle| &bundle.model))
             .find(|value| value.declaration_key == key)
     }
 
@@ -790,6 +918,7 @@ impl MasterGraphSnapshot {
         self.certified_model_bundles
             .iter()
             .map(|bundle| &bundle.core.model)
+            .chain(self.bool_monoid_bundles.iter().map(|bundle| &bundle.model))
             .filter(move |model| model.theory == theory)
     }
 
@@ -800,6 +929,7 @@ impl MasterGraphSnapshot {
         self.certified_model_bundles
             .iter()
             .map(|bundle| &bundle.core.model)
+            .chain(self.bool_monoid_bundles.iter().map(|bundle| &bundle.model))
             .find(|candidate| candidate.id == model)
             .map(|model| model.sort_interpretations.as_ref())
     }
@@ -811,6 +941,7 @@ impl MasterGraphSnapshot {
         self.certified_model_bundles
             .iter()
             .map(|bundle| &bundle.core.model)
+            .chain(self.bool_monoid_bundles.iter().map(|bundle| &bundle.model))
             .find(|candidate| candidate.id == model)
             .map(|model| model.operation_interpretations.as_ref())
     }
@@ -822,6 +953,7 @@ impl MasterGraphSnapshot {
         self.certified_model_bundles
             .iter()
             .map(|bundle| &bundle.core.model)
+            .chain(self.bool_monoid_bundles.iter().map(|bundle| &bundle.model))
             .find(|candidate| candidate.id == model)
             .map(|model| model.law_evidence.as_ref())
     }
@@ -833,7 +965,42 @@ impl MasterGraphSnapshot {
         self.certified_model_bundles
             .iter()
             .flat_map(|bundle| bundle.evidence.iter())
+            .chain(
+                self.bool_monoid_bundles
+                    .iter()
+                    .flat_map(|bundle| bundle.local_evidence.iter()),
+            )
             .find(|value| value.declaration_key == key)
+    }
+
+    pub fn reduce_model_to_parent(
+        &self,
+        model: crate::model::AlgebraicModelId,
+    ) -> Option<&crate::reduct::ModelReduct> {
+        self.bool_monoid_bundles
+            .iter()
+            .find(|b| b.model.id == model)
+            .map(|b| &b.parent_reduct)
+    }
+    pub fn model_effective_operation_interpretations(
+        &self,
+        model: crate::model::AlgebraicModelId,
+    ) -> Option<&[crate::model::OperationInterpretation]> {
+        self.bool_monoid_bundles
+            .iter()
+            .find(|b| b.model.id == model)
+            .map(|b| b.model.operation_interpretations.as_ref())
+            .or_else(|| self.model_operation_interpretations(model))
+    }
+    pub fn model_effective_law_evidence(
+        &self,
+        model: crate::model::AlgebraicModelId,
+    ) -> Option<&[crate::evidence::LawEvidenceBinding]> {
+        self.bool_monoid_bundles
+            .iter()
+            .find(|b| b.model.id == model)
+            .map(|b| b.model.law_evidence.as_ref())
+            .or_else(|| self.model_law_evidence(model))
     }
 
     pub fn theory_by_declaration_key(&self, key: StableDeclarationKey) -> Option<&AlgebraicTheory> {
@@ -1114,6 +1281,7 @@ fn compute_semantic_root(
     theories: &[AlgebraicTheoryBundle],
     models: &[CertifiedModelBundle],
     extensions: &[TheoryExtensionBundle],
+    monoids: &[BoolAndMonoidBundle],
     limits: IdentityLimits,
     algorithm: &dyn StableDigestAlgorithm,
 ) -> Result<StableMasterGraphRoot, SnapshotValidationError> {
@@ -1167,6 +1335,15 @@ fn compute_semantic_root(
             writer.write_digest(bundle.theory.declaration_key.0)?;
             writer.write_digest(bundle.theory.content_fingerprint.0)?;
             writer.write_bytes(extension_semantic_bytes(bundle))?;
+        }
+    }
+    if !monoids.is_empty() {
+        writer.write_u16(0x1401)?;
+        writer.write_len(monoids.len())?;
+        for bundle in monoids {
+            writer.write_digest(bundle.model.declaration_key.0)?;
+            writer.write_digest(bundle.model.content_fingerprint.0)?;
+            writer.write_bytes(&bundle.canonical_bundle_bytes)?;
         }
     }
     Ok(StableMasterGraphRoot(algorithm.digest(writer.as_bytes())))

@@ -8,6 +8,8 @@ use crate::extension_validation::build_extension_bundles;
 use crate::identity::{
     IdentityLimits, NormalizedDeclarationGroup, StableDeclarationKey, StableMasterGraphRoot,
 };
+use crate::monoid::StagedBoolAndMonoidBundle;
+use crate::monoid_validation::build_bool_monoid_bundles;
 use crate::snapshot::{DeclarationRecordInput, MasterGraphSnapshot, SnapshotValidationError};
 use crate::theory::StagedAlgebraicTheory;
 use crate::theory_validation::build_theory_bundles;
@@ -116,6 +118,7 @@ pub struct MasterGraphTransaction {
     staged_theories: Vec<StagedAlgebraicTheory>,
     staged_models: Vec<StagedCertifiedModelBundle>,
     staged_extensions: Vec<StagedTheoryExtension>,
+    staged_bool_monoids: Vec<StagedBoolAndMonoidBundle>,
     candidate: Option<Arc<MasterGraphSnapshot>>,
     phase: MasterGraphTransactionPhase,
 }
@@ -132,6 +135,7 @@ impl MasterGraphTransaction {
             staged_theories: Vec::new(),
             staged_models: Vec::new(),
             staged_extensions: Vec::new(),
+            staged_bool_monoids: Vec::new(),
             candidate: None,
             phase: MasterGraphTransactionPhase::Open,
         }
@@ -203,6 +207,19 @@ impl MasterGraphTransaction {
     ) -> Result<(), MasterGraphTransactionError> {
         self.require_phase(MasterGraphTransactionPhase::Open)?;
         self.staged_extensions.push(extension);
+        if let Err(error) = self.validate_resource_limits() {
+            self.abort();
+            Err(error)
+        } else {
+            Ok(())
+        }
+    }
+    pub fn stage_bool_monoid_model(
+        &mut self,
+        model: StagedBoolAndMonoidBundle,
+    ) -> Result<(), MasterGraphTransactionError> {
+        self.require_phase(MasterGraphTransactionPhase::Open)?;
+        self.staged_bool_monoids.push(model);
         if let Err(error) = self.validate_resource_limits() {
             self.abort();
             Err(error)
@@ -309,6 +326,18 @@ impl MasterGraphTransaction {
                 SnapshotValidationError::Extension(error),
             ));
         }
+        if let Err(error) = build_bool_monoid_bundles(
+            &self.staged_bool_monoids,
+            &self.base.theory_extension_bundles,
+            &self.base.theory_bundles,
+            &self.base.certified_model_bundles,
+            self.limits.identity_limits(),
+        ) {
+            self.abort();
+            return Err(MasterGraphTransactionError::Snapshot(
+                SnapshotValidationError::BoolMonoid(error),
+            ));
+        }
         self.phase = MasterGraphTransactionPhase::LocallyValidated;
         Ok(())
     }
@@ -336,6 +365,15 @@ impl MasterGraphTransaction {
             };
         let candidate = match candidate
             .extend_certified_models(&self.staged_models, self.limits.identity_limits())
+        {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                self.abort();
+                return Err(error.into());
+            }
+        };
+        let candidate = match candidate
+            .extend_bool_monoid_models(&self.staged_bool_monoids, self.limits.identity_limits())
         {
             Ok(candidate) => candidate,
             Err(error) => {
@@ -385,6 +423,7 @@ impl MasterGraphTransaction {
         self.staged_theories.clear();
         self.staged_models.clear();
         self.staged_extensions.clear();
+        self.staged_bool_monoids.clear();
         self.candidate = None;
         self.phase = MasterGraphTransactionPhase::Aborted;
     }
@@ -485,12 +524,24 @@ impl MasterGraphTransaction {
             )
             .ok_or(MasterGraphTransactionError::CounterOverflow)
         })?;
+        let monoid_entity_count = self.staged_bool_monoids.iter().try_fold(0_u64, |sum, m| {
+            sum.checked_add(
+                u64::try_from(
+                    5usize
+                        .checked_add(m.identity_certificates.len())
+                        .ok_or(MasterGraphTransactionError::CounterOverflow)?,
+                )
+                .map_err(|_| MasterGraphTransactionError::CounterOverflow)?,
+            )
+            .ok_or(MasterGraphTransactionError::CounterOverflow)
+        })?;
         let staged_entities = declaration_count
             .checked_add(group_count)
             .and_then(|value| value.checked_add(member_count))
             .and_then(|value| value.checked_add(theory_entity_count))
             .and_then(|value| value.checked_add(model_entity_count))
             .and_then(|value| value.checked_add(extension_entity_count))
+            .and_then(|value| value.checked_add(monoid_entity_count))
             .ok_or(MasterGraphTransactionError::CounterOverflow)?;
         if staged_entities > self.limits.max_staged_entities {
             return Err(MasterGraphTransactionError::StagedEntityLimitExceeded {

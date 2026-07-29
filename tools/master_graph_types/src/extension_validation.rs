@@ -1,4 +1,8 @@
 //! Validation and canonicalization for explicit theory extensions.
+//! Traceability: impl:SEM-THEORY-MORPHISM-001,
+//! impl:SEM-THEORY-EXTENSION-001, impl:SEM-THEORY-FLATTENING-001,
+//! impl:SEM-THEORY-MORPHISM-VARIANCE-001,
+//! impl:SEM-THEORY-EXTENSION-COHERENCE-001.
 
 use crate::canonical::{
     CanonicalDomain, CanonicalReader, CanonicalWriter, StableNormalizationContractId,
