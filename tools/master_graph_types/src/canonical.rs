@@ -37,6 +37,10 @@ pub enum CanonicalDomain {
     SnapshotSemanticRoot = 7,
     SnapshotArtifact = 8,
     Proposition = 9,
+    AlgebraicTheoryBundle = 10,
+    TheoryOwnedChild = 11,
+    OperationContent = 12,
+    LawContent = 13,
 }
 
 impl CanonicalDomain {

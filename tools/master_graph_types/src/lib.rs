@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 pub mod canonical;
 pub mod identity;
 pub mod snapshot;
+pub mod theory;
 pub mod transaction;
 
 pub use canonical::{
@@ -23,6 +24,7 @@ pub use snapshot::{
     SnapshotValidationError, StableSnapshotIndexes, StoredDeclaration, StoredDeclarationGroup,
     assess_snapshot_compatibility,
 };
+pub use theory::*;
 pub use transaction::{
     MasterGraphStore, MasterGraphTransaction, MasterGraphTransactionError,
     MasterGraphTransactionLimits, MasterGraphTransactionPhase,
