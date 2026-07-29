@@ -6,10 +6,14 @@ mod evidence_validation;
 pub mod identity;
 pub mod model;
 mod model_validation;
+pub mod overlay;
 pub mod snapshot;
 pub mod theory;
 mod theory_validation;
 pub mod transaction;
+
+#[cfg(test)]
+mod bool_semigroup_crucible;
 
 #[cfg(test)]
 mod semigroup_crucible;
@@ -35,6 +39,7 @@ pub use identity::{
 };
 pub use model::*;
 pub use model_validation::ModelValidationError;
+pub use overlay::*;
 pub use snapshot::{
     DeclarationRecordInput, Graph, MasterGraphSnapshot, SnapshotCompatibility,
     SnapshotValidationError, StableSnapshotIndexes, StoredDeclaration, StoredDeclarationGroup,

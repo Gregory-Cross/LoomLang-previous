@@ -189,17 +189,17 @@ incremental fingerprint implementation.
 
 | Requirement | Status | Current source, test, or explicit gap |
 | --- | --- | --- |
-| `SEM-MODEL-TOTALITY-001` | Partially implemented | `EvidenceRegistry::register_model_with_law_statuses` checks exact sort, operation, law-evidence counts and operation signatures transactionally. Relation mappings and proposition-substitution checks cannot be performed because those schema entities do not yet exist. |
-| `SEM-MODEL-EVIDENCE-001` | Partially implemented | Every model points to one `EvidenceRecord`, which records one status per declared law. Evidence does not yet reference a normalized proposition under model substitution. |
-| `SEM-MODEL-RESOLUTION-001` | Implemented | `resolve_with_policy` rejects missing, ambiguous, incompatible explicit, and insufficient-quality models. Tests include `resolves_unique_static_i64_equality_model` and `missing_model_is_structured_and_fail_closed`. |
+| `SEM-MODEL-TOTALITY-001` | Partially implemented | MG3 admits the controlled Semigroup model only after exact total sort/operation mapping and signature substitution. Relation interpretations remain deferred. |
+| `SEM-MODEL-EVIDENCE-001` | Implemented | MG3 binds every law to evidence for the exact canonically instantiated proposition and rejects model, law, proposition, or certificate mismatches. |
+| `SEM-MODEL-RESOLUTION-001` | Implemented | MG3's immutable resolution overlay matches theory, concrete sort mapping, scope, and evidence policy and rejects missing, ambiguous, stale, or insufficient candidates. |
 | `SEM-MODEL-HOMOMORPHISM-001` | Planned | No structure-preserving maps between complete model interpretations are represented. |
 | `SEM-SEMANTIC-ISOMORPHISM-001` | Planned | No typed value-space, model, or theory isomorphism with inverse-law evidence exists. |
 | `SEM-HOMOMORPHISM-PRESERVATION-WITNESS-001` | Planned | Generated operation/relation preservation propositions and modes are not represented. |
 | `SEM-ISOMORPHISM-TYPING-001` | Planned | Value-space, model, and theory isomorphisms have no distinct implemented arenas. |
-| `SEM-EVIDENCE-QUALITY-001` | Partially implemented | `EvidenceStatus` and `EvidencePolicy` use explicit acceptance tables and per-law validation, but the status is less structured than the v1.2 method-specific verification record. |
-| `SEM-EVIDENCE-VERIFICATION-METHOD-001` | Partially implemented | Compiler-local statuses distinguish several evidence sources; exact checker identity and checked artifact are not uniformly recorded. |
-| `SEM-EVIDENCE-TRUST-BASE-001` | Planned | No method-specific assumed/tested/builtin/kernel/certificate/external verification payload is implemented. |
-| `SEM-EVIDENCE-ASSUMPTIONS-001` | Planned | Transitive axiom/assumption dependencies are not stored or policy-checked. |
+| `SEM-EVIDENCE-QUALITY-001` | Partially implemented | MG3 implements explicit assumed, tested, and Loom-certificate records and policy acceptance for the certificate method. Other reviewed verification methods remain deferred. |
+| `SEM-EVIDENCE-VERIFICATION-METHOD-001` | Partially implemented | The MG3 certificate records exact checker, contract, environment, certificate, and assumptions; Lean-kernel and external-checker methods remain deferred. |
+| `SEM-EVIDENCE-TRUST-BASE-001` | Partially implemented | MG3's Loom-certificate payload is method-specific and independently replayed. Other method payloads remain deferred. |
+| `SEM-EVIDENCE-ASSUMPTIONS-001` | Implemented | MG3 stores assumptions canonically and its controlled acceptance policy requires the set to be empty. |
 | `SEM-PROOF-IRRELEVANCE-001` | Partially implemented | Runtime behavior does not depend on proof-term identity, but normalized proposition/proof identities do not yet exist. |
 | `SEM-EVIDENCE-ERASURE-001` | Implemented | `EvidenceErasure` replaces `CatEvidenceOperation` with the selected operation and `EvidenceErasedModule::validate` rejects leftovers. Tests cover intrinsic and direct-static-call erasure with no runtime dictionary traffic. Existing requirement `EVID-STATIC-ERASURE-001` is executable traceability. |
 | `SEM-PROOF-ERASURE-001` | Implemented | Static evidence values are eliminated before represented lowering; validators reject residual evidence nodes and proof objects receive no ABI/storage identity. |
@@ -221,7 +221,7 @@ incremental fingerprint implementation.
 | `SEM-INDEXED-SORT-DEFERRED-001` | Planned | Imported indexed/dependent sorts have no lossless deferral classification. |
 | `SEM-RUNTIME-REIFIABILITY-001` | Planned | The three-way `SemanticReifiability` metadata and validated state transition are not implemented. Current subsystems establish reifiability indirectly. |
 | `SEM-IMPORT-EXECUTION-SEPARATION-001` | Planned | No `ImportSupport` metadata or semantic-only MasterGraph import path exists. |
-| `SEM-RESOLUTION-POLICY-OVERLAY-001` | Partially implemented | Current evidence resolution takes explicit policy and rejects ambiguity, but no persisted model-keyed scope overlay exists. |
+| `SEM-RESOLUTION-POLICY-OVERLAY-001` | Implemented | MG3 provides separately rooted immutable support and resolution overlays; changing policy leaves the mathematical snapshot root unchanged. |
 
 ### Effects, failure, and optimization authority
 

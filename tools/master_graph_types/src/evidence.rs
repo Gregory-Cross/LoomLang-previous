@@ -1,4 +1,5 @@
 //! Certificate-checked, runtime-erased evidence for concrete algebraic models.
+//! Traceability: impl:SEM-EVIDENCE-QUALITY-001.
 
 use crate::canonical::StableDigest;
 use crate::identity::{
