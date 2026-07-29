@@ -1,10 +1,10 @@
-# Loom Semantic Kernel Specification v1.1
+# Loom Semantic Kernel Specification v1.2
 
 Status: **normative semantic specification; conformance varies by requirement**  
 Depends on:
 
 - [Loom Semantic Charter v1.1](semantic-charter-v1.md)
-- [MasterGraph Schema v1.1](mastergraph-schema-v1.md)
+- [MasterGraph Schema v1.2](mastergraph-schema-v1.md)
 
 This document defines the semantic kernel that Loom's compiler phases and
 knowledge importers must preserve. It is not a surface-language reference and
@@ -335,14 +335,55 @@ reconstruct a separate law-variable context.
 
 ### SEM-PROPOSITION-DEPENDENCY-001 — Proposition dependencies are explicit
 
-A proposition records direct semantic dependencies on propositions and
-declarations. Dependency order is canonicalized for stable identity when the
-relation is semantically unordered. Missing or cyclic dependencies are handled
-according to an explicit proposition-system rule; they are never silently
+A proposition records tagged direct semantic dependencies on propositions,
+families, operations, relations, value spaces, morphisms, theories, and
+imported declarations. Dependency order is canonicalized for stable identity
+when the relation is semantically unordered. Missing or cyclic dependencies
+are handled by an explicit proposition-system rule; they are never silently
 discarded during import.
 
 Tests and finite enumeration may support `TestedOnly` evidence. They do not
 alter the proposition or imply formal verification.
+
+### SEM-PROPOSITION-FIRST-ORDER-COMPLETE-001 — First-order logic is closed in scope
+
+The authoritative proposition grammar contains `True`, `False`, equality,
+relations, binary conjunction, binary disjunction, implication, equivalence,
+universal quantification, and existential quantification. It is complete for
+the declared first-order fragment without claiming dependent proposition
+families or arbitrary higher-order proof terms.
+
+### SEM-NEGATION-NORMALIZATION-001 — Negation has one canonical form
+
+Negation is normalized as implication to `False`. The canonical encoder never
+stores both an explicit `Not` form and an implication-to-false form for the
+same proposition.
+
+### SEM-PROPOSITION-FAMILY-001 — Parameterized propositions are authoritative
+
+A proposition family declares ordered universe, value-space, and term
+parameters plus a closed body relative to those binders. Instantiation is
+exact substitution; a concrete `Proposition` is not used as a placeholder for
+a parameterized family.
+
+### SEM-EVIDENCE-SCHEMA-001 — Parameterized correctness uses evidence schemas
+
+An evidence schema binds the same parameter classes required by its
+proposition family and names the proof declaration. Generic decision
+correctness and structural inverse laws reference evidence schemas rather than
+concrete `EvidenceId` records.
+
+### SEM-ALPHA-EQUIVALENCE-001 — Binder names do not affect content identity
+
+Renaming a quantified variable without changing scope or occurrences preserves
+the proposition's semantic-content fingerprint. Display names remain
+diagnostic provenance only.
+
+### SEM-BOUND-VARIABLE-CANONICALIZATION-001 — Bound variables use de Bruijn indices
+
+Canonical proposition terms use de Bruijn indices. Batched binders extend
+scope left-to-right, and index zero refers to the innermost binder. Invalid or
+out-of-scope indices reject the transaction.
 
 ## 6. Models and resolution
 
@@ -717,8 +758,9 @@ law, inherited origin, dependency, or execution qualifier.
 
 A decision procedure is an executable morphism over concrete arguments plus
 static evidence connecting its Boolean result to a proposition family. Static
-resolution may specialize it; explicit dynamic resolution may place the
-decider callable in a runtime model dictionary.
+resolution selects the decider, erases correctness proofs, and may inline or
+directly call the concrete operation. Only explicitly dynamic selection may
+place the decider callable in a runtime model dictionary.
 
 ### SEM-LEAN-DECIDABLE-001 — Lean Decidable imports as a decision bridge
 
@@ -847,6 +889,12 @@ delta passes the ordinary non-query transaction validator before publication.
 | `SEM-PROPOSITION-CLOSED-001` | closed propositions |
 | `SEM-LAW-QUANTIFICATION-001` | single quantifier authority |
 | `SEM-PROPOSITION-DEPENDENCY-001` | proposition dependencies |
+| `SEM-PROPOSITION-FIRST-ORDER-COMPLETE-001` | first-order logical connectives |
+| `SEM-NEGATION-NORMALIZATION-001` | canonical negation form |
+| `SEM-PROPOSITION-FAMILY-001` | parameterized propositions |
+| `SEM-EVIDENCE-SCHEMA-001` | parameterized proof declarations |
+| `SEM-ALPHA-EQUIVALENCE-001` | binder-name irrelevance |
+| `SEM-BOUND-VARIABLE-CANONICALIZATION-001` | de Bruijn canonicalization |
 | `SEM-MODEL-TOTALITY-001` | total model interpretations |
 | `SEM-MODEL-EVIDENCE-001` | evidence/model compatibility |
 | `SEM-MODEL-RESOLUTION-001` | deterministic model resolution |

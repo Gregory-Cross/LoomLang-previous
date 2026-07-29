@@ -1,8 +1,8 @@
-# MasterGraph Schema v1.1
+# MasterGraph Schema v1.2
 
 Status: **normative schema design; implementation incomplete**  
-Depends on: [Loom Semantic Charter v1.1](semantic-charter-v1.md)
-Version: 1.1
+Depends on: [Loom Semantic Charter v1.2](semantic-charter-v1.md)
+Version: 1.2
 
 MasterGraph is Loom's target-independent semantic knowledge graph. It records
 what value spaces, morphisms, theories, propositions, models, and evidence
@@ -11,7 +11,7 @@ a selected target stores or executes them.
 
 The current `tools/master_graph_types` crate is a placeholder: its node model
 is `MasterGraphNode::Dummy` and its graph alias is `()`. The declarations below
-are therefore a normative destination, not a claim that Schema v1.1 has already
+are therefore a normative destination, not a claim that Schema v1.2 has already
 been implemented.
 
 ## 1. Identity model
@@ -42,6 +42,7 @@ ModelId
 ModelHomomorphismId
 SemanticIsomorphismId
 EvidenceId
+EvidenceSchemaId
 PropositionId
 PropositionFamilyId
 DecisionProcedureSchemaId
@@ -101,7 +102,7 @@ pub struct SemanticEqualityWitness {
     pub normalization_contract: Option<StableNormalizationContractId>,
     pub proposition: Option<PropositionId>,
     pub evidence: Option<EvidenceId>,
-    pub isomorphism: Option<SemanticIsomorphismId>,
+    pub isomorphism: Option<IsomorphismWitness>,
 }
 ```
 
@@ -324,6 +325,31 @@ is a separately registered morphism schema plus laws and evidence.
 A concrete morphism has a concrete semantic domain and codomain:
 
 ```rust
+pub enum SemanticEffect {
+    Allocation,
+    Mutation,
+    InputOutput,
+    Trap,
+    StatusProduction,
+    OwnershipTiming,
+    UserDefined(StableDeclarationKey),
+}
+
+pub struct EffectSignature {
+    pub id: EffectSignatureId,
+    pub ordered_effects: Box<[SemanticEffect]>,
+}
+
+pub struct FailureCase {
+    pub status: StableDeclarationKey,
+    pub condition: Option<PropositionId>,
+}
+
+pub struct FailureSignature {
+    pub id: FailureSignatureId,
+    pub cases: Box<[FailureCase]>,
+}
+
 pub enum TotalityContract {
     ProvenTotal,
     TotalUnderPrecondition(PropositionId),
@@ -389,14 +415,16 @@ compilation-session mappings outside this schema.
 Laws require semantic terms, not runtime Boolean closures:
 
 ```rust
-pub struct LawVariable {
-    pub name: Box<str>,
-    pub ordinal: u16,
+pub struct BoundVariableIndex(pub u32);
+
+pub struct PropositionTermParameter {
+    pub display_name: Option<Box<str>>,
+    pub ordinal: u32,
     pub value_space: ValueSpaceExpr,
 }
 
 pub enum TermExpr {
-    Variable { ordinal: u16 },
+    BoundVariable(BoundVariableIndex),
     ApplyOperation {
         operation: OperationSymbolId,
         arguments: Box<[TermExpr]>,
@@ -408,6 +436,8 @@ pub enum TermExpr {
 }
 
 pub enum PropositionExpr {
+    True,
+    False,
     Equal { left: TermExpr, right: TermExpr },
     Relation {
         relation: RelationSymbolId,
@@ -417,14 +447,38 @@ pub enum PropositionExpr {
         left: Box<PropositionExpr>,
         right: Box<PropositionExpr>,
     },
+    Or {
+        left: Box<PropositionExpr>,
+        right: Box<PropositionExpr>,
+    },
     Implies {
         premise: Box<PropositionExpr>,
         conclusion: Box<PropositionExpr>,
     },
+    Iff {
+        left: Box<PropositionExpr>,
+        right: Box<PropositionExpr>,
+    },
     ForAll {
-        variables: Box<[LawVariable]>,
+        variables: Box<[PropositionTermParameter]>,
         body: Box<PropositionExpr>,
     },
+    Exists {
+        variables: Box<[PropositionTermParameter]>,
+        body: Box<PropositionExpr>,
+    },
+}
+
+pub enum SemanticDependency {
+    Proposition(PropositionId),
+    PropositionFamily(PropositionFamilyId),
+    Operation(OperationSymbolId),
+    Relation(RelationSymbolId),
+    ValueSpace(ValueSpaceId),
+    Morphism(MorphismId),
+    MorphismSchema(MorphismSchemaId),
+    Theory(AlgebraicTheoryId),
+    ImportedDeclaration(ImportDeclarationId),
 }
 
 pub struct Proposition {
@@ -432,18 +486,38 @@ pub struct Proposition {
     pub declaration_key: StableDeclarationKey,
     pub content_fingerprint: StableSemanticContentFingerprint,
     pub expression: PropositionExpr,
-    pub dependencies: Box<[PropositionId]>,
+    pub dependencies: Box<[SemanticDependency]>,
     pub provenance: Option<ImportProvenanceId>,
+}
+
+pub struct PropositionFamily {
+    pub id: PropositionFamilyId,
+    pub declaration_key: StableDeclarationKey,
+    pub content_fingerprint: StableSemanticContentFingerprint,
+    pub universe_parameters: Box<[UniverseParameterId]>,
+    pub value_space_parameters: Box<[ValueSpaceParameterId]>,
+    pub term_parameters: Box<[PropositionTermParameter]>,
+    pub body: PropositionExpr,
+    pub dependencies: Box<[SemanticDependency]>,
+}
+
+pub struct EvidenceSchema {
+    pub id: EvidenceSchemaId,
+    pub declaration_key: StableDeclarationKey,
+    pub universe_parameters: Box<[UniverseParameterId]>,
+    pub value_space_parameters: Box<[ValueSpaceParameterId]>,
+    pub term_parameters: Box<[PropositionTermParameter]>,
+    pub proposition_family: PropositionFamilyId,
+    pub proof_declaration: ImportDeclarationId,
 }
 
 pub struct DecisionProcedureSchema {
     pub id: DecisionProcedureSchemaId,
     pub declaration_key: StableDeclarationKey,
     pub proposition_family: PropositionFamilyId,
-    pub value_space_parameters: Box<[ValueSpaceParameterId]>,
     pub decider: MorphismSchemaId,
-    pub true_implies_proposition: EvidenceId,
-    pub false_implies_negation: EvidenceId,
+    pub true_correctness: EvidenceSchemaId,
+    pub false_correctness: EvidenceSchemaId,
 }
 ```
 
@@ -452,7 +526,7 @@ enclosing `ForAll`, and every theory sort, operation, and relation reference is
 valid in the proposition's declared context. Laws do not carry a second
 quantifier list.
 
-Schema v1.1 does not claim a complete dependent term language. An imported term
+Schema v1.2 does not claim a complete dependent term language. An imported term
 outside this normalized subset receives `SemanticOnly` or `Unsupported`
 without being approximated as an executable predicate.
 
@@ -461,8 +535,13 @@ proposition requires a `DecisionProcedureSchema` whose executable decider and
 correctness evidence bridge the proposition family to a concrete Boolean
 result. The proposition and proofs remain erased.
 
+Negation has one canonical form: `Not p` normalizes to `Implies { premise: p,
+conclusion: False }`. Binder display names are excluded from content identity;
+bound occurrences use de Bruijn indices. A batched binder list extends scope
+left-to-right, with index zero naming the innermost binder.
+
 Quotient primitives are preserved in the lossless Lean normalized declaration
-IR but are not normalized into `ValueSpaceExpr` in Schema v1.1. Semantic
+IR but are not normalized into `ValueSpaceExpr` in Schema v1.2. Semantic
 extraction records `QuotientNormalizationDeferred`; executable lowering is
 prohibited.
 
@@ -612,7 +691,7 @@ pub struct OperationInterpretation {
 
 pub struct RelationInterpretation {
     pub symbol: RelationSymbolId,
-    pub proposition_family: PropositionId,
+    pub proposition_family: PropositionFamilyId,
 }
 
 pub struct LawEvidenceBinding {

@@ -1,7 +1,7 @@
 # Lean Normalized Declaration IR v1
 
 Status: **normative import boundary; implementation planned**  
-Depends on: [MasterGraph Schema v1.1](mastergraph-schema-v1.md)
+Depends on: [MasterGraph Schema v1.2](mastergraph-schema-v1.md)
 
 The Lean importer preserves a lossless, declaration-oriented record before it
 attempts semantic extraction into MasterGraph. This intermediate form is not
