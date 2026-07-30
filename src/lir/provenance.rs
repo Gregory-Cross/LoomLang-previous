@@ -176,6 +176,11 @@ pub enum BorrowOrigin {
         source: ValueBundleId,
         component: u16,
     },
+    VectorElement {
+        owner_atom: OwnershipAtomId,
+        element_index: u32,
+        component: u16,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -470,6 +475,50 @@ impl OwnershipProvenance {
                     root,
                     parent: parent.into(),
                     origin: BorrowOrigin::Projection { source, component },
+                })
+            });
+        self.create_borrowed_atom_for_region(representation, region)
+    }
+
+    /// Creates an immutable vector-element projection borrow. Region identity
+    /// follows the semantic vector root plus element/component coordinates;
+    /// payload pointer bits and allocation addresses never participate.
+    pub fn create_vector_element_borrowed_atom(
+        &mut self,
+        representation: RepresentationId,
+        owner_atom: OwnershipAtomId,
+        element_index: u32,
+        component: u16,
+    ) -> OwnershipAtomId {
+        let root = BorrowRoot::OwnedAtom(owner_atom);
+        let region = self
+            .regions
+            .iter()
+            .find_map(|(region, existing)| {
+                let BorrowOrigin::VectorElement {
+                    owner_atom: existing_owner,
+                    element_index: existing_index,
+                    component: existing_component,
+                } = existing.origin
+                else {
+                    return None;
+                };
+                (existing.root == root
+                    && existing.parent.is_none()
+                    && existing_owner == owner_atom
+                    && existing_index == element_index
+                    && existing_component == component)
+                    .then_some(region)
+            })
+            .unwrap_or_else(|| {
+                self.regions.push(BorrowRegion {
+                    root,
+                    parent: PackedOption::default(),
+                    origin: BorrowOrigin::VectorElement {
+                        owner_atom,
+                        element_index,
+                        component,
+                    },
                 })
             });
         self.create_borrowed_atom_for_region(representation, region)

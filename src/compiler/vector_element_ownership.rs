@@ -875,6 +875,270 @@ pub fn preflight_published_vector_drop_address_domain(
     Ok(())
 }
 
+pub const BORROWED_VECTOR_ELEMENT_PROJECTION_SCHEMA_VERSION: u32 = 1;
+pub const BORROWED_VECTOR_ELEMENT_PROTOCOL_VERSION: u32 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct StableBorrowedVectorElementProjectionPlanFingerprint(pub StableCandidateFingerprint);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BorrowedVectorComponentPlan {
+    pub semantic_path: Box<[u16]>,
+    pub physical_offset: u32,
+    pub machine_type: LirType,
+    pub component_size: u32,
+    pub required_alignment: u32,
+    pub ownership_class: OwnershipClass,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BorrowedVectorElementProjectionPlan {
+    pub vector_layout_identity: StableCandidateFingerprint,
+    pub element_layout_fingerprint: StableVectorElementLayoutFingerprint,
+    pub ownership_plan_fingerprint: StableVectorElementOwnershipPlanFingerprint,
+    pub function_ref_component: BorrowedVectorComponentPlan,
+    pub environment_ref_component: BorrowedVectorComponentPlan,
+    pub canonical_encoding: Box<[u8]>,
+    pub stable_fingerprint: StableBorrowedVectorElementProjectionPlanFingerprint,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ManagedVectorBorrowEvent {
+    LoadComponent {
+        element_index: u32,
+        semantic_path: Box<[u16]>,
+        address_offset: u64,
+        machine_type: LirType,
+        load_size: u32,
+        proven_alignment: u32,
+    },
+    BorrowStart {
+        element_index: u32,
+        component_path: Box<[u16]>,
+        root: BorrowRoot,
+        region: BorrowRegionId,
+        borrowed_atom: OwnershipAtomId,
+    },
+    BorrowUse {
+        borrowed_atom: OwnershipAtomId,
+    },
+    BorrowEnd {
+        borrowed_atom: OwnershipAtomId,
+        region: BorrowRegionId,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BorrowedVectorElementProjection {
+    pub vector_owner: OwnershipAtomId,
+    pub vector_layout_identity: StableCandidateFingerprint,
+    pub element_layout_fingerprint: StableVectorElementLayoutFingerprint,
+    pub ownership_plan_fingerprint: StableVectorElementOwnershipPlanFingerprint,
+    pub projection_plan_fingerprint: StableBorrowedVectorElementProjectionPlanFingerprint,
+    pub element_index: u32,
+    pub function_ref_component: BorrowedVectorComponentPlan,
+    pub environment_ref_component: BorrowedVectorComponentPlan,
+    pub function_ref_bits: u64,
+    pub environment_ref_bits: u64,
+    pub borrow_root: BorrowRoot,
+    pub borrow_region: BorrowRegionId,
+    pub borrowed_environment_atom: OwnershipAtomId,
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ManagedVectorGetError {
+    #[error("managed VectorGet requires a published vector with no prepared destructive action")]
+    VectorGetWrongVectorState,
+    #[error("managed VectorGet index is outside the published vector length")]
+    VectorGetOutOfBounds,
+    #[error("the published vector drop descriptor is invalid")]
+    VectorGetDescriptorMismatch,
+    #[error("the requested element layout does not match the published vector")]
+    VectorGetElementLayoutMismatch,
+    #[error("the requested ownership plan does not match the published vector")]
+    VectorGetOwnershipPlanMismatch,
+    #[error(
+        "the callable representation does not contain one exact function and environment component"
+    )]
+    VectorGetMissingCallableComponent,
+    #[error("a callable component has the wrong machine type or ownership class")]
+    VectorGetComponentTypeMismatch,
+    #[error("a callable component lacks exact classifier alignment")]
+    VectorGetComponentAlignmentMismatch,
+    #[error("the vector owner is dead or is not uniquely owned")]
+    VectorGetDeadVectorOwner,
+    #[error("the vector owner cleanup obligation is absent or inexact")]
+    VectorGetOwnerCleanupMismatch,
+    #[error("the element offset overflowed the target address domain")]
+    VectorGetElementOffsetOverflow,
+    #[error("the component offset overflowed the target address domain")]
+    VectorGetComponentOffsetOverflow,
+    #[error("the component lies outside the vector payload or allocation")]
+    VectorGetComponentOutOfBounds,
+    #[error("the component address is not representable by the selected target")]
+    VectorGetAddressExceedsTargetWidth,
+    #[error("the borrowed projection is stale, ended, or belongs to another vector")]
+    StaleBorrowedVectorProjection,
+    #[error(transparent)]
+    Provenance(#[from] ProvenanceError),
+}
+
+fn encode_borrowed_vector_component(bytes: &mut Vec<u8>, component: &BorrowedVectorComponentPlan) {
+    push_u64(bytes, component.semantic_path.len() as u64);
+    for ordinal in &component.semantic_path {
+        bytes.extend_from_slice(&ordinal.to_le_bytes());
+    }
+    push_u32(bytes, component.physical_offset);
+    bytes.push(lir_type_tag(component.machine_type));
+    push_u32(bytes, component.component_size);
+    push_u32(bytes, component.required_alignment);
+    bytes.push(match component.ownership_class {
+        OwnershipClass::Trivial => 0,
+        OwnershipClass::Managed => 1,
+        OwnershipClass::BorrowableReference => 2,
+    });
+}
+
+/// Implements `impl:COLL-VECTOR-BORROWED-PROJECTION-PLAN`.
+/// Validates `impl:COLL-VECTOR-BORROWED-PROJECTION-PLAN-VALIDATOR`.
+pub fn derive_borrowed_vector_element_projection_plan(
+    descriptor: &PublishedVectorDropDescriptor,
+    layout: &VectorElementLayout,
+    ownership_plan: &VectorElementOwnershipPlan,
+    representations: &RepresentationTable,
+    target: &TargetDataLayout,
+) -> Result<BorrowedVectorElementProjectionPlan, ManagedVectorGetError> {
+    validate_published_vector_drop_descriptor(descriptor, layout, ownership_plan, target)
+        .map_err(|_| ManagedVectorGetError::VectorGetDescriptorMismatch)?;
+    if descriptor.element_layout_fingerprint != layout.stable_fingerprint {
+        return Err(ManagedVectorGetError::VectorGetElementLayoutMismatch);
+    }
+    if descriptor.ownership_plan_fingerprint != ownership_plan.stable_fingerprint {
+        return Err(ManagedVectorGetError::VectorGetOwnershipPlanMismatch);
+    }
+
+    let mut function = None;
+    let mut environment = None;
+    for component in &layout.components {
+        let representation = representations
+            .get(component.representation)
+            .ok_or(ManagedVectorGetError::VectorGetMissingCallableComponent)?;
+        let scalar = target
+            .scalar(&component.ty)
+            .map_err(|_| ManagedVectorGetError::VectorGetComponentTypeMismatch)?;
+        if component.alignment != scalar.alignment
+            || component.offset % component.alignment != 0
+            || layout.stride % component.alignment != 0
+        {
+            return Err(ManagedVectorGetError::VectorGetComponentAlignmentMismatch);
+        }
+        let candidate = BorrowedVectorComponentPlan {
+            semantic_path: component.path.iter().copied().collect(),
+            physical_offset: component.offset,
+            machine_type: component.ty,
+            component_size: scalar.size,
+            required_alignment: component.alignment,
+            ownership_class: representation.ownership,
+        };
+        match component.ty {
+            LirType::FunctionRef => {
+                if representation.ownership != OwnershipClass::Trivial || function.is_some() {
+                    return Err(ManagedVectorGetError::VectorGetComponentTypeMismatch);
+                }
+                function = Some(candidate);
+            }
+            LirType::EnvironmentRef => {
+                if representation.ownership != OwnershipClass::Managed || environment.is_some() {
+                    return Err(ManagedVectorGetError::VectorGetComponentTypeMismatch);
+                }
+                environment = Some(candidate);
+            }
+            _ => return Err(ManagedVectorGetError::VectorGetMissingCallableComponent),
+        }
+    }
+    let function_ref_component =
+        function.ok_or(ManagedVectorGetError::VectorGetMissingCallableComponent)?;
+    let environment_ref_component =
+        environment.ok_or(ManagedVectorGetError::VectorGetMissingCallableComponent)?;
+    if layout.components.len() != 2
+        || ownership_plan.managed_components.len() != 1
+        || ownership_plan.managed_components[0].semantic_path
+            != environment_ref_component.semantic_path
+    {
+        return Err(ManagedVectorGetError::VectorGetMissingCallableComponent);
+    }
+
+    let mut canonical = Vec::new();
+    push_u32(
+        &mut canonical,
+        BORROWED_VECTOR_ELEMENT_PROJECTION_SCHEMA_VERSION,
+    );
+    push_u32(&mut canonical, BORROWED_VECTOR_ELEMENT_PROTOCOL_VERSION);
+    push_fingerprint(&mut canonical, descriptor.vector_layout_identity);
+    push_fingerprint(&mut canonical, layout.stable_fingerprint.0);
+    push_fingerprint(&mut canonical, ownership_plan.stable_fingerprint.0);
+    encode_borrowed_vector_component(&mut canonical, &function_ref_component);
+    encode_borrowed_vector_component(&mut canonical, &environment_ref_component);
+    let canonical_encoding = canonical.into_boxed_slice();
+    let stable_fingerprint =
+        StableBorrowedVectorElementProjectionPlanFingerprint(fingerprint_bytes(
+            "loom.vector.borrowed-element-projection-plan.v1",
+            &canonical_encoding,
+        ));
+    Ok(BorrowedVectorElementProjectionPlan {
+        vector_layout_identity: descriptor.vector_layout_identity,
+        element_layout_fingerprint: layout.stable_fingerprint,
+        ownership_plan_fingerprint: ownership_plan.stable_fingerprint,
+        function_ref_component,
+        environment_ref_component,
+        canonical_encoding,
+        stable_fingerprint,
+    })
+}
+
+fn checked_vector_get_component_address(
+    descriptor: &PublishedVectorDropDescriptor,
+    index: u32,
+    component: &BorrowedVectorComponentPlan,
+    target: &TargetDataLayout,
+) -> Result<u64, ManagedVectorGetError> {
+    if index >= descriptor.element_count {
+        return Err(ManagedVectorGetError::VectorGetOutOfBounds);
+    }
+    let target_limit = maximum_safe_allocation_bytes(target)
+        .map_err(|_| ManagedVectorGetError::VectorGetAddressExceedsTargetWidth)?;
+    let element_delta = u64::from(index)
+        .checked_mul(u64::from(descriptor.element_stride))
+        .ok_or(ManagedVectorGetError::VectorGetElementOffsetOverflow)?;
+    let component_delta = element_delta
+        .checked_add(u64::from(component.physical_offset))
+        .ok_or(ManagedVectorGetError::VectorGetComponentOffsetOverflow)?;
+    let component_end = component_delta
+        .checked_add(u64::from(component.component_size))
+        .ok_or(ManagedVectorGetError::VectorGetComponentOffsetOverflow)?;
+    let payload_size = u64::from(descriptor.element_count)
+        .checked_mul(u64::from(descriptor.element_stride))
+        .ok_or(ManagedVectorGetError::VectorGetElementOffsetOverflow)?;
+    let absolute_end = descriptor
+        .payload_offset
+        .checked_add(component_end)
+        .ok_or(ManagedVectorGetError::VectorGetComponentOffsetOverflow)?;
+    if component_end > payload_size || absolute_end > descriptor.allocation_size {
+        return Err(ManagedVectorGetError::VectorGetComponentOutOfBounds);
+    }
+    if element_delta > target_limit
+        || component_delta > target_limit
+        || component_end > target_limit
+        || absolute_end > target_limit
+    {
+        return Err(ManagedVectorGetError::VectorGetAddressExceedsTargetWidth);
+    }
+    descriptor
+        .payload_offset
+        .checked_add(component_delta)
+        .ok_or(ManagedVectorGetError::VectorGetComponentOffsetOverflow)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrepareVectorElementCommit {
     pub destination: RawTraversalDestinationId,
@@ -1570,6 +1834,7 @@ impl ManagedVectorConstruction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PublishedVectorDropState {
     Published,
+    PreparedDrop,
     Dropping,
     Destroyed,
 }
@@ -1616,7 +1881,20 @@ pub struct PreparedPublishedVectorDrop {
 /// }
 /// ```
 impl PreparedPublishedVectorDrop {
-    pub fn abandon(self) {}
+    pub fn abandon(
+        self,
+        vector: &mut PublishedManagedVector,
+    ) -> Result<(), PublishedVectorDropError> {
+        if vector.state != PublishedVectorDropState::PreparedDrop
+            || vector.destination != self.destination
+            || vector.descriptor.stable_fingerprint != self.descriptor
+            || vector.owner_atom != self.owner_atom
+        {
+            return Err(PublishedVectorDropError::StalePreparedDrop);
+        }
+        vector.state = PublishedVectorDropState::Published;
+        Ok(())
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -1653,16 +1931,19 @@ pub struct PublishedManagedVector {
     owner_atom: OwnershipAtomId,
     descriptor: PublishedVectorDropDescriptor,
     vector_owned: Vec<VectorManagedDestinationOwnership>,
+    function_ref_bits: Box<[u64]>,
     environment_pointer_bits: Box<[u64]>,
     state: PublishedVectorDropState,
     active_prepared_operation: bool,
     events: Box<[PublishedVectorDropInstruction]>,
+    borrow_events: Vec<ManagedVectorBorrowEvent>,
 }
 
 impl ManagedVectorConstruction {
     pub fn into_published_managed_vector(
         self,
         owner_atom: OwnershipAtomId,
+        function_ref_bits: Box<[u64]>,
         environment_pointer_bits: Box<[u64]>,
         layout: &VectorElementLayout,
         plan: &VectorElementOwnershipPlan,
@@ -1671,7 +1952,8 @@ impl ManagedVectorConstruction {
         if self.state() != HeapTraversalDestinationState::Published {
             return Err(PublishedVectorDropError::WrongVectorState);
         }
-        if environment_pointer_bits.len() != self.length as usize
+        if function_ref_bits.len() != self.length as usize
+            || environment_pointer_bits.len() != self.length as usize
             || self.vector_owned.len() != self.length as usize
         {
             return Err(PublishedVectorDropError::ManagedPayloadShapeMismatch);
@@ -1682,10 +1964,12 @@ impl ManagedVectorConstruction {
             owner_atom,
             descriptor,
             vector_owned: self.vector_owned,
+            function_ref_bits,
             environment_pointer_bits,
             state: PublishedVectorDropState::Published,
             active_prepared_operation: false,
             events: Box::new([]),
+            borrow_events: Vec::new(),
         })
     }
 }
@@ -1711,10 +1995,228 @@ impl PublishedManagedVector {
         &self.environment_pointer_bits
     }
 
+    pub fn function_ref_bits(&self) -> &[u64] {
+        &self.function_ref_bits
+    }
+
+    pub fn borrow_events(&self) -> &[ManagedVectorBorrowEvent] {
+        &self.borrow_events
+    }
+
+    /// Implements `impl:COLL-VECTOR-BORROWED-GET`.
+    /// Validates `impl:COLL-VECTOR-BORROWED-GET-VALIDATOR`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn borrow_callable_element(
+        &mut self,
+        index: u32,
+        layout: &VectorElementLayout,
+        ownership_plan: &VectorElementOwnershipPlan,
+        representations: &RepresentationTable,
+        target: &TargetDataLayout,
+        provenance: &mut OwnershipProvenance,
+        frame: &mut OwnershipFrame,
+    ) -> Result<BorrowedVectorElementProjection, ManagedVectorGetError> {
+        if self.state != PublishedVectorDropState::Published || self.active_prepared_operation {
+            return Err(ManagedVectorGetError::VectorGetWrongVectorState);
+        }
+        if index >= self.descriptor.element_count {
+            return Err(ManagedVectorGetError::VectorGetOutOfBounds);
+        }
+        if layout.stable_fingerprint != self.descriptor.element_layout_fingerprint {
+            return Err(ManagedVectorGetError::VectorGetElementLayoutMismatch);
+        }
+        if ownership_plan.stable_fingerprint != self.descriptor.ownership_plan_fingerprint {
+            return Err(ManagedVectorGetError::VectorGetOwnershipPlanMismatch);
+        }
+        if !matches!(
+            frame.state(self.owner_atom),
+            Ok(OwnershipAtomState::Owned { .. })
+        ) {
+            return Err(ManagedVectorGetError::VectorGetDeadVectorOwner);
+        }
+        let cleanup = frame
+            .active_cleanup
+            .expand()
+            .and_then(|cleanup| provenance.cleanup_plans.entries.get(cleanup))
+            .ok_or(ManagedVectorGetError::VectorGetOwnerCleanupMismatch)?;
+        if cleanup
+            .actions
+            .iter()
+            .filter(|action| **action == CleanupAction::ReleaseAtom(self.owner_atom))
+            .count()
+            != 1
+        {
+            return Err(ManagedVectorGetError::VectorGetOwnerCleanupMismatch);
+        }
+
+        let projection_plan = derive_borrowed_vector_element_projection_plan(
+            &self.descriptor,
+            layout,
+            ownership_plan,
+            representations,
+            target,
+        )?;
+        let function_address = checked_vector_get_component_address(
+            &self.descriptor,
+            index,
+            &projection_plan.function_ref_component,
+            target,
+        )?;
+        let environment_address = checked_vector_get_component_address(
+            &self.descriptor,
+            index,
+            &projection_plan.environment_ref_component,
+            target,
+        )?;
+        if function_address % u64::from(projection_plan.function_ref_component.required_alignment)
+            != 0
+            || environment_address
+                % u64::from(projection_plan.environment_ref_component.required_alignment)
+                != 0
+        {
+            return Err(ManagedVectorGetError::VectorGetComponentAlignmentMismatch);
+        }
+
+        // Every fallible geometry/ownership check is complete. Publishing the
+        // two load events and borrow atom is one semantic success transition.
+        let borrowed_atom = provenance.create_vector_element_borrowed_atom(
+            layout.representation,
+            self.owner_atom,
+            index,
+            u16::try_from(
+                layout
+                    .components
+                    .iter()
+                    .position(|component| {
+                        component.path.as_slice()
+                            == projection_plan
+                                .environment_ref_component
+                                .semantic_path
+                                .as_ref()
+                    })
+                    .ok_or(ManagedVectorGetError::VectorGetMissingCallableComponent)?,
+            )
+            .map_err(|_| ManagedVectorGetError::VectorGetMissingCallableComponent)?,
+        );
+        let OwnershipAtomOrigin::Borrowed { region } = provenance.atoms[borrowed_atom].origin
+        else {
+            unreachable!()
+        };
+        frame.states[borrowed_atom] = Some(OwnershipAtomState::Borrowed { region });
+        let root = BorrowRoot::OwnedAtom(self.owner_atom);
+        self.borrow_events.extend([
+            ManagedVectorBorrowEvent::LoadComponent {
+                element_index: index,
+                semantic_path: projection_plan.function_ref_component.semantic_path.clone(),
+                address_offset: function_address,
+                machine_type: LirType::FunctionRef,
+                load_size: projection_plan.function_ref_component.component_size,
+                proven_alignment: projection_plan.function_ref_component.required_alignment,
+            },
+            ManagedVectorBorrowEvent::LoadComponent {
+                element_index: index,
+                semantic_path: projection_plan
+                    .environment_ref_component
+                    .semantic_path
+                    .clone(),
+                address_offset: environment_address,
+                machine_type: LirType::EnvironmentRef,
+                load_size: projection_plan.environment_ref_component.component_size,
+                proven_alignment: projection_plan.environment_ref_component.required_alignment,
+            },
+            ManagedVectorBorrowEvent::BorrowStart {
+                element_index: index,
+                component_path: projection_plan
+                    .environment_ref_component
+                    .semantic_path
+                    .clone(),
+                root,
+                region,
+                borrowed_atom,
+            },
+        ]);
+        Ok(BorrowedVectorElementProjection {
+            vector_owner: self.owner_atom,
+            vector_layout_identity: self.descriptor.vector_layout_identity,
+            element_layout_fingerprint: layout.stable_fingerprint,
+            ownership_plan_fingerprint: ownership_plan.stable_fingerprint,
+            projection_plan_fingerprint: projection_plan.stable_fingerprint,
+            element_index: index,
+            function_ref_component: projection_plan.function_ref_component,
+            environment_ref_component: projection_plan.environment_ref_component,
+            function_ref_bits: self.function_ref_bits[index as usize],
+            environment_ref_bits: self.environment_pointer_bits[index as usize],
+            borrow_root: root,
+            borrow_region: region,
+            borrowed_environment_atom: borrowed_atom,
+        })
+    }
+
+    pub fn use_borrowed_callable(
+        &mut self,
+        projection: &BorrowedVectorElementProjection,
+        provenance: &OwnershipProvenance,
+        frame: &OwnershipFrame,
+    ) -> Result<(u64, u64), ManagedVectorGetError> {
+        self.validate_borrowed_projection(projection, provenance, frame)?;
+        self.borrow_events
+            .push(ManagedVectorBorrowEvent::BorrowUse {
+                borrowed_atom: projection.borrowed_environment_atom,
+            });
+        Ok((
+            projection.function_ref_bits,
+            projection.environment_ref_bits,
+        ))
+    }
+
+    pub fn end_borrowed_callable(
+        &mut self,
+        projection: &BorrowedVectorElementProjection,
+        provenance: &OwnershipProvenance,
+        frame: &mut OwnershipFrame,
+    ) -> Result<(), ManagedVectorGetError> {
+        self.validate_borrowed_projection(projection, provenance, frame)?;
+        frame.states[projection.borrowed_environment_atom] = None;
+        self.borrow_events
+            .push(ManagedVectorBorrowEvent::BorrowEnd {
+                borrowed_atom: projection.borrowed_environment_atom,
+                region: projection.borrow_region,
+            });
+        Ok(())
+    }
+
+    pub fn validate_borrowed_projection(
+        &self,
+        projection: &BorrowedVectorElementProjection,
+        provenance: &OwnershipProvenance,
+        frame: &OwnershipFrame,
+    ) -> Result<(), ManagedVectorGetError> {
+        if self.state != PublishedVectorDropState::Published
+            || projection.vector_owner != self.owner_atom
+            || projection.vector_layout_identity != self.descriptor.vector_layout_identity
+            || projection.element_layout_fingerprint != self.descriptor.element_layout_fingerprint
+            || projection.ownership_plan_fingerprint != self.descriptor.ownership_plan_fingerprint
+            || projection.element_index >= self.descriptor.element_count
+            || projection.borrow_root != BorrowRoot::OwnedAtom(self.owner_atom)
+        {
+            return Err(ManagedVectorGetError::StaleBorrowedVectorProjection);
+        }
+        if !matches!(
+            frame.state(projection.borrowed_environment_atom),
+            Ok(OwnershipAtomState::Borrowed { region }) if region == projection.borrow_region
+        ) {
+            return Err(ManagedVectorGetError::StaleBorrowedVectorProjection);
+        }
+        provenance.validate_borrow_live(projection.borrow_region, frame)?;
+        Ok(())
+    }
+
     pub fn validate_observer_access(&self) -> Result<(), ManagedVectorObserverError> {
         match self.state {
             PublishedVectorDropState::Published => Ok(()),
-            PublishedVectorDropState::Dropping | PublishedVectorDropState::Destroyed => {
+            PublishedVectorDropState::PreparedDrop
+            | PublishedVectorDropState::Dropping
+            | PublishedVectorDropState::Destroyed => {
                 Err(ManagedVectorObserverError::DestroyedVectorStorage)
             }
         }
@@ -1723,7 +2225,7 @@ impl PublishedManagedVector {
     /// Implements `impl:COLL-VECTOR-PUBLISHED-DROP-PREPARATION`.
     /// Validates `impl:COLL-VECTOR-PUBLISHED-DROP-PREPARATION-VALIDATOR`.
     pub fn prepare_drop(
-        &self,
+        &mut self,
         root_access: VectorRootAccess,
         layout: &VectorElementLayout,
         plan: &VectorElementOwnershipPlan,
@@ -1751,6 +2253,7 @@ impl PublishedManagedVector {
         }
         validate_published_vector_drop_descriptor(&self.descriptor, layout, plan, target)?;
         if self.descriptor.element_count as usize != self.vector_owned.len()
+            || self.descriptor.element_count as usize != self.function_ref_bits.len()
             || self.descriptor.element_count as usize != self.environment_pointer_bits.len()
         {
             return Err(PublishedVectorDropError::ManagedPayloadShapeMismatch);
@@ -1798,6 +2301,7 @@ impl PublishedManagedVector {
         )?;
         let replacement_cleanup = provenance.cleanup_plans.intern(remaining_cleanup);
         success_frame.active_cleanup = Some(replacement_cleanup).into();
+        self.state = PublishedVectorDropState::PreparedDrop;
         Ok(PreparedPublishedVectorDrop {
             destination: self.destination,
             descriptor: self.descriptor.stable_fingerprint,
@@ -1817,7 +2321,7 @@ impl PublishedManagedVector {
         frame: &mut OwnershipFrame,
     ) -> Result<(), PublishedVectorDropError> {
         // This is the last recoverable gate. Every check precedes Dropping.
-        if self.state != PublishedVectorDropState::Published
+        if self.state != PublishedVectorDropState::PreparedDrop
             || prepared.destination != self.destination
             || prepared.descriptor != self.descriptor.stable_fingerprint
             || prepared.owner_atom != self.owner_atom
@@ -1827,22 +2331,28 @@ impl PublishedManagedVector {
                 Ok(OwnershipAtomState::Owned { .. })
             )
         {
+            self.state = PublishedVectorDropState::Published;
             return Err(PublishedVectorDropError::StalePreparedDrop);
         }
         if active_interior_borrow_count(provenance, frame, self.owner_atom)? != 0 {
+            self.state = PublishedVectorDropState::Published;
             return Err(PublishedVectorDropError::LiveInteriorBorrow);
         }
-        validate_published_vector_drop_instructions(
+        if let Err(error) = validate_published_vector_drop_instructions(
             &prepared.instructions,
             &self.descriptor,
             &self.vector_owned,
-        )?;
+        ) {
+            self.state = PublishedVectorDropState::Published;
+            return Err(error);
+        }
 
         // Infallible region: all descriptor lookup, address arithmetic,
         // ownership, cleanup, and instruction-shape validation is complete.
         self.state = PublishedVectorDropState::Dropping;
         self.events = prepared.instructions;
         self.vector_owned.clear();
+        self.function_ref_bits = Box::new([]);
         self.environment_pointer_bits = Box::new([]);
         *frame = prepared.success_frame;
         self.state = PublishedVectorDropState::Destroyed;
@@ -1856,6 +2366,7 @@ impl PublishedManagedVector {
     ) -> Result<(), PublishedVectorDropError> {
         if self.state != PublishedVectorDropState::Destroyed
             || !self.vector_owned.is_empty()
+            || !self.function_ref_bits.is_empty()
             || !self.environment_pointer_bits.is_empty()
         {
             return Err(PublishedVectorDropError::WrongVectorState);
@@ -1897,6 +2408,7 @@ impl PublishedManagedVector {
         match self.state {
             PublishedVectorDropState::Published => {
                 if self.vector_owned.len() != self.descriptor.element_count as usize
+                    || self.function_ref_bits.len() != self.descriptor.element_count as usize
                     || self.environment_pointer_bits.len() != self.descriptor.element_count as usize
                     || !self.events.is_empty()
                     || !matches!(
@@ -1908,6 +2420,9 @@ impl PublishedManagedVector {
                     return Err(PublishedVectorDropError::ManagedPayloadShapeMismatch);
                 }
                 Ok(())
+            }
+            PublishedVectorDropState::PreparedDrop => {
+                Err(PublishedVectorDropError::ActivePreparedOperation)
             }
             PublishedVectorDropState::Dropping => {
                 Err(PublishedVectorDropError::ObservableDroppingState)
@@ -2648,6 +3163,7 @@ mod tests {
             .construction
             .into_published_managed_vector(
                 owner,
+                (0..length).map(|index| 0x1000 + u64::from(index)).collect(),
                 pointer_bits,
                 &construction.callable.layout,
                 &construction.callable.plan,
@@ -2683,6 +3199,21 @@ mod tests {
             .vector
             .validate_destroyed_state(&fixture.provenance, &fixture.frame)
             .unwrap();
+    }
+
+    fn borrow_callable(
+        fixture: &mut PublishedDropFixture,
+        index: u32,
+    ) -> Result<BorrowedVectorElementProjection, ManagedVectorGetError> {
+        fixture.vector.borrow_callable_element(
+            index,
+            &fixture.callable.layout,
+            &fixture.callable.plan,
+            &fixture.callable.representations,
+            &fixture.callable.target.layout,
+            &mut fixture.provenance,
+            &mut fixture.frame,
+        )
     }
 
     #[test]
@@ -3409,6 +3940,305 @@ mod tests {
         );
     }
 
+    #[test]
+    fn borrowed_vector_get_loads_exact_components_with_zero_rc() {
+        let mut fixture = published_drop_fixture(2, Box::new([0x2000, 0x3000]), 0);
+        let cleanup = fixture.frame.active_cleanup;
+        let projection = borrow_callable(&mut fixture, 0).unwrap();
+        assert_eq!(projection.borrow_root, BorrowRoot::OwnedAtom(fixture.owner));
+        assert_eq!(projection.element_index, 0);
+        assert_eq!(projection.function_ref_bits, 0x1000);
+        assert_eq!(projection.environment_ref_bits, 0x2000);
+        assert_eq!(
+            projection.function_ref_component.semantic_path.as_ref(),
+            [0]
+        );
+        assert_eq!(
+            projection.environment_ref_component.semantic_path.as_ref(),
+            [1]
+        );
+        assert_eq!(fixture.frame.active_cleanup, cleanup);
+        assert_eq!(fixture.vector.borrow_events().len(), 3);
+        assert!(matches!(
+            fixture.vector.borrow_events()[0],
+            ManagedVectorBorrowEvent::LoadComponent {
+                element_index: 0,
+                machine_type: LirType::FunctionRef,
+                ..
+            }
+        ));
+        assert!(matches!(
+            fixture.vector.borrow_events()[1],
+            ManagedVectorBorrowEvent::LoadComponent {
+                element_index: 0,
+                machine_type: LirType::EnvironmentRef,
+                ..
+            }
+        ));
+        assert!(matches!(
+            fixture.vector.borrow_events()[2],
+            ManagedVectorBorrowEvent::BorrowStart { .. }
+        ));
+        assert_eq!(
+            fixture
+                .vector
+                .use_borrowed_callable(&projection, &fixture.provenance, &fixture.frame)
+                .unwrap(),
+            (0x1000, 0x2000)
+        );
+        fixture
+            .vector
+            .end_borrowed_callable(&projection, &fixture.provenance, &mut fixture.frame)
+            .unwrap();
+        assert!(fixture.vector.borrow_events().iter().all(|event| !matches!(
+            event,
+            ManagedVectorBorrowEvent::LoadComponent {
+                machine_type: LirType::DroppingEnvironmentRef,
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn multiple_immutable_vector_borrows_are_distinct_and_zero_rc() {
+        let mut fixture = published_drop_fixture(2, Box::new([0x4444, 0x4444]), 0);
+        let first = borrow_callable(&mut fixture, 0).unwrap();
+        let repeated = borrow_callable(&mut fixture, 0).unwrap();
+        let second = borrow_callable(&mut fixture, 1).unwrap();
+        assert_ne!(
+            first.borrowed_environment_atom,
+            repeated.borrowed_environment_atom
+        );
+        assert_eq!(first.borrow_region, repeated.borrow_region);
+        assert_ne!(first.borrow_region, second.borrow_region);
+        assert_eq!(first.environment_ref_bits, second.environment_ref_bits);
+        assert_eq!(
+            active_interior_borrow_count(&fixture.provenance, &fixture.frame, fixture.owner)
+                .unwrap(),
+            3
+        );
+        for projection in [&first, &repeated, &second] {
+            fixture
+                .vector
+                .use_borrowed_callable(projection, &fixture.provenance, &fixture.frame)
+                .unwrap();
+        }
+        for projection in [&first, &repeated, &second] {
+            fixture
+                .vector
+                .end_borrowed_callable(projection, &fixture.provenance, &mut fixture.frame)
+                .unwrap();
+        }
+        assert_eq!(
+            active_interior_borrow_count(&fixture.provenance, &fixture.frame, fixture.owner)
+                .unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn vector_get_failures_publish_no_load_or_borrow_state() {
+        let mut empty = published_drop_fixture(0, Box::new([]), 0);
+        let empty_atoms = empty.provenance.atoms.len();
+        assert_eq!(
+            borrow_callable(&mut empty, 0).unwrap_err(),
+            ManagedVectorGetError::VectorGetOutOfBounds
+        );
+        assert_eq!(empty.provenance.atoms.len(), empty_atoms);
+        assert!(empty.vector.borrow_events().is_empty());
+
+        let mut fixture = published_drop_fixture(1, Box::new([9]), 0);
+        let atoms = fixture.provenance.atoms.len();
+        assert_eq!(
+            borrow_callable(&mut fixture, 1).unwrap_err(),
+            ManagedVectorGetError::VectorGetOutOfBounds
+        );
+        assert_eq!(fixture.provenance.atoms.len(), atoms);
+        assert!(fixture.vector.borrow_events().is_empty());
+
+        let prepared = fixture
+            .vector
+            .prepare_drop(
+                VectorRootAccess::UniqueOwned,
+                &fixture.callable.layout,
+                &fixture.callable.plan,
+                &fixture.callable.target.layout,
+                &mut fixture.provenance,
+                &fixture.frame,
+            )
+            .unwrap();
+        assert_eq!(
+            borrow_callable(&mut fixture, 0).unwrap_err(),
+            ManagedVectorGetError::VectorGetWrongVectorState
+        );
+        prepared.abandon(&mut fixture.vector).unwrap();
+        assert!(fixture.vector.borrow_events().is_empty());
+    }
+
+    #[test]
+    fn ended_borrow_rejects_use_and_allows_vector_drop() {
+        let mut fixture = published_drop_fixture(1, Box::new([9]), 0);
+        let projection = borrow_callable(&mut fixture, 0).unwrap();
+        assert!(matches!(
+            fixture.vector.prepare_drop(
+                VectorRootAccess::UniqueOwned,
+                &fixture.callable.layout,
+                &fixture.callable.plan,
+                &fixture.callable.target.layout,
+                &mut fixture.provenance,
+                &fixture.frame,
+            ),
+            Err(PublishedVectorDropError::LiveInteriorBorrow)
+        ));
+        fixture
+            .vector
+            .end_borrowed_callable(&projection, &fixture.provenance, &mut fixture.frame)
+            .unwrap();
+        assert_eq!(
+            fixture
+                .vector
+                .use_borrowed_callable(&projection, &fixture.provenance, &fixture.frame)
+                .unwrap_err(),
+            ManagedVectorGetError::StaleBorrowedVectorProjection
+        );
+        prepare_and_execute_drop(&mut fixture);
+    }
+
+    #[test]
+    fn vector_get_rejects_dead_owner_and_layout_plan_mismatches() {
+        let mut dead = published_drop_fixture(1, Box::new([9]), 0);
+        dead.frame
+            .consume(
+                dead.owner,
+                OwnershipUseSite::Terminator(crate::lir::ids::BlockId::from_u32(0)),
+            )
+            .unwrap();
+        assert_eq!(
+            borrow_callable(&mut dead, 0).unwrap_err(),
+            ManagedVectorGetError::VectorGetDeadVectorOwner
+        );
+        assert!(dead.vector.borrow_events().is_empty());
+
+        let mut fixture = published_drop_fixture(1, Box::new([9]), 0);
+        let mut layout = fixture.callable.layout.clone();
+        layout.stable_fingerprint.0.0[0] ^= 1;
+        assert_eq!(
+            fixture
+                .vector
+                .borrow_callable_element(
+                    0,
+                    &layout,
+                    &fixture.callable.plan,
+                    &fixture.callable.representations,
+                    &fixture.callable.target.layout,
+                    &mut fixture.provenance,
+                    &mut fixture.frame,
+                )
+                .unwrap_err(),
+            ManagedVectorGetError::VectorGetElementLayoutMismatch
+        );
+        let mut plan = fixture.callable.plan.clone();
+        plan.stable_fingerprint.0.0[0] ^= 1;
+        assert_eq!(
+            fixture
+                .vector
+                .borrow_callable_element(
+                    0,
+                    &fixture.callable.layout,
+                    &plan,
+                    &fixture.callable.representations,
+                    &fixture.callable.target.layout,
+                    &mut fixture.provenance,
+                    &mut fixture.frame,
+                )
+                .unwrap_err(),
+            ManagedVectorGetError::VectorGetOwnershipPlanMismatch
+        );
+        assert!(fixture.vector.borrow_events().is_empty());
+    }
+
+    #[test]
+    fn vector_get_component_and_target_address_tampering_fail_closed() {
+        let fixture = published_drop_fixture(1, Box::new([9]), 0);
+        let mut layout = fixture.callable.layout.clone();
+        layout.components[0].ty = LirType::EnvironmentRef;
+        assert_eq!(
+            derive_borrowed_vector_element_projection_plan(
+                fixture.vector.descriptor(),
+                &layout,
+                &fixture.callable.plan,
+                &fixture.callable.representations,
+                &fixture.callable.target.layout,
+            )
+            .unwrap_err(),
+            ManagedVectorGetError::VectorGetComponentTypeMismatch
+        );
+
+        let component = BorrowedVectorComponentPlan {
+            semantic_path: Box::new([1]),
+            physical_offset: 0,
+            machine_type: LirType::EnvironmentRef,
+            component_size: 4,
+            required_alignment: 4,
+            ownership_class: OwnershipClass::Managed,
+        };
+        let target32 = TargetDataLayout {
+            pointer_size: 4,
+            pointer_alignment: 4,
+            machine_i64: crate::compiler::target_layout::ScalarLayout {
+                size: 8,
+                alignment: 8,
+            },
+            boolean: crate::compiler::target_layout::ScalarLayout {
+                size: 1,
+                alignment: 1,
+            },
+            maximum_aggregate_alignment: 8,
+            endianness: crate::compiler::target_layout::Endianness::Little,
+        };
+        let mut descriptor = fixture.vector.descriptor().clone();
+        descriptor.payload_offset = i32::MAX as u64 + 8;
+        descriptor.allocation_size = descriptor.payload_offset + descriptor.element_stride as u64;
+        assert_eq!(
+            checked_vector_get_component_address(&descriptor, 0, &component, &target32),
+            Err(ManagedVectorGetError::VectorGetAddressExceedsTargetWidth)
+        );
+    }
+
+    #[test]
+    fn borrowed_projection_plan_is_stable_across_local_arenas() {
+        let first = published_drop_fixture(2, Box::new([1, 2]), 0);
+        let second = published_drop_fixture(2, Box::new([1, 2]), 6);
+        let first_plan = derive_borrowed_vector_element_projection_plan(
+            first.vector.descriptor(),
+            &first.callable.layout,
+            &first.callable.plan,
+            &first.callable.representations,
+            &first.callable.target.layout,
+        )
+        .unwrap();
+        let second_plan = derive_borrowed_vector_element_projection_plan(
+            second.vector.descriptor(),
+            &second.callable.layout,
+            &second.callable.plan,
+            &second.callable.representations,
+            &second.callable.target.layout,
+        )
+        .unwrap();
+        assert_ne!(
+            first.callable.representation,
+            second.callable.representation
+        );
+        assert_eq!(
+            first_plan.canonical_encoding,
+            second_plan.canonical_encoding
+        );
+        assert_eq!(
+            first_plan.stable_fingerprint,
+            second_plan.stable_fingerprint
+        );
+    }
+
     fn assert_descriptor_tamper_is_rejected(
         mutate: impl FnOnce(&mut PublishedVectorDropDescriptor),
     ) {
@@ -3517,7 +4347,7 @@ mod tests {
                 &fixture.frame,
             )
             .unwrap();
-        prepared.abandon();
+        prepared.abandon(&mut fixture.vector).unwrap();
         assert_eq!(fixture.vector.state(), PublishedVectorDropState::Published);
         assert!(fixture.vector.events().is_empty());
         assert_eq!(fixture.frame.active_cleanup, cleanup);
