@@ -30,6 +30,8 @@ pub mod laminar_budget;
 #[cfg(feature = "laminar-matroid-pilot")]
 pub mod laminar_matroid;
 pub mod lowering_plan;
+#[cfg(feature = "heap-vector-pilot")]
+pub mod managed_vector_trace;
 #[cfg(feature = "matroid-selection-pilot")]
 pub mod matroid_budget;
 pub mod operational_semantics;
