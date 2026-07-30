@@ -12,10 +12,12 @@ Callable<I64, I64>
     EnvironmentRef    managed
 ```
 
-This checkpoint defines stable plan records, validates classifier geometry,
-specifies a linear semantic commit token, and locks the alias/drop-load
-contracts. It emits no stores, retains, releases, vector drop loop, or native
-managed-vector code. Those effects remain deferred to V2.3B through V2.3E.
+V2.3B implements checked allocation, strict-prefix construction, the linear
+semantic commit, prefix-exact construction failure cleanup, and final
+publication. The commit emits no Retain and the construction cleanup releases
+only vector-owned `EnvironmentRef` components. General published-vector drop
+glue, managed retrieval, explicit promotion, and native RC tracing remain
+deferred to V2.3C through V2.3E.
 
 ## Existing implementation audit
 
@@ -171,16 +173,137 @@ success successor
     prepared token consumed
 ```
 
-V2.3B may legalize that record to stores followed by prefix publication, but
-may introduce no recoverable failure edge, cleanup landing pad, observer, or
-ordinary successor between the first component store and prefix publication.
+V2.3B legalizes that record to classifier-derived stores followed by prefix
+publication and introduces no recoverable failure edge, cleanup landing pad,
+observer, or ordinary successor between the first component store and prefix
+publication.
 Source consumption is a semantic state transition on the success edge, not a
 standalone machine instruction before or after publication. A hardware memory
 fault inside the proven store region is fatal, not a recoverable partial move.
 
-The V2.3A state space therefore contains no observable state where source and
+The V2.3A/V2.3B state space therefore contains no observable state where source and
 vector both own the component, neither owns it, the source is consumed before
 prefix publication, or the prefix advances while the source remains owned.
+
+## Managed allocation proof
+
+`checked_managed_vector_allocation` proves the complete object layout before
+allocation or source consumption:
+
+```text
+payload_offset = align_up(56-byte runtime header, allocation alignment)
+payload_bytes  = checked_mul(length, classifier stride)
+allocation_end = checked_add(payload_offset, payload_bytes)
+allocation_size = align_up(allocation_end, allocation alignment)
+```
+
+Every multiplication, addition, and alignment operation is checked. The final
+size is checked independently against the selected target's signed addressable
+object range and an explicit allocator maximum. Managed construction rejects a
+zero stride, non-managed element profile, invalid alignment, target overflow,
+allocator overflow, and capacity that cannot fit the existing `u32` strict
+prefix capability. Length zero has one canonical header-only allocation and
+performs no element commit.
+
+The detailed proof delegates its final result to the existing
+`checked_vector_allocation` authority and debug-checks that both computations
+agree. No source bundle or ownership frame participates in allocation.
+
+## Atomic managed element commit
+
+Preparation now produces a `ManagedVectorCommitRegion` containing exactly one
+`Store` per classifier component, in classifier order, followed by exactly one
+`PublishInitializedPrefix`. Every store binds:
+
+```text
+semantic component path
+source ValueId
+checked destination offset
+exact LirType
+classifier alignment
+managed/trivial classification
+```
+
+The closed region step enum has no form for allocation, callbacks, validation,
+Retain, Release, cleanup landing pads, or recoverable branches. The independent
+region validator reconstructs checked element addresses and rejects a changed
+path, offset, type, alignment, ownership class, store count, store order, or
+prefix publication.
+
+`ManagedVectorConstruction::commit_element` validates the complete region and
+exact source cleanup before mutation. It then applies prefix advancement and
+ownership changes to cloned `HeapTraversalConstruction` and `OwnershipFrame`
+values. Only after every operation succeeds are both replacements published.
+The success state consumes the source atom at
+`OwnershipUseSite::VectorElementCommit`, removes its caller cleanup action, and
+records one vector-owned destination obligation. There is no standalone
+machine-level consume instruction and no Retain.
+
+Equal native environment pointer values do not coalesce atoms or vector-owned
+obligations. Destination ownership is indexed by vector and canonical prefix
+index, not pointer equality.
+
+## Managed construction capability
+
+`ManagedVectorConstruction` layers managed semantics over the existing
+`HeapTraversalConstruction` authority:
+
+```text
+Raw
+  -> Initializing { initialized_prefix }
+  -> Published
+
+Raw/Initializing
+  -> construction prefix cleanup
+  -> Destroyed
+```
+
+Only the strict current prefix index may prepare and commit. Final publication
+requires a consuming proof that descriptor, layout, ownership plan, length,
+destination, and complete prefix still match. The publication transition is
+performed on a validated clone and then installed atomically.
+
+Raw and Initializing capabilities are rejected as ordinary vector consumers,
+return values, call arguments, native handles, borrowed projections, and
+published-vector drop inputs. Destroyed storage is also unobservable. Only the
+Published state admits those observer categories; V2.3B still implements none
+of the deferred managed observers themselves.
+
+The abstract-state validator requires:
+
+```text
+initialized_prefix == vector-owned obligation count
+initialized_prefix == committed-region count
+committed indexes == 0..initialized_prefix
+consumed-source trace == vector-owned source identities
+Published implies initialized_prefix == length
+Destroyed implies no live vector-owned construction obligation
+```
+
+## Prefix-exact construction cleanup
+
+Recoverable failures are admitted only before allocation, during allocation,
+during element preparation, between completed commits, or during final
+publication preparation. Failure within the store/prefix commit region is a
+fatal machine fault, not modeled rollback.
+
+On a recoverable failure at prefix `k`, the construction helper delegates to
+the descriptor-checked `HeapTraversalConstruction::fail_and_destroy` operation.
+It visits only the structural initialized list and therefore:
+
+```text
+releases exactly elements [0, k)
+releases one managed EnvironmentRef obligation per committed callable
+never inspects slot k or later
+never releases FunctionRef or padding
+frees the raw allocation
+enters Destroyed
+```
+
+Sources for `[0, k)` remain semantically consumed because their ownership was
+moved into and then released from the vector. Sources for `[k, length)` remain
+Owned with their caller cleanup obligations active. This bounded helper is not
+the general length-bounded published-vector drop loop reserved for V2.3C.
 
 ## Mutable-aliasing firewall
 
@@ -239,7 +362,7 @@ OwnershipProvenance / OwnershipFrame
 HeapTraversalConstruction
     owns raw allocation state and initialized-prefix capability
 
-V2.3B legalizer (future)
+V2.3B managed construction legalizer
     owns indivisible physical store/prefix publication
 
 V2.3C descriptor/drop glue (future)
@@ -254,7 +377,7 @@ geometry independently from the classifier.
 
 ## Focused crucibles
 
-V2.3A tests prove:
+V2.3A/V2.3B tests prove:
 
 - callable planning selects exactly `EnvironmentRef`, never `FunctionRef`;
 - base, offset, and stride alignment failures are independently rejected;
@@ -265,3 +388,13 @@ V2.3A tests prove:
 - preparation failure mutates neither ownership/cleanup nor prefix inputs;
 - a prepared token produces one `k -> k + 1` commit record and is not cloneable;
 - destructive access requires a unique root and zero live interior borrows.
+- complete header/payload/allocation arithmetic is checked before ownership;
+- empty, one-element, and three-element callable vectors publish lawfully;
+- component stores follow classifier paths and `FunctionRef` remains trivial;
+- equal environment values through distinct atoms never coalesce;
+- raw/initializing storage rejects every ordinary observer category;
+- allocation, preparation, and tampered-region failures preserve source state;
+- prefix cleanup releases exactly committed managed components and no later slot;
+- publication-preparation failure cleans the complete initialized prefix;
+- stale tokens and inexact cleanup obligations fail closed;
+- bounded zero/one/two-element transitions preserve every abstract invariant.

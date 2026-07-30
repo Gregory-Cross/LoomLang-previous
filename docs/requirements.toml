@@ -1201,6 +1201,60 @@ validators = ["impl:COLL-VECTOR-MUTABLE-ALIAS-FIREWALL-VALIDATOR"]
 tests = ["destructive_access_requires_unique_root_and_zero_interior_borrows"]
 
 [[requirement]]
+id = "COLL-VECTOR-MANAGED-ALLOCATION-PROOF-001"
+title = "Managed vector allocation proves the complete header, payload, target, and allocator layout"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#managed-allocation-proof"
+implementations = ["impl:COLL-VECTOR-MANAGED-ALLOCATION-PROOF"]
+validators = ["impl:COLL-VECTOR-MANAGED-ALLOCATION-PROOF-VALIDATOR"]
+tests = ["managed_allocation_proves_complete_header_payload_and_target_limits"]
+
+[[requirement]]
+id = "COLL-VECTOR-MANAGED-COMMIT-REGION-001"
+title = "Managed element stores and initialized-prefix publication form one validated infallible region"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#atomic-managed-element-commit"
+implementations = ["impl:COLL-VECTOR-MANAGED-COMMIT-REGION"]
+validators = ["impl:COLL-VECTOR-MANAGED-COMMIT-REGION-VALIDATOR"]
+tests = [
+    "one_callable_commit_is_store_then_prefix_and_one_atomic_move",
+    "tampered_commit_region_fails_before_prefix_or_ownership_changes",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-MANAGED-CONSTRUCTION-001"
+title = "Managed vector construction moves exact ownership through a strict unpublished prefix"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#managed-construction-capability"
+implementations = ["impl:COLL-VECTOR-MANAGED-CONSTRUCTION"]
+validators = ["impl:COLL-VECTOR-MANAGED-CONSTRUCTION-VALIDATOR"]
+tests = [
+    "empty_managed_vector_publishes_without_source_ownership",
+    "three_callable_commits_advance_strict_prefix_and_keep_atoms_distinct",
+    "equal_environment_values_through_distinct_atoms_never_coalesce",
+    "unpublished_managed_vector_rejects_every_observer",
+    "bounded_construction_states_preserve_atomic_ownership_invariants",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-MANAGED-PREFIX-CLEANUP-001"
+title = "Recoverable managed construction failure releases exactly the initialized prefix"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#prefix-exact-construction-cleanup"
+implementations = ["impl:COLL-VECTOR-MANAGED-PREFIX-CLEANUP"]
+validators = ["impl:COLL-VECTOR-MANAGED-PREFIX-CLEANUP-VALIDATOR"]
+tests = [
+    "allocation_and_preparation_failures_preserve_all_source_ownership",
+    "prefix_cleanup_releases_exact_committed_environment_components",
+    "publication_preparation_failure_cleans_the_complete_prefix",
+    "stale_tokens_and_inexact_cleanup_fail_closed",
+]
+
+[[requirement]]
 id = "LAB-REP-GRAPH-001"
 title = "LoomLab representation graphs bind complete problems to admitted semantic views"
 severity = "critical"
