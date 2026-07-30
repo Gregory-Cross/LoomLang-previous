@@ -331,6 +331,79 @@ impl RepresentationTable {
         self.entries.get(id)
     }
 
+    /// Returns the classifier-owned byte components for one fixed direct
+    /// representation. Callable protocol geometry is reconstructed from the
+    /// exact scalar representations used when the callable was classified;
+    /// collection planners must not carry a second pointer-pair layout table.
+    pub fn direct_memory_components(
+        &self,
+        id: RepresentationId,
+    ) -> Result<Vec<RepresentationMemoryComponent>, LayoutError> {
+        let representation = self.entries.get(id).ok_or_else(|| {
+            LayoutError::InvalidAggregateLayout(format!("missing direct representation {id:?}"))
+        })?;
+        let invalid = |message: &str| {
+            LayoutError::InvalidAggregateLayout(format!("representation {id:?}: {message}"))
+        };
+        match representation.passing {
+            PassingMode::Direct | PassingMode::DirectPair => {}
+            PassingMode::Indirect | PassingMode::ZeroSized => {
+                return Err(invalid("representation is not fixed direct storage"));
+            }
+        }
+
+        if let Some(aggregate) = &representation.aggregate {
+            return Ok(aggregate.memory.clone());
+        }
+        if representation.kind.callable_signature().is_some() {
+            if representation.components.as_slice()
+                != [LirType::FunctionRef, LirType::EnvironmentRef]
+                || representation.ownership != OwnershipClass::Managed
+            {
+                return Err(invalid("callable protocol shape is invalid"));
+            }
+            let function = &self.entries[self.builtins.function_ref];
+            let environment = &self.entries[self.builtins.managed_environment];
+            let environment_offset = align_up(function.size, environment.alignment)?;
+            let alignment = function.alignment.max(environment.alignment);
+            let size = align_up(
+                environment_offset
+                    .checked_add(environment.size)
+                    .ok_or(LayoutError::SizeOverflow)?,
+                alignment,
+            )?;
+            if representation.size != size || representation.alignment != alignment {
+                return Err(invalid("callable protocol geometry is inconsistent"));
+            }
+            return Ok(vec![
+                RepresentationMemoryComponent {
+                    path: smallvec::smallvec![0],
+                    representation: self.builtins.function_ref,
+                    ty: LirType::FunctionRef,
+                    offset: 0,
+                    alignment: function.alignment,
+                },
+                RepresentationMemoryComponent {
+                    path: smallvec::smallvec![1],
+                    representation: self.builtins.managed_environment,
+                    ty: LirType::EnvironmentRef,
+                    offset: environment_offset,
+                    alignment: environment.alignment,
+                },
+            ]);
+        }
+        if representation.components.len() == 1 {
+            return Ok(vec![RepresentationMemoryComponent {
+                path: smallvec::smallvec![],
+                representation: id,
+                ty: representation.components[0],
+                offset: 0,
+                alignment: representation.alignment,
+            }]);
+        }
+        Err(invalid("direct representation has no material memory map"))
+    }
+
     pub fn is_zero_sized(&self, id: RepresentationId) -> bool {
         self.entries
             .get(id)

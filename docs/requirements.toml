@@ -1161,6 +1161,46 @@ validators = ["impl:COLL-VECTOR-DIRECT-PRODUCT-VALIDATOR"]
 tests = ["inspection_uses_semantic_paths_and_rejects_wrong_fingerprint"]
 
 [[requirement]]
+id = "COLL-VECTOR-MANAGED-OWNERSHIP-PLAN-001"
+title = "Managed direct vector elements use classifier-derived stable ownership and drop plans"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#managed-component-plan"
+implementations = ["impl:COLL-VECTOR-MANAGED-OWNERSHIP-PLAN"]
+validators = ["impl:COLL-VECTOR-MANAGED-OWNERSHIP-PLAN-VALIDATOR"]
+tests = [
+    "callable_plan_owns_only_the_classifier_derived_environment_component",
+    "managed_alignment_requires_base_offset_and_every_element_stride",
+    "layout_ownership_and_drop_identities_are_stable_across_local_arenas",
+    "plan_cache_compares_canonical_bytes_on_a_digest_match",
+    "indirect_unsized_and_dynamic_managed_layouts_fail_closed",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-ELEMENT-COMMIT-PREPARATION-001"
+title = "Managed vector element transfer has one linear prepared semantic commit boundary"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#prepared-element-commit"
+implementations = ["impl:COLL-VECTOR-ELEMENT-COMMIT-PREPARATION"]
+validators = ["impl:COLL-VECTOR-ELEMENT-COMMIT-PREPARATION-VALIDATOR"]
+tests = [
+    "preparation_is_read_only_and_commit_has_one_atomic_success_state",
+    "preparation_failure_preserves_source_cleanup_and_prefix_inputs",
+    "prepared_commit_token_has_a_consuming_abandon_terminal",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-MUTABLE-ALIAS-FIREWALL-001"
+title = "Destructive vector access requires unique ownership and no live interior borrow"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#mutable-aliasing-firewall"
+implementations = ["impl:COLL-VECTOR-MUTABLE-ALIAS-FIREWALL"]
+validators = ["impl:COLL-VECTOR-MUTABLE-ALIAS-FIREWALL-VALIDATOR"]
+tests = ["destructive_access_requires_unique_root_and_zero_interior_borrows"]
+
+[[requirement]]
 id = "LAB-REP-GRAPH-001"
 title = "LoomLab representation graphs bind complete problems to admitted semantic views"
 severity = "critical"

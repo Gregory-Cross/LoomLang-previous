@@ -15,11 +15,10 @@ use crate::lir::types::LirType;
 use crate::pcg::ids::StructureId;
 use crate::structure_graph::StructureGraph;
 use serde::Serialize;
-use smallvec::smallvec;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-pub const VECTOR_ELEMENT_LAYOUT_SCHEMA_VERSION: u32 = 1;
+pub const VECTOR_ELEMENT_LAYOUT_SCHEMA_VERSION: u32 = 2;
 pub const VECTOR_RUNTIME_HEADER_BYTES: u64 = 56;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
@@ -28,6 +27,7 @@ pub struct StableVectorElementLayoutFingerprint(pub StableCandidateFingerprint);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VectorElementOwnershipProfile {
     Trivial,
+    ManagedDirect { managed_component_count: u16 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,13 +46,18 @@ pub struct VectorElementLayout {
     pub components: Box<[RepresentationMemoryComponent]>,
     pub ownership: VectorElementOwnershipProfile,
     pub drop_glue: Option<LirFunctionId>,
+    /// Canonical stable content used to defend the fingerprint cache against
+    /// digest collisions. It contains no snapshot-local representation ID.
+    pub canonical_encoding: Box<[u8]>,
     pub stable_fingerprint: StableVectorElementLayoutFingerprint,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum VectorElementLayoutError {
-    #[error("the element representation is managed; managed vector elements are deferred")]
-    ManagedElementNotYetSupported,
+    #[error("the element representation is a borrowed/static reference, not owned vector data")]
+    BorrowableElementNotSupported,
+    #[error("V2.3 supports exactly one managed component in a direct element")]
+    ManagedComponentCountNotSupported,
     #[error("the element representation is indirect; indirect vector elements are deferred")]
     IndirectElementNotYetSupported,
     #[error("the element representation has no fixed material size")]
@@ -133,8 +138,8 @@ pub fn derive_vector_element_layout(
     let classified = representations
         .get(representation)
         .ok_or(VectorElementLayoutError::MissingRepresentation)?;
-    if classified.ownership != OwnershipClass::Trivial {
-        return Err(VectorElementLayoutError::ManagedElementNotYetSupported);
+    if classified.ownership == OwnershipClass::BorrowableReference {
+        return Err(VectorElementLayoutError::BorrowableElementNotSupported);
     }
     match classified.passing {
         PassingMode::Direct | PassingMode::DirectPair => {}
@@ -149,24 +154,35 @@ pub fn derive_vector_element_layout(
         return Err(VectorElementLayoutError::UnsizedElementNotSupported);
     }
 
-    let components = if let Some(aggregate) = &classified.aggregate {
-        aggregate.memory.clone()
-    } else if classified.components.len() == 1 {
-        vec![RepresentationMemoryComponent {
-            path: smallvec![],
-            representation,
-            ty: classified.components[0],
-            offset: 0,
-            alignment: classified.alignment,
-        }]
-    } else {
-        return Err(VectorElementLayoutError::InvalidComponentPlan);
-    };
+    let components = representations
+        .direct_memory_components(representation)
+        .map_err(|_| VectorElementLayoutError::InvalidComponentPlan)?;
     validate_direct_components(&components, representations, classified.size)?;
     let stride = checked_align_up_u32(classified.size, classified.alignment)?;
-    let ownership = VectorElementOwnershipProfile::Trivial;
+    let managed_component_count = components
+        .iter()
+        .filter(|component| {
+            representations.entries[component.representation].ownership == OwnershipClass::Managed
+        })
+        .count();
+    if components.iter().any(|component| {
+        representations.entries[component.representation].ownership
+            == OwnershipClass::BorrowableReference
+    }) {
+        return Err(VectorElementLayoutError::BorrowableElementNotSupported);
+    }
+    let ownership = match (classified.ownership, managed_component_count) {
+        (OwnershipClass::Trivial, 0) => VectorElementOwnershipProfile::Trivial,
+        (OwnershipClass::Managed, 1) => VectorElementOwnershipProfile::ManagedDirect {
+            managed_component_count: 1,
+        },
+        (OwnershipClass::Managed, _) => {
+            return Err(VectorElementLayoutError::ManagedComponentCountNotSupported);
+        }
+        _ => return Err(VectorElementLayoutError::InvalidComponentPlan),
+    };
     let drop_glue = None;
-    let stable_fingerprint = fingerprint_element_layout(
+    let (stable_fingerprint, canonical_encoding) = fingerprint_element_layout(
         semantic_structure,
         structures,
         classified.size,
@@ -187,6 +203,7 @@ pub fn derive_vector_element_layout(
         components: components.into_boxed_slice(),
         ownership,
         drop_glue,
+        canonical_encoding,
         stable_fingerprint,
     })
 }
@@ -205,7 +222,7 @@ fn validate_direct_components(
             .ok_or(VectorElementLayoutError::InvalidComponentPlan)?;
         if scalar.aggregate.is_some()
             || scalar.components.as_slice() != [component.ty]
-            || scalar.ownership != OwnershipClass::Trivial
+            || component.alignment != scalar.alignment
             || component.alignment == 0
             || component.offset % component.alignment != 0
             || component
@@ -231,35 +248,75 @@ fn fingerprint_element_layout(
     ownership: &VectorElementOwnershipProfile,
     drop_glue: Option<LirFunctionId>,
     target: &SelectedTarget,
-) -> StableVectorElementLayoutFingerprint {
-    let mut writer = StableHashWriter::new("loom.vector.element-layout.v1");
-    writer.write_u32(VECTOR_ELEMENT_LAYOUT_SCHEMA_VERSION);
-    fingerprint_structure(semantic_structure, structures).write_canonical(&mut writer);
-    writer.write_u64(target.fingerprint.0);
-    writer.write_u32(size);
-    writer.write_u32(alignment);
-    writer.write_u32(stride);
-    writer.write_len(components.len());
-    for component in components {
-        writer.write_len(component.path.len());
-        for ordinal in &component.path {
-            writer.write_u16(*ordinal);
-        }
-        writer.write_u8(lir_type_tag(component.ty));
-        writer.write_u32(component.offset);
-        writer.write_u32(component.alignment);
-        let scalar = &representations.entries[component.representation];
-        writer.write_u32(scalar.size);
-        writer.write_u32(scalar.alignment);
-        writer.write_u8(ownership_tag(scalar.ownership));
+) -> (StableVectorElementLayoutFingerprint, Box<[u8]>) {
+    let mut writer = StableHashWriter::new("loom.vector.element-layout.v2");
+    let mut canonical = Vec::new();
+    canonical_write_u32(
+        &mut canonical,
+        &mut writer,
+        VECTOR_ELEMENT_LAYOUT_SCHEMA_VERSION,
+    );
+    let structure = fingerprint_structure(semantic_structure, structures);
+    for lane in structure.0 {
+        canonical_write_u64(&mut canonical, &mut writer, lane);
     }
-    writer.write_u8(match ownership {
-        VectorElementOwnershipProfile::Trivial => 0,
-    });
-    // V2.1 admits only trivially droppable elements. Keep an explicit variant
-    // bit in the format without persisting the local LIR function arena ID.
-    writer.write_bool(drop_glue.is_some());
-    StableVectorElementLayoutFingerprint(writer.finish())
+    canonical_write_u64(&mut canonical, &mut writer, target.fingerprint.0);
+    canonical_write_u32(&mut canonical, &mut writer, size);
+    canonical_write_u32(&mut canonical, &mut writer, alignment);
+    canonical_write_u32(&mut canonical, &mut writer, stride);
+    canonical_write_u64(&mut canonical, &mut writer, components.len() as u64);
+    for component in components {
+        canonical_write_u64(&mut canonical, &mut writer, component.path.len() as u64);
+        for ordinal in &component.path {
+            canonical_write_u16(&mut canonical, &mut writer, *ordinal);
+        }
+        canonical_write_u8(&mut canonical, &mut writer, lir_type_tag(component.ty));
+        canonical_write_u32(&mut canonical, &mut writer, component.offset);
+        canonical_write_u32(&mut canonical, &mut writer, component.alignment);
+        let scalar = &representations.entries[component.representation];
+        canonical_write_u32(&mut canonical, &mut writer, scalar.size);
+        canonical_write_u32(&mut canonical, &mut writer, scalar.alignment);
+        canonical_write_u8(&mut canonical, &mut writer, ownership_tag(scalar.ownership));
+    }
+    match ownership {
+        VectorElementOwnershipProfile::Trivial => {
+            canonical_write_u8(&mut canonical, &mut writer, 0)
+        }
+        VectorElementOwnershipProfile::ManagedDirect {
+            managed_component_count,
+        } => {
+            canonical_write_u8(&mut canonical, &mut writer, 1);
+            canonical_write_u16(&mut canonical, &mut writer, *managed_component_count);
+        }
+    }
+    // A compiled LIR function remains a local artifact binding. Only presence
+    // participates here; V2.3's stable drop protocol lives in the separate
+    // ownership-plan identity.
+    canonical_write_u8(&mut canonical, &mut writer, u8::from(drop_glue.is_some()));
+    (
+        StableVectorElementLayoutFingerprint(writer.finish()),
+        canonical.into_boxed_slice(),
+    )
+}
+
+fn canonical_write_u8(canonical: &mut Vec<u8>, writer: &mut StableHashWriter, value: u8) {
+    canonical.push(value);
+    writer.write_u8(value);
+}
+
+fn canonical_write_u16(canonical: &mut Vec<u8>, writer: &mut StableHashWriter, value: u16) {
+    canonical.extend_from_slice(&value.to_le_bytes());
+    writer.write_u16(value);
+}
+
+fn canonical_write_u32(canonical: &mut Vec<u8>, writer: &mut StableHashWriter, value: u32) {
+    canonical.extend_from_slice(&value.to_le_bytes());
+    writer.write_u32(value);
+}
+
+fn canonical_write_u64(canonical: &mut Vec<u8>, writer: &mut StableHashWriter, value: u64) {
+    canonical.extend_from_slice(&value.to_le_bytes());
+    writer.write_u64(value);
 }
 
 fn ownership_tag(ownership: OwnershipClass) -> u8 {
