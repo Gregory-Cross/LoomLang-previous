@@ -365,7 +365,7 @@ HeapTraversalConstruction
 V2.3B managed construction legalizer
     owns indivisible physical store/prefix publication
 
-V2.3C descriptor/drop glue (future)
+V2.3C descriptor-backed published drop
     owns exact length-bounded release iteration
 
 Native artifact (future)
@@ -398,3 +398,130 @@ V2.3A/V2.3B tests prove:
 - publication-preparation failure cleans the complete initialized prefix;
 - stale tokens and inexact cleanup obligations fail closed;
 - bounded zero/one/two-element transitions preserve every abstract invariant.
+
+## Published-vector drop descriptor
+
+V2.3C derives `PublishedVectorDropDescriptor` only after construction has
+reached `Published` with `initialized_prefix == length`. The descriptor binds:
+
+```text
+published vector-layout identity
+element-layout fingerprint
+element ownership-plan fingerprint
+element and vector drop-glue identities
+header size and payload offset/alignment
+element stride and exact published length
+ordered managed-component descriptors
+allocation size and alignment
+```
+
+Each managed-component descriptor repeats the classifier-derived semantic
+path, offset, exact machine type and size, proven alignment, ownership class,
+and release identity. For the callable carrier the ordered set contains only
+`EnvironmentRef`; `FunctionRef` and padding are unrepresentable as release
+components.
+
+The vector drop-glue identity includes the element layout and ownership plan,
+ascending traversal protocol, canonical component order, and exact release
+operations. Arena IDs, ownership atoms, raw pointers, allocation addresses,
+and environment pointer bits do not enter its canonical bytes. A descriptor
+cache treats a digest as an index hint and compares complete canonical bytes
+on a match.
+
+Independent validation reconstructs the checked allocation, vector-layout
+identity, drop-glue identity, canonical descriptor bytes, and stable
+fingerprint. Stored values are never repaired. Any disagreement fails before
+destruction begins.
+
+## Published-vector destruction preflight
+
+Published destruction has four semantic states:
+
+```text
+Published
+    -> PreparedPublishedVectorDrop
+    -> Dropping
+    -> Destroyed
+```
+
+Preparation is the last fallible region. It requires a uniquely owned vector,
+no live interior `BorrowRoot`, no active construction or mutation token, an
+exact owner cleanup obligation, a valid descriptor, complete managed payload
+shape, and a fully preflighted instruction sequence. Preparation clones the
+successor ownership frame into a linear token; abandoning that token leaves
+the published vector, active frame, and cleanup set unchanged.
+
+Before the first release, preflight proves the last address touched by every
+managed component:
+
+```text
+last_element_base = payload_offset + (length - 1) * stride
+component_address = last_element_base + component.offset
+component_end = component_address + component.size
+component_end <= allocation_size
+```
+
+All arithmetic is checked. Zero length is explicit. The address proof is
+performed for every managed component, not inferred from the first element.
+
+## Exact published-vector destruction
+
+The descriptor generates one deterministic instruction stream:
+
+```text
+for element index in 0..length:
+    for managed component in canonical ordinal order:
+        load exact machine type at payload + index * stride + offset
+        release the vector-owned child obligation once
+free the allocation once
+```
+
+The load width comes from `machine_type`/`component_size`; classifier alignment
+provides the legal alignment proof. Stride locates the element and component
+offset locates the field. Destruction never loads padding and never loads or
+releases `FunctionRef`.
+
+Equal environment pointer bits do not coalesce releases. Each successfully
+constructed element retains a distinct vector-child ownership obligation, and
+the event stream releases each obligation independently before one final free.
+
+`Dropping` is an internal infallible region, not an observable program point.
+All descriptor lookup, arithmetic, borrow checks, cleanup checks, and event
+shape validation occur first. The success successor atomically observes:
+
+```text
+vector owner Consumed at PublishedVectorDrop
+owner cleanup obligation removed
+managed destination obligations discharged
+allocation freed exactly once
+state Destroyed
+```
+
+Destroyed storage rejects observers and a second drop. Published destruction
+is separate from V2.3B prefix cleanup: construction failure visits exactly the
+initialized prefix, while published destruction visits exactly `length`.
+
+V2.3C records the interpreter/LIR-style load, release, and free event stream.
+Native JIT RC trace equivalence remains explicitly deferred to V2.3E.
+
+## V2.3C focused crucibles
+
+V2.3C tests additionally prove:
+
+- descriptor geometry and drop identities are classifier-derived and stable
+  across deliberately different local arenas;
+- empty vectors perform zero releases and one free;
+- one and three callable elements load and release only `EnvironmentRef` in
+  ascending element/component order;
+- equal pointer bits retain distinct vector-child release obligations;
+- shared roots, active operations, and live interior borrows block drop;
+- abandoning a prepared drop changes no ownership or cleanup state;
+- descriptor identity, allocation geometry, component metadata, and component
+  cardinality tampering fail before `Dropping`;
+- reordered release plans, stale destinations, and stale cleanup plans fail
+  before the first release;
+- destroyed vectors reject observation and a second drop;
+- preflight rejects overflow and out-of-bounds component addresses;
+- bounded zero/one/two-element models expose no stable partially released
+  state; and
+- forced digest collisions with unequal canonical bytes fail closed.

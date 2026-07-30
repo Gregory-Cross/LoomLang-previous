@@ -1255,6 +1255,56 @@ tests = [
 ]
 
 [[requirement]]
+id = "COLL-VECTOR-PUBLISHED-DROP-DESCRIPTOR-001"
+title = "Published managed vectors derive complete stable descriptor-backed drop identity"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#published-vector-drop-descriptor"
+implementations = ["impl:COLL-VECTOR-PUBLISHED-DROP-DESCRIPTOR"]
+validators = ["impl:COLL-VECTOR-PUBLISHED-DROP-DESCRIPTOR-VALIDATOR"]
+tests = [
+    "published_vector_drop_descriptor_is_classifier_derived_and_complete",
+    "published_drop_identity_is_stable_across_isolated_local_arenas",
+    "published_drop_descriptor_cache_fails_closed_on_digest_collision",
+    "descriptor_geometry_and_identity_tampering_fail_before_dropping",
+    "managed_component_descriptor_tampering_fails_before_dropping",
+    "published_drop_preflight_rejects_overflow_and_out_of_bounds_addresses",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-PUBLISHED-DROP-PREPARATION-001"
+title = "Published managed-vector destruction validates one linear preflight token"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#published-vector-destruction-preflight"
+implementations = ["impl:COLL-VECTOR-PUBLISHED-DROP-PREPARATION"]
+validators = ["impl:COLL-VECTOR-PUBLISHED-DROP-PREPARATION-VALIDATOR"]
+tests = [
+    "published_drop_rejects_nonunique_roots_and_active_operations",
+    "published_drop_rejects_live_interior_borrow_until_it_ends",
+    "abandoning_prepared_drop_preserves_vector_and_owner_state",
+    "tampered_release_plan_is_rejected_before_first_release",
+    "stale_cleanup_and_destination_tokens_fail_before_dropping",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-PUBLISHED-DROP-EXECUTION-001"
+title = "Published managed-vector destruction releases exact components once before one free"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#exact-published-vector-destruction"
+implementations = ["impl:COLL-VECTOR-PUBLISHED-DROP-EXECUTION"]
+validators = ["impl:COLL-VECTOR-PUBLISHED-DROP-EXECUTION-VALIDATOR"]
+tests = [
+    "empty_published_vector_drops_with_one_free_and_zero_releases",
+    "one_published_callable_releases_only_environment_then_frees",
+    "published_drop_walks_elements_and_components_in_canonical_order",
+    "equal_environment_pointer_bits_keep_distinct_release_obligations",
+    "destroyed_vector_rejects_observation_and_second_drop",
+    "bounded_published_drop_states_have_no_observable_partial_release",
+]
+
+[[requirement]]
 id = "LAB-REP-GRAPH-001"
 title = "LoomLab representation graphs bind complete problems to admitted semantic views"
 severity = "critical"

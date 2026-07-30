@@ -1639,6 +1639,8 @@ pub enum PublishedVectorDropError {
     ManagedPayloadShapeMismatch,
     #[error("drop instructions do not release every component exactly once before one free")]
     InvalidDropInstructionPlan,
+    #[error("Dropping is an internal infallible region and cannot be observed as a stable state")]
+    ObservableDroppingState,
     #[error("destroyed vector state retains an interior borrow rooted at its former owner")]
     StaleBorrowMetadata,
     #[error(transparent)]
@@ -1882,6 +1884,37 @@ impl PublishedManagedVector {
         }
         Ok(())
     }
+
+    /// Validates the externally observable published-vector destruction states.
+    /// `Dropping` is deliberately not a stable program point: all recoverable
+    /// validation precedes it and destruction reaches `Destroyed` without an
+    /// ordinary successor in between.
+    pub fn validate_abstract_drop_state(
+        &self,
+        provenance: &OwnershipProvenance,
+        frame: &OwnershipFrame,
+    ) -> Result<(), PublishedVectorDropError> {
+        match self.state {
+            PublishedVectorDropState::Published => {
+                if self.vector_owned.len() != self.descriptor.element_count as usize
+                    || self.environment_pointer_bits.len() != self.descriptor.element_count as usize
+                    || !self.events.is_empty()
+                    || !matches!(
+                        frame.state(self.owner_atom),
+                        Ok(OwnershipAtomState::Owned { .. })
+                    )
+                    || active_interior_borrow_count(provenance, frame, self.owner_atom)? != 0
+                {
+                    return Err(PublishedVectorDropError::ManagedPayloadShapeMismatch);
+                }
+                Ok(())
+            }
+            PublishedVectorDropState::Dropping => {
+                Err(PublishedVectorDropError::ObservableDroppingState)
+            }
+            PublishedVectorDropState::Destroyed => self.validate_destroyed_state(provenance, frame),
+        }
+    }
 }
 
 fn build_published_vector_drop_instructions(
@@ -2081,7 +2114,7 @@ mod tests {
     };
     use crate::lir::ids::ValueId;
     use crate::lir::module::RepresentationTable;
-    use crate::lir::provenance::{OwnershipAtomSource, OwnershipFrame};
+    use crate::lir::provenance::{BorrowOrigin, OwnershipAtomSource, OwnershipFrame};
     use crate::pcg::ids::CallableEntrySignatureId;
     use crate::structure_graph::{ConcreteStructure, StructureGraph};
     use smallvec::smallvec;
@@ -3373,6 +3406,326 @@ mod tests {
         assert_eq!(
             cache.intern(collision).unwrap_err(),
             PublishedVectorDropDescriptorError::StableHashCollision
+        );
+    }
+
+    fn assert_descriptor_tamper_is_rejected(
+        mutate: impl FnOnce(&mut PublishedVectorDropDescriptor),
+    ) {
+        let mut fixture = published_drop_fixture(2, Box::new([41, 42]), 0);
+        let owner_state = fixture.frame.state(fixture.owner).unwrap();
+        let cleanup = fixture.frame.active_cleanup;
+        mutate(&mut fixture.vector.descriptor);
+        assert!(matches!(
+            fixture.vector.prepare_drop(
+                VectorRootAccess::UniqueOwned,
+                &fixture.callable.layout,
+                &fixture.callable.plan,
+                &fixture.callable.target.layout,
+                &mut fixture.provenance,
+                &fixture.frame,
+            ),
+            Err(PublishedVectorDropError::Descriptor(_))
+        ));
+        assert_eq!(fixture.vector.state(), PublishedVectorDropState::Published);
+        assert!(fixture.vector.events().is_empty());
+        assert_eq!(fixture.frame.state(fixture.owner).unwrap(), owner_state);
+        assert_eq!(fixture.frame.active_cleanup, cleanup);
+    }
+
+    #[test]
+    fn published_drop_rejects_nonunique_roots_and_active_operations() {
+        let mut fixture = published_drop_fixture(1, Box::new([9]), 0);
+        assert!(matches!(
+            fixture.vector.prepare_drop(
+                VectorRootAccess::SharedOrBorrowed,
+                &fixture.callable.layout,
+                &fixture.callable.plan,
+                &fixture.callable.target.layout,
+                &mut fixture.provenance,
+                &fixture.frame,
+            ),
+            Err(PublishedVectorDropError::NonUniqueVectorOwnership)
+        ));
+        fixture.vector.active_prepared_operation = true;
+        assert!(matches!(
+            fixture.vector.prepare_drop(
+                VectorRootAccess::UniqueOwned,
+                &fixture.callable.layout,
+                &fixture.callable.plan,
+                &fixture.callable.target.layout,
+                &mut fixture.provenance,
+                &fixture.frame,
+            ),
+            Err(PublishedVectorDropError::ActivePreparedOperation)
+        ));
+        assert_eq!(fixture.vector.state(), PublishedVectorDropState::Published);
+        assert!(fixture.vector.events().is_empty());
+    }
+
+    #[test]
+    fn published_drop_rejects_live_interior_borrow_until_it_ends() {
+        let mut fixture = published_drop_fixture(1, Box::new([9]), 0);
+        let borrowed = fixture.provenance.create_borrowed_atom(
+            fixture.callable.representation,
+            BorrowRoot::OwnedAtom(fixture.owner),
+            None,
+            BorrowOrigin::EnvironmentField {
+                owner_atom: fixture.owner,
+                capture: 0,
+                component: 1,
+            },
+        );
+        let OwnershipAtomOrigin::Borrowed { region } = fixture.provenance.atoms[borrowed].origin
+        else {
+            unreachable!()
+        };
+        fixture.frame.states[borrowed] = Some(OwnershipAtomState::Borrowed { region });
+        assert!(matches!(
+            fixture.vector.prepare_drop(
+                VectorRootAccess::UniqueOwned,
+                &fixture.callable.layout,
+                &fixture.callable.plan,
+                &fixture.callable.target.layout,
+                &mut fixture.provenance,
+                &fixture.frame,
+            ),
+            Err(PublishedVectorDropError::LiveInteriorBorrow)
+        ));
+        assert_eq!(fixture.vector.state(), PublishedVectorDropState::Published);
+        assert!(matches!(
+            fixture.frame.state(fixture.owner).unwrap(),
+            OwnershipAtomState::Owned { .. }
+        ));
+
+        fixture.frame.states[borrowed] = None;
+        prepare_and_execute_drop(&mut fixture);
+    }
+
+    #[test]
+    fn abandoning_prepared_drop_preserves_vector_and_owner_state() {
+        let mut fixture = published_drop_fixture(1, Box::new([9]), 0);
+        let cleanup = fixture.frame.active_cleanup;
+        let prepared = fixture
+            .vector
+            .prepare_drop(
+                VectorRootAccess::UniqueOwned,
+                &fixture.callable.layout,
+                &fixture.callable.plan,
+                &fixture.callable.target.layout,
+                &mut fixture.provenance,
+                &fixture.frame,
+            )
+            .unwrap();
+        prepared.abandon();
+        assert_eq!(fixture.vector.state(), PublishedVectorDropState::Published);
+        assert!(fixture.vector.events().is_empty());
+        assert_eq!(fixture.frame.active_cleanup, cleanup);
+        assert!(matches!(
+            fixture.frame.state(fixture.owner).unwrap(),
+            OwnershipAtomState::Owned { .. }
+        ));
+    }
+
+    #[test]
+    fn descriptor_geometry_and_identity_tampering_fail_before_dropping() {
+        assert_descriptor_tamper_is_rejected(|descriptor| descriptor.element_stride += 8);
+        assert_descriptor_tamper_is_rejected(|descriptor| descriptor.payload_offset += 8);
+        assert_descriptor_tamper_is_rejected(|descriptor| descriptor.allocation_size += 8);
+        assert_descriptor_tamper_is_rejected(|descriptor| descriptor.allocation_alignment *= 2);
+        assert_descriptor_tamper_is_rejected(|descriptor| {
+            descriptor.vector_layout_identity.0[0] ^= 1;
+        });
+        assert_descriptor_tamper_is_rejected(|descriptor| {
+            descriptor.stable_fingerprint.0.0[0] ^= 1;
+        });
+    }
+
+    #[test]
+    fn managed_component_descriptor_tampering_fails_before_dropping() {
+        assert_descriptor_tamper_is_rejected(|descriptor| {
+            descriptor.managed_components[0].machine_type = LirType::FunctionRef;
+        });
+        assert_descriptor_tamper_is_rejected(|descriptor| {
+            descriptor.managed_components[0].physical_offset += 1;
+        });
+        assert_descriptor_tamper_is_rejected(|descriptor| {
+            descriptor.managed_components[0].component_size += 1;
+        });
+        assert_descriptor_tamper_is_rejected(|descriptor| {
+            descriptor.managed_components[0].required_alignment *= 2;
+        });
+        assert_descriptor_tamper_is_rejected(|descriptor| {
+            descriptor.managed_components[0].canonical_ordinal = 1;
+        });
+        assert_descriptor_tamper_is_rejected(|descriptor| {
+            descriptor.managed_components = Box::new([]);
+        });
+        assert_descriptor_tamper_is_rejected(|descriptor| {
+            descriptor.managed_components = Box::new([
+                descriptor.managed_components[0].clone(),
+                descriptor.managed_components[0].clone(),
+            ]);
+        });
+    }
+
+    #[test]
+    fn tampered_release_plan_is_rejected_before_first_release() {
+        let mut fixture = published_drop_fixture(2, Box::new([9, 10]), 0);
+        let owner_state = fixture.frame.state(fixture.owner).unwrap();
+        let cleanup = fixture.frame.active_cleanup;
+        let mut prepared = fixture
+            .vector
+            .prepare_drop(
+                VectorRootAccess::UniqueOwned,
+                &fixture.callable.layout,
+                &fixture.callable.plan,
+                &fixture.callable.target.layout,
+                &mut fixture.provenance,
+                &fixture.frame,
+            )
+            .unwrap();
+        let mut instructions = prepared.instructions.into_vec();
+        instructions.swap(0, 1);
+        prepared.instructions = instructions.into_boxed_slice();
+        assert_eq!(
+            fixture
+                .vector
+                .execute_drop(prepared, &fixture.provenance, &mut fixture.frame),
+            Err(PublishedVectorDropError::InvalidDropInstructionPlan)
+        );
+        assert_eq!(fixture.vector.state(), PublishedVectorDropState::Published);
+        assert!(fixture.vector.events().is_empty());
+        assert_eq!(fixture.frame.state(fixture.owner).unwrap(), owner_state);
+        assert_eq!(fixture.frame.active_cleanup, cleanup);
+    }
+
+    #[test]
+    fn stale_cleanup_and_destination_tokens_fail_before_dropping() {
+        let mut fixture = published_drop_fixture(1, Box::new([9]), 0);
+        let mut prepared = fixture
+            .vector
+            .prepare_drop(
+                VectorRootAccess::UniqueOwned,
+                &fixture.callable.layout,
+                &fixture.callable.plan,
+                &fixture.callable.target.layout,
+                &mut fixture.provenance,
+                &fixture.frame,
+            )
+            .unwrap();
+        prepared.destination = RawTraversalDestinationId(prepared.destination.0 + 1);
+        assert_eq!(
+            fixture
+                .vector
+                .execute_drop(prepared, &fixture.provenance, &mut fixture.frame),
+            Err(PublishedVectorDropError::StalePreparedDrop)
+        );
+        assert_eq!(fixture.vector.state(), PublishedVectorDropState::Published);
+
+        let prepared = fixture
+            .vector
+            .prepare_drop(
+                VectorRootAccess::UniqueOwned,
+                &fixture.callable.layout,
+                &fixture.callable.plan,
+                &fixture.callable.target.layout,
+                &mut fixture.provenance,
+                &fixture.frame,
+            )
+            .unwrap();
+        fixture.frame.active_cleanup =
+            Some(fixture.provenance.cleanup_plans.intern(std::iter::empty())).into();
+        assert_eq!(
+            fixture
+                .vector
+                .execute_drop(prepared, &fixture.provenance, &mut fixture.frame),
+            Err(PublishedVectorDropError::StalePreparedDrop)
+        );
+        assert_eq!(fixture.vector.state(), PublishedVectorDropState::Published);
+        assert!(matches!(
+            fixture.frame.state(fixture.owner).unwrap(),
+            OwnershipAtomState::Owned { .. }
+        ));
+    }
+
+    #[test]
+    fn destroyed_vector_rejects_observation_and_second_drop() {
+        let mut fixture = published_drop_fixture(1, Box::new([9]), 0);
+        prepare_and_execute_drop(&mut fixture);
+        assert_eq!(
+            fixture.vector.validate_observer_access(),
+            Err(ManagedVectorObserverError::DestroyedVectorStorage)
+        );
+        assert!(matches!(
+            fixture.vector.prepare_drop(
+                VectorRootAccess::UniqueOwned,
+                &fixture.callable.layout,
+                &fixture.callable.plan,
+                &fixture.callable.target.layout,
+                &mut fixture.provenance,
+                &fixture.frame,
+            ),
+            Err(PublishedVectorDropError::WrongVectorState)
+        ));
+        assert_eq!(
+            fixture
+                .vector
+                .events()
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    PublishedVectorDropInstruction::FreeAllocation { .. }
+                ))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn bounded_published_drop_states_have_no_observable_partial_release() {
+        for length in 0..=2 {
+            let pointers = (0..length).map(|index| u64::from(index) + 10).collect();
+            let mut fixture = published_drop_fixture(length, pointers, 0);
+            fixture
+                .vector
+                .validate_abstract_drop_state(&fixture.provenance, &fixture.frame)
+                .unwrap();
+            prepare_and_execute_drop(&mut fixture);
+            fixture
+                .vector
+                .validate_abstract_drop_state(&fixture.provenance, &fixture.frame)
+                .unwrap();
+        }
+
+        let mut impossible = published_drop_fixture(1, Box::new([9]), 0);
+        impossible.vector.state = PublishedVectorDropState::Dropping;
+        assert_eq!(
+            impossible
+                .vector
+                .validate_abstract_drop_state(&impossible.provenance, &impossible.frame),
+            Err(PublishedVectorDropError::ObservableDroppingState)
+        );
+    }
+
+    #[test]
+    fn published_drop_preflight_rejects_overflow_and_out_of_bounds_addresses() {
+        let fixture = published_drop_fixture(1, Box::new([9]), 0);
+        let mut overflow = fixture.vector.descriptor().clone();
+        overflow.element_count = u32::MAX;
+        overflow.element_stride = u32::MAX;
+        overflow.payload_offset = u64::MAX - 1;
+        overflow.allocation_size = u64::MAX;
+        assert_eq!(
+            preflight_published_vector_drop_address_domain(&overflow),
+            Err(PublishedVectorDropDescriptorError::PublishedVectorAddressOverflow)
+        );
+
+        let mut out_of_bounds = fixture.vector.descriptor().clone();
+        out_of_bounds.allocation_size = out_of_bounds.payload_offset;
+        assert_eq!(
+            preflight_published_vector_drop_address_domain(&out_of_bounds),
+            Err(PublishedVectorDropDescriptorError::PublishedVectorComponentOutOfBounds)
         );
     }
 
