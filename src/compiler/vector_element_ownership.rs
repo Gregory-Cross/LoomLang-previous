@@ -25,7 +25,7 @@ use crate::lir::provenance::{
     OwnershipProvenance, OwnershipUseSite, ProvenanceError,
 };
 use crate::lir::types::LirType;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
 pub const VECTOR_ELEMENT_OWNERSHIP_PLAN_SCHEMA_VERSION: u32 = 1;
@@ -926,6 +926,15 @@ pub enum ManagedVectorBorrowEvent {
         borrowed_atom: OwnershipAtomId,
         region: BorrowRegionId,
     },
+    RetainPromotedEnvironment {
+        source_borrowed_atom: OwnershipAtomId,
+        destination_owned_atom: OwnershipAtomId,
+        operation: ManagedElementRetainOperationIdentity,
+    },
+    ReleasePromotedEnvironment {
+        owned_atom: OwnershipAtomId,
+        operation: ManagedElementDropOperationIdentity,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1137,6 +1146,429 @@ fn checked_vector_get_component_address(
         .payload_offset
         .checked_add(component_delta)
         .ok_or(ManagedVectorGetError::VectorGetComponentOffsetOverflow)
+}
+
+pub const BORROWED_CALLABLE_PROMOTION_SCHEMA_VERSION: u32 = 1;
+pub const BORROWED_CALLABLE_PROMOTION_PROTOCOL_VERSION: u32 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ManagedElementRetainOperationIdentity {
+    RetainEnvironmentV1,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct StableBorrowedCallablePromotionPlanFingerprint(pub StableCandidateFingerprint);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BorrowedCallablePromotionPlan {
+    pub projection_plan_fingerprint: StableBorrowedVectorElementProjectionPlanFingerprint,
+    pub retain_operation: ManagedElementRetainOperationIdentity,
+    pub drop_operation: ManagedElementDropOperationIdentity,
+    pub canonical_encoding: Box<[u8]>,
+    pub stable_fingerprint: StableBorrowedCallablePromotionPlanFingerprint,
+}
+
+pub fn derive_borrowed_callable_promotion_plan(
+    projection: &BorrowedVectorElementProjection,
+) -> Result<BorrowedCallablePromotionPlan, BorrowedCallablePromotionError> {
+    if projection.function_ref_component.machine_type != LirType::FunctionRef
+        || projection.function_ref_component.ownership_class != OwnershipClass::Trivial
+        || projection.environment_ref_component.machine_type != LirType::EnvironmentRef
+        || projection.environment_ref_component.ownership_class != OwnershipClass::Managed
+    {
+        return Err(BorrowedCallablePromotionError::PromotionComponentMismatch);
+    }
+    let mut canonical = Vec::new();
+    push_u32(&mut canonical, BORROWED_CALLABLE_PROMOTION_SCHEMA_VERSION);
+    push_u32(&mut canonical, BORROWED_CALLABLE_PROMOTION_PROTOCOL_VERSION);
+    push_fingerprint(&mut canonical, projection.projection_plan_fingerprint.0);
+    canonical.push(0); // RetainEnvironmentV1
+    canonical.push(0); // ReleaseOwnedEnvironmentV1
+    encode_borrowed_vector_component(&mut canonical, &projection.function_ref_component);
+    encode_borrowed_vector_component(&mut canonical, &projection.environment_ref_component);
+    let canonical_encoding = canonical.into_boxed_slice();
+    let stable_fingerprint = StableBorrowedCallablePromotionPlanFingerprint(fingerprint_bytes(
+        "loom.vector.borrowed-callable-promotion-plan.v1",
+        &canonical_encoding,
+    ));
+    Ok(BorrowedCallablePromotionPlan {
+        projection_plan_fingerprint: projection.projection_plan_fingerprint,
+        retain_operation: ManagedElementRetainOperationIdentity::RetainEnvironmentV1,
+        drop_operation: ManagedElementDropOperationIdentity::ReleaseOwnedEnvironmentV1,
+        canonical_encoding,
+        stable_fingerprint,
+    })
+}
+
+/// An independently owned promoted callable is linear. Copying the Rust
+/// record would create two compiler handles for one release obligation.
+///
+/// ```compile_fail
+/// use Loom::compiler::vector_element_ownership::PromotedBorrowedCallable;
+/// fn duplicate(value: PromotedBorrowedCallable) {
+///     let _copy = value.clone();
+/// }
+/// ```
+#[derive(Debug, PartialEq, Eq)]
+pub struct PromotedBorrowedCallable {
+    pub function_ref_bits: u64,
+    pub environment_ref_bits: u64,
+    pub owned_environment_atom: OwnershipAtomId,
+    pub promotion_plan_fingerprint: StableBorrowedCallablePromotionPlanFingerprint,
+    pub source_element_index: u32,
+    destination: RawTraversalDestinationId,
+    released: bool,
+    events: Vec<ManagedVectorBorrowEvent>,
+}
+
+impl PromotedBorrowedCallable {
+    pub fn events(&self) -> &[ManagedVectorBorrowEvent] {
+        &self.events
+    }
+
+    pub fn use_owned(&self, frame: &OwnershipFrame) -> Result<(u64, u64), PromotedCallableError> {
+        if self.released
+            || !matches!(
+                frame.state(self.owned_environment_atom),
+                Ok(OwnershipAtomState::Owned { .. })
+            )
+        {
+            return Err(PromotedCallableError::PromotedCallableNotOwned);
+        }
+        Ok((self.function_ref_bits, self.environment_ref_bits))
+    }
+
+    /// Implements `impl:COLL-VECTOR-PROMOTED-RELEASE`.
+    /// Validates `impl:COLL-VECTOR-PROMOTED-RELEASE-VALIDATOR`.
+    pub fn release(
+        &mut self,
+        provenance: &mut OwnershipProvenance,
+        frame: &mut OwnershipFrame,
+    ) -> Result<(), PromotedCallableError> {
+        if self.released
+            || !matches!(
+                frame.state(self.owned_environment_atom),
+                Ok(OwnershipAtomState::Owned { .. })
+            )
+        {
+            return Err(PromotedCallableError::PromotedCallableNotOwned);
+        }
+        let cleanup_id = frame
+            .active_cleanup
+            .expand()
+            .ok_or(PromotedCallableError::PromotedCleanupMismatch)?;
+        let cleanup = provenance
+            .cleanup_plans
+            .entries
+            .get(cleanup_id)
+            .ok_or(PromotedCallableError::PromotedCleanupMismatch)?;
+        if cleanup
+            .actions
+            .iter()
+            .filter(|action| **action == CleanupAction::ReleaseAtom(self.owned_environment_atom))
+            .count()
+            != 1
+        {
+            return Err(PromotedCallableError::PromotedCleanupMismatch);
+        }
+        let remaining = cleanup
+            .actions
+            .iter()
+            .copied()
+            .filter(|action| *action != CleanupAction::ReleaseAtom(self.owned_environment_atom))
+            .collect::<Vec<_>>();
+        let replacement = provenance.cleanup_plans.intern(remaining);
+        let mut success_frame = frame.clone();
+        success_frame.consume(
+            self.owned_environment_atom,
+            OwnershipUseSite::PromotedVectorCallableRelease {
+                destination: self.destination,
+                element_index: self.source_element_index,
+            },
+        )?;
+        success_frame.active_cleanup = Some(replacement).into();
+
+        // Semantic success edge: Release, ownership consumption, and cleanup
+        // removal become visible together.
+        *frame = success_frame;
+        self.events
+            .push(ManagedVectorBorrowEvent::ReleasePromotedEnvironment {
+                owned_atom: self.owned_environment_atom,
+                operation: ManagedElementDropOperationIdentity::ReleaseOwnedEnvironmentV1,
+            });
+        self.released = true;
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+pub struct PreparedBorrowedCallablePromotion {
+    destination: RawTraversalDestinationId,
+    vector_owner: OwnershipAtomId,
+    vector_layout_identity: StableCandidateFingerprint,
+    projection: BorrowedVectorElementProjection,
+    expected_atom_count: usize,
+    expected_token_count: usize,
+    expected_region_count: usize,
+    expected_cleanup: CleanupPlanId,
+    success_provenance: OwnershipProvenance,
+    success_frame: OwnershipFrame,
+    promoted: PromotedBorrowedCallable,
+}
+
+/// A promotion token is linear and cannot be cloned or committed twice.
+///
+/// ```compile_fail
+/// use Loom::compiler::vector_element_ownership::PreparedBorrowedCallablePromotion;
+/// fn duplicate(token: PreparedBorrowedCallablePromotion) {
+///     let _copy = token.clone();
+/// }
+/// ```
+impl PreparedBorrowedCallablePromotion {
+    pub fn abandon(self) {}
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum BorrowedCallablePromotionError {
+    #[error("the borrowed callable projection is stale or no longer live")]
+    StaleBorrowedProjection,
+    #[error("the borrowed callable components do not match the promotion protocol")]
+    PromotionComponentMismatch,
+    #[error("the source borrow incorrectly carries an owned cleanup obligation")]
+    BorrowedSourceHasCleanupObligation,
+    #[error("the active cleanup plan cannot accept one exact promoted obligation")]
+    PromotionCleanupMismatch,
+    #[error("the prepared promotion token is stale")]
+    StalePromotionToken,
+    #[error("promotion did not create exactly one fresh owned atom and cleanup obligation")]
+    PromotionPublicationMismatch,
+    #[error(transparent)]
+    VectorGet(#[from] ManagedVectorGetError),
+    #[error(transparent)]
+    Provenance(#[from] ProvenanceError),
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PromotedCallableError {
+    #[error("the promoted callable environment is not independently owned")]
+    PromotedCallableNotOwned,
+    #[error("the promoted callable cleanup obligation is absent or duplicated")]
+    PromotedCleanupMismatch,
+    #[error(transparent)]
+    Provenance(#[from] ProvenanceError),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct VectorBorrowFlowId(pub u16);
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct VectorBorrowFlowIdentity {
+    pub root: u16,
+    pub semantic_component_path: Box<[u16]>,
+    pub element_layout_fingerprint: StableVectorElementLayoutFingerprint,
+    pub ownership_plan_fingerprint: StableVectorElementOwnershipPlanFingerprint,
+    pub lifetime_region: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VectorBorrowCfgAction {
+    Nop,
+    BorrowStart {
+        borrow: VectorBorrowFlowId,
+        identity: VectorBorrowFlowIdentity,
+    },
+    BorrowUse {
+        borrow: VectorBorrowFlowId,
+        identity: VectorBorrowFlowIdentity,
+    },
+    BorrowEnd {
+        borrow: VectorBorrowFlowId,
+    },
+    DestroyRoot {
+        root: u16,
+    },
+    ConsumeRoot {
+        root: u16,
+    },
+    MutateRoot {
+        root: u16,
+    },
+    FunctionExit,
+    UnwindExit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VectorBorrowCfgNode {
+    pub action: VectorBorrowCfgAction,
+    pub successors: Box<[u16]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VectorBorrowCfg {
+    pub entry: u16,
+    pub nodes: Box<[VectorBorrowCfgNode]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum VectorBorrowFlowState {
+    Live(VectorBorrowFlowIdentity),
+    Ended(VectorBorrowFlowIdentity),
+    MaybeLive(VectorBorrowFlowIdentity),
+}
+
+impl VectorBorrowFlowState {
+    fn identity(&self) -> &VectorBorrowFlowIdentity {
+        match self {
+            Self::Live(identity) | Self::Ended(identity) | Self::MaybeLive(identity) => identity,
+        }
+    }
+
+    fn may_be_live(&self) -> bool {
+        matches!(self, Self::Live(_) | Self::MaybeLive(_))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum VectorBorrowCfgError {
+    #[error("the borrow CFG entry or successor is outside the node table")]
+    InvalidCfgEdge,
+    #[error("a borrow is started twice or restarted after its region ended")]
+    DuplicateBorrowStart,
+    #[error("a borrowed value is not definitely live on every incoming path")]
+    BorrowUseNotDefinitelyLive,
+    #[error("a borrow end is reached when the borrow is not definitely live")]
+    BorrowEndNotDefinitelyLive,
+    #[error("CFG paths merge incompatible borrow roots, paths, layouts, plans, or regions")]
+    IncompatibleBorrowMerge,
+    #[error("a destructive root operation is reachable while an interior borrow may be live")]
+    DestructiveRootWithLiveBorrow,
+    #[error("a function or unwind exit is reachable while an interior borrow may be live")]
+    ExitWithLiveBorrow,
+}
+
+type VectorBorrowFlowMap = BTreeMap<VectorBorrowFlowId, VectorBorrowFlowState>;
+
+/// Implements `impl:COLL-VECTOR-BORROW-CFG-LIVENESS`.
+/// Validates `impl:COLL-VECTOR-BORROW-CFG-LIVENESS-VALIDATOR`.
+pub fn validate_vector_borrow_cfg(cfg: &VectorBorrowCfg) -> Result<(), VectorBorrowCfgError> {
+    let entry = usize::from(cfg.entry);
+    if entry >= cfg.nodes.len()
+        || cfg
+            .nodes
+            .iter()
+            .flat_map(|node| node.successors.iter())
+            .any(|successor| usize::from(*successor) >= cfg.nodes.len())
+    {
+        return Err(VectorBorrowCfgError::InvalidCfgEdge);
+    }
+    let mut incoming = vec![None::<VectorBorrowFlowMap>; cfg.nodes.len()];
+    incoming[entry] = Some(BTreeMap::new());
+    let mut queue = VecDeque::from([entry]);
+    while let Some(node_index) = queue.pop_front() {
+        let mut state = incoming[node_index].clone().expect("queued node has state");
+        apply_vector_borrow_cfg_action(&cfg.nodes[node_index].action, &mut state)?;
+        if cfg.nodes[node_index].successors.is_empty()
+            && state.values().any(VectorBorrowFlowState::may_be_live)
+        {
+            return Err(VectorBorrowCfgError::ExitWithLiveBorrow);
+        }
+        for successor in &cfg.nodes[node_index].successors {
+            let successor = usize::from(*successor);
+            let merged = match &incoming[successor] {
+                None => state.clone(),
+                Some(existing) => merge_vector_borrow_flow(existing, &state)?,
+            };
+            if incoming[successor].as_ref() != Some(&merged) {
+                incoming[successor] = Some(merged);
+                queue.push_back(successor);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn apply_vector_borrow_cfg_action(
+    action: &VectorBorrowCfgAction,
+    state: &mut VectorBorrowFlowMap,
+) -> Result<(), VectorBorrowCfgError> {
+    match action {
+        VectorBorrowCfgAction::Nop => {}
+        VectorBorrowCfgAction::BorrowStart { borrow, identity } => {
+            if state.contains_key(borrow) {
+                return Err(VectorBorrowCfgError::DuplicateBorrowStart);
+            }
+            state.insert(*borrow, VectorBorrowFlowState::Live(identity.clone()));
+        }
+        VectorBorrowCfgAction::BorrowUse { borrow, identity } => {
+            if !matches!(
+                state.get(borrow),
+                Some(VectorBorrowFlowState::Live(actual)) if actual == identity
+            ) {
+                return Err(VectorBorrowCfgError::BorrowUseNotDefinitelyLive);
+            }
+        }
+        VectorBorrowCfgAction::BorrowEnd { borrow } => {
+            let Some(VectorBorrowFlowState::Live(identity)) = state.get(borrow).cloned() else {
+                return Err(VectorBorrowCfgError::BorrowEndNotDefinitelyLive);
+            };
+            state.insert(*borrow, VectorBorrowFlowState::Ended(identity));
+        }
+        VectorBorrowCfgAction::DestroyRoot { root }
+        | VectorBorrowCfgAction::ConsumeRoot { root }
+        | VectorBorrowCfgAction::MutateRoot { root } => {
+            if state
+                .values()
+                .any(|borrow| borrow.identity().root == *root && borrow.may_be_live())
+            {
+                return Err(VectorBorrowCfgError::DestructiveRootWithLiveBorrow);
+            }
+        }
+        VectorBorrowCfgAction::FunctionExit | VectorBorrowCfgAction::UnwindExit => {
+            if state.values().any(VectorBorrowFlowState::may_be_live) {
+                return Err(VectorBorrowCfgError::ExitWithLiveBorrow);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn merge_vector_borrow_flow(
+    left: &VectorBorrowFlowMap,
+    right: &VectorBorrowFlowMap,
+) -> Result<VectorBorrowFlowMap, VectorBorrowCfgError> {
+    let mut merged = BTreeMap::new();
+    for borrow in left.keys().chain(right.keys()) {
+        if merged.contains_key(borrow) {
+            continue;
+        }
+        let combined = match (left.get(borrow), right.get(borrow)) {
+            (Some(left), Some(right)) => {
+                if left.identity() != right.identity() {
+                    return Err(VectorBorrowCfgError::IncompatibleBorrowMerge);
+                }
+                let identity = left.identity().clone();
+                match (left, right) {
+                    (VectorBorrowFlowState::Live(_), VectorBorrowFlowState::Live(_)) => {
+                        VectorBorrowFlowState::Live(identity)
+                    }
+                    (VectorBorrowFlowState::Ended(_), VectorBorrowFlowState::Ended(_)) => {
+                        VectorBorrowFlowState::Ended(identity)
+                    }
+                    _ => VectorBorrowFlowState::MaybeLive(identity),
+                }
+            }
+            (Some(VectorBorrowFlowState::Ended(identity)), None)
+            | (None, Some(VectorBorrowFlowState::Ended(identity))) => {
+                VectorBorrowFlowState::Ended(identity.clone())
+            }
+            (Some(state), None) | (None, Some(state)) => {
+                VectorBorrowFlowState::MaybeLive(state.identity().clone())
+            }
+            (None, None) => unreachable!(),
+        };
+        merged.insert(*borrow, combined);
+    }
+    Ok(merged)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2211,6 +2643,171 @@ impl PublishedManagedVector {
         Ok(())
     }
 
+    /// Implements `impl:COLL-VECTOR-BORROWED-PROMOTION-PREPARATION`.
+    /// Validates `impl:COLL-VECTOR-BORROWED-PROMOTION-PREPARATION-VALIDATOR`.
+    pub fn prepare_borrowed_callable_promotion(
+        &self,
+        projection: &BorrowedVectorElementProjection,
+        layout: &VectorElementLayout,
+        provenance: &OwnershipProvenance,
+        frame: &OwnershipFrame,
+    ) -> Result<PreparedBorrowedCallablePromotion, BorrowedCallablePromotionError> {
+        self.validate_borrowed_projection(projection, provenance, frame)
+            .map_err(|_| BorrowedCallablePromotionError::StaleBorrowedProjection)?;
+        if layout.stable_fingerprint != projection.element_layout_fingerprint
+            || layout.representation
+                != provenance.atoms[projection.borrowed_environment_atom]
+                    .representation
+                    .ok_or(BorrowedCallablePromotionError::PromotionComponentMismatch)?
+        {
+            return Err(BorrowedCallablePromotionError::PromotionComponentMismatch);
+        }
+        let promotion_plan = derive_borrowed_callable_promotion_plan(projection)?;
+        let cleanup_id = frame
+            .active_cleanup
+            .expand()
+            .ok_or(BorrowedCallablePromotionError::PromotionCleanupMismatch)?;
+        let cleanup = provenance
+            .cleanup_plans
+            .entries
+            .get(cleanup_id)
+            .ok_or(BorrowedCallablePromotionError::PromotionCleanupMismatch)?;
+        if cleanup.actions.iter().any(|action| {
+            *action == CleanupAction::ReleaseAtom(projection.borrowed_environment_atom)
+        }) {
+            return Err(BorrowedCallablePromotionError::BorrowedSourceHasCleanupObligation);
+        }
+
+        let expected_atom_count = provenance.atoms.len();
+        let expected_token_count = provenance.tokens.len();
+        let expected_region_count = provenance.regions.len();
+        let mut success_provenance = provenance.clone();
+        let mut success_frame = frame.clone();
+        let destination_atom = success_frame.retain(
+            &mut success_provenance,
+            projection.borrowed_environment_atom,
+            layout.representation,
+        )?;
+        let replacement_cleanup = success_provenance.cleanup_plans.intern(
+            std::iter::once(CleanupAction::ReleaseAtom(destination_atom))
+                .chain(cleanup.actions.iter().copied()),
+        );
+        success_frame.active_cleanup = Some(replacement_cleanup).into();
+        let retain_event = ManagedVectorBorrowEvent::RetainPromotedEnvironment {
+            source_borrowed_atom: projection.borrowed_environment_atom,
+            destination_owned_atom: destination_atom,
+            operation: promotion_plan.retain_operation,
+        };
+        Ok(PreparedBorrowedCallablePromotion {
+            destination: self.destination,
+            vector_owner: self.owner_atom,
+            vector_layout_identity: self.descriptor.vector_layout_identity,
+            projection: projection.clone(),
+            expected_atom_count,
+            expected_token_count,
+            expected_region_count,
+            expected_cleanup: cleanup_id,
+            success_provenance,
+            success_frame,
+            promoted: PromotedBorrowedCallable {
+                function_ref_bits: projection.function_ref_bits,
+                environment_ref_bits: projection.environment_ref_bits,
+                owned_environment_atom: destination_atom,
+                promotion_plan_fingerprint: promotion_plan.stable_fingerprint,
+                source_element_index: projection.element_index,
+                destination: self.destination,
+                released: false,
+                events: vec![retain_event],
+            },
+        })
+    }
+
+    /// Implements `impl:COLL-VECTOR-BORROWED-PROMOTION-COMMIT`.
+    /// Validates `impl:COLL-VECTOR-BORROWED-PROMOTION-COMMIT-VALIDATOR`.
+    pub fn promote_borrowed_callable(
+        &mut self,
+        prepared: PreparedBorrowedCallablePromotion,
+        provenance: &mut OwnershipProvenance,
+        frame: &mut OwnershipFrame,
+    ) -> Result<PromotedBorrowedCallable, BorrowedCallablePromotionError> {
+        if self.state != PublishedVectorDropState::Published
+            || prepared.destination != self.destination
+            || prepared.vector_owner != self.owner_atom
+            || prepared.vector_layout_identity != self.descriptor.vector_layout_identity
+            || provenance.atoms.len() != prepared.expected_atom_count
+            || provenance.tokens.len() != prepared.expected_token_count
+            || provenance.regions.len() != prepared.expected_region_count
+            || frame.active_cleanup.expand() != Some(prepared.expected_cleanup)
+        {
+            return Err(BorrowedCallablePromotionError::StalePromotionToken);
+        }
+        self.validate_borrowed_projection(&prepared.projection, provenance, frame)
+            .map_err(|_| BorrowedCallablePromotionError::StaleBorrowedProjection)?;
+        let destination_atom = prepared.promoted.owned_environment_atom;
+        let expected_cleanup = provenance
+            .cleanup_plans
+            .entries
+            .get(prepared.expected_cleanup)
+            .ok_or(BorrowedCallablePromotionError::PromotionCleanupMismatch)?;
+        if provenance.atoms.get(destination_atom).is_some()
+            || prepared.success_provenance.atoms.len() != prepared.expected_atom_count + 1
+            || prepared.success_provenance.tokens.len() != prepared.expected_token_count + 1
+            || prepared.success_provenance.regions.len() != prepared.expected_region_count
+            || !matches!(
+                prepared.success_provenance.atoms[destination_atom].origin,
+                OwnershipAtomOrigin::Owned {
+                    source: crate::lir::provenance::OwnershipAtomSource::Retain,
+                    ..
+                }
+            )
+            || prepared.success_provenance.atoms[destination_atom].representation
+                != provenance.atoms[prepared.projection.borrowed_environment_atom].representation
+            || !matches!(
+                prepared.success_frame.state(destination_atom),
+                Ok(OwnershipAtomState::Owned { .. })
+            )
+            || !matches!(
+                prepared
+                    .success_frame
+                    .state(prepared.projection.borrowed_environment_atom),
+                Ok(OwnershipAtomState::Borrowed { region })
+                    if region == prepared.projection.borrow_region
+            )
+        {
+            return Err(BorrowedCallablePromotionError::PromotionPublicationMismatch);
+        }
+        let success_cleanup = prepared
+            .success_frame
+            .active_cleanup
+            .expand()
+            .and_then(|cleanup| {
+                prepared
+                    .success_provenance
+                    .cleanup_plans
+                    .entries
+                    .get(cleanup)
+            })
+            .ok_or(BorrowedCallablePromotionError::PromotionPublicationMismatch)?;
+        let exact_success_cleanup = std::iter::once(CleanupAction::ReleaseAtom(destination_atom))
+            .chain(expected_cleanup.actions.iter().copied())
+            .collect::<Vec<_>>();
+        if success_cleanup.actions.as_slice() != exact_success_cleanup.as_slice()
+            || success_cleanup.actions.iter().any(|action| {
+                *action == CleanupAction::ReleaseAtom(prepared.projection.borrowed_environment_atom)
+            })
+        {
+            return Err(BorrowedCallablePromotionError::PromotionPublicationMismatch);
+        }
+
+        let retain_event = prepared.promoted.events[0].clone();
+        // Infallible semantic commit: Retain, fresh ownership, and cleanup
+        // publication become visible on one successor. The borrow is unchanged.
+        *provenance = prepared.success_provenance;
+        *frame = prepared.success_frame;
+        self.borrow_events.push(retain_event);
+        Ok(prepared.promoted)
+    }
+
     pub fn validate_observer_access(&self) -> Result<(), ManagedVectorObserverError> {
         match self.state {
             PublishedVectorDropState::Published => Ok(()),
@@ -2334,9 +2931,16 @@ impl PublishedManagedVector {
             self.state = PublishedVectorDropState::Published;
             return Err(PublishedVectorDropError::StalePreparedDrop);
         }
-        if active_interior_borrow_count(provenance, frame, self.owner_atom)? != 0 {
-            self.state = PublishedVectorDropState::Published;
-            return Err(PublishedVectorDropError::LiveInteriorBorrow);
+        match active_interior_borrow_count(provenance, frame, self.owner_atom) {
+            Ok(0) => {}
+            Ok(_) => {
+                self.state = PublishedVectorDropState::Published;
+                return Err(PublishedVectorDropError::LiveInteriorBorrow);
+            }
+            Err(error) => {
+                self.state = PublishedVectorDropState::Published;
+                return Err(error);
+            }
         }
         if let Err(error) = validate_published_vector_drop_instructions(
             &prepared.instructions,
@@ -3214,6 +3818,37 @@ mod tests {
             &mut fixture.provenance,
             &mut fixture.frame,
         )
+    }
+
+    fn promote_callable(
+        fixture: &mut PublishedDropFixture,
+        projection: &BorrowedVectorElementProjection,
+    ) -> Result<PromotedBorrowedCallable, BorrowedCallablePromotionError> {
+        let prepared = fixture.vector.prepare_borrowed_callable_promotion(
+            projection,
+            &fixture.callable.layout,
+            &fixture.provenance,
+            &fixture.frame,
+        )?;
+        fixture.vector.promote_borrowed_callable(
+            prepared,
+            &mut fixture.provenance,
+            &mut fixture.frame,
+        )
+    }
+
+    fn borrow_flow_identity(
+        fixture: &PublishedDropFixture,
+        root: u16,
+        lifetime_region: u16,
+    ) -> VectorBorrowFlowIdentity {
+        VectorBorrowFlowIdentity {
+            root,
+            semantic_component_path: Box::new([1]),
+            element_layout_fingerprint: fixture.callable.layout.stable_fingerprint,
+            ownership_plan_fingerprint: fixture.callable.plan.stable_fingerprint,
+            lifetime_region,
+        }
     }
 
     #[test]
@@ -4236,6 +4871,689 @@ mod tests {
         assert_eq!(
             first_plan.stable_fingerprint,
             second_plan.stable_fingerprint
+        );
+    }
+
+    #[test]
+    fn promotion_preparation_is_read_only_and_commit_retains_exactly_once() {
+        let mut fixture = published_drop_fixture(1, Box::new([0x2222]), 0);
+        let projection = borrow_callable(&mut fixture, 0).unwrap();
+        let atoms_before = fixture.provenance.atoms.len();
+        let tokens_before = fixture.provenance.tokens.len();
+        let regions_before = fixture.provenance.regions.len();
+        let cleanup_before = fixture.frame.active_cleanup;
+        let events_before = fixture.vector.borrow_events().len();
+
+        let prepared = fixture
+            .vector
+            .prepare_borrowed_callable_promotion(
+                &projection,
+                &fixture.callable.layout,
+                &fixture.provenance,
+                &fixture.frame,
+            )
+            .unwrap();
+        let promoted_atom = prepared.promoted.owned_environment_atom;
+        assert_eq!(fixture.provenance.atoms.len(), atoms_before);
+        assert_eq!(fixture.provenance.tokens.len(), tokens_before);
+        assert_eq!(fixture.provenance.regions.len(), regions_before);
+        assert_eq!(fixture.frame.active_cleanup, cleanup_before);
+        assert_eq!(fixture.vector.borrow_events().len(), events_before);
+        assert!(matches!(
+            fixture.frame.state(projection.borrowed_environment_atom),
+            Ok(OwnershipAtomState::Borrowed { region }) if region == projection.borrow_region
+        ));
+
+        let promoted = fixture
+            .vector
+            .promote_borrowed_callable(prepared, &mut fixture.provenance, &mut fixture.frame)
+            .unwrap();
+        assert_eq!(promoted.owned_environment_atom, promoted_atom);
+        assert_eq!(fixture.provenance.atoms.len(), atoms_before + 1);
+        assert_eq!(fixture.provenance.tokens.len(), tokens_before + 1);
+        assert_eq!(fixture.provenance.regions.len(), regions_before);
+        assert!(matches!(
+            fixture.frame.state(projection.borrowed_environment_atom),
+            Ok(OwnershipAtomState::Borrowed { region }) if region == projection.borrow_region
+        ));
+        assert!(matches!(
+            fixture.frame.state(promoted_atom),
+            Ok(OwnershipAtomState::Owned { .. })
+        ));
+        let cleanup = &fixture.provenance.cleanup_plans.entries
+            [fixture.frame.active_cleanup.expand().unwrap()];
+        assert_eq!(
+            cleanup
+                .actions
+                .iter()
+                .filter(|action| **action == CleanupAction::ReleaseAtom(promoted_atom))
+                .count(),
+            1
+        );
+        assert_eq!(
+            fixture
+                .vector
+                .borrow_events()
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    ManagedVectorBorrowEvent::RetainPromotedEnvironment { .. }
+                ))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn abandoning_promotion_preparation_changes_no_authoritative_state() {
+        let mut fixture = published_drop_fixture(1, Box::new([0x2323]), 0);
+        let projection = borrow_callable(&mut fixture, 0).unwrap();
+        let atoms_before = fixture.provenance.atoms.len();
+        let tokens_before = fixture.provenance.tokens.len();
+        let cleanup_before = fixture.frame.active_cleanup;
+        let events_before = fixture.vector.borrow_events().to_vec();
+        fixture
+            .vector
+            .prepare_borrowed_callable_promotion(
+                &projection,
+                &fixture.callable.layout,
+                &fixture.provenance,
+                &fixture.frame,
+            )
+            .unwrap()
+            .abandon();
+        assert_eq!(fixture.provenance.atoms.len(), atoms_before);
+        assert_eq!(fixture.provenance.tokens.len(), tokens_before);
+        assert_eq!(fixture.frame.active_cleanup, cleanup_before);
+        assert_eq!(fixture.vector.borrow_events(), events_before);
+    }
+
+    #[test]
+    fn promoted_callable_outlives_vector_and_releases_exactly_once() {
+        let mut fixture = published_drop_fixture(1, Box::new([0x3333]), 0);
+        let projection = borrow_callable(&mut fixture, 0).unwrap();
+        let mut promoted = promote_callable(&mut fixture, &projection).unwrap();
+        assert!(matches!(
+            fixture.vector.prepare_drop(
+                VectorRootAccess::UniqueOwned,
+                &fixture.callable.layout,
+                &fixture.callable.plan,
+                &fixture.callable.target.layout,
+                &mut fixture.provenance,
+                &fixture.frame,
+            ),
+            Err(PublishedVectorDropError::LiveInteriorBorrow)
+        ));
+        assert_eq!(
+            fixture
+                .vector
+                .use_borrowed_callable(&projection, &fixture.provenance, &fixture.frame)
+                .unwrap(),
+            (0x1000, 0x3333)
+        );
+        fixture
+            .vector
+            .end_borrowed_callable(&projection, &fixture.provenance, &mut fixture.frame)
+            .unwrap();
+        prepare_and_execute_drop(&mut fixture);
+        assert_eq!(
+            fixture
+                .vector
+                .use_borrowed_callable(&projection, &fixture.provenance, &fixture.frame),
+            Err(ManagedVectorGetError::StaleBorrowedVectorProjection)
+        );
+        assert!(matches!(
+            fixture.vector.prepare_borrowed_callable_promotion(
+                &projection,
+                &fixture.callable.layout,
+                &fixture.provenance,
+                &fixture.frame,
+            ),
+            Err(BorrowedCallablePromotionError::StaleBorrowedProjection)
+        ));
+        assert_eq!(
+            promoted.use_owned(&fixture.frame).unwrap(),
+            (0x1000, 0x3333)
+        );
+        promoted
+            .release(&mut fixture.provenance, &mut fixture.frame)
+            .unwrap();
+        assert_eq!(
+            promoted.release(&mut fixture.provenance, &mut fixture.frame),
+            Err(PromotedCallableError::PromotedCallableNotOwned)
+        );
+        assert_eq!(
+            promoted
+                .events()
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    ManagedVectorBorrowEvent::ReleasePromotedEnvironment { .. }
+                ))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn repeated_promotion_is_non_consuming_distinct_and_balanced() {
+        let mut fixture = published_drop_fixture(1, Box::new([0x4444]), 0);
+        let projection = borrow_callable(&mut fixture, 0).unwrap();
+        let mut first = promote_callable(&mut fixture, &projection).unwrap();
+        fixture
+            .vector
+            .use_borrowed_callable(&projection, &fixture.provenance, &fixture.frame)
+            .unwrap();
+        let mut second = promote_callable(&mut fixture, &projection).unwrap();
+        assert_ne!(first.owned_environment_atom, second.owned_environment_atom);
+        assert!(matches!(
+            fixture.frame.state(projection.borrowed_environment_atom),
+            Ok(OwnershipAtomState::Borrowed { region }) if region == projection.borrow_region
+        ));
+        assert_eq!(
+            fixture
+                .vector
+                .borrow_events()
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    ManagedVectorBorrowEvent::RetainPromotedEnvironment { .. }
+                ))
+                .count(),
+            2
+        );
+        assert!(matches!(
+            fixture.vector.borrow_events()[2],
+            ManagedVectorBorrowEvent::BorrowStart { .. }
+        ));
+        assert!(matches!(
+            fixture.vector.borrow_events()[3],
+            ManagedVectorBorrowEvent::RetainPromotedEnvironment { .. }
+        ));
+        assert!(matches!(
+            fixture.vector.borrow_events()[4],
+            ManagedVectorBorrowEvent::BorrowUse { .. }
+        ));
+        assert!(matches!(
+            fixture.vector.borrow_events()[5],
+            ManagedVectorBorrowEvent::RetainPromotedEnvironment { .. }
+        ));
+        fixture
+            .vector
+            .end_borrowed_callable(&projection, &fixture.provenance, &mut fixture.frame)
+            .unwrap();
+        assert!(matches!(
+            fixture.vector.borrow_events()[6],
+            ManagedVectorBorrowEvent::BorrowEnd { .. }
+        ));
+        prepare_and_execute_drop(&mut fixture);
+        assert_eq!(
+            fixture
+                .vector
+                .events()
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    PublishedVectorDropInstruction::ReleaseManagedComponent { .. }
+                ))
+                .count(),
+            1
+        );
+        assert_eq!(first.use_owned(&fixture.frame).unwrap(), (0x1000, 0x4444));
+        assert_eq!(second.use_owned(&fixture.frame).unwrap(), (0x1000, 0x4444));
+        first
+            .release(&mut fixture.provenance, &mut fixture.frame)
+            .unwrap();
+        assert_eq!(second.use_owned(&fixture.frame).unwrap(), (0x1000, 0x4444));
+        second
+            .release(&mut fixture.provenance, &mut fixture.frame)
+            .unwrap();
+    }
+
+    #[test]
+    fn equal_environment_pointer_bits_never_coalesce_promoted_ownership() {
+        let mut fixture = published_drop_fixture(2, Box::new([0x5555, 0x5555]), 0);
+        let first_projection = borrow_callable(&mut fixture, 0).unwrap();
+        let second_projection = borrow_callable(&mut fixture, 1).unwrap();
+        let first = promote_callable(&mut fixture, &first_projection).unwrap();
+        let second = promote_callable(&mut fixture, &second_projection).unwrap();
+        assert_eq!(first.environment_ref_bits, second.environment_ref_bits);
+        assert_ne!(
+            first_projection.borrowed_environment_atom,
+            second_projection.borrowed_environment_atom
+        );
+        assert_ne!(first.owned_environment_atom, second.owned_environment_atom);
+    }
+
+    #[test]
+    fn stale_borrow_promotion_fails_without_publishing_retain() {
+        let mut fixture = published_drop_fixture(1, Box::new([0x6666]), 0);
+        let projection = borrow_callable(&mut fixture, 0).unwrap();
+        let prepared = fixture
+            .vector
+            .prepare_borrowed_callable_promotion(
+                &projection,
+                &fixture.callable.layout,
+                &fixture.provenance,
+                &fixture.frame,
+            )
+            .unwrap();
+        let atoms_before = fixture.provenance.atoms.len();
+        fixture
+            .vector
+            .end_borrowed_callable(&projection, &fixture.provenance, &mut fixture.frame)
+            .unwrap();
+        assert_eq!(
+            fixture.vector.promote_borrowed_callable(
+                prepared,
+                &mut fixture.provenance,
+                &mut fixture.frame,
+            ),
+            Err(BorrowedCallablePromotionError::StaleBorrowedProjection)
+        );
+        assert_eq!(fixture.provenance.atoms.len(), atoms_before);
+        assert!(fixture.vector.borrow_events().iter().all(|event| !matches!(
+            event,
+            ManagedVectorBorrowEvent::RetainPromotedEnvironment { .. }
+        )));
+        assert!(matches!(
+            fixture.vector.prepare_borrowed_callable_promotion(
+                &projection,
+                &fixture.callable.layout,
+                &fixture.provenance,
+                &fixture.frame,
+            ),
+            Err(BorrowedCallablePromotionError::StaleBorrowedProjection)
+        ));
+    }
+
+    #[test]
+    fn promotion_publication_tampering_fails_before_retain() {
+        let mut fixture = published_drop_fixture(1, Box::new([0x7777]), 0);
+        let projection = borrow_callable(&mut fixture, 0).unwrap();
+        let atoms_before = fixture.provenance.atoms.len();
+        let events_before = fixture.vector.borrow_events().len();
+        let mut prepared = fixture
+            .vector
+            .prepare_borrowed_callable_promotion(
+                &projection,
+                &fixture.callable.layout,
+                &fixture.provenance,
+                &fixture.frame,
+            )
+            .unwrap();
+        prepared.success_frame.active_cleanup = Some(prepared.expected_cleanup).into();
+        assert_eq!(
+            fixture.vector.promote_borrowed_callable(
+                prepared,
+                &mut fixture.provenance,
+                &mut fixture.frame,
+            ),
+            Err(BorrowedCallablePromotionError::PromotionPublicationMismatch)
+        );
+        assert_eq!(fixture.provenance.atoms.len(), atoms_before);
+        assert_eq!(fixture.vector.borrow_events().len(), events_before);
+        assert!(matches!(
+            fixture.frame.state(projection.borrowed_environment_atom),
+            Ok(OwnershipAtomState::Borrowed { .. })
+        ));
+
+        let mut prepared = fixture
+            .vector
+            .prepare_borrowed_callable_promotion(
+                &projection,
+                &fixture.callable.layout,
+                &fixture.provenance,
+                &fixture.frame,
+            )
+            .unwrap();
+        let destination = prepared.promoted.owned_environment_atom;
+        let duplicate_cleanup = prepared.success_provenance.cleanup_plans.intern([
+            CleanupAction::ReleaseAtom(destination),
+            CleanupAction::ReleaseAtom(destination),
+        ]);
+        prepared.success_frame.active_cleanup = Some(duplicate_cleanup).into();
+        assert_eq!(
+            fixture.vector.promote_borrowed_callable(
+                prepared,
+                &mut fixture.provenance,
+                &mut fixture.frame,
+            ),
+            Err(BorrowedCallablePromotionError::PromotionPublicationMismatch)
+        );
+        assert_eq!(fixture.provenance.atoms.len(), atoms_before);
+        assert_eq!(fixture.vector.borrow_events().len(), events_before);
+    }
+
+    #[test]
+    fn promotion_plan_is_stable_across_isolated_local_arenas() {
+        let mut first = published_drop_fixture(1, Box::new([1]), 0);
+        let mut second = published_drop_fixture(1, Box::new([1]), 7);
+        let first_projection = borrow_callable(&mut first, 0).unwrap();
+        let second_projection = borrow_callable(&mut second, 0).unwrap();
+        let first_plan = derive_borrowed_callable_promotion_plan(&first_projection).unwrap();
+        let second_plan = derive_borrowed_callable_promotion_plan(&second_projection).unwrap();
+        assert_ne!(
+            first.callable.representation,
+            second.callable.representation
+        );
+        assert_eq!(
+            first_plan.canonical_encoding,
+            second_plan.canonical_encoding
+        );
+        assert_eq!(
+            first_plan.stable_fingerprint,
+            second_plan.stable_fingerprint
+        );
+    }
+
+    #[test]
+    fn path_sensitive_borrow_liveness_accepts_separate_branch_ends() {
+        let fixture = published_drop_fixture(1, Box::new([1]), 0);
+        let borrow = VectorBorrowFlowId(0);
+        let identity = borrow_flow_identity(&fixture, 0, 1);
+        let cfg = VectorBorrowCfg {
+            entry: 0,
+            nodes: Box::new([
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowStart {
+                        borrow,
+                        identity: identity.clone(),
+                    },
+                    successors: Box::new([1]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::Nop,
+                    successors: Box::new([2, 3]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowEnd { borrow },
+                    successors: Box::new([4]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowEnd { borrow },
+                    successors: Box::new([4]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::DestroyRoot {
+                        root: identity.root,
+                    },
+                    successors: Box::new([5]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::FunctionExit,
+                    successors: Box::new([]),
+                },
+            ]),
+        };
+        validate_vector_borrow_cfg(&cfg).unwrap();
+    }
+
+    #[test]
+    fn path_sensitive_borrow_liveness_rejects_use_before_start_and_live_exit() {
+        let fixture = published_drop_fixture(1, Box::new([1]), 0);
+        let borrow = VectorBorrowFlowId(0);
+        let identity = borrow_flow_identity(&fixture, 0, 1);
+        let use_before_start = VectorBorrowCfg {
+            entry: 0,
+            nodes: Box::new([VectorBorrowCfgNode {
+                action: VectorBorrowCfgAction::BorrowUse {
+                    borrow,
+                    identity: identity.clone(),
+                },
+                successors: Box::new([]),
+            }]),
+        };
+        assert_eq!(
+            validate_vector_borrow_cfg(&use_before_start),
+            Err(VectorBorrowCfgError::BorrowUseNotDefinitelyLive)
+        );
+
+        let live_exit = VectorBorrowCfg {
+            entry: 0,
+            nodes: Box::new([
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowStart { borrow, identity },
+                    successors: Box::new([1]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::FunctionExit,
+                    successors: Box::new([]),
+                },
+            ]),
+        };
+        assert_eq!(
+            validate_vector_borrow_cfg(&live_exit),
+            Err(VectorBorrowCfgError::ExitWithLiveBorrow)
+        );
+    }
+
+    #[test]
+    fn path_sensitive_borrow_liveness_rejects_missing_branch_end() {
+        let fixture = published_drop_fixture(1, Box::new([1]), 0);
+        let borrow = VectorBorrowFlowId(0);
+        let identity = borrow_flow_identity(&fixture, 0, 1);
+        let cfg = VectorBorrowCfg {
+            entry: 0,
+            nodes: Box::new([
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowStart {
+                        borrow,
+                        identity: identity.clone(),
+                    },
+                    successors: Box::new([1]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::Nop,
+                    successors: Box::new([2, 3]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowEnd { borrow },
+                    successors: Box::new([4]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::Nop,
+                    successors: Box::new([4]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::DestroyRoot {
+                        root: identity.root,
+                    },
+                    successors: Box::new([5]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::FunctionExit,
+                    successors: Box::new([]),
+                },
+            ]),
+        };
+        assert_eq!(
+            validate_vector_borrow_cfg(&cfg),
+            Err(VectorBorrowCfgError::DestructiveRootWithLiveBorrow)
+        );
+    }
+
+    #[test]
+    fn path_sensitive_borrow_liveness_rejects_use_after_maybe_end() {
+        let fixture = published_drop_fixture(1, Box::new([1]), 0);
+        let borrow = VectorBorrowFlowId(0);
+        let identity = borrow_flow_identity(&fixture, 0, 1);
+        let cfg = VectorBorrowCfg {
+            entry: 0,
+            nodes: Box::new([
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowStart {
+                        borrow,
+                        identity: identity.clone(),
+                    },
+                    successors: Box::new([1]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::Nop,
+                    successors: Box::new([2, 3]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowEnd { borrow },
+                    successors: Box::new([4]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::Nop,
+                    successors: Box::new([4]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowUse {
+                        borrow,
+                        identity: identity.clone(),
+                    },
+                    successors: Box::new([5]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowEnd { borrow },
+                    successors: Box::new([6]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::FunctionExit,
+                    successors: Box::new([]),
+                },
+            ]),
+        };
+        assert_eq!(
+            validate_vector_borrow_cfg(&cfg),
+            Err(VectorBorrowCfgError::BorrowUseNotDefinitelyLive)
+        );
+    }
+
+    #[test]
+    fn path_sensitive_borrow_liveness_supports_a_stable_loop_carried_borrow() {
+        let fixture = published_drop_fixture(1, Box::new([1]), 0);
+        let borrow = VectorBorrowFlowId(0);
+        let identity = borrow_flow_identity(&fixture, 0, 1);
+        let cfg = VectorBorrowCfg {
+            entry: 0,
+            nodes: Box::new([
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowStart {
+                        borrow,
+                        identity: identity.clone(),
+                    },
+                    successors: Box::new([1]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowUse {
+                        borrow,
+                        identity: identity.clone(),
+                    },
+                    successors: Box::new([2, 3]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::Nop,
+                    successors: Box::new([1]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowEnd { borrow },
+                    successors: Box::new([4]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::FunctionExit,
+                    successors: Box::new([]),
+                },
+            ]),
+        };
+        validate_vector_borrow_cfg(&cfg).unwrap();
+    }
+
+    #[test]
+    fn path_sensitive_borrow_liveness_rejects_destructive_loop_backedge() {
+        let fixture = published_drop_fixture(1, Box::new([1]), 0);
+        let borrow = VectorBorrowFlowId(0);
+        let identity = borrow_flow_identity(&fixture, 0, 1);
+        let cfg = VectorBorrowCfg {
+            entry: 0,
+            nodes: Box::new([
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowStart {
+                        borrow,
+                        identity: identity.clone(),
+                    },
+                    successors: Box::new([1]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowUse {
+                        borrow,
+                        identity: identity.clone(),
+                    },
+                    successors: Box::new([2, 3]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::MutateRoot {
+                        root: identity.root,
+                    },
+                    successors: Box::new([1]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowEnd { borrow },
+                    successors: Box::new([4]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::FunctionExit,
+                    successors: Box::new([]),
+                },
+            ]),
+        };
+        assert_eq!(
+            validate_vector_borrow_cfg(&cfg),
+            Err(VectorBorrowCfgError::DestructiveRootWithLiveBorrow)
+        );
+    }
+
+    #[test]
+    fn path_sensitive_borrow_liveness_rejects_incompatible_merge_identity() {
+        let fixture = published_drop_fixture(1, Box::new([1]), 0);
+        let borrow = VectorBorrowFlowId(0);
+        let first = borrow_flow_identity(&fixture, 0, 1);
+        let mut second = first.clone();
+        second.semantic_component_path = Box::new([9]);
+        let cfg = VectorBorrowCfg {
+            entry: 0,
+            nodes: Box::new([
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::Nop,
+                    successors: Box::new([1, 2]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowStart {
+                        borrow,
+                        identity: first.clone(),
+                    },
+                    successors: Box::new([3]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowStart {
+                        borrow,
+                        identity: second,
+                    },
+                    successors: Box::new([3]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowUse {
+                        borrow,
+                        identity: first,
+                    },
+                    successors: Box::new([4]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::BorrowEnd { borrow },
+                    successors: Box::new([5]),
+                },
+                VectorBorrowCfgNode {
+                    action: VectorBorrowCfgAction::FunctionExit,
+                    successors: Box::new([]),
+                },
+            ]),
+        };
+        assert_eq!(
+            validate_vector_borrow_cfg(&cfg),
+            Err(VectorBorrowCfgError::IncompatibleBorrowMerge)
         );
     }
 

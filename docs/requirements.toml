@@ -1305,6 +1305,91 @@ tests = [
 ]
 
 [[requirement]]
+id = "COLL-VECTOR-BORROWED-PROJECTION-PLAN-001"
+title = "Managed VectorGet projection plans preserve exact classifier geometry and stable identity"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#borrowed-managed-element-projection"
+implementations = ["impl:COLL-VECTOR-BORROWED-PROJECTION-PLAN"]
+validators = ["impl:COLL-VECTOR-BORROWED-PROJECTION-PLAN-VALIDATOR"]
+tests = [
+    "borrowed_projection_plan_is_stable_across_local_arenas",
+    "vector_get_component_and_target_address_tampering_fail_closed",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-BORROWED-GET-001"
+title = "Managed VectorGet returns a vector-rooted borrowed callable with zero RC operations"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#borrowed-managed-element-projection"
+implementations = ["impl:COLL-VECTOR-BORROWED-GET"]
+validators = ["impl:COLL-VECTOR-BORROWED-GET-VALIDATOR"]
+tests = [
+    "borrowed_vector_get_loads_exact_components_with_zero_rc",
+    "multiple_immutable_vector_borrows_are_distinct_and_zero_rc",
+    "vector_get_failures_publish_no_load_or_borrow_state",
+    "ended_borrow_rejects_use_and_allows_vector_drop",
+    "vector_get_rejects_dead_owner_and_layout_plan_mismatches",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-BORROW-CFG-LIVENESS-001"
+title = "Interior managed-vector borrow liveness is validated across branches and loops"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#path-sensitive-interior-borrow-liveness"
+implementations = ["impl:COLL-VECTOR-BORROW-CFG-LIVENESS"]
+validators = ["impl:COLL-VECTOR-BORROW-CFG-LIVENESS-VALIDATOR"]
+tests = [
+    "path_sensitive_borrow_liveness_accepts_separate_branch_ends",
+    "path_sensitive_borrow_liveness_rejects_use_before_start_and_live_exit",
+    "path_sensitive_borrow_liveness_rejects_missing_branch_end",
+    "path_sensitive_borrow_liveness_rejects_use_after_maybe_end",
+    "path_sensitive_borrow_liveness_supports_a_stable_loop_carried_borrow",
+    "path_sensitive_borrow_liveness_rejects_destructive_loop_backedge",
+    "path_sensitive_borrow_liveness_rejects_incompatible_merge_identity",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-BORROWED-PROMOTION-001"
+title = "Explicit callable promotion retains once without consuming the source borrow"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#explicit-non-consuming-promotion"
+implementations = [
+    "impl:COLL-VECTOR-BORROWED-PROMOTION-PREPARATION",
+    "impl:COLL-VECTOR-BORROWED-PROMOTION-COMMIT",
+]
+validators = [
+    "impl:COLL-VECTOR-BORROWED-PROMOTION-PREPARATION-VALIDATOR",
+    "impl:COLL-VECTOR-BORROWED-PROMOTION-COMMIT-VALIDATOR",
+]
+tests = [
+    "promotion_preparation_is_read_only_and_commit_retains_exactly_once",
+    "abandoning_promotion_preparation_changes_no_authoritative_state",
+    "promoted_callable_outlives_vector_and_releases_exactly_once",
+    "repeated_promotion_is_non_consuming_distinct_and_balanced",
+    "equal_environment_pointer_bits_never_coalesce_promoted_ownership",
+    "stale_borrow_promotion_fails_without_publishing_retain",
+    "promotion_publication_tampering_fails_before_retain",
+    "promotion_plan_is_stable_across_isolated_local_arenas",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-PROMOTED-RELEASE-001"
+title = "Promoted callable ownership is linear and releases one exact environment obligation"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#explicit-non-consuming-promotion"
+implementations = ["impl:COLL-VECTOR-PROMOTED-RELEASE"]
+validators = ["impl:COLL-VECTOR-PROMOTED-RELEASE-VALIDATOR"]
+tests = [
+    "promoted_callable_outlives_vector_and_releases_exactly_once",
+    "repeated_promotion_is_non_consuming_distinct_and_balanced",
+]
+
+[[requirement]]
 id = "LAB-REP-GRAPH-001"
 title = "LoomLab representation graphs bind complete problems to admitted semantic views"
 severity = "critical"

@@ -102,6 +102,10 @@ pub enum OwnershipUseSite {
     PublishedVectorDrop {
         destination: crate::compiler::heap_traversal::RawTraversalDestinationId,
     },
+    PromotedVectorCallableRelease {
+        destination: crate::compiler::heap_traversal::RawTraversalDestinationId,
+        element_index: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

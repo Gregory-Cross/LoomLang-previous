@@ -15,9 +15,11 @@ Callable<I64, I64>
 V2.3B implements checked allocation, strict-prefix construction, the linear
 semantic commit, prefix-exact construction failure cleanup, and final
 publication. The commit emits no Retain and the construction cleanup releases
-only vector-owned `EnvironmentRef` components. General published-vector drop
-glue, managed retrieval, explicit promotion, and native RC tracing remain
-deferred to V2.3C through V2.3E.
+only vector-owned `EnvironmentRef` components. V2.3C implements exact
+descriptor-backed destruction of published vectors. V2.3D implements borrowed
+callable projection, path-sensitive interior-borrow liveness, and explicit
+non-consuming promotion. Native interpreter/LIR/JIT RC trace agreement remains
+deferred to V2.3E.
 
 ## Existing implementation audit
 
@@ -311,14 +313,22 @@ Any operation that destroys a vector or replaces/drops an element requires:
 
 ```text
 VectorRootAccess::UniqueOwned
-active interior borrow count == 0
+active interior borrow count == 0 on every incoming CFG path
 ```
 
-A projection returned by future managed `VectorGet` must be rooted at
-`BorrowRoot::OwnedAtom(vector_atom)`. Destruction or replacement while such a
-region is live is rejected. Explicit promotion will later retain the managed
-field into a fresh owned atom; only that promoted value may outlive the vector.
-V2.3A adds no `VectorSet` and no promotion lowering.
+Managed `VectorGet` projections are rooted at
+`BorrowRoot::OwnedAtom(vector_atom)`. Destruction, root consumption, and future
+element replacement are rejected while such a region may remain live. The
+V2.3D CFG validator carries borrow identity and liveness through branches and
+loops; it does not rely on one syntactic `BorrowEnd` postdominator. A merge of
+live and ended states is conservatively maybe-live, so destructive operations,
+function exits, and unwind exits reject it. Separate branch-local ends and a
+stable live loop-carried borrow are accepted when every exiting path ends the
+borrow.
+
+Explicit promotion retains the managed field into a fresh owned atom without
+ending or consuming the source borrow. Only that promoted value may outlive the
+vector. `VectorSet` remains excluded.
 
 ## Exact future drop loads
 
@@ -367,6 +377,10 @@ V2.3B managed construction legalizer
 
 V2.3C descriptor-backed published drop
     owns exact length-bounded release iteration
+
+V2.3D borrowed projection and promotion
+    owns target-width checked field projection, path-sensitive borrow liveness,
+    and explicit Retain into one fresh independently owned atom
 
 Native artifact (future)
     owns executable code lifetime and copied test inspection
@@ -525,3 +539,121 @@ V2.3C tests additionally prove:
 - bounded zero/one/two-element models expose no stable partially released
   state; and
 - forced digest collisions with unequal canonical bytes fail closed.
+
+## Borrowed managed element projection
+
+V2.3D derives one stable `BorrowedVectorElementProjectionPlan` from the
+published-vector descriptor, classifier layout, and ownership plan. The plan
+names the callable fields independently:
+
+```text
+FunctionRef
+    exact classifier path, offset, type, size, and alignment
+    copied as a trivial scalar
+
+EnvironmentRef
+    exact classifier path, offset, type, size, and alignment
+    borrowed from BorrowRoot::OwnedAtom(vector_owner)
+```
+
+The plan fingerprint includes semantic component geometry and the element
+layout/ownership identities. It excludes arena IDs, ownership atoms, borrow
+regions, vector addresses, and loaded pointer bits. Equal digests are checked
+against complete canonical plan bytes.
+
+`borrow_callable_element` validates vector publication, bounds, the owner atom
+and cleanup obligation, descriptor/layout/plan agreement, exact callable
+component types, and every component address before publishing any load or
+borrow state. Address arithmetic uses the selected target's object-width limit
+and checked `u64` operations; it never narrows through host `usize`.
+
+The success transition records exact component-wise loads, copies
+`FunctionRef`, and creates one fresh borrowed environment atom rooted in the
+vector. It emits no Retain, Release, allocation, or cleanup obligation. Two
+borrows remain distinct even when their native environment bits compare equal.
+
+## Path-sensitive interior borrow liveness
+
+`validate_vector_borrow_cfg` performs forward dataflow over explicit CFG
+successors. A borrow identity binds:
+
+```text
+vector-root semantic ordinal
+managed semantic component path
+element-layout fingerprint
+ownership-plan fingerprint
+lifetime-region identity
+```
+
+States are `Live`, `Ended`, or `MaybeLive`. Merging incompatible identities
+fails closed. Use and end require the borrow to be definitely live on every
+incoming path. Destroying, consuming, or mutating the vector root is rejected
+when a matching interior borrow may be live. Function and unwind exits likewise
+reject any may-live borrow. This admits branch-specific ends and stable loops
+without pretending that one textual end instruction governs every path.
+
+## Explicit non-consuming promotion
+
+Promotion uses two semantic operations:
+
+```text
+prepare_borrowed_callable_promotion
+    -> PreparedBorrowedCallablePromotion
+
+promote_borrowed_callable(token)
+    -> PromotedBorrowedCallable
+```
+
+Preparation is read-only against the published state. It proves that the
+projection remains live, the layout and callable components match, the borrowed
+source carries no owned cleanup action, and the active cleanup plan can accept
+one new obligation. It constructs the prospective provenance and frame on
+clones, including exactly one fresh owned atom produced through the existing
+`OwnershipFrame::retain` authority. The linear prepared token is non-cloneable
+and may be committed or abandoned once.
+
+Commit revalidates the vector identity, owner, projection liveness, provenance
+cardinalities, region cardinality, and active cleanup identity. It then verifies
+that the prospective successor contains exactly one fresh owned atom, one fresh
+ownership token, and one exact `ReleaseAtom` obligation. The semantic success
+edge publishes these together with exactly one `RetainEnvironmentV1` event.
+The source remains borrowed and usable; promotion neither consumes nor ends it.
+
+`PromotedBorrowedCallable` is also non-cloneable. It copies the trivial
+`FunctionRef`, owns the retained `EnvironmentRef`, and can outlive destruction
+of the source vector after the original borrow ends. Its release operation
+validates and removes exactly one cleanup obligation while consuming the owned
+atom and publishing one `ReleaseOwnedEnvironmentV1` event. A second release or
+use after release fails closed. Repeated promotions create distinct owned atoms
+and balanced cleanup obligations even when all native pointer bits are equal.
+
+V2.3D records semantic ownership events but does not claim native RC trace
+equivalence. Interpreter/LIR/native agreement, artifact-tethered managed-vector
+inspection, and backend retain/release emission remain V2.3E work.
+
+## V2.3D focused crucibles
+
+V2.3D tests additionally prove:
+
+- borrowed get loads exactly `FunctionRef` and `EnvironmentRef`, returns a
+  vector-rooted borrow, and emits zero RC operations;
+- empty/out-of-bounds, stale owner, layout, plan, component, alignment, and
+  target-width failures publish no partial load or borrow state;
+- multiple immutable borrows stay distinct and block destruction until ended;
+- projection plans are stable across deliberately different local arenas;
+- promotion preparation changes no authoritative provenance, cleanup, or event
+  state;
+- abandoning a prepared promotion changes no authoritative state;
+- promotion commit publishes exactly one Retain, one fresh owned atom, and one
+  cleanup obligation without consuming the source borrow;
+- repeated promotion is non-consuming and independently balanced;
+- a promoted callable outlives vector destruction and releases exactly once;
+- equal environment bits never coalesce borrowed or promoted ownership;
+- stale projections and tampered successor cleanup fail before Retain
+  publication;
+- branch-local borrow ends are accepted while use-before-start, live exits,
+  missing ends, and maybe-live uses fail closed;
+- stable loop-carried borrows are accepted, while destructive loop backedges
+  and incompatible merge identities are rejected; and
+- both prepared promotion tokens and promoted owned values are compile-time
+  non-cloneable.
