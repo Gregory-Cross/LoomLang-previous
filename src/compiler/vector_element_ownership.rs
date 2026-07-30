@@ -18,11 +18,11 @@ use crate::compiler::vector_element_layout::{
     checked_vector_allocation, checked_vector_element_address, lir_type_tag,
     maximum_safe_allocation_bytes,
 };
-use crate::lir::ids::{OwnershipAtomId, ValueBundleId};
+use crate::lir::ids::{BorrowRegionId, CleanupPlanId, OwnershipAtomId, ValueBundleId};
 use crate::lir::module::{OwnershipClass, RepresentationTable};
 use crate::lir::provenance::{
-    CleanupAction, OwnershipAtomState, OwnershipFrame, OwnershipProvenance, OwnershipUseSite,
-    ProvenanceError,
+    BorrowRoot, CleanupAction, OwnershipAtomOrigin, OwnershipAtomState, OwnershipFrame,
+    OwnershipProvenance, OwnershipUseSite, ProvenanceError,
 };
 use crate::lir::types::LirType;
 use std::collections::HashMap;
@@ -456,6 +456,425 @@ pub fn validate_managed_vector_commit_region(
     }
 }
 
+pub const PUBLISHED_VECTOR_DROP_DESCRIPTOR_SCHEMA_VERSION: u32 = 1;
+pub const PUBLISHED_VECTOR_DESTRUCTION_PROTOCOL_VERSION: u32 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct StablePublishedVectorDropDescriptorFingerprint(pub StableCandidateFingerprint);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PublishedVectorDropGlueIdentity(pub StableCandidateFingerprint);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublishedVectorManagedComponentDescriptor {
+    pub canonical_ordinal: u16,
+    pub semantic_path: Box<[u16]>,
+    pub physical_offset: u32,
+    pub machine_type: LirType,
+    pub component_size: u32,
+    pub required_alignment: u32,
+    pub ownership_class: OwnershipClass,
+    pub drop_operation: ManagedElementDropOperationIdentity,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublishedVectorDropDescriptor {
+    pub vector_layout_identity: StableCandidateFingerprint,
+    pub element_layout_fingerprint: StableVectorElementLayoutFingerprint,
+    pub ownership_plan_fingerprint: StableVectorElementOwnershipPlanFingerprint,
+    pub element_drop_glue_identity: VectorElementDropGlueIdentity,
+    pub drop_glue_identity: PublishedVectorDropGlueIdentity,
+    pub header_size: u64,
+    pub payload_offset: u64,
+    pub payload_alignment: u64,
+    pub element_stride: u32,
+    pub element_count: u32,
+    pub managed_components: Box<[PublishedVectorManagedComponentDescriptor]>,
+    pub allocation_size: u64,
+    pub allocation_alignment: u64,
+    pub canonical_encoding: Box<[u8]>,
+    pub stable_fingerprint: StablePublishedVectorDropDescriptorFingerprint,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PublishedVectorDropDescriptorError {
+    #[error("the source vector is not a complete published managed vector")]
+    PublishedVectorDescriptorMismatch,
+    #[error("the descriptor element count differs from the published vector length")]
+    PublishedVectorLengthMismatch,
+    #[error("published-vector address arithmetic overflowed")]
+    PublishedVectorAddressOverflow,
+    #[error("a managed component lies outside its element or allocation")]
+    PublishedVectorComponentOutOfBounds,
+    #[error("a managed component is not an exact target EnvironmentRef")]
+    PublishedVectorComponentTypeMismatch,
+    #[error("a managed component does not satisfy its classifier alignment proof")]
+    PublishedVectorComponentAlignmentMismatch,
+    #[error("the published drop identity disagrees with the ownership plan")]
+    PublishedVectorDropIdentityMismatch,
+    #[error("a published-vector descriptor fingerprint matched unequal canonical bytes")]
+    StableHashCollision,
+}
+
+#[derive(Default)]
+pub struct PublishedVectorDropDescriptorCache {
+    published:
+        HashMap<StablePublishedVectorDropDescriptorFingerprint, Arc<PublishedVectorDropDescriptor>>,
+}
+
+impl PublishedVectorDropDescriptorCache {
+    pub fn intern(
+        &mut self,
+        descriptor: PublishedVectorDropDescriptor,
+    ) -> Result<Arc<PublishedVectorDropDescriptor>, PublishedVectorDropDescriptorError> {
+        if let Some(existing) = self.published.get(&descriptor.stable_fingerprint) {
+            if existing.canonical_encoding != descriptor.canonical_encoding {
+                return Err(PublishedVectorDropDescriptorError::StableHashCollision);
+            }
+            return Ok(Arc::clone(existing));
+        }
+        let fingerprint = descriptor.stable_fingerprint;
+        let descriptor = Arc::new(descriptor);
+        self.published.insert(fingerprint, Arc::clone(&descriptor));
+        Ok(descriptor)
+    }
+}
+
+/// Implements `impl:COLL-VECTOR-PUBLISHED-DROP-DESCRIPTOR`.
+/// Validates `impl:COLL-VECTOR-PUBLISHED-DROP-DESCRIPTOR-VALIDATOR`.
+pub fn derive_published_vector_drop_descriptor(
+    construction: &ManagedVectorConstruction,
+    layout: &VectorElementLayout,
+    plan: &VectorElementOwnershipPlan,
+    target: &TargetDataLayout,
+) -> Result<PublishedVectorDropDescriptor, PublishedVectorDropDescriptorError> {
+    if construction.state() != HeapTraversalDestinationState::Published
+        || construction.layout != layout.stable_fingerprint
+        || construction.ownership_plan != plan.stable_fingerprint
+        || construction.initialized_prefix() != construction.length
+        || construction.vector_owned.len() != construction.length as usize
+        || layout.ownership
+            != (VectorElementOwnershipProfile::ManagedDirect {
+                managed_component_count: 1,
+            })
+    {
+        return Err(PublishedVectorDropDescriptorError::PublishedVectorDescriptorMismatch);
+    }
+    let expected_allocation =
+        checked_vector_allocation(u64::from(construction.length), layout, target)
+            .map_err(|_| PublishedVectorDropDescriptorError::PublishedVectorDescriptorMismatch)?;
+    if expected_allocation != construction.allocation {
+        return Err(PublishedVectorDropDescriptorError::PublishedVectorDescriptorMismatch);
+    }
+
+    let mut components = Vec::with_capacity(plan.managed_components.len());
+    for (ordinal, component) in plan.managed_components.iter().enumerate() {
+        if component.machine_type != LirType::EnvironmentRef
+            || component.component_size != target.pointer_size
+            || component.required_alignment != target.pointer_alignment
+            || component.ownership_class != OwnershipClass::Managed
+        {
+            return Err(PublishedVectorDropDescriptorError::PublishedVectorComponentTypeMismatch);
+        }
+        if layout.alignment < component.required_alignment
+            || component.physical_offset % component.required_alignment != 0
+            || layout.stride % component.required_alignment != 0
+        {
+            return Err(
+                PublishedVectorDropDescriptorError::PublishedVectorComponentAlignmentMismatch,
+            );
+        }
+        let component_end = component
+            .physical_offset
+            .checked_add(component.component_size)
+            .ok_or(PublishedVectorDropDescriptorError::PublishedVectorAddressOverflow)?;
+        if component_end > layout.size {
+            return Err(PublishedVectorDropDescriptorError::PublishedVectorComponentOutOfBounds);
+        }
+        components.push(PublishedVectorManagedComponentDescriptor {
+            canonical_ordinal: u16::try_from(ordinal).map_err(|_| {
+                PublishedVectorDropDescriptorError::PublishedVectorDescriptorMismatch
+            })?,
+            semantic_path: component.semantic_path.clone(),
+            physical_offset: component.physical_offset,
+            machine_type: component.machine_type,
+            component_size: component.component_size,
+            required_alignment: component.required_alignment,
+            ownership_class: component.ownership_class,
+            drop_operation: component.drop_operation,
+        });
+    }
+    if components.is_empty()
+        || components.iter().any(|component| {
+            layout.components.iter().any(|candidate| {
+                candidate.ty == LirType::FunctionRef
+                    && candidate.path.as_slice() == component.semantic_path.as_ref()
+            })
+        })
+    {
+        return Err(PublishedVectorDropDescriptorError::PublishedVectorDescriptorMismatch);
+    }
+
+    let drop_glue_identity = fingerprint_published_vector_drop_glue(layout, plan, &components);
+    let vector_layout_identity = fingerprint_vector_layout_identity(
+        layout.stable_fingerprint,
+        construction.allocation,
+        construction.length,
+    );
+    let canonical_encoding = encode_published_vector_drop_descriptor(
+        vector_layout_identity,
+        layout,
+        plan,
+        drop_glue_identity,
+        construction.allocation,
+        construction.length,
+        &components,
+    );
+    let stable_fingerprint = StablePublishedVectorDropDescriptorFingerprint(fingerprint_bytes(
+        "loom.vector.published-drop-descriptor.v1",
+        &canonical_encoding,
+    ));
+    let descriptor = PublishedVectorDropDescriptor {
+        vector_layout_identity,
+        element_layout_fingerprint: layout.stable_fingerprint,
+        ownership_plan_fingerprint: plan.stable_fingerprint,
+        element_drop_glue_identity: plan.drop_glue,
+        drop_glue_identity,
+        header_size: VECTOR_RUNTIME_HEADER_BYTES,
+        payload_offset: construction.allocation.payload_offset,
+        payload_alignment: construction.allocation.allocation_alignment,
+        element_stride: layout.stride,
+        element_count: construction.length,
+        managed_components: components.into_boxed_slice(),
+        allocation_size: construction.allocation.allocation_bytes,
+        allocation_alignment: construction.allocation.allocation_alignment,
+        canonical_encoding,
+        stable_fingerprint,
+    };
+    validate_published_vector_drop_descriptor(&descriptor, layout, plan, target)?;
+    Ok(descriptor)
+}
+
+fn fingerprint_published_vector_drop_glue(
+    layout: &VectorElementLayout,
+    plan: &VectorElementOwnershipPlan,
+    components: &[PublishedVectorManagedComponentDescriptor],
+) -> PublishedVectorDropGlueIdentity {
+    let mut bytes = Vec::new();
+    push_u32(&mut bytes, PUBLISHED_VECTOR_DESTRUCTION_PROTOCOL_VERSION);
+    push_fingerprint(&mut bytes, layout.stable_fingerprint.0);
+    push_fingerprint(&mut bytes, plan.stable_fingerprint.0);
+    push_fingerprint(&mut bytes, plan.drop_glue.0);
+    bytes.push(0); // ascending element order
+    bytes.push(0); // canonical managed-component order
+    push_u64(&mut bytes, components.len() as u64);
+    for component in components {
+        encode_published_managed_component(&mut bytes, component);
+    }
+    PublishedVectorDropGlueIdentity(fingerprint_bytes(
+        "loom.vector.published-drop-glue.v1",
+        &bytes,
+    ))
+}
+
+fn fingerprint_vector_layout_identity(
+    layout: StableVectorElementLayoutFingerprint,
+    allocation: CheckedVectorAllocation,
+    length: u32,
+) -> StableCandidateFingerprint {
+    let mut bytes = Vec::new();
+    push_fingerprint(&mut bytes, layout.0);
+    push_u32(&mut bytes, length);
+    push_u64(&mut bytes, allocation.payload_offset);
+    push_u64(&mut bytes, allocation.allocation_alignment);
+    push_u64(&mut bytes, allocation.allocation_bytes);
+    fingerprint_bytes("loom.vector.published-layout.v1", &bytes)
+}
+
+fn encode_published_vector_drop_descriptor(
+    vector_layout_identity: StableCandidateFingerprint,
+    layout: &VectorElementLayout,
+    plan: &VectorElementOwnershipPlan,
+    drop_glue: PublishedVectorDropGlueIdentity,
+    allocation: CheckedVectorAllocation,
+    length: u32,
+    components: &[PublishedVectorManagedComponentDescriptor],
+) -> Box<[u8]> {
+    let mut bytes = Vec::new();
+    push_u32(&mut bytes, PUBLISHED_VECTOR_DROP_DESCRIPTOR_SCHEMA_VERSION);
+    push_fingerprint(&mut bytes, vector_layout_identity);
+    push_fingerprint(&mut bytes, layout.stable_fingerprint.0);
+    push_fingerprint(&mut bytes, plan.stable_fingerprint.0);
+    push_fingerprint(&mut bytes, plan.drop_glue.0);
+    push_fingerprint(&mut bytes, drop_glue.0);
+    push_u64(&mut bytes, VECTOR_RUNTIME_HEADER_BYTES);
+    push_u64(&mut bytes, allocation.payload_offset);
+    push_u64(&mut bytes, allocation.allocation_alignment);
+    push_u32(&mut bytes, layout.stride);
+    push_u32(&mut bytes, length);
+    push_u64(&mut bytes, components.len() as u64);
+    for component in components {
+        encode_published_managed_component(&mut bytes, component);
+    }
+    push_u64(&mut bytes, allocation.allocation_bytes);
+    push_u64(&mut bytes, allocation.allocation_alignment);
+    bytes.into_boxed_slice()
+}
+
+fn encode_published_managed_component(
+    bytes: &mut Vec<u8>,
+    component: &PublishedVectorManagedComponentDescriptor,
+) {
+    bytes.extend_from_slice(&component.canonical_ordinal.to_le_bytes());
+    push_u64(bytes, component.semantic_path.len() as u64);
+    for ordinal in &component.semantic_path {
+        bytes.extend_from_slice(&ordinal.to_le_bytes());
+    }
+    push_u32(bytes, component.physical_offset);
+    bytes.push(lir_type_tag(component.machine_type));
+    push_u32(bytes, component.component_size);
+    push_u32(bytes, component.required_alignment);
+    bytes.push(match component.ownership_class {
+        OwnershipClass::Trivial => 0,
+        OwnershipClass::Managed => 1,
+        OwnershipClass::BorrowableReference => 2,
+    });
+    bytes.push(match component.drop_operation {
+        ManagedElementDropOperationIdentity::ReleaseOwnedEnvironmentV1 => 0,
+    });
+}
+
+pub fn validate_published_vector_drop_descriptor(
+    descriptor: &PublishedVectorDropDescriptor,
+    layout: &VectorElementLayout,
+    plan: &VectorElementOwnershipPlan,
+    target: &TargetDataLayout,
+) -> Result<(), PublishedVectorDropDescriptorError> {
+    let expected_allocation =
+        checked_vector_allocation(u64::from(descriptor.element_count), layout, target)
+            .map_err(|_| PublishedVectorDropDescriptorError::PublishedVectorDescriptorMismatch)?;
+    if descriptor.header_size != VECTOR_RUNTIME_HEADER_BYTES
+        || descriptor.element_layout_fingerprint != layout.stable_fingerprint
+        || descriptor.ownership_plan_fingerprint != plan.stable_fingerprint
+        || descriptor.element_drop_glue_identity != plan.drop_glue
+        || descriptor.element_stride != layout.stride
+        || descriptor.payload_offset != expected_allocation.payload_offset
+        || descriptor.payload_alignment != descriptor.allocation_alignment
+        || descriptor.allocation_alignment != expected_allocation.allocation_alignment
+        || descriptor.allocation_size != expected_allocation.allocation_bytes
+        || descriptor.payload_offset % descriptor.payload_alignment != 0
+    {
+        return Err(PublishedVectorDropDescriptorError::PublishedVectorDescriptorMismatch);
+    }
+    let expected_vector_layout = fingerprint_vector_layout_identity(
+        layout.stable_fingerprint,
+        expected_allocation,
+        descriptor.element_count,
+    );
+    if descriptor.vector_layout_identity != expected_vector_layout {
+        return Err(PublishedVectorDropDescriptorError::PublishedVectorDescriptorMismatch);
+    }
+    if descriptor.managed_components.len() != plan.managed_components.len() {
+        return Err(PublishedVectorDropDescriptorError::PublishedVectorDescriptorMismatch);
+    }
+    for (ordinal, (actual, expected)) in descriptor
+        .managed_components
+        .iter()
+        .zip(plan.managed_components.iter())
+        .enumerate()
+    {
+        if actual.canonical_ordinal as usize != ordinal
+            || actual.semantic_path != expected.semantic_path
+            || actual.physical_offset != expected.physical_offset
+            || actual.machine_type != expected.machine_type
+            || actual.component_size != expected.component_size
+            || actual.required_alignment != expected.required_alignment
+            || actual.ownership_class != expected.ownership_class
+            || actual.drop_operation != expected.drop_operation
+        {
+            return Err(PublishedVectorDropDescriptorError::PublishedVectorDescriptorMismatch);
+        }
+        if actual.machine_type != LirType::EnvironmentRef
+            || actual.component_size != target.pointer_size
+            || actual.required_alignment != target.pointer_alignment
+        {
+            return Err(PublishedVectorDropDescriptorError::PublishedVectorComponentTypeMismatch);
+        }
+        if descriptor.payload_alignment < u64::from(actual.required_alignment)
+            || actual.physical_offset % actual.required_alignment != 0
+            || descriptor.element_stride % actual.required_alignment != 0
+        {
+            return Err(
+                PublishedVectorDropDescriptorError::PublishedVectorComponentAlignmentMismatch,
+            );
+        }
+    }
+    preflight_published_vector_drop_address_domain(descriptor)?;
+    let expected_drop =
+        fingerprint_published_vector_drop_glue(layout, plan, &descriptor.managed_components);
+    if descriptor.drop_glue_identity != expected_drop {
+        return Err(PublishedVectorDropDescriptorError::PublishedVectorDropIdentityMismatch);
+    }
+    let canonical = encode_published_vector_drop_descriptor(
+        descriptor.vector_layout_identity,
+        layout,
+        plan,
+        descriptor.drop_glue_identity,
+        CheckedVectorAllocation {
+            payload_offset: descriptor.payload_offset,
+            payload_bytes: u64::from(descriptor.element_count)
+                .checked_mul(u64::from(descriptor.element_stride))
+                .ok_or(PublishedVectorDropDescriptorError::PublishedVectorAddressOverflow)?,
+            allocation_alignment: descriptor.allocation_alignment,
+            allocation_bytes: descriptor.allocation_size,
+            maximum_bytes: descriptor.allocation_size,
+        },
+        descriptor.element_count,
+        &descriptor.managed_components,
+    );
+    if canonical != descriptor.canonical_encoding {
+        return Err(PublishedVectorDropDescriptorError::PublishedVectorDescriptorMismatch);
+    }
+    let expected_fingerprint = StablePublishedVectorDropDescriptorFingerprint(fingerprint_bytes(
+        "loom.vector.published-drop-descriptor.v1",
+        &canonical,
+    ));
+    if descriptor.stable_fingerprint != expected_fingerprint {
+        return Err(PublishedVectorDropDescriptorError::PublishedVectorDescriptorMismatch);
+    }
+    Ok(())
+}
+
+pub fn preflight_published_vector_drop_address_domain(
+    descriptor: &PublishedVectorDropDescriptor,
+) -> Result<(), PublishedVectorDropDescriptorError> {
+    if descriptor.element_count == 0 {
+        if descriptor.payload_offset > descriptor.allocation_size {
+            return Err(PublishedVectorDropDescriptorError::PublishedVectorComponentOutOfBounds);
+        }
+        return Ok(());
+    }
+    let last_delta = u64::from(descriptor.element_count - 1)
+        .checked_mul(u64::from(descriptor.element_stride))
+        .ok_or(PublishedVectorDropDescriptorError::PublishedVectorAddressOverflow)?;
+    let last_base = descriptor
+        .payload_offset
+        .checked_add(last_delta)
+        .ok_or(PublishedVectorDropDescriptorError::PublishedVectorAddressOverflow)?;
+    for component in &descriptor.managed_components {
+        let component_address = last_base
+            .checked_add(u64::from(component.physical_offset))
+            .ok_or(PublishedVectorDropDescriptorError::PublishedVectorAddressOverflow)?;
+        let component_end = component_address
+            .checked_add(u64::from(component.component_size))
+            .ok_or(PublishedVectorDropDescriptorError::PublishedVectorAddressOverflow)?;
+        if component_end > descriptor.allocation_size {
+            return Err(PublishedVectorDropDescriptorError::PublishedVectorComponentOutOfBounds);
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrepareVectorElementCommit {
     pub destination: RawTraversalDestinationId,
@@ -778,6 +1197,7 @@ pub struct PreparedManagedVectorPublication {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ManagedVectorConstruction {
+    destination: RawTraversalDestinationId,
     length: u32,
     allocation: CheckedVectorAllocation,
     descriptor: TraversalDescriptorId,
@@ -829,6 +1249,7 @@ impl ManagedVectorConstruction {
             debug_policy,
         )?;
         Ok(Self {
+            destination,
             length,
             allocation,
             descriptor: descriptor.id,
@@ -1143,6 +1564,444 @@ impl ManagedVectorConstruction {
                 Err(ManagedVectorObserverError::UnpublishedVectorStorage)
             }
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PublishedVectorDropState {
+    Published,
+    Dropping,
+    Destroyed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PublishedVectorDropInstruction {
+    LoadManagedComponent {
+        element_index: u32,
+        component_ordinal: u16,
+        address_offset: u64,
+        machine_type: LirType,
+        load_size: u32,
+        proven_alignment: u32,
+    },
+    ReleaseManagedComponent {
+        element_index: u32,
+        component_ordinal: u16,
+        vector_child: u64,
+        source_atom: OwnershipAtomId,
+        drop_operation: ManagedElementDropOperationIdentity,
+    },
+    FreeAllocation {
+        allocation_size: u64,
+        allocation_alignment: u64,
+    },
+}
+
+#[derive(Debug)]
+pub struct PreparedPublishedVectorDrop {
+    destination: RawTraversalDestinationId,
+    descriptor: StablePublishedVectorDropDescriptorFingerprint,
+    owner_atom: OwnershipAtomId,
+    expected_cleanup: CleanupPlanId,
+    success_frame: OwnershipFrame,
+    instructions: Box<[PublishedVectorDropInstruction]>,
+}
+
+/// A prepared drop token is linear and cannot be cloned or reused.
+///
+/// ```compile_fail
+/// use Loom::compiler::vector_element_ownership::PreparedPublishedVectorDrop;
+/// fn duplicate(token: PreparedPublishedVectorDrop) {
+///     let _copy = token.clone();
+/// }
+/// ```
+impl PreparedPublishedVectorDrop {
+    pub fn abandon(self) {}
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PublishedVectorDropError {
+    #[error(transparent)]
+    Descriptor(#[from] PublishedVectorDropDescriptorError),
+    #[error("published-vector destruction requires Published state")]
+    WrongVectorState,
+    #[error("published-vector destruction requires unique owned vector ownership")]
+    NonUniqueVectorOwnership,
+    #[error("published-vector destruction is forbidden while an interior borrow is live")]
+    LiveInteriorBorrow,
+    #[error("a prepared construction or mutation capability is still active")]
+    ActivePreparedOperation,
+    #[error("the vector owner has no exact active cleanup obligation")]
+    VectorOwnerCleanupMismatch,
+    #[error("the prepared drop token is stale or belongs to another vector")]
+    StalePreparedDrop,
+    #[error("the published vector's simulated managed payload does not match its length")]
+    ManagedPayloadShapeMismatch,
+    #[error("drop instructions do not release every component exactly once before one free")]
+    InvalidDropInstructionPlan,
+    #[error("destroyed vector state retains an interior borrow rooted at its former owner")]
+    StaleBorrowMetadata,
+    #[error(transparent)]
+    Provenance(#[from] ProvenanceError),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublishedManagedVector {
+    destination: RawTraversalDestinationId,
+    owner_atom: OwnershipAtomId,
+    descriptor: PublishedVectorDropDescriptor,
+    vector_owned: Vec<VectorManagedDestinationOwnership>,
+    environment_pointer_bits: Box<[u64]>,
+    state: PublishedVectorDropState,
+    active_prepared_operation: bool,
+    events: Box<[PublishedVectorDropInstruction]>,
+}
+
+impl ManagedVectorConstruction {
+    pub fn into_published_managed_vector(
+        self,
+        owner_atom: OwnershipAtomId,
+        environment_pointer_bits: Box<[u64]>,
+        layout: &VectorElementLayout,
+        plan: &VectorElementOwnershipPlan,
+        target: &TargetDataLayout,
+    ) -> Result<PublishedManagedVector, PublishedVectorDropError> {
+        if self.state() != HeapTraversalDestinationState::Published {
+            return Err(PublishedVectorDropError::WrongVectorState);
+        }
+        if environment_pointer_bits.len() != self.length as usize
+            || self.vector_owned.len() != self.length as usize
+        {
+            return Err(PublishedVectorDropError::ManagedPayloadShapeMismatch);
+        }
+        let descriptor = derive_published_vector_drop_descriptor(&self, layout, plan, target)?;
+        Ok(PublishedManagedVector {
+            destination: self.destination,
+            owner_atom,
+            descriptor,
+            vector_owned: self.vector_owned,
+            environment_pointer_bits,
+            state: PublishedVectorDropState::Published,
+            active_prepared_operation: false,
+            events: Box::new([]),
+        })
+    }
+}
+
+impl PublishedManagedVector {
+    pub fn state(&self) -> PublishedVectorDropState {
+        self.state
+    }
+
+    pub fn descriptor(&self) -> &PublishedVectorDropDescriptor {
+        &self.descriptor
+    }
+
+    pub fn events(&self) -> &[PublishedVectorDropInstruction] {
+        &self.events
+    }
+
+    pub fn vector_owned(&self) -> &[VectorManagedDestinationOwnership] {
+        &self.vector_owned
+    }
+
+    pub fn environment_pointer_bits(&self) -> &[u64] {
+        &self.environment_pointer_bits
+    }
+
+    pub fn validate_observer_access(&self) -> Result<(), ManagedVectorObserverError> {
+        match self.state {
+            PublishedVectorDropState::Published => Ok(()),
+            PublishedVectorDropState::Dropping | PublishedVectorDropState::Destroyed => {
+                Err(ManagedVectorObserverError::DestroyedVectorStorage)
+            }
+        }
+    }
+
+    /// Implements `impl:COLL-VECTOR-PUBLISHED-DROP-PREPARATION`.
+    /// Validates `impl:COLL-VECTOR-PUBLISHED-DROP-PREPARATION-VALIDATOR`.
+    pub fn prepare_drop(
+        &self,
+        root_access: VectorRootAccess,
+        layout: &VectorElementLayout,
+        plan: &VectorElementOwnershipPlan,
+        target: &TargetDataLayout,
+        provenance: &mut OwnershipProvenance,
+        frame: &OwnershipFrame,
+    ) -> Result<PreparedPublishedVectorDrop, PublishedVectorDropError> {
+        if self.state != PublishedVectorDropState::Published {
+            return Err(PublishedVectorDropError::WrongVectorState);
+        }
+        if root_access != VectorRootAccess::UniqueOwned {
+            return Err(PublishedVectorDropError::NonUniqueVectorOwnership);
+        }
+        if self.active_prepared_operation {
+            return Err(PublishedVectorDropError::ActivePreparedOperation);
+        }
+        if !matches!(
+            frame.state(self.owner_atom),
+            Ok(OwnershipAtomState::Owned { .. })
+        ) {
+            return Err(PublishedVectorDropError::NonUniqueVectorOwnership);
+        }
+        if active_interior_borrow_count(provenance, frame, self.owner_atom)? != 0 {
+            return Err(PublishedVectorDropError::LiveInteriorBorrow);
+        }
+        validate_published_vector_drop_descriptor(&self.descriptor, layout, plan, target)?;
+        if self.descriptor.element_count as usize != self.vector_owned.len()
+            || self.descriptor.element_count as usize != self.environment_pointer_bits.len()
+        {
+            return Err(PublishedVectorDropError::ManagedPayloadShapeMismatch);
+        }
+
+        let cleanup_id = frame
+            .active_cleanup
+            .expand()
+            .ok_or(PublishedVectorDropError::VectorOwnerCleanupMismatch)?;
+        let cleanup = provenance
+            .cleanup_plans
+            .entries
+            .get(cleanup_id)
+            .ok_or(PublishedVectorDropError::VectorOwnerCleanupMismatch)?;
+        if cleanup
+            .actions
+            .iter()
+            .filter(|action| **action == CleanupAction::ReleaseAtom(self.owner_atom))
+            .count()
+            != 1
+        {
+            return Err(PublishedVectorDropError::VectorOwnerCleanupMismatch);
+        }
+        let remaining_cleanup = cleanup
+            .actions
+            .iter()
+            .copied()
+            .filter(|action| *action != CleanupAction::ReleaseAtom(self.owner_atom))
+            .collect::<Vec<_>>();
+
+        let instructions =
+            build_published_vector_drop_instructions(&self.descriptor, &self.vector_owned)?;
+        validate_published_vector_drop_instructions(
+            &instructions,
+            &self.descriptor,
+            &self.vector_owned,
+        )?;
+
+        let mut success_frame = frame.clone();
+        success_frame.consume(
+            self.owner_atom,
+            OwnershipUseSite::PublishedVectorDrop {
+                destination: self.destination,
+            },
+        )?;
+        let replacement_cleanup = provenance.cleanup_plans.intern(remaining_cleanup);
+        success_frame.active_cleanup = Some(replacement_cleanup).into();
+        Ok(PreparedPublishedVectorDrop {
+            destination: self.destination,
+            descriptor: self.descriptor.stable_fingerprint,
+            owner_atom: self.owner_atom,
+            expected_cleanup: cleanup_id,
+            success_frame,
+            instructions,
+        })
+    }
+
+    /// Implements `impl:COLL-VECTOR-PUBLISHED-DROP-EXECUTION`.
+    /// Validates `impl:COLL-VECTOR-PUBLISHED-DROP-EXECUTION-VALIDATOR`.
+    pub fn execute_drop(
+        &mut self,
+        prepared: PreparedPublishedVectorDrop,
+        provenance: &OwnershipProvenance,
+        frame: &mut OwnershipFrame,
+    ) -> Result<(), PublishedVectorDropError> {
+        // This is the last recoverable gate. Every check precedes Dropping.
+        if self.state != PublishedVectorDropState::Published
+            || prepared.destination != self.destination
+            || prepared.descriptor != self.descriptor.stable_fingerprint
+            || prepared.owner_atom != self.owner_atom
+            || frame.active_cleanup.expand() != Some(prepared.expected_cleanup)
+            || !matches!(
+                frame.state(self.owner_atom),
+                Ok(OwnershipAtomState::Owned { .. })
+            )
+        {
+            return Err(PublishedVectorDropError::StalePreparedDrop);
+        }
+        if active_interior_borrow_count(provenance, frame, self.owner_atom)? != 0 {
+            return Err(PublishedVectorDropError::LiveInteriorBorrow);
+        }
+        validate_published_vector_drop_instructions(
+            &prepared.instructions,
+            &self.descriptor,
+            &self.vector_owned,
+        )?;
+
+        // Infallible region: all descriptor lookup, address arithmetic,
+        // ownership, cleanup, and instruction-shape validation is complete.
+        self.state = PublishedVectorDropState::Dropping;
+        self.events = prepared.instructions;
+        self.vector_owned.clear();
+        self.environment_pointer_bits = Box::new([]);
+        *frame = prepared.success_frame;
+        self.state = PublishedVectorDropState::Destroyed;
+        Ok(())
+    }
+
+    pub fn validate_destroyed_state(
+        &self,
+        provenance: &OwnershipProvenance,
+        frame: &OwnershipFrame,
+    ) -> Result<(), PublishedVectorDropError> {
+        if self.state != PublishedVectorDropState::Destroyed
+            || !self.vector_owned.is_empty()
+            || !self.environment_pointer_bits.is_empty()
+        {
+            return Err(PublishedVectorDropError::WrongVectorState);
+        }
+        if active_interior_borrow_count(provenance, frame, self.owner_atom)? != 0 {
+            return Err(PublishedVectorDropError::StaleBorrowMetadata);
+        }
+        if !matches!(
+            frame.state(self.owner_atom),
+            Ok(OwnershipAtomState::Consumed {
+                site: OwnershipUseSite::PublishedVectorDrop { .. }
+            })
+        ) {
+            return Err(PublishedVectorDropError::NonUniqueVectorOwnership);
+        }
+        let cleanup = frame
+            .active_cleanup
+            .expand()
+            .and_then(|cleanup| provenance.cleanup_plans.entries.get(cleanup))
+            .ok_or(PublishedVectorDropError::VectorOwnerCleanupMismatch)?;
+        if cleanup
+            .actions
+            .contains(&CleanupAction::ReleaseAtom(self.owner_atom))
+        {
+            return Err(PublishedVectorDropError::VectorOwnerCleanupMismatch);
+        }
+        Ok(())
+    }
+}
+
+fn build_published_vector_drop_instructions(
+    descriptor: &PublishedVectorDropDescriptor,
+    ownership: &[VectorManagedDestinationOwnership],
+) -> Result<Box<[PublishedVectorDropInstruction]>, PublishedVectorDropError> {
+    preflight_published_vector_drop_address_domain(descriptor)?;
+    if ownership.len() != descriptor.element_count as usize {
+        return Err(PublishedVectorDropError::ManagedPayloadShapeMismatch);
+    }
+    let instruction_count = ownership
+        .len()
+        .checked_mul(descriptor.managed_components.len())
+        .and_then(|count| count.checked_mul(2))
+        .and_then(|count| count.checked_add(1))
+        .ok_or(PublishedVectorDropDescriptorError::PublishedVectorAddressOverflow)?;
+    let mut instructions = Vec::with_capacity(instruction_count);
+    for (index, owned) in ownership.iter().enumerate() {
+        if owned.index as usize != index {
+            return Err(PublishedVectorDropError::InvalidDropInstructionPlan);
+        }
+        let element_base = descriptor
+            .payload_offset
+            .checked_add(
+                u64::try_from(index)
+                    .map_err(|_| {
+                        PublishedVectorDropDescriptorError::PublishedVectorAddressOverflow
+                    })?
+                    .checked_mul(u64::from(descriptor.element_stride))
+                    .ok_or(PublishedVectorDropDescriptorError::PublishedVectorAddressOverflow)?,
+            )
+            .ok_or(PublishedVectorDropDescriptorError::PublishedVectorAddressOverflow)?;
+        for component in &descriptor.managed_components {
+            let address_offset = element_base
+                .checked_add(u64::from(component.physical_offset))
+                .ok_or(PublishedVectorDropDescriptorError::PublishedVectorAddressOverflow)?;
+            instructions.push(PublishedVectorDropInstruction::LoadManagedComponent {
+                element_index: owned.index,
+                component_ordinal: component.canonical_ordinal,
+                address_offset,
+                machine_type: component.machine_type,
+                load_size: component.component_size,
+                proven_alignment: component.required_alignment,
+            });
+            instructions.push(PublishedVectorDropInstruction::ReleaseManagedComponent {
+                element_index: owned.index,
+                component_ordinal: component.canonical_ordinal,
+                vector_child: owned.vector_child,
+                source_atom: owned.source_atom,
+                drop_operation: component.drop_operation,
+            });
+        }
+    }
+    instructions.push(PublishedVectorDropInstruction::FreeAllocation {
+        allocation_size: descriptor.allocation_size,
+        allocation_alignment: descriptor.allocation_alignment,
+    });
+    Ok(instructions.into_boxed_slice())
+}
+
+pub fn validate_published_vector_drop_instructions(
+    instructions: &[PublishedVectorDropInstruction],
+    descriptor: &PublishedVectorDropDescriptor,
+    ownership: &[VectorManagedDestinationOwnership],
+) -> Result<(), PublishedVectorDropError> {
+    let expected = build_published_vector_drop_instructions_unchecked(descriptor, ownership)?;
+    if instructions != expected.as_ref() {
+        return Err(PublishedVectorDropError::InvalidDropInstructionPlan);
+    }
+    Ok(())
+}
+
+fn build_published_vector_drop_instructions_unchecked(
+    descriptor: &PublishedVectorDropDescriptor,
+    ownership: &[VectorManagedDestinationOwnership],
+) -> Result<Box<[PublishedVectorDropInstruction]>, PublishedVectorDropError> {
+    // Kept separate so validation reconstructs rather than trusting a stored
+    // instruction stream. It performs only preflight arithmetic.
+    build_published_vector_drop_instructions(descriptor, ownership)
+}
+
+fn active_interior_borrow_count(
+    provenance: &OwnershipProvenance,
+    frame: &OwnershipFrame,
+    owner: OwnershipAtomId,
+) -> Result<u32, PublishedVectorDropError> {
+    let mut count = 0_u32;
+    for (atom, data) in provenance.atoms.iter() {
+        let OwnershipAtomOrigin::Borrowed { region } = data.origin else {
+            continue;
+        };
+        if !matches!(frame.state(atom), Ok(OwnershipAtomState::Borrowed { .. })) {
+            continue;
+        }
+        if borrow_region_is_rooted_at(provenance, region, owner)? {
+            count = count
+                .checked_add(1)
+                .ok_or(PublishedVectorDropError::LiveInteriorBorrow)?;
+        }
+    }
+    Ok(count)
+}
+
+fn borrow_region_is_rooted_at(
+    provenance: &OwnershipProvenance,
+    mut region: BorrowRegionId,
+    owner: OwnershipAtomId,
+) -> Result<bool, PublishedVectorDropError> {
+    loop {
+        let record = provenance
+            .regions
+            .get(region)
+            .ok_or(ProvenanceError::UnknownRegion(region))?;
+        if record.root == BorrowRoot::OwnedAtom(owner) {
+            return Ok(true);
+        }
+        let Some(parent) = record.parent.expand() else {
+            return Ok(false);
+        };
+        region = parent;
     }
 }
 
@@ -1613,7 +2472,15 @@ mod tests {
         length: u32,
         shared_environment_value: bool,
     ) -> ManagedConstructionFixture {
-        let callable = callable_fixture(0);
+        managed_construction_fixture_with_unrelated(length, shared_environment_value, 0)
+    }
+
+    fn managed_construction_fixture_with_unrelated(
+        length: u32,
+        shared_environment_value: bool,
+        unrelated: u32,
+    ) -> ManagedConstructionFixture {
+        let callable = callable_fixture(unrelated);
         let descriptor = TraversalDescriptor {
             id: TraversalDescriptorId(41),
             physical_component_count: callable.layout.components.len() as u16,
@@ -1701,6 +2568,88 @@ mod tests {
                 )
                 .unwrap();
         }
+    }
+
+    struct PublishedDropFixture {
+        callable: CallableFixture,
+        provenance: OwnershipProvenance,
+        frame: OwnershipFrame,
+        owner: OwnershipAtomId,
+        vector: PublishedManagedVector,
+    }
+
+    fn published_drop_fixture(
+        length: u32,
+        pointer_bits: Box<[u64]>,
+        unrelated: u32,
+    ) -> PublishedDropFixture {
+        let mut construction =
+            managed_construction_fixture_with_unrelated(length, false, unrelated);
+        commit_all(&mut construction);
+        let proof = construction
+            .construction
+            .prepare_publication(
+                construction.descriptor.id,
+                &construction.callable.layout,
+                &construction.callable.plan,
+            )
+            .unwrap();
+        construction.construction.publish(proof).unwrap();
+        let owner = construction.provenance.create_owned_atom(
+            construction.callable.representation,
+            OwnershipAtomSource::CallResult,
+        );
+        let OwnershipAtomOrigin::Owned { token, .. } = construction.provenance.atoms[owner].origin
+        else {
+            unreachable!()
+        };
+        construction.frame.states[owner] = Some(OwnershipAtomState::Owned { token });
+        construction.frame.active_cleanup = Some(
+            construction
+                .provenance
+                .cleanup_plans
+                .intern([CleanupAction::ReleaseAtom(owner)]),
+        )
+        .into();
+        let vector = construction
+            .construction
+            .into_published_managed_vector(
+                owner,
+                pointer_bits,
+                &construction.callable.layout,
+                &construction.callable.plan,
+                &construction.callable.target.layout,
+            )
+            .unwrap();
+        PublishedDropFixture {
+            callable: construction.callable,
+            provenance: construction.provenance,
+            frame: construction.frame,
+            owner,
+            vector,
+        }
+    }
+
+    fn prepare_and_execute_drop(fixture: &mut PublishedDropFixture) {
+        let prepared = fixture
+            .vector
+            .prepare_drop(
+                VectorRootAccess::UniqueOwned,
+                &fixture.callable.layout,
+                &fixture.callable.plan,
+                &fixture.callable.target.layout,
+                &mut fixture.provenance,
+                &fixture.frame,
+            )
+            .unwrap();
+        fixture
+            .vector
+            .execute_drop(prepared, &fixture.provenance, &mut fixture.frame)
+            .unwrap();
+        fixture
+            .vector
+            .validate_destroyed_state(&fixture.provenance, &fixture.frame)
+            .unwrap();
     }
 
     #[test]
@@ -2212,6 +3161,218 @@ mod tests {
         assert_eq!(
             impossible.validate_abstract_state(),
             Err(ManagedVectorAbstractStateError::PrefixOwnershipMismatch)
+        );
+    }
+
+    #[test]
+    fn published_vector_drop_descriptor_is_classifier_derived_and_complete() {
+        let fixture = published_drop_fixture(2, Box::new([0x1000, 0x2000]), 0);
+        let descriptor = fixture.vector.descriptor();
+        assert_eq!(descriptor.element_count, 2);
+        assert_eq!(descriptor.element_stride, fixture.callable.layout.stride);
+        assert_eq!(
+            descriptor.element_layout_fingerprint,
+            fixture.callable.layout.stable_fingerprint
+        );
+        assert_eq!(
+            descriptor.ownership_plan_fingerprint,
+            fixture.callable.plan.stable_fingerprint
+        );
+        assert_eq!(descriptor.managed_components.len(), 1);
+        let component = &descriptor.managed_components[0];
+        assert_eq!(component.semantic_path.as_ref(), [1]);
+        assert_eq!(component.machine_type, LirType::EnvironmentRef);
+        assert_eq!(
+            component.component_size,
+            fixture.callable.target.layout.pointer_size
+        );
+        assert_eq!(
+            component.required_alignment,
+            fixture.callable.target.layout.pointer_alignment
+        );
+        assert!(
+            !descriptor
+                .managed_components
+                .iter()
+                .any(|candidate| candidate.machine_type == LirType::FunctionRef)
+        );
+        validate_published_vector_drop_descriptor(
+            descriptor,
+            &fixture.callable.layout,
+            &fixture.callable.plan,
+            &fixture.callable.target.layout,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn empty_published_vector_drops_with_one_free_and_zero_releases() {
+        let mut fixture = published_drop_fixture(0, Box::new([]), 0);
+        prepare_and_execute_drop(&mut fixture);
+        assert_eq!(fixture.vector.state(), PublishedVectorDropState::Destroyed);
+        assert_eq!(
+            fixture.vector.events(),
+            &[PublishedVectorDropInstruction::FreeAllocation {
+                allocation_size: fixture.vector.descriptor().allocation_size,
+                allocation_alignment: fixture.vector.descriptor().allocation_alignment,
+            }]
+        );
+        assert!(matches!(
+            fixture.frame.state(fixture.owner).unwrap(),
+            OwnershipAtomState::Consumed {
+                site: OwnershipUseSite::PublishedVectorDrop { .. }
+            }
+        ));
+    }
+
+    #[test]
+    fn one_published_callable_releases_only_environment_then_frees() {
+        let mut fixture = published_drop_fixture(1, Box::new([0xfeed_beef]), 0);
+        let expected_child = fixture.vector.vector_owned()[0].vector_child;
+        let expected_source = fixture.vector.vector_owned()[0].source_atom;
+        let descriptor = fixture.vector.descriptor().clone();
+        prepare_and_execute_drop(&mut fixture);
+        assert_eq!(fixture.vector.events().len(), 3);
+        assert!(matches!(
+            fixture.vector.events()[0],
+            PublishedVectorDropInstruction::LoadManagedComponent {
+                element_index: 0,
+                component_ordinal: 0,
+                address_offset,
+                machine_type: LirType::EnvironmentRef,
+                load_size,
+                proven_alignment,
+            } if address_offset == descriptor.payload_offset
+                + u64::from(descriptor.managed_components[0].physical_offset)
+                && load_size == descriptor.managed_components[0].component_size
+                && proven_alignment == descriptor.managed_components[0].required_alignment
+        ));
+        assert!(matches!(
+            fixture.vector.events()[1],
+            PublishedVectorDropInstruction::ReleaseManagedComponent {
+                element_index: 0,
+                component_ordinal: 0,
+                vector_child,
+                source_atom,
+                drop_operation: ManagedElementDropOperationIdentity::ReleaseOwnedEnvironmentV1,
+            } if vector_child == expected_child && source_atom == expected_source
+        ));
+        assert!(matches!(
+            fixture.vector.events()[2],
+            PublishedVectorDropInstruction::FreeAllocation { .. }
+        ));
+    }
+
+    #[test]
+    fn published_drop_walks_elements_and_components_in_canonical_order() {
+        let mut fixture = published_drop_fixture(3, Box::new([11, 22, 33]), 0);
+        let expected_children = fixture
+            .vector
+            .vector_owned()
+            .iter()
+            .map(|owned| owned.vector_child)
+            .collect::<Vec<_>>();
+        prepare_and_execute_drop(&mut fixture);
+        let releases = fixture
+            .vector
+            .events()
+            .iter()
+            .filter_map(|event| match event {
+                PublishedVectorDropInstruction::ReleaseManagedComponent {
+                    element_index,
+                    component_ordinal,
+                    vector_child,
+                    ..
+                } => Some((*element_index, *component_ordinal, *vector_child)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            releases,
+            vec![
+                (0, 0, expected_children[0]),
+                (1, 0, expected_children[1]),
+                (2, 0, expected_children[2]),
+            ]
+        );
+        assert_eq!(
+            fixture
+                .vector
+                .events()
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    PublishedVectorDropInstruction::FreeAllocation { .. }
+                ))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn equal_environment_pointer_bits_keep_distinct_release_obligations() {
+        let mut fixture = published_drop_fixture(2, Box::new([0x1234, 0x1234]), 0);
+        assert_eq!(fixture.vector.environment_pointer_bits(), [0x1234, 0x1234]);
+        let owned = fixture.vector.vector_owned();
+        assert_ne!(owned[0].source_atom, owned[1].source_atom);
+        assert_ne!(owned[0].vector_child, owned[1].vector_child);
+        prepare_and_execute_drop(&mut fixture);
+        let children = fixture
+            .vector
+            .events()
+            .iter()
+            .filter_map(|event| match event {
+                PublishedVectorDropInstruction::ReleaseManagedComponent {
+                    vector_child, ..
+                } => Some(*vector_child),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(children.len(), 2);
+        assert_ne!(children[0], children[1]);
+    }
+
+    #[test]
+    fn published_drop_identity_is_stable_across_isolated_local_arenas() {
+        let first = published_drop_fixture(2, Box::new([1, 2]), 0);
+        let second = published_drop_fixture(2, Box::new([1, 2]), 5);
+        assert_ne!(
+            first.callable.representation,
+            second.callable.representation
+        );
+        assert_ne!(
+            first.callable.semantic_structure,
+            second.callable.semantic_structure
+        );
+        assert_eq!(
+            first.vector.descriptor().canonical_encoding,
+            second.vector.descriptor().canonical_encoding
+        );
+        assert_eq!(
+            first.vector.descriptor().stable_fingerprint,
+            second.vector.descriptor().stable_fingerprint
+        );
+        assert_eq!(
+            first.vector.descriptor().drop_glue_identity,
+            second.vector.descriptor().drop_glue_identity
+        );
+        assert_eq!(
+            first.vector.descriptor().managed_components,
+            second.vector.descriptor().managed_components
+        );
+    }
+
+    #[test]
+    fn published_drop_descriptor_cache_fails_closed_on_digest_collision() {
+        let fixture = published_drop_fixture(1, Box::new([7]), 0);
+        let first = fixture.vector.descriptor().clone();
+        let mut collision = first.clone();
+        collision.canonical_encoding[0] ^= 0xff;
+        let mut cache = PublishedVectorDropDescriptorCache::default();
+        cache.intern(first).unwrap();
+        assert_eq!(
+            cache.intern(collision).unwrap_err(),
+            PublishedVectorDropDescriptorError::StableHashCollision
         );
     }
 
