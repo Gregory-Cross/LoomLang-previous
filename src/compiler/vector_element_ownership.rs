@@ -5,18 +5,24 @@
 //! authorities are borrowed for validation rather than duplicated here.
 
 use crate::compiler::heap_traversal::{
-    HeapTraversalDestinationState, InitializedPrefixId, RawTraversalDestinationId,
+    AtomicTraversalElement, HeapTraversalCapabilityError, HeapTraversalConstruction,
+    HeapTraversalDestinationState, InitializedPrefixId, NormalizedTraversalEvent,
+    RawInitializationDebugPolicy, RawTraversalDestinationId, TraversalDescriptor,
+    TraversalDescriptorId, TraversalElementOwnershipAction,
 };
 use crate::compiler::optimizer_fingerprint::{StableCandidateFingerprint, StableHashWriter};
+use crate::compiler::target_layout::TargetDataLayout;
 use crate::compiler::vector_element_layout::{
-    CheckedVectorAllocation, StableVectorElementLayoutFingerprint, VectorElementLayout,
-    VectorElementLayoutError, VectorElementOwnershipProfile, checked_vector_element_address,
-    lir_type_tag,
+    CheckedVectorAllocation, StableVectorElementLayoutFingerprint, VECTOR_RUNTIME_HEADER_BYTES,
+    VectorElementLayout, VectorElementLayoutError, VectorElementOwnershipProfile,
+    checked_vector_allocation, checked_vector_element_address, lir_type_tag,
+    maximum_safe_allocation_bytes,
 };
 use crate::lir::ids::{OwnershipAtomId, ValueBundleId};
 use crate::lir::module::{OwnershipClass, RepresentationTable};
 use crate::lir::provenance::{
-    CleanupAction, OwnershipAtomState, OwnershipFrame, OwnershipProvenance,
+    CleanupAction, OwnershipAtomState, OwnershipFrame, OwnershipProvenance, OwnershipUseSite,
+    ProvenanceError,
 };
 use crate::lir::types::LirType;
 use std::collections::HashMap;
@@ -275,6 +281,180 @@ fn push_fingerprint(bytes: &mut Vec<u8>, fingerprint: StableCandidateFingerprint
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ManagedVectorAllocationError {
+    #[error("managed vector elements must have a fixed nonzero direct stride")]
+    InvalidManagedElementLayout,
+    #[error("the vector allocation alignment is invalid")]
+    InvalidVectorAllocationAlignment,
+    #[error("the vector payload size overflowed")]
+    VectorPayloadSizeOverflow,
+    #[error("the aligned vector payload offset overflowed")]
+    VectorPayloadOffsetOverflow,
+    #[error("the complete vector allocation size overflowed")]
+    VectorAllocationSizeOverflow,
+    #[error("the complete vector allocation exceeds the target addressable object limit")]
+    VectorAllocationExceedsTargetLimit,
+    #[error("the complete vector allocation exceeds the allocator object limit")]
+    VectorAllocationExceedsAllocatorLimit,
+    #[error("the selected target has no supported allocation address width")]
+    UnsupportedTargetAddressWidth,
+}
+
+/// Implements `impl:COLL-VECTOR-MANAGED-ALLOCATION-PROOF`.
+/// Validates `impl:COLL-VECTOR-MANAGED-ALLOCATION-PROOF-VALIDATOR`.
+pub fn checked_managed_vector_allocation(
+    length: u64,
+    layout: &VectorElementLayout,
+    target: &TargetDataLayout,
+    allocator_maximum_bytes: u64,
+) -> Result<CheckedVectorAllocation, ManagedVectorAllocationError> {
+    if layout.stride == 0
+        || layout.size == 0
+        || !matches!(
+            layout.ownership,
+            VectorElementOwnershipProfile::ManagedDirect { .. }
+        )
+    {
+        return Err(ManagedVectorAllocationError::InvalidManagedElementLayout);
+    }
+    let allocation_alignment = u64::from(target.pointer_alignment.max(layout.alignment));
+    if allocation_alignment == 0 || !allocation_alignment.is_power_of_two() {
+        return Err(ManagedVectorAllocationError::InvalidVectorAllocationAlignment);
+    }
+    let payload_offset = checked_align_up_allocation(
+        VECTOR_RUNTIME_HEADER_BYTES,
+        allocation_alignment,
+        ManagedVectorAllocationError::VectorPayloadOffsetOverflow,
+    )?;
+    let payload_bytes = length
+        .checked_mul(u64::from(layout.stride))
+        .ok_or(ManagedVectorAllocationError::VectorPayloadSizeOverflow)?;
+    let body_end = payload_offset
+        .checked_add(payload_bytes)
+        .ok_or(ManagedVectorAllocationError::VectorAllocationSizeOverflow)?;
+    let allocation_bytes = checked_align_up_allocation(
+        body_end,
+        allocation_alignment,
+        ManagedVectorAllocationError::VectorAllocationSizeOverflow,
+    )?;
+    let maximum_bytes = maximum_safe_allocation_bytes(target).map_err(|error| match error {
+        VectorElementLayoutError::UnsupportedTargetAddressWidth => {
+            ManagedVectorAllocationError::UnsupportedTargetAddressWidth
+        }
+        _ => ManagedVectorAllocationError::VectorAllocationExceedsTargetLimit,
+    })?;
+    if allocation_bytes > maximum_bytes {
+        return Err(ManagedVectorAllocationError::VectorAllocationExceedsTargetLimit);
+    }
+    if allocation_bytes > allocator_maximum_bytes {
+        return Err(ManagedVectorAllocationError::VectorAllocationExceedsAllocatorLimit);
+    }
+    let allocation = checked_vector_allocation(length, layout, target)
+        .map_err(|_| ManagedVectorAllocationError::VectorAllocationExceedsTargetLimit)?;
+    debug_assert_eq!(allocation.payload_offset, payload_offset);
+    debug_assert_eq!(allocation.payload_bytes, payload_bytes);
+    debug_assert_eq!(allocation.allocation_alignment, allocation_alignment);
+    debug_assert_eq!(allocation.allocation_bytes, allocation_bytes);
+    Ok(allocation)
+}
+
+fn checked_align_up_allocation(
+    value: u64,
+    alignment: u64,
+    overflow: ManagedVectorAllocationError,
+) -> Result<u64, ManagedVectorAllocationError> {
+    value
+        .checked_add(alignment - 1)
+        .map(|candidate| candidate & !(alignment - 1))
+        .ok_or(overflow)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManagedVectorComponentStore {
+    pub semantic_path: Box<[u16]>,
+    pub source_value: crate::lir::ids::ValueId,
+    pub destination_offset: u64,
+    pub machine_type: LirType,
+    pub proven_alignment: u32,
+    pub managed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ManagedVectorCommitStep {
+    Store(ManagedVectorComponentStore),
+    PublishInitializedPrefix {
+        prior: InitializedPrefixId,
+        published: InitializedPrefixId,
+    },
+}
+
+/// The only V2.3B lowering form for the infallible physical commit region.
+/// Its closed step enum cannot express allocation, validation, callbacks,
+/// retain/release, cleanup edges, or recoverable control flow.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManagedVectorCommitRegion {
+    pub steps: Box<[ManagedVectorCommitStep]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ManagedVectorCommitRegionError {
+    #[error("the commit region does not contain exactly the classified component stores")]
+    ComponentStoreShapeMismatch,
+    #[error("a commit store does not use its classifier-derived path, offset, type, or alignment")]
+    ComponentStoreContractMismatch,
+    #[error("the commit region must publish the prefix exactly once and last")]
+    PrefixPublicationShapeMismatch,
+}
+
+/// Validates `impl:COLL-VECTOR-MANAGED-COMMIT-REGION-VALIDATOR`.
+pub fn validate_managed_vector_commit_region(
+    region: &ManagedVectorCommitRegion,
+    index: u32,
+    length: u64,
+    allocation: CheckedVectorAllocation,
+    layout: &VectorElementLayout,
+    plan: &VectorElementOwnershipPlan,
+    prior: InitializedPrefixId,
+    published: InitializedPrefixId,
+) -> Result<(), ManagedVectorCommitRegionError> {
+    if region.steps.len() != layout.components.len() + 1 {
+        return Err(ManagedVectorCommitRegionError::ComponentStoreShapeMismatch);
+    }
+    let addresses = checked_vector_element_address(u64::from(index), length, layout, allocation)
+        .map_err(|_| ManagedVectorCommitRegionError::ComponentStoreContractMismatch)?;
+    for (component_index, (step, component)) in region
+        .steps
+        .iter()
+        .take(layout.components.len())
+        .zip(layout.components.iter())
+        .enumerate()
+    {
+        let ManagedVectorCommitStep::Store(store) = step else {
+            return Err(ManagedVectorCommitRegionError::ComponentStoreShapeMismatch);
+        };
+        let managed = plan
+            .managed_components
+            .iter()
+            .any(|candidate| candidate.semantic_path.as_ref() == component.path.as_slice());
+        if store.semantic_path.as_ref() != component.path.as_slice()
+            || store.destination_offset != addresses.component_offsets[component_index]
+            || store.machine_type != component.ty
+            || store.proven_alignment != component.alignment
+            || store.managed != managed
+        {
+            return Err(ManagedVectorCommitRegionError::ComponentStoreContractMismatch);
+        }
+    }
+    match region.steps.last() {
+        Some(ManagedVectorCommitStep::PublishInitializedPrefix {
+            prior: actual_prior,
+            published: actual_published,
+        }) if *actual_prior == prior && *actual_published == published => Ok(()),
+        _ => Err(ManagedVectorCommitRegionError::PrefixPublicationShapeMismatch),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrepareVectorElementCommit {
     pub destination: RawTraversalDestinationId,
@@ -309,6 +489,7 @@ pub struct PreparedVectorElementCommit {
     prior_prefix: InitializedPrefixId,
     published_prefix: InitializedPrefixId,
     ownership_plan: StableVectorElementOwnershipPlanFingerprint,
+    region: ManagedVectorCommitRegion,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -320,6 +501,7 @@ pub struct CommitVectorElement {
     pub ownership_plan: StableVectorElementOwnershipPlanFingerprint,
     pub prior_initialized_prefix: InitializedPrefixId,
     pub published_initialized_prefix: InitializedPrefixId,
+    pub region: ManagedVectorCommitRegion,
 }
 
 impl PreparedVectorElementCommit {
@@ -334,6 +516,7 @@ impl PreparedVectorElementCommit {
             ownership_plan: self.ownership_plan,
             prior_initialized_prefix: self.prior_prefix,
             published_initialized_prefix: self.published_prefix,
+            region: self.region,
         }
     }
 
@@ -476,12 +659,409 @@ pub fn prepare_vector_element_commit(
     let published_prefix = prefix
         .checked_add(1)
         .ok_or(PrepareVectorElementCommitError::PrefixOverflow)?;
+    if bundle.values.len() != layout.components.len() {
+        return Err(PrepareVectorElementCommitError::SourceRepresentationMismatch);
+    }
+    let stores = layout
+        .components
+        .iter()
+        .zip(bundle.values.iter().copied())
+        .enumerate()
+        .map(|(component_index, (component, source_value))| {
+            ManagedVectorCommitStep::Store(ManagedVectorComponentStore {
+                semantic_path: component.path.iter().copied().collect(),
+                source_value,
+                destination_offset: addresses.component_offsets[component_index],
+                machine_type: component.ty,
+                proven_alignment: component.alignment,
+                managed: plan
+                    .managed_components
+                    .iter()
+                    .any(|managed| managed.semantic_path.as_ref() == component.path.as_slice()),
+            })
+        })
+        .chain(std::iter::once(
+            ManagedVectorCommitStep::PublishInitializedPrefix {
+                prior: InitializedPrefixId(prefix),
+                published: InitializedPrefixId(published_prefix),
+            },
+        ))
+        .collect();
     Ok(PreparedVectorElementCommit {
         request,
         prior_prefix: InitializedPrefixId(prefix),
         published_prefix: InitializedPrefixId(published_prefix),
         ownership_plan: plan.stable_fingerprint,
+        region: ManagedVectorCommitRegion { steps: stores },
     })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VectorManagedDestinationOwnership {
+    pub index: u32,
+    pub source_atom: OwnershipAtomId,
+    pub vector_child: u64,
+    pub managed_component_path: Box<[u16]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManagedVectorObserver {
+    OrdinaryVectorConsumer,
+    ReturnValue,
+    CallArgument,
+    NativeArtifactHandle,
+    BorrowProjection,
+    PublishedVectorDrop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ManagedVectorObserverError {
+    #[error("raw or initializing managed vector storage cannot be observed")]
+    UnpublishedVectorStorage,
+    #[error("destroyed managed vector storage cannot be observed")]
+    DestroyedVectorStorage,
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ManagedVectorConstructionError {
+    #[error(transparent)]
+    Allocation(#[from] ManagedVectorAllocationError),
+    #[error(transparent)]
+    Capability(#[from] HeapTraversalCapabilityError),
+    #[error(transparent)]
+    Preparation(#[from] PrepareVectorElementCommitError),
+    #[error(transparent)]
+    CommitRegion(#[from] ManagedVectorCommitRegionError),
+    #[error(transparent)]
+    Provenance(#[from] ProvenanceError),
+    #[error("managed vector capacity does not fit the strict-prefix capability")]
+    CapacityOverflow,
+    #[error("the traversal descriptor does not match the managed element layout")]
+    DescriptorMismatch,
+    #[error("the construction, layout, and ownership plan identities disagree")]
+    LayoutOrPlanMismatch,
+    #[error("the prepared commit token is stale or names another construction")]
+    StalePreparedCommit,
+    #[error("the source cleanup obligation is not exact at the commit boundary")]
+    SourceCleanupObligationMismatch,
+    #[error("V2.3B requires exactly one managed source atom per element")]
+    ManagedSourceShapeMismatch,
+    #[error("the final publication proof is stale or belongs to another vector")]
+    StalePublicationProof,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct PreparedManagedVectorPublication {
+    destination: RawTraversalDestinationId,
+    descriptor: TraversalDescriptorId,
+    length: u32,
+    layout: StableVectorElementLayoutFingerprint,
+    ownership_plan: StableVectorElementOwnershipPlanFingerprint,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManagedVectorConstruction {
+    length: u32,
+    allocation: CheckedVectorAllocation,
+    descriptor: TraversalDescriptorId,
+    layout: StableVectorElementLayoutFingerprint,
+    ownership_plan: StableVectorElementOwnershipPlanFingerprint,
+    heap: HeapTraversalConstruction,
+    vector_owned: Vec<VectorManagedDestinationOwnership>,
+    commit_regions: Vec<ManagedVectorCommitRegion>,
+}
+
+impl ManagedVectorConstruction {
+    /// Implements `impl:COLL-VECTOR-MANAGED-CONSTRUCTION`.
+    /// Validates `impl:COLL-VECTOR-MANAGED-CONSTRUCTION-VALIDATOR`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn allocate(
+        descriptor: TraversalDescriptor,
+        destination: RawTraversalDestinationId,
+        length: u64,
+        allocation_succeeded: bool,
+        allocator_maximum_bytes: u64,
+        debug_policy: RawInitializationDebugPolicy,
+        layout: &VectorElementLayout,
+        plan: &VectorElementOwnershipPlan,
+        target: &TargetDataLayout,
+    ) -> Result<Self, ManagedVectorConstructionError> {
+        if plan.element_layout_fingerprint != layout.stable_fingerprint {
+            return Err(ManagedVectorConstructionError::LayoutOrPlanMismatch);
+        }
+        let physical_component_count = u16::try_from(layout.components.len())
+            .map_err(|_| ManagedVectorConstructionError::DescriptorMismatch)?;
+        if descriptor.physical_component_count != physical_component_count
+            || descriptor.permits_borrowed_elements
+        {
+            return Err(ManagedVectorConstructionError::DescriptorMismatch);
+        }
+        let length =
+            u32::try_from(length).map_err(|_| ManagedVectorConstructionError::CapacityOverflow)?;
+        let allocation = checked_managed_vector_allocation(
+            u64::from(length),
+            layout,
+            target,
+            allocator_maximum_bytes,
+        )?;
+        let heap = HeapTraversalConstruction::allocate(
+            descriptor,
+            destination,
+            length,
+            allocation_succeeded,
+            debug_policy,
+        )?;
+        Ok(Self {
+            length,
+            allocation,
+            descriptor: descriptor.id,
+            layout: layout.stable_fingerprint,
+            ownership_plan: plan.stable_fingerprint,
+            heap,
+            vector_owned: Vec::new(),
+            commit_regions: Vec::new(),
+        })
+    }
+
+    pub fn state(&self) -> HeapTraversalDestinationState {
+        self.heap.state()
+    }
+
+    pub fn initialized_prefix(&self) -> u32 {
+        self.heap.initialized_prefix()
+    }
+
+    pub fn allocation(&self) -> CheckedVectorAllocation {
+        self.allocation
+    }
+
+    pub fn events(&self) -> &[NormalizedTraversalEvent] {
+        self.heap.events()
+    }
+
+    pub fn consumed_source_atoms(&self) -> &[u64] {
+        self.heap.consumed_source_atoms()
+    }
+
+    pub fn retained_children(&self) -> &[u64] {
+        self.heap.retained_children()
+    }
+
+    pub fn vector_owned(&self) -> &[VectorManagedDestinationOwnership] {
+        &self.vector_owned
+    }
+
+    pub fn commit_regions(&self) -> &[ManagedVectorCommitRegion] {
+        &self.commit_regions
+    }
+
+    pub fn prepare_element(
+        &self,
+        request: PrepareVectorElementCommit,
+        layout: &VectorElementLayout,
+        plan: &VectorElementOwnershipPlan,
+        provenance: &OwnershipProvenance,
+        frame: &OwnershipFrame,
+    ) -> Result<PreparedVectorElementCommit, ManagedVectorConstructionError> {
+        if self.layout != layout.stable_fingerprint
+            || self.ownership_plan != plan.stable_fingerprint
+        {
+            return Err(ManagedVectorConstructionError::LayoutOrPlanMismatch);
+        }
+        Ok(prepare_vector_element_commit(
+            request,
+            self.heap.state(),
+            u64::from(self.length),
+            self.allocation,
+            layout,
+            plan,
+            provenance,
+            frame,
+        )?)
+    }
+
+    /// Applies stores, prefix publication, source consumption, and cleanup
+    /// replacement as one clone-validate-replace semantic transition.
+    pub fn commit_element(
+        &mut self,
+        commit: CommitVectorElement,
+        layout: &VectorElementLayout,
+        plan: &VectorElementOwnershipPlan,
+        provenance: &mut OwnershipProvenance,
+        frame: &mut OwnershipFrame,
+    ) -> Result<(), ManagedVectorConstructionError> {
+        let destination = match self.heap.state() {
+            HeapTraversalDestinationState::Raw { destination, .. }
+            | HeapTraversalDestinationState::Initializing { destination, .. } => destination,
+            _ => return Err(ManagedVectorConstructionError::StalePreparedCommit),
+        };
+        if commit.destination != destination
+            || commit.index != self.heap.initialized_prefix()
+            || commit.prior_initialized_prefix.0 != self.heap.initialized_prefix()
+            || commit.published_initialized_prefix.0
+                != self
+                    .heap
+                    .initialized_prefix()
+                    .checked_add(1)
+                    .ok_or(ManagedVectorConstructionError::StalePreparedCommit)?
+            || commit.ownership_plan != self.ownership_plan
+            || layout.stable_fingerprint != self.layout
+            || plan.stable_fingerprint != self.ownership_plan
+        {
+            return Err(ManagedVectorConstructionError::StalePreparedCommit);
+        }
+        if commit.source_atoms.len() != 1 || plan.managed_components.len() != 1 {
+            return Err(ManagedVectorConstructionError::ManagedSourceShapeMismatch);
+        }
+        validate_managed_vector_commit_region(
+            &commit.region,
+            commit.index,
+            u64::from(self.length),
+            self.allocation,
+            layout,
+            plan,
+            commit.prior_initialized_prefix,
+            commit.published_initialized_prefix,
+        )?;
+
+        let source_atom = commit.source_atoms[0];
+        let cleanup_id = frame
+            .active_cleanup
+            .expand()
+            .ok_or(ManagedVectorConstructionError::SourceCleanupObligationMismatch)?;
+        let cleanup = provenance
+            .cleanup_plans
+            .entries
+            .get(cleanup_id)
+            .ok_or(ManagedVectorConstructionError::SourceCleanupObligationMismatch)?;
+        if cleanup
+            .actions
+            .iter()
+            .filter(|action| **action == CleanupAction::ReleaseAtom(source_atom))
+            .count()
+            != 1
+        {
+            return Err(ManagedVectorConstructionError::SourceCleanupObligationMismatch);
+        }
+        let remaining_cleanup = cleanup
+            .actions
+            .iter()
+            .copied()
+            .filter(|action| *action != CleanupAction::ReleaseAtom(source_atom))
+            .collect::<Vec<_>>();
+
+        let vector_child = (u64::from(destination.0) << 32) | u64::from(commit.index);
+        let mut next_heap = self.heap.clone();
+        next_heap.initialize_element(
+            commit.index,
+            AtomicTraversalElement {
+                physical_component_count: u16::try_from(layout.components.len())
+                    .map_err(|_| ManagedVectorConstructionError::DescriptorMismatch)?,
+                ownership: TraversalElementOwnershipAction::Move {
+                    source_atom: u64::from(source_atom.as_u32()),
+                    child: vector_child,
+                },
+                may_fail_after_first_store: false,
+            },
+        )?;
+        let mut next_frame = frame.clone();
+        next_frame.consume(
+            source_atom,
+            OwnershipUseSite::VectorElementCommit {
+                destination,
+                index: commit.index,
+            },
+        )?;
+        let replacement_cleanup = provenance.cleanup_plans.intern(remaining_cleanup);
+        next_frame.active_cleanup = Some(replacement_cleanup).into();
+
+        self.heap = next_heap;
+        *frame = next_frame;
+        self.vector_owned.push(VectorManagedDestinationOwnership {
+            index: commit.index,
+            source_atom,
+            vector_child,
+            managed_component_path: plan.managed_components[0].semantic_path.clone(),
+        });
+        self.commit_regions.push(commit.region);
+        debug_assert_eq!(
+            self.vector_owned.len(),
+            self.heap.initialized_prefix() as usize
+        );
+        Ok(())
+    }
+
+    pub fn prepare_publication(
+        &self,
+        descriptor: TraversalDescriptorId,
+        layout: &VectorElementLayout,
+        plan: &VectorElementOwnershipPlan,
+    ) -> Result<PreparedManagedVectorPublication, ManagedVectorConstructionError> {
+        if descriptor != self.descriptor
+            || layout.stable_fingerprint != self.layout
+            || plan.stable_fingerprint != self.ownership_plan
+            || self.heap.initialized_prefix() != self.length
+            || !matches!(
+                self.heap.state(),
+                HeapTraversalDestinationState::Raw { .. }
+                    | HeapTraversalDestinationState::Initializing { .. }
+            )
+        {
+            return Err(ManagedVectorConstructionError::StalePublicationProof);
+        }
+        let destination = match self.heap.state() {
+            HeapTraversalDestinationState::Raw { destination, .. }
+            | HeapTraversalDestinationState::Initializing { destination, .. } => destination,
+            _ => unreachable!(),
+        };
+        Ok(PreparedManagedVectorPublication {
+            destination,
+            descriptor,
+            length: self.length,
+            layout: self.layout,
+            ownership_plan: self.ownership_plan,
+        })
+    }
+
+    pub fn publish(
+        &mut self,
+        proof: PreparedManagedVectorPublication,
+    ) -> Result<(), ManagedVectorConstructionError> {
+        let destination = match self.heap.state() {
+            HeapTraversalDestinationState::Raw { destination, .. }
+            | HeapTraversalDestinationState::Initializing { destination, .. } => destination,
+            _ => return Err(ManagedVectorConstructionError::StalePublicationProof),
+        };
+        if proof.destination != destination
+            || proof.descriptor != self.descriptor
+            || proof.length != self.length
+            || proof.layout != self.layout
+            || proof.ownership_plan != self.ownership_plan
+            || self.heap.initialized_prefix() != self.length
+        {
+            return Err(ManagedVectorConstructionError::StalePublicationProof);
+        }
+        let mut next_heap = self.heap.clone();
+        next_heap.publish()?;
+        self.heap = next_heap;
+        Ok(())
+    }
+
+    pub fn validate_observer_access(
+        &self,
+        _observer: ManagedVectorObserver,
+    ) -> Result<(), ManagedVectorObserverError> {
+        match self.heap.state() {
+            HeapTraversalDestinationState::Published => Ok(()),
+            HeapTraversalDestinationState::Destroyed => {
+                Err(ManagedVectorObserverError::DestroyedVectorStorage)
+            }
+            HeapTraversalDestinationState::Raw { .. }
+            | HeapTraversalDestinationState::Initializing { .. } => {
+                Err(ManagedVectorObserverError::UnpublishedVectorStorage)
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -935,6 +1515,292 @@ mod tests {
         )
         .unwrap();
         prepared.abandon();
+    }
+
+    struct ManagedConstructionFixture {
+        callable: CallableFixture,
+        provenance: OwnershipProvenance,
+        frame: OwnershipFrame,
+        requests: Vec<PrepareVectorElementCommit>,
+        atoms: Vec<OwnershipAtomId>,
+        construction: ManagedVectorConstruction,
+        descriptor: TraversalDescriptor,
+    }
+
+    fn managed_construction_fixture(
+        length: u32,
+        shared_environment_value: bool,
+    ) -> ManagedConstructionFixture {
+        let callable = callable_fixture(0);
+        let descriptor = TraversalDescriptor {
+            id: TraversalDescriptorId(41),
+            physical_component_count: callable.layout.components.len() as u16,
+            permits_borrowed_elements: false,
+        };
+        let construction = ManagedVectorConstruction::allocate(
+            descriptor,
+            RawTraversalDestinationId(17),
+            u64::from(length),
+            true,
+            u64::MAX,
+            RawInitializationDebugPolicy::Uninitialized,
+            &callable.layout,
+            &callable.plan,
+            &callable.target.layout,
+        )
+        .unwrap();
+        let mut provenance = OwnershipProvenance::new();
+        let mut atoms = Vec::new();
+        let mut requests = Vec::new();
+        for index in 0..length {
+            let atom = provenance.create_owned_atom(
+                callable.representation,
+                OwnershipAtomSource::Parameter(index as u16),
+            );
+            let function = ValueId::from_u32(index * 2);
+            let environment = ValueId::from_u32(if shared_environment_value {
+                900
+            } else {
+                index * 2 + 1
+            });
+            let bundle = provenance.record_bundle_with_field_atoms(
+                smallvec![function, environment],
+                callable.representation,
+                Some(atom),
+                smallvec![None.into(), Some(atom).into()],
+            );
+            atoms.push(atom);
+            requests.push(PrepareVectorElementCommit {
+                destination: RawTraversalDestinationId(17),
+                expected_index: index,
+                source_bundle: bundle,
+                source_atoms: Box::new([atom]),
+                source_layout: callable.layout.stable_fingerprint,
+            });
+        }
+        let mut frame = OwnershipFrame::from_provenance(&provenance);
+        frame.active_cleanup = Some(
+            provenance
+                .cleanup_plans
+                .intern(atoms.iter().copied().map(CleanupAction::ReleaseAtom)),
+        )
+        .into();
+        ManagedConstructionFixture {
+            callable,
+            provenance,
+            frame,
+            requests,
+            atoms,
+            construction,
+            descriptor,
+        }
+    }
+
+    fn commit_all(fixture: &mut ManagedConstructionFixture) {
+        for request in fixture.requests.clone() {
+            let prepared = fixture
+                .construction
+                .prepare_element(
+                    request,
+                    &fixture.callable.layout,
+                    &fixture.callable.plan,
+                    &fixture.provenance,
+                    &fixture.frame,
+                )
+                .unwrap();
+            fixture
+                .construction
+                .commit_element(
+                    prepared.commit(),
+                    &fixture.callable.layout,
+                    &fixture.callable.plan,
+                    &mut fixture.provenance,
+                    &mut fixture.frame,
+                )
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn managed_allocation_proves_complete_header_payload_and_target_limits() {
+        let fixture = callable_fixture(0);
+        let allocation =
+            checked_managed_vector_allocation(3, &fixture.layout, &fixture.target.layout, u64::MAX)
+                .unwrap();
+        assert!(allocation.payload_offset >= VECTOR_RUNTIME_HEADER_BYTES);
+        assert_eq!(
+            allocation.payload_offset % u64::from(fixture.layout.alignment),
+            0
+        );
+        assert_eq!(
+            allocation.payload_bytes,
+            3 * u64::from(fixture.layout.stride)
+        );
+        assert!(
+            allocation.allocation_bytes >= allocation.payload_offset + allocation.payload_bytes
+        );
+        assert_eq!(
+            checked_managed_vector_allocation(
+                3,
+                &fixture.layout,
+                &fixture.target.layout,
+                allocation.allocation_bytes - 1,
+            ),
+            Err(ManagedVectorAllocationError::VectorAllocationExceedsAllocatorLimit)
+        );
+        assert_eq!(
+            checked_managed_vector_allocation(
+                u64::MAX,
+                &fixture.layout,
+                &fixture.target.layout,
+                u64::MAX,
+            ),
+            Err(ManagedVectorAllocationError::VectorPayloadSizeOverflow)
+        );
+    }
+
+    #[test]
+    fn empty_managed_vector_publishes_without_source_ownership() {
+        let mut fixture = managed_construction_fixture(0, false);
+        let proof = fixture
+            .construction
+            .prepare_publication(
+                fixture.descriptor.id,
+                &fixture.callable.layout,
+                &fixture.callable.plan,
+            )
+            .unwrap();
+        fixture.construction.publish(proof).unwrap();
+        assert_eq!(fixture.construction.initialized_prefix(), 0);
+        assert!(fixture.construction.vector_owned().is_empty());
+        assert!(fixture.construction.consumed_source_atoms().is_empty());
+        assert_eq!(
+            fixture.construction.state(),
+            HeapTraversalDestinationState::Published
+        );
+    }
+
+    #[test]
+    fn one_callable_commit_is_store_then_prefix_and_one_atomic_move() {
+        let mut fixture = managed_construction_fixture(1, false);
+        commit_all(&mut fixture);
+        assert_eq!(fixture.construction.initialized_prefix(), 1);
+        assert_eq!(fixture.construction.vector_owned().len(), 1);
+        assert!(fixture.construction.retained_children().is_empty());
+        assert!(matches!(
+            fixture.frame.state(fixture.atoms[0]).unwrap(),
+            OwnershipAtomState::Consumed {
+                site: OwnershipUseSite::VectorElementCommit { index: 0, .. }
+            }
+        ));
+        let region = &fixture.construction.commit_regions()[0];
+        assert_eq!(
+            region.steps.len(),
+            fixture.callable.layout.components.len() + 1
+        );
+        assert!(matches!(
+            region.steps.last(),
+            Some(ManagedVectorCommitStep::PublishInitializedPrefix {
+                prior: InitializedPrefixId(0),
+                published: InitializedPrefixId(1)
+            })
+        ));
+        assert!(region.steps.iter().all(|step| !matches!(
+            step,
+            ManagedVectorCommitStep::Store(store)
+                if store.machine_type == LirType::FunctionRef && store.managed
+        )));
+        assert!(region.steps.iter().any(|step| matches!(
+            step,
+            ManagedVectorCommitStep::Store(store)
+                if store.machine_type == LirType::EnvironmentRef && store.managed
+        )));
+    }
+
+    #[test]
+    fn three_callable_commits_advance_strict_prefix_and_keep_atoms_distinct() {
+        let mut fixture = managed_construction_fixture(3, false);
+        commit_all(&mut fixture);
+        assert_eq!(fixture.construction.initialized_prefix(), 3);
+        assert_eq!(fixture.construction.vector_owned().len(), 3);
+        assert_eq!(
+            fixture
+                .construction
+                .vector_owned()
+                .iter()
+                .map(|owned| owned.index)
+                .collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+        assert!(fixture.atoms.iter().all(|atom| matches!(
+            fixture.frame.state(*atom).unwrap(),
+            OwnershipAtomState::Consumed { .. }
+        )));
+        let proof = fixture
+            .construction
+            .prepare_publication(
+                fixture.descriptor.id,
+                &fixture.callable.layout,
+                &fixture.callable.plan,
+            )
+            .unwrap();
+        fixture.construction.publish(proof).unwrap();
+        assert_eq!(
+            fixture.construction.state(),
+            HeapTraversalDestinationState::Published
+        );
+    }
+
+    #[test]
+    fn equal_environment_values_through_distinct_atoms_never_coalesce() {
+        let mut fixture = managed_construction_fixture(2, true);
+        assert_ne!(fixture.atoms[0], fixture.atoms[1]);
+        let first_bundle = &fixture.provenance.bundles[fixture.requests[0].source_bundle];
+        let second_bundle = &fixture.provenance.bundles[fixture.requests[1].source_bundle];
+        assert_eq!(first_bundle.values[1], second_bundle.values[1]);
+        commit_all(&mut fixture);
+        assert_ne!(
+            fixture.construction.vector_owned()[0].source_atom,
+            fixture.construction.vector_owned()[1].source_atom
+        );
+        assert_ne!(
+            fixture.construction.vector_owned()[0].vector_child,
+            fixture.construction.vector_owned()[1].vector_child
+        );
+    }
+
+    #[test]
+    fn unpublished_managed_vector_rejects_every_observer() {
+        let mut fixture = managed_construction_fixture(1, false);
+        for observer in [
+            ManagedVectorObserver::OrdinaryVectorConsumer,
+            ManagedVectorObserver::ReturnValue,
+            ManagedVectorObserver::CallArgument,
+            ManagedVectorObserver::NativeArtifactHandle,
+            ManagedVectorObserver::BorrowProjection,
+            ManagedVectorObserver::PublishedVectorDrop,
+        ] {
+            assert_eq!(
+                fixture.construction.validate_observer_access(observer),
+                Err(ManagedVectorObserverError::UnpublishedVectorStorage)
+            );
+        }
+        commit_all(&mut fixture);
+        let proof = fixture
+            .construction
+            .prepare_publication(
+                fixture.descriptor.id,
+                &fixture.callable.layout,
+                &fixture.callable.plan,
+            )
+            .unwrap();
+        fixture.construction.publish(proof).unwrap();
+        assert_eq!(
+            fixture
+                .construction
+                .validate_observer_access(ManagedVectorObserver::ReturnValue),
+            Ok(())
+        );
     }
 
     #[test]

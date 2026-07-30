@@ -95,6 +95,10 @@ pub enum OwnershipUseSite {
     Cleanup(CleanupPlanId),
     AggregateDestructure(AggregateConsumeId),
     SumCase(SumConsumeId),
+    VectorElementCommit {
+        destination: crate::compiler::heap_traversal::RawTraversalDestinationId,
+        index: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
