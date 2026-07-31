@@ -691,6 +691,7 @@ pub struct PreparedManagedConsumedMap {
     source_successor_version: u64,
     destination_allocation_proof: PublishedVectorAllocationProof,
     destination_allocation: CheckedVectorMapAllocation,
+    abort_domain: PreparedManagedMapAbortDomain,
 }
 
 #[derive(Debug)]
@@ -851,12 +852,21 @@ pub fn prepare_managed_consumed_map(
         target,
     )
     .map_err(|_| ManagedConsumedMapError::ManagedMapAllocationOverlap)?;
+    let abort_plan = derive_managed_map_abort_plan(plan)?;
+    let abort_domain = prepare_complete_managed_map_abort_domain(
+        plan,
+        &abort_plan,
+        source,
+        &destination_allocation_proof,
+        target,
+    )?;
     Ok(PreparedManagedConsumedMap {
         plan: plan.stable_fingerprint,
         source_snapshot: source.snapshot(),
         source_successor_version,
         destination_allocation_proof,
         destination_allocation,
+        abort_domain,
     })
 }
 
@@ -1286,8 +1296,155 @@ pub struct PreparedManagedMapAbortCleanup {
     source_successor_version: u64,
     prefix: u32,
     length: u32,
-    releases: Box<[PreparedManagedAbortRelease]>,
+    domain: PreparedManagedMapAbortDomain,
     destination_range: AddressRange,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct PreparedManagedMapAbortDomain {
+    releases: Box<[PreparedManagedAbortRelease]>,
+    destination_count: u32,
+    length: u32,
+}
+
+fn prepare_complete_managed_map_abort_domain(
+    plan: &ManagedConsumedVectorMapPlan,
+    abort: &ManagedMapAbortPlan,
+    source: &PublishedManagedMapSource,
+    destination_allocation: &PublishedVectorAllocationProof,
+    target: &SelectedTarget,
+) -> Result<PreparedManagedMapAbortDomain, ManagedConsumedMapError> {
+    validate_managed_map_abort_plan(plan, abort)?;
+    let length = u32::try_from(source.children.len())
+        .map_err(|_| ManagedConsumedMapError::ManagedMapAbortPreflightFailed)?;
+    let destination_count = if matches!(abort, ManagedMapAbortPlan::MoveThrough { .. }) {
+        length
+    } else {
+        0
+    };
+    let capacity = usize::try_from(length)
+        .ok()
+        .and_then(|length| length.checked_add(usize::try_from(destination_count).ok()?))
+        .ok_or(ManagedConsumedMapError::ManagedMapAbortPreflightFailed)?;
+    let mut releases = Vec::with_capacity(capacity);
+    if let ManagedMapAbortPlan::MoveThrough {
+        destination_prefix_drop,
+        ..
+    } = abort
+    {
+        for (index, child) in source.children.iter().enumerate() {
+            releases.push(preflight_abort_release(
+                ManagedAbortReleaseDomain::DestinationPrefix,
+                u32::try_from(index)
+                    .map_err(|_| ManagedConsumedMapError::ManagedMapAbortPreflightFailed)?,
+                destination_atom(child.atom),
+                destination_allocation,
+                destination_prefix_drop,
+                target,
+            )?);
+        }
+    }
+    let source_drop = match abort {
+        ManagedMapAbortPlan::MoveThrough {
+            source_suffix_drop, ..
+        }
+        | ManagedMapAbortPlan::ConsumeToTrivial { source_suffix_drop } => source_suffix_drop,
+    };
+    for (index, child) in source.children.iter().enumerate() {
+        releases.push(preflight_abort_release(
+            ManagedAbortReleaseDomain::SourceSuffix,
+            u32::try_from(index)
+                .map_err(|_| ManagedConsumedMapError::ManagedMapAbortPreflightFailed)?,
+            child.atom,
+            &source.allocation,
+            source_drop,
+            target,
+        )?);
+    }
+    if releases.len() != capacity {
+        return Err(ManagedConsumedMapError::ManagedMapAbortPreflightFailed);
+    }
+    Ok(PreparedManagedMapAbortDomain {
+        releases: releases.into_boxed_slice(),
+        destination_count,
+        length,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn instantiate_managed_map_abort_cleanup(
+    plan: &ManagedConsumedVectorMapPlan,
+    abort: &ManagedMapAbortPlan,
+    source: &PublishedManagedMapSource,
+    destination_managed_prefix: &[ManagedDestinationChild],
+    prefix: u32,
+    destination_allocation: &PublishedVectorAllocationProof,
+    domain: PreparedManagedMapAbortDomain,
+) -> Result<PreparedManagedMapAbortCleanup, ManagedConsumedMapError> {
+    validate_managed_map_abort_plan(plan, abort)?;
+    let length = u32::try_from(source.children.len())
+        .map_err(|_| ManagedConsumedMapError::ManagedMapAbortPreflightFailed)?;
+    if domain.length != length
+        || source.state != ManagedMapSourceState::Mapping
+        || prefix > length
+        || source.children[..prefix as usize]
+            .iter()
+            .any(|child| child.cleanup_active || child.state == ManagedMapChildState::SourceOwned)
+        || source.children[prefix as usize..]
+            .iter()
+            .any(|child| !child.cleanup_active || child.state != ManagedMapChildState::SourceOwned)
+    {
+        return Err(ManagedConsumedMapError::ManagedMapAbortPreflightFailed);
+    }
+    let expected_destination_count = if matches!(abort, ManagedMapAbortPlan::MoveThrough { .. }) {
+        length
+    } else {
+        0
+    };
+    if domain.destination_count != expected_destination_count
+        || destination_managed_prefix.len()
+            != if expected_destination_count == 0 {
+                0
+            } else {
+                prefix as usize
+            }
+        || destination_managed_prefix
+            .iter()
+            .enumerate()
+            .any(|(index, child)| {
+                !child.cleanup_active
+                    || domain.releases.get(index).is_none_or(|release| {
+                        release.domain != ManagedAbortReleaseDomain::DestinationPrefix
+                            || release.index != index as u32
+                            || release.atom != child.atom
+                    })
+            })
+    {
+        return Err(ManagedConsumedMapError::ManagedMapAbortPreflightFailed);
+    }
+    let source_start = domain.destination_count as usize + prefix as usize;
+    if domain.releases.get(source_start..).is_none_or(|releases| {
+        releases.iter().enumerate().any(|(offset, release)| {
+            release.domain != ManagedAbortReleaseDomain::SourceSuffix
+                || release.index != prefix + offset as u32
+                || release.atom != source.children[release.index as usize].atom
+        })
+    }) {
+        return Err(ManagedConsumedMapError::ManagedMapAbortPreflightFailed);
+    }
+    let source_successor_version = source
+        .version
+        .checked_add(1)
+        .ok_or(ManagedConsumedMapError::ManagedAuthorityVersionExhausted)?;
+    Ok(PreparedManagedMapAbortCleanup {
+        plan: plan.stable_fingerprint,
+        source_version: source.version,
+        source_successor_version,
+        prefix,
+        length,
+        domain,
+        destination_range: destination_allocation.complete_allocation(),
+    })
 }
 
 /// Implements `impl:COLL-VECTOR-MANAGED-MAP-ABORT-PREFLIGHT`.
@@ -1302,85 +1459,22 @@ pub fn prepare_managed_map_abort_cleanup(
     destination_allocation: &PublishedVectorAllocationProof,
     target: &SelectedTarget,
 ) -> Result<PreparedManagedMapAbortCleanup, ManagedConsumedMapError> {
-    validate_managed_map_abort_plan(plan, abort)?;
-    let length = u32::try_from(source.children.len())
-        .map_err(|_| ManagedConsumedMapError::ManagedMapAbortPreflightFailed)?;
-    if source.state != ManagedMapSourceState::Mapping
-        || prefix > length
-        || source.children[..prefix as usize]
-            .iter()
-            .any(|child| child.cleanup_active || child.state == ManagedMapChildState::SourceOwned)
-        || source.children[prefix as usize..]
-            .iter()
-            .any(|child| !child.cleanup_active || child.state != ManagedMapChildState::SourceOwned)
-    {
-        return Err(ManagedConsumedMapError::ManagedMapAbortPreflightFailed);
-    }
-    let source_successor_version = source
-        .version
-        .checked_add(1)
-        .ok_or(ManagedConsumedMapError::ManagedAuthorityVersionExhausted)?;
-    let mut releases = Vec::new();
-    match abort {
-        ManagedMapAbortPlan::MoveThrough {
-            destination_prefix_drop,
-            source_suffix_drop,
-        } => {
-            if destination_managed_prefix.len() != prefix as usize
-                || destination_managed_prefix
-                    .iter()
-                    .any(|child| !child.cleanup_active)
-            {
-                return Err(ManagedConsumedMapError::ManagedMapAbortPreflightFailed);
-            }
-            for (index, child) in destination_managed_prefix.iter().enumerate() {
-                releases.push(preflight_abort_release(
-                    ManagedAbortReleaseDomain::DestinationPrefix,
-                    index as u32,
-                    child.atom,
-                    destination_allocation,
-                    destination_prefix_drop,
-                    target,
-                )?);
-            }
-            for index in prefix..length {
-                let child = &source.children[index as usize];
-                releases.push(preflight_abort_release(
-                    ManagedAbortReleaseDomain::SourceSuffix,
-                    index,
-                    child.atom,
-                    &source.allocation,
-                    source_suffix_drop,
-                    target,
-                )?);
-            }
-        }
-        ManagedMapAbortPlan::ConsumeToTrivial { source_suffix_drop } => {
-            if !destination_managed_prefix.is_empty() {
-                return Err(ManagedConsumedMapError::ManagedMapAbortPreflightFailed);
-            }
-            for index in prefix..length {
-                let child = &source.children[index as usize];
-                releases.push(preflight_abort_release(
-                    ManagedAbortReleaseDomain::SourceSuffix,
-                    index,
-                    child.atom,
-                    &source.allocation,
-                    source_suffix_drop,
-                    target,
-                )?);
-            }
-        }
-    }
-    Ok(PreparedManagedMapAbortCleanup {
-        plan: plan.stable_fingerprint,
-        source_version: source.version,
-        source_successor_version,
+    let domain = prepare_complete_managed_map_abort_domain(
+        plan,
+        abort,
+        source,
+        destination_allocation,
+        target,
+    )?;
+    instantiate_managed_map_abort_cleanup(
+        plan,
+        abort,
+        source,
+        destination_managed_prefix,
         prefix,
-        length,
-        releases: releases.into_boxed_slice(),
-        destination_range: destination_allocation.complete_allocation(),
-    })
+        destination_allocation,
+        domain,
+    )
 }
 
 fn preflight_abort_release(
@@ -1466,7 +1560,16 @@ pub fn execute_managed_map_abort_cleanup(
     {
         return Err(ManagedConsumedMapError::StalePreparedManagedMapAbort);
     }
-    for release in prepared.releases.iter() {
+    let destination_prefix_len = if prepared.domain.destination_count == 0 {
+        0
+    } else {
+        prepared.prefix as usize
+    };
+    let destination_releases = &prepared.domain.releases[..destination_prefix_len];
+    let source_release_start =
+        prepared.domain.destination_count as usize + prepared.prefix as usize;
+    let source_releases = &prepared.domain.releases[source_release_start..];
+    for release in destination_releases.iter().chain(source_releases.iter()) {
         match release.domain {
             ManagedAbortReleaseDomain::DestinationPrefix => {
                 let child = destination_managed_prefix
@@ -1490,7 +1593,7 @@ pub fn execute_managed_map_abort_cleanup(
             }
         }
     }
-    let abort_release_count = u32::try_from(prepared.releases.len())
+    let abort_release_count = u32::try_from(destination_releases.len() + source_releases.len())
         .map_err(|_| ManagedConsumedMapError::InvalidManagedMapOwnershipBalance)?;
     let total = i64::from(prepared.length);
     let final_ownership_balance =
@@ -1498,11 +1601,11 @@ pub fn execute_managed_map_abort_cleanup(
     if final_ownership_balance != 0 {
         return Err(ManagedConsumedMapError::InvalidManagedMapOwnershipBalance);
     }
-    let mut events = Vec::with_capacity(prepared.releases.len() + 3);
+    let mut events = Vec::with_capacity(destination_releases.len() + source_releases.len() + 3);
     events.push(ManagedMapOwnershipEvent::MapAbortStarted {
         prefix: prepared.prefix,
     });
-    for release in prepared.releases.iter() {
+    for release in destination_releases.iter().chain(source_releases.iter()) {
         events.push(match release.domain {
             ManagedAbortReleaseDomain::DestinationPrefix => {
                 ManagedMapOwnershipEvent::DestinationPrefixReleased {
@@ -1545,7 +1648,16 @@ fn commit_managed_map_abort(
     // Every lookup, balance, version, and report allocation was validated before
     // this infallible mutation region. Exclusive mutable access prevents the
     // preflighted slices from changing while releases are committed.
-    for release in prepared.releases.iter() {
+    let destination_prefix_len = if prepared.domain.destination_count == 0 {
+        0
+    } else {
+        prepared.prefix as usize
+    };
+    let destination_releases = &prepared.domain.releases[..destination_prefix_len];
+    let source_release_start =
+        prepared.domain.destination_count as usize + prepared.prefix as usize;
+    let source_releases = &prepared.domain.releases[source_release_start..];
+    for release in destination_releases.iter().chain(source_releases.iter()) {
         match release.domain {
             ManagedAbortReleaseDomain::DestinationPrefix => {
                 let child = &mut destination_managed_prefix[release.index as usize];
@@ -1578,7 +1690,7 @@ pub fn execute_managed_map_with_preparation_failure(
     prepared: PreparedManagedConsumedMap,
     source: &mut PublishedManagedMapSource,
     plan: &ManagedConsumedVectorMapPlan,
-    target: &SelectedTarget,
+    _target: &SelectedTarget,
     failure_index: u32,
 ) -> Result<ManagedMapInjectedFailureResult, ManagedConsumedMapError> {
     if prepared.plan != plan.stable_fingerprint
@@ -1666,14 +1778,14 @@ pub fn execute_managed_map_with_preparation_failure(
         });
     }
     let abort_plan = derive_managed_map_abort_plan(plan)?;
-    let abort_token = prepare_managed_map_abort_cleanup(
+    let abort_token = instantiate_managed_map_abort_cleanup(
         plan,
         &abort_plan,
         source,
         &destination_managed_prefix,
         failure_index,
         &prepared.destination_allocation_proof,
-        target,
+        prepared.abort_domain,
     )?;
     let abort = execute_managed_map_abort_cleanup(
         abort_token,
@@ -2539,5 +2651,103 @@ mod tests {
         assert!(destination_prefix[0].cleanup_active);
         assert!(source.children[1].cleanup_active);
         assert_eq!(source.children[1].state, ManagedMapChildState::SourceOwned);
+    }
+
+    #[test]
+    fn abort_domain_preparation_is_linear_not_quadratic() {
+        let fixture = fixture(0);
+        let plan = move_plan(&fixture, ManagedSourceMapper::CallableIdentity);
+        let source = source(&fixture, &plan, &[0x10, 0x20, 0x30, 0x40]);
+        let prepared =
+            prepare_managed_consumed_map(&source, &plan, &fixture.target, 0x8000, u64::MAX)
+                .unwrap();
+        assert_eq!(prepared.abort_domain.length, 4);
+        assert_eq!(prepared.abort_domain.destination_count, 4);
+        assert_eq!(prepared.abort_domain.releases.len(), 8);
+    }
+
+    #[test]
+    fn abort_range_instantiation_at_k_performs_no_allocation() {
+        let fixture = fixture(0);
+        let plan = move_plan(&fixture, ManagedSourceMapper::CallableIdentity);
+        let mut source = source(&fixture, &plan, &[0x10, 0x20, 0x30]);
+        let prepared =
+            prepare_managed_consumed_map(&source, &plan, &fixture.target, 0x8000, u64::MAX)
+                .unwrap();
+        let domain_pointer = prepared.abort_domain.releases.as_ptr();
+        source.state = ManagedMapSourceState::Mapping;
+        let source_atom = source.children[0].atom;
+        let destination_atom = destination_atom(source_atom);
+        source.children[0].cleanup_active = false;
+        source.children[0].state = ManagedMapChildState::MovedToDestination { destination_atom };
+        let destination_prefix = [ManagedDestinationChild {
+            atom: destination_atom,
+            lineage_source_atom: source_atom,
+            function_ref_bits: source.children[0].function_ref_bits,
+            environment_ref_bits: source.children[0].environment_ref_bits,
+            cleanup_active: true,
+        }];
+        let abort_plan = derive_managed_map_abort_plan(&plan).unwrap();
+        let token = instantiate_managed_map_abort_cleanup(
+            &plan,
+            &abort_plan,
+            &source,
+            &destination_prefix,
+            1,
+            &prepared.destination_allocation_proof,
+            prepared.abort_domain,
+        )
+        .unwrap();
+        assert_eq!(domain_pointer, token.domain.releases.as_ptr());
+    }
+
+    #[test]
+    fn abort_range_instantiation_covers_exact_prefix_and_suffix() {
+        let fixture = fixture(0);
+        let plan = move_plan(&fixture, ManagedSourceMapper::CallableIdentity);
+        let (_source, result) = abort_at(&fixture, &plan, 1);
+        let release_events = result
+            .abort
+            .events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    ManagedMapOwnershipEvent::DestinationPrefixReleased { .. }
+                        | ManagedMapOwnershipEvent::SourceSuffixReleased { .. }
+                )
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            release_events,
+            vec![
+                ManagedMapOwnershipEvent::DestinationPrefixReleased {
+                    index: 0,
+                    atom: destination_atom(ManagedMapLogicalAtomId(1)),
+                },
+                ManagedMapOwnershipEvent::SourceSuffixReleased {
+                    index: 1,
+                    atom: ManagedMapLogicalAtomId(2),
+                },
+                ManagedMapOwnershipEvent::SourceSuffixReleased {
+                    index: 2,
+                    atom: ManagedMapLogicalAtomId(3),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn abort_cleanup_has_no_recoverable_exit_after_first_release() {
+        let fixture = fixture(0);
+        let plan = move_plan(&fixture, ManagedSourceMapper::CallableIdentity);
+        for prefix in 0..=3 {
+            let (source, result) = abort_at(&fixture, &plan, prefix);
+            assert_eq!(source.state, ManagedMapSourceState::Destroyed);
+            assert_eq!(result.abort.final_ownership_balance, 0);
+            assert_eq!(result.abort.destination_frees, 1);
+            assert_eq!(result.abort.source_frees, 1);
+        }
     }
 }

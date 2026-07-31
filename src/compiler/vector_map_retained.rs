@@ -581,6 +581,7 @@ pub struct PreparedRetainedOutputMap {
     destination_allocation: CheckedVectorMapAllocation,
     destination_allocation_proof: PublishedVectorAllocationProof,
     lease: FactoryBorrowTransactionLease,
+    abort_domain: PreparedRetainedOutputAbortDomain,
 }
 
 impl PreparedRetainedOutputMap {
@@ -677,6 +678,14 @@ pub fn prepare_retained_output_map(
         projection_protocol: projection.protocol_identity,
         projection_version: projection.version,
     };
+    let abort_plan = derive_retained_output_abort_plan(plan)?;
+    let abort_domain = prepare_complete_retained_output_abort_domain(
+        &abort_plan,
+        transaction,
+        length,
+        &destination_allocation_proof,
+        target,
+    )?;
     Ok(PreparedRetainedOutputMap {
         plan: plan.stable_fingerprint,
         source_snapshot: source.snapshot(),
@@ -686,6 +695,7 @@ pub fn prepare_retained_output_map(
         destination_allocation,
         destination_allocation_proof,
         lease,
+        abort_domain,
     })
 }
 
@@ -1385,9 +1395,132 @@ pub struct PreparedRetainedOutputAbortCleanup {
     factory_region: FactoryBorrowRegionIdentity,
     prefix: u32,
     length: u32,
-    releases: Box<[PreparedRetainedOutputAbortRelease]>,
+    domain: PreparedRetainedOutputAbortDomain,
     source_range: AddressRange,
     destination_range: AddressRange,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct PreparedRetainedOutputAbortDomain {
+    releases: Box<[PreparedRetainedOutputAbortRelease]>,
+    length: u32,
+}
+
+fn prepare_complete_retained_output_abort_domain(
+    abort: &RetainedOutputAbortPlan,
+    transaction: RetainedOutputMapTransactionId,
+    length: u32,
+    destination_allocation: &PublishedVectorAllocationProof,
+    target: &SelectedTarget,
+) -> Result<PreparedRetainedOutputAbortDomain, RetainedOutputMapError> {
+    destination_allocation
+        .validate_integrity(target)
+        .map_err(|_| RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
+    let component = &abort.destination_managed_component;
+    if component.semantic_path.as_ref() != [1]
+        || component.machine_type != LirType::EnvironmentRef
+        || component.ownership_class != OwnershipClass::Managed
+        || component.component_size != target.layout().pointer_size
+        || component.required_alignment != target.layout().pointer_alignment
+        || component.drop_operation != abort.release_operation
+    {
+        return Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed);
+    }
+    let mut releases = Vec::with_capacity(length as usize);
+    for index in 0..length {
+        let address = destination_allocation
+            .checked_component_address(
+                u64::from(index),
+                component.physical_offset,
+                component.component_size,
+                component.required_alignment,
+            )
+            .map_err(|_| RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
+        releases.push(PreparedRetainedOutputAbortRelease {
+            index,
+            destination_atom: retained_destination_atom(transaction, index),
+            address,
+            component_path: component.semantic_path.clone(),
+            machine_type: component.machine_type,
+            width: component.component_size,
+            alignment: component.required_alignment,
+            release_operation: component.drop_operation,
+        });
+    }
+    Ok(PreparedRetainedOutputAbortDomain {
+        releases: releases.into_boxed_slice(),
+        length,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn instantiate_retained_output_abort_cleanup(
+    plan: &RetainedOutputMapPlan,
+    abort: &RetainedOutputAbortPlan,
+    legalized: &LegalizedRetainedOutputAbort,
+    lease: &FactoryBorrowTransactionLease,
+    source: &PublishedTrivialVectorAuthority,
+    projection: &BorrowedFactoryProjection,
+    destination_prefix: &[ManagedDestinationChild],
+    source_consumed_prefix: u32,
+    destination_initialized_prefix: u32,
+    retained_output_count: u32,
+    destination_allocation: &PublishedVectorAllocationProof,
+    domain: PreparedRetainedOutputAbortDomain,
+) -> Result<PreparedRetainedOutputAbortCleanup, RetainedOutputMapError> {
+    validate_retained_output_abort_plan(plan, abort)?;
+    validate_legalized_retained_output_abort(plan, legalized)?;
+    validate_factory_projection(projection, plan)?;
+    let length = u32::try_from(source.length)
+        .map_err(|_| RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
+    let prefix = retained_output_count;
+    if domain.length != length
+        || source.state != TrivialVectorAuthorityState::Mapping
+        || source_consumed_prefix != prefix
+        || destination_initialized_prefix != prefix
+        || legalized.prefix != prefix
+        || prefix > length
+        || destination_prefix.len() != prefix as usize
+        || lease.logical_owner != projection.logical_owner
+        || lease.borrow_root != projection.borrow_root
+        || lease.borrow_identity != projection.borrow_identity
+        || lease.borrow_region != projection.borrow_region
+        || lease.projection_version != projection.version
+        || domain
+            .releases
+            .get(..prefix as usize)
+            .is_none_or(|releases| {
+                releases.iter().zip(destination_prefix).enumerate().any(
+                    |(index, (release, child))| {
+                        release.index != index as u32
+                            || release.destination_atom != child.atom
+                            || !child.cleanup_active
+                            || child.lineage_source_atom != projection.logical_owner
+                    },
+                )
+            })
+    {
+        return Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed);
+    }
+    let source_successor_version = source
+        .version
+        .checked_add(1)
+        .ok_or(RetainedOutputMapError::RetainedAuthorityVersionExhausted)?;
+    Ok(PreparedRetainedOutputAbortCleanup {
+        plan: plan.stable_fingerprint,
+        transaction: lease.transaction,
+        source_version: source.version,
+        source_successor_version,
+        projection_version: projection.version,
+        factory_owner: projection.logical_owner,
+        factory_borrow: projection.borrow_identity,
+        factory_region: projection.borrow_region,
+        prefix,
+        length,
+        domain,
+        source_range: source.allocation.complete_allocation(),
+        destination_range: destination_allocation.complete_allocation(),
+    })
 }
 
 /// Implements `impl:COLL-VECTOR-RETAINED-OUTPUT-ABORT-PREFLIGHT`.
@@ -1409,94 +1542,29 @@ pub fn prepare_retained_output_abort_cleanup(
 ) -> Result<PreparedRetainedOutputAbortCleanup, RetainedOutputMapError> {
     validate_retained_output_abort_plan(plan, abort)?;
     validate_legalized_retained_output_abort(plan, legalized)?;
-    validate_factory_projection(projection, plan)?;
     let length = u32::try_from(source.length)
         .map_err(|_| RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
-    let prefix = retained_output_count;
-    if source.state != TrivialVectorAuthorityState::Mapping
-        || source_consumed_prefix != prefix
-        || destination_initialized_prefix != prefix
-        || legalized.prefix != prefix
-        || prefix > length
-        || destination_prefix.len() != prefix as usize
-        || lease.logical_owner != projection.logical_owner
-        || lease.borrow_root != projection.borrow_root
-        || lease.borrow_identity != projection.borrow_identity
-        || lease.borrow_region != projection.borrow_region
-        || lease.projection_version != projection.version
-        || destination_prefix.iter().enumerate().any(|(index, child)| {
-            index as u32 >= prefix
-                || !child.cleanup_active
-                || child.lineage_source_atom != projection.logical_owner
-        })
-        || destination_prefix
-            .iter()
-            .map(|child| child.atom)
-            .collect::<BTreeSet<_>>()
-            .len()
-            != destination_prefix.len()
-    {
-        return Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed);
-    }
-    let source_successor_version = source
-        .version
-        .checked_add(1)
-        .ok_or(RetainedOutputMapError::RetainedAuthorityVersionExhausted)?;
-    source
-        .allocation
-        .validate_integrity(target)
-        .map_err(|_| RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
-    destination_allocation
-        .validate_integrity(target)
-        .map_err(|_| RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
-    let component = &abort.destination_managed_component;
-    let mut releases = Vec::with_capacity(prefix as usize);
-    for (index, child) in destination_prefix.iter().enumerate() {
-        let index = index as u32;
-        let address = destination_allocation
-            .checked_component_address(
-                u64::from(index),
-                component.physical_offset,
-                component.component_size,
-                component.required_alignment,
-            )
-            .map_err(|_| RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
-        if index >= prefix
-            || component.semantic_path.as_ref() != [1]
-            || component.machine_type != LirType::EnvironmentRef
-            || component.ownership_class != OwnershipClass::Managed
-            || component.component_size != target.layout().pointer_size
-            || component.required_alignment != target.layout().pointer_alignment
-            || component.drop_operation != abort.release_operation
-        {
-            return Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed);
-        }
-        releases.push(PreparedRetainedOutputAbortRelease {
-            index,
-            destination_atom: child.atom,
-            address,
-            component_path: component.semantic_path.clone(),
-            machine_type: component.machine_type,
-            width: component.component_size,
-            alignment: component.required_alignment,
-            release_operation: component.drop_operation,
-        });
-    }
-    Ok(PreparedRetainedOutputAbortCleanup {
-        plan: plan.stable_fingerprint,
-        transaction: lease.transaction,
-        source_version: source.version,
-        source_successor_version,
-        projection_version: projection.version,
-        factory_owner: projection.logical_owner,
-        factory_borrow: projection.borrow_identity,
-        factory_region: projection.borrow_region,
-        prefix,
+    let domain = prepare_complete_retained_output_abort_domain(
+        abort,
+        lease.transaction,
         length,
-        releases: releases.into_boxed_slice(),
-        source_range: source.allocation.complete_allocation(),
-        destination_range: destination_allocation.complete_allocation(),
-    })
+        destination_allocation,
+        target,
+    )?;
+    instantiate_retained_output_abort_cleanup(
+        plan,
+        abort,
+        legalized,
+        lease,
+        source,
+        projection,
+        destination_prefix,
+        source_consumed_prefix,
+        destination_initialized_prefix,
+        retained_output_count,
+        destination_allocation,
+        domain,
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1537,7 +1605,8 @@ pub fn execute_retained_output_abort_cleanup(
     }
     validate_factory_projection(projection, plan)?;
     // Validate the complete release ledger before the first mutation.
-    for (expected_index, release) in prepared.releases.iter().enumerate() {
+    let releases = &prepared.domain.releases[..prepared.prefix as usize];
+    for (expected_index, release) in releases.iter().enumerate() {
         let child = destination_prefix
             .get(expected_index)
             .ok_or(RetainedOutputMapError::StalePreparedRetainedOutputAbort)?;
@@ -1550,20 +1619,17 @@ pub fn execute_retained_output_abort_cleanup(
             return Err(RetainedOutputMapError::StalePreparedRetainedOutputAbort);
         }
     }
-    if prepared.releases.len() != prepared.prefix as usize {
-        return Err(RetainedOutputMapError::StalePreparedRetainedOutputAbort);
-    }
-    let abort_releases = u32::try_from(prepared.releases.len())
+    let abort_releases = u32::try_from(releases.len())
         .map_err(|_| RetainedOutputMapError::InvalidRetainedOutputPrefix)?;
     let final_rc_delta = i64::from(prepared.prefix) - i64::from(abort_releases);
     if final_rc_delta != 0 {
         return Err(RetainedOutputMapError::InvalidRetainedOutputOwnershipBalance);
     }
-    let mut events = Vec::with_capacity(prepared.releases.len() + 4);
+    let mut events = Vec::with_capacity(releases.len() + 4);
     events.push(RetainedOutputMapEvent::RetainedOutputAbortStarted {
         prefix: prepared.prefix,
     });
-    for release in prepared.releases.iter() {
+    for release in releases.iter() {
         events.push(RetainedOutputMapEvent::DestinationPrefixReleasedOnAbort {
             index: release.index,
             destination_atom: release.destination_atom,
@@ -1603,7 +1669,7 @@ fn commit_retained_output_abort(
 ) -> RetainedOutputAbortExecution {
     // The complete ledger, report, balance, and successor version are fixed
     // before this first release. No ordinary failure edge remains below.
-    for release in prepared.releases.iter() {
+    for release in prepared.domain.releases[..prepared.prefix as usize].iter() {
         destination_prefix[release.index as usize].cleanup_active = false;
     }
     source.state = TrivialVectorAuthorityState::Destroyed;
@@ -1627,7 +1693,7 @@ pub fn execute_retained_output_map_with_preparation_failure(
     projection: &BorrowedFactoryProjection,
     plan: &RetainedOutputMapPlan,
     source_values: &[TrivialVectorElementValue],
-    target: &SelectedTarget,
+    _target: &SelectedTarget,
     failure_index: u32,
 ) -> Result<RetainedOutputInjectedFailureResult, RetainedOutputMapError> {
     validate_prepared_authority(&prepared, source, projection)?;
@@ -1726,7 +1792,7 @@ pub fn execute_retained_output_map_with_preparation_failure(
     }
     let abort_plan = derive_retained_output_abort_plan(plan)?;
     let abort_lir = legalize_retained_output_abort(plan, failure_index);
-    let abort_token = prepare_retained_output_abort_cleanup(
+    let abort_token = instantiate_retained_output_abort_cleanup(
         plan,
         &abort_plan,
         &abort_lir,
@@ -1738,7 +1804,7 @@ pub fn execute_retained_output_map_with_preparation_failure(
         destination_initialized_prefix,
         retained_count,
         &prepared.destination_allocation_proof,
-        target,
+        prepared.abort_domain,
     )?;
     let abort = execute_retained_output_abort_cleanup(
         abort_token,
