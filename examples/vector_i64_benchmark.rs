@@ -62,7 +62,7 @@ fn main() {
         .unwrap_or_else(|| "target/vector-i64-benchmark.json".into());
     let target = SelectedTarget::bootstrap_host();
     let mut structures = StructureGraph::new();
-    let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+    let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
     let (identity, representation, _) =
         register_vector_i64(&mut structures, &mut representations, &target).unwrap();
     let entry = CallableEntrySignatureId::from_u32(0);
@@ -168,7 +168,7 @@ fn main() {
     let fused_result = fused.map.handle.snapshot_i64().unwrap();
     let report = BenchmarkReport {
         schema_version: 1,
-        target: target.triple.0,
+        target: target.triple().0.clone(),
         carrier: "Vector",
         element: "I64",
         input,

@@ -633,7 +633,7 @@ fn run(arguments: BenchmarkArguments) {
 
     eprintln!("auditing excluded boundary corpus");
     let boundaries = boundary_corpus();
-    let target = original_artifact.target().triple.0.clone();
+    let target = original_artifact.target().triple().0.clone();
     let build_profile = if cfg!(debug_assertions) {
         "debug"
     } else {
@@ -645,7 +645,7 @@ fn run(arguments: BenchmarkArguments) {
             benchmark_schema_version: 6,
             stable_fingerprint_version: STABLE_OPTIMIZER_FINGERPRINT_VERSION,
             target_triple: target.clone(),
-            target_layout_fingerprint: original_artifact.target().fingerprint.0,
+            target_layout_fingerprint: original_artifact.target().compact_fingerprint().0,
             backend_version: "cranelift-0.133.1",
             status_abi_version: STATUS_ABI_VERSION,
             primitive_semantics_version: PRIMITIVE_SEMANTICS_VERSION,
@@ -827,7 +827,7 @@ fn executable_corpus(
                                 &structures,
                             ),
                         ),
-                    target: target.fingerprint,
+                    target: target.compact_fingerprint(),
                     associativity_law: Loom::egraph::typed_pilot::LawId::MonoidAssociativity,
                     associativity_evidence: model.evidence,
                     evidence_policy: EvidencePolicy::Standard,
