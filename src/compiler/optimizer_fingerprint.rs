@@ -15,7 +15,7 @@ use crate::compiler::target_layout::{SelectedTarget, TargetLayoutFingerprint};
 use crate::egraph::typed_pilot::{PilotExpr, PilotOp, TotalitySummary};
 use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const STABLE_OPTIMIZER_FINGERPRINT_VERSION: u32 = 2;
 pub const STATUS_ABI_VERSION: u32 = 1;
@@ -73,6 +73,12 @@ pub struct TraversalExecutionContractFingerprint(pub StableCandidateFingerprint)
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct ResourceFailureSemanticsFingerprint(pub StableCandidateFingerprint);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum OptimizerFingerprintError {
+    #[error("a static function lacks a content-addressed semantic definition identity")]
+    UnstableFunctionDefinitionIdentity,
+}
 
 pub fn fingerprint_traversal_contract(
     contract: TraversalExecutionContract,
@@ -214,7 +220,7 @@ pub fn fingerprint_model(
     model_name: &str,
     sorts: &[StableCandidateFingerprint],
     operations: &[ResolvedOperation],
-) -> ModelSemanticFingerprint {
+) -> Result<ModelSemanticFingerprint, OptimizerFingerprintError> {
     let mut writer = StableHashWriter::new("loom.optimizer.model");
     writer.write_str(theory_name);
     writer.write_str(model_name);
@@ -232,14 +238,16 @@ pub fn fingerprint_model(
                 writer.write_str(primitive.source_name());
                 writer.write_u16(*arity);
             }
-            ResolvedOperation::Function { .. } => writer.write_u8(1),
+            ResolvedOperation::Function { .. } => {
+                return Err(OptimizerFingerprintError::UnstableFunctionDefinitionIdentity);
+            }
             ResolvedOperation::ConstantI64 { value, .. } => {
                 writer.write_u8(2);
                 writer.write_i64(*value);
             }
         }
     }
-    ModelSemanticFingerprint(writer.finish())
+    Ok(ModelSemanticFingerprint(writer.finish()))
 }
 
 pub fn fingerprint_evidence(
@@ -296,7 +304,7 @@ pub fn fingerprint_structure(
     graph: &StructureGraph,
 ) -> StableCandidateFingerprint {
     let mut writer = StableHashWriter::new("loom.optimizer.structure");
-    write_structure(structure, graph, &mut writer, &mut BTreeMap::new());
+    write_structure(structure, graph, &mut writer, &mut BTreeSet::new());
     writer.finish()
 }
 
@@ -336,7 +344,15 @@ fn write_expression(
     let data = expression.data;
     cached_structure(data.signature.domain, structures, writer, structure_memo);
     cached_structure(data.signature.codomain, structures, writer, structure_memo);
-    writer.write_bool(data.signature.callable_identity.is_some());
+    match data.signature.callable_identity {
+        Some(identity) => {
+            writer.write_u8(1);
+            for word in identity.0 {
+                writer.write_u64(word);
+            }
+        }
+        None => writer.write_u8(0),
+    }
     writer.write_bool(data.effects.pure);
     writer.write_bool(data.effects.allocation_neutral);
     writer.write_bool(data.effects.dynamic_evidence);
@@ -366,10 +382,13 @@ fn write_structure(
     id: crate::pcg::ids::StructureId,
     graph: &StructureGraph,
     writer: &mut StableHashWriter,
-    visiting: &mut BTreeMap<u32, StableCandidateFingerprint>,
+    visiting: &mut BTreeSet<u32>,
 ) {
-    if let Some(existing) = visiting.get(&id.as_u32()) {
-        existing.write_canonical(writer);
+    if !visiting.insert(id.as_u32()) {
+        // This boundary does not authorize recursive physical structures.
+        // Encode a stable recursion sentinel rather than recursing or leaking
+        // a snapshot-local StructureId.
+        writer.write_u8(0xFE);
         return;
     }
     let Some(structure) = graph.nodes.get(id) else {
@@ -401,6 +420,7 @@ fn write_structure(
             }
         }
     }
+    visiting.remove(&id.as_u32());
 }
 
 fn scalar_tag(scalar: &ScalarStructure) -> u8 {
@@ -563,7 +583,11 @@ mod tests {
     use super::*;
     use crate::egraph::typed_pilot::{
         CatEClassData, EffectSummary, OwnershipBehavior, PilotSignature, ProvenanceSetId,
+        StablePilotCallableIdentity,
     };
+    use crate::lir::types::ConcreteMorphismSignature;
+    use crate::pcg::ids::{CallableEntrySignatureId, DefId};
+    use smallvec::smallvec;
 
     #[test]
     fn strict_ieee_is_the_default_policy() {
@@ -650,6 +674,102 @@ mod tests {
                 &[],
                 &[]
             ),
+        );
+    }
+
+    #[test]
+    fn candidate_identity_uses_complete_stable_callable_identity() {
+        fn fixture(identity: StablePilotCallableIdentity) -> (StructureGraph, PilotExpr) {
+            let mut graph = StructureGraph::new();
+            let i64 = graph
+                .nodes
+                .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            let data = CatEClassData {
+                signature: PilotSignature {
+                    domain: i64,
+                    codomain: i64,
+                    callable_identity: Some(identity),
+                },
+                effects: EffectSummary {
+                    pure: true,
+                    allocation_neutral: true,
+                    dynamic_evidence: false,
+                },
+                totality: TotalitySummary::Total,
+                ownership: OwnershipBehavior::Neutral,
+                constant: None,
+                provenance: ProvenanceSetId(0),
+            };
+            (graph, PilotExpr::leaf(PilotOp::Identity, data))
+        }
+
+        let target = SelectedTarget::bootstrap_host();
+        let context = PlanningSemanticContextFingerprint::new(
+            &target,
+            EvidencePolicy::Bootstrap,
+            FloatingPointOptimizationPolicy::STRICT_IEEE,
+        );
+        let (left_graph, left) = fixture(StablePilotCallableIdentity([1, 2, 3, 4]));
+        let (right_graph, right) = fixture(StablePilotCallableIdentity([1, 2, 3, 5]));
+        assert_ne!(
+            fingerprint_candidate(
+                &left,
+                &left_graph,
+                context,
+                PhysicalOptimizationProfile::Balanced,
+                &[],
+                &[]
+            ),
+            fingerprint_candidate(
+                &right,
+                &right_graph,
+                context,
+                PhysicalOptimizationProfile::Balanced,
+                &[],
+                &[]
+            ),
+        );
+    }
+
+    #[test]
+    fn recursive_structure_fingerprint_terminates_without_local_id_leakage() {
+        fn fixture(prefix: usize) -> (StructureGraph, crate::pcg::ids::StructureId) {
+            let mut graph = StructureGraph::new();
+            for _ in 0..prefix {
+                graph.nodes.push(ConcreteStructure::Unit);
+            }
+            let recursive = graph.nodes.push(ConcreteStructure::Unit);
+            graph.nodes[recursive] = ConcreteStructure::Product {
+                fields: smallvec![recursive],
+            };
+            (graph, recursive)
+        }
+
+        let (left_graph, left) = fixture(0);
+        let (right_graph, right) = fixture(4);
+        assert_eq!(
+            fingerprint_structure(left, &left_graph),
+            fingerprint_structure(right, &right_graph),
+        );
+    }
+
+    #[test]
+    fn model_fingerprint_rejects_function_without_stable_definition_identity() {
+        let mut graph = StructureGraph::new();
+        let i64 = graph
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        let operation = ResolvedOperation::Function {
+            definition: DefId::from_u32(7),
+            signature: ConcreteMorphismSignature {
+                source: i64,
+                target: i64,
+            },
+            entry_signature: CallableEntrySignatureId::from_u32(3),
+        };
+        assert_eq!(
+            fingerprint_model("Theory", "Model", &[], &[operation]),
+            Err(OptimizerFingerprintError::UnstableFunctionDefinitionIdentity)
         );
     }
 }

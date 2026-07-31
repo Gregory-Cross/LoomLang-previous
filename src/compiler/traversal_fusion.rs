@@ -285,7 +285,8 @@ pub fn validate_traversal_fusion_evidence(
         .iter()
         .map(|sort| fingerprint_structure(*sort, structures))
         .collect::<Vec<_>>();
-    let model_fingerprint = fingerprint_model(&theory.name, &model.name, &sorts, &model.operations);
+    let model_fingerprint = fingerprint_model(&theory.name, &model.name, &sorts, &model.operations)
+        .map_err(|_| TraversalFusionAuthorizationError::ModelEvidenceOrOperationMismatch)?;
     let laws = theory
         .laws
         .iter()

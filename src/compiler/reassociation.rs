@@ -325,7 +325,7 @@ pub fn validate_operational_reassociation(
     }
 
     let (model_fingerprint, evidence_fingerprint) =
-        algebraic_fingerprints(&candidate, algebra, structures);
+        algebraic_fingerprints(&candidate, algebra, structures)?;
     let fingerprint = fingerprint_operational_evidence_from_parts(
         &candidate,
         model_fingerprint,
@@ -343,17 +343,22 @@ pub fn fingerprint_operational_evidence(
     candidate: &OperationalReassociationEvidence,
     algebra: &EvidenceRegistry,
     structures: &StructureGraph,
-) -> OperationalReassociationEvidenceFingerprint {
+) -> Result<OperationalReassociationEvidenceFingerprint, ReassociationAuthorizationError> {
     let (model_fingerprint, evidence_fingerprint) =
-        algebraic_fingerprints(candidate, algebra, structures);
-    fingerprint_operational_evidence_from_parts(candidate, model_fingerprint, evidence_fingerprint)
+        algebraic_fingerprints(candidate, algebra, structures)?;
+    Ok(fingerprint_operational_evidence_from_parts(
+        candidate,
+        model_fingerprint,
+        evidence_fingerprint,
+    ))
 }
 
 fn algebraic_fingerprints(
     candidate: &OperationalReassociationEvidence,
     algebra: &EvidenceRegistry,
     structures: &StructureGraph,
-) -> (ModelSemanticFingerprint, EvidenceSemanticFingerprint) {
+) -> Result<(ModelSemanticFingerprint, EvidenceSemanticFingerprint), ReassociationAuthorizationError>
+{
     let model = algebra.model(candidate.model).expect("validated model");
     let theory = algebra.theory(model.theory).expect("validated theory");
     let evidence = algebra
@@ -364,7 +369,8 @@ fn algebraic_fingerprints(
         .iter()
         .map(|sort| fingerprint_structure(*sort, structures))
         .collect::<Vec<_>>();
-    let model_fp = fingerprint_model(&theory.name, &model.name, &sorts, &model.operations);
+    let model_fp = fingerprint_model(&theory.name, &model.name, &sorts, &model.operations)
+        .map_err(|_| ReassociationAuthorizationError::UnsupportedOperation)?;
     let laws = theory
         .laws
         .iter()
@@ -372,7 +378,7 @@ fn algebraic_fingerprints(
         .map(|(law, status)| (law.name.as_str(), *status))
         .collect::<Vec<_>>();
     let evidence_fp = fingerprint_evidence(model_fp, &laws);
-    (model_fp, evidence_fp)
+    Ok((model_fp, evidence_fp))
 }
 
 fn fingerprint_operational_evidence_from_parts(

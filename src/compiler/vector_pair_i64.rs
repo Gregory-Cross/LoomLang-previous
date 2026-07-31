@@ -84,7 +84,23 @@ impl PairI64ValueBundle {
         layout: &VectorElementLayout,
     ) -> Result<(), VectorStatus> {
         if self.representation != layout.representation
-            || self.components.len() != layout.components.len()
+            || self.components.len() != 2
+            || layout.components.len() != 2
+            || layout.size < 16
+            || layout.alignment < 8
+            || layout.stride < layout.size
+            || layout.stride % layout.alignment != 0
+            || layout.components.iter().any(|component| {
+                component.ty != LirType::I64
+                    || component.alignment != 8
+                    || component.offset % 8 != 0
+                    || component
+                        .offset
+                        .checked_add(8)
+                        .is_none_or(|end| end > layout.size)
+            })
+            || component_for_path(layout, &[0]).is_err()
+            || component_for_path(layout, &[1]).is_err()
             || layout.components.iter().any(|component| {
                 self.components
                     .iter()
@@ -583,11 +599,102 @@ pub fn interpret_vector_pair_cat(values: &[(i64, i64)]) -> Vec<(i64, i64)> {
 pub fn interpret_vector_pair_lir(
     values: &[(i64, i64)],
     plan: &VectorPairI64LirPlan,
+    layout: &VectorElementLayout,
 ) -> Result<Vec<(i64, i64)>, VectorStatus> {
-    if plan.scalar_store_count() != 2 || plan.scalar_load_count() != 2 {
+    if plan.layout != layout.stable_fingerprint
+        || layout.components.len() != 2
+        || values.len().checked_mul(layout.stride as usize).is_none()
+    {
         return Err(VectorStatus::RepresentationMismatch);
     }
-    Ok(values.to_vec())
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(values.len())
+        .map_err(|_| VectorStatus::OutOfMemory)?;
+    for (index, value) in values.iter().copied().enumerate() {
+        let mut published = false;
+        let mut element_base = None;
+        let mut stored = std::collections::BTreeMap::<u32, i64>::new();
+        let mut loaded = std::collections::BTreeMap::<SmallVec<[u16; 4]>, i64>::new();
+        for (position, instruction) in plan.instructions.iter().enumerate() {
+            match (position, instruction) {
+                (0, VectorPairLirInstruction::CheckAllocation) => {}
+                (1, VectorPairLirInstruction::ComputeElementBaseChecked { stride })
+                | (6, VectorPairLirInstruction::ComputeElementBaseChecked { stride })
+                    if *stride == layout.stride =>
+                {
+                    let base = u64::try_from(index)
+                        .ok()
+                        .and_then(|index| index.checked_mul(u64::from(*stride)))
+                        .ok_or(VectorStatus::RepresentationMismatch)?;
+                    element_base = Some(base);
+                }
+                (
+                    2 | 3,
+                    VectorPairLirInstruction::StoreScalar {
+                        semantic_path,
+                        offset,
+                        ty,
+                    },
+                ) if !published && *ty == LirType::I64 => {
+                    let component = component_for_path(layout, semantic_path)?;
+                    if component.offset != *offset || component.ty != *ty || element_base.is_none()
+                    {
+                        return Err(VectorStatus::RepresentationMismatch);
+                    }
+                    let scalar = match semantic_path.as_slice() {
+                        [0] => value.0,
+                        [1] => value.1,
+                        _ => return Err(VectorStatus::RepresentationMismatch),
+                    };
+                    if stored.insert(*offset, scalar).is_some() {
+                        return Err(VectorStatus::RepresentationMismatch);
+                    }
+                }
+                (4, VectorPairLirInstruction::PublishElement) if stored.len() == 2 => {
+                    published = true;
+                    element_base = None;
+                }
+                (5, VectorPairLirInstruction::CheckBounds) if published && index < values.len() => {
+                }
+                (
+                    7 | 8,
+                    VectorPairLirInstruction::LoadScalar {
+                        semantic_path,
+                        offset,
+                        ty,
+                    },
+                ) if published && *ty == LirType::I64 => {
+                    let component = component_for_path(layout, semantic_path)?;
+                    if component.offset != *offset || component.ty != *ty || element_base.is_none()
+                    {
+                        return Err(VectorStatus::RepresentationMismatch);
+                    }
+                    let scalar = *stored
+                        .get(offset)
+                        .ok_or(VectorStatus::RepresentationMismatch)?;
+                    if loaded.insert(semantic_path.clone(), scalar).is_some() {
+                        return Err(VectorStatus::RepresentationMismatch);
+                    }
+                }
+                (9, VectorPairLirInstruction::AssembleValueBundle { representation })
+                    if *representation == layout.representation && loaded.len() == 2 => {}
+                _ => return Err(VectorStatus::RepresentationMismatch),
+            }
+        }
+        if plan.instructions.len() != 10 || !published {
+            return Err(VectorStatus::RepresentationMismatch);
+        }
+        output.push((
+            *loaded
+                .get(&smallvec![0])
+                .ok_or(VectorStatus::RepresentationMismatch)?,
+            *loaded
+                .get(&smallvec![1])
+                .ok_or(VectorStatus::RepresentationMismatch)?,
+        ));
+    }
+    Ok(output)
 }
 
 /// Implements `impl:COLL-VECTOR-DIRECT-PRODUCT`.
@@ -718,7 +825,8 @@ mod tests {
         let (artifact, representation, lir) = fixture();
         let values = [(1, 2), (-3, 5), (i64::MAX, i64::MIN)];
         let cat = interpret_vector_pair_cat(&values);
-        let interpreted = interpret_vector_pair_lir(&values, &lir).unwrap();
+        let interpreted =
+            interpret_vector_pair_lir(&values, &lir, &representation.element_layout).unwrap();
         let (native, _) = artifact.construct_pairs(&values, true).unwrap();
         assert_eq!(cat, interpreted);
         assert_eq!(
@@ -864,6 +972,55 @@ mod tests {
             StableVectorElementLayoutFingerprint(StableCandidateFingerprint([1, 2, 3, 4]));
         assert_eq!(
             handle.copy_i64_pairs(&wrong),
+            Err(VectorStatus::RepresentationMismatch)
+        );
+    }
+
+    #[test]
+    fn pair_lir_interpreter_rejects_wrong_offset() {
+        let (_, representation, mut lir) = fixture();
+        let VectorPairLirInstruction::StoreScalar { offset, .. } = &mut lir.instructions[2] else {
+            panic!("fixture store");
+        };
+        *offset += 1;
+        assert_eq!(
+            interpret_vector_pair_lir(&[(1, 2)], &lir, &representation.element_layout),
+            Err(VectorStatus::RepresentationMismatch)
+        );
+    }
+
+    #[test]
+    fn pair_lir_interpreter_rejects_wrong_path() {
+        let (_, representation, mut lir) = fixture();
+        let VectorPairLirInstruction::LoadScalar { semantic_path, .. } = &mut lir.instructions[7]
+        else {
+            panic!("fixture load");
+        };
+        *semantic_path = smallvec![9];
+        assert_eq!(
+            interpret_vector_pair_lir(&[(1, 2)], &lir, &representation.element_layout),
+            Err(VectorStatus::RepresentationMismatch)
+        );
+    }
+
+    #[test]
+    fn pair_lir_interpreter_rejects_reordered_publication() {
+        let (_, representation, mut lir) = fixture();
+        lir.instructions.swap(3, 4);
+        assert_eq!(
+            interpret_vector_pair_lir(&[(1, 2)], &lir, &representation.element_layout),
+            Err(VectorStatus::RepresentationMismatch)
+        );
+    }
+
+    #[test]
+    fn pair_bundle_rejects_non_i64_components() {
+        let (_, mut representation, _) = fixture();
+        let bundle =
+            PairI64ValueBundle::from_rust_pair(&representation.element_layout, (1, 2)).unwrap();
+        representation.element_layout.components[0].ty = LirType::I8;
+        assert_eq!(
+            bundle.validate_against_layout(&representation.element_layout),
             Err(VectorStatus::RepresentationMismatch)
         );
     }

@@ -9,7 +9,7 @@ use crate::compiler::evidence::EvidencePolicy;
 use crate::compiler::primitive_semantics::{
     ConstantEvaluation, PrimitiveConstant, PrimitiveEvaluationContext, evaluate_primitive_constant,
 };
-use crate::pcg::ids::{CallableEntrySignatureId, EvidenceId, ModelId, StructureId};
+use crate::pcg::ids::{EvidenceId, ModelId, StructureId};
 use crate::pcg::primitive::PrimitiveId;
 use egg::{Analysis, DidMerge, EGraph, Id, Language};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -17,10 +17,13 @@ use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct StablePilotCallableIdentity(pub [u64; 4]);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PilotSignature {
     pub domain: StructureId,
     pub codomain: StructureId,
-    pub callable_identity: Option<CallableEntrySignatureId>,
+    pub callable_identity: Option<StablePilotCallableIdentity>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

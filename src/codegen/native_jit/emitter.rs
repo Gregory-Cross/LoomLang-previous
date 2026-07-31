@@ -3225,7 +3225,6 @@ fn block_for(
 
 #[cfg(test)]
 mod tests {
-    use super::compile;
     use crate::codegen::native_jit::runtime::NormalizedOwnershipEvent;
     use crate::compiler::linker::Linker;
     use crate::compiler::representation_classifier::RepresentationClassifier;
@@ -3286,7 +3285,7 @@ mod tests {
         let module = heap_make_adder();
         let descriptor = RcAllocationDescriptorId::from_u32(0);
         let payload = module.descriptors[descriptor].payload;
-        let artifact = compile(module).unwrap();
+        let artifact = crate::codegen::native_jit::compile(module).unwrap();
         artifact.set_debug_drop_depth_limit(Some(8));
 
         let child = artifact.make_test_environment(descriptor, None);

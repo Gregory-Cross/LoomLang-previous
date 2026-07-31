@@ -1289,7 +1289,7 @@ fn emit_native_lifecycle(
                     layout.stride,
                     access.element_index,
                     access.physical_offset,
-                );
+                )?;
                 let value = builder.ins().iconst(pointer, *scalar_bits as i64);
                 builder
                     .ins()
@@ -1308,7 +1308,7 @@ fn emit_native_lifecycle(
             }
             Inst::LoadBorrowComponent { access } => {
                 let loaded =
-                    emit_native_load(&mut builder, payload, layout.stride, access, pointer);
+                    emit_native_load(&mut builder, payload, layout.stride, access, pointer)?;
                 emit_observer_call_values(
                     &mut builder,
                     callback_ref,
@@ -1323,7 +1323,7 @@ fn emit_native_lifecycle(
             }
             Inst::LoadReleaseComponent { access, .. } => {
                 let loaded =
-                    emit_native_load(&mut builder, payload, layout.stride, access, pointer);
+                    emit_native_load(&mut builder, payload, layout.stride, access, pointer)?;
                 emit_observer_call_values(
                     &mut builder,
                     callback_ref,
@@ -1596,11 +1596,18 @@ fn native_element_address(
     stride: u32,
     element_index: u32,
     component_offset: u32,
-) -> cranelift_codegen::ir::Value {
+) -> NativeJitResult<cranelift_codegen::ir::Value> {
     let byte_offset = u64::from(element_index)
-        .saturating_mul(u64::from(stride))
-        .saturating_add(u64::from(component_offset));
-    builder.ins().iadd_imm(payload, byte_offset as i64)
+        .checked_mul(u64::from(stride))
+        .and_then(|offset| offset.checked_add(u64::from(component_offset)))
+        .and_then(|offset| i64::try_from(offset).ok())
+        .ok_or_else(|| {
+            NativeJitError::InvalidInvocation(
+                "managed-vector native component offset exceeds the signed immediate domain"
+                    .to_string(),
+            )
+        })?;
+    Ok(builder.ins().iadd_imm(payload, byte_offset))
 }
 
 fn emit_native_load(
@@ -1609,17 +1616,17 @@ fn emit_native_load(
     stride: u32,
     access: &ManagedVectorPhysicalAccessEvent,
     pointer: cranelift_codegen::ir::Type,
-) -> cranelift_codegen::ir::Value {
+) -> NativeJitResult<cranelift_codegen::ir::Value> {
     let address = native_element_address(
         builder,
         payload,
         stride,
         access.element_index,
         access.physical_offset,
-    );
-    builder
+    )?;
+    Ok(builder
         .ins()
-        .load(pointer, MemFlagsData::trusted(), address, 0)
+        .load(pointer, MemFlagsData::trusted(), address, 0))
 }
 
 fn emit_simple_command(
