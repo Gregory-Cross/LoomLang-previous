@@ -73,10 +73,35 @@ impl MaterializedSumLayout {
         {
             return Err(invalid("invalid materialized-sum header or target"));
         }
+        let carrier = representations
+            .get(self.representation)
+            .ok_or_else(|| invalid("missing materialized-sum carrier representation"))?;
+        if carrier.aggregate.is_some()
+            || carrier.kind.callable_signature().is_some()
+            || carrier.size != self.size
+            || carrier.alignment != self.alignment
+            || carrier.components.first() != Some(&LirType::I8)
+            || carrier.passing
+                != match carrier.components.len() {
+                    0 => PassingMode::ZeroSized,
+                    1 => PassingMode::Direct,
+                    2 => PassingMode::DirectPair,
+                    _ => PassingMode::Indirect,
+                }
+        {
+            return Err(invalid(
+                "materialized-sum carrier disagrees with its layout",
+            ));
+        }
         let tag = representations
             .get(self.tag.representation)
             .ok_or_else(|| invalid("missing sum-tag representation"))?;
-        if tag.components.as_slice() != [LirType::I8] {
+        let target_tag = target.scalar(&LirType::I8)?;
+        if tag.components.as_slice() != [LirType::I8]
+            || tag.size != target_tag.size
+            || tag.alignment != target_tag.alignment
+            || tag.ownership != OwnershipClass::Trivial
+        {
             return Err(invalid("sum tag is not represented as I8"));
         }
         let mut previous_end = target.scalar(&LirType::I8)?.size;
@@ -87,8 +112,23 @@ impl MaterializedSumLayout {
                 || region.base_offset % region.alignment != 0
                 || region.base_offset < previous_end
                 || region.component_range.start != expected_component
+                || region.component_range.end > carrier.components.len()
             {
                 return Err(invalid("sum variant region is overlapping or misaligned"));
+            }
+            let variant_representation = representations
+                .get(region.representation)
+                .ok_or_else(|| invalid("missing sum variant representation"))?;
+            if region.alignment != variant_representation.alignment
+                || region.size
+                    != align_up(
+                        variant_representation.size,
+                        variant_representation.alignment,
+                    )?
+            {
+                return Err(invalid(
+                    "sum variant geometry differs from its representation",
+                ));
             }
             let end = region
                 .base_offset
@@ -97,26 +137,125 @@ impl MaterializedSumLayout {
             if end > self.size {
                 return Err(invalid("sum variant region exceeds its schema"));
             }
+            let mut paths = std::collections::HashSet::new();
+            let mut ranges = Vec::with_capacity(region.memory.len());
             for field in &region.memory {
+                let field_representation = representations
+                    .get(field.representation)
+                    .ok_or_else(|| invalid("missing sum field representation"))?;
                 let field_end = field
                     .offset
-                    .checked_add(representations[field.representation].size)
+                    .checked_add(field_representation.size)
                     .ok_or(LayoutError::SizeOverflow)?;
                 if field.path.first().copied() != Some(variant as u16)
+                    || !paths.insert(field.path.clone())
                     || field.offset < region.base_offset
                     || field_end > end
+                    || field.alignment != field_representation.alignment
                     || field.offset % field.alignment != 0
+                    || field_representation.aggregate.is_some()
+                    || field_representation.kind.callable_signature().is_some()
+                    || field_representation.components.as_slice() != [field.ty]
                 {
-                    return Err(invalid("sum field escapes or misaligns its variant region"));
+                    return Err(invalid(
+                        "sum field is missing, non-scalar, duplicated, or misaligned",
+                    ));
                 }
+                ranges.push((field.offset, field_end));
             }
-            if region
-                .owned_components
-                .iter()
-                .any(|component| usize::from(*component) >= region.component_range.len())
-            {
+            ranges.sort_unstable();
+            if ranges.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+                return Err(invalid("sum fields overlap"));
+            }
+            let mut expected_memory = if let Some(aggregate) = &variant_representation.aggregate {
+                aggregate.memory.clone()
+            } else if variant_representation.kind.callable_signature().is_some() {
+                let function = target.scalar(&LirType::FunctionRef)?;
+                let environment = target.scalar(&LirType::EnvironmentRef)?;
+                vec![
+                    RepresentationMemoryComponent {
+                        path: smallvec::smallvec![0],
+                        representation: region
+                            .memory
+                            .iter()
+                            .find(|field| field.ty == LirType::FunctionRef)
+                            .map(|field| field.representation)
+                            .ok_or_else(|| invalid("callable sum variant lacks function"))?,
+                        ty: LirType::FunctionRef,
+                        offset: 0,
+                        alignment: function.alignment,
+                    },
+                    RepresentationMemoryComponent {
+                        path: smallvec::smallvec![1],
+                        representation: region
+                            .memory
+                            .iter()
+                            .find(|field| field.ty == LirType::EnvironmentRef)
+                            .map(|field| field.representation)
+                            .ok_or_else(|| invalid("callable sum variant lacks environment"))?,
+                        ty: LirType::EnvironmentRef,
+                        offset: align_up(function.size, environment.alignment)?,
+                        alignment: environment.alignment,
+                    },
+                ]
+            } else if variant_representation.is_zero_sized() {
+                Vec::new()
+            } else if variant_representation.components.len() == 1 {
+                vec![RepresentationMemoryComponent {
+                    path: smallvec::smallvec![0],
+                    representation: region.representation,
+                    ty: variant_representation.components[0],
+                    offset: 0,
+                    alignment: variant_representation.alignment,
+                }]
+            } else {
                 return Err(invalid(
-                    "sum ownership profile references a missing component",
+                    "sum variant has no authoritative physical memory map",
+                ));
+            };
+            for field in &mut expected_memory {
+                field.path.insert(0, variant as u16);
+                field.offset = field
+                    .offset
+                    .checked_add(region.base_offset)
+                    .ok_or(LayoutError::SizeOverflow)?;
+            }
+            expected_memory.sort_by_key(|field| field.path.clone());
+            let mut actual_memory = region.memory.clone();
+            actual_memory.sort_by_key(|field| field.path.clone());
+            if actual_memory != expected_memory {
+                return Err(invalid(
+                    "sum variant memory differs from its complete representation map",
+                ));
+            }
+            let logical_representations = if let Some(aggregate) = &variant_representation.aggregate
+            {
+                aggregate.fields.to_vec()
+            } else if variant_representation.is_zero_sized() {
+                Vec::new()
+            } else {
+                vec![region.representation]
+            };
+            if logical_representations.len() != region.component_range.len() {
+                return Err(invalid(
+                    "sum component range differs from variant logical components",
+                ));
+            }
+            let expected_owned = logical_representations
+                .iter()
+                .enumerate()
+                .filter_map(|(index, representation)| {
+                    (representations
+                        .get(*representation)
+                        .is_some_and(|representation| {
+                            representation.ownership == OwnershipClass::Managed
+                        }))
+                    .then_some(index as u16)
+                })
+                .collect::<Vec<_>>();
+            if region.owned_components.as_ref() != expected_owned.as_slice() {
+                return Err(invalid(
+                    "sum ownership profile differs from managed variant components",
                 ));
             }
             previous_end = end;
@@ -126,6 +265,11 @@ impl MaterializedSumLayout {
             || self.ownership.right.managed_components != self.variant_regions[1].owned_components
         {
             return Err(invalid("sum ownership profile disagrees with its regions"));
+        }
+        if expected_component != carrier.components.len() {
+            return Err(invalid(
+                "sum variant component ranges do not cover the carrier",
+            ));
         }
         Ok(())
     }
@@ -553,9 +697,6 @@ impl RepresentationClassifier {
             )?;
         }
 
-        // Representation construction is now complete. Freezing validates the
-        // exact target-bound arena and preserves every RepresentationId.
-        let representations = representations.freeze()?;
         let (closure_planning, binder_representations) = ClosurePlanner::finalize(
             preliminary_closure_planning,
             &source_components,
@@ -600,6 +741,14 @@ impl RepresentationClassifier {
                     Some(materialized_sum_layouts.push(layout.clone()));
             }
         }
+        // Revalidate every materialized sum against the complete mutable
+        // representation arena immediately before the arena is frozen. The
+        // frozen table and every sum layout are therefore published from one
+        // validation point.
+        for (_, layout) in materialized_sum_layouts.iter() {
+            layout.validate(&representations.entries, target_data_layout)?;
+        }
+        let representations = representations.freeze()?;
 
         Ok(LowerableMonoCatModule {
             module,
@@ -1219,6 +1368,40 @@ mod sum_layout_tests {
         assert_eq!(layout.variant_regions[1].size, 8);
         assert_eq!(layout.variant_regions[1].memory[0].offset, 8);
         assert_eq!(layout.variant_regions[1].memory[0].path.as_slice(), [1, 0]);
+
+        let mut missing_field = layout.clone();
+        missing_field.variant_regions[0].memory.clear();
+        assert!(
+            missing_field
+                .validate(
+                    &classified.representations.entries,
+                    classified.selected_target.layout()
+                )
+                .is_err()
+        );
+
+        let mut dangling_field = layout.clone();
+        dangling_field.variant_regions[0].memory[0].representation =
+            RepresentationId::from_u32(10_000);
+        assert!(
+            dangling_field
+                .validate(
+                    &classified.representations.entries,
+                    classified.selected_target.layout()
+                )
+                .is_err()
+        );
+
+        let mut incorrect_ownership = layout.clone();
+        incorrect_ownership.variant_regions[0].owned_components = Box::new([0]);
+        assert!(
+            incorrect_ownership
+                .validate(
+                    &classified.representations.entries,
+                    classified.selected_target.layout()
+                )
+                .is_err()
+        );
     }
 
     #[test]

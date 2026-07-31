@@ -7,7 +7,7 @@ use crate::lir::ids::{
     AbiSignatureId, ClosureLayoutId, ConstantId, LirFunctionId, MaterializedSumLayoutId,
 };
 use crate::lir::types::{AbiSignature, LirType};
-use cranelift_entity::PrimaryMap;
+use cranelift_entity::{EntityRef, PrimaryMap};
 use smallvec::SmallVec;
 
 pub struct LirModule {
@@ -629,6 +629,30 @@ impl RepresentationTable {
                 .map(|component| component.offset)
                 .min()
                 .expect("material aggregate field has components");
+            let mut expected_components = self.storage_memory_components(field_representation)?;
+            expected_components.sort_by_key(|component| component.path.clone());
+            if expected_components.len() != components.len() {
+                return Err(invalid(
+                    "field memory map does not contain every physical component",
+                ));
+            }
+            for (expected, actual) in expected_components.iter().zip(&components) {
+                let mut expected_path = expected.path.clone();
+                expected_path.insert(0, field_index as u16);
+                if actual.path != expected_path
+                    || actual.representation != expected.representation
+                    || actual.ty != expected.ty
+                    || actual.alignment != expected.alignment
+                    || actual.offset
+                        != base
+                            .checked_add(expected.offset)
+                            .ok_or(LayoutError::SizeOverflow)?
+                {
+                    return Err(invalid(
+                        "field memory map differs from its referenced representation",
+                    ));
+                }
+            }
             if components
                 .iter()
                 .any(|component| component.offset - base >= field.size)
@@ -667,6 +691,53 @@ impl RepresentationTable {
             return Err(invalid("aggregate tail padding is not canonical"));
         }
         Ok(())
+    }
+
+    fn storage_memory_components(
+        &self,
+        id: RepresentationId,
+    ) -> Result<Vec<RepresentationMemoryComponent>, LayoutError> {
+        let representation = self.entries.get(id).ok_or_else(|| {
+            LayoutError::InvalidAggregateLayout(format!("missing representation {id:?}"))
+        })?;
+        if representation.is_zero_sized() {
+            return Ok(Vec::new());
+        }
+        if let Some(aggregate) = &representation.aggregate {
+            return Ok(aggregate.memory.clone());
+        }
+        if representation.kind.callable_signature().is_some() {
+            let function = &self.entries[self.builtins.function_ref];
+            let environment = &self.entries[self.builtins.managed_environment];
+            return Ok(vec![
+                RepresentationMemoryComponent {
+                    path: smallvec::smallvec![0],
+                    representation: self.builtins.function_ref,
+                    ty: LirType::FunctionRef,
+                    offset: 0,
+                    alignment: function.alignment,
+                },
+                RepresentationMemoryComponent {
+                    path: smallvec::smallvec![1],
+                    representation: self.builtins.managed_environment,
+                    ty: LirType::EnvironmentRef,
+                    offset: align_up(function.size, environment.alignment)?,
+                    alignment: environment.alignment,
+                },
+            ]);
+        }
+        if representation.components.len() == 1 {
+            return Ok(vec![RepresentationMemoryComponent {
+                path: smallvec::smallvec![],
+                representation: id,
+                ty: representation.components[0],
+                offset: 0,
+                alignment: representation.alignment,
+            }]);
+        }
+        Err(LayoutError::InvalidAggregateLayout(format!(
+            "representation {id:?} has no complete storage memory map"
+        )))
     }
 
     pub fn for_lir_type(&self, ty: LirType) -> RepresentationId {
@@ -897,8 +968,132 @@ impl RepresentationTable {
         if self.target_identity != DataLayoutIdentity::for_layout(&self.target_layout) {
             return Err(LayoutError::CorruptTargetIdentity);
         }
+        self.validate_builtins()?;
+        self.validate_aggregate_graph_is_acyclic()?;
         for (id, _) in self.entries.iter() {
             self.validate_entry(id)?;
+        }
+        Ok(())
+    }
+
+    fn validate_builtins(&self) -> Result<(), LayoutError> {
+        let expected = [
+            (
+                self.builtins.machine_i64,
+                LirType::I64,
+                OwnershipClass::Trivial,
+            ),
+            (
+                self.builtins.boolean,
+                LirType::Bool,
+                OwnershipClass::Trivial,
+            ),
+            (
+                self.builtins.function_ref,
+                LirType::FunctionRef,
+                OwnershipClass::Trivial,
+            ),
+            (
+                self.builtins.managed_environment,
+                LirType::EnvironmentRef,
+                OwnershipClass::Managed,
+            ),
+            (
+                self.builtins.borrowed_environment,
+                LirType::EnvironmentRef,
+                OwnershipClass::BorrowableReference,
+            ),
+            (
+                self.builtins.static_environment,
+                LirType::EnvironmentRef,
+                OwnershipClass::BorrowableReference,
+            ),
+            (
+                self.builtins.dropping_environment,
+                LirType::DroppingEnvironmentRef,
+                OwnershipClass::BorrowableReference,
+            ),
+        ];
+        let zero = self.entries.get(self.builtins.zero_sized).ok_or_else(|| {
+            LayoutError::InvalidAggregateLayout("missing zero-sized builtin".into())
+        })?;
+        if !zero.is_zero_sized()
+            || zero.kind != RepresentationKind::PLAIN
+            || zero.ownership != OwnershipClass::Trivial
+        {
+            return Err(LayoutError::InvalidAggregateLayout(
+                "zero-sized builtin is malformed".into(),
+            ));
+        }
+        for (id, ty, ownership) in expected {
+            let representation = self.entries.get(id).ok_or_else(|| {
+                LayoutError::InvalidAggregateLayout(format!("missing builtin {ty:?}"))
+            })?;
+            if representation.kind != RepresentationKind::PLAIN
+                || representation.components.as_slice() != [ty]
+                || representation.aggregate.is_some()
+                || representation.passing != PassingMode::Direct
+                || representation.ownership != ownership
+            {
+                return Err(LayoutError::InvalidAggregateLayout(format!(
+                    "builtin {ty:?} is malformed"
+                )));
+            }
+        }
+        if self.builtins.sum_tag != self.builtins.zero_sized {
+            let tag = self.entries.get(self.builtins.sum_tag).ok_or_else(|| {
+                LayoutError::InvalidAggregateLayout("missing sum-tag builtin".into())
+            })?;
+            if tag.kind != RepresentationKind::PLAIN
+                || tag.components.as_slice() != [LirType::I8]
+                || tag.aggregate.is_some()
+                || tag.passing != PassingMode::Direct
+                || tag.ownership != OwnershipClass::Trivial
+            {
+                return Err(LayoutError::InvalidAggregateLayout(
+                    "sum-tag builtin is malformed".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_aggregate_graph_is_acyclic(&self) -> Result<(), LayoutError> {
+        fn visit(
+            table: &RepresentationTable,
+            id: RepresentationId,
+            state: &mut [u8],
+        ) -> Result<(), LayoutError> {
+            match state[id.index()] {
+                1 => {
+                    return Err(LayoutError::InvalidAggregateLayout(format!(
+                        "aggregate representation cycle includes {id:?}"
+                    )));
+                }
+                2 => return Ok(()),
+                _ => {}
+            }
+            state[id.index()] = 1;
+            let representation = table.entries.get(id).ok_or_else(|| {
+                LayoutError::InvalidAggregateLayout(format!("missing representation {id:?}"))
+            })?;
+            if let Some(aggregate) = &representation.aggregate {
+                for field in &aggregate.fields {
+                    if table.entries.get(*field).is_none() {
+                        return Err(LayoutError::InvalidAggregateLayout(format!(
+                            "aggregate {id:?} references missing field {field:?}"
+                        )));
+                    }
+                    visit(table, *field, state)?;
+                }
+            }
+            state[id.index()] = 2;
+            Ok(())
+        }
+
+        let mut state = vec![0; self.entries.len()];
+        for (id, _) in self.entries.iter() {
+            visit(self, id, &mut state)?;
         }
         Ok(())
     }
@@ -991,6 +1186,20 @@ impl RepresentationTable {
             {
                 return Err(LayoutError::InvalidAggregateLayout(format!(
                     "representation {id:?}: scalar geometry differs from target"
+                )));
+            }
+        } else if representation.components.is_empty() {
+            return Err(LayoutError::InvalidAggregateLayout(format!(
+                "representation {id:?}: nonzero representation has no components"
+            )));
+        } else {
+            let expected = match representation.components.len() {
+                2 => PassingMode::DirectPair,
+                _ => PassingMode::Indirect,
+            };
+            if representation.passing != expected {
+                return Err(LayoutError::InvalidAggregateLayout(format!(
+                    "representation {id:?}: passing mode differs from physical component arity"
                 )));
             }
         }
@@ -1210,5 +1419,41 @@ mod callable_representation_tests {
         builder.entries[builder.builtins.machine_i64].size = 4;
 
         assert!(builder.freeze().is_err());
+    }
+
+    #[test]
+    fn freeze_rejects_incomplete_memory_maps_and_aggregate_cycles() {
+        let target = TargetDataLayout::bootstrap_64();
+        let mut incomplete = RepresentationTableBuilder::bootstrap(&target).unwrap();
+        let pair = incomplete
+            .push_aggregate(
+                smallvec::smallvec![LirType::I64, LirType::I64],
+                &[
+                    incomplete.builtins.machine_i64,
+                    incomplete.builtins.machine_i64,
+                ],
+                OwnershipClass::Trivial,
+                &target,
+            )
+            .unwrap();
+        incomplete.entries[pair]
+            .aggregate
+            .as_mut()
+            .unwrap()
+            .memory
+            .pop();
+        assert!(incomplete.freeze().is_err());
+
+        let mut cyclic = RepresentationTableBuilder::bootstrap(&target).unwrap();
+        let aggregate = cyclic
+            .push_aggregate(
+                smallvec::smallvec![LirType::I64],
+                &[cyclic.builtins.machine_i64],
+                OwnershipClass::Trivial,
+                &target,
+            )
+            .unwrap();
+        cyclic.entries[aggregate].aggregate.as_mut().unwrap().fields[0] = aggregate;
+        assert!(cyclic.freeze().is_err());
     }
 }
