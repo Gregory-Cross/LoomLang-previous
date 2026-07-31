@@ -13,7 +13,7 @@ use crate::compiler::target_layout::{
 use crate::lir::module::{
     OwnershipClass, Representation, RepresentationKey, RepresentationKind,
     RepresentationMemoryComponent, RepresentationTable, RepresentationTableBuilder,
-    ValidatedRepresentationTable,
+    ValidatedRepresentationTable, passing_mode_for_physical_arity,
 };
 use crate::lir::types::{
     AbiParameter, AbiParameterRole, AbiResult, AbiSignature, LirType, ParameterOwnership,
@@ -81,13 +81,7 @@ impl MaterializedSumLayout {
             || carrier.size != self.size
             || carrier.alignment != self.alignment
             || carrier.components.first() != Some(&LirType::I8)
-            || carrier.passing
-                != match carrier.components.len() {
-                    0 => PassingMode::ZeroSized,
-                    1 => PassingMode::Direct,
-                    2 => PassingMode::DirectPair,
-                    _ => PassingMode::Indirect,
-                }
+            || carrier.passing != passing_mode_for_physical_arity(carrier.components.len())
         {
             return Err(invalid(
                 "materialized-sum carrier disagrees with its layout",
@@ -1273,12 +1267,7 @@ fn push_materialized_sum_layout(
         aggregate: None,
         size,
         alignment,
-        passing: match components.len() {
-            0 => PassingMode::ZeroSized,
-            1 => PassingMode::Direct,
-            2 => PassingMode::DirectPair,
-            _ => PassingMode::Indirect,
-        },
+        passing: passing_mode_for_physical_arity(components.len()),
         ownership,
     });
     let sum_ownership = sum_ownership_profile(&regions);

@@ -199,6 +199,15 @@ pub struct RepresentationMemoryComponent {
     pub alignment: u32,
 }
 
+pub fn passing_mode_for_physical_arity(component_count: usize) -> PassingMode {
+    match component_count {
+        0 => PassingMode::ZeroSized,
+        1 => PassingMode::Direct,
+        2 => PassingMode::DirectPair,
+        _ => PassingMode::Indirect,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]
 pub struct RepresentationKind(u32);
@@ -893,12 +902,7 @@ impl RepresentationTable {
             }),
             size,
             alignment,
-            passing: match physical_component_count {
-                0 => PassingMode::ZeroSized,
-                1 => PassingMode::Direct,
-                2 => PassingMode::DirectPair,
-                _ => PassingMode::Indirect,
-            },
+            passing: passing_mode_for_physical_arity(physical_component_count),
             ownership,
         });
         self.validate_aggregate_bound(id)?;
@@ -1165,12 +1169,8 @@ impl RepresentationTable {
                     .get(*field)
                     .and_then(|field| count.checked_add(field.components.len()))
             });
-            let expected = match flattened.ok_or(LayoutError::SizeOverflow)? {
-                0 => PassingMode::ZeroSized,
-                1 => PassingMode::Direct,
-                2 => PassingMode::DirectPair,
-                _ => PassingMode::Indirect,
-            };
+            let expected =
+                passing_mode_for_physical_arity(flattened.ok_or(LayoutError::SizeOverflow)?);
             if representation.passing != expected {
                 return Err(LayoutError::InvalidAggregateLayout(format!(
                     "representation {id:?}: passing mode differs from flattened physical arity"
@@ -1193,10 +1193,7 @@ impl RepresentationTable {
                 "representation {id:?}: nonzero representation has no components"
             )));
         } else {
-            let expected = match representation.components.len() {
-                2 => PassingMode::DirectPair,
-                _ => PassingMode::Indirect,
-            };
+            let expected = passing_mode_for_physical_arity(representation.components.len());
             if representation.passing != expected {
                 return Err(LayoutError::InvalidAggregateLayout(format!(
                     "representation {id:?}: passing mode differs from physical component arity"
@@ -1410,6 +1407,83 @@ mod callable_representation_tests {
             ))
         );
         assert_eq!(builder.entries.len(), count_before);
+
+        assert_eq!(
+            builder.push_aggregate(
+                smallvec::smallvec![LirType::I64],
+                &[builder.builtins.machine_i64],
+                OwnershipClass::Managed,
+                &target,
+            ),
+            Err(LayoutError::InvalidAggregateShape(
+                "caller-supplied aggregate ownership differs from field-derived ownership"
+            ))
+        );
+        assert_eq!(builder.entries.len(), count_before);
+    }
+
+    #[test]
+    fn passing_mode_uses_flattened_physical_ssa_arity() {
+        let target = TargetDataLayout::bootstrap_64();
+        let mut builder = RepresentationTableBuilder::bootstrap(&target).unwrap();
+        let callable = builder
+            .push_callable(CallableEntrySignatureId::from_u32(0), &target)
+            .unwrap();
+        let single_i64 = builder
+            .push_aggregate(
+                smallvec::smallvec![LirType::I64],
+                &[builder.builtins.machine_i64],
+                OwnershipClass::Trivial,
+                &target,
+            )
+            .unwrap();
+        let i64_pair = builder
+            .push_aggregate(
+                smallvec::smallvec![LirType::I64, LirType::I64],
+                &[builder.builtins.machine_i64, builder.builtins.machine_i64],
+                OwnershipClass::Trivial,
+                &target,
+            )
+            .unwrap();
+        let callable_field = builder
+            .push_aggregate(
+                smallvec::smallvec![LirType::EnvironmentRef],
+                &[callable],
+                OwnershipClass::Managed,
+                &target,
+            )
+            .unwrap();
+        let callable_and_i64 = builder
+            .push_aggregate(
+                smallvec::smallvec![LirType::EnvironmentRef, LirType::I64],
+                &[callable, builder.builtins.machine_i64],
+                OwnershipClass::Managed,
+                &target,
+            )
+            .unwrap();
+        let callable_pair = builder
+            .push_aggregate(
+                smallvec::smallvec![LirType::EnvironmentRef, LirType::EnvironmentRef],
+                &[callable, callable],
+                OwnershipClass::Managed,
+                &target,
+            )
+            .unwrap();
+
+        assert_eq!(builder.entries[single_i64].passing, PassingMode::Direct);
+        assert_eq!(builder.entries[i64_pair].passing, PassingMode::DirectPair);
+        assert_eq!(
+            builder.entries[callable_field].passing,
+            PassingMode::DirectPair
+        );
+        assert_eq!(
+            builder.entries[callable_and_i64].passing,
+            PassingMode::Indirect
+        );
+        assert_eq!(
+            builder.entries[callable_pair].passing,
+            PassingMode::Indirect
+        );
     }
 
     #[test]
