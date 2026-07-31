@@ -103,7 +103,7 @@ pub struct LogicalFunctionIdentity {
 impl LogicalFunctionIdentity {
     fn from_canonical(canonical_encoding: Box<[u8]>) -> Self {
         let stable_fingerprint = fingerprint_bytes(
-            "loom.vector.logical-function.v1",
+            "loom.vector.logical-function.v2",
             canonical_encoding.as_ref(),
         );
         Self {
@@ -112,32 +112,38 @@ impl LogicalFunctionIdentity {
         }
     }
 
-    fn source_fixture(source_atom: ManagedMapLogicalAtomId) -> Self {
+    fn source_fixture(definition_ordinal: u32) -> Self {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"loom.vector.logical-function.v1");
+        bytes.extend_from_slice(b"loom.vector.logical-function.v2");
         bytes.push(0);
-        bytes.extend_from_slice(&source_atom.0.to_le_bytes());
+        bytes.extend_from_slice(b"fixture.managed-callable-definition");
+        bytes.extend_from_slice(&definition_ordinal.to_le_bytes());
+        bytes.extend_from_slice(b"callable(i64)->i64.v1");
         Self::from_canonical(bytes.into_boxed_slice())
     }
 
     fn callable_xor(source: &Self, mapper_identity: StableCandidateFingerprint, mask: u64) -> Self {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"loom.vector.logical-function.v1");
+        bytes.extend_from_slice(b"loom.vector.logical-function.v2");
         bytes.push(1);
         bytes.extend_from_slice(&(source.canonical_encoding.len() as u64).to_le_bytes());
         bytes.extend_from_slice(&source.canonical_encoding);
         push_fingerprint(&mut bytes, mapper_identity);
         bytes.extend_from_slice(&mask.to_le_bytes());
+        bytes.extend_from_slice(b"callable-xor-transform.v1");
+        bytes.extend_from_slice(b"callable(i64)->i64.v1");
         Self::from_canonical(bytes.into_boxed_slice())
     }
 
     fn i64_xor(input: i64, mapper_identity: StableCandidateFingerprint, mask: u64) -> Self {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"loom.vector.logical-function.v1");
+        bytes.extend_from_slice(b"loom.vector.logical-function.v2");
         bytes.push(2);
         bytes.extend_from_slice(&input.to_le_bytes());
         push_fingerprint(&mut bytes, mapper_identity);
         bytes.extend_from_slice(&mask.to_le_bytes());
+        bytes.extend_from_slice(b"i64-to-callable-xor.v1");
+        bytes.extend_from_slice(b"callable(i64)->i64.v1");
         Self::from_canonical(bytes.into_boxed_slice())
     }
 }
@@ -617,11 +623,7 @@ fn mapped_logical_function(
             Ok(Some(match managed.mapper {
                 ManagedSourceMapper::CallableIdentity => source.clone(),
                 ManagedSourceMapper::CallableFunctionRefXor(mask) => {
-                    LogicalFunctionIdentity::callable_xor(
-                        source,
-                        managed.stable_fingerprint.0,
-                        mask,
-                    )
+                    LogicalFunctionIdentity::callable_xor(source, managed.mapper_identity.0, mask)
                 }
                 ManagedSourceMapper::CallableToFunctionRefBits => {
                     return Err(NativeJitError::ManagedVectorTraceObserver(
@@ -645,7 +647,7 @@ fn mapped_logical_function(
             let RetainedOutputCodeMapper::I64ToFunctionRefXor(mask) = retained.code_mapper;
             Ok(Some(LogicalFunctionIdentity::i64_xor(
                 input,
-                retained.stable_fingerprint.0,
+                retained.code_mapper_identity.0,
                 mask,
             )))
         }
@@ -1628,9 +1630,7 @@ fn encode_source(
                         "native managed-map source logical identity is noncanonical".into(),
                     ));
                 }
-                if value.logical_function
-                    != LogicalFunctionIdentity::source_fixture(value.logical_atom)
-                {
+                if value.logical_function != LogicalFunctionIdentity::source_fixture(index as u32) {
                     return Err(NativeJitError::InvalidInvocation(
                         "native managed-map source logical function identity is noncanonical"
                             .into(),
@@ -4326,7 +4326,7 @@ pub fn canonical_managed_map_trace(
             }
             ManagedMapOwnershipEvent::SourceComponentsLoaded { index, .. } => {
                 let source_ownership = ManagedMapLogicalAtomId(u64::from(*index) + 1);
-                let function_identity = LogicalFunctionIdentity::source_fixture(source_ownership);
+                let function_identity = LogicalFunctionIdentity::source_fixture(*index);
                 loaded = Some((*index, function_identity.clone()));
                 trace.push(
                     NativeManagedMapSemanticEvent::SourceCallableComponentsLoaded {
@@ -4361,7 +4361,7 @@ pub fn canonical_managed_map_trace(
                     ManagedSourceMapper::CallableFunctionRefXor(mask) => {
                         Some(LogicalFunctionIdentity::callable_xor(
                             function_identity,
-                            plan.stable_fingerprint.0,
+                            plan.mapper_identity.0,
                             mask,
                         ))
                     }
@@ -4514,7 +4514,7 @@ pub fn canonical_retained_output_map_trace(
                     index: *index,
                     function_identity: Some(LogicalFunctionIdentity::i64_xor(
                         input,
-                        plan.stable_fingerprint.0,
+                        plan.code_mapper_identity.0,
                         mask,
                     )),
                 });
@@ -4806,7 +4806,7 @@ fn validate_logical_function_identities(
     }
     for identity in identities.iter().copied() {
         if fingerprint_bytes(
-            "loom.vector.logical-function.v1",
+            "loom.vector.logical-function.v2",
             &identity.canonical_encoding,
         ) != identity.stable_fingerprint
         {
@@ -4816,7 +4816,7 @@ fn validate_logical_function_identities(
         }
     }
     validate_logical_identity_collisions(&identities, |bytes| {
-        fingerprint_bytes("loom.vector.logical-function.v1", bytes)
+        fingerprint_bytes("loom.vector.logical-function.v2", bytes)
     })
 }
 
@@ -4918,7 +4918,7 @@ pub fn verify_native_managed_map_report(
                 let source = ManagedMapLogicalAtomId(u64::from(index) + 1);
                 if source_value.logical_atom != source
                     || source_value.logical_function
-                        != LogicalFunctionIdentity::source_fixture(source)
+                        != LogicalFunctionIdentity::source_fixture(index)
                 {
                     return Err(NativeJitError::ManagedVectorTraceObserver(
                         "managed source logical identity is noncanonical".into(),
@@ -4948,7 +4948,7 @@ pub fn verify_native_managed_map_report(
                         source_value.function_ref_bits ^ mask,
                         Some(LogicalFunctionIdentity::callable_xor(
                             &source_value.logical_function,
-                            managed.stable_fingerprint.0,
+                            managed.mapper_identity.0,
                             mask,
                         )),
                     ),
@@ -5044,7 +5044,7 @@ pub fn verify_native_managed_map_report(
                 let RetainedOutputCodeMapper::I64ToFunctionRefXor(mask) = retained.code_mapper;
                 let mapped = input as u64 ^ mask;
                 let mapped_identity =
-                    LogicalFunctionIdentity::i64_xor(input, retained.stable_fingerprint.0, mask);
+                    LogicalFunctionIdentity::i64_xor(input, retained.code_mapper_identity.0, mask);
                 expected.extend([
                     NativeManagedMapSemanticEvent::MapperEvaluated {
                         index,
@@ -5461,9 +5461,7 @@ mod tests {
                     function_ref_bits: *function,
                     environment_ref_bits: *pointer,
                     logical_atom: logical_source(index as u32),
-                    logical_function: LogicalFunctionIdentity::source_fixture(logical_source(
-                        index as u32,
-                    )),
+                    logical_function: LogicalFunctionIdentity::source_fixture(index as u32),
                 })
                 .collect(),
         )
@@ -5575,16 +5573,14 @@ mod tests {
                         logical_atom: value.atom,
                         logical_function: match plan.contract {
                             NativeManagedMapContract::MoveThrough => {
-                                let source = LogicalFunctionIdentity::source_fixture(
-                                    logical_source(index as u32),
-                                );
+                                let source = LogicalFunctionIdentity::source_fixture(index as u32);
                                 let managed = plan.managed_plan.as_ref().unwrap();
                                 match managed.mapper {
                                     ManagedSourceMapper::CallableIdentity => source,
                                     ManagedSourceMapper::CallableFunctionRefXor(mask) => {
                                         LogicalFunctionIdentity::callable_xor(
                                             &source,
-                                            managed.stable_fingerprint.0,
+                                            managed.mapper_identity.0,
                                             mask,
                                         )
                                     }
@@ -5599,7 +5595,7 @@ mod tests {
                                     retained.code_mapper;
                                 LogicalFunctionIdentity::i64_xor(
                                     source_i64[index],
-                                    retained.stable_fingerprint.0,
+                                    retained.code_mapper_identity.0,
                                     mask,
                                 )
                             }
@@ -5858,10 +5854,33 @@ mod tests {
 
     #[test]
     fn logical_function_collision_check_compares_complete_canonical_bytes() {
-        let first = LogicalFunctionIdentity::source_fixture(ManagedMapLogicalAtomId(1));
-        let second = LogicalFunctionIdentity::source_fixture(ManagedMapLogicalAtomId(2));
+        let first = LogicalFunctionIdentity::source_fixture(0);
+        let second = LogicalFunctionIdentity::source_fixture(1);
         let forced = StableCandidateFingerprint([0xA5; 4]);
         assert!(validate_logical_identity_collisions(&[&first, &second], |_| forced).is_err());
+    }
+
+    #[test]
+    fn logical_function_identity_is_independent_of_environment_ownership() {
+        let function = LogicalFunctionIdentity::source_fixture(7);
+        let first_owner = NativeManagedMapCallable {
+            function_ref_bits: 0xAAAA,
+            environment_ref_bits: 0x1111,
+            logical_atom: ManagedMapLogicalAtomId(1),
+            logical_function: function.clone(),
+        };
+        let second_owner = NativeManagedMapCallable {
+            function_ref_bits: 0xBBBB,
+            environment_ref_bits: 0x2222,
+            logical_atom: ManagedMapLogicalAtomId(99),
+            logical_function: function,
+        };
+        assert_ne!(first_owner.logical_atom, second_owner.logical_atom);
+        assert_ne!(
+            first_owner.environment_ref_bits,
+            second_owner.environment_ref_bits
+        );
+        assert_eq!(first_owner.logical_function, second_owner.logical_function);
     }
 
     #[test]
