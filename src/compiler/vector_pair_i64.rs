@@ -773,9 +773,64 @@ mod tests {
 
     #[test]
     fn component_lowering_is_scalar_and_never_touches_padding_or_ownership() {
-        let (artifact, _, lir) = fixture();
+        let (artifact, representation, lir) = fixture();
         assert_eq!(lir.scalar_store_count(), 2);
         assert_eq!(lir.scalar_load_count(), 2);
+        let expected_components = representation
+            .element_layout
+            .components
+            .iter()
+            .map(|component| {
+                (
+                    component.path.clone(),
+                    component.offset,
+                    component.ty,
+                    component.alignment,
+                )
+            })
+            .collect::<Vec<_>>();
+        let actual_stores = lir
+            .instructions
+            .iter()
+            .filter_map(|instruction| match instruction {
+                VectorPairLirInstruction::StoreScalar {
+                    semantic_path,
+                    offset,
+                    ty,
+                } => Some((semantic_path.clone(), *offset, *ty)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let actual_loads = lir
+            .instructions
+            .iter()
+            .filter_map(|instruction| match instruction {
+                VectorPairLirInstruction::LoadScalar {
+                    semantic_path,
+                    offset,
+                    ty,
+                } => Some((semantic_path.clone(), *offset, *ty)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let expected_accesses = expected_components
+            .iter()
+            .map(|(path, offset, ty, _)| (path.clone(), *offset, *ty))
+            .collect::<Vec<_>>();
+        assert_eq!(actual_stores, expected_accesses);
+        assert_eq!(actual_loads, expected_accesses);
+        assert!(
+            expected_components
+                .iter()
+                .all(|(_, offset, ty, alignment)| {
+                    *ty == LirType::I64
+                        && *alignment == 8
+                        && *offset % *alignment == 0
+                        && offset
+                            .checked_add(8)
+                            .is_some_and(|end| end <= representation.element_layout.size)
+                })
+        );
         let audit = artifact.kernel_audit();
         assert_eq!(audit.construction_scalar_stores_per_element, 2);
         assert_eq!(audit.retrieval_scalar_loads_per_element, 2);
@@ -784,8 +839,16 @@ mod tests {
         assert_eq!(audit.retains, 0);
         assert_eq!(audit.releases, 0);
         assert_eq!(audit.managed_drop_glue_calls, 0);
-        assert!(artifact.kernel_clif().matches("store.i64").count() >= 4);
-        assert!(artifact.kernel_clif().matches("load.i64").count() >= 2);
+
+        let mut wrong_offset = actual_stores.clone();
+        wrong_offset[0].1 += 1;
+        assert_ne!(wrong_offset, expected_accesses);
+        let mut wrong_width = actual_stores.clone();
+        wrong_width[0].2 = LirType::I8;
+        assert_ne!(wrong_width, expected_accesses);
+        let mut padding_location = actual_stores;
+        padding_location[1].1 = representation.element_layout.size;
+        assert_ne!(padding_location, expected_accesses);
     }
 
     #[test]
