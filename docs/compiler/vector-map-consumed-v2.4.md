@@ -588,3 +588,46 @@ The supported claim is deliberately bounded:
 This is strong differential evidence for those fixtures. It is not a proof of
 the whole compiler, arbitrary managed products, fallible or concurrent user
 maps, all targets, source syntax, fusion, or generic fold.
+
+## V2.3–V2.4 substrate hardening checkpoint
+
+The bounded hardening pass makes canonical bytes, not digests or arena IDs,
+the authority for target, representation, layout, ownership, and native
+kernel plans. Target construction distinguishes data-layout identity from
+native triple/calling-convention identity. Representation construction is
+target-bound, freezing preserves every `RepresentationId`, and native
+emission accepts only an immutable validated backend-legal module.
+
+Destructive map execution is split into recoverable preparation and an
+infallible terminal region. Managed-source and retained-output preparations
+construct at most one O(N) abort domain before `Mapping`. Failure index `k`
+then selects immutable ranges:
+
+```text
+managed move-through:
+    destination [0,k), source [k,length)
+
+managed consume-to-trivial:
+    source [k,length)
+
+retained output:
+    destination [0,k)
+```
+
+Range selection moves the existing ledger without address recomputation,
+allocation, hash insertion, or capacity growth. Every atom, address,
+component geometry, counter, successor version, and final balance is checked
+before the first release. Cleanup then reaches its terminal state without an
+ordinary recoverable exit.
+
+Optimizer authorization now includes complete stable callable identity,
+terminates deterministically on recursive physical structures, and rejects a
+static-function model until a content-addressed definition identity exists.
+The direct-product LIR interpreter executes the checked store/publication/load
+plan and rejects path, offset, type, representation, or order tampering.
+
+Native evidence distinguishes observed JIT operations, host lifecycle
+operations, derived audit facts, and expected semantic events. Invocation-
+local sequence ordinals preserve interleaved order without global or
+thread-local trace state. These results are bounded conformance evidence, not
+a formal proof or a claim about V2.5.

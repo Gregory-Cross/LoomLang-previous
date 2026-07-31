@@ -19,11 +19,15 @@ This inventory covers the bounded direct
 | `consume_to_trivial_abort_has_no_destination_managed_cleanup_block` | Consume-to-trivial abort has no managed destination-prefix cleanup and releases exactly the source suffix. |
 | `abort_preflight_rejects_plan_range_and_descriptor_tampering_before_release` | Abort-plan variant, range, and descriptor tampering are rejected before any release. |
 | `stale_abort_ledger_fails_before_first_release` | A stale later release entry is detected before an earlier destination or source obligation is released. |
+| `abort_domain_preparation_is_linear_not_quadratic` | Global preflight retains one complete O(N) source/destination release domain rather than one ledger per possible failure prefix. |
+| `abort_range_instantiation_at_k_performs_no_allocation` | Selecting a failure prefix moves the already allocated release domain without changing its backing allocation. |
+| `abort_range_instantiation_covers_exact_prefix_and_suffix` | Failure at `k` selects destination `[0,k)` followed by source `[k,length)` in deterministic order. |
+| `abort_cleanup_has_no_recoverable_exit_after_first_release` | Every bounded failure prefix reaches the destroyed terminal with exact zero ownership balance after cleanup begins. |
 
 The focused command is:
 
 ```text
-CARGO_TARGET_DIR=C:\Users\gregg\Loom-target-compiler
+CARGO_TARGET_DIR=C:\Users\gregg\Loom-target-compiler-msvc
 CARGO_BUILD_JOBS=2
 cargo +stable-x86_64-pc-windows-msvc test --offline --lib \
     --features heap-vector-pilot compiler::vector_map_managed::tests -j 2

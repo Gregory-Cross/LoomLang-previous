@@ -21,10 +21,18 @@ This inventory covers the bounded
 | `stale_retained_output_abort_ledger_fails_before_first_release` | A stale later obligation is detected before an earlier prefix release. |
 | `abort_lir_rejects_free_reordering_before_cleanup_execution` | Destination/source free ordering is statically validated. |
 
+Retained-output preparation now constructs its complete destination release
+domain before entering `Mapping`. The same immutable domain is moved into the
+failure-specific token; selecting `[0,k)` performs no address recomputation,
+hash insertion, or capacity growth. The B1 named linear-domain crucibles cover
+the shared range-instantiation contract, while
+`retained_output_abort_releases_exact_exclusive_prefix_at_every_boundary`
+exercises retained-output boundaries.
+
 The focused command is:
 
 ```text
-CARGO_TARGET_DIR=C:\Users\gregg\Loom-target-compiler
+CARGO_TARGET_DIR=C:\Users\gregg\Loom-target-compiler-msvc
 CARGO_BUILD_JOBS=2
 cargo +stable-x86_64-pc-windows-msvc test --offline --lib \
     --features heap-vector-pilot compiler::vector_map_retained::tests -j 2

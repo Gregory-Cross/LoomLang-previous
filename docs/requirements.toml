@@ -185,7 +185,12 @@ enforced = true
 spec = "docs/specfications/06_optimization.md#stable-optimizer-identity"
 implementations = ["impl:OPT-STABLE-TIEBREAK"]
 validators = ["impl:OPT-STABLE-TIEBREAK-VALIDATOR"]
-tests = ["candidate_identity_uses_structure_content_not_arena_number"]
+tests = [
+    "candidate_identity_uses_structure_content_not_arena_number",
+    "candidate_identity_uses_complete_stable_callable_identity",
+    "recursive_structure_fingerprint_terminates_without_local_id_leakage",
+    "model_fingerprint_rejects_function_without_stable_definition_identity",
+]
 
 [[requirement]]
 id = "OPT-PHYSICAL-REGRESSION-001"
@@ -1138,6 +1143,7 @@ tests = [
     "pair_layout_is_classifier_derived_direct_and_stable",
     "cat_lir_and_native_pair_vectors_are_differentially_equal",
     "empty_and_singleton_pair_vectors_preserve_bounds_status",
+    "pair_bundle_rejects_non_i64_components",
 ]
 
 [[requirement]]
@@ -1148,7 +1154,12 @@ enforced = true
 spec = "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice"
 implementations = ["impl:COLL-VECTOR-COMPONENT-LOWERING"]
 validators = ["impl:COLL-VECTOR-COMPONENT-LOWERING-VALIDATOR"]
-tests = ["component_lowering_is_scalar_and_never_touches_padding_or_ownership"]
+tests = [
+    "component_lowering_is_scalar_and_never_touches_padding_or_ownership",
+    "pair_lir_interpreter_rejects_wrong_offset",
+    "pair_lir_interpreter_rejects_wrong_path",
+    "pair_lir_interpreter_rejects_reordered_publication",
+]
 
 [[requirement]]
 id = "COLL-VECTOR-PRODUCT-INSPECTION-001"
@@ -1600,6 +1611,9 @@ validators = ["impl:COLL-VECTOR-MANAGED-MAP-ABORT-PREFLIGHT-VALIDATOR"]
 tests = [
     "abort_preflight_rejects_plan_range_and_descriptor_tampering_before_release",
     "stale_abort_ledger_fails_before_first_release",
+    "abort_domain_preparation_is_linear_not_quadratic",
+    "abort_range_instantiation_at_k_performs_no_allocation",
+    "abort_range_instantiation_covers_exact_prefix_and_suffix",
 ]
 
 [[requirement]]
@@ -1614,6 +1628,7 @@ tests = [
     "move_through_abort_cleans_only_destination_prefix_then_source_suffix",
     "consume_to_trivial_abort_has_no_destination_managed_cleanup_block",
     "stale_abort_ledger_fails_before_first_release",
+    "abort_cleanup_has_no_recoverable_exit_after_first_release",
 ]
 
 [[requirement]]
