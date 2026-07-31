@@ -383,3 +383,142 @@ V2.4B2 excludes managed sources, mapper-owned environments, fresh managed
 allocation inside the mapper, multiple managed output components, arbitrary
 managed products, fallible mapping, in-place reuse, fusion, fold, source
 syntax, native managed-map execution, MasterGraph, Lean, and LoomLab.
+
+## V2.4C contract-specific native kernels
+
+V2.4C compiles the three bounded V2.4 ownership contracts as separate closed
+Cranelift kernels:
+
+```text
+MoveThrough:
+    Callable -> Callable
+    map RC = 0 Retain / 0 Release
+
+ConsumeToTrivial:
+    Callable -> I64
+    map RC = 0 Retain / one Release per source element
+
+RetainedOutput:
+    I64 + borrowed factory EnvironmentRef -> Callable
+    map RC = one Retain per destination element / 0 Release
+```
+
+The ownership contract is selected while constructing the native plan. It is
+not a runtime tag, dictionary, vtable, pointer-shape test, or descriptor
+branch. Moved-source and retained-output destination releases use distinct
+native callbacks, so their RC ledger selection is also compile-time
+specialized.
+
+Stable kernel identity binds the source and destination layout fingerprints,
+applicable ownership-plan fingerprints and drop identities, mapper identity
+and operand, B1/B2 plan bytes, ownership contract, factory-preservation
+strategy, trace protocol, target identity, pointer width, and pointer
+alignment. It excludes JIT addresses, payload pointers, environment pointer
+bits, local representation and LIR IDs, allocation order, and process state.
+Compilation reconstructs and byte-compares the complete canonical plan.
+
+Native source and destination buffers are independently allocated from the
+classifier strides. Every load and store records its semantic component path,
+offset, stride, exact machine type and width, and proven alignment. Abort
+cleanup uses separate access kinds for destination-prefix and source-suffix
+loads; it never infers ownership side from pointer equality or prior stores.
+
+## V2.4C invocation context and ABI boundaries
+
+Every invocation receives one explicit pinned context containing its
+fixed-capacity trace sink, RC ledger, logical ownership registry, factory
+projection and lease state, failure injection, prefix state, and latched
+observer status. The context is forwarded explicitly to every mapper, RC, and
+trace callback. No global, `static mut`, thread-local authority, or
+process-global pointer registry exists.
+
+All imports use signatures built from the selected Cranelift target
+configuration and the default target calling convention. Source and
+destination pointers, index, length, factory state, and trace state remain
+valid SSA values across mapper and RC calls. Loom assigns no physical
+registers and assumes no caller-saved register survives. Test callbacks create
+register pressure; correctness is checked from returned values and traces,
+not disassembly.
+
+Retained output has two validated lowerings:
+
+```text
+factory EnvironmentRef live as SSA across the mapper call
+factory EnvironmentRef reloaded from the exact invocation context afterward
+```
+
+They produce identical destination values and canonical semantic trace bytes.
+The callbacks are non-unwinding `extern "C"` functions and report failures
+only through preallocated status fields. Observer overflow or callback failure
+does not alter lifecycle execution; terminal ownership state is checked before
+the harness reports the observer error. Independent concurrent invocations use
+separate artifacts, contexts, trace sinks, ledgers, allocations, and leases.
+
+## V2.4C native abort and RC balance
+
+Failure injection occurs before source loads for index `k`. Native crucibles
+cover `k = 0`, `1`, and `length`:
+
+```text
+MoveThrough:
+    release destination [0, k)
+    release source [k, length)
+
+ConsumeToTrivial:
+    prefix [0, k) was released during mapping
+    release source [k, length)
+    release no destination component
+
+RetainedOutput:
+    release destination [0, k)
+    release no source component
+    release only the map transaction lease
+```
+
+Every abort frees destination once, frees source once, publishes neither
+partial vector, and reaches zero fixture-relative RC balance. The failure at
+`k = length` remains an abort before final publication; it does not silently
+fall through to success. Published managed destinations are subsequently
+dropped through the V2.3 component plan, producing one post-map Release per
+owned destination environment.
+
+## V2.4C cross-tier differential boundary
+
+One canonical semantic protocol projects the B1 managed-source and B2
+retained-output abstract/legalized events into the native event vocabulary.
+The projection preserves actual event order and inserts component-store
+publication only where the validated LIR schedule places it. It does not sort
+events or derive ownership from physical access records.
+
+For successful and injected-abort fixtures:
+
+```text
+abstract destination values
+    ==
+legalized-LIR destination values
+    ==
+native destination values
+
+abstract canonical semantic bytes
+    ==
+legalized-LIR canonical semantic bytes
+    ==
+native canonical semantic bytes
+```
+
+The independent native verifier reconstructs exact event order, mapper
+results, logical source and destination atoms, prefix transitions, RC counts,
+cleanup ranges, free/publication terminals, and the complete physical access
+sequence. It distrusts stored counters and rejects semantic or physical
+tampering even when trace bytes and their digest are recomputed.
+
+The supported claim is deliberately bounded:
+
+> For the three recorded concrete managed-map contracts on the selected
+> target runtime, the abstract interpreter, legalized LIR, and native
+> Cranelift execution produced equal destination results and identical
+> canonical semantic ownership traces with balanced RC obligations.
+
+This is strong differential evidence for those fixtures. It is not a proof of
+the whole compiler, arbitrary managed products, fallible or concurrent user
+maps, all targets, source syntax, fusion, or generic fold.

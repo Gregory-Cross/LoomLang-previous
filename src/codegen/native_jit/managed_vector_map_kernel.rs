@@ -12,11 +12,11 @@ use crate::compiler::vector_element_layout::VectorElementLayout;
 use crate::compiler::vector_element_ownership::VectorElementOwnershipPlan;
 use crate::compiler::vector_map_managed::{
     ManagedConsumedVectorMapPlan, ManagedMapDestinationPlan, ManagedMapLogicalAtomId,
-    ManagedMapperOwnershipContract, ManagedSourceMapper,
+    ManagedMapOwnershipEvent, ManagedMapperOwnershipContract, ManagedSourceMapper,
 };
 use crate::compiler::vector_map_retained::{
     FactoryBorrowIdentity, FactoryBorrowRegionIdentity, RetainedOutputCodeMapper,
-    RetainedOutputMapPlan,
+    RetainedOutputMapEvent, RetainedOutputMapPlan,
 };
 use crate::lir::types::LirType;
 use cranelift_codegen::ir::{
@@ -261,6 +261,7 @@ struct NativeMapRecord {
 }
 
 #[repr(C)]
+/// Implements `impl:COLL-VECTOR-MANAGED-MAP-NATIVE-INVOCATION-CONTEXT`.
 struct NativeManagedMapInvocationContext {
     records: *mut MaybeUninit<NativeMapRecord>,
     record_capacity: usize,
@@ -3599,6 +3600,314 @@ fn validate_physical_trace_sequence(
     Ok(())
 }
 
+/// Implements `impl:COLL-VECTOR-MANAGED-MAP-CANONICAL-TRACE`.
+///
+/// Projects the B1 abstract/legalized ownership stream into the shared V2.4C
+/// semantic protocol. Physical stores are inserted only where the validated
+/// LIR schedule places them; no RC event is synthesized.
+pub fn canonical_managed_map_trace(
+    plan: &ManagedConsumedVectorMapPlan,
+    committed: &[ManagedMapOwnershipEvent],
+    abort: Option<&[ManagedMapOwnershipEvent]>,
+) -> NativeJitResult<Box<[NativeManagedMapSemanticEvent]>> {
+    let mut trace = Vec::new();
+    let mut loaded: Option<(u32, u64)> = None;
+    let mut convert = |event: &ManagedMapOwnershipEvent, aborted: bool| -> NativeJitResult<()> {
+        match event {
+            ManagedMapOwnershipEvent::DestinationAllocated => {
+                trace.push(NativeManagedMapSemanticEvent::DestinationAllocationCreated);
+            }
+            ManagedMapOwnershipEvent::SourceComponentsLoaded {
+                index,
+                function_ref_bits,
+                environment_ref_bits,
+            } => {
+                loaded = Some((*index, *function_ref_bits));
+                trace.push(
+                    NativeManagedMapSemanticEvent::SourceCallableComponentsLoaded {
+                        index: *index,
+                        function_ref_bits: *function_ref_bits,
+                        environment_ref_bits: *environment_ref_bits,
+                    },
+                );
+            }
+            ManagedMapOwnershipEvent::SourceElementOwnershipMovedToMapper {
+                index,
+                source_atom,
+            } => trace.push(
+                NativeManagedMapSemanticEvent::SourceOwnershipMovedToMapper {
+                    index: *index,
+                    source: *source_atom,
+                },
+            ),
+            ManagedMapOwnershipEvent::MapperEvaluated { index } => {
+                let (loaded_index, function_ref_bits) = loaded.ok_or_else(|| {
+                    NativeJitError::ManagedVectorTraceObserver(
+                        "abstract managed-map mapper lacks a preceding source load".into(),
+                    )
+                })?;
+                if loaded_index != *index {
+                    return Err(NativeJitError::ManagedVectorTraceObserver(
+                        "abstract managed-map mapper/source index mismatch".into(),
+                    ));
+                }
+                let output_bits = match plan.mapper {
+                    ManagedSourceMapper::CallableIdentity => function_ref_bits,
+                    ManagedSourceMapper::CallableFunctionRefXor(mask) => function_ref_bits ^ mask,
+                    ManagedSourceMapper::CallableToFunctionRefBits => function_ref_bits,
+                };
+                trace.push(NativeManagedMapSemanticEvent::MapperEvaluated {
+                    index: *index,
+                    output_bits,
+                });
+            }
+            ManagedMapOwnershipEvent::SourceElementOwnershipConsumed { index, source_atom } => {
+                if matches!(
+                    plan.destination,
+                    ManagedMapDestinationPlan::ManagedCallable { .. }
+                ) {
+                    trace.push(
+                        NativeManagedMapSemanticEvent::DestinationElementComponentsStored {
+                            index: *index,
+                        },
+                    );
+                }
+                trace.push(NativeManagedMapSemanticEvent::SourceOwnershipConsumed {
+                    index: *index,
+                    source: *source_atom,
+                });
+            }
+            ManagedMapOwnershipEvent::SourceElementEnvironmentReleased {
+                index,
+                source_atom,
+                ..
+            } => trace.push(NativeManagedMapSemanticEvent::SourceEnvironmentReleased {
+                index: *index,
+                source: *source_atom,
+            }),
+            ManagedMapOwnershipEvent::DestinationElementOwnershipPublished {
+                index,
+                source_atom,
+                destination_atom,
+            } => trace.push(
+                NativeManagedMapSemanticEvent::DestinationOwnershipPublished {
+                    index: *index,
+                    source: *source_atom,
+                    destination: *destination_atom,
+                },
+            ),
+            ManagedMapOwnershipEvent::DestinationTrivialElementPublished { index } => {
+                trace.push(
+                    NativeManagedMapSemanticEvent::DestinationTrivialElementPublished {
+                        index: *index,
+                    },
+                );
+            }
+            ManagedMapOwnershipEvent::DualPrefixAdvanced {
+                source_consumed_prefix,
+                destination_initialized_prefix,
+            } => trace.push(NativeManagedMapSemanticEvent::PrefixesAdvanced {
+                source: *source_consumed_prefix,
+                destination: *destination_initialized_prefix,
+                retained: 0,
+            }),
+            ManagedMapOwnershipEvent::SourceAllocationFreed => {
+                trace.push(if aborted {
+                    NativeManagedMapSemanticEvent::SourceAllocationFreedOnAbort
+                } else {
+                    NativeManagedMapSemanticEvent::SourceAllocationFreed
+                });
+            }
+            ManagedMapOwnershipEvent::DestinationPublished => {
+                trace.push(NativeManagedMapSemanticEvent::DestinationPublished);
+            }
+            ManagedMapOwnershipEvent::DestinationEnvironmentReleased { .. } => {
+                return Err(NativeJitError::ManagedVectorTraceObserver(
+                    "post-map destination drop is outside the map semantic channel".into(),
+                ));
+            }
+            ManagedMapOwnershipEvent::MapAbortStarted { prefix } => {
+                trace.push(NativeManagedMapSemanticEvent::MapAbortStarted { prefix: *prefix });
+            }
+            ManagedMapOwnershipEvent::DestinationPrefixReleased { index, atom } => trace.push(
+                NativeManagedMapSemanticEvent::DestinationPrefixElementReleased {
+                    index: *index,
+                    ownership: *atom,
+                },
+            ),
+            ManagedMapOwnershipEvent::SourceSuffixReleased { index, atom } => {
+                trace.push(NativeManagedMapSemanticEvent::SourceSuffixElementReleased {
+                    index: *index,
+                    ownership: *atom,
+                });
+            }
+            ManagedMapOwnershipEvent::DestinationAllocationFreed => {
+                trace.push(NativeManagedMapSemanticEvent::DestinationAllocationFreed);
+            }
+        }
+        Ok(())
+    };
+    for event in committed {
+        convert(event, abort.is_some())?;
+    }
+    if let Some(abort) = abort {
+        for event in abort {
+            convert(event, true)?;
+        }
+        trace.push(NativeManagedMapSemanticEvent::MapAbortCompleted);
+    }
+    Ok(trace.into_boxed_slice())
+}
+
+/// Projects the B2 abstract/legalized retained-output stream into the same
+/// V2.4C protocol used by native execution.
+pub fn canonical_retained_output_map_trace(
+    events: &[RetainedOutputMapEvent],
+    aborted: bool,
+) -> NativeJitResult<Box<[NativeManagedMapSemanticEvent]>> {
+    let mut trace = Vec::new();
+    for event in events {
+        match event {
+            RetainedOutputMapEvent::DestinationAllocated => {
+                trace.push(NativeManagedMapSemanticEvent::DestinationAllocationCreated);
+            }
+            RetainedOutputMapEvent::FactoryBorrowLeaseAcquired {
+                factory_owner,
+                borrow,
+                region,
+                ..
+            } => trace.push(NativeManagedMapSemanticEvent::FactoryBorrowLeaseValidated {
+                factory_owner: *factory_owner,
+                borrow: *borrow,
+                region: *region,
+            }),
+            RetainedOutputMapEvent::SourceI64Loaded { index, value } => {
+                trace.push(NativeManagedMapSemanticEvent::SourceI64Loaded {
+                    index: *index,
+                    value: *value,
+                });
+            }
+            RetainedOutputMapEvent::CodeMapperFunctionRefProduced {
+                index,
+                function_ref_bits,
+            } => trace.push(NativeManagedMapSemanticEvent::MapperEvaluated {
+                index: *index,
+                output_bits: *function_ref_bits,
+            }),
+            RetainedOutputMapEvent::FactoryEnvironmentProjectionObtained {
+                index,
+                factory_owner,
+                ..
+            } => trace.push(
+                NativeManagedMapSemanticEvent::FactoryEnvironmentProjectionObtained {
+                    index: *index,
+                    factory_owner: *factory_owner,
+                },
+            ),
+            RetainedOutputMapEvent::BorrowedCallableCandidateAssembled { index } => {
+                trace.push(
+                    NativeManagedMapSemanticEvent::BorrowedCallableCandidateAssembled {
+                        index: *index,
+                    },
+                );
+            }
+            RetainedOutputMapEvent::FactoryLineageValidated { index, region } => {
+                trace.push(NativeManagedMapSemanticEvent::FactoryLineageValidated {
+                    index: *index,
+                    region: *region,
+                });
+            }
+            RetainedOutputMapEvent::EnvironmentRetained {
+                index,
+                destination_atom,
+                ..
+            } => trace.push(NativeManagedMapSemanticEvent::EnvironmentRetained {
+                index: *index,
+                destination: *destination_atom,
+            }),
+            RetainedOutputMapEvent::DestinationElementOwnershipPublished {
+                index,
+                destination_atom,
+            } => {
+                trace.push(
+                    NativeManagedMapSemanticEvent::DestinationElementComponentsStored {
+                        index: *index,
+                    },
+                );
+                let factory_owner = trace.iter().find_map(|event| match event {
+                    NativeManagedMapSemanticEvent::FactoryBorrowLeaseValidated {
+                        factory_owner,
+                        ..
+                    } => Some(*factory_owner),
+                    _ => None,
+                });
+                trace.push(
+                    NativeManagedMapSemanticEvent::DestinationOwnershipPublished {
+                        index: *index,
+                        source: factory_owner.ok_or_else(|| {
+                            NativeJitError::ManagedVectorTraceObserver(
+                                "retained output publication lacks its factory lease".into(),
+                            )
+                        })?,
+                        destination: *destination_atom,
+                    },
+                );
+            }
+            RetainedOutputMapEvent::SourceElementConsumed { index } => {
+                trace.push(NativeManagedMapSemanticEvent::SourceOwnershipConsumed {
+                    index: *index,
+                    source: ManagedMapLogicalAtomId(0),
+                });
+            }
+            RetainedOutputMapEvent::TriplePrefixAdvanced {
+                source_consumed_prefix,
+                destination_initialized_prefix,
+                retained_output_count,
+            } => trace.push(NativeManagedMapSemanticEvent::PrefixesAdvanced {
+                source: *source_consumed_prefix,
+                destination: *destination_initialized_prefix,
+                retained: *retained_output_count,
+            }),
+            RetainedOutputMapEvent::SourceAllocationFreed => {
+                trace.push(if aborted {
+                    NativeManagedMapSemanticEvent::SourceAllocationFreedOnAbort
+                } else {
+                    NativeManagedMapSemanticEvent::SourceAllocationFreed
+                });
+            }
+            RetainedOutputMapEvent::DestinationPublished => {
+                trace.push(NativeManagedMapSemanticEvent::DestinationPublished);
+            }
+            RetainedOutputMapEvent::FactoryBorrowLeaseReleased { .. }
+            | RetainedOutputMapEvent::FactoryBorrowLeaseReleasedOnAbort { .. } => {
+                trace.push(NativeManagedMapSemanticEvent::FactoryBorrowLeaseReleased);
+            }
+            RetainedOutputMapEvent::RetainedOutputAbortStarted { prefix } => {
+                trace.push(NativeManagedMapSemanticEvent::MapAbortStarted { prefix: *prefix });
+            }
+            RetainedOutputMapEvent::DestinationPrefixReleasedOnAbort {
+                index,
+                destination_atom,
+            } => trace.push(
+                NativeManagedMapSemanticEvent::DestinationPrefixElementReleased {
+                    index: *index,
+                    ownership: *destination_atom,
+                },
+            ),
+            RetainedOutputMapEvent::DestinationAllocationFreedOnAbort => {
+                trace.push(NativeManagedMapSemanticEvent::DestinationAllocationFreed);
+            }
+            RetainedOutputMapEvent::SourceAllocationFreedOnAbort => {
+                trace.push(NativeManagedMapSemanticEvent::SourceAllocationFreedOnAbort);
+            }
+        }
+    }
+    if aborted {
+        trace.push(NativeManagedMapSemanticEvent::MapAbortCompleted);
+    }
+    Ok(trace.into_boxed_slice())
+}
+
 fn encode_semantic_trace(events: &[NativeManagedMapSemanticEvent]) -> Box<[u8]> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&NATIVE_MANAGED_MAP_TRACE_VERSION.to_le_bytes());
@@ -3699,6 +4008,9 @@ fn encode_semantic_trace(events: &[NativeManagedMapSemanticEvent]) -> Box<[u8]> 
     bytes.into_boxed_slice()
 }
 
+/// Implements `impl:COLL-VECTOR-MANAGED-MAP-TRACE-REPLAY`.
+/// Validates `impl:COLL-VECTOR-MANAGED-MAP-TRACE-REPLAY-VALIDATOR`.
+///
 /// Independently replays the ordered native semantic stream and distrusts all
 /// summary counts.
 pub fn verify_native_managed_map_report(
@@ -4054,6 +4366,7 @@ pub fn verify_native_managed_map_report(
         ));
     }
 
+    validate_physical_trace(plan, &report.physical)?;
     validate_physical_trace_sequence(plan, report, prefix, failure_index.is_some())?;
     Ok(())
 }
@@ -4067,14 +4380,28 @@ mod tests {
     };
     use crate::compiler::vector_element_ownership::derive_vector_element_ownership_plan;
     use crate::compiler::vector_map_consumed::{
+        PublishedTrivialVectorAuthority, TrivialVectorAuthorityState, TrivialVectorElementValue,
         TrivialVectorMapElementPlan, TrivialVectorMapMapper,
-        TrivialVectorMapperOperationalContract, derive_consumed_vector_map_plan,
+        TrivialVectorMapperOperationalContract, VectorMapAllocationRange,
+        derive_consumed_vector_map_plan,
     };
     use crate::compiler::vector_map_managed::{
-        ManagedMapperOwnershipContract, ManagedSourceMapper, derive_managed_consumed_map_plan,
+        ManagedMapChildState, ManagedMapDestinationValues, ManagedMapSourceChild,
+        ManagedMapSourceState, ManagedMapperOwnershipContract, ManagedSourceMapper,
+        PublishedManagedMapSource, derive_managed_consumed_map_plan, execute_managed_consumed_map,
+        execute_managed_map_with_preparation_failure, legalize_managed_consumed_map,
+        prepare_managed_consumed_map,
     };
     use crate::compiler::vector_map_retained::derive_retained_output_map_plan;
+    use crate::compiler::vector_map_retained::{
+        BorrowedFactoryProjection, execute_abstract_retained_output_map,
+        execute_legalized_retained_output_map,
+        execute_retained_output_map_with_preparation_failure, legalize_retained_output_map,
+        prepare_retained_output_map,
+    };
+    use crate::lir::ids::OwnershipAtomId;
     use crate::lir::module::RepresentationTable;
+    use crate::lir::provenance::BorrowRoot;
     use crate::pcg::ids::CallableEntrySignatureId;
     use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
     use smallvec::smallvec;
@@ -4261,6 +4588,100 @@ mod tests {
                 })
                 .collect(),
         )
+    }
+
+    fn managed_source(
+        plan: &ManagedConsumedVectorMapPlan,
+        pointer_bits: &[u64],
+    ) -> PublishedManagedMapSource {
+        PublishedManagedMapSource {
+            vector_identity: plan.source_vector_identity,
+            layout_fingerprint: plan.source_layout_fingerprint,
+            ownership_plan_fingerprint: plan.source_ownership_plan_fingerprint,
+            allocation: VectorMapAllocationRange {
+                base: 0x1000,
+                size: 0x400,
+            },
+            children: pointer_bits
+                .iter()
+                .enumerate()
+                .map(|(index, pointer)| ManagedMapSourceChild {
+                    atom: ManagedMapLogicalAtomId(index as u64 + 1),
+                    function_ref_bits: 0xA0 + index as u64,
+                    environment_ref_bits: *pointer,
+                    cleanup_active: true,
+                    state: ManagedMapChildState::SourceOwned,
+                })
+                .collect(),
+            owner_cleanup_active: true,
+            unique_owner: true,
+            active_interior_borrows: 0,
+            active_operations: 0,
+            state: ManagedMapSourceState::Published,
+            version: 0,
+        }
+    }
+
+    fn retained_source(
+        plan: &RetainedOutputMapPlan,
+        length: usize,
+    ) -> PublishedTrivialVectorAuthority {
+        PublishedTrivialVectorAuthority {
+            vector_identity: plan.source_vector_identity,
+            layout_fingerprint: plan.source_element.layout_fingerprint,
+            length: length as u64,
+            allocation: VectorMapAllocationRange {
+                base: 0x1000,
+                size: 0x400,
+            },
+            unique_owner: true,
+            active_interior_borrows: 0,
+            active_destructive_operations: 0,
+            state: TrivialVectorAuthorityState::Published,
+            version: 0,
+        }
+    }
+
+    fn retained_projection(
+        plan: &RetainedOutputMapPlan,
+        environment_ref_bits: u64,
+    ) -> BorrowedFactoryProjection {
+        BorrowedFactoryProjection {
+            logical_owner: ManagedMapLogicalAtomId(plan.factory_contract.stable_fingerprint.0.0[0]),
+            borrow_root: BorrowRoot::OwnedAtom(OwnershipAtomId::from_u32(17)),
+            borrow_identity: FactoryBorrowIdentity(7),
+            borrow_region: FactoryBorrowRegionIdentity(11),
+            protocol_identity: plan.factory_contract.factory_projection_protocol,
+            component_path: plan.factory_contract.destination_path.clone(),
+            machine_type: LirType::EnvironmentRef,
+            component_size: plan.destination_managed_component.component_size,
+            required_alignment: plan.destination_managed_component.required_alignment,
+            environment_ref_bits,
+            owner_live: true,
+            owner_cleanup_active: true,
+            borrow_live: true,
+            carries_cleanup_obligation: false,
+            active_destructive_operations: 0,
+            version: 0,
+        }
+    }
+
+    fn native_values_from_abstract(values: &ManagedMapDestinationValues) -> NativeManagedMapValues {
+        match values {
+            ManagedMapDestinationValues::Managed(values) => NativeManagedMapValues::Managed(
+                values
+                    .iter()
+                    .map(|value| NativeManagedMapCallable {
+                        function_ref_bits: value.function_ref_bits,
+                        environment_ref_bits: value.environment_ref_bits,
+                        logical_atom: value.atom,
+                    })
+                    .collect(),
+            ),
+            ManagedMapDestinationValues::Trivial(values) => {
+                NativeManagedMapValues::Trivial(values.clone())
+            }
+        }
     }
 
     #[test]
@@ -4488,5 +4909,329 @@ mod tests {
         values[0].logical_atom = ManagedMapLogicalAtomId(99);
         let kernel = compile_native_managed_map_kernel(&first.target, &first_plan).unwrap();
         assert!(kernel.run(wrong_atom, None, None).is_err());
+    }
+
+    #[test]
+    fn abstract_legalized_and_native_success_traces_are_byte_identical() {
+        let fixture = fixture(0);
+        for contract in [
+            NativeManagedMapContract::MoveThrough,
+            NativeManagedMapContract::ConsumeToTrivial,
+        ] {
+            let native_plan = kernel_plan(
+                &fixture,
+                contract,
+                FactoryEnvironmentLowering::SsaLiveAcrossMapper,
+            );
+            let managed = native_plan.managed_plan.as_ref().unwrap();
+            let pointers = [0xCAFE, 0xBEEF];
+            let legal = legalize_managed_consumed_map(managed, pointers.len() as u32);
+
+            let mut abstract_source = managed_source(managed, &pointers);
+            let abstract_prepared = prepare_managed_consumed_map(
+                &abstract_source,
+                managed,
+                &fixture.target,
+                0x8000,
+                u64::MAX,
+            )
+            .unwrap();
+            let abstract_execution = execute_managed_consumed_map(
+                abstract_prepared,
+                &mut abstract_source,
+                managed,
+                &legal,
+            )
+            .unwrap();
+            let abstract_trace =
+                canonical_managed_map_trace(managed, &abstract_execution.events, None).unwrap();
+
+            let mut lir_source = managed_source(managed, &pointers);
+            let lir_prepared = prepare_managed_consumed_map(
+                &lir_source,
+                managed,
+                &fixture.target,
+                0x8000,
+                u64::MAX,
+            )
+            .unwrap();
+            let lir_execution =
+                execute_managed_consumed_map(lir_prepared, &mut lir_source, managed, &legal)
+                    .unwrap();
+            let lir_trace =
+                canonical_managed_map_trace(managed, &lir_execution.events, None).unwrap();
+            assert_eq!(abstract_trace, lir_trace);
+
+            let kernel = compile_native_managed_map_kernel(&fixture.target, &native_plan).unwrap();
+            let native = kernel.run(managed_input(&pointers), None, None).unwrap();
+            assert_eq!(
+                encode_semantic_trace(&abstract_trace),
+                native.canonical_semantic_bytes
+            );
+            assert_eq!(
+                native_values_from_abstract(&abstract_execution.destination.values),
+                native.values
+            );
+        }
+
+        let native_plan = kernel_plan(
+            &fixture,
+            NativeManagedMapContract::RetainedOutput,
+            FactoryEnvironmentLowering::ReloadFromInvocationContext,
+        );
+        let retained = native_plan.retained_plan.as_ref().unwrap();
+        let inputs = [3_i64, 9_i64];
+        let values = inputs
+            .iter()
+            .copied()
+            .map(TrivialVectorElementValue::scalar)
+            .collect::<Vec<_>>();
+        let projection = retained_projection(retained, 0xCAFE_BABE);
+
+        let mut abstract_source = retained_source(retained, inputs.len());
+        let abstract_prepared = prepare_retained_output_map(
+            &abstract_source,
+            &projection,
+            retained,
+            &fixture.target,
+            0x8000,
+            u64::MAX,
+        )
+        .unwrap();
+        let abstract_execution = execute_abstract_retained_output_map(
+            abstract_prepared,
+            &mut abstract_source,
+            &projection,
+            retained,
+            &values,
+        )
+        .unwrap();
+        let abstract_trace =
+            canonical_retained_output_map_trace(&abstract_execution.events, false).unwrap();
+
+        let mut lir_source = retained_source(retained, inputs.len());
+        let lir_prepared = prepare_retained_output_map(
+            &lir_source,
+            &projection,
+            retained,
+            &fixture.target,
+            0x8000,
+            u64::MAX,
+        )
+        .unwrap();
+        let legal = legalize_retained_output_map(retained, inputs.len() as u32);
+        let lir_execution = execute_legalized_retained_output_map(
+            lir_prepared,
+            &mut lir_source,
+            &projection,
+            retained,
+            &legal,
+            &values,
+        )
+        .unwrap();
+        let lir_trace = canonical_retained_output_map_trace(&lir_execution.events, false).unwrap();
+        assert_eq!(abstract_trace, lir_trace);
+
+        let kernel = compile_native_managed_map_kernel(&fixture.target, &native_plan).unwrap();
+        let native = kernel
+            .run(
+                NativeManagedMapInput::Trivial(inputs.into()),
+                Some(projection.environment_ref_bits),
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            encode_semantic_trace(&abstract_trace),
+            native.canonical_semantic_bytes
+        );
+        assert_eq!(
+            native_values_from_abstract(&abstract_execution.destination.values),
+            native.values
+        );
+    }
+
+    #[test]
+    fn abstract_legalized_and_native_abort_traces_are_byte_identical() {
+        let fixture = fixture(0);
+        for contract in [
+            NativeManagedMapContract::MoveThrough,
+            NativeManagedMapContract::ConsumeToTrivial,
+        ] {
+            let native_plan = kernel_plan(
+                &fixture,
+                contract,
+                FactoryEnvironmentLowering::ReloadFromInvocationContext,
+            );
+            let managed = native_plan.managed_plan.as_ref().unwrap();
+            let pointers = [0xA, 0xB, 0xC];
+            let kernel = compile_native_managed_map_kernel(&fixture.target, &native_plan).unwrap();
+            for prefix in [0, 1, pointers.len() as u32] {
+                let mut source = managed_source(managed, &pointers);
+                let prepared = prepare_managed_consumed_map(
+                    &source,
+                    managed,
+                    &fixture.target,
+                    0x8000,
+                    u64::MAX,
+                )
+                .unwrap();
+                let abstract_abort = execute_managed_map_with_preparation_failure(
+                    prepared,
+                    &mut source,
+                    managed,
+                    &fixture.target,
+                    prefix,
+                )
+                .unwrap();
+                let abstract_trace = canonical_managed_map_trace(
+                    managed,
+                    &abstract_abort.committed_events,
+                    Some(&abstract_abort.abort.events),
+                )
+                .unwrap();
+                let native = kernel
+                    .run(managed_input(&pointers), None, Some(prefix))
+                    .unwrap();
+                assert_eq!(
+                    encode_semantic_trace(&abstract_trace),
+                    native.canonical_semantic_bytes
+                );
+            }
+        }
+
+        let native_plan = kernel_plan(
+            &fixture,
+            NativeManagedMapContract::RetainedOutput,
+            FactoryEnvironmentLowering::ReloadFromInvocationContext,
+        );
+        let retained = native_plan.retained_plan.as_ref().unwrap();
+        let inputs = [1_i64, 2_i64, 3_i64];
+        let values = inputs
+            .iter()
+            .copied()
+            .map(TrivialVectorElementValue::scalar)
+            .collect::<Vec<_>>();
+        let projection = retained_projection(retained, 0xD);
+        let kernel = compile_native_managed_map_kernel(&fixture.target, &native_plan).unwrap();
+        for prefix in [0, 1, inputs.len() as u32] {
+            let mut source = retained_source(retained, inputs.len());
+            let prepared = prepare_retained_output_map(
+                &source,
+                &projection,
+                retained,
+                &fixture.target,
+                0x8000,
+                u64::MAX,
+            )
+            .unwrap();
+            let abstract_abort = execute_retained_output_map_with_preparation_failure(
+                prepared,
+                &mut source,
+                &projection,
+                retained,
+                &values,
+                &fixture.target,
+                prefix,
+            )
+            .unwrap();
+            let mut events = abstract_abort.committed_events.to_vec();
+            events.extend_from_slice(&abstract_abort.abort.events);
+            let abstract_trace = canonical_retained_output_map_trace(&events, true).unwrap();
+            let native = kernel
+                .run(
+                    NativeManagedMapInput::Trivial(inputs.into()),
+                    Some(projection.environment_ref_bits),
+                    Some(prefix),
+                )
+                .unwrap();
+            assert_eq!(
+                encode_semantic_trace(&abstract_trace),
+                native.canonical_semantic_bytes
+            );
+        }
+    }
+
+    #[test]
+    fn concurrent_native_invocations_keep_contexts_and_failures_isolated() {
+        let first = std::thread::spawn(|| {
+            let fixture = fixture(0);
+            let plan = kernel_plan(
+                &fixture,
+                NativeManagedMapContract::MoveThrough,
+                FactoryEnvironmentLowering::SsaLiveAcrossMapper,
+            );
+            let kernel = compile_native_managed_map_kernel(&fixture.target, &plan).unwrap();
+            kernel
+                .run(managed_input(&[0x11, 0x22, 0x33]), None, Some(1))
+                .unwrap()
+        });
+        let second = std::thread::spawn(|| {
+            let fixture = fixture(4);
+            let plan = kernel_plan(
+                &fixture,
+                NativeManagedMapContract::RetainedOutput,
+                FactoryEnvironmentLowering::ReloadFromInvocationContext,
+            );
+            let kernel = compile_native_managed_map_kernel(&fixture.target, &plan).unwrap();
+            kernel
+                .run(
+                    NativeManagedMapInput::Trivial(Box::new([5, 8])),
+                    Some(0xF00D),
+                    None,
+                )
+                .unwrap()
+        });
+        let first = first.join().unwrap();
+        let second = second.join().unwrap();
+        assert_eq!(first.contract, NativeManagedMapContract::MoveThrough);
+        assert_eq!(first.values, NativeManagedMapValues::Aborted);
+        assert_eq!(second.contract, NativeManagedMapContract::RetainedOutput);
+        assert_eq!(second.retains, 2);
+        assert_ne!(
+            first.canonical_semantic_bytes,
+            second.canonical_semantic_bytes
+        );
+    }
+
+    #[test]
+    fn independent_replay_rejects_semantic_and_physical_tampering() {
+        let fixture = fixture(0);
+        let plan = kernel_plan(
+            &fixture,
+            NativeManagedMapContract::MoveThrough,
+            FactoryEnvironmentLowering::SsaLiveAcrossMapper,
+        );
+        let kernel = compile_native_managed_map_kernel(&fixture.target, &plan).unwrap();
+        let report = kernel
+            .run(managed_input(&[0xCAFE, 0xBEEF]), None, None)
+            .unwrap();
+
+        let mut semantic = report.clone();
+        let event = semantic
+            .semantic
+            .iter_mut()
+            .find(|event| {
+                matches!(
+                    event,
+                    NativeManagedMapSemanticEvent::DestinationOwnershipPublished { .. }
+                )
+            })
+            .unwrap();
+        let NativeManagedMapSemanticEvent::DestinationOwnershipPublished { destination, .. } =
+            event
+        else {
+            unreachable!()
+        };
+        destination.0 ^= 1;
+        semantic.canonical_semantic_bytes = encode_semantic_trace(&semantic.semantic);
+        semantic.stable_trace_fingerprint = fingerprint_bytes(
+            "loom.vector.native-managed-map-trace.v1",
+            &semantic.canonical_semantic_bytes,
+        );
+        assert!(verify_native_managed_map_report(&plan, &semantic, None).is_err());
+
+        let mut physical = report;
+        physical.physical[0].component_offset ^= 8;
+        assert!(verify_native_managed_map_report(&plan, &physical, None).is_err());
     }
 }

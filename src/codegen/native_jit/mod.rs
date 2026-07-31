@@ -31,8 +31,9 @@ pub use managed_vector_map_kernel::{
     FactoryEnvironmentLowering, NativeManagedMapCallable, NativeManagedMapContract,
     NativeManagedMapInput, NativeManagedMapKernel, NativeManagedMapKernelAudit,
     NativeManagedMapKernelPlan, NativeManagedMapReport, NativeManagedMapSemanticEvent,
-    NativeManagedMapValues, compile_native_managed_map_kernel,
-    derive_native_managed_map_kernel_plan, verify_native_managed_map_report,
+    NativeManagedMapValues, canonical_managed_map_trace, canonical_retained_output_map_trace,
+    compile_native_managed_map_kernel, derive_native_managed_map_kernel_plan,
+    verify_native_managed_map_report,
 };
 #[cfg(feature = "heap-vector-pilot")]
 pub use managed_vector_trace_kernel::{

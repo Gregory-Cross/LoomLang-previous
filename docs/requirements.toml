@@ -1713,6 +1713,52 @@ tests = [
 ]
 
 [[requirement]]
+id = "COLL-VECTOR-MANAGED-MAP-NATIVE-001"
+title = "Each bounded managed-map ownership contract lowers to one closed contract-specialized native kernel"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#v24c-contract-specific-native-kernels"
+implementations = ["impl:COLL-VECTOR-MANAGED-MAP-NATIVE-KERNEL"]
+validators = ["impl:COLL-VECTOR-MANAGED-MAP-NATIVE-KERNEL-VALIDATOR"]
+tests = [
+    "contract_specialized_native_kernels_execute_exact_success_rc",
+    "native_abort_cleanup_is_exact_at_zero_one_and_length",
+    "empty_and_equal_pointer_inputs_preserve_distinct_logical_ownership",
+    "native_kernel_identity_is_arena_independent_and_tamper_evident",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-MANAGED-MAP-NATIVE-ISOLATION-001"
+title = "Native managed maps cross exact ABI boundaries through invocation-local panic-free observer and ownership state"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#v24c-invocation-context-and-abi-boundaries"
+implementations = ["impl:COLL-VECTOR-MANAGED-MAP-NATIVE-INVOCATION-CONTEXT"]
+validators = ["impl:COLL-VECTOR-MANAGED-MAP-TRACE-REPLAY-VALIDATOR"]
+tests = [
+    "retained_factory_lowerings_preserve_identical_semantics_across_abi_calls",
+    "observer_faults_are_reported_after_the_native_lifecycle_returns",
+    "concurrent_native_invocations_keep_contexts_and_failures_isolated",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-MANAGED-MAP-CROSS-TIER-001"
+title = "Abstract, legalized-LIR, and native managed maps have identical canonical ownership traces and destination results"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#v24c-cross-tier-differential-boundary"
+implementations = [
+    "impl:COLL-VECTOR-MANAGED-MAP-CANONICAL-TRACE",
+    "impl:COLL-VECTOR-MANAGED-MAP-TRACE-REPLAY",
+]
+validators = ["impl:COLL-VECTOR-MANAGED-MAP-TRACE-REPLAY-VALIDATOR"]
+tests = [
+    "abstract_legalized_and_native_success_traces_are_byte_identical",
+    "abstract_legalized_and_native_abort_traces_are_byte_identical",
+    "independent_replay_rejects_semantic_and_physical_tampering",
+]
+
+[[requirement]]
 id = "LAB-REP-GRAPH-001"
 title = "LoomLab representation graphs bind complete problems to admitted semantic views"
 severity = "critical"
