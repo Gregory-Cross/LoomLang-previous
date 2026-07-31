@@ -967,16 +967,23 @@ pub struct RetainedOutputMapExecution {
     pub lease_released: bool,
 }
 
-/// Implements `impl:COLL-VECTOR-RETAINED-OUTPUT-MAP-EXECUTION`.
-/// Validates `impl:COLL-VECTOR-RETAINED-OUTPUT-MAP-EXECUTION-VALIDATOR`.
-pub fn execute_legalized_retained_output_map(
+#[derive(Debug)]
+struct PreparedRetainedOutputSuccess {
+    source_successor_version: u64,
+    destination: PublishedManagedMapDestination,
+    events: Box<[RetainedOutputMapEvent]>,
+    stable_trace_identity: StableCandidateFingerprint,
+    length: u32,
+}
+
+fn prepare_retained_output_success(
     prepared: PreparedRetainedOutputMap,
-    source: &mut PublishedTrivialVectorAuthority,
+    source: &PublishedTrivialVectorAuthority,
     projection: &BorrowedFactoryProjection,
     plan: &RetainedOutputMapPlan,
     legalized: &LegalizedRetainedOutputMap,
     source_values: &[TrivialVectorElementValue],
-) -> Result<RetainedOutputMapExecution, RetainedOutputMapError> {
+) -> Result<PreparedRetainedOutputSuccess, RetainedOutputMapError> {
     validate_prepared_authority(&prepared, source, projection)?;
     if prepared.plan != plan.stable_fingerprint
         || legalized.length != prepared.length
@@ -997,29 +1004,27 @@ pub fn execute_legalized_retained_output_map(
         },
         RetainedOutputMapEvent::DestinationAllocated,
     ];
-    source.state = TrivialVectorAuthorityState::Mapping;
     let mut children = Vec::with_capacity(source_values.len());
-    let mut source_prefix = 0_u32;
-    let mut destination_prefix = 0_u32;
-    let mut retained_count = 0_u32;
+    let mut destination_atoms = BTreeSet::new();
     for (index, value) in source_values.iter().enumerate() {
-        let index = index as u32;
+        let index = u32::try_from(index)
+            .map_err(|_| RetainedOutputMapError::InvalidRetainedOutputPrefix)?;
         let token = prepare_retained_output_element_commit(
             plan,
             &prepared.lease,
             projection,
             index,
             prepared.length,
-            source_prefix,
-            destination_prefix,
-            retained_count,
+            index,
+            index,
+            index,
         )?;
         if token.plan != plan.stable_fingerprint
             || token.transaction != prepared.lease.transaction
             || token.index != index
-            || token.expected_source_prefix != source_prefix
-            || token.expected_destination_prefix != destination_prefix
-            || token.expected_retained_count != retained_count
+            || token.expected_source_prefix != index
+            || token.expected_destination_prefix != index
+            || token.expected_retained_count != index
             || token.factory_owner != projection.logical_owner
             || token.factory_borrow != projection.borrow_identity
             || token.factory_region != projection.borrow_region
@@ -1049,15 +1054,8 @@ pub fn execute_legalized_retained_output_map(
             index,
             region: projection.borrow_region,
         });
-
-        // Semantic success edge: the Retain, fresh atom, cleanup obligation,
-        // destination stores, source consumption, and prefix changes publish
-        // together. No recoverable operation occurs inside this region.
         let destination_atom = retained_destination_atom(prepared.lease.transaction, index);
-        if children
-            .iter()
-            .any(|child: &ManagedDestinationChild| child.atom == destination_atom)
-        {
+        if !destination_atoms.insert(destination_atom) {
             return Err(RetainedOutputMapError::InvalidRetainedOutputOwnershipBalance);
         }
         children.push(ManagedDestinationChild {
@@ -1069,7 +1067,7 @@ pub fn execute_legalized_retained_output_map(
         });
         events.push(RetainedOutputMapEvent::EnvironmentRetained {
             index,
-            retain_ordinal: retained_count,
+            retain_ordinal: index,
             destination_atom,
             operation: plan.factory_contract.retain_operation,
         });
@@ -1080,32 +1078,28 @@ pub fn execute_legalized_retained_output_map(
             },
         );
         events.push(RetainedOutputMapEvent::SourceElementConsumed { index });
-        source_prefix += 1;
-        destination_prefix += 1;
-        retained_count += 1;
+        let next = index
+            .checked_add(1)
+            .ok_or(RetainedOutputMapError::InvalidRetainedOutputPrefix)?;
         events.push(RetainedOutputMapEvent::TriplePrefixAdvanced {
-            source_consumed_prefix: source_prefix,
-            destination_initialized_prefix: destination_prefix,
-            retained_output_count: retained_count,
+            source_consumed_prefix: next,
+            destination_initialized_prefix: next,
+            retained_output_count: next,
         });
     }
-    if source_prefix != prepared.length
-        || source_prefix != destination_prefix
-        || source_prefix != retained_count
-        || children.len() != retained_count as usize
+    if children.len() != prepared.length as usize
         || children.iter().any(|child| !child.cleanup_active)
     {
         return Err(RetainedOutputMapError::InvalidRetainedOutputOwnershipBalance);
     }
-    source.state = TrivialVectorAuthorityState::Destroyed;
-    source.version = prepared.source_successor_version;
     events.push(RetainedOutputMapEvent::SourceAllocationFreed);
     events.push(RetainedOutputMapEvent::DestinationPublished);
     events.push(RetainedOutputMapEvent::FactoryBorrowLeaseReleased {
         transaction: prepared.lease.transaction,
     });
     let stable_trace_identity = stable_trace_identity(&events);
-    Ok(RetainedOutputMapExecution {
+    Ok(PreparedRetainedOutputSuccess {
+        source_successor_version: prepared.source_successor_version,
         destination: PublishedManagedMapDestination {
             vector_identity: plan.destination_vector_identity,
             layout_fingerprint: plan.destination_layout_fingerprint,
@@ -1117,13 +1111,49 @@ pub fn execute_legalized_retained_output_map(
         },
         events: events.into_boxed_slice(),
         stable_trace_identity,
-        source_consumed_prefix: source_prefix,
-        destination_initialized_prefix: destination_prefix,
-        retained_output_count: retained_count,
-        retains: retained_count,
+        length: prepared.length,
+    })
+}
+
+fn commit_retained_output_success(
+    prepared: PreparedRetainedOutputSuccess,
+    source: &mut PublishedTrivialVectorAuthority,
+) -> RetainedOutputMapExecution {
+    source.state = TrivialVectorAuthorityState::Mapping;
+    source.state = TrivialVectorAuthorityState::Destroyed;
+    source.version = prepared.source_successor_version;
+    RetainedOutputMapExecution {
+        destination: prepared.destination,
+        events: prepared.events,
+        stable_trace_identity: prepared.stable_trace_identity,
+        source_consumed_prefix: prepared.length,
+        destination_initialized_prefix: prepared.length,
+        retained_output_count: prepared.length,
+        retains: prepared.length,
         source_releases: 0,
         lease_released: true,
-    })
+    }
+}
+
+/// Implements `impl:COLL-VECTOR-RETAINED-OUTPUT-MAP-EXECUTION`.
+/// Validates `impl:COLL-VECTOR-RETAINED-OUTPUT-MAP-EXECUTION-VALIDATOR`.
+pub fn execute_legalized_retained_output_map(
+    prepared: PreparedRetainedOutputMap,
+    source: &mut PublishedTrivialVectorAuthority,
+    projection: &BorrowedFactoryProjection,
+    plan: &RetainedOutputMapPlan,
+    legalized: &LegalizedRetainedOutputMap,
+    source_values: &[TrivialVectorElementValue],
+) -> Result<RetainedOutputMapExecution, RetainedOutputMapError> {
+    let success = prepare_retained_output_success(
+        prepared,
+        source,
+        projection,
+        plan,
+        legalized,
+        source_values,
+    )?;
+    Ok(commit_retained_output_success(success, source))
 }
 
 pub fn execute_abstract_retained_output_map(

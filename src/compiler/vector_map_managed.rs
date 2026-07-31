@@ -870,14 +870,22 @@ pub struct ManagedMapExecution {
     pub destination_initialized_prefix: u32,
 }
 
-/// Implements `impl:COLL-VECTOR-MANAGED-CONSUMED-MAP-EXECUTION`.
-/// Validates `impl:COLL-VECTOR-MANAGED-CONSUMED-MAP-EXECUTION-VALIDATOR`.
-pub fn execute_managed_consumed_map(
+#[derive(Debug)]
+struct PreparedManagedMapSuccess {
+    source_successor_version: u64,
+    destination: PublishedManagedMapDestination,
+    child_states: Box<[ManagedMapChildState]>,
+    events: Box<[ManagedMapOwnershipEvent]>,
+    releases: u32,
+    length: u32,
+}
+
+fn prepare_managed_map_success(
     prepared: PreparedManagedConsumedMap,
-    source: &mut PublishedManagedMapSource,
+    source: &PublishedManagedMapSource,
     plan: &ManagedConsumedVectorMapPlan,
     legalized: &LegalizedManagedConsumedMap,
-) -> Result<ManagedMapExecution, ManagedConsumedMapError> {
+) -> Result<PreparedManagedMapSuccess, ManagedConsumedMapError> {
     if prepared.plan != plan.stable_fingerprint
         || prepared.source_snapshot != source.snapshot()
         || source.state != ManagedMapSourceState::Published
@@ -887,31 +895,25 @@ pub fn execute_managed_consumed_map(
     }
     validate_legalized_managed_consumed_map(plan, legalized)?;
     let _proved_allocation = prepared.destination_allocation;
-    source.state = ManagedMapSourceState::Mapping;
+    let mut validation_source = source.clone();
+    validation_source.state = ManagedMapSourceState::Mapping;
     let mut events = vec![ManagedMapOwnershipEvent::DestinationAllocated];
-    let mut managed_output = Vec::new();
-    let mut trivial_output = Vec::new();
-    let mut source_prefix = 0_u32;
-    let mut destination_prefix = 0_u32;
+    let mut managed_output = Vec::with_capacity(source.children.len());
+    let mut trivial_output = Vec::with_capacity(source.children.len());
+    let mut child_states = Vec::with_capacity(source.children.len());
+    let mut destination_atoms = BTreeSet::new();
     let mut releases = 0_u32;
-    for index in 0..source.children.len() {
-        let index = index as u32;
-        let element_commit = prepare_managed_map_element_commit(
-            source,
-            plan,
-            index,
-            source_prefix,
-            destination_prefix,
-        )?;
+    for (index, child) in source.children.iter().enumerate() {
+        let index = u32::try_from(index)
+            .map_err(|_| ManagedConsumedMapError::InvalidManagedMapOwnershipBalance)?;
+        let element_commit =
+            prepare_managed_map_element_commit(&validation_source, plan, index, index, index)?;
         if element_commit.plan != plan.stable_fingerprint
             || element_commit.index != index
-            || element_commit.expected_source_prefix != source_prefix
-            || element_commit.expected_destination_prefix != destination_prefix
+            || element_commit.expected_source_prefix != index
+            || element_commit.expected_destination_prefix != index
+            || element_commit.source_atom != child.atom
         {
-            return Err(ManagedConsumedMapError::StalePreparedManagedMap);
-        }
-        let child = &mut source.children[index as usize];
-        if element_commit.source_atom != child.atom {
             return Err(ManagedConsumedMapError::StalePreparedManagedMap);
         }
         events.push(ManagedMapOwnershipEvent::SourceComponentsLoaded {
@@ -932,6 +934,9 @@ pub fn execute_managed_consumed_map(
                 ManagedMapDestinationPlan::ManagedCallable { .. },
             ) => {
                 let destination_atom = destination_atom(child.atom);
+                if !destination_atoms.insert(destination_atom) {
+                    return Err(ManagedConsumedMapError::InvalidManagedMapOwnershipBalance);
+                }
                 let function_ref_bits = match plan.mapper {
                     ManagedSourceMapper::CallableIdentity => child.function_ref_bits,
                     ManagedSourceMapper::CallableFunctionRefXor(mask) => {
@@ -941,8 +946,7 @@ pub fn execute_managed_consumed_map(
                         return Err(ManagedConsumedMapError::ManagedMapperSignatureMismatch);
                     }
                 };
-                child.cleanup_active = false;
-                child.state = ManagedMapChildState::MovedToDestination { destination_atom };
+                child_states.push(ManagedMapChildState::MovedToDestination { destination_atom });
                 managed_output.push(ManagedDestinationChild {
                     atom: destination_atom,
                     lineage_source_atom: child.atom,
@@ -973,9 +977,10 @@ pub fn execute_managed_consumed_map(
                     return Err(ManagedConsumedMapError::ManagedMapperSignatureMismatch);
                 }
                 trivial_output.push(child.function_ref_bits as i64);
-                child.cleanup_active = false;
-                child.state = ManagedMapChildState::Released;
-                releases += 1;
+                child_states.push(ManagedMapChildState::Released);
+                releases = releases
+                    .checked_add(1)
+                    .ok_or(ManagedConsumedMapError::InvalidManagedMapOwnershipBalance)?;
                 events.push(ManagedMapOwnershipEvent::SourceElementOwnershipConsumed {
                     index,
                     source_atom: child.atom,
@@ -987,24 +992,23 @@ pub fn execute_managed_consumed_map(
                 });
                 events.push(ManagedMapOwnershipEvent::DestinationTrivialElementPublished { index });
             }
-            _ => return Err(ManagedConsumedMapError::VectorMapManagedOwnershipContractMismatch),
+            _ => {
+                return Err(ManagedConsumedMapError::VectorMapManagedOwnershipContractMismatch);
+            }
         }
-        source_prefix += 1;
-        destination_prefix += 1;
+        let next = index
+            .checked_add(1)
+            .ok_or(ManagedConsumedMapError::InvalidManagedMapOwnershipBalance)?;
         events.push(ManagedMapOwnershipEvent::DualPrefixAdvanced {
-            source_consumed_prefix: source_prefix,
-            destination_initialized_prefix: destination_prefix,
+            source_consumed_prefix: next,
+            destination_initialized_prefix: next,
         });
     }
-    if source_prefix != destination_prefix
-        || source_prefix as usize != source.children.len()
-        || source.children.iter().any(|child| child.cleanup_active)
-    {
+    let length = u32::try_from(source.children.len())
+        .map_err(|_| ManagedConsumedMapError::InvalidManagedMapOwnershipBalance)?;
+    if child_states.len() != source.children.len() {
         return Err(ManagedConsumedMapError::InvalidManagedMapOwnershipBalance);
     }
-    source.owner_cleanup_active = false;
-    source.state = ManagedMapSourceState::Destroyed;
-    source.version = prepared.source_successor_version;
     events.push(ManagedMapOwnershipEvent::SourceAllocationFreed);
     events.push(ManagedMapOwnershipEvent::DestinationPublished);
     let (ownership_plan_fingerprint, drop_glue, values) = match &plan.destination {
@@ -1023,7 +1027,8 @@ pub fn execute_managed_consumed_map(
             ManagedMapDestinationValues::Trivial(trivial_output.into_boxed_slice()),
         ),
     };
-    Ok(ManagedMapExecution {
+    Ok(PreparedManagedMapSuccess {
+        source_successor_version: prepared.source_successor_version,
         destination: PublishedManagedMapDestination {
             vector_identity: plan.destination_vector_identity,
             layout_fingerprint: match &plan.destination {
@@ -1038,12 +1043,45 @@ pub fn execute_managed_consumed_map(
             values,
             published: true,
         },
+        child_states: child_states.into_boxed_slice(),
         events: events.into_boxed_slice(),
-        retains: 0,
         releases,
-        source_consumed_prefix: source_prefix,
-        destination_initialized_prefix: destination_prefix,
+        length,
     })
+}
+
+fn commit_managed_map_success(
+    prepared: PreparedManagedMapSuccess,
+    source: &mut PublishedManagedMapSource,
+) -> ManagedMapExecution {
+    source.state = ManagedMapSourceState::Mapping;
+    for (child, state) in source.children.iter_mut().zip(prepared.child_states) {
+        child.cleanup_active = false;
+        child.state = state;
+    }
+    source.owner_cleanup_active = false;
+    source.state = ManagedMapSourceState::Destroyed;
+    source.version = prepared.source_successor_version;
+    ManagedMapExecution {
+        destination: prepared.destination,
+        events: prepared.events,
+        retains: 0,
+        releases: prepared.releases,
+        source_consumed_prefix: prepared.length,
+        destination_initialized_prefix: prepared.length,
+    }
+}
+
+/// Implements `impl:COLL-VECTOR-MANAGED-CONSUMED-MAP-EXECUTION`.
+/// Validates `impl:COLL-VECTOR-MANAGED-CONSUMED-MAP-EXECUTION-VALIDATOR`.
+pub fn execute_managed_consumed_map(
+    prepared: PreparedManagedConsumedMap,
+    source: &mut PublishedManagedMapSource,
+    plan: &ManagedConsumedVectorMapPlan,
+    legalized: &LegalizedManagedConsumedMap,
+) -> Result<ManagedMapExecution, ManagedConsumedMapError> {
+    let success = prepare_managed_map_success(prepared, source, plan, legalized)?;
+    Ok(commit_managed_map_success(success, source))
 }
 
 /// Uses the V2.3 element drop identity carried by the managed destination plan.
