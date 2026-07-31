@@ -71,6 +71,8 @@ pub mod vector_i64;
 #[cfg(feature = "heap-vector-pilot")]
 pub mod vector_map_consumed;
 #[cfg(feature = "heap-vector-pilot")]
+pub mod vector_map_managed;
+#[cfg(feature = "heap-vector-pilot")]
 pub mod vector_pair_i64;
 
 pub use lifetime_verifier::{AllocationPlan, AllocationStrategy};
