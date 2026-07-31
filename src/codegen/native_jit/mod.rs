@@ -28,10 +28,12 @@ pub use artifact::{
 };
 #[cfg(feature = "heap-vector-pilot")]
 pub use managed_vector_map_kernel::{
-    FactoryEnvironmentLowering, NativeManagedMapCallable, NativeManagedMapContract,
-    NativeManagedMapInput, NativeManagedMapKernel, NativeManagedMapKernelAudit,
+    FactoryEnvironmentLowering, LogicalFunctionIdentity, NativeManagedMapCallable,
+    NativeManagedMapContract, NativeManagedMapFinalLifecycleReport, NativeManagedMapInput,
+    NativeManagedMapInvocationSession, NativeManagedMapKernel, NativeManagedMapKernelAudit,
     NativeManagedMapKernelPlan, NativeManagedMapReport, NativeManagedMapSemanticEvent,
-    NativeManagedMapValues, canonical_managed_map_trace, canonical_retained_output_map_trace,
+    NativeManagedMapTransactionReport, NativeManagedMapValues, NativePostMapLifecycleState,
+    canonical_managed_map_trace, canonical_retained_output_map_trace,
     compile_native_managed_map_kernel, derive_native_managed_map_kernel_plan,
     verify_native_managed_map_report,
 };
