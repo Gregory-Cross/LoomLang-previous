@@ -76,6 +76,8 @@ pub enum NativeJitError {
     InvalidControlFlow(String),
     #[error("invalid native invocation: {0}")]
     InvalidInvocation(String),
+    #[error("produced managed environment could not be adopted safely: {0}")]
+    UnadoptedProducedEnvironment(String),
     #[error("native managed-vector trace observer failed closed: {0}")]
     ManagedVectorTraceObserver(String),
     #[error("Cranelift setup failed: {0}")]

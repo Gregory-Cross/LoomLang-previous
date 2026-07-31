@@ -202,6 +202,89 @@ pub(crate) struct NativeExport {
     pub callable_result: Option<CallableEntrySignatureId>,
 }
 
+/// Fully checked, invocation-local host state. Construction performs every
+/// allocation, lookup, shape check, and consumed-root validation. Calling this
+/// token transfers all prepared roots and immediately crosses the native ABI;
+/// that critical interval has no recoverable Rust operation.
+struct PreparedHostInvocation<'a> {
+    export: NativeExport,
+    input: AlignedBuffer,
+    output: AlignedBuffer,
+    consumed_roots: Vec<&'a NativeClosureHandle>,
+}
+
+struct CompletedHostInvocation {
+    export: NativeExport,
+    output: AlignedBuffer,
+    status: i32,
+}
+
+impl PreparedHostInvocation<'_> {
+    fn call(mut self, runtime: &NativeRuntimeContext) -> CompletedHostInvocation {
+        for closure in &self.consumed_roots {
+            // Preparation proved this transition legal for the complete root
+            // set. A contradiction here is an internal invariant failure, not
+            // a recoverable post-transfer host error.
+            if !closure.owns_root.replace(false) {
+                std::process::abort();
+            }
+            closure
+                .artifact
+                .runtime
+                .transfer_root(closure.representation.environment as usize);
+        }
+        let status = call_export(runtime, &self.export, &mut self.output, &self.input);
+        CompletedHostInvocation {
+            export: self.export,
+            output: self.output,
+            status,
+        }
+    }
+}
+
+struct UnadoptedProducedEnvironment<'a> {
+    runtime: &'a NativeRuntimeContext,
+    environment: usize,
+    disposition: NativeRootDisposition,
+    armed: bool,
+}
+
+impl<'a> UnadoptedProducedEnvironment<'a> {
+    fn classify(runtime: &'a NativeRuntimeContext, environment: usize) -> NativeJitResult<Self> {
+        let disposition = match runtime.register_root(environment) {
+            Some(true) => NativeRootDisposition::OwnedRcHeap,
+            Some(false) => NativeRootDisposition::ImmortalStatic,
+            None => {
+                return Err(NativeJitError::UnadoptedProducedEnvironment(
+                    "environment is neither a published RC object nor an immortal static".into(),
+                ));
+            }
+        };
+        Ok(Self {
+            runtime,
+            environment,
+            disposition,
+            armed: disposition == NativeRootDisposition::OwnedRcHeap,
+        })
+    }
+
+    fn disposition(&self) -> NativeRootDisposition {
+        self.disposition
+    }
+
+    fn adopt(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for UnadoptedProducedEnvironment<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.runtime.release_root(self.environment);
+        }
+    }
+}
+
 impl JitArtifact {
     pub fn set_debug_recursion_limit(&self, limit: Option<usize>) {
         self.inner.runtime.set_debug_recursion_limit(limit);
@@ -331,93 +414,21 @@ impl JitArtifact {
                 NativeJitError::InvalidInvocation(format!(
                     "function {function:?} has no host export wrapper"
                 ))
-            })?;
+            })?
+            .clone();
         validate_memory_layout(&export.parameters)?;
         validate_scalar_components(&export.results)?;
-        if arguments.len() != export.parameter_ownership.len() {
-            return Err(NativeJitError::InvalidInvocation(format!(
-                "function {function:?} expects {} logical arguments, received {}",
-                export.parameter_ownership.len(),
-                arguments.len()
-            )));
+        let completed = prepare_host_invocation(&self.inner, export, arguments, None)?
+            .call(&self.inner.runtime);
+        if completed.status != 0 {
+            return Ok(ExecutionOutcome::Trapped(decode_status(completed.status)));
         }
-        let mut input = AlignedBuffer::new(&export.parameters)?;
-        let mut component_index = 0usize;
-        for (argument_index, argument) in arguments.iter().enumerate() {
-            match *argument {
-                NativeArgument::Scalar(value) => {
-                    let component = export
-                        .parameters
-                        .components
-                        .get(component_index)
-                        .ok_or_else(|| {
-                            NativeJitError::InvalidInvocation(
-                                "too many logical host arguments".into(),
-                            )
-                        })?;
-                    input.write(component.ty, component.offset, value)?;
-                    component_index += 1;
-                }
-                NativeArgument::Closure(closure) | NativeArgument::ConsumedClosure(closure) => {
-                    validate_closure_argument_ownership(
-                        export,
-                        argument_index,
-                        *argument,
-                        closure,
-                    )?;
-                    if !Arc::ptr_eq(&self.inner, &closure.artifact) {
-                        return Err(NativeJitError::InvalidInvocation(
-                            "closure argument belongs to a different JIT artifact".into(),
-                        ));
-                    }
-                    let components = export
-                        .parameters
-                        .components
-                        .get(component_index..component_index + 2)
-                        .ok_or_else(|| {
-                            NativeJitError::InvalidInvocation(
-                                "callable argument exceeds the host parameter layout".into(),
-                            )
-                        })?;
-                    if components[0].ty != LirType::FunctionRef
-                        || components[1].ty != LirType::EnvironmentRef
-                    {
-                        return Err(NativeJitError::InvalidInvocation(
-                            "callable argument does not align with a callable parameter pair"
-                                .into(),
-                        ));
-                    }
-                    input.write_pointer(
-                        LirType::FunctionRef,
-                        components[0].offset,
-                        closure.representation.function as usize,
-                    )?;
-                    input.write_pointer(
-                        LirType::EnvironmentRef,
-                        components[1].offset,
-                        closure.representation.environment as usize,
-                    )?;
-                    component_index += 2;
-                }
-            }
-        }
-        if component_index != export.parameters.components.len() {
-            return Err(NativeJitError::InvalidInvocation(format!(
-                "function {function:?} expects {} physical components, received {component_index}",
-                export.parameters.components.len()
-            )));
-        }
-        transfer_consumed_closure_arguments(export, arguments)?;
-        let mut output = AlignedBuffer::new(&export.results)?;
-        let status = call_export(&self.inner.runtime, export, &mut output, &input);
-        if status != 0 {
-            return Ok(ExecutionOutcome::Trapped(decode_status(status)));
-        }
-        let values = export
+        let values = completed
+            .export
             .results
             .components
             .iter()
-            .map(|component| output.read(component.ty, component.offset))
+            .map(|component| completed.output.read(component.ty, component.offset))
             .collect::<NativeJitResult<Vec<_>>>()?;
         Ok(ExecutionOutcome::Returned(values))
     }
@@ -549,91 +560,21 @@ impl JitArtifact {
                 NativeJitError::InvalidInvocation(format!(
                     "function {function:?} has no host export wrapper"
                 ))
-            })?;
+            })?
+            .clone();
         validate_memory_layout(&export.parameters)?;
         validate_callable_result(&export.results, export.callable_result, "closure factory")?;
-        if arguments.len() != export.parameter_ownership.len() {
-            return Err(NativeJitError::InvalidInvocation(format!(
-                "function {function:?} expects {} logical arguments, received {}",
-                export.parameter_ownership.len(),
-                arguments.len()
+        let completed = prepare_host_invocation(&self.inner, export, arguments, None)?
+            .call(&self.inner.runtime);
+        if completed.status != 0 {
+            return Ok(NativeClosureOutcome::Trapped(decode_status(
+                completed.status,
             )));
         }
-        let mut input = AlignedBuffer::new(&export.parameters)?;
-        let mut component_index = 0usize;
-        for (argument_index, argument) in arguments.iter().enumerate() {
-            match *argument {
-                NativeArgument::Scalar(value) => {
-                    let component = export
-                        .parameters
-                        .components
-                        .get(component_index)
-                        .ok_or_else(|| {
-                            NativeJitError::InvalidInvocation(
-                                "too many logical host arguments".into(),
-                            )
-                        })?;
-                    input.write(component.ty, component.offset, value)?;
-                    component_index += 1;
-                }
-                NativeArgument::Closure(closure) | NativeArgument::ConsumedClosure(closure) => {
-                    validate_closure_argument_ownership(
-                        export,
-                        argument_index,
-                        *argument,
-                        closure,
-                    )?;
-                    if !Arc::ptr_eq(&self.inner, &closure.artifact) {
-                        return Err(NativeJitError::InvalidInvocation(
-                            "closure argument belongs to a different JIT artifact".into(),
-                        ));
-                    }
-                    let components = export
-                        .parameters
-                        .components
-                        .get(component_index..component_index + 2)
-                        .ok_or_else(|| {
-                            NativeJitError::InvalidInvocation(
-                                "callable argument exceeds the host parameter layout".into(),
-                            )
-                        })?;
-                    if components[0].ty != LirType::FunctionRef
-                        || components[1].ty != LirType::EnvironmentRef
-                    {
-                        return Err(NativeJitError::InvalidInvocation(
-                            "callable argument does not align with a callable parameter pair"
-                                .into(),
-                        ));
-                    }
-                    input.write_pointer(
-                        LirType::FunctionRef,
-                        components[0].offset,
-                        closure.representation.function as usize,
-                    )?;
-                    input.write_pointer(
-                        LirType::EnvironmentRef,
-                        components[1].offset,
-                        closure.representation.environment as usize,
-                    )?;
-                    component_index += 2;
-                }
-            }
-        }
-        if component_index != export.parameters.components.len() {
-            return Err(NativeJitError::InvalidInvocation(format!(
-                "function {function:?} expects {} physical components, received {component_index}",
-                export.parameters.components.len()
-            )));
-        }
-        transfer_consumed_closure_arguments(export, arguments)?;
-        let mut output = AlignedBuffer::new(&export.results)?;
-        let status = call_export(&self.inner.runtime, export, &mut output, &input);
-        if status != 0 {
-            return Ok(NativeClosureOutcome::Trapped(decode_status(status)));
-        }
-        Ok(NativeClosureOutcome::Returned(
-            self.closure_from_output(export, &output)?,
-        ))
+        Ok(NativeClosureOutcome::Returned(self.closure_from_output(
+            &completed.export,
+            &completed.output,
+        )?))
     }
 
     /// Pass an opaque callable pair back through generated JIT code. The
@@ -735,83 +676,9 @@ impl JitArtifact {
                 arguments.len()
             )));
         }
-        let mut input = AlignedBuffer::new(&export.parameters)?;
-        input.write_pointer(
-            LirType::FunctionRef,
-            export.parameters.components[0].offset,
-            closure.representation.function as usize,
-        )?;
-        input.write_pointer(
-            LirType::EnvironmentRef,
-            export.parameters.components[1].offset,
-            closure.representation.environment as usize,
-        )?;
-        let mut component_index = 2;
-        for (argument_index, argument) in arguments.iter().enumerate() {
-            match *argument {
-                NativeArgument::Scalar(value) => {
-                    let component = export
-                        .parameters
-                        .components
-                        .get(component_index)
-                        .ok_or_else(|| {
-                            NativeJitError::InvalidInvocation("too many closure arguments".into())
-                        })?;
-                    input.write(component.ty, component.offset, value)?;
-                    component_index += 1;
-                }
-                NativeArgument::Closure(argument_closure)
-                | NativeArgument::ConsumedClosure(argument_closure) => {
-                    validate_closure_argument_ownership(
-                        &export,
-                        argument_index,
-                        *argument,
-                        argument_closure,
-                    )?;
-                    if !Arc::ptr_eq(&self.inner, &argument_closure.artifact) {
-                        return Err(NativeJitError::InvalidInvocation(
-                            "closure argument belongs to a different JIT artifact".into(),
-                        ));
-                    }
-                    let components = export
-                        .parameters
-                        .components
-                        .get(component_index..component_index + 2)
-                        .ok_or_else(|| {
-                            NativeJitError::InvalidInvocation(
-                                "callable argument exceeds closure parameter layout".into(),
-                            )
-                        })?;
-                    if components[0].ty != LirType::FunctionRef
-                        || components[1].ty != LirType::EnvironmentRef
-                    {
-                        return Err(NativeJitError::InvalidInvocation(
-                            "closure argument does not align with a callable pair".into(),
-                        ));
-                    }
-                    input.write_pointer(
-                        LirType::FunctionRef,
-                        components[0].offset,
-                        argument_closure.representation.function as usize,
-                    )?;
-                    input.write_pointer(
-                        LirType::EnvironmentRef,
-                        components[1].offset,
-                        argument_closure.representation.environment as usize,
-                    )?;
-                    component_index += 2;
-                }
-            }
-        }
-        if component_index != export.parameters.components.len() {
-            return Err(NativeJitError::InvalidInvocation(
-                "closure argument scalarization mismatch".into(),
-            ));
-        }
-        transfer_consumed_closure_arguments(&export, arguments)?;
-        let mut output = AlignedBuffer::new(&export.results)?;
-        let status = call_export(&self.inner.runtime, &export, &mut output, &input);
-        Ok((export, output, status))
+        let completed = prepare_host_invocation(&self.inner, export, arguments, Some(closure))?
+            .call(&self.inner.runtime);
+        Ok((completed.export, completed.output, completed.status))
     }
 
     fn call_closure_wrapper(
@@ -883,6 +750,7 @@ impl JitArtifact {
             output.read_pointer(LirType::FunctionRef, export.results.components[0].offset)?;
         let environment =
             output.read_pointer(LirType::EnvironmentRef, export.results.components[1].offset)?;
+        let adoption = UnadoptedProducedEnvironment::classify(&self.inner.runtime, environment)?;
         let entry = self
             .inner
             .functions_by_address
@@ -898,17 +766,8 @@ impl JitArtifact {
                 "returned function {entry:?} has no closure invocation wrapper"
             )));
         }
-        let disposition = match self.inner.runtime.register_root(environment) {
-            Some(true) => NativeRootDisposition::OwnedRcHeap,
-            Some(false) => NativeRootDisposition::ImmortalStatic,
-            None => {
-                return Err(NativeJitError::InvalidInvocation(
-                    "returned closure environment is neither published heap nor immortal static"
-                        .into(),
-                ));
-            }
-        };
-        Ok(NativeClosureHandle {
+        let disposition = adoption.disposition();
+        let handle = NativeClosureHandle {
             artifact: Arc::clone(&self.inner),
             representation: NativeClosureRepr {
                 function: function_pointer as *const u8,
@@ -918,7 +777,9 @@ impl JitArtifact {
             disposition,
             owns_root: Cell::new(disposition == NativeRootDisposition::OwnedRcHeap),
             _not_send_sync: PhantomData,
-        })
+        };
+        adoption.adopt();
+        Ok(handle)
     }
 }
 
@@ -959,41 +820,141 @@ fn validate_closure_argument_ownership(
     Ok(())
 }
 
-fn transfer_consumed_closure_arguments(
-    export: &NativeExport,
-    arguments: &[NativeArgument<'_>],
-) -> NativeJitResult<()> {
-    let mut roots = Vec::new();
-    let mut handles = std::collections::HashSet::new();
-    for (index, argument) in arguments.iter().copied().enumerate() {
-        let NativeArgument::ConsumedClosure(closure) = argument else {
-            continue;
-        };
-        if export.parameter_ownership[index] != ParameterOwnership::Consumed {
-            continue;
+fn prepare_host_invocation<'a>(
+    artifact: &Arc<JitArtifactInner>,
+    export: NativeExport,
+    arguments: &[NativeArgument<'a>],
+    callable_prefix: Option<&NativeClosureHandle>,
+) -> NativeJitResult<PreparedHostInvocation<'a>> {
+    validate_memory_layout(&export.parameters)?;
+    if arguments.len() != export.parameter_ownership.len() {
+        return Err(NativeJitError::InvalidInvocation(format!(
+            "native wrapper expects {} logical arguments, received {}",
+            export.parameter_ownership.len(),
+            arguments.len()
+        )));
+    }
+
+    let mut input = AlignedBuffer::new(&export.parameters)?;
+    let mut component_index = 0usize;
+    if let Some(closure) = callable_prefix {
+        closure.ensure_usable()?;
+        if !Arc::ptr_eq(artifact, &closure.artifact) {
+            return Err(NativeJitError::InvalidInvocation(
+                "closure belongs to a different JIT artifact".into(),
+            ));
         }
-        if closure.disposition == NativeRootDisposition::OwnedRcHeap {
-            if !closure.owns_root.get() {
-                return Err(NativeJitError::InvalidInvocation(format!(
-                    "logical argument {index} transfers an already-consumed closure root"
-                )));
+        let components = export.parameters.components.get(..2).ok_or_else(|| {
+            NativeJitError::InvalidInvocation(
+                "closure invocation wrapper has no callable prefix".into(),
+            )
+        })?;
+        if components[0].ty != LirType::FunctionRef || components[1].ty != LirType::EnvironmentRef {
+            return Err(NativeJitError::InvalidInvocation(
+                "closure invocation wrapper has an invalid callable prefix".into(),
+            ));
+        }
+        input.write_pointer(
+            LirType::FunctionRef,
+            components[0].offset,
+            closure.representation.function as usize,
+        )?;
+        input.write_pointer(
+            LirType::EnvironmentRef,
+            components[1].offset,
+            closure.representation.environment as usize,
+        )?;
+        component_index = 2;
+    }
+
+    let mut consumed_roots: Vec<&'a NativeClosureHandle> = Vec::new();
+    for (argument_index, argument) in arguments.iter().copied().enumerate() {
+        match argument {
+            NativeArgument::Scalar(value) => {
+                let component = export
+                    .parameters
+                    .components
+                    .get(component_index)
+                    .ok_or_else(|| {
+                        NativeJitError::InvalidInvocation("too many logical host arguments".into())
+                    })?;
+                input.write(component.ty, component.offset, value)?;
+                component_index = component_index.checked_add(1).ok_or_else(|| {
+                    NativeJitError::InvalidInvocation(
+                        "host argument component index overflow".into(),
+                    )
+                })?;
             }
-            if !handles.insert(closure as *const NativeClosureHandle as usize) {
-                return Err(NativeJitError::InvalidInvocation(format!(
-                    "logical argument {index} reuses one closure root for two consumed obligations"
-                )));
+            NativeArgument::Closure(closure) | NativeArgument::ConsumedClosure(closure) => {
+                validate_closure_argument_ownership(&export, argument_index, argument, closure)?;
+                if !Arc::ptr_eq(artifact, &closure.artifact) {
+                    return Err(NativeJitError::InvalidInvocation(
+                        "closure argument belongs to a different JIT artifact".into(),
+                    ));
+                }
+                let end = component_index.checked_add(2).ok_or_else(|| {
+                    NativeJitError::InvalidInvocation("callable component index overflow".into())
+                })?;
+                let components = export
+                    .parameters
+                    .components
+                    .get(component_index..end)
+                    .ok_or_else(|| {
+                        NativeJitError::InvalidInvocation(
+                            "callable argument exceeds the host parameter layout".into(),
+                        )
+                    })?;
+                if components[0].ty != LirType::FunctionRef
+                    || components[1].ty != LirType::EnvironmentRef
+                {
+                    return Err(NativeJitError::InvalidInvocation(
+                        "closure argument does not align with a callable pair".into(),
+                    ));
+                }
+                input.write_pointer(
+                    LirType::FunctionRef,
+                    components[0].offset,
+                    closure.representation.function as usize,
+                )?;
+                input.write_pointer(
+                    LirType::EnvironmentRef,
+                    components[1].offset,
+                    closure.representation.environment as usize,
+                )?;
+                component_index = end;
+
+                if matches!(argument, NativeArgument::ConsumedClosure(_))
+                    && closure.disposition == NativeRootDisposition::OwnedRcHeap
+                {
+                    if consumed_roots
+                        .iter()
+                        .any(|candidate| std::ptr::eq(*candidate, closure))
+                    {
+                        return Err(NativeJitError::InvalidInvocation(format!(
+                            "logical argument {argument_index} reuses one closure root for two consumed obligations"
+                        )));
+                    }
+                    consumed_roots.push(closure);
+                }
             }
-            roots.push(closure);
         }
     }
-    for closure in roots {
-        debug_assert!(closure.owns_root.replace(false));
-        closure
-            .artifact
-            .runtime
-            .transfer_root(closure.representation.environment as usize);
+    if component_index != export.parameters.components.len() {
+        return Err(NativeJitError::InvalidInvocation(format!(
+            "native wrapper expects {} physical components, received {component_index}",
+            export.parameters.components.len()
+        )));
     }
-    Ok(())
+
+    // Allocate the result area only after all argument validation succeeds, but
+    // still before any consumed root changes ownership.
+    let output = AlignedBuffer::new(&export.results)?;
+    Ok(PreparedHostInvocation {
+        export,
+        input,
+        output,
+        consumed_roots,
+    })
 }
 
 fn validate_callable_result(

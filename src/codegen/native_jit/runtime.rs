@@ -89,11 +89,16 @@ struct NativeRecursionState {
     maximum_observed_depth: usize,
 }
 
+/// Native recursion is bounded in every build. Tests may temporarily select a
+/// smaller limit, but `None` restores this production default rather than
+/// disabling the guard.
+const DEFAULT_NATIVE_RECURSION_LIMIT: usize = 1024;
+
 impl Default for NativeRecursionState {
     fn default() -> Self {
         Self {
             current_depth: 0,
-            limit: usize::MAX,
+            limit: DEFAULT_NATIVE_RECURSION_LIMIT,
             maximum_observed_depth: 0,
         }
     }
@@ -202,7 +207,9 @@ impl NativeRuntimeContext {
     }
 
     pub(crate) fn set_debug_recursion_limit(&self, limit: Option<usize>) {
-        unsafe { (*self.recursion.get()).limit = limit.unwrap_or(usize::MAX) };
+        unsafe {
+            (*self.recursion.get()).limit = limit.unwrap_or(DEFAULT_NATIVE_RECURSION_LIMIT);
+        };
     }
 
     #[cfg(test)]
