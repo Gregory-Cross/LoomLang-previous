@@ -930,7 +930,7 @@ mod tests {
         schemas: DictionarySchemaTable,
         equality_schema: DictionarySchemaId,
         monoid_schema: DictionarySchemaId,
-        representations: RepresentationTable,
+        representations: crate::lir::module::ValidatedRepresentationTable,
         callable_representations: HashMap<CallableEntrySignatureId, RepresentationId>,
         value_representations: HashMap<StructureId, RepresentationId>,
         target: TargetDataLayout,
@@ -1006,7 +1006,7 @@ mod tests {
                 i64_structure,
                 representations.builtins.machine_i64,
             )]),
-            representations,
+            representations: representations.freeze().unwrap(),
             target,
         }
     }

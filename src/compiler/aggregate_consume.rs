@@ -103,11 +103,11 @@ mod tests {
     }
 
     #[test]
-    fn direct_and_immortal_carriers_have_distinct_consume_plans() {
+    fn indirect_callable_pair_requires_storage_proof_but_immortal_copy_remains_valid() {
         let (representations, pair) = callable_pair();
         assert_eq!(
-            classify_aggregate_consume(&representations, pair, AggregateStorage::Direct).unwrap(),
-            AggregateConsumePlan::DirectTransfer
+            classify_aggregate_consume(&representations, pair, AggregateStorage::Direct),
+            Err(AggregateConsumeError::IndirectAggregateRequiresStorageProof(pair))
         );
         assert_eq!(
             classify_aggregate_consume(&representations, pair, AggregateStorage::Immortal).unwrap(),

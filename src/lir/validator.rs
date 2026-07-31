@@ -716,7 +716,8 @@ mod tests {
             },
         );
         module.callable_signatures.resolve(signature, abi).unwrap();
-        module.representations.entries.push(Representation {
+        let mut builder = module.representations.to_builder();
+        builder.entries.push(Representation {
             kind: RepresentationKind::callable(signature).unwrap(),
             components: smallvec::smallvec![LirType::EnvironmentRef, LirType::FunctionRef],
             aggregate: None,
@@ -726,8 +727,13 @@ mod tests {
             ownership: OwnershipClass::Managed,
         });
 
-        let error = LirValidator::validate_callable_representations(&module)
-            .expect_err("swapped callable fields must be rejected");
-        assert!(error.to_string().contains("invalid pointer-pair shape"));
+        let error = builder
+            .freeze()
+            .expect_err("swapped callable fields must be rejected before publication");
+        assert!(
+            error
+                .to_string()
+                .contains("malformed callable representation")
+        );
     }
 }

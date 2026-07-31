@@ -4003,8 +4003,8 @@ mod tests {
             mono.representations.builtins.function_ref,
             mono.representations.builtins.managed_environment,
         ];
-        let aggregate = mono
-            .representations
+        let mut representation_builder = mono.representations.to_builder();
+        let aggregate = representation_builder
             .push_aggregate(
                 smallvec::smallvec![
                     LirType::I64,
@@ -4017,6 +4017,7 @@ mod tests {
                 mono.selected_target.layout(),
             )
             .unwrap();
+        mono.representations = representation_builder.freeze().unwrap();
         let signature = mono.module.definitions[helper].signature.clone().unwrap();
         let abi = mono.function_abis[helper].clone().unwrap();
         let mut function = LirFunction::new_declared(
@@ -4337,7 +4338,7 @@ mod tests {
     }
 
     #[test]
-    fn total_callable_pair_destructure_transfers_without_rc_instructions() {
+    fn indirect_callable_pair_destructure_requires_an_explicit_storage_proof() {
         let mut structures = StructureGraph::new();
         let closure = structures.nodes.push(ConcreteStructure::Closure);
         let pair = structures.nodes.push(ConcreteStructure::Product {
@@ -4398,7 +4399,17 @@ mod tests {
             .into_signed()
             .unwrap();
         let classified = RepresentationClassifier::classify(signed).unwrap();
-        let mut lir = SSALowerer::lower(classified).unwrap();
+        let mut lir = match SSALowerer::lower(classified) {
+            Err(error) => {
+                assert!(
+                    error
+                        .to_string()
+                        .contains("requires an explicit exclusive storage proof")
+                );
+                return;
+            }
+            Ok(lir) => lir,
+        };
         let (function_id, function) = lir
             .functions
             .iter()

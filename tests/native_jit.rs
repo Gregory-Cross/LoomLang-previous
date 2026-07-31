@@ -4882,10 +4882,11 @@ fn runtime_equality_dictionary_module() -> (
         .callable_signatures
         .resolve(equality_signature, equality_abi_id)
         .unwrap();
-    let callable_representation = module
-        .representations
+    let mut representation_builder = module.representations.to_builder();
+    let callable_representation = representation_builder
         .push_callable(equality_signature, module.selected_target.layout())
         .unwrap();
+    module.representations = representation_builder.freeze().unwrap();
 
     let mut thunk = LirFunction::new_declared(
         DefId::from_u32(0),
@@ -6584,10 +6585,11 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
         .callable_signatures
         .resolve(signature, method_abi_id)
         .unwrap();
-    let callable_representation = module
-        .representations
+    let mut representation_builder = module.representations.to_builder();
+    let callable_representation = representation_builder
         .push_callable(signature, module.selected_target.layout())
         .unwrap();
+    module.representations = representation_builder.freeze().unwrap();
 
     let make_thunk = |module: &mut LirModule,
                       name: &str,

@@ -51,6 +51,10 @@ pub struct DataLayoutIdentity {
 }
 
 impl DataLayoutIdentity {
+    pub(crate) fn for_layout(layout: &TargetDataLayout) -> Self {
+        data_layout_identity(layout)
+    }
+
     pub fn canonical_encoding(&self) -> &[u8] {
         &self.canonical_encoding
     }

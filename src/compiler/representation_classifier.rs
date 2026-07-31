@@ -7,11 +7,13 @@ use crate::compiler::lowering_plan::PassingMode;
 use crate::compiler::lowering_plan::RepresentationId;
 use crate::compiler::ownership::OwnershipPlanning;
 use crate::compiler::target_layout::{
-    SelectedTarget, TargetDataLayout, TargetLayoutFingerprint, align_up, fingerprint_layout,
+    DataLayoutIdentity, LayoutError, SelectedTarget, TargetDataLayout, TargetLayoutFingerprint,
+    align_up, fingerprint_layout,
 };
 use crate::lir::module::{
     OwnershipClass, Representation, RepresentationKey, RepresentationKind,
-    RepresentationMemoryComponent, RepresentationTable,
+    RepresentationMemoryComponent, RepresentationTable, RepresentationTableBuilder,
+    ValidatedRepresentationTable,
 };
 use crate::lir::types::{
     AbiParameter, AbiParameterRole, AbiResult, AbiSignature, LirType, ParameterOwnership,
@@ -253,7 +255,7 @@ pub struct LowerableMonoCatModule {
     pub closure_planning: ClosurePlanning,
     pub binder_representations: BinderRepresentationTable,
     pub ownership_planning: OwnershipPlanning,
-    pub representations: RepresentationTable,
+    pub representations: ValidatedRepresentationTable,
     pub function_abis: SecondaryMap<DefId, Option<AbiSignature>>,
     pub structure_representations: SecondaryMap<StructureId, Option<RepresentationId>>,
     pub sums: SecondaryMap<StructureId, Option<MaterializedSumLayout>>,
@@ -308,9 +310,14 @@ impl RepresentationClassifier {
     pub fn classify_vector_element(
         structure: StructureId,
         structures: &StructureGraph,
-        representations: &mut RepresentationTable,
+        representations: &mut RepresentationTableBuilder,
         target: &TargetDataLayout,
     ) -> Result<RepresentationId, ClassificationError> {
+        if DataLayoutIdentity::for_layout(target) != *representations.target_identity() {
+            return Err(ClassificationError::Layout(
+                LayoutError::CorruptTargetIdentity,
+            ));
+        }
         let mut staged_representations = representations.clone();
         let mut classifier = Self::new();
         let mut structure_representations = SecondaryMap::new();
@@ -339,7 +346,7 @@ impl RepresentationClassifier {
         let (module, structures, selected_target, preliminary_closure_planning) =
             input.into_parts();
         let target_data_layout = selected_target.layout();
-        let mut representations = RepresentationTable::bootstrap(target_data_layout)?;
+        let mut representations = RepresentationTableBuilder::bootstrap(target_data_layout)?;
         let mut source_components: SecondaryMap<DefId, Option<Vec<CaptureSource>>> =
             SecondaryMap::new();
 
@@ -546,6 +553,9 @@ impl RepresentationClassifier {
             )?;
         }
 
+        // Representation construction is now complete. Freezing validates the
+        // exact target-bound arena and preserves every RepresentationId.
+        let representations = representations.freeze()?;
         let (closure_planning, binder_representations) = ClosurePlanner::finalize(
             preliminary_closure_planning,
             &source_components,

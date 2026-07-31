@@ -1,5 +1,7 @@
 use crate::compiler::lowering_plan::{PassingMode, RepresentationId};
-use crate::compiler::target_layout::{LayoutError, SelectedTarget, TargetDataLayout, align_up};
+use crate::compiler::target_layout::{
+    DataLayoutIdentity, LayoutError, SelectedTarget, TargetDataLayout, align_up,
+};
 use crate::lir::function::LirFunction;
 use crate::lir::ids::{
     AbiSignatureId, ClosureLayoutId, ConstantId, LirFunctionId, MaterializedSumLayoutId,
@@ -15,7 +17,7 @@ pub struct LirModule {
     pub hidden_environment_effects:
         crate::compiler::hidden_environment_effect::HiddenEnvironmentEffects,
     pub ownership_planning: crate::compiler::ownership::OwnershipPlanning,
-    pub representations: RepresentationTable,
+    pub representations: ValidatedRepresentationTable,
     pub constants: PrimaryMap<ConstantId, ConstantData>,
     pub abi_signatures: PrimaryMap<AbiSignatureId, AbiSignature>,
     pub callable_signatures: crate::pcg::callable_signature::CallableSignatureTable,
@@ -61,7 +63,8 @@ impl LirModule {
     }
 
     pub fn with_selected_target(selected_target: SelectedTarget) -> Self {
-        let representations = RepresentationTable::bootstrap(selected_target.layout())
+        let representations = RepresentationTableBuilder::bootstrap(selected_target.layout())
+            .and_then(RepresentationTableBuilder::freeze)
             .expect("the built-in target data layout must be valid");
         Self {
             selected_target,
@@ -130,6 +133,41 @@ pub struct BuiltinRepresentations {
 pub struct RepresentationTable {
     pub entries: PrimaryMap<RepresentationId, Representation>,
     pub builtins: BuiltinRepresentations,
+    target_layout: TargetDataLayout,
+    target_identity: DataLayoutIdentity,
+}
+
+/// Mutable, target-bound representation construction authority.
+///
+/// The compatibility name `RepresentationTable` remains the concrete builder
+/// during this migration so existing construction helpers cannot accidentally
+/// receive the immutable post-classification authority.
+pub type RepresentationTableBuilder = RepresentationTable;
+
+/// Immutable representation authority published after complete validation.
+///
+/// Freezing moves the builder's exact arena into this wrapper. It never
+/// compacts, reorders, deduplicates, or replaces a `RepresentationId`.
+#[derive(Clone, Debug)]
+pub struct ValidatedRepresentationTable {
+    table: RepresentationTable,
+}
+
+impl std::ops::Deref for ValidatedRepresentationTable {
+    type Target = RepresentationTable;
+
+    fn deref(&self) -> &Self::Target {
+        &self.table
+    }
+}
+
+impl ValidatedRepresentationTable {
+    /// Begin a transactional extension from an immutable snapshot. The
+    /// published table remains unchanged until the returned builder freezes
+    /// successfully.
+    pub fn to_builder(&self) -> RepresentationTableBuilder {
+        self.table.clone()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -223,7 +261,7 @@ impl Representation {
 }
 
 impl RepresentationTable {
-    pub fn bootstrap(target: &TargetDataLayout) -> Result<Self, LayoutError> {
+    pub fn bootstrap(target_layout: &TargetDataLayout) -> Result<Self, LayoutError> {
         let mut entries = PrimaryMap::new();
         let zero_sized = entries.push(Representation {
             kind: RepresentationKind::PLAIN,
@@ -234,39 +272,47 @@ impl RepresentationTable {
             passing: PassingMode::ZeroSized,
             ownership: OwnershipClass::Trivial,
         });
-        let machine_i64 =
-            Self::push_scalar(&mut entries, LirType::I64, OwnershipClass::Trivial, target)?;
-        let boolean =
-            Self::push_scalar(&mut entries, LirType::Bool, OwnershipClass::Trivial, target)?;
+        let machine_i64 = Self::push_scalar(
+            &mut entries,
+            LirType::I64,
+            OwnershipClass::Trivial,
+            target_layout,
+        )?;
+        let boolean = Self::push_scalar(
+            &mut entries,
+            LirType::Bool,
+            OwnershipClass::Trivial,
+            target_layout,
+        )?;
         let function_ref = Self::push_scalar(
             &mut entries,
             LirType::FunctionRef,
             OwnershipClass::Trivial,
-            target,
+            target_layout,
         )?;
         let managed_environment = Self::push_scalar(
             &mut entries,
             LirType::EnvironmentRef,
             OwnershipClass::Managed,
-            target,
+            target_layout,
         )?;
         let borrowed_environment = Self::push_scalar(
             &mut entries,
             LirType::EnvironmentRef,
             OwnershipClass::BorrowableReference,
-            target,
+            target_layout,
         )?;
         let static_environment = Self::push_scalar(
             &mut entries,
             LirType::EnvironmentRef,
             OwnershipClass::BorrowableReference,
-            target,
+            target_layout,
         )?;
         let dropping_environment = Self::push_scalar(
             &mut entries,
             LirType::DroppingEnvironmentRef,
             OwnershipClass::BorrowableReference,
-            target,
+            target_layout,
         )?;
         // I8 is materialized lazily after semantic callable identities have
         // been declared. Programs without sums therefore preserve the stable
@@ -285,7 +331,24 @@ impl RepresentationTable {
                 static_environment,
                 dropping_environment,
             },
+            target_layout: target_layout.clone(),
+            target_identity: DataLayoutIdentity::for_layout(target_layout),
         })
+    }
+
+    pub fn target_layout(&self) -> &TargetDataLayout {
+        &self.target_layout
+    }
+
+    pub fn target_identity(&self) -> &DataLayoutIdentity {
+        &self.target_identity
+    }
+
+    /// Validate every representation and publish the same arena through an
+    /// immutable typestate wrapper.
+    pub fn freeze(self) -> Result<ValidatedRepresentationTable, LayoutError> {
+        self.validate_all()?;
+        Ok(ValidatedRepresentationTable { table: self })
     }
 
     fn push_scalar(
@@ -310,6 +373,7 @@ impl RepresentationTable {
         &mut self,
         target: &TargetDataLayout,
     ) -> Result<RepresentationId, LayoutError> {
+        self.validate_target(target)?;
         if self
             .entries
             .get(self.builtins.sum_tag)
@@ -321,7 +385,7 @@ impl RepresentationTable {
             &mut self.entries,
             LirType::I8,
             OwnershipClass::Trivial,
-            target,
+            &self.target_layout,
         )?;
         self.builtins.sum_tag = tag;
         Ok(tag)
@@ -339,6 +403,7 @@ impl RepresentationTable {
         &self,
         id: RepresentationId,
     ) -> Result<Vec<RepresentationMemoryComponent>, LayoutError> {
+        self.validate_entry(id)?;
         let representation = self.entries.get(id).ok_or_else(|| {
             LayoutError::InvalidAggregateLayout(format!("missing direct representation {id:?}"))
         })?;
@@ -460,6 +525,12 @@ impl RepresentationTable {
         id: RepresentationId,
         target: &TargetDataLayout,
     ) -> Result<(), LayoutError> {
+        self.validate_target(target)?;
+        self.validate_aggregate_bound(id)
+    }
+
+    fn validate_aggregate_bound(&self, id: RepresentationId) -> Result<(), LayoutError> {
+        let target = &self.target_layout;
         let representation = self.entries.get(id).ok_or_else(|| {
             LayoutError::InvalidAggregateLayout(format!("missing representation {id:?}"))
         })?;
@@ -619,9 +690,11 @@ impl RepresentationTable {
         &mut self,
         components: SmallVec<[LirType; 4]>,
         component_representations: &[RepresentationId],
-        ownership: OwnershipClass,
+        expected_ownership: OwnershipClass,
         target: &TargetDataLayout,
     ) -> Result<RepresentationId, LayoutError> {
+        self.validate_target(target)?;
+        let target = &self.target_layout;
         if components.is_empty() {
             return Ok(self.builtins.zero_sized);
         }
@@ -726,6 +799,20 @@ impl RepresentationTable {
         }
         size = align_up(size, alignment)?;
         memory.sort_by_key(|component| component.path.clone());
+        let ownership = self.derive_aggregate_ownership(component_representations)?;
+        if ownership != expected_ownership {
+            return Err(LayoutError::InvalidAggregateShape(
+                "caller-supplied aggregate ownership differs from field-derived ownership",
+            ));
+        }
+        let physical_component_count = component_representations
+            .iter()
+            .try_fold(0usize, |count, component| {
+                self.entries
+                    .get(*component)
+                    .and_then(|representation| count.checked_add(representation.components.len()))
+            })
+            .ok_or(LayoutError::SizeOverflow)?;
         let id = self.entries.push(Representation {
             kind: RepresentationKind::PLAIN,
             components,
@@ -735,16 +822,15 @@ impl RepresentationTable {
             }),
             size,
             alignment,
-            passing: if component_representations.len() == 2 {
-                PassingMode::DirectPair
-            } else if component_representations.len() == 1 {
-                PassingMode::Direct
-            } else {
-                PassingMode::Indirect
+            passing: match physical_component_count {
+                0 => PassingMode::ZeroSized,
+                1 => PassingMode::Direct,
+                2 => PassingMode::DirectPair,
+                _ => PassingMode::Indirect,
             },
             ownership,
         });
-        self.validate_aggregate(id, target)?;
+        self.validate_aggregate_bound(id)?;
         Ok(id)
     }
 
@@ -753,6 +839,8 @@ impl RepresentationTable {
         entry_signature: crate::pcg::ids::CallableEntrySignatureId,
         target: &TargetDataLayout,
     ) -> Result<RepresentationId, LayoutError> {
+        self.validate_target(target)?;
+        let target = &self.target_layout;
         let function = target.scalar(&LirType::FunctionRef)?;
         let environment = target.scalar(&LirType::EnvironmentRef)?;
         let environment_offset = align_up(function.size, environment.alignment)?;
@@ -772,6 +860,141 @@ impl RepresentationTable {
             passing: PassingMode::DirectPair,
             ownership: OwnershipClass::Managed,
         }))
+    }
+
+    fn derive_aggregate_ownership(
+        &self,
+        components: &[RepresentationId],
+    ) -> Result<OwnershipClass, LayoutError> {
+        let mut ownership = OwnershipClass::Trivial;
+        for component in components {
+            let component =
+                self.entries
+                    .get(*component)
+                    .ok_or(LayoutError::InvalidAggregateShape(
+                        "component representation is missing",
+                    ))?;
+            ownership = match (ownership, component.ownership) {
+                (_, OwnershipClass::Managed) => OwnershipClass::Managed,
+                (OwnershipClass::Trivial, OwnershipClass::BorrowableReference) => {
+                    OwnershipClass::BorrowableReference
+                }
+                (current, _) => current,
+            };
+        }
+        Ok(ownership)
+    }
+
+    fn validate_target(&self, target: &TargetDataLayout) -> Result<(), LayoutError> {
+        let supplied = DataLayoutIdentity::for_layout(target);
+        if supplied != self.target_identity {
+            return Err(LayoutError::CorruptTargetIdentity);
+        }
+        Ok(())
+    }
+
+    fn validate_all(&self) -> Result<(), LayoutError> {
+        if self.target_identity != DataLayoutIdentity::for_layout(&self.target_layout) {
+            return Err(LayoutError::CorruptTargetIdentity);
+        }
+        for (id, _) in self.entries.iter() {
+            self.validate_entry(id)?;
+        }
+        Ok(())
+    }
+
+    fn validate_entry(&self, id: RepresentationId) -> Result<(), LayoutError> {
+        let representation = self.entries.get(id).ok_or_else(|| {
+            LayoutError::InvalidAggregateLayout(format!("missing representation {id:?}"))
+        })?;
+        if representation.alignment == 0
+            || !representation.alignment.is_power_of_two()
+            || representation.alignment > self.target_layout.maximum_aggregate_alignment
+            || representation.size % representation.alignment != 0
+        {
+            return Err(LayoutError::InvalidAggregateLayout(format!(
+                "representation {id:?}: invalid size or alignment"
+            )));
+        }
+        if representation.is_zero_sized() {
+            if representation.passing != PassingMode::ZeroSized
+                || representation.aggregate.is_some()
+                || representation.ownership != OwnershipClass::Trivial
+            {
+                return Err(LayoutError::InvalidAggregateLayout(format!(
+                    "representation {id:?}: malformed zero-sized representation"
+                )));
+            }
+            return Ok(());
+        }
+        if representation.kind.callable_signature().is_some() {
+            if representation.components.as_slice()
+                != [LirType::FunctionRef, LirType::EnvironmentRef]
+                || representation.aggregate.is_some()
+                || representation.passing != PassingMode::DirectPair
+                || representation.ownership != OwnershipClass::Managed
+            {
+                return Err(LayoutError::InvalidAggregateLayout(format!(
+                    "representation {id:?}: malformed callable representation"
+                )));
+            }
+            let function = self.target_layout.scalar(&LirType::FunctionRef)?;
+            let environment = self.target_layout.scalar(&LirType::EnvironmentRef)?;
+            let environment_offset = align_up(function.size, environment.alignment)?;
+            let alignment = function.alignment.max(environment.alignment);
+            let size = align_up(
+                environment_offset
+                    .checked_add(environment.size)
+                    .ok_or(LayoutError::SizeOverflow)?,
+                alignment,
+            )?;
+            if representation.size != size || representation.alignment != alignment {
+                return Err(LayoutError::InvalidAggregateLayout(format!(
+                    "representation {id:?}: callable geometry differs from target"
+                )));
+            }
+            return Ok(());
+        }
+        if representation.aggregate.is_some() {
+            self.validate_aggregate_bound(id)?;
+            let aggregate = representation.aggregate.as_ref().expect("checked above");
+            if representation.ownership
+                != self.derive_aggregate_ownership(aggregate.fields.as_slice())?
+            {
+                return Err(LayoutError::InvalidAggregateLayout(format!(
+                    "representation {id:?}: aggregate ownership was not derived from fields"
+                )));
+            }
+            let flattened = aggregate.fields.iter().try_fold(0usize, |count, field| {
+                self.entries
+                    .get(*field)
+                    .and_then(|field| count.checked_add(field.components.len()))
+            });
+            let expected = match flattened.ok_or(LayoutError::SizeOverflow)? {
+                0 => PassingMode::ZeroSized,
+                1 => PassingMode::Direct,
+                2 => PassingMode::DirectPair,
+                _ => PassingMode::Indirect,
+            };
+            if representation.passing != expected {
+                return Err(LayoutError::InvalidAggregateLayout(format!(
+                    "representation {id:?}: passing mode differs from flattened physical arity"
+                )));
+            }
+            return Ok(());
+        }
+        if representation.components.len() == 1 {
+            let scalar = self.target_layout.scalar(&representation.components[0])?;
+            if representation.size != scalar.size
+                || representation.alignment != scalar.alignment
+                || representation.passing != PassingMode::Direct
+            {
+                return Err(LayoutError::InvalidAggregateLayout(format!(
+                    "representation {id:?}: scalar geometry differs from target"
+                )));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -829,6 +1052,7 @@ mod callable_representation_tests {
         );
         assert_eq!(representation.size, 24);
         assert_eq!(representation.alignment, 8);
+        assert_eq!(representation.passing, PassingMode::Indirect);
         assert_eq!(
             aggregate
                 .memory
@@ -912,5 +1136,79 @@ mod callable_representation_tests {
             [first, second]
         );
         assert_eq!(table.entries[product].size, 32);
+        assert_eq!(table.entries[product].passing, PassingMode::Indirect);
+    }
+
+    #[test]
+    fn freezing_preserves_every_representation_id_and_builtin() {
+        let target = TargetDataLayout::bootstrap_64();
+        let mut builder = RepresentationTableBuilder::bootstrap(&target).unwrap();
+        let callable = builder
+            .push_callable(CallableEntrySignatureId::from_u32(7), &target)
+            .unwrap();
+        let pair = builder
+            .push_aggregate(
+                smallvec::smallvec![LirType::I64, LirType::I64],
+                &[builder.builtins.machine_i64, builder.builtins.machine_i64],
+                OwnershipClass::Trivial,
+                &target,
+            )
+            .unwrap();
+        let ids_before = builder.entries.iter().map(|(id, _)| id).collect::<Vec<_>>();
+        let builtins_before = builder.builtins;
+
+        let frozen = builder.freeze().unwrap();
+        let ids_after = frozen.entries.iter().map(|(id, _)| id).collect::<Vec<_>>();
+
+        assert_eq!(ids_before, ids_after);
+        assert_eq!(builtins_before.zero_sized, frozen.builtins.zero_sized);
+        assert_eq!(builtins_before.machine_i64, frozen.builtins.machine_i64);
+        assert_eq!(frozen.entries[callable].passing, PassingMode::DirectPair);
+        assert_eq!(frozen.entries[pair].passing, PassingMode::DirectPair);
+    }
+
+    #[test]
+    fn target_bound_builder_rejects_mixed_target_append() {
+        let target = TargetDataLayout::bootstrap_64();
+        let mut other = target.clone();
+        other.boolean.alignment = 2;
+        let mut builder = RepresentationTableBuilder::bootstrap(&target).unwrap();
+
+        assert_eq!(
+            builder.push_callable(CallableEntrySignatureId::from_u32(0), &other),
+            Err(LayoutError::CorruptTargetIdentity)
+        );
+    }
+
+    #[test]
+    fn aggregate_ownership_is_derived_and_mismatches_fail_before_insertion() {
+        let target = TargetDataLayout::bootstrap_64();
+        let mut builder = RepresentationTableBuilder::bootstrap(&target).unwrap();
+        let callable = builder
+            .push_callable(CallableEntrySignatureId::from_u32(0), &target)
+            .unwrap();
+        let count_before = builder.entries.len();
+
+        assert_eq!(
+            builder.push_aggregate(
+                smallvec::smallvec![LirType::EnvironmentRef],
+                &[callable],
+                OwnershipClass::Trivial,
+                &target,
+            ),
+            Err(LayoutError::InvalidAggregateShape(
+                "caller-supplied aggregate ownership differs from field-derived ownership"
+            ))
+        );
+        assert_eq!(builder.entries.len(), count_before);
+    }
+
+    #[test]
+    fn invalid_builder_cannot_publish_a_validated_table() {
+        let target = TargetDataLayout::bootstrap_64();
+        let mut builder = RepresentationTableBuilder::bootstrap(&target).unwrap();
+        builder.entries[builder.builtins.machine_i64].size = 4;
+
+        assert!(builder.freeze().is_err());
     }
 }

@@ -3486,7 +3486,7 @@ mod tests {
                 &target,
                 VectorElementEvidence::Static,
             ),
-            Err(VectorElementLayoutError::ManagedComponentCountNotSupported)
+            Err(VectorElementLayoutError::IndirectElementNotYetSupported)
         );
     }
 
