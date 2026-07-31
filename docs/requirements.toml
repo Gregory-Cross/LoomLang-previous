@@ -1463,6 +1463,77 @@ tests = [
 ]
 
 [[requirement]]
+id = "COLL-VECTOR-CONSUMED-MAP-PLAN-001"
+title = "Consumed vector maps bind independent concrete direct-trivial source and destination plans"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#stable-plan-and-concrete-boundary"
+implementations = ["impl:COLL-VECTOR-CONSUMED-MAP-PLAN"]
+validators = ["impl:COLL-VECTOR-CONSUMED-MAP-PLAN-VALIDATOR"]
+tests = [
+    "all_four_direct_trivial_map_plans_keep_source_and_destination_geometry_separate",
+    "consumed_map_plan_is_stable_across_unrelated_local_arenas",
+    "managed_unresolved_and_ineligible_mapper_plans_fail_closed",
+    "stable_plan_cache_fails_closed_on_forced_digest_collision",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-CONSUMED-MAP-PREFLIGHT-001"
+title = "Consumed vector maps prove a complete distinct destination allocation before source consumption"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#complete-allocation-and-consumption-preflight"
+implementations = [
+    "impl:COLL-VECTOR-CONSUMED-MAP-ALLOCATION-PROOF",
+    "impl:COLL-VECTOR-CONSUMED-MAP-PREFLIGHT",
+]
+validators = [
+    "impl:COLL-VECTOR-CONSUMED-MAP-ALLOCATION-PROOF-VALIDATOR",
+    "impl:COLL-VECTOR-CONSUMED-MAP-DISJOINT-ALLOCATION-VALIDATOR",
+    "impl:COLL-VECTOR-CONSUMED-MAP-PREFLIGHT-VALIDATOR",
+]
+tests = [
+    "target_sized_destination_allocation_proves_header_payload_and_limits",
+    "independent_live_allocations_reject_overlap_and_accept_adjacency",
+    "complete_preflight_and_abandon_leave_the_source_published",
+    "every_preflight_rejection_preserves_source_authority",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-CONSUMED-MAP-DATAFLOW-001"
+title = "Every direct-trivial consumed map obeys load-map-store-dual-prefix dataflow before source free and destination publication"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#strict-per-element-dataflow"
+implementations = [
+    "impl:COLL-VECTOR-CONSUMED-MAP-DATAFLOW",
+    "impl:COLL-VECTOR-CONSUMED-MAP-EXECUTION",
+]
+validators = [
+    "impl:COLL-VECTOR-CONSUMED-MAP-DATAFLOW-VALIDATOR",
+    "impl:COLL-VECTOR-CONSUMED-MAP-EXECUTION-VALIDATOR",
+]
+tests = [
+    "abstract_legalized_and_native_execution_agree_for_the_full_representation_matrix",
+    "empty_maps_free_the_source_before_publishing_an_empty_destination",
+    "semantic_commit_consumes_the_source_and_publishes_only_the_destination",
+    "legalizer_rejects_phase_reordering_and_prefix_tampering",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-CONSUMED-MAP-NATIVE-001"
+title = "Native direct-trivial consumed maps use independent classifier-derived layouts with exact cross-tier behavior"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#native-direct-trivial-kernel"
+implementations = ["impl:COLL-VECTOR-CONSUMED-MAP-NATIVE"]
+validators = ["impl:COLL-VECTOR-CONSUMED-MAP-NATIVE-VALIDATOR"]
+tests = [
+    "abstract_legalized_and_native_execution_agree_for_the_full_representation_matrix",
+    "empty_maps_free_the_source_before_publishing_an_empty_destination",
+]
+
+[[requirement]]
 id = "LAB-REP-GRAPH-001"
 title = "LoomLab representation graphs bind complete problems to admitted semantic views"
 severity = "critical"

@@ -16,6 +16,8 @@ mod target;
 #[cfg(feature = "heap-vector-pilot")]
 mod vector_kernel;
 #[cfg(feature = "heap-vector-pilot")]
+mod vector_map_consumed_kernel;
+#[cfg(feature = "heap-vector-pilot")]
 mod vector_pair_kernel;
 
 pub use artifact::{
@@ -32,6 +34,11 @@ pub use runtime::{NativeRcDescriptor, NativeRuntimeState, NormalizedOwnershipEve
 pub use vector_kernel::{
     NativeVectorI64Kernel, NativeVectorI64KernelAudit, NativeVectorI64PrimitiveTransform,
     NativeVectorI64Transform, compile_vector_i64_kernel,
+};
+#[cfg(feature = "heap-vector-pilot")]
+pub use vector_map_consumed_kernel::{
+    NativeConsumedVectorMapKernel, NativeConsumedVectorMapKernelAudit,
+    NativeConsumedVectorMapReport, compile_consumed_vector_map_kernel,
 };
 #[cfg(feature = "heap-vector-pilot")]
 pub use vector_pair_kernel::{
