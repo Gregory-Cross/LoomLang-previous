@@ -234,3 +234,152 @@ V2.4B1 does not provide a native managed-map kernel, a fallible user mapper,
 managed-output construction beyond the bounded callable carrier, general
 callable dispatch, map fusion, generic fold, source syntax, or in-place reuse.
 Native cross-tier execution is V2.4C.
+
+## V2.4B2 retained managed outputs
+
+V2.4B2 admits one complementary ownership direction:
+
+```text
+Vector<I64>
+    + trivial code mapper
+    + borrowed factory EnvironmentRef
+    ->
+Vector<Callable<I64, I64>>
+```
+
+The code mapper produces only a trivial `FunctionRef` component. It cannot
+return, allocate, borrow, own, or select an `EnvironmentRef`. The retained-
+output map operator obtains the environment exclusively from one prepared
+external factory projection, structurally assembles the callable candidate,
+and explicitly promotes the borrowed environment.
+
+This is an internal compiler contract. V2.4B2 does not introduce a public
+source-language `FunctionRef` carrier.
+
+## Structural callable assembly
+
+The exact per-element order is:
+
+```text
+load source I64
+evaluate code mapper
+validate trivial FunctionRef result
+obtain prepared factory EnvironmentRef
+assemble non-owned callable candidate
+validate factory lineage
+Retain environment and publish destination ownership
+advance source, destination, and retained-output prefixes
+```
+
+The code-mapper result contains zero managed components, borrowed components,
+ownership atoms, and cleanup obligations. Factory lineage is never inferred
+from pointer equality, ABI shape, mapper identity, or destination offset.
+
+The commit performs exactly one `RetainEnvironmentV1`, creates one fresh
+owned atom, and registers one `ReleaseOwnedEnvironmentV1` cleanup obligation.
+These become visible on one semantic success edge with the destination stores
+and prefix advancement. There is no recoverable edge after Retain begins.
+
+Equal environment pointer bits in multiple output elements still produce one
+Retain, one distinct logical ownership atom, and one later Release per
+element. Source destruction emits no Release because the source is trivial.
+The managed destination uses the existing V2.3 ownership-plan and drop-glue
+identities.
+
+## Factory projection transaction lease
+
+Preparation acquires a non-owning semantic lease over an already live factory
+borrow rooted at `BorrowRoot::OwnedAtom`. The lease binds the factory logical
+owner, borrow and region, projection protocol, component path, and map
+transaction. It emits no RC operation and creates no cleanup obligation.
+
+The lease remains active through preflight, empty-vector processing, every
+mapper call and promotion, destination publication, or internal abort cleanup.
+While active, borrow end, factory destruction or consumption, incompatible
+mutation, and projection substitution are rejected.
+
+Success and abort terminals release only the map transaction's dependency.
+They do not end the caller's borrow. The caller may end that borrow after the
+terminal. Path-sensitive validation admits distinct success and abort exits,
+so it does not rely on one physical post-dominator or a fake runtime use.
+
+Stable plan and trace identities exclude live borrow-region IDs, ownership
+arena IDs, raw pointer bits, addresses, blocks, and transaction-local atoms.
+Diagnostic events may retain such data, but stable trace identity uses the
+factory logical identity and destination element/ownership ordinals.
+
+## Retained-output preflight and publication
+
+Before consuming source element zero, preparation validates:
+
+```text
+unique Published trivial source with no interior borrow or operation
+exact I64 source and callable destination layouts
+exact V2.3 destination ownership and drop identities
+live borrowed factory projection with no cleanup obligation
+total, pure, deterministic, status-free and allocation-free code mapper
+complete destination allocation and initialized-prefix capacity
+disjoint source and destination ranges
+complete source and destination component address domains
+pre-resolved Retain, Release, and abort contracts
+```
+
+Every recoverable preflight failure preserves source authority and the caller's
+factory borrow and performs zero Retains.
+
+During mapping:
+
+```text
+source_consumed_prefix
+    ==
+destination_initialized_prefix
+    ==
+retained_output_count
+```
+
+After the final commit, the source allocation is freed once, the complete
+managed destination is published, and the transaction lease is released.
+The empty path acquires and releases the lease around publication while
+invoking the mapper zero times and retaining zero environments.
+
+Abstract ownership execution and legalized LIR use the same structural event
+sequence. LIR validation rejects Retain before lineage validation, managed
+mapper results, missing or duplicate Retains/obligations, factory cleanup,
+prefix mismatch, early source free, or lease-shortening control flow. Native
+execution remains deferred to V2.4C.
+
+## Retained-output abort cleanup
+
+If element preparation fails at index `k`, exactly the destination prefix
+`[0, k)` is initialized and owns retained environments. The trivial source
+has no managed cleanup domain, and destination index `k` is uninitialized.
+
+The statically derived abort plan preflights:
+
+```text
+all three prefixes/counts equal k
+exactly k live destination obligations at indexes 0..k-1
+complete classifier-derived release addresses and alignments
+exact V2.3 ownership/drop identities
+valid source and destination allocation frees
+factory projection excluded from cleanup
+strict loop condition index < k
+```
+
+Only after the complete release ledger validates does cleanup begin. It
+releases destination indexes `0, 1, ..., k-1`, frees the destination
+allocation, frees the source allocation, and releases the transaction lease.
+It never loads index `k`, inspects the destination suffix, releases a source
+element, ends the caller borrow, or invokes ordinary published-vector drop on
+the partial destination.
+
+The bounded crucible covers `k = 0`, `1`, `length - 1`, and `length`.
+Inclusive-loop, count, factory, descriptor, address-range, stale-ledger, and
+free-order tampering fail before the first Release.
+
+## V2.4B2 exclusions
+
+V2.4B2 excludes managed sources, mapper-owned environments, fresh managed
+allocation inside the mapper, multiple managed output components, arbitrary
+managed products, fallible mapping, in-place reuse, fusion, fold, source
+syntax, native managed-map execution, MasterGraph, Lean, and LoomLab.

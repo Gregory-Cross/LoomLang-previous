@@ -30,7 +30,7 @@ use crate::compiler::vector_map_managed::{
 use crate::lir::module::{OwnershipClass, RepresentationTable};
 use crate::lir::provenance::BorrowRoot;
 use crate::lir::types::LirType;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 pub const RETAINED_OUTPUT_MAP_PLAN_VERSION: u32 = 1;
@@ -189,6 +189,16 @@ pub enum RetainedOutputMapError {
     FactoryLeaseLivenessViolation,
     #[error("the retained-output destination does not match the V2.3 drop identity")]
     RetainedOutputDestinationDropMismatch,
+    #[error("the retained-output abort plan is not the exact static contract")]
+    RetainedOutputAbortPlanMismatch,
+    #[error("the retained-output abort cleanup could not preflight its complete prefix")]
+    RetainedOutputAbortPreflightFailed,
+    #[error("the retained-output abort cleanup token is stale")]
+    StalePreparedRetainedOutputAbort,
+    #[error("the retained-output abort loop is not strictly bounded by index < k")]
+    InvalidRetainedOutputAbortSchedule,
+    #[error("the injected retained-output failure index is out of range")]
+    RetainedOutputFailureIndexOutOfBounds,
 }
 
 #[derive(Default)]
@@ -480,6 +490,7 @@ pub fn prepare_retained_output_map(
         || !source.unique_owner
         || source.active_interior_borrows != 0
         || source.active_destructive_operations != 0
+        || source.version == u64::MAX
         || source.vector_identity != plan.source_vector_identity
         || source.layout_fingerprint != plan.source_element.layout_fingerprint
     {
@@ -708,6 +719,18 @@ pub enum RetainedOutputMapEvent {
     SourceAllocationFreed,
     DestinationPublished,
     FactoryBorrowLeaseReleased {
+        transaction: RetainedOutputMapTransactionId,
+    },
+    RetainedOutputAbortStarted {
+        prefix: u32,
+    },
+    DestinationPrefixReleasedOnAbort {
+        index: u32,
+        destination_atom: ManagedMapLogicalAtomId,
+    },
+    DestinationAllocationFreedOnAbort,
+    SourceAllocationFreedOnAbort,
+    FactoryBorrowLeaseReleasedOnAbort {
         transaction: RetainedOutputMapTransactionId,
     },
 }
@@ -1012,6 +1035,8 @@ pub enum FactoryLeaseCfgAction {
     AbortTerminal,
 }
 
+/// Implements `impl:COLL-VECTOR-RETAINED-OUTPUT-FACTORY-LEASE`.
+/// Validates `impl:COLL-VECTOR-RETAINED-OUTPUT-FACTORY-LEASE-VALIDATOR`.
 pub fn validate_factory_lease_paths(
     paths: &[Box<[FactoryLeaseCfgAction]>],
 ) -> Result<(), RetainedOutputMapError> {
@@ -1050,6 +1075,504 @@ pub fn validate_factory_lease_paths(
         }
     }
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetainedOutputAbortLoopComparison {
+    StrictLessThan,
+    LessThanOrEqual,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LegalRetainedOutputAbortInstruction {
+    BeginExclusivePrefixLoop {
+        upper_bound: u32,
+        comparison: RetainedOutputAbortLoopComparison,
+    },
+    ReleaseDestinationElement {
+        index: u32,
+    },
+    FreeDestinationAllocation,
+    FreeSourceAllocation,
+    ReleaseFactoryBorrowLease,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegalizedRetainedOutputAbort {
+    pub plan: StableRetainedOutputMapPlanFingerprint,
+    pub prefix: u32,
+    pub instructions: Box<[LegalRetainedOutputAbortInstruction]>,
+}
+
+pub fn legalize_retained_output_abort(
+    plan: &RetainedOutputMapPlan,
+    prefix: u32,
+) -> LegalizedRetainedOutputAbort {
+    let mut instructions = vec![
+        LegalRetainedOutputAbortInstruction::BeginExclusivePrefixLoop {
+            upper_bound: prefix,
+            comparison: RetainedOutputAbortLoopComparison::StrictLessThan,
+        },
+    ];
+    for index in 0..prefix {
+        instructions.push(LegalRetainedOutputAbortInstruction::ReleaseDestinationElement { index });
+    }
+    instructions.extend([
+        LegalRetainedOutputAbortInstruction::FreeDestinationAllocation,
+        LegalRetainedOutputAbortInstruction::FreeSourceAllocation,
+        LegalRetainedOutputAbortInstruction::ReleaseFactoryBorrowLease,
+    ]);
+    LegalizedRetainedOutputAbort {
+        plan: plan.stable_fingerprint,
+        prefix,
+        instructions: instructions.into_boxed_slice(),
+    }
+}
+
+pub fn validate_legalized_retained_output_abort(
+    plan: &RetainedOutputMapPlan,
+    legalized: &LegalizedRetainedOutputAbort,
+) -> Result<(), RetainedOutputMapError> {
+    if legalized.plan != plan.stable_fingerprint
+        || legalized.instructions
+            != legalize_retained_output_abort(plan, legalized.prefix).instructions
+    {
+        return Err(RetainedOutputMapError::InvalidRetainedOutputAbortSchedule);
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RetainedOutputAbortPlan {
+    pub destination_layout_fingerprint: StableVectorElementLayoutFingerprint,
+    pub destination_ownership_plan_fingerprint: StableVectorElementOwnershipPlanFingerprint,
+    pub destination_drop_glue: VectorElementDropGlueIdentity,
+    pub destination_stride: u32,
+    pub destination_managed_component: ManagedElementComponentPlan,
+    pub release_operation: ManagedElementDropOperationIdentity,
+    pub source_has_managed_cleanup_domain: bool,
+}
+
+/// Implements `impl:COLL-VECTOR-RETAINED-OUTPUT-ABORT-PLAN`.
+/// Validates `impl:COLL-VECTOR-RETAINED-OUTPUT-ABORT-PLAN-VALIDATOR`.
+pub fn derive_retained_output_abort_plan(
+    plan: &RetainedOutputMapPlan,
+) -> Result<RetainedOutputAbortPlan, RetainedOutputMapError> {
+    plan.factory_contract
+        .validate_exact(&plan.destination_managed_component)?;
+    let abort = RetainedOutputAbortPlan {
+        destination_layout_fingerprint: plan.destination_layout_fingerprint,
+        destination_ownership_plan_fingerprint: plan.destination_ownership_plan_fingerprint,
+        destination_drop_glue: plan.destination_drop_glue,
+        destination_stride: plan.destination_stride,
+        destination_managed_component: plan.destination_managed_component.clone(),
+        release_operation: plan.factory_contract.release_operation,
+        source_has_managed_cleanup_domain: false,
+    };
+    validate_retained_output_abort_plan(plan, &abort)?;
+    Ok(abort)
+}
+
+pub fn validate_retained_output_abort_plan(
+    plan: &RetainedOutputMapPlan,
+    abort: &RetainedOutputAbortPlan,
+) -> Result<(), RetainedOutputMapError> {
+    if abort.destination_layout_fingerprint != plan.destination_layout_fingerprint
+        || abort.destination_ownership_plan_fingerprint
+            != plan.destination_ownership_plan_fingerprint
+        || abort.destination_drop_glue != plan.destination_drop_glue
+        || abort.destination_stride != plan.destination_stride
+        || abort.destination_managed_component != plan.destination_managed_component
+        || abort.release_operation != ManagedElementDropOperationIdentity::ReleaseOwnedEnvironmentV1
+        || abort.source_has_managed_cleanup_domain
+    {
+        return Err(RetainedOutputMapError::RetainedOutputAbortPlanMismatch);
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreparedRetainedOutputAbortRelease {
+    pub index: u32,
+    pub destination_atom: ManagedMapLogicalAtomId,
+    pub address: u64,
+    pub component_path: Box<[u16]>,
+    pub machine_type: LirType,
+    pub width: u32,
+    pub alignment: u32,
+    pub release_operation: ManagedElementDropOperationIdentity,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct PreparedRetainedOutputAbortCleanup {
+    plan: StableRetainedOutputMapPlanFingerprint,
+    transaction: RetainedOutputMapTransactionId,
+    source_version: u64,
+    projection_version: u64,
+    factory_owner: ManagedMapLogicalAtomId,
+    factory_borrow: FactoryBorrowIdentity,
+    factory_region: FactoryBorrowRegionIdentity,
+    prefix: u32,
+    length: u32,
+    releases: Box<[PreparedRetainedOutputAbortRelease]>,
+    source_range: VectorMapAllocationRange,
+    destination_range: VectorMapAllocationRange,
+}
+
+/// Implements `impl:COLL-VECTOR-RETAINED-OUTPUT-ABORT-PREFLIGHT`.
+/// Validates `impl:COLL-VECTOR-RETAINED-OUTPUT-ABORT-PREFLIGHT-VALIDATOR`.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_retained_output_abort_cleanup(
+    plan: &RetainedOutputMapPlan,
+    abort: &RetainedOutputAbortPlan,
+    legalized: &LegalizedRetainedOutputAbort,
+    lease: &FactoryBorrowTransactionLease,
+    source: &PublishedTrivialVectorAuthority,
+    projection: &BorrowedFactoryProjection,
+    destination_prefix: &[ManagedDestinationChild],
+    source_consumed_prefix: u32,
+    destination_initialized_prefix: u32,
+    retained_output_count: u32,
+    destination_range: VectorMapAllocationRange,
+    destination_payload_offset: u64,
+    target: &TargetDataLayout,
+) -> Result<PreparedRetainedOutputAbortCleanup, RetainedOutputMapError> {
+    validate_retained_output_abort_plan(plan, abort)?;
+    validate_legalized_retained_output_abort(plan, legalized)?;
+    validate_factory_projection(projection, plan)?;
+    let length = u32::try_from(source.length)
+        .map_err(|_| RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
+    let prefix = retained_output_count;
+    if source.state != TrivialVectorAuthorityState::Mapping
+        || source_consumed_prefix != prefix
+        || destination_initialized_prefix != prefix
+        || legalized.prefix != prefix
+        || prefix > length
+        || destination_prefix.len() != prefix as usize
+        || lease.logical_owner != projection.logical_owner
+        || lease.borrow_root != projection.borrow_root
+        || lease.borrow_identity != projection.borrow_identity
+        || lease.borrow_region != projection.borrow_region
+        || lease.projection_version != projection.version
+        || destination_prefix.iter().enumerate().any(|(index, child)| {
+            index as u32 >= prefix
+                || !child.cleanup_active
+                || child.lineage_source_atom != projection.logical_owner
+        })
+        || destination_prefix
+            .iter()
+            .map(|child| child.atom)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != destination_prefix.len()
+    {
+        return Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed);
+    }
+    source
+        .allocation
+        .checked_end(target)
+        .map_err(|_| RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
+    let destination_end = destination_range
+        .checked_end(target)
+        .map_err(|_| RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
+    let payload_base = destination_range
+        .base
+        .checked_add(destination_payload_offset)
+        .ok_or(RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
+    if payload_base > destination_end {
+        return Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed);
+    }
+    let component = &abort.destination_managed_component;
+    let mut releases = Vec::with_capacity(prefix as usize);
+    for (index, child) in destination_prefix.iter().enumerate() {
+        let index = index as u32;
+        let address = u64::from(index)
+            .checked_mul(u64::from(abort.destination_stride))
+            .and_then(|delta| payload_base.checked_add(delta))
+            .and_then(|base| base.checked_add(u64::from(component.physical_offset)))
+            .ok_or(RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
+        let end = address
+            .checked_add(u64::from(component.component_size))
+            .ok_or(RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
+        if index >= prefix
+            || end > destination_end
+            || component.semantic_path.as_ref() != [1]
+            || component.machine_type != LirType::EnvironmentRef
+            || component.ownership_class != OwnershipClass::Managed
+            || component.component_size != target.pointer_size
+            || component.required_alignment != target.pointer_alignment
+            || address % u64::from(component.required_alignment) != 0
+            || component.drop_operation != abort.release_operation
+        {
+            return Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed);
+        }
+        releases.push(PreparedRetainedOutputAbortRelease {
+            index,
+            destination_atom: child.atom,
+            address,
+            component_path: component.semantic_path.clone(),
+            machine_type: component.machine_type,
+            width: component.component_size,
+            alignment: component.required_alignment,
+            release_operation: component.drop_operation,
+        });
+    }
+    Ok(PreparedRetainedOutputAbortCleanup {
+        plan: plan.stable_fingerprint,
+        transaction: lease.transaction,
+        source_version: source.version,
+        projection_version: projection.version,
+        factory_owner: projection.logical_owner,
+        factory_borrow: projection.borrow_identity,
+        factory_region: projection.borrow_region,
+        prefix,
+        length,
+        releases: releases.into_boxed_slice(),
+        source_range: source.allocation,
+        destination_range,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RetainedOutputAbortExecution {
+    pub events: Box<[RetainedOutputMapEvent]>,
+    pub stable_trace_identity: StableCandidateFingerprint,
+    pub prefix: u32,
+    pub retains_before_abort: u32,
+    pub abort_releases: u32,
+    pub source_releases: u32,
+    pub destination_frees: u32,
+    pub source_frees: u32,
+    pub final_rc_delta: i64,
+    pub lease_released: bool,
+}
+
+/// Implements `impl:COLL-VECTOR-RETAINED-OUTPUT-ABORT-CLEANUP`.
+/// Validates `impl:COLL-VECTOR-RETAINED-OUTPUT-ABORT-CLEANUP-VALIDATOR`.
+pub fn execute_retained_output_abort_cleanup(
+    prepared: PreparedRetainedOutputAbortCleanup,
+    source: &mut PublishedTrivialVectorAuthority,
+    projection: &BorrowedFactoryProjection,
+    plan: &RetainedOutputMapPlan,
+    destination_prefix: &mut [ManagedDestinationChild],
+) -> Result<RetainedOutputAbortExecution, RetainedOutputMapError> {
+    if prepared.plan != plan.stable_fingerprint
+        || prepared.source_version != source.version
+        || prepared.projection_version != projection.version
+        || prepared.factory_owner != projection.logical_owner
+        || prepared.factory_borrow != projection.borrow_identity
+        || prepared.factory_region != projection.borrow_region
+        || prepared.length as u64 != source.length
+        || prepared.prefix as usize != destination_prefix.len()
+        || source.state != TrivialVectorAuthorityState::Mapping
+        || source.allocation != prepared.source_range
+    {
+        return Err(RetainedOutputMapError::StalePreparedRetainedOutputAbort);
+    }
+    validate_factory_projection(projection, plan)?;
+    // Validate the complete release ledger before the first mutation.
+    for (expected_index, release) in prepared.releases.iter().enumerate() {
+        let child = destination_prefix
+            .get(expected_index)
+            .ok_or(RetainedOutputMapError::StalePreparedRetainedOutputAbort)?;
+        if release.index != expected_index as u32
+            || release.index >= prepared.prefix
+            || release.destination_atom != child.atom
+            || !child.cleanup_active
+            || child.lineage_source_atom != projection.logical_owner
+        {
+            return Err(RetainedOutputMapError::StalePreparedRetainedOutputAbort);
+        }
+    }
+    if prepared.releases.len() != prepared.prefix as usize {
+        return Err(RetainedOutputMapError::StalePreparedRetainedOutputAbort);
+    }
+
+    let mut events = vec![RetainedOutputMapEvent::RetainedOutputAbortStarted {
+        prefix: prepared.prefix,
+    }];
+    for release in prepared.releases.iter() {
+        let child = destination_prefix
+            .get_mut(release.index as usize)
+            .expect("the complete retained-output abort ledger was preflighted");
+        child.cleanup_active = false;
+        events.push(RetainedOutputMapEvent::DestinationPrefixReleasedOnAbort {
+            index: release.index,
+            destination_atom: release.destination_atom,
+        });
+    }
+    events.push(RetainedOutputMapEvent::DestinationAllocationFreedOnAbort);
+    events.push(RetainedOutputMapEvent::SourceAllocationFreedOnAbort);
+    events.push(RetainedOutputMapEvent::FactoryBorrowLeaseReleasedOnAbort {
+        transaction: prepared.transaction,
+    });
+    source.state = TrivialVectorAuthorityState::Destroyed;
+    source.version = source
+        .version
+        .checked_add(1)
+        .ok_or(RetainedOutputMapError::InvalidRetainedOutputPrefix)?;
+    let abort_releases = prepared.releases.len() as u32;
+    let final_rc_delta = i64::from(prepared.prefix) - i64::from(abort_releases);
+    if final_rc_delta != 0 || destination_prefix.iter().any(|child| child.cleanup_active) {
+        return Err(RetainedOutputMapError::InvalidRetainedOutputOwnershipBalance);
+    }
+    let _destroyed_destination = prepared.destination_range;
+    let stable_trace_identity = stable_trace_identity(&events);
+    Ok(RetainedOutputAbortExecution {
+        events: events.into_boxed_slice(),
+        stable_trace_identity,
+        prefix: prepared.prefix,
+        retains_before_abort: prepared.prefix,
+        abort_releases,
+        source_releases: 0,
+        destination_frees: 1,
+        source_frees: 1,
+        final_rc_delta,
+        lease_released: true,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RetainedOutputInjectedFailureResult {
+    pub prefix: u32,
+    pub committed_events: Box<[RetainedOutputMapEvent]>,
+    pub abort: RetainedOutputAbortExecution,
+}
+
+/// Executes exactly `failure_index` complete retained-output commits and then
+/// takes the internal abort path. Neither partial vector is exposed.
+pub fn execute_retained_output_map_with_preparation_failure(
+    prepared: PreparedRetainedOutputMap,
+    source: &mut PublishedTrivialVectorAuthority,
+    projection: &BorrowedFactoryProjection,
+    plan: &RetainedOutputMapPlan,
+    source_values: &[TrivialVectorElementValue],
+    target: &SelectedTarget,
+    failure_index: u32,
+) -> Result<RetainedOutputInjectedFailureResult, RetainedOutputMapError> {
+    validate_prepared_authority(&prepared, source, projection)?;
+    if prepared.plan != plan.stable_fingerprint
+        || source_values.len() != prepared.length as usize
+        || failure_index > prepared.length
+        || source_values
+            .iter()
+            .any(|value| value.components.len() != 1)
+    {
+        return Err(RetainedOutputMapError::RetainedOutputFailureIndexOutOfBounds);
+    }
+    source.state = TrivialVectorAuthorityState::Mapping;
+    let mut events = vec![
+        RetainedOutputMapEvent::FactoryBorrowLeaseAcquired {
+            transaction: prepared.lease.transaction,
+            factory_owner: projection.logical_owner,
+            borrow: projection.borrow_identity,
+            region: projection.borrow_region,
+        },
+        RetainedOutputMapEvent::DestinationAllocated,
+    ];
+    let mut destination_prefix = Vec::new();
+    let mut source_prefix = 0_u32;
+    let mut destination_initialized_prefix = 0_u32;
+    let mut retained_count = 0_u32;
+    for index in 0..failure_index {
+        let token = prepare_retained_output_element_commit(
+            plan,
+            &prepared.lease,
+            projection,
+            index,
+            prepared.length,
+            source_prefix,
+            destination_initialized_prefix,
+            retained_count,
+        )?;
+        if token.plan != plan.stable_fingerprint
+            || token.transaction != prepared.lease.transaction
+            || token.index != index
+        {
+            return Err(RetainedOutputMapError::StalePreparedRetainedOutputElement);
+        }
+        let input = source_values[index as usize].components[0];
+        events.push(RetainedOutputMapEvent::SourceI64Loaded {
+            index,
+            value: input,
+        });
+        let function_ref_bits = plan.code_mapper.apply(input);
+        events.push(RetainedOutputMapEvent::CodeMapperFunctionRefProduced {
+            index,
+            function_ref_bits,
+        });
+        events.push(
+            RetainedOutputMapEvent::FactoryEnvironmentProjectionObtained {
+                index,
+                factory_owner: projection.logical_owner,
+                borrow: projection.borrow_identity,
+            },
+        );
+        events.push(RetainedOutputMapEvent::BorrowedCallableCandidateAssembled { index });
+        validate_factory_projection(projection, plan)?;
+        events.push(RetainedOutputMapEvent::FactoryLineageValidated {
+            index,
+            region: projection.borrow_region,
+        });
+        let destination_atom = retained_destination_atom(prepared.lease.transaction, index);
+        destination_prefix.push(ManagedDestinationChild {
+            atom: destination_atom,
+            lineage_source_atom: projection.logical_owner,
+            function_ref_bits,
+            environment_ref_bits: projection.environment_ref_bits,
+            cleanup_active: true,
+        });
+        events.push(RetainedOutputMapEvent::EnvironmentRetained {
+            index,
+            retain_ordinal: retained_count,
+            destination_atom,
+            operation: plan.factory_contract.retain_operation,
+        });
+        events.push(
+            RetainedOutputMapEvent::DestinationElementOwnershipPublished {
+                index,
+                destination_atom,
+            },
+        );
+        events.push(RetainedOutputMapEvent::SourceElementConsumed { index });
+        source_prefix += 1;
+        destination_initialized_prefix += 1;
+        retained_count += 1;
+        events.push(RetainedOutputMapEvent::TriplePrefixAdvanced {
+            source_consumed_prefix: source_prefix,
+            destination_initialized_prefix,
+            retained_output_count: retained_count,
+        });
+    }
+    let abort_plan = derive_retained_output_abort_plan(plan)?;
+    let abort_lir = legalize_retained_output_abort(plan, failure_index);
+    let abort_token = prepare_retained_output_abort_cleanup(
+        plan,
+        &abort_plan,
+        &abort_lir,
+        &prepared.lease,
+        source,
+        projection,
+        &destination_prefix,
+        source_prefix,
+        destination_initialized_prefix,
+        retained_count,
+        prepared.destination_range,
+        prepared.destination_allocation.payload_offset,
+        &target.layout,
+    )?;
+    let abort = execute_retained_output_abort_cleanup(
+        abort_token,
+        source,
+        projection,
+        plan,
+        &mut destination_prefix,
+    )?;
+    Ok(RetainedOutputInjectedFailureResult {
+        prefix: failure_index,
+        committed_events: events.into_boxed_slice(),
+        abort,
+    })
 }
 
 fn stable_trace_identity(events: &[RetainedOutputMapEvent]) -> StableCandidateFingerprint {
@@ -1118,6 +1641,19 @@ fn stable_trace_identity(events: &[RetainedOutputMapEvent]) -> StableCandidateFi
             RetainedOutputMapEvent::DestinationPublished => writer.write_u8(12),
             RetainedOutputMapEvent::FactoryBorrowLeaseReleased { .. } => {
                 writer.write_u8(13);
+            }
+            RetainedOutputMapEvent::RetainedOutputAbortStarted { prefix } => {
+                writer.write_u8(14);
+                writer.write_u32(*prefix);
+            }
+            RetainedOutputMapEvent::DestinationPrefixReleasedOnAbort { index, .. } => {
+                writer.write_u8(15);
+                writer.write_u32(*index);
+            }
+            RetainedOutputMapEvent::DestinationAllocationFreedOnAbort => writer.write_u8(16),
+            RetainedOutputMapEvent::SourceAllocationFreedOnAbort => writer.write_u8(17),
+            RetainedOutputMapEvent::FactoryBorrowLeaseReleasedOnAbort { .. } => {
+                writer.write_u8(18);
             }
         }
     }
@@ -1289,7 +1825,6 @@ mod tests {
     use crate::pcg::ids::CallableEntrySignatureId;
     use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
     use smallvec::smallvec;
-    use std::collections::BTreeSet;
 
     struct Fixture {
         target: SelectedTarget,
@@ -1668,7 +2203,7 @@ mod tests {
     fn preflight_rejects_source_factory_and_contract_tampering_without_mutation() {
         let fixture = fixture(0);
         let plan = plan(&fixture);
-        for mutation in 0..8 {
+        for mutation in 0..9 {
             let mut source = source(&plan, 2);
             let mut projection = projection(&plan);
             let mut changed_plan = plan.clone();
@@ -1681,6 +2216,7 @@ mod tests {
                 5 => projection.component_path = Box::new([0]),
                 6 => projection.active_destructive_operations = 1,
                 7 => changed_plan.factory_contract.retains_per_element = 0,
+                8 => source.version = u64::MAX,
                 _ => unreachable!(),
             }
             let source_before = source.clone();
@@ -1699,6 +2235,63 @@ mod tests {
             assert_eq!(source, source_before);
             assert_eq!(projection, projection_before);
         }
+    }
+
+    #[test]
+    fn managed_source_unsupported_destination_and_effectful_mapper_fail_closed() {
+        let fixture = fixture(0);
+        assert_eq!(
+            derive_retained_output_map_plan(
+                &fixture.callable_layout,
+                &fixture.callable_layout,
+                &fixture.callable_ownership,
+                &fixture.representations,
+                RetainedOutputCodeMapper::I64ToFunctionRefXor(0),
+                TrivialVectorMapperOperationalContract::accepted(),
+            ),
+            Err(RetainedOutputMapError::VectorMapB2ManagedSourceUnsupported)
+        );
+        assert_eq!(
+            derive_retained_output_map_plan(
+                &fixture.i64_layout,
+                &fixture.i64_layout,
+                &fixture.callable_ownership,
+                &fixture.representations,
+                RetainedOutputCodeMapper::I64ToFunctionRefXor(0),
+                TrivialVectorMapperOperationalContract::accepted(),
+            ),
+            Err(RetainedOutputMapError::VectorMapB2DestinationProfileUnsupported)
+        );
+        let mut effectful = TrivialVectorMapperOperationalContract::accepted();
+        effectful.pure = false;
+        assert_eq!(
+            derive_retained_output_map_plan(
+                &fixture.i64_layout,
+                &fixture.callable_layout,
+                &fixture.callable_ownership,
+                &fixture.representations,
+                RetainedOutputCodeMapper::I64ToFunctionRefXor(0),
+                effectful,
+            ),
+            Err(RetainedOutputMapError::RetainedOutputMapperRejected)
+        );
+        let mut multiple = fixture.callable_ownership.clone();
+        multiple.managed_components = vec![
+            fixture.callable_ownership.managed_components[0].clone(),
+            fixture.callable_ownership.managed_components[0].clone(),
+        ]
+        .into_boxed_slice();
+        assert_eq!(
+            derive_retained_output_map_plan(
+                &fixture.i64_layout,
+                &fixture.callable_layout,
+                &multiple,
+                &fixture.representations,
+                RetainedOutputCodeMapper::I64ToFunctionRefXor(0),
+                TrivialVectorMapperOperationalContract::accepted(),
+            ),
+            Err(RetainedOutputMapError::VectorMapB2DestinationProfileUnsupported)
+        );
     }
 
     #[test]
@@ -1822,5 +2415,323 @@ mod tests {
                 Err(RetainedOutputMapError::FactoryLeaseLivenessViolation)
             );
         }
+    }
+
+    fn abort_at(
+        fixture: &Fixture,
+        plan: &RetainedOutputMapPlan,
+        prefix: u32,
+    ) -> (
+        PublishedTrivialVectorAuthority,
+        BorrowedFactoryProjection,
+        RetainedOutputInjectedFailureResult,
+    ) {
+        let mut source = source(plan, 3);
+        let projection = projection(plan);
+        let prepared = prepare_retained_output_map(
+            &source,
+            &projection,
+            plan,
+            &fixture.target,
+            0x8000,
+            u64::MAX,
+        )
+        .unwrap();
+        let values = [
+            TrivialVectorElementValue::scalar(1),
+            TrivialVectorElementValue::scalar(2),
+            TrivialVectorElementValue::scalar(3),
+        ];
+        let result = execute_retained_output_map_with_preparation_failure(
+            prepared,
+            &mut source,
+            &projection,
+            plan,
+            &values,
+            &fixture.target,
+            prefix,
+        )
+        .unwrap();
+        (source, projection, result)
+    }
+
+    #[test]
+    fn retained_output_abort_releases_exact_exclusive_prefix_at_every_boundary() {
+        let fixture = fixture(0);
+        let plan = plan(&fixture);
+        for prefix in [0, 1, 2, 3] {
+            let (source, projection, result) = abort_at(&fixture, &plan, prefix);
+            assert_eq!(source.state, TrivialVectorAuthorityState::Destroyed);
+            assert!(projection.owner_live);
+            assert!(projection.borrow_live);
+            assert_eq!(result.abort.prefix, prefix);
+            assert_eq!(result.abort.retains_before_abort, prefix);
+            assert_eq!(result.abort.abort_releases, prefix);
+            assert_eq!(result.abort.source_releases, 0);
+            assert_eq!(result.abort.destination_frees, 1);
+            assert_eq!(result.abort.source_frees, 1);
+            assert_eq!(result.abort.final_rc_delta, 0);
+            assert!(result.abort.lease_released);
+            let released = result
+                .abort
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    RetainedOutputMapEvent::DestinationPrefixReleasedOnAbort { index, .. } => {
+                        Some(*index)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(released, (0..prefix).collect::<Vec<_>>());
+            assert!(!released.contains(&prefix));
+            let destination_free = result
+                .abort
+                .events
+                .iter()
+                .position(|event| {
+                    matches!(
+                        event,
+                        RetainedOutputMapEvent::DestinationAllocationFreedOnAbort
+                    )
+                })
+                .unwrap();
+            let source_free = result
+                .abort
+                .events
+                .iter()
+                .position(|event| {
+                    matches!(event, RetainedOutputMapEvent::SourceAllocationFreedOnAbort)
+                })
+                .unwrap();
+            assert!(destination_free < source_free);
+        }
+    }
+
+    fn partial_abort_state(
+        fixture: &Fixture,
+        plan: &RetainedOutputMapPlan,
+        prefix: u32,
+    ) -> (
+        PublishedTrivialVectorAuthority,
+        BorrowedFactoryProjection,
+        PreparedRetainedOutputMap,
+        Vec<ManagedDestinationChild>,
+    ) {
+        let mut source = source(plan, 3);
+        let projection = projection(plan);
+        let prepared = prepare_retained_output_map(
+            &source,
+            &projection,
+            plan,
+            &fixture.target,
+            0x8000,
+            u64::MAX,
+        )
+        .unwrap();
+        source.state = TrivialVectorAuthorityState::Mapping;
+        let children = (0..prefix)
+            .map(|index| ManagedDestinationChild {
+                atom: retained_destination_atom(prepared.lease.transaction, index),
+                lineage_source_atom: projection.logical_owner,
+                function_ref_bits: plan.code_mapper.apply(i64::from(index) + 1),
+                environment_ref_bits: projection.environment_ref_bits,
+                cleanup_active: true,
+            })
+            .collect();
+        (source, projection, prepared, children)
+    }
+
+    #[test]
+    fn abort_preflight_rejects_inclusive_loop_counts_factory_and_descriptor_tampering() {
+        let fixture = fixture(0);
+        let plan = plan(&fixture);
+        let (source, projection, prepared, children) = partial_abort_state(&fixture, &plan, 1);
+        let abort = derive_retained_output_abort_plan(&plan).unwrap();
+
+        let mut inclusive = legalize_retained_output_abort(&plan, 1);
+        inclusive.instructions[0] = LegalRetainedOutputAbortInstruction::BeginExclusivePrefixLoop {
+            upper_bound: 1,
+            comparison: RetainedOutputAbortLoopComparison::LessThanOrEqual,
+        };
+        assert_eq!(
+            prepare_retained_output_abort_cleanup(
+                &plan,
+                &abort,
+                &inclusive,
+                &prepared.lease,
+                &source,
+                &projection,
+                &children,
+                1,
+                1,
+                1,
+                prepared.destination_range,
+                prepared.destination_allocation.payload_offset,
+                &fixture.target.layout,
+            ),
+            Err(RetainedOutputMapError::InvalidRetainedOutputAbortSchedule)
+        );
+
+        let legal = legalize_retained_output_abort(&plan, 1);
+        for counts in [(0, 1, 1), (1, 0, 1), (1, 1, 0), (1, 1, 2)] {
+            assert_eq!(
+                prepare_retained_output_abort_cleanup(
+                    &plan,
+                    &abort,
+                    &legal,
+                    &prepared.lease,
+                    &source,
+                    &projection,
+                    &children,
+                    counts.0,
+                    counts.1,
+                    counts.2,
+                    prepared.destination_range,
+                    prepared.destination_allocation.payload_offset,
+                    &fixture.target.layout,
+                ),
+                Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed)
+            );
+        }
+
+        let mut other_factory = projection.clone();
+        other_factory.logical_owner = ManagedMapLogicalAtomId(999);
+        assert_eq!(
+            prepare_retained_output_abort_cleanup(
+                &plan,
+                &abort,
+                &legal,
+                &prepared.lease,
+                &source,
+                &other_factory,
+                &children,
+                1,
+                1,
+                1,
+                prepared.destination_range,
+                prepared.destination_allocation.payload_offset,
+                &fixture.target.layout,
+            ),
+            Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed)
+        );
+
+        let mut wrong_component = abort.clone();
+        wrong_component
+            .destination_managed_component
+            .physical_offset += 1;
+        assert_eq!(
+            prepare_retained_output_abort_cleanup(
+                &plan,
+                &wrong_component,
+                &legal,
+                &prepared.lease,
+                &source,
+                &projection,
+                &children,
+                1,
+                1,
+                1,
+                prepared.destination_range,
+                prepared.destination_allocation.payload_offset,
+                &fixture.target.layout,
+            ),
+            Err(RetainedOutputMapError::RetainedOutputAbortPlanMismatch)
+        );
+
+        let tiny_range = VectorMapAllocationRange {
+            base: prepared.destination_range.base,
+            size: prepared.destination_allocation.payload_offset,
+        };
+        assert_eq!(
+            prepare_retained_output_abort_cleanup(
+                &plan,
+                &abort,
+                &legal,
+                &prepared.lease,
+                &source,
+                &projection,
+                &children,
+                1,
+                1,
+                1,
+                tiny_range,
+                prepared.destination_allocation.payload_offset,
+                &fixture.target.layout,
+            ),
+            Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed)
+        );
+        assert!(children[0].cleanup_active);
+    }
+
+    #[test]
+    fn stale_retained_output_abort_ledger_fails_before_first_release() {
+        let fixture = fixture(0);
+        let plan = plan(&fixture);
+        let (mut source, projection, prepared, mut children) =
+            partial_abort_state(&fixture, &plan, 2);
+        let abort = derive_retained_output_abort_plan(&plan).unwrap();
+        let legal = legalize_retained_output_abort(&plan, 2);
+        let token = prepare_retained_output_abort_cleanup(
+            &plan,
+            &abort,
+            &legal,
+            &prepared.lease,
+            &source,
+            &projection,
+            &children,
+            2,
+            2,
+            2,
+            prepared.destination_range,
+            prepared.destination_allocation.payload_offset,
+            &fixture.target.layout,
+        )
+        .unwrap();
+        children[1].cleanup_active = false;
+        assert_eq!(
+            execute_retained_output_abort_cleanup(
+                token,
+                &mut source,
+                &projection,
+                &plan,
+                &mut children,
+            ),
+            Err(RetainedOutputMapError::StalePreparedRetainedOutputAbort)
+        );
+        assert!(children[0].cleanup_active);
+        assert_eq!(source.state, TrivialVectorAuthorityState::Mapping);
+    }
+
+    #[test]
+    fn abort_lir_rejects_free_reordering_before_cleanup_execution() {
+        let fixture = fixture(0);
+        let plan = plan(&fixture);
+        let mut legal = legalize_retained_output_abort(&plan, 1);
+        let release = legal
+            .instructions
+            .iter()
+            .position(|instruction| {
+                matches!(
+                    instruction,
+                    LegalRetainedOutputAbortInstruction::ReleaseDestinationElement { index: 0 }
+                )
+            })
+            .unwrap();
+        let destination_free = legal
+            .instructions
+            .iter()
+            .position(|instruction| {
+                matches!(
+                    instruction,
+                    LegalRetainedOutputAbortInstruction::FreeDestinationAllocation
+                )
+            })
+            .unwrap();
+        legal.instructions.swap(release, destination_free);
+        assert_eq!(
+            validate_legalized_retained_output_abort(&plan, &legal),
+            Err(RetainedOutputMapError::InvalidRetainedOutputAbortSchedule)
+        );
     }
 }

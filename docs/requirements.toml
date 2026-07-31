@@ -1617,6 +1617,102 @@ tests = [
 ]
 
 [[requirement]]
+id = "COLL-VECTOR-RETAINED-OUTPUT-MAP-PLAN-001"
+title = "Trivial-source retained-output maps structurally pair a code-mapper FunctionRef with one exact borrowed factory EnvironmentRef"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#structural-callable-assembly"
+implementations = ["impl:COLL-VECTOR-RETAINED-OUTPUT-MAP-PLAN"]
+validators = ["impl:COLL-VECTOR-RETAINED-OUTPUT-MAP-PLAN-VALIDATOR"]
+tests = [
+    "retained_output_plan_and_factory_contract_are_stable_across_local_arenas",
+    "retained_output_plan_cache_fails_closed_on_digest_collision",
+    "preflight_rejects_source_factory_and_contract_tampering_without_mutation",
+    "managed_source_unsupported_destination_and_effectful_mapper_fail_closed",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-RETAINED-OUTPUT-FACTORY-LEASE-001"
+title = "A retained-output map holds a non-owning path-sensitive lease over the caller's factory borrow until success or abort"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#factory-projection-transaction-lease"
+implementations = ["impl:COLL-VECTOR-RETAINED-OUTPUT-FACTORY-LEASE"]
+validators = ["impl:COLL-VECTOR-RETAINED-OUTPUT-FACTORY-LEASE-VALIDATOR"]
+tests = [
+    "empty_retained_output_map_keeps_factory_lease_through_publication",
+    "factory_lease_cfg_is_path_sensitive_and_preserves_caller_borrow",
+    "stable_retained_output_trace_excludes_local_borrow_ids_and_pointer_bits",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-RETAINED-OUTPUT-MAP-PREFLIGHT-001"
+title = "Retained-output preflight validates source, factory, allocation, address, promotion, and abort domains before source consumption"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#retained-output-preflight-and-publication"
+implementations = ["impl:COLL-VECTOR-RETAINED-OUTPUT-MAP-PREFLIGHT"]
+validators = ["impl:COLL-VECTOR-RETAINED-OUTPUT-MAP-PREFLIGHT-VALIDATOR"]
+tests = ["preflight_rejects_source_factory_and_contract_tampering_without_mutation"]
+
+[[requirement]]
+id = "COLL-VECTOR-RETAINED-OUTPUT-MAP-EXECUTION-001"
+title = "Every retained managed output receives one atomic Retain, fresh ownership atom, cleanup obligation, and strict triple-prefix advancement"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#retained-output-preflight-and-publication"
+implementations = ["impl:COLL-VECTOR-RETAINED-OUTPUT-MAP-EXECUTION"]
+validators = [
+    "impl:COLL-VECTOR-RETAINED-OUTPUT-MAP-EXECUTION-VALIDATOR",
+    "impl:COLL-VECTOR-RETAINED-OUTPUT-MAP-LIR-VALIDATOR",
+]
+tests = [
+    "two_element_retained_output_map_structurally_assembles_callable_and_retains_once",
+    "retained_destination_outlives_factory_and_reuses_v23_drop_identity",
+    "equal_factory_pointer_bits_produce_distinct_atoms_and_balanced_drop",
+    "structural_lir_schedule_matches_abstract_trace_and_rejects_spoofing",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-RETAINED-OUTPUT-ABORT-PLAN-001"
+title = "Retained-output abort uses a static V2.3 descriptor-backed strict-exclusive destination prefix plan"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#retained-output-abort-cleanup"
+implementations = ["impl:COLL-VECTOR-RETAINED-OUTPUT-ABORT-PLAN"]
+validators = ["impl:COLL-VECTOR-RETAINED-OUTPUT-ABORT-PLAN-VALIDATOR"]
+tests = [
+    "retained_output_abort_releases_exact_exclusive_prefix_at_every_boundary",
+    "abort_lir_rejects_free_reordering_before_cleanup_execution",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-RETAINED-OUTPUT-ABORT-PREFLIGHT-001"
+title = "Retained-output abort validates the complete exact [0,k) release ledger before the first Release"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#retained-output-abort-cleanup"
+implementations = ["impl:COLL-VECTOR-RETAINED-OUTPUT-ABORT-PREFLIGHT"]
+validators = ["impl:COLL-VECTOR-RETAINED-OUTPUT-ABORT-PREFLIGHT-VALIDATOR"]
+tests = [
+    "abort_preflight_rejects_inclusive_loop_counts_factory_and_descriptor_tampering",
+    "stale_retained_output_abort_ledger_fails_before_first_release",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-RETAINED-OUTPUT-ABORT-CLEANUP-001"
+title = "Retained-output abort releases exactly [0,k), frees destination then source, and leaves the caller factory borrow unchanged"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#retained-output-abort-cleanup"
+implementations = ["impl:COLL-VECTOR-RETAINED-OUTPUT-ABORT-CLEANUP"]
+validators = ["impl:COLL-VECTOR-RETAINED-OUTPUT-ABORT-CLEANUP-VALIDATOR"]
+tests = [
+    "retained_output_abort_releases_exact_exclusive_prefix_at_every_boundary",
+    "stale_retained_output_abort_ledger_fails_before_first_release",
+]
+
+[[requirement]]
 id = "LAB-REP-GRAPH-001"
 title = "LoomLab representation graphs bind complete problems to admitted semantic views"
 severity = "critical"
