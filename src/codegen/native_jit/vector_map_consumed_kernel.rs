@@ -32,7 +32,11 @@ pub struct NativeConsumedVectorMapKernelAudit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NativeConsumedVectorMapReport {
     pub values: Box<[TrivialVectorElementValue]>,
-    pub events: Box<[ConsumedVectorMapEvent]>,
+    /// Expected semantic events reconstructed from validated inputs and
+    /// observed result values. These are not callback-observed JIT events.
+    pub expected_semantic_events: Box<[ConsumedVectorMapEvent]>,
+    /// Static facts derived from the finalized native artifact.
+    pub derived_static_audit: NativeConsumedVectorMapKernelAudit,
     pub allocations_are_distinct: bool,
     destination_storage_bytes: usize,
 }
@@ -141,7 +145,7 @@ impl NativeConsumedVectorMapKernel {
             self.plan.destination_element.element_stride,
         );
         drop(source_storage);
-        let events = semantic_events(
+        let expected_semantic_events = expected_semantic_events_from_values(
             &self.plan,
             source,
             &values,
@@ -149,7 +153,8 @@ impl NativeConsumedVectorMapKernel {
         );
         Ok(NativeConsumedVectorMapReport {
             values,
-            events,
+            expected_semantic_events,
+            derived_static_audit: self.audit.clone(),
             allocations_are_distinct,
             destination_storage_bytes: destination_storage.logical_size(),
         })
@@ -429,7 +434,7 @@ fn decode_values(
         .collect()
 }
 
-fn semantic_events(
+fn expected_semantic_events_from_values(
     plan: &ConsumedVectorMapPlan,
     source: &[TrivialVectorElementValue],
     destination: &[TrivialVectorElementValue],

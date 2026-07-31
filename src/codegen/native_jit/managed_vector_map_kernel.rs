@@ -344,6 +344,7 @@ pub enum NativePostMapLifecycleState {
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(C)]
 struct NativeMapRecord {
+    sequence: u64,
     channel: u32,
     kind: u32,
     args: [u64; 8],
@@ -355,6 +356,7 @@ struct NativeManagedMapInvocationContext {
     records: *mut MaybeUninit<NativeMapRecord>,
     record_capacity: usize,
     record_count: usize,
+    next_sequence: u64,
     flags: u32,
     force_observer_failure_at: usize,
     callback_count: usize,
@@ -1020,6 +1022,7 @@ impl NativeManagedMapInvocationBacking {
             records: records.as_mut_ptr(),
             record_capacity: capacity,
             record_count: 0,
+            next_sequence: 0,
             flags: 0,
             force_observer_failure_at: faults.force_failure_at.unwrap_or(usize::MAX),
             callback_count: 0,
@@ -1928,16 +1931,23 @@ unsafe fn push_record(
         context.flags |= FLAG_TRACE_OVERFLOW;
         return;
     }
+    let sequence = context.next_sequence;
+    let Some(next_sequence) = sequence.checked_add(1) else {
+        context.flags |= FLAG_TRACE_OVERFLOW;
+        return;
+    };
     unsafe {
         context
             .records
             .add(context.record_count)
             .write(MaybeUninit::new(NativeMapRecord {
+                sequence,
                 channel: channel as u32,
                 kind: kind as u32,
                 args,
             }));
     }
+    context.next_sequence = next_sequence;
     context.record_count = context.record_count.wrapping_add(1);
 }
 
@@ -3881,7 +3891,18 @@ fn decode_records(
 )> {
     let mut semantic = Vec::new();
     let mut physical = Vec::new();
-    for record in records {
+    for (expected_sequence, record) in records.iter().enumerate() {
+        if record.sequence
+            != u64::try_from(expected_sequence).map_err(|_| {
+                NativeJitError::ManagedVectorTraceObserver(
+                    "native managed-map trace sequence exceeds u64".into(),
+                )
+            })?
+        {
+            return Err(NativeJitError::ManagedVectorTraceObserver(
+                "native managed-map trace sequence is not invocation-local and monotonic".into(),
+            ));
+        }
         match record.channel as usize {
             CHANNEL_SEMANTIC => {
                 let event = match record.kind as usize {

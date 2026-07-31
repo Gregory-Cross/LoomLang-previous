@@ -1808,7 +1808,10 @@ mod tests {
                 native_report.destination_storage_bytes() >= allocation.allocation_size as usize
             );
             assert_eq!(native_report.values, abstract_execution.values);
-            assert_eq!(native_report.events, abstract_execution.events);
+            assert_eq!(
+                native_report.expected_semantic_events,
+                abstract_execution.events
+            );
             assert_eq!(
                 native.audit().source_scalar_loads_per_element,
                 plan.source_element.components.len() as u32
@@ -1866,7 +1869,7 @@ mod tests {
         let native = compile_consumed_vector_map_kernel(&fixture.target, &plan).unwrap();
         let native_report = native.run(&[]).unwrap();
         assert_eq!(native_report.values, execution.values);
-        assert_eq!(native_report.events, execution.events);
+        assert_eq!(native_report.expected_semantic_events, execution.events);
     }
 
     #[test]
