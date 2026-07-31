@@ -657,3 +657,80 @@ V2.3D tests additionally prove:
   and incompatible merge identities are rejected; and
 - both prepared promotion tokens and promoted owned values are compile-time
   non-cloneable.
+
+## V2.3E canonical cross-tier ownership traces
+
+V2.3E fixes one canonical semantic event protocol for the complete managed
+callable-vector lifecycle. Stable logical identities are assigned from the
+semantic ownership graph:
+
+```text
+source element ownership    SourceElement(element ordinal)
+vector child ownership      VectorElement(element ordinal)
+promoted ownership          Promoted(promotion ordinal)
+borrow identity             Borrow(borrow ordinal)
+```
+
+Raw environment pointer bits, arena IDs, JIT addresses, allocation order, and
+host process state never enter trace identity. Equal environment pointer bits
+therefore remain compatible with distinct linear ownership obligations.
+
+The canonical trace uses a manually tagged, little-endian protocol and records
+allocation, construction, atomic element moves, publication, borrow start/end,
+Retain plus promoted publication, vector drop, exact element Release, free,
+destruction, promoted Release, and construction-prefix cleanup. Physical
+loads/stores and rejected-operation diagnostics occupy separate non-semantic
+streams. The independent verifier reconstructs ownership state and rejects
+missing, duplicate, reordered, wrong-path, early-free, or unbalanced events.
+
+The abstract ownership interpreter and legalized-LIR interpreter independently
+produce the same semantic protocol. Legalized physical events bind exact
+classifier component path, offset, machine type, width, and alignment. Borrowed
+get loads both callable components with zero RC; published and prefix drop load
+only `EnvironmentRef`.
+
+This is strong differential evidence over the preregistered bounded lifecycle
+crucibles. It is not a claim that testing proves every possible program.
+
+## Native artifact and observer
+
+The native crucible compiles the legalized scenario into a scenario-specific
+Cranelift artifact. Native code performs the classifier-derived stores and
+loads against fixed payload storage, then reports lifecycle commands through
+one invocation-local callback context. The artifact owns its `JITModule`,
+layout, ownership plan, drop identity, source program, and legalization; no
+trace output exposes a borrowed pointer into JIT storage.
+
+The observer sink is allocated before invocation as a fixed
+`Box<[MaybeUninit<NativeTraceRecord>]>`. Its `unsafe extern "C"` callback uses
+only checked raw fixed-buffer operations and wrapping counters. It performs no
+allocation, formatting, indexing, locking, descriptor lookup, or unwinding.
+Overflow and injected observer failures latch flags but do not branch out of
+the native lifecycle. The harness checks those flags only after native
+destruction finishes and then fails closed.
+
+Native RC bookkeeping is keyed by explicit environment slots and semantic
+ownership ordinals, never by pointer bits. Retain increments the selected
+environment count; vector and promoted Release decrement the exact obligation.
+Post-invocation validation requires one destroyed vector, no live borrow,
+vector child, or promotion, the contract-exact surviving source set, and zero
+materialized environment balance. Complete native semantic bytes must match
+both the abstract and legalized traces exactly.
+
+## V2.3E differential crucibles
+
+V2.3E executes and compares all three tiers for:
+
+- the principal two-element construction, borrow, promotion, vector drop,
+  promoted use-after-vector, and final promoted release lifecycle;
+- two promotions from one borrowed element with two Retains and two promoted
+  Releases;
+- equal native environment bits carried by distinct owned atoms;
+- recoverable construction failure after element zero with exact prefix
+  cleanup;
+- the live-interior-borrow destruction firewall followed by lawful drop;
+- the empty vector lifecycle;
+- independent compiler arenas with different local representation IDs;
+- native fixed-sink overflow and injected observer failure, both of which
+  preserve completion before failing closed; and
+- unknown native channels/tags and classifier physical-access tampering.

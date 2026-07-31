@@ -1390,6 +1390,79 @@ tests = [
 ]
 
 [[requirement]]
+id = "COLL-VECTOR-CROSS-TIER-TRACE-001"
+title = "Managed vector lifecycle events have one stable independently verified semantic protocol"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#v23e-canonical-cross-tier-ownership-traces"
+implementations = ["impl:COLL-VECTOR-CROSS-TIER-TRACE-VERIFIER"]
+validators = ["impl:COLL-VECTOR-CROSS-TIER-TRACE-VERIFIER-VALIDATOR"]
+tests = [
+    "verifier_rejects_missing_duplicate_reordered_and_wrong_component_events",
+    "trace_cache_and_differential_comparison_fail_closed",
+    "canonical_trace_identity_excludes_pointer_bits_and_local_arenas",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-ABSTRACT-OWNERSHIP-TRACE-001"
+title = "The abstract managed-vector interpreter emits the canonical ownership lifecycle"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#v23e-canonical-cross-tier-ownership-traces"
+implementations = ["impl:COLL-VECTOR-ABSTRACT-OWNERSHIP-TRACE"]
+validators = ["impl:COLL-VECTOR-ABSTRACT-OWNERSHIP-TRACE-VALIDATOR"]
+tests = ["every_v23e_scenario_has_equal_abstract_and_legalized_semantic_traces"]
+
+[[requirement]]
+id = "COLL-VECTOR-LEGALIZED-OWNERSHIP-TRACE-001"
+title = "Legalized managed-vector LIR emits canonical ownership and classifier physical events"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#v23e-canonical-cross-tier-ownership-traces"
+implementations = ["impl:COLL-VECTOR-LEGALIZED-OWNERSHIP-TRACE"]
+validators = ["impl:COLL-VECTOR-LEGALIZED-OWNERSHIP-TRACE-VALIDATOR"]
+tests = [
+    "every_v23e_scenario_has_equal_abstract_and_legalized_semantic_traces",
+    "ordinary_borrow_loads_have_zero_rc_and_drop_never_loads_function_ref",
+    "physical_access_tampering_fails_closed",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-NATIVE-OWNERSHIP-TRACE-001"
+title = "Native managed-vector execution uses an invocation-local fixed panic-free observer"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#native-artifact-and-observer"
+implementations = [
+    "impl:COLL-VECTOR-NATIVE-OWNERSHIP-TRACE-OBSERVER",
+    "impl:COLL-VECTOR-NATIVE-LIFECYCLE-KERNEL",
+]
+validators = [
+    "impl:COLL-VECTOR-NATIVE-OWNERSHIP-TRACE-OBSERVER-VALIDATOR",
+    "impl:COLL-VECTOR-NATIVE-LIFECYCLE-KERNEL-VALIDATOR",
+]
+tests = [
+    "native_principal_lifecycle_has_exact_rc_and_artifact_tethering_audit",
+    "callback_failure_and_sink_overflow_do_not_interrupt_native_lifecycle",
+    "native_decoder_rejects_unknown_channels_and_tags",
+    "native_trace_is_stable_across_unrelated_compiler_arenas",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-NATIVE-PHYSICAL-ACCESS-001"
+title = "Native managed-vector loads and stores use exact classifier geometry and never release FunctionRef"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-managed-ownership-plan-v2.3.md#native-artifact-and-observer"
+implementations = ["impl:COLL-VECTOR-NATIVE-PHYSICAL-ACCESS"]
+validators = ["impl:COLL-VECTOR-NATIVE-PHYSICAL-ACCESS-VALIDATOR"]
+tests = [
+    "every_v23e_scenario_has_equal_abstract_lir_and_native_traces",
+    "native_principal_lifecycle_has_exact_rc_and_artifact_tethering_audit",
+    "equal_pointer_diagnostics_never_coalesce_logical_ownership",
+]
+
+[[requirement]]
 id = "LAB-REP-GRAPH-001"
 title = "LoomLab representation graphs bind complete problems to admitted semantic views"
 severity = "critical"

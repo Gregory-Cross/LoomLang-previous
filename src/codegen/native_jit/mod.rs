@@ -8,6 +8,8 @@ mod abi;
 mod artifact;
 mod declarations;
 mod emitter;
+#[cfg(feature = "heap-vector-pilot")]
+mod managed_vector_trace_kernel;
 mod preflight;
 mod runtime;
 mod target;
@@ -19,6 +21,11 @@ mod vector_pair_kernel;
 pub use artifact::{
     ExecutionOutcome, JitArtifact, NativeArgument, NativeClosureHandle, NativeClosureOutcome,
     NativeFunctionAudit, NativeRootDisposition, NativeScalar, NativeTrapCode,
+};
+#[cfg(feature = "heap-vector-pilot")]
+pub use managed_vector_trace_kernel::{
+    NativeManagedVectorTraceKernel, NativeManagedVectorTraceKernelAudit,
+    NativeManagedVectorTraceReport, compile_managed_vector_trace_kernel,
 };
 pub use runtime::{NativeRcDescriptor, NativeRuntimeState, NormalizedOwnershipEvent};
 #[cfg(feature = "heap-vector-pilot")]
@@ -49,6 +56,8 @@ pub enum NativeJitError {
     InvalidControlFlow(String),
     #[error("invalid native invocation: {0}")]
     InvalidInvocation(String),
+    #[error("native managed-vector trace observer failed closed: {0}")]
+    ManagedVectorTraceObserver(String),
     #[error("Cranelift setup failed: {0}")]
     Cranelift(String),
     #[error(transparent)]
