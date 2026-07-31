@@ -224,6 +224,8 @@ pub enum ConsumedVectorMapError {
     InvalidConsumedMapSchedule,
     #[error("the consumed-map source or destination prefix is not canonical")]
     InvalidConsumedMapPrefix,
+    #[error("the source authority version has no representable successor")]
+    AuthorityVersionExhausted,
 }
 
 #[derive(Default)]
@@ -783,13 +785,40 @@ impl PublishedTrivialVectorAuthority {
             }
         }
     }
+
+    pub(crate) fn snapshot(&self) -> TrivialVectorAuthoritySnapshot {
+        TrivialVectorAuthoritySnapshot {
+            vector_identity: self.vector_identity,
+            layout_fingerprint: self.layout_fingerprint,
+            length: self.length,
+            allocation: self.allocation.clone(),
+            unique_owner: self.unique_owner,
+            active_interior_borrows: self.active_interior_borrows,
+            active_destructive_operations: self.active_destructive_operations,
+            state: self.state,
+            version: self.version,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TrivialVectorAuthoritySnapshot {
+    vector_identity: StableVectorMapCarrierIdentity,
+    layout_fingerprint: StableVectorElementLayoutFingerprint,
+    length: u64,
+    allocation: PublishedVectorAllocationProof,
+    unique_owner: bool,
+    active_interior_borrows: u32,
+    active_destructive_operations: u32,
+    state: TrivialVectorAuthorityState,
+    version: u64,
 }
 
 #[derive(Debug)]
 pub struct PreparedConsumedVectorMap {
     plan: StableConsumedVectorMapPlanFingerprint,
-    source_vector: StableVectorMapCarrierIdentity,
-    source_version: u64,
+    source_snapshot: TrivialVectorAuthoritySnapshot,
+    source_successor_version: u64,
     length: u64,
     destination_allocation: CheckedVectorMapAllocation,
     destination_allocation_proof: PublishedVectorAllocationProof,
@@ -826,9 +855,7 @@ impl PreparedConsumedVectorMap {
         source: &PublishedTrivialVectorAuthority,
     ) -> Result<(), ConsumedVectorMapError> {
         if self.terminal
-            || source.vector_identity != self.source_vector
-            || source.version != self.source_version
-            || source.length != self.length
+            || source.snapshot() != self.source_snapshot
             || source.state != TrivialVectorAuthorityState::Published
         {
             return Err(ConsumedVectorMapError::StalePreparedMap);
@@ -873,6 +900,10 @@ pub fn prepare_consumed_vector_map(
         .allocation
         .validate_integrity(target)
         .map_err(|_| ConsumedVectorMapError::SourceLayoutMismatch)?;
+    let source_successor_version = source
+        .version
+        .checked_add(1)
+        .ok_or(ConsumedVectorMapError::AuthorityVersionExhausted)?;
     let destination_allocation = checked_destination_map_allocation(
         source.length,
         &plan.destination_element,
@@ -897,8 +928,8 @@ pub fn prepare_consumed_vector_map(
     )?;
     Ok(PreparedConsumedVectorMap {
         plan: plan.stable_fingerprint,
-        source_vector: source.vector_identity,
-        source_version: source.version,
+        source_snapshot: source.snapshot(),
+        source_successor_version,
         length: source.length,
         destination_allocation,
         destination_allocation_proof,
@@ -1156,10 +1187,7 @@ pub fn commit_consumed_vector_map(
     source.state = TrivialVectorAuthorityState::Mapping;
     debug_assert!(source.observe().is_err());
     source.state = TrivialVectorAuthorityState::Destroyed;
-    source.version = source
-        .version
-        .checked_add(1)
-        .ok_or(ConsumedVectorMapError::InvalidConsumedMapPrefix)?;
+    source.version = prepared.source_successor_version;
     prepared.terminal = true;
     Ok(PublishedTrivialVector {
         authority: PublishedTrivialVectorAuthority {
@@ -1327,6 +1355,66 @@ mod tests {
             state: TrivialVectorAuthorityState::Published,
             version: 7,
         }
+    }
+
+    #[test]
+    fn v24a_prepared_token_rejects_allocation_change() {
+        let fixture = fixture(0);
+        let plan = plan(
+            &fixture,
+            &fixture.i64_layout,
+            &fixture.i64_layout,
+            TrivialVectorMapMapper::I64IncrementOne,
+        );
+        let mut source = published_source(&fixture.target, &plan, 2);
+        let prepared = prepare_consumed_vector_map(
+            &source,
+            &plan,
+            &fixture.target,
+            0x8000,
+            u64::MAX,
+            u64::MAX,
+        )
+        .unwrap();
+        source.allocation = PublishedVectorAllocationProof::new(
+            0x2000,
+            2,
+            plan.source_element.element_size,
+            plan.source_element.element_stride,
+            plan.source_element.element_alignment,
+            &fixture.target,
+            u64::MAX,
+        )
+        .unwrap();
+        assert_eq!(
+            prepared.abandon(&source),
+            Err(ConsumedVectorMapError::StalePreparedMap)
+        );
+    }
+
+    #[test]
+    fn v24a_rejects_version_exhaustion_before_mapping() {
+        let fixture = fixture(0);
+        let plan = plan(
+            &fixture,
+            &fixture.i64_layout,
+            &fixture.i64_layout,
+            TrivialVectorMapMapper::I64IncrementOne,
+        );
+        let mut source = published_source(&fixture.target, &plan, 0);
+        source.version = u64::MAX;
+        assert!(matches!(
+            prepare_consumed_vector_map(
+                &source,
+                &plan,
+                &fixture.target,
+                0x8000,
+                u64::MAX,
+                u64::MAX,
+            ),
+            Err(ConsumedVectorMapError::AuthorityVersionExhausted)
+        ));
+        assert_eq!(source.state, TrivialVectorAuthorityState::Published);
     }
 
     #[test]

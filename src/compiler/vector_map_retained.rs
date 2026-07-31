@@ -19,8 +19,8 @@ use crate::compiler::vector_element_ownership::{
 };
 use crate::compiler::vector_map_consumed::{
     CheckedVectorMapAllocation, PublishedTrivialVectorAuthority, StableVectorMapCarrierIdentity,
-    TrivialVectorAuthorityState, TrivialVectorElementValue, TrivialVectorMapElementPlan,
-    TrivialVectorMapMapper, TrivialVectorMapperOperationalContract,
+    TrivialVectorAuthoritySnapshot, TrivialVectorAuthorityState, TrivialVectorElementValue,
+    TrivialVectorMapElementPlan, TrivialVectorMapMapper, TrivialVectorMapperOperationalContract,
     checked_destination_map_allocation, derive_consumed_vector_map_plan,
     validate_disjoint_live_allocation_proofs,
 };
@@ -205,6 +205,8 @@ pub enum RetainedOutputMapError {
     InvalidRetainedOutputSchedule,
     #[error("the retained-output ownership balance is not exact")]
     InvalidRetainedOutputOwnershipBalance,
+    #[error("the retained-output source authority version has no representable successor")]
+    RetainedAuthorityVersionExhausted,
     #[error("a factory-root invalidating operation crosses the map transaction lease")]
     FactoryLeaseLivenessViolation,
     #[error("the retained-output destination does not match the V2.3 drop identity")]
@@ -487,6 +489,49 @@ pub struct BorrowedFactoryProjection {
     pub version: u64,
 }
 
+impl BorrowedFactoryProjection {
+    fn snapshot(&self) -> FactoryProjectionAuthoritySnapshot {
+        FactoryProjectionAuthoritySnapshot {
+            logical_owner: self.logical_owner,
+            borrow_root: self.borrow_root,
+            borrow_identity: self.borrow_identity,
+            borrow_region: self.borrow_region,
+            protocol_identity: self.protocol_identity,
+            component_path: self.component_path.clone(),
+            machine_type: self.machine_type,
+            component_size: self.component_size,
+            required_alignment: self.required_alignment,
+            environment_ref_bits: self.environment_ref_bits,
+            owner_live: self.owner_live,
+            owner_cleanup_active: self.owner_cleanup_active,
+            borrow_live: self.borrow_live,
+            carries_cleanup_obligation: self.carries_cleanup_obligation,
+            active_destructive_operations: self.active_destructive_operations,
+            version: self.version,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FactoryProjectionAuthoritySnapshot {
+    logical_owner: ManagedMapLogicalAtomId,
+    borrow_root: BorrowRoot,
+    borrow_identity: FactoryBorrowIdentity,
+    borrow_region: FactoryBorrowRegionIdentity,
+    protocol_identity: StableFactoryProjectionProtocolIdentity,
+    component_path: Box<[u16]>,
+    machine_type: LirType,
+    component_size: u32,
+    required_alignment: u32,
+    environment_ref_bits: u64,
+    owner_live: bool,
+    owner_cleanup_active: bool,
+    borrow_live: bool,
+    carries_cleanup_obligation: bool,
+    active_destructive_operations: u32,
+    version: u64,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct FactoryBorrowTransactionLease {
     pub transaction: RetainedOutputMapTransactionId,
@@ -529,8 +574,9 @@ fn validate_factory_projection(
 #[derive(Debug)]
 pub struct PreparedRetainedOutputMap {
     plan: StableRetainedOutputMapPlanFingerprint,
-    source_vector: StableVectorMapCarrierIdentity,
-    source_version: u64,
+    source_snapshot: TrivialVectorAuthoritySnapshot,
+    source_successor_version: u64,
+    projection_snapshot: FactoryProjectionAuthoritySnapshot,
     length: u32,
     destination_allocation: CheckedVectorMapAllocation,
     destination_allocation_proof: PublishedVectorAllocationProof,
@@ -578,13 +624,16 @@ pub fn prepare_retained_output_map(
         || !source.unique_owner
         || source.active_interior_borrows != 0
         || source.active_destructive_operations != 0
-        || source.version == u64::MAX
         || source.vector_identity != plan.source_vector_identity
         || source.layout_fingerprint != plan.source_element.layout_fingerprint
     {
         return Err(RetainedOutputMapError::RetainedOutputSourceRejected);
     }
     validate_factory_projection(projection, plan)?;
+    let source_successor_version = source
+        .version
+        .checked_add(1)
+        .ok_or(RetainedOutputMapError::RetainedAuthorityVersionExhausted)?;
     let length = u32::try_from(source.length)
         .map_err(|_| RetainedOutputMapError::RetainedOutputDestinationAllocationRejected)?;
     let destination_element = synthetic_managed_destination_element(plan);
@@ -630,8 +679,9 @@ pub fn prepare_retained_output_map(
     };
     Ok(PreparedRetainedOutputMap {
         plan: plan.stable_fingerprint,
-        source_vector: source.vector_identity,
-        source_version: source.version,
+        source_snapshot: source.snapshot(),
+        source_successor_version,
+        projection_snapshot: projection.snapshot(),
         length,
         destination_allocation,
         destination_allocation_proof,
@@ -690,10 +740,10 @@ fn validate_prepared_authority(
     source: &PublishedTrivialVectorAuthority,
     projection: &BorrowedFactoryProjection,
 ) -> Result<(), RetainedOutputMapError> {
-    if prepared.source_vector != source.vector_identity
-        || prepared.source_version != source.version
+    if prepared.source_snapshot != source.snapshot()
         || prepared.length as u64 != source.length
         || source.state != TrivialVectorAuthorityState::Published
+        || prepared.projection_snapshot != projection.snapshot()
         || prepared.lease.logical_owner != projection.logical_owner
         || prepared.lease.borrow_root != projection.borrow_root
         || prepared.lease.borrow_identity != projection.borrow_identity
@@ -1048,10 +1098,7 @@ pub fn execute_legalized_retained_output_map(
         return Err(RetainedOutputMapError::InvalidRetainedOutputOwnershipBalance);
     }
     source.state = TrivialVectorAuthorityState::Destroyed;
-    source.version = source
-        .version
-        .checked_add(1)
-        .ok_or(RetainedOutputMapError::InvalidRetainedOutputPrefix)?;
+    source.version = prepared.source_successor_version;
     events.push(RetainedOutputMapEvent::SourceAllocationFreed);
     events.push(RetainedOutputMapEvent::DestinationPublished);
     events.push(RetainedOutputMapEvent::FactoryBorrowLeaseReleased {
@@ -2033,6 +2080,55 @@ mod tests {
             active_destructive_operations: 0,
             version: 0,
         }
+    }
+
+    #[test]
+    fn v24b2_empty_map_rejects_invalidated_factory_projection() {
+        let fixture = fixture(0);
+        let plan = plan(&fixture);
+        for mutation in 0..2 {
+            let source = source(&fixture, &plan, 0);
+            let mut projection = projection(&plan);
+            let prepared = prepare_retained_output_map(
+                &source,
+                &projection,
+                &plan,
+                &fixture.target,
+                0x8000,
+                u64::MAX,
+            )
+            .unwrap();
+            if mutation == 0 {
+                projection.owner_cleanup_active = false;
+            } else {
+                projection.active_destructive_operations = 1;
+            }
+            assert_eq!(
+                prepared.abandon(&source, &projection),
+                Err(RetainedOutputMapError::StalePreparedRetainedOutputMap)
+            );
+        }
+    }
+
+    #[test]
+    fn v24b2_rejects_version_exhaustion_before_mapping() {
+        let fixture = fixture(0);
+        let plan = plan(&fixture);
+        let mut source = source(&fixture, &plan, 0);
+        let projection = projection(&plan);
+        source.version = u64::MAX;
+        assert!(matches!(
+            prepare_retained_output_map(
+                &source,
+                &projection,
+                &plan,
+                &fixture.target,
+                0x8000,
+                u64::MAX,
+            ),
+            Err(RetainedOutputMapError::RetainedAuthorityVersionExhausted)
+        ));
+        assert_eq!(source.state, TrivialVectorAuthorityState::Published);
     }
 
     fn run(

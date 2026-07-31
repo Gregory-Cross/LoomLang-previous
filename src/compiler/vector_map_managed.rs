@@ -163,6 +163,8 @@ pub enum ManagedConsumedMapError {
     StalePreparedManagedMapAbort,
     #[error("the injected managed map failure index is outside the closed prefix domain")]
     ManagedMapFailureIndexOutOfBounds,
+    #[error("the managed source authority version has no representable successor")]
+    ManagedAuthorityVersionExhausted,
 }
 
 #[derive(Default)]
@@ -487,6 +489,37 @@ impl PublishedManagedMapSource {
             Err(ManagedConsumedMapError::ManagedSourceNotObservable)
         }
     }
+
+    fn snapshot(&self) -> ManagedMapSourceAuthoritySnapshot {
+        ManagedMapSourceAuthoritySnapshot {
+            vector_identity: self.vector_identity,
+            layout_fingerprint: self.layout_fingerprint,
+            ownership_plan_fingerprint: self.ownership_plan_fingerprint,
+            allocation: self.allocation.clone(),
+            children: self.children.clone(),
+            owner_cleanup_active: self.owner_cleanup_active,
+            unique_owner: self.unique_owner,
+            active_interior_borrows: self.active_interior_borrows,
+            active_operations: self.active_operations,
+            state: self.state,
+            version: self.version,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ManagedMapSourceAuthoritySnapshot {
+    vector_identity: StableVectorMapCarrierIdentity,
+    layout_fingerprint: StableVectorElementLayoutFingerprint,
+    ownership_plan_fingerprint: StableVectorElementOwnershipPlanFingerprint,
+    allocation: PublishedVectorAllocationProof,
+    children: Box<[ManagedMapSourceChild]>,
+    owner_cleanup_active: bool,
+    unique_owner: bool,
+    active_interior_borrows: u32,
+    active_operations: u32,
+    state: ManagedMapSourceState,
+    version: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -654,8 +687,8 @@ pub fn validate_legalized_managed_consumed_map(
 #[derive(Debug)]
 pub struct PreparedManagedConsumedMap {
     plan: StableManagedConsumedMapPlanFingerprint,
-    source_version: u64,
-    source_vector: StableVectorMapCarrierIdentity,
+    source_snapshot: ManagedMapSourceAuthoritySnapshot,
+    source_successor_version: u64,
     destination_allocation_proof: PublishedVectorAllocationProof,
     destination_allocation: CheckedVectorMapAllocation,
 }
@@ -764,6 +797,10 @@ pub fn prepare_managed_consumed_map(
     if !source.owner_cleanup_active {
         return Err(ManagedConsumedMapError::ManagedSourceOwnerCleanupMismatch);
     }
+    let source_successor_version = source
+        .version
+        .checked_add(1)
+        .ok_or(ManagedConsumedMapError::ManagedAuthorityVersionExhausted)?;
     let mut atoms = BTreeSet::new();
     if source.children.iter().any(|child| {
         !child.cleanup_active
@@ -816,8 +853,8 @@ pub fn prepare_managed_consumed_map(
     .map_err(|_| ManagedConsumedMapError::ManagedMapAllocationOverlap)?;
     Ok(PreparedManagedConsumedMap {
         plan: plan.stable_fingerprint,
-        source_version: source.version,
-        source_vector: source.vector_identity,
+        source_snapshot: source.snapshot(),
+        source_successor_version,
         destination_allocation_proof,
         destination_allocation,
     })
@@ -842,8 +879,7 @@ pub fn execute_managed_consumed_map(
     legalized: &LegalizedManagedConsumedMap,
 ) -> Result<ManagedMapExecution, ManagedConsumedMapError> {
     if prepared.plan != plan.stable_fingerprint
-        || prepared.source_version != source.version
-        || prepared.source_vector != source.vector_identity
+        || prepared.source_snapshot != source.snapshot()
         || source.state != ManagedMapSourceState::Published
         || legalized.length as usize != source.children.len()
     {
@@ -968,7 +1004,7 @@ pub fn execute_managed_consumed_map(
     }
     source.owner_cleanup_active = false;
     source.state = ManagedMapSourceState::Destroyed;
-    source.version += 1;
+    source.version = prepared.source_successor_version;
     events.push(ManagedMapOwnershipEvent::SourceAllocationFreed);
     events.push(ManagedMapOwnershipEvent::DestinationPublished);
     let (ownership_plan_fingerprint, drop_glue, values) = match &plan.destination {
@@ -1481,8 +1517,7 @@ pub fn execute_managed_map_with_preparation_failure(
     failure_index: u32,
 ) -> Result<ManagedMapInjectedFailureResult, ManagedConsumedMapError> {
     if prepared.plan != plan.stable_fingerprint
-        || prepared.source_version != source.version
-        || prepared.source_vector != source.vector_identity
+        || prepared.source_snapshot != source.snapshot()
         || failure_index as usize > source.children.len()
     {
         return Err(ManagedConsumedMapError::ManagedMapFailureIndexOutOfBounds);
@@ -1897,6 +1932,42 @@ mod tests {
             state: ManagedMapSourceState::Published,
             version: 0,
         }
+    }
+
+    #[test]
+    fn v24b1_prepared_token_rejects_child_ledger_and_owner_cleanup_changes() {
+        let fixture = fixture(0);
+        let plan = move_plan(&fixture, ManagedSourceMapper::CallableIdentity);
+        for mutation in 0..2 {
+            let mut source = source(&fixture, &plan, &[0x11, 0x22]);
+            let prepared =
+                prepare_managed_consumed_map(&source, &plan, &fixture.target, 0x8000, u64::MAX)
+                    .unwrap();
+            if mutation == 0 {
+                source.children[1].cleanup_active = false;
+            } else {
+                source.owner_cleanup_active = false;
+            }
+            let legal = legalize_managed_consumed_map(&plan, 2);
+            assert_eq!(
+                execute_managed_consumed_map(prepared, &mut source, &plan, &legal),
+                Err(ManagedConsumedMapError::StalePreparedManagedMap)
+            );
+            assert_eq!(source.state, ManagedMapSourceState::Published);
+        }
+    }
+
+    #[test]
+    fn v24b1_rejects_version_exhaustion_before_mapping() {
+        let fixture = fixture(0);
+        let plan = move_plan(&fixture, ManagedSourceMapper::CallableIdentity);
+        let mut source = source(&fixture, &plan, &[]);
+        source.version = u64::MAX;
+        assert!(matches!(
+            prepare_managed_consumed_map(&source, &plan, &fixture.target, 0x8000, u64::MAX,),
+            Err(ManagedConsumedMapError::ManagedAuthorityVersionExhausted)
+        ));
+        assert_eq!(source.state, ManagedMapSourceState::Published);
     }
 
     fn run(
