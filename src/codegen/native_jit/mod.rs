@@ -5,6 +5,8 @@
 //! complete before native emission begins.
 
 mod abi;
+#[cfg(feature = "heap-vector-pilot")]
+mod aligned_buffer;
 mod artifact;
 mod declarations;
 mod emitter;

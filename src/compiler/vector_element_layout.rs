@@ -9,7 +9,7 @@ use crate::compiler::canonical_identity::{
 };
 use crate::compiler::lowering_plan::{PassingMode, RepresentationId};
 use crate::compiler::optimizer_fingerprint::{StableCandidateFingerprint, fingerprint_structure};
-use crate::compiler::target_layout::{SelectedTarget, TargetDataLayout};
+use crate::compiler::target_layout::{DataLayoutIdentity, SelectedTarget, TargetDataLayout};
 use crate::lir::ids::LirFunctionId;
 use crate::lir::module::{OwnershipClass, RepresentationMemoryComponent, RepresentationTable};
 use crate::lir::types::LirType;
@@ -93,6 +93,294 @@ pub struct CheckedVectorAllocation {
 pub struct CheckedVectorElementAddress {
     pub element_base_offset: u64,
     pub component_offsets: Box<[u64]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AddressRange {
+    base: u64,
+    size: u64,
+}
+
+impl AddressRange {
+    pub fn new(base: u64, size: u64) -> Result<Self, VectorAllocationProofError> {
+        base.checked_add(size)
+            .ok_or(VectorAllocationProofError::AddressRangeEndOverflow)?;
+        Ok(Self { base, size })
+    }
+
+    pub fn base(self) -> u64 {
+        self.base
+    }
+
+    pub fn size(self) -> u64 {
+        self.size
+    }
+
+    pub fn end(self) -> u64 {
+        self.base + self.size
+    }
+
+    pub fn contains(self, other: Self) -> bool {
+        self.base <= other.base && other.end() <= self.end()
+    }
+
+    pub fn overlaps(self, other: Self) -> bool {
+        self.base < other.end() && other.base < self.end()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublishedVectorAllocationProof {
+    target: DataLayoutIdentity,
+    complete_allocation: AddressRange,
+    payload_offset: u64,
+    payload: AddressRange,
+    allocation_alignment: u32,
+    payload_alignment: u32,
+    element_size: u32,
+    element_stride: u32,
+    length: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum VectorAllocationProofError {
+    #[error("the vector element geometry is not fixed, nonzero, and naturally aligned")]
+    InvalidElementGeometry,
+    #[error("the vector allocation or payload alignment is invalid")]
+    InvalidAlignment,
+    #[error("vector payload-size arithmetic overflowed")]
+    PayloadSizeOverflow,
+    #[error("vector payload-offset arithmetic overflowed")]
+    PayloadOffsetOverflow,
+    #[error("vector complete-allocation arithmetic overflowed")]
+    AllocationSizeOverflow,
+    #[error("an address range end overflowed")]
+    AddressRangeEndOverflow,
+    #[error("the vector allocation base does not satisfy its requested alignment")]
+    AllocationBaseMisaligned,
+    #[error("the vector allocation exceeds the target address or object-size limit")]
+    TargetLimitExceeded,
+    #[error("the vector allocation exceeds the allocator object-size limit")]
+    AllocatorLimitExceeded,
+    #[error("the payload is not completely contained in the allocation")]
+    PayloadOutsideAllocation,
+    #[error("a vector element or component lies outside its proven payload domain")]
+    ComponentOutsidePayload,
+    #[error("a vector element or component violates its natural alignment")]
+    ComponentMisaligned,
+    #[error("a native offset is not representable by the host or signed CLIF immediate")]
+    NativeOffsetNotRepresentable,
+    #[error("the allocation proof target identity is stale or mismatched")]
+    TargetIdentityMismatch,
+}
+
+impl PublishedVectorAllocationProof {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        allocation_base: u64,
+        length: u64,
+        element_size: u32,
+        element_stride: u32,
+        payload_alignment: u32,
+        target: &SelectedTarget,
+        allocator_maximum_object_size: u64,
+    ) -> Result<Self, VectorAllocationProofError> {
+        target
+            .validate_integrity()
+            .map_err(|_| VectorAllocationProofError::TargetIdentityMismatch)?;
+        if element_size == 0
+            || element_stride == 0
+            || element_size > element_stride
+            || payload_alignment == 0
+            || !payload_alignment.is_power_of_two()
+            || element_stride % payload_alignment != 0
+        {
+            return Err(VectorAllocationProofError::InvalidElementGeometry);
+        }
+        let allocation_alignment = target.layout().pointer_alignment.max(payload_alignment);
+        if allocation_alignment == 0 || !allocation_alignment.is_power_of_two() {
+            return Err(VectorAllocationProofError::InvalidAlignment);
+        }
+        if allocation_base % u64::from(allocation_alignment) != 0 {
+            return Err(VectorAllocationProofError::AllocationBaseMisaligned);
+        }
+        let payload_offset =
+            checked_align_up_u64(VECTOR_RUNTIME_HEADER_BYTES, u64::from(payload_alignment))
+                .map_err(|_| VectorAllocationProofError::PayloadOffsetOverflow)?;
+        let payload_size = length
+            .checked_mul(u64::from(element_stride))
+            .ok_or(VectorAllocationProofError::PayloadSizeOverflow)?;
+        let payload_base = allocation_base
+            .checked_add(payload_offset)
+            .ok_or(VectorAllocationProofError::PayloadOffsetOverflow)?;
+        let payload = AddressRange::new(payload_base, payload_size)?;
+        let body_size = payload_offset
+            .checked_add(payload_size)
+            .ok_or(VectorAllocationProofError::AllocationSizeOverflow)?;
+        let allocation_size = checked_align_up_u64(body_size, u64::from(allocation_alignment))
+            .map_err(|_| VectorAllocationProofError::AllocationSizeOverflow)?;
+        let maximum_bytes = maximum_safe_allocation_bytes(target.layout())
+            .map_err(|_| VectorAllocationProofError::TargetLimitExceeded)?;
+        if allocation_size > maximum_bytes {
+            return Err(VectorAllocationProofError::TargetLimitExceeded);
+        }
+        if allocation_size > allocator_maximum_object_size {
+            return Err(VectorAllocationProofError::AllocatorLimitExceeded);
+        }
+        let complete_allocation = AddressRange::new(allocation_base, allocation_size)?;
+        if !complete_allocation.contains(payload) {
+            return Err(VectorAllocationProofError::PayloadOutsideAllocation);
+        }
+        if payload.base() % u64::from(payload_alignment) != 0 {
+            return Err(VectorAllocationProofError::ComponentMisaligned);
+        }
+        let proof = Self {
+            target: target.data_layout_identity().clone(),
+            complete_allocation,
+            payload_offset,
+            payload,
+            allocation_alignment,
+            payload_alignment,
+            element_size,
+            element_stride,
+            length,
+        };
+        proof.validate_integrity(target)?;
+        Ok(proof)
+    }
+
+    pub fn target(&self) -> &DataLayoutIdentity {
+        &self.target
+    }
+
+    pub fn complete_allocation(&self) -> AddressRange {
+        self.complete_allocation
+    }
+
+    pub fn payload_offset(&self) -> u64 {
+        self.payload_offset
+    }
+
+    pub fn payload(&self) -> AddressRange {
+        self.payload
+    }
+
+    pub fn allocation_alignment(&self) -> u32 {
+        self.allocation_alignment
+    }
+
+    pub fn payload_alignment(&self) -> u32 {
+        self.payload_alignment
+    }
+
+    pub fn element_size(&self) -> u32 {
+        self.element_size
+    }
+
+    pub fn element_stride(&self) -> u32 {
+        self.element_stride
+    }
+
+    pub fn length(&self) -> u64 {
+        self.length
+    }
+
+    pub fn validate_integrity(
+        &self,
+        target: &SelectedTarget,
+    ) -> Result<(), VectorAllocationProofError> {
+        target
+            .validate_integrity()
+            .map_err(|_| VectorAllocationProofError::TargetIdentityMismatch)?;
+        if self.target != *target.data_layout_identity() {
+            return Err(VectorAllocationProofError::TargetIdentityMismatch);
+        }
+        if self.allocation_alignment == 0
+            || !self.allocation_alignment.is_power_of_two()
+            || self.payload_alignment == 0
+            || !self.payload_alignment.is_power_of_two()
+            || self.allocation_alignment < self.payload_alignment
+            || self.complete_allocation.base() % u64::from(self.allocation_alignment) != 0
+            || self.payload.base() % u64::from(self.payload_alignment) != 0
+            || self.element_size == 0
+            || self.element_stride == 0
+            || self.element_size > self.element_stride
+            || self.element_stride % self.payload_alignment != 0
+            || self.payload_offset
+                != self
+                    .payload
+                    .base()
+                    .checked_sub(self.complete_allocation.base())
+                    .ok_or(VectorAllocationProofError::PayloadOutsideAllocation)?
+            || !self.complete_allocation.contains(self.payload)
+            || self.payload.size()
+                != self
+                    .length
+                    .checked_mul(u64::from(self.element_stride))
+                    .ok_or(VectorAllocationProofError::PayloadSizeOverflow)?
+        {
+            return Err(VectorAllocationProofError::PayloadOutsideAllocation);
+        }
+        Ok(())
+    }
+
+    pub fn checked_component_address(
+        &self,
+        index: u64,
+        component_offset: u32,
+        component_size: u32,
+        component_alignment: u32,
+    ) -> Result<u64, VectorAllocationProofError> {
+        if index >= self.length
+            || component_size == 0
+            || component_alignment == 0
+            || !component_alignment.is_power_of_two()
+            || component_offset % component_alignment != 0
+            || component_offset
+                .checked_add(component_size)
+                .is_none_or(|end| end > self.element_size)
+        {
+            return Err(VectorAllocationProofError::ComponentOutsidePayload);
+        }
+        let element_offset = index
+            .checked_mul(u64::from(self.element_stride))
+            .ok_or(VectorAllocationProofError::ComponentOutsidePayload)?;
+        let relative = element_offset
+            .checked_add(u64::from(component_offset))
+            .ok_or(VectorAllocationProofError::ComponentOutsidePayload)?;
+        let address = self
+            .payload
+            .base()
+            .checked_add(relative)
+            .ok_or(VectorAllocationProofError::ComponentOutsidePayload)?;
+        let component = AddressRange::new(address, u64::from(component_size))?;
+        if !self.payload.contains(component) || address % u64::from(component_alignment) != 0 {
+            return Err(VectorAllocationProofError::ComponentMisaligned);
+        }
+        Ok(address)
+    }
+
+    pub fn checked_native_relative_offset(
+        &self,
+        index: u64,
+        component_offset: u32,
+        component_size: u32,
+        component_alignment: u32,
+    ) -> Result<i32, VectorAllocationProofError> {
+        let address = self.checked_component_address(
+            index,
+            component_offset,
+            component_size,
+            component_alignment,
+        )?;
+        let offset = address
+            .checked_sub(self.payload.base())
+            .ok_or(VectorAllocationProofError::NativeOffsetNotRepresentable)?;
+        if usize::try_from(offset).is_err() || i32::try_from(offset).is_err() {
+            return Err(VectorAllocationProofError::NativeOffsetNotRepresentable);
+        }
+        Ok(offset as i32)
+    }
 }
 
 #[derive(Default)]
@@ -636,6 +924,84 @@ mod tests {
         assert_eq!(
             checked_vector_allocation(1_u64 << 30, &layout, &narrow_target),
             Err(VectorElementLayoutError::AllocationSizeExceeded)
+        );
+    }
+
+    #[test]
+    fn published_allocation_separates_complete_and_payload_authority() {
+        let (target, layout) = i64_layout();
+        let proof = PublishedVectorAllocationProof::new(
+            0x1000,
+            3,
+            layout.size,
+            layout.stride,
+            layout.alignment,
+            &target,
+            u64::MAX,
+        )
+        .unwrap();
+        assert_eq!(proof.complete_allocation().base(), 0x1000);
+        assert_eq!(proof.payload_offset(), VECTOR_RUNTIME_HEADER_BYTES);
+        assert_eq!(proof.payload().base(), 0x1000 + VECTOR_RUNTIME_HEADER_BYTES);
+        assert_eq!(
+            proof.checked_component_address(1, 0, 8, 8).unwrap(),
+            proof.payload().base() + u64::from(layout.stride)
+        );
+        assert!(proof.complete_allocation().contains(proof.payload()));
+        assert_ne!(proof.complete_allocation().base(), proof.payload().base());
+    }
+
+    #[test]
+    fn published_allocation_rejects_component_target_and_native_offset_mismatches() {
+        let (target, layout) = i64_layout();
+        let proof = PublishedVectorAllocationProof::new(
+            0x1000,
+            3,
+            layout.size,
+            layout.stride,
+            layout.alignment,
+            &target,
+            u64::MAX,
+        )
+        .unwrap();
+        assert_eq!(
+            proof.checked_component_address(3, 0, 8, 8),
+            Err(VectorAllocationProofError::ComponentOutsidePayload)
+        );
+        assert_eq!(
+            proof.checked_component_address(2, 4, 8, 8),
+            Err(VectorAllocationProofError::ComponentOutsidePayload)
+        );
+
+        let mut alternate_layout = target.layout().clone();
+        alternate_layout.endianness = match alternate_layout.endianness {
+            crate::compiler::target_layout::Endianness::Little => {
+                crate::compiler::target_layout::Endianness::Big
+            }
+            crate::compiler::target_layout::Endianness::Big => {
+                crate::compiler::target_layout::Endianness::Little
+            }
+        };
+        let alternate = SelectedTarget::bootstrap_for_layout(alternate_layout).unwrap();
+        assert_eq!(
+            proof.validate_integrity(&alternate),
+            Err(VectorAllocationProofError::TargetIdentityMismatch)
+        );
+
+        let long_length = (i32::MAX as u64 / u64::from(layout.stride)) + 2;
+        let long = PublishedVectorAllocationProof::new(
+            0,
+            long_length,
+            layout.size,
+            layout.stride,
+            layout.alignment,
+            &target,
+            u64::MAX,
+        )
+        .unwrap();
+        assert_eq!(
+            long.checked_native_relative_offset(long_length - 1, 0, 8, 8),
+            Err(VectorAllocationProofError::NativeOffsetNotRepresentable)
         );
     }
 }

@@ -1,6 +1,6 @@
 use super::{NativeJitError, NativeJitResult};
 use crate::compiler::lowering_plan::{PassingMode, RepresentationId};
-use crate::compiler::target_layout::align_up;
+use crate::compiler::target_layout::{SelectedTarget, align_up};
 use crate::lir::backend_legal::{
     BackendAbiSignature, BackendLegalLirModule, BackendValueData, BackendValueKind,
 };
@@ -33,6 +33,7 @@ pub(crate) struct NativeFunctionAbi {
     pub(crate) logical_results: Range<usize>,
     pub(crate) result_slots: Vec<NativeResultSlot>,
     pub(crate) result_area_size: u32,
+    pub(crate) result_area_alignment: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -86,7 +87,11 @@ pub(crate) fn function_abi(
     module: &impl Module,
     function: LirFunctionId,
     abi: &BackendAbiSignature,
+    target: &SelectedTarget,
 ) -> NativeJitResult<NativeFunctionAbi> {
+    target
+        .validate_integrity()
+        .map_err(|error| NativeJitError::TargetMismatch(error.to_string()))?;
     let mut signature = module.make_signature();
     signature.params.push(AbiParam::special(
         module.target_config().pointer_type(),
@@ -113,7 +118,19 @@ pub(crate) fn function_abi(
     for result in &abi.returns {
         for component in &result.components {
             let ty = clif_type(module, component.ty)?;
-            let alignment = ty.bytes().min(8);
+            let scalar = target
+                .layout()
+                .scalar(&component.ty)
+                .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
+            if scalar.size != ty.bytes() {
+                return Err(NativeJitError::TargetMismatch(format!(
+                    "native result component {:?} has target size {} but CLIF size {}",
+                    component.ty,
+                    scalar.size,
+                    ty.bytes()
+                )));
+            }
+            let alignment = scalar.alignment;
             result_area_size = align_up(result_area_size, alignment)
                 .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
             result_slots.push(NativeResultSlot {
@@ -136,6 +153,7 @@ pub(crate) fn function_abi(
         logical_results: logical_start..logical_end,
         result_slots,
         result_area_size,
+        result_area_alignment: result_alignment,
     })
 }
 
@@ -214,4 +232,51 @@ pub(crate) fn value_component_types(
             smallvec::smallvec![LirType::DroppingEnvironmentRef]
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codegen::native_jit::target;
+    use crate::lir::backend_legal::{BackendAbiComponent, BackendAbiResult, FlatMemoryPlan};
+    use crate::lir::types::ResultOwnership;
+    use cranelift_jit::{JITBuilder, JITModule};
+    use cranelift_module::default_libcall_names;
+
+    #[test]
+    fn native_result_area_retains_computed_target_alignment() {
+        let selected = SelectedTarget::bootstrap_host();
+        let isa = target::host_isa(&selected).unwrap().into_isa();
+        let module = JITModule::new(JITBuilder::with_isa(isa, default_libcall_names()));
+        let empty_plan = || FlatMemoryPlan {
+            target: selected.compact_fingerprint(),
+            payload_size: 0,
+            payload_alignment: 1,
+            components: Vec::new(),
+        };
+        let signature = BackendAbiSignature {
+            params: Vec::new(),
+            returns: vec![BackendAbiResult {
+                components: smallvec::smallvec![BackendAbiComponent {
+                    ty: LirType::EnvironmentRef,
+                    representation: RepresentationId::from_u32(0),
+                }],
+                ownership: ResultOwnership::Produced,
+            }],
+            host_parameters: empty_plan(),
+            host_results: empty_plan(),
+            closure_invocation_parameters: empty_plan(),
+        };
+        let native =
+            function_abi(&module, LirFunctionId::from_u32(0), &signature, &selected).unwrap();
+        assert_eq!(
+            native.result_area_alignment,
+            selected.layout().pointer_alignment
+        );
+        assert_eq!(
+            native.result_area_alignment.trailing_zeros() as u8,
+            selected.layout().pointer_alignment.trailing_zeros() as u8
+        );
+        assert_eq!(native.result_slots[1].offset % 8, 0);
+    }
 }

@@ -2509,7 +2509,7 @@ fn emit_status_call(
     let result_area = builder.create_sized_stack_slot(StackSlotData::new(
         StackSlotKind::ExplicitSlot,
         callee_abi.result_area_size,
-        0,
+        callee_abi.result_area_alignment.trailing_zeros() as u8,
     ));
     let result_pointer =
         builder
@@ -2577,7 +2577,7 @@ fn emit_indirect_status_call(
     let result_area = builder.create_sized_stack_slot(StackSlotData::new(
         StackSlotKind::ExplicitSlot,
         callee_abi.result_area_size,
-        0,
+        callee_abi.result_area_alignment.trailing_zeros() as u8,
     ));
     let result_pointer =
         builder
@@ -3012,7 +3012,7 @@ fn emit_export_wrapper(
         let result_area = builder.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
             callee_abi.result_area_size,
-            0,
+            callee_abi.result_area_alignment.trailing_zeros() as u8,
         ));
         let result_pointer =
             builder
@@ -3112,7 +3112,7 @@ fn emit_closure_invocation_wrapper(
         let result_area = builder.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
             callee_abi.result_area_size,
-            0,
+            callee_abi.result_area_alignment.trailing_zeros() as u8,
         ));
         let result_pointer =
             builder

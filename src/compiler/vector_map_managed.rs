@@ -6,9 +6,10 @@
 
 use crate::compiler::canonical_identity::{digest_canonical_bytes, encode_bytes};
 use crate::compiler::optimizer_fingerprint::{StableCandidateFingerprint, StableHashWriter};
-use crate::compiler::target_layout::{SelectedTarget, TargetDataLayout};
+use crate::compiler::target_layout::SelectedTarget;
 use crate::compiler::vector_element_layout::{
-    StableVectorElementLayoutFingerprint, VectorElementLayout, VectorElementOwnershipProfile,
+    AddressRange, PublishedVectorAllocationProof, StableVectorElementLayoutFingerprint,
+    VectorElementLayout, VectorElementOwnershipProfile,
 };
 use crate::compiler::vector_element_ownership::{
     ManagedElementDropOperationIdentity, StableVectorElementOwnershipPlanFingerprint,
@@ -16,8 +17,7 @@ use crate::compiler::vector_element_ownership::{
 };
 use crate::compiler::vector_map_consumed::{
     CheckedVectorMapAllocation, StableVectorMapCarrierIdentity, TrivialVectorMapElementPlan,
-    VectorMapAllocationRange, checked_destination_map_allocation,
-    validate_disjoint_live_allocations,
+    checked_destination_map_allocation, validate_disjoint_live_allocation_proofs,
 };
 use crate::lir::module::OwnershipClass;
 use crate::lir::types::LirType;
@@ -469,7 +469,7 @@ pub struct PublishedManagedMapSource {
     pub vector_identity: StableVectorMapCarrierIdentity,
     pub layout_fingerprint: StableVectorElementLayoutFingerprint,
     pub ownership_plan_fingerprint: StableVectorElementOwnershipPlanFingerprint,
-    pub allocation: VectorMapAllocationRange,
+    pub allocation: PublishedVectorAllocationProof,
     pub children: Box<[ManagedMapSourceChild]>,
     pub owner_cleanup_active: bool,
     pub unique_owner: bool,
@@ -510,7 +510,7 @@ pub struct PublishedManagedMapDestination {
     pub layout_fingerprint: StableVectorElementLayoutFingerprint,
     pub ownership_plan_fingerprint: Option<StableVectorElementOwnershipPlanFingerprint>,
     pub drop_glue: Option<VectorElementDropGlueIdentity>,
-    pub allocation: VectorMapAllocationRange,
+    pub allocation: PublishedVectorAllocationProof,
     pub values: ManagedMapDestinationValues,
     pub published: bool,
 }
@@ -656,7 +656,7 @@ pub struct PreparedManagedConsumedMap {
     plan: StableManagedConsumedMapPlanFingerprint,
     source_version: u64,
     source_vector: StableVectorMapCarrierIdentity,
-    destination_range: VectorMapAllocationRange,
+    destination_allocation_proof: PublishedVectorAllocationProof,
     destination_allocation: CheckedVectorMapAllocation,
 }
 
@@ -794,17 +794,31 @@ pub fn prepare_managed_consumed_map(
         u32::MAX.into(),
     )
     .map_err(|_| ManagedConsumedMapError::ManagedDestinationAllocationRejected)?;
-    let destination_range = VectorMapAllocationRange {
-        base: destination_base,
-        size: destination_allocation.allocation_size,
-    };
-    validate_disjoint_live_allocations(source.allocation, destination_range, target.layout())
-        .map_err(|_| ManagedConsumedMapError::ManagedMapAllocationOverlap)?;
+    let destination_allocation_proof = PublishedVectorAllocationProof::new(
+        destination_base,
+        source.children.len() as u64,
+        destination_element.element_size,
+        destination_element.element_stride,
+        destination_element.element_alignment,
+        target,
+        allocator_limit,
+    )
+    .map_err(|_| ManagedConsumedMapError::ManagedDestinationAllocationRejected)?;
+    source
+        .allocation
+        .validate_integrity(target)
+        .map_err(|_| ManagedConsumedMapError::ManagedSourcePlanMismatch)?;
+    validate_disjoint_live_allocation_proofs(
+        &source.allocation,
+        &destination_allocation_proof,
+        target,
+    )
+    .map_err(|_| ManagedConsumedMapError::ManagedMapAllocationOverlap)?;
     Ok(PreparedManagedConsumedMap {
         plan: plan.stable_fingerprint,
         source_version: source.version,
         source_vector: source.vector_identity,
-        destination_range,
+        destination_allocation_proof,
         destination_allocation,
     })
 }
@@ -984,7 +998,7 @@ pub fn execute_managed_consumed_map(
             },
             ownership_plan_fingerprint,
             drop_glue,
-            allocation: prepared.destination_range,
+            allocation: prepared.destination_allocation_proof,
             values,
             published: true,
         },
@@ -1198,7 +1212,7 @@ pub struct PreparedManagedMapAbortCleanup {
     prefix: u32,
     length: u32,
     releases: Box<[PreparedManagedAbortRelease]>,
-    destination_range: VectorMapAllocationRange,
+    destination_range: AddressRange,
 }
 
 /// Implements `impl:COLL-VECTOR-MANAGED-MAP-ABORT-PREFLIGHT`.
@@ -1210,9 +1224,8 @@ pub fn prepare_managed_map_abort_cleanup(
     source: &PublishedManagedMapSource,
     destination_managed_prefix: &[ManagedDestinationChild],
     prefix: u32,
-    destination_range: VectorMapAllocationRange,
-    destination_payload_offset: u64,
-    target: &TargetDataLayout,
+    destination_allocation: &PublishedVectorAllocationProof,
+    target: &SelectedTarget,
 ) -> Result<PreparedManagedMapAbortCleanup, ManagedConsumedMapError> {
     validate_managed_map_abort_plan(plan, abort)?;
     let length = u32::try_from(source.children.len())
@@ -1241,15 +1254,12 @@ pub fn prepare_managed_map_abort_cleanup(
             {
                 return Err(ManagedConsumedMapError::ManagedMapAbortPreflightFailed);
             }
-            let payload_base =
-                checked_payload_base(destination_range, destination_payload_offset, target)?;
             for (index, child) in destination_managed_prefix.iter().enumerate() {
                 releases.push(preflight_abort_release(
                     ManagedAbortReleaseDomain::DestinationPrefix,
                     index as u32,
                     child.atom,
-                    payload_base,
-                    destination_range,
+                    destination_allocation,
                     destination_prefix_drop,
                     target,
                 )?);
@@ -1260,8 +1270,7 @@ pub fn prepare_managed_map_abort_cleanup(
                     ManagedAbortReleaseDomain::SourceSuffix,
                     index,
                     child.atom,
-                    source.allocation.base,
-                    source.allocation,
+                    &source.allocation,
                     source_suffix_drop,
                     target,
                 )?);
@@ -1277,8 +1286,7 @@ pub fn prepare_managed_map_abort_cleanup(
                     ManagedAbortReleaseDomain::SourceSuffix,
                     index,
                     child.atom,
-                    source.allocation.base,
-                    source.allocation,
+                    &source.allocation,
                     source_suffix_drop,
                     target,
                 )?);
@@ -1291,60 +1299,40 @@ pub fn prepare_managed_map_abort_cleanup(
         prefix,
         length,
         releases: releases.into_boxed_slice(),
-        destination_range,
+        destination_range: destination_allocation.complete_allocation(),
     })
-}
-
-fn checked_payload_base(
-    allocation: VectorMapAllocationRange,
-    payload_offset: u64,
-    target: &TargetDataLayout,
-) -> Result<u64, ManagedConsumedMapError> {
-    let allocation_end = allocation
-        .checked_end(target)
-        .map_err(|_| ManagedConsumedMapError::ManagedMapAbortPreflightFailed)?;
-    let payload = allocation
-        .base
-        .checked_add(payload_offset)
-        .ok_or(ManagedConsumedMapError::ManagedMapAbortPreflightFailed)?;
-    if payload > allocation_end {
-        return Err(ManagedConsumedMapError::ManagedMapAbortPreflightFailed);
-    }
-    Ok(payload)
 }
 
 fn preflight_abort_release(
     domain: ManagedAbortReleaseDomain,
     index: u32,
     atom: ManagedMapLogicalAtomId,
-    payload_base: u64,
-    allocation: VectorMapAllocationRange,
+    allocation: &PublishedVectorAllocationProof,
     plan: &ManagedRangeDropPlan,
-    target: &TargetDataLayout,
+    target: &SelectedTarget,
 ) -> Result<PreparedManagedAbortRelease, ManagedConsumedMapError> {
-    let allocation_end = allocation
-        .checked_end(target)
+    allocation
+        .validate_integrity(target)
         .map_err(|_| ManagedConsumedMapError::ManagedMapAbortPreflightFailed)?;
-    let address = u64::from(index)
-        .checked_mul(u64::from(plan.element_stride))
-        .and_then(|delta| payload_base.checked_add(delta))
-        .and_then(|base| base.checked_add(u64::from(plan.component.physical_offset)))
-        .ok_or(ManagedConsumedMapError::ManagedMapAbortPreflightFailed)?;
-    let end = address
-        .checked_add(u64::from(plan.component.component_size))
-        .ok_or(ManagedConsumedMapError::ManagedMapAbortPreflightFailed)?;
-    if end > allocation_end
+    if allocation.element_stride() != plan.element_stride
         || plan.component.semantic_path.as_ref() != [1]
         || plan.component.machine_type != LirType::EnvironmentRef
         || plan.component.ownership_class != OwnershipClass::Managed
-        || plan.component.component_size != target.pointer_size
-        || plan.component.required_alignment != target.pointer_alignment
-        || address % u64::from(plan.component.required_alignment) != 0
+        || plan.component.component_size != target.layout().pointer_size
+        || plan.component.required_alignment != target.layout().pointer_alignment
         || plan.component.drop_operation
             != ManagedElementDropOperationIdentity::ReleaseOwnedEnvironmentV1
     {
         return Err(ManagedConsumedMapError::ManagedMapAbortPreflightFailed);
     }
+    let address = allocation
+        .checked_component_address(
+            u64::from(index),
+            plan.component.physical_offset,
+            plan.component.component_size,
+            plan.component.required_alignment,
+        )
+        .map_err(|_| ManagedConsumedMapError::ManagedMapAbortPreflightFailed)?;
     Ok(PreparedManagedAbortRelease {
         domain,
         index,
@@ -1584,9 +1572,8 @@ pub fn execute_managed_map_with_preparation_failure(
         source,
         &destination_managed_prefix,
         failure_index,
-        prepared.destination_range,
-        prepared.destination_allocation.payload_offset,
-        target.layout(),
+        &prepared.destination_allocation_proof,
+        target,
     )?;
     let abort = execute_managed_map_abort_cleanup(
         abort_token,
@@ -1873,15 +1860,25 @@ mod tests {
         .unwrap()
     }
 
-    fn source(plan: &ManagedConsumedVectorMapPlan, pointers: &[u64]) -> PublishedManagedMapSource {
+    fn source(
+        fixture: &Fixture,
+        plan: &ManagedConsumedVectorMapPlan,
+        pointers: &[u64],
+    ) -> PublishedManagedMapSource {
         PublishedManagedMapSource {
             vector_identity: plan.source_vector_identity,
             layout_fingerprint: plan.source_layout_fingerprint,
             ownership_plan_fingerprint: plan.source_ownership_plan_fingerprint,
-            allocation: VectorMapAllocationRange {
-                base: 0x1000,
-                size: 0x400,
-            },
+            allocation: PublishedVectorAllocationProof::new(
+                0x1000,
+                pointers.len() as u64,
+                fixture.callable_layout.size,
+                plan.source_stride,
+                plan.source_alignment,
+                &fixture.target,
+                u64::MAX,
+            )
+            .unwrap(),
             children: pointers
                 .iter()
                 .enumerate()
@@ -1907,7 +1904,7 @@ mod tests {
         plan: &ManagedConsumedVectorMapPlan,
         pointers: &[u64],
     ) -> (PublishedManagedMapSource, ManagedMapExecution) {
-        let mut source = source(plan, pointers);
+        let mut source = source(fixture, plan, pointers);
         let prepared =
             prepare_managed_consumed_map(&source, plan, &fixture.target, 0x8000, u64::MAX).unwrap();
         let legal = legalize_managed_consumed_map(plan, pointers.len() as u32);
@@ -2105,7 +2102,7 @@ mod tests {
         let fixture = fixture(0);
         let plan = move_plan(&fixture, ManagedSourceMapper::CallableIdentity);
         for mutation in 0..6 {
-            let mut source = source(&plan, &[0xCAFE, 0xBEEF]);
+            let mut source = source(&fixture, &plan, &[0xCAFE, 0xBEEF]);
             match mutation {
                 0 => source.unique_owner = false,
                 1 => source.active_interior_borrows = 1,
@@ -2153,7 +2150,7 @@ mod tests {
         plan: &ManagedConsumedVectorMapPlan,
         prefix: u32,
     ) -> (PublishedManagedMapSource, ManagedMapInjectedFailureResult) {
-        let mut source = source(plan, &[0xCAFE, 0xBEEF, 0xD00D]);
+        let mut source = source(fixture, plan, &[0xCAFE, 0xBEEF, 0xD00D]);
         let prepared =
             prepare_managed_consumed_map(&source, plan, &fixture.target, 0x8000, u64::MAX).unwrap();
         let result = execute_managed_map_with_preparation_failure(
@@ -2256,7 +2253,7 @@ mod tests {
     fn abort_preflight_rejects_plan_range_and_descriptor_tampering_before_release() {
         let fixture = fixture(0);
         let plan = move_plan(&fixture, ManagedSourceMapper::CallableIdentity);
-        let mut source = source(&plan, &[0xCAFE, 0xBEEF]);
+        let mut source = source(&fixture, &plan, &[0xCAFE, 0xBEEF]);
         let prepared =
             prepare_managed_consumed_map(&source, &plan, &fixture.target, 0x8000, u64::MAX)
                 .unwrap();
@@ -2278,9 +2275,8 @@ mod tests {
                 &source,
                 &[],
                 0,
-                prepared.destination_range,
-                prepared.destination_allocation.payload_offset,
-                fixture.target.layout(),
+                &prepared.destination_allocation_proof,
+                &fixture.target,
             ),
             Err(ManagedConsumedMapError::ManagedMapAbortPlanMismatch)
         );
@@ -2299,9 +2295,8 @@ mod tests {
                 &source,
                 &[],
                 0,
-                prepared.destination_range,
-                prepared.destination_allocation.payload_offset,
-                fixture.target.layout(),
+                &prepared.destination_allocation_proof,
+                &fixture.target,
             ),
             Err(ManagedConsumedMapError::ManagedMapAbortPlanMismatch)
         );
@@ -2314,9 +2309,8 @@ mod tests {
                 &source,
                 &[],
                 3,
-                prepared.destination_range,
-                prepared.destination_allocation.payload_offset,
-                fixture.target.layout(),
+                &prepared.destination_allocation_proof,
+                &fixture.target,
             ),
             Err(ManagedConsumedMapError::ManagedMapAbortPreflightFailed)
         );
@@ -2327,7 +2321,7 @@ mod tests {
     fn stale_abort_ledger_fails_before_first_release() {
         let fixture = fixture(0);
         let plan = move_plan(&fixture, ManagedSourceMapper::CallableIdentity);
-        let mut source = source(&plan, &[0xCAFE, 0xBEEF, 0xD00D]);
+        let mut source = source(&fixture, &plan, &[0xCAFE, 0xBEEF, 0xD00D]);
         let prepared =
             prepare_managed_consumed_map(&source, &plan, &fixture.target, 0x8000, u64::MAX)
                 .unwrap();
@@ -2350,9 +2344,8 @@ mod tests {
             &source,
             &destination_prefix,
             1,
-            prepared.destination_range,
-            prepared.destination_allocation.payload_offset,
-            fixture.target.layout(),
+            &prepared.destination_allocation_proof,
+            &fixture.target,
         )
         .unwrap();
 

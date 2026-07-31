@@ -7,9 +7,10 @@
 
 use crate::compiler::canonical_identity::{digest_canonical_bytes, encode_bytes};
 use crate::compiler::optimizer_fingerprint::{StableCandidateFingerprint, StableHashWriter};
-use crate::compiler::target_layout::{SelectedTarget, TargetDataLayout};
+use crate::compiler::target_layout::SelectedTarget;
 use crate::compiler::vector_element_layout::{
-    StableVectorElementLayoutFingerprint, VectorElementLayout, VectorElementOwnershipProfile,
+    AddressRange, PublishedVectorAllocationProof, StableVectorElementLayoutFingerprint,
+    VectorElementLayout, VectorElementOwnershipProfile,
 };
 use crate::compiler::vector_element_ownership::{
     ManagedElementComponentPlan, ManagedElementDropOperationIdentity,
@@ -19,9 +20,9 @@ use crate::compiler::vector_element_ownership::{
 use crate::compiler::vector_map_consumed::{
     CheckedVectorMapAllocation, PublishedTrivialVectorAuthority, StableVectorMapCarrierIdentity,
     TrivialVectorAuthorityState, TrivialVectorElementValue, TrivialVectorMapElementPlan,
-    TrivialVectorMapMapper, TrivialVectorMapperOperationalContract, VectorMapAllocationRange,
+    TrivialVectorMapMapper, TrivialVectorMapperOperationalContract,
     checked_destination_map_allocation, derive_consumed_vector_map_plan,
-    validate_disjoint_live_allocations,
+    validate_disjoint_live_allocation_proofs,
 };
 use crate::compiler::vector_map_managed::{
     ManagedConsumedMapError, ManagedDestinationChild, ManagedMapDestinationValues,
@@ -532,7 +533,7 @@ pub struct PreparedRetainedOutputMap {
     source_version: u64,
     length: u32,
     destination_allocation: CheckedVectorMapAllocation,
-    destination_range: VectorMapAllocationRange,
+    destination_allocation_proof: PublishedVectorAllocationProof,
     lease: FactoryBorrowTransactionLease,
 }
 
@@ -541,8 +542,12 @@ impl PreparedRetainedOutputMap {
         self.destination_allocation
     }
 
-    pub fn destination_range(&self) -> VectorMapAllocationRange {
-        self.destination_range
+    pub fn destination_allocation_proof(&self) -> &PublishedVectorAllocationProof {
+        &self.destination_allocation_proof
+    }
+
+    pub fn destination_range(&self) -> AddressRange {
+        self.destination_allocation_proof.complete_allocation()
     }
 
     pub fn transaction(&self) -> RetainedOutputMapTransactionId {
@@ -591,19 +596,27 @@ pub fn prepare_retained_output_map(
         u32::MAX.into(),
     )
     .map_err(|_| RetainedOutputMapError::RetainedOutputDestinationAllocationRejected)?;
-    let destination_range = VectorMapAllocationRange {
-        base: destination_base,
-        size: destination_allocation.allocation_size,
-    };
-    validate_disjoint_live_allocations(source.allocation, destination_range, target.layout())
-        .map_err(|_| RetainedOutputMapError::RetainedOutputAllocationOverlap)?;
-    validate_complete_address_domains(
-        source,
-        destination_range,
-        destination_allocation.payload_offset,
-        plan,
-        target.layout(),
-    )?;
+    source
+        .allocation
+        .validate_integrity(target)
+        .map_err(|_| RetainedOutputMapError::RetainedOutputSourceRejected)?;
+    let destination_allocation_proof = PublishedVectorAllocationProof::new(
+        destination_base,
+        source.length,
+        destination_element.element_size,
+        destination_element.element_stride,
+        destination_element.element_alignment,
+        target,
+        allocator_limit,
+    )
+    .map_err(|_| RetainedOutputMapError::RetainedOutputDestinationAllocationRejected)?;
+    validate_disjoint_live_allocation_proofs(
+        &source.allocation,
+        &destination_allocation_proof,
+        target,
+    )
+    .map_err(|_| RetainedOutputMapError::RetainedOutputAllocationOverlap)?;
+    validate_complete_address_domains(source, &destination_allocation_proof, plan, target)?;
     let transaction =
         RetainedOutputMapTransactionId(plan.stable_fingerprint.0.0[0] ^ source.version);
     let lease = FactoryBorrowTransactionLease {
@@ -621,56 +634,53 @@ pub fn prepare_retained_output_map(
         source_version: source.version,
         length,
         destination_allocation,
-        destination_range,
+        destination_allocation_proof,
         lease,
     })
 }
 
 fn validate_complete_address_domains(
     source: &PublishedTrivialVectorAuthority,
-    destination: VectorMapAllocationRange,
-    destination_payload_offset: u64,
+    destination: &PublishedVectorAllocationProof,
     plan: &RetainedOutputMapPlan,
-    target: &TargetDataLayout,
+    target: &SelectedTarget,
 ) -> Result<(), RetainedOutputMapError> {
-    let source_end = source
+    source
         .allocation
-        .checked_end(target)
+        .validate_integrity(target)
         .map_err(|_| RetainedOutputMapError::RetainedOutputDestinationAllocationRejected)?;
-    let destination_end = destination
-        .checked_end(target)
+    destination
+        .validate_integrity(target)
         .map_err(|_| RetainedOutputMapError::RetainedOutputDestinationAllocationRejected)?;
     if source.length > 0 {
-        let source_component = &plan.source_element.components[0];
-        let source_last = source
-            .length
-            .checked_sub(1)
-            .and_then(|index| index.checked_mul(u64::from(plan.source_element.element_stride)))
-            .and_then(|offset| source.allocation.base.checked_add(offset))
-            .and_then(|base| base.checked_add(u64::from(source_component.physical_offset)))
-            .and_then(|address| address.checked_add(u64::from(source_component.component_size)))
-            .ok_or(RetainedOutputMapError::RetainedOutputDestinationAllocationRejected)?;
-        let destination_payload = destination
-            .base
-            .checked_add(destination_payload_offset)
-            .ok_or(RetainedOutputMapError::RetainedOutputDestinationAllocationRejected)?;
-        let destination_last = source
-            .length
-            .checked_sub(1)
-            .and_then(|index| index.checked_mul(u64::from(plan.destination_stride)))
-            .and_then(|offset| destination_payload.checked_add(offset))
-            .and_then(|base| {
-                base.checked_add(u64::from(
-                    plan.destination_managed_component.physical_offset,
-                ))
-            })
-            .and_then(|address| {
-                address.checked_add(u64::from(plan.destination_managed_component.component_size))
-            })
-            .ok_or(RetainedOutputMapError::RetainedOutputDestinationAllocationRejected)?;
-        if source_last > source_end || destination_last > destination_end {
-            return Err(RetainedOutputMapError::RetainedOutputDestinationAllocationRejected);
+        let final_index = source.length - 1;
+        for component in plan.source_element.components.iter() {
+            source
+                .allocation
+                .checked_component_address(
+                    final_index,
+                    component.physical_offset,
+                    component.component_size,
+                    component.required_alignment,
+                )
+                .map_err(|_| RetainedOutputMapError::RetainedOutputDestinationAllocationRejected)?;
         }
+        destination
+            .checked_component_address(
+                final_index,
+                plan.destination_function_component.offset,
+                target.layout().pointer_size,
+                plan.destination_function_component.alignment,
+            )
+            .map_err(|_| RetainedOutputMapError::RetainedOutputDestinationAllocationRejected)?;
+        destination
+            .checked_component_address(
+                final_index,
+                plan.destination_managed_component.physical_offset,
+                plan.destination_managed_component.component_size,
+                plan.destination_managed_component.required_alignment,
+            )
+            .map_err(|_| RetainedOutputMapError::RetainedOutputDestinationAllocationRejected)?;
     }
     Ok(())
 }
@@ -1054,7 +1064,7 @@ pub fn execute_legalized_retained_output_map(
             layout_fingerprint: plan.destination_layout_fingerprint,
             ownership_plan_fingerprint: Some(plan.destination_ownership_plan_fingerprint),
             drop_glue: Some(plan.destination_drop_glue),
-            allocation: prepared.destination_range,
+            allocation: prepared.destination_allocation_proof,
             values: ManagedMapDestinationValues::Managed(children.into_boxed_slice()),
             published: true,
         },
@@ -1298,8 +1308,8 @@ pub struct PreparedRetainedOutputAbortCleanup {
     prefix: u32,
     length: u32,
     releases: Box<[PreparedRetainedOutputAbortRelease]>,
-    source_range: VectorMapAllocationRange,
-    destination_range: VectorMapAllocationRange,
+    source_range: AddressRange,
+    destination_range: AddressRange,
 }
 
 /// Implements `impl:COLL-VECTOR-RETAINED-OUTPUT-ABORT-PREFLIGHT`.
@@ -1316,9 +1326,8 @@ pub fn prepare_retained_output_abort_cleanup(
     source_consumed_prefix: u32,
     destination_initialized_prefix: u32,
     retained_output_count: u32,
-    destination_range: VectorMapAllocationRange,
-    destination_payload_offset: u64,
-    target: &TargetDataLayout,
+    destination_allocation: &PublishedVectorAllocationProof,
+    target: &SelectedTarget,
 ) -> Result<PreparedRetainedOutputAbortCleanup, RetainedOutputMapError> {
     validate_retained_output_abort_plan(plan, abort)?;
     validate_legalized_retained_output_abort(plan, legalized)?;
@@ -1353,38 +1362,29 @@ pub fn prepare_retained_output_abort_cleanup(
     }
     source
         .allocation
-        .checked_end(target)
+        .validate_integrity(target)
         .map_err(|_| RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
-    let destination_end = destination_range
-        .checked_end(target)
+    destination_allocation
+        .validate_integrity(target)
         .map_err(|_| RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
-    let payload_base = destination_range
-        .base
-        .checked_add(destination_payload_offset)
-        .ok_or(RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
-    if payload_base > destination_end {
-        return Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed);
-    }
     let component = &abort.destination_managed_component;
     let mut releases = Vec::with_capacity(prefix as usize);
     for (index, child) in destination_prefix.iter().enumerate() {
         let index = index as u32;
-        let address = u64::from(index)
-            .checked_mul(u64::from(abort.destination_stride))
-            .and_then(|delta| payload_base.checked_add(delta))
-            .and_then(|base| base.checked_add(u64::from(component.physical_offset)))
-            .ok_or(RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
-        let end = address
-            .checked_add(u64::from(component.component_size))
-            .ok_or(RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
+        let address = destination_allocation
+            .checked_component_address(
+                u64::from(index),
+                component.physical_offset,
+                component.component_size,
+                component.required_alignment,
+            )
+            .map_err(|_| RetainedOutputMapError::RetainedOutputAbortPreflightFailed)?;
         if index >= prefix
-            || end > destination_end
             || component.semantic_path.as_ref() != [1]
             || component.machine_type != LirType::EnvironmentRef
             || component.ownership_class != OwnershipClass::Managed
-            || component.component_size != target.pointer_size
-            || component.required_alignment != target.pointer_alignment
-            || address % u64::from(component.required_alignment) != 0
+            || component.component_size != target.layout().pointer_size
+            || component.required_alignment != target.layout().pointer_alignment
             || component.drop_operation != abort.release_operation
         {
             return Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed);
@@ -1411,8 +1411,8 @@ pub fn prepare_retained_output_abort_cleanup(
         prefix,
         length,
         releases: releases.into_boxed_slice(),
-        source_range: source.allocation,
-        destination_range,
+        source_range: source.allocation.complete_allocation(),
+        destination_range: destination_allocation.complete_allocation(),
     })
 }
 
@@ -1448,7 +1448,7 @@ pub fn execute_retained_output_abort_cleanup(
         || prepared.length as u64 != source.length
         || prepared.prefix as usize != destination_prefix.len()
         || source.state != TrivialVectorAuthorityState::Mapping
-        || source.allocation != prepared.source_range
+        || source.allocation.complete_allocation() != prepared.source_range
     {
         return Err(RetainedOutputMapError::StalePreparedRetainedOutputAbort);
     }
@@ -1640,9 +1640,8 @@ pub fn execute_retained_output_map_with_preparation_failure(
         source_prefix,
         destination_initialized_prefix,
         retained_count,
-        prepared.destination_range,
-        prepared.destination_allocation.payload_offset,
-        target.layout(),
+        &prepared.destination_allocation_proof,
+        target,
     )?;
     let abort = execute_retained_output_abort_cleanup(
         abort_token,
@@ -1988,15 +1987,25 @@ mod tests {
         .unwrap()
     }
 
-    fn source(plan: &RetainedOutputMapPlan, length: usize) -> PublishedTrivialVectorAuthority {
+    fn source(
+        fixture: &Fixture,
+        plan: &RetainedOutputMapPlan,
+        length: usize,
+    ) -> PublishedTrivialVectorAuthority {
         PublishedTrivialVectorAuthority {
             vector_identity: plan.source_vector_identity,
             layout_fingerprint: plan.source_element.layout_fingerprint,
             length: length as u64,
-            allocation: VectorMapAllocationRange {
-                base: 0x1000,
-                size: 0x400,
-            },
+            allocation: PublishedVectorAllocationProof::new(
+                0x1000,
+                length as u64,
+                plan.source_element.element_size,
+                plan.source_element.element_stride,
+                plan.source_element.element_alignment,
+                &fixture.target,
+                u64::MAX,
+            )
+            .unwrap(),
             unique_owner: true,
             active_interior_borrows: 0,
             active_destructive_operations: 0,
@@ -2035,7 +2044,7 @@ mod tests {
         BorrowedFactoryProjection,
         RetainedOutputMapExecution,
     ) {
-        let mut source = source(plan, inputs.len());
+        let mut source = source(fixture, plan, inputs.len());
         let projection = projection(plan);
         let prepared = prepare_retained_output_map(
             &source,
@@ -2207,7 +2216,7 @@ mod tests {
     fn stable_retained_output_trace_excludes_local_borrow_ids_and_pointer_bits() {
         let fixture = fixture(0);
         let plan = plan(&fixture);
-        let mut first_source = source(&plan, 2);
+        let mut first_source = source(&fixture, &plan, 2);
         let first_projection = projection(&plan);
         let first_prepared = prepare_retained_output_map(
             &first_source,
@@ -2231,7 +2240,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut second_source = source(&plan, 2);
+        let mut second_source = source(&fixture, &plan, 2);
         second_source.version = 99;
         let mut second_projection = projection(&plan);
         second_projection.borrow_root = BorrowRoot::OwnedAtom(OwnershipAtomId::from_u32(99));
@@ -2281,7 +2290,7 @@ mod tests {
         let fixture = fixture(0);
         let plan = plan(&fixture);
         for mutation in 0..9 {
-            let mut source = source(&plan, 2);
+            let mut source = source(&fixture, &plan, 2);
             let mut projection = projection(&plan);
             let mut changed_plan = plan.clone();
             match mutation {
@@ -2404,7 +2413,7 @@ mod tests {
             Err(RetainedOutputMapError::InvalidRetainedOutputSchedule)
         );
 
-        let mut abstract_source = source(&plan, 2);
+        let mut abstract_source = source(&fixture, &plan, 2);
         let abstract_projection = projection(&plan);
         let abstract_prepared = prepare_retained_output_map(
             &abstract_source,
@@ -2427,7 +2436,7 @@ mod tests {
             &values,
         )
         .unwrap();
-        let mut lir_source = source(&plan, 2);
+        let mut lir_source = source(&fixture, &plan, 2);
         let lir_projection = projection(&plan);
         let lir_prepared = prepare_retained_output_map(
             &lir_source,
@@ -2503,7 +2512,7 @@ mod tests {
         BorrowedFactoryProjection,
         RetainedOutputInjectedFailureResult,
     ) {
-        let mut source = source(plan, 3);
+        let mut source = source(fixture, plan, 3);
         let projection = projection(plan);
         let prepared = prepare_retained_output_map(
             &source,
@@ -2595,7 +2604,7 @@ mod tests {
         PreparedRetainedOutputMap,
         Vec<ManagedDestinationChild>,
     ) {
-        let mut source = source(plan, 3);
+        let mut source = source(fixture, plan, 3);
         let projection = projection(plan);
         let prepared = prepare_retained_output_map(
             &source,
@@ -2643,9 +2652,8 @@ mod tests {
                 1,
                 1,
                 1,
-                prepared.destination_range,
-                prepared.destination_allocation.payload_offset,
-                fixture.target.layout(),
+                &prepared.destination_allocation_proof,
+                &fixture.target,
             ),
             Err(RetainedOutputMapError::InvalidRetainedOutputAbortSchedule)
         );
@@ -2664,9 +2672,8 @@ mod tests {
                     counts.0,
                     counts.1,
                     counts.2,
-                    prepared.destination_range,
-                    prepared.destination_allocation.payload_offset,
-                    fixture.target.layout(),
+                    &prepared.destination_allocation_proof,
+                    &fixture.target,
                 ),
                 Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed)
             );
@@ -2686,9 +2693,8 @@ mod tests {
                 1,
                 1,
                 1,
-                prepared.destination_range,
-                prepared.destination_allocation.payload_offset,
-                fixture.target.layout(),
+                &prepared.destination_allocation_proof,
+                &fixture.target,
             ),
             Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed)
         );
@@ -2709,17 +2715,12 @@ mod tests {
                 1,
                 1,
                 1,
-                prepared.destination_range,
-                prepared.destination_allocation.payload_offset,
-                fixture.target.layout(),
+                &prepared.destination_allocation_proof,
+                &fixture.target,
             ),
             Err(RetainedOutputMapError::RetainedOutputAbortPlanMismatch)
         );
 
-        let tiny_range = VectorMapAllocationRange {
-            base: prepared.destination_range.base,
-            size: prepared.destination_allocation.payload_offset,
-        };
         assert_eq!(
             prepare_retained_output_abort_cleanup(
                 &plan,
@@ -2732,9 +2733,8 @@ mod tests {
                 1,
                 1,
                 1,
-                tiny_range,
-                prepared.destination_allocation.payload_offset,
-                fixture.target.layout(),
+                &source.allocation,
+                &fixture.target,
             ),
             Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed)
         );
@@ -2760,9 +2760,8 @@ mod tests {
             2,
             2,
             2,
-            prepared.destination_range,
-            prepared.destination_allocation.payload_offset,
-            fixture.target.layout(),
+            &prepared.destination_allocation_proof,
+            &fixture.target,
         )
         .unwrap();
         children[1].cleanup_active = false;

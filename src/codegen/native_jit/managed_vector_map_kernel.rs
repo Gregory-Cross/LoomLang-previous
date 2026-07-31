@@ -5,11 +5,15 @@
 //! or dictionary. Every imported function has an exact target ABI signature
 //! and receives one invocation-local context pointer explicitly.
 
+use super::aligned_buffer::AlignedNativeBuffer;
 use super::{NativeJitError, NativeJitResult, target};
 use crate::compiler::optimizer_fingerprint::{StableCandidateFingerprint, StableHashWriter};
 use crate::compiler::target_layout::SelectedTarget;
-use crate::compiler::vector_element_layout::VectorElementLayout;
+use crate::compiler::vector_element_layout::{
+    PublishedVectorAllocationProof, VectorElementLayout, checked_vector_allocation,
+};
 use crate::compiler::vector_element_ownership::VectorElementOwnershipPlan;
+use crate::compiler::vector_map_consumed::validate_disjoint_live_allocation_proofs;
 use crate::compiler::vector_map_managed::{
     ManagedConsumedVectorMapPlan, ManagedMapDestinationPlan, ManagedMapLogicalAtomId,
     ManagedMapOwnershipEvent, ManagedMapperOwnershipContract, ManagedSourceMapper,
@@ -536,8 +540,10 @@ struct NativeObserverFaults {
 #[allow(dead_code)]
 struct NativeManagedMapInvocationBacking {
     records: Box<[MaybeUninit<NativeMapRecord>]>,
-    source_storage: Box<[u64]>,
-    destination_storage: Box<[u64]>,
+    source_storage: AlignedNativeBuffer,
+    destination_storage: AlignedNativeBuffer,
+    source_allocation_proof: PublishedVectorAllocationProof,
+    destination_allocation_proof: PublishedVectorAllocationProof,
     source_payload: *mut u8,
     destination_payload: *mut u8,
     source_owned: Box<[u8]>,
@@ -915,11 +921,62 @@ impl NativeManagedMapInvocationBacking {
         };
         let source_bytes = checked_payload_bytes(length, plan.source_layout.stride)?;
         let destination_bytes = checked_payload_bytes(length, plan.destination_layout.stride)?;
-        let mut source_storage = vec![0_u64; source_bytes.div_ceil(8).max(1)].into_boxed_slice();
-        let mut destination_storage =
-            vec![0_u64; destination_bytes.div_ceil(8).max(1)].into_boxed_slice();
-        let source_payload = source_storage.as_mut_ptr().cast::<u8>();
-        let destination_payload = destination_storage.as_mut_ptr().cast::<u8>();
+        let source_checked =
+            checked_vector_allocation(length as u64, &plan.source_layout, target.layout())
+                .map_err(|error| NativeJitError::InvalidInvocation(error.to_string()))?;
+        let destination_checked =
+            checked_vector_allocation(length as u64, &plan.destination_layout, target.layout())
+                .map_err(|error| NativeJitError::InvalidInvocation(error.to_string()))?;
+        debug_assert_eq!(source_checked.payload_bytes, source_bytes as u64);
+        debug_assert_eq!(destination_checked.payload_bytes, destination_bytes as u64);
+        let mut source_storage = AlignedNativeBuffer::new(
+            source_checked.allocation_bytes,
+            source_checked.allocation_alignment as u32,
+        )?;
+        let mut destination_storage = AlignedNativeBuffer::new(
+            destination_checked.allocation_bytes,
+            destination_checked.allocation_alignment as u32,
+        )?;
+        let source_allocation_base = source_storage.as_mut_ptr();
+        let destination_allocation_base = destination_storage.as_mut_ptr();
+        // SAFETY: the generic allocation planner proved these offsets lie
+        // inside their complete aligned allocations.
+        let source_payload =
+            unsafe { source_allocation_base.add(source_checked.payload_offset as usize) };
+        let destination_payload =
+            unsafe { destination_allocation_base.add(destination_checked.payload_offset as usize) };
+        let source_allocation_proof = PublishedVectorAllocationProof::new(
+            source_allocation_base as usize as u64,
+            length as u64,
+            plan.source_layout.size,
+            plan.source_layout.stride,
+            plan.source_layout.alignment,
+            target,
+            source_storage.logical_size() as u64,
+        )
+        .map_err(|error| NativeJitError::InvalidInvocation(error.to_string()))?;
+        let destination_allocation_proof = PublishedVectorAllocationProof::new(
+            destination_allocation_base as usize as u64,
+            length as u64,
+            plan.destination_layout.size,
+            plan.destination_layout.stride,
+            plan.destination_layout.alignment,
+            target,
+            destination_storage.logical_size() as u64,
+        )
+        .map_err(|error| NativeJitError::InvalidInvocation(error.to_string()))?;
+        validate_native_component_domains(&source_allocation_proof, &plan.source_layout, length)?;
+        validate_native_component_domains(
+            &destination_allocation_proof,
+            &plan.destination_layout,
+            length,
+        )?;
+        validate_disjoint_live_allocation_proofs(
+            &source_allocation_proof,
+            &destination_allocation_proof,
+            target,
+        )
+        .map_err(|error| NativeJitError::InvalidInvocation(error.to_string()))?;
         let mut source_owned = vec![0_u8; length].into_boxed_slice();
         let mut destination_owned = vec![0_u8; length].into_boxed_slice();
         let environment_slots = match plan.contract {
@@ -1000,6 +1057,8 @@ impl NativeManagedMapInvocationBacking {
             records,
             source_storage,
             destination_storage,
+            source_allocation_proof,
+            destination_allocation_proof,
             source_payload,
             destination_payload,
             source_owned,
@@ -1465,6 +1524,37 @@ fn checked_payload_bytes(length: usize, stride: u32) -> NativeJitResult<usize> {
     length
         .checked_mul(stride as usize)
         .ok_or_else(|| NativeJitError::InvalidInvocation("native map payload overflow".into()))
+}
+
+fn validate_native_component_domains(
+    proof: &PublishedVectorAllocationProof,
+    layout: &VectorElementLayout,
+    length: usize,
+) -> NativeJitResult<()> {
+    if length == 0 {
+        return Ok(());
+    }
+    let last = u64::try_from(length - 1).map_err(|_| {
+        NativeJitError::InvalidInvocation(
+            "native vector length is not representable by the allocation proof".into(),
+        )
+    })?;
+    for index in [0, last] {
+        for component in layout.components.iter() {
+            let width = match component.ty {
+                LirType::I64 | LirType::FunctionRef | LirType::EnvironmentRef => 8,
+                _ => {
+                    return Err(NativeJitError::UnsupportedValueShape(
+                        "native managed-map component lacks one exact supported width".into(),
+                    ));
+                }
+            };
+            proof
+                .checked_native_relative_offset(index, component.offset, width, component.alignment)
+                .map_err(|error| NativeJitError::InvalidInvocation(error.to_string()))?;
+        }
+    }
+    Ok(())
 }
 
 fn callable_components<'a>(
@@ -5130,14 +5220,13 @@ mod tests {
     use super::*;
     use crate::compiler::representation_classifier::RepresentationClassifier;
     use crate::compiler::vector_element_layout::{
-        VectorElementEvidence, derive_vector_element_layout,
+        PublishedVectorAllocationProof, VectorElementEvidence, derive_vector_element_layout,
     };
     use crate::compiler::vector_element_ownership::derive_vector_element_ownership_plan;
     use crate::compiler::vector_map_consumed::{
         PublishedTrivialVectorAuthority, TrivialVectorAuthorityState, TrivialVectorElementValue,
         TrivialVectorMapElementPlan, TrivialVectorMapMapper,
-        TrivialVectorMapperOperationalContract, VectorMapAllocationRange,
-        derive_consumed_vector_map_plan,
+        TrivialVectorMapperOperationalContract, derive_consumed_vector_map_plan,
     };
     use crate::compiler::vector_map_managed::{
         ManagedMapChildState, ManagedMapDestinationValues, ManagedMapSourceChild,
@@ -5360,6 +5449,7 @@ mod tests {
     }
 
     fn managed_source(
+        fixture: &Fixture,
         plan: &ManagedConsumedVectorMapPlan,
         pointer_bits: &[u64],
     ) -> PublishedManagedMapSource {
@@ -5367,10 +5457,16 @@ mod tests {
             vector_identity: plan.source_vector_identity,
             layout_fingerprint: plan.source_layout_fingerprint,
             ownership_plan_fingerprint: plan.source_ownership_plan_fingerprint,
-            allocation: VectorMapAllocationRange {
-                base: 0x1000,
-                size: 0x400,
-            },
+            allocation: PublishedVectorAllocationProof::new(
+                0x1000,
+                pointer_bits.len() as u64,
+                fixture.callable_layout.size,
+                plan.source_stride,
+                plan.source_alignment,
+                &fixture.target,
+                u64::MAX,
+            )
+            .unwrap(),
             children: pointer_bits
                 .iter()
                 .enumerate()
@@ -5392,6 +5488,7 @@ mod tests {
     }
 
     fn retained_source(
+        fixture: &Fixture,
         plan: &RetainedOutputMapPlan,
         length: usize,
     ) -> PublishedTrivialVectorAuthority {
@@ -5399,10 +5496,16 @@ mod tests {
             vector_identity: plan.source_vector_identity,
             layout_fingerprint: plan.source_element.layout_fingerprint,
             length: length as u64,
-            allocation: VectorMapAllocationRange {
-                base: 0x1000,
-                size: 0x400,
-            },
+            allocation: PublishedVectorAllocationProof::new(
+                0x1000,
+                length as u64,
+                fixture.i64_layout.size,
+                plan.source_element.element_stride,
+                plan.source_element.element_alignment,
+                &fixture.target,
+                u64::MAX,
+            )
+            .unwrap(),
             unique_owner: true,
             active_interior_borrows: 0,
             active_destructive_operations: 0,
@@ -5940,7 +6043,7 @@ mod tests {
             let pointers = [0xCAFE, 0xBEEF];
             let legal = legalize_managed_consumed_map(managed, pointers.len() as u32);
 
-            let mut abstract_source = managed_source(managed, &pointers);
+            let mut abstract_source = managed_source(&fixture, managed, &pointers);
             let abstract_prepared = prepare_managed_consumed_map(
                 &abstract_source,
                 managed,
@@ -5959,7 +6062,7 @@ mod tests {
             let abstract_trace =
                 canonical_managed_map_trace(managed, &abstract_execution.events, None).unwrap();
 
-            let mut lir_source = managed_source(managed, &pointers);
+            let mut lir_source = managed_source(&fixture, managed, &pointers);
             let lir_prepared = prepare_managed_consumed_map(
                 &lir_source,
                 managed,
@@ -6005,7 +6108,7 @@ mod tests {
             .collect::<Vec<_>>();
         let projection = retained_projection(retained, 0xCAFE_BABE);
 
-        let mut abstract_source = retained_source(retained, inputs.len());
+        let mut abstract_source = retained_source(&fixture, retained, inputs.len());
         let abstract_prepared = prepare_retained_output_map(
             &abstract_source,
             &projection,
@@ -6027,7 +6130,7 @@ mod tests {
             canonical_retained_output_map_trace(retained, &abstract_execution.events, false)
                 .unwrap();
 
-        let mut lir_source = retained_source(retained, inputs.len());
+        let mut lir_source = retained_source(&fixture, retained, inputs.len());
         let lir_prepared = prepare_retained_output_map(
             &lir_source,
             &projection,
@@ -6089,7 +6192,7 @@ mod tests {
             let pointers = [0xA, 0xB, 0xC];
             let kernel = compile_native_managed_map_kernel(&fixture.target, &native_plan).unwrap();
             for prefix in [0, 1, pointers.len() as u32] {
-                let mut source = managed_source(managed, &pointers);
+                let mut source = managed_source(&fixture, managed, &pointers);
                 let prepared = prepare_managed_consumed_map(
                     &source,
                     managed,
@@ -6137,7 +6240,7 @@ mod tests {
         let projection = retained_projection(retained, 0xD);
         let kernel = compile_native_managed_map_kernel(&fixture.target, &native_plan).unwrap();
         for prefix in [0, 1, inputs.len() as u32] {
-            let mut source = retained_source(retained, inputs.len());
+            let mut source = retained_source(&fixture, retained, inputs.len());
             let prepared = prepare_retained_output_map(
                 &source,
                 &projection,

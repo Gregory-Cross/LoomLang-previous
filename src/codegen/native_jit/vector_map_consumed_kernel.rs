@@ -1,9 +1,11 @@
+use super::aligned_buffer::AlignedNativeBuffer;
 use super::{NativeJitError, NativeJitResult, target};
 use crate::compiler::target_layout::SelectedTarget;
+use crate::compiler::vector_element_layout::PublishedVectorAllocationProof;
 use crate::compiler::vector_map_consumed::{
     ConsumedVectorMapEvent, ConsumedVectorMapPlan, TrivialVectorElementValue,
-    TrivialVectorMapMapper, VectorMapAllocationRange, checked_destination_map_allocation,
-    validate_disjoint_live_allocations,
+    TrivialVectorMapMapper, checked_destination_map_allocation,
+    validate_disjoint_live_allocation_proofs,
 };
 use cranelift_codegen::ir::{AbiParam, BlockArg, InstBuilder, MemFlagsData, UserFuncName, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
@@ -32,12 +34,12 @@ pub struct NativeConsumedVectorMapReport {
     pub values: Box<[TrivialVectorElementValue]>,
     pub events: Box<[ConsumedVectorMapEvent]>,
     pub allocations_are_distinct: bool,
-    destination_storage: Box<[u64]>,
+    destination_storage_bytes: usize,
 }
 
 impl NativeConsumedVectorMapReport {
     pub fn destination_storage_bytes(&self) -> usize {
-        self.destination_storage.len() * std::mem::size_of::<u64>()
+        self.destination_storage_bytes
     }
 }
 
@@ -61,12 +63,15 @@ impl NativeConsumedVectorMapKernel {
             self.plan.source_element.element_stride,
             "source",
         )?;
-        let destination_bytes = payload_bytes(
-            source.len(),
-            self.plan.destination_element.element_stride,
-            "destination",
-        )?;
-        let allocation = checked_destination_map_allocation(
+        let source_allocation = checked_destination_map_allocation(
+            source.len() as u64,
+            &self.plan.source_element,
+            self.target.layout(),
+            u64::MAX,
+            u64::MAX,
+        )
+        .map_err(|error| NativeJitError::InvalidInvocation(error.to_string()))?;
+        let destination_allocation = checked_destination_map_allocation(
             source.len() as u64,
             &self.plan.destination_element,
             self.target.layout(),
@@ -74,33 +79,59 @@ impl NativeConsumedVectorMapKernel {
             u64::MAX,
         )
         .map_err(|error| NativeJitError::InvalidInvocation(error.to_string()))?;
-        debug_assert_eq!(allocation.payload_bytes, destination_bytes as u64);
-        let mut source_words = vec![0_u64; source_bytes.div_ceil(8).max(1)];
-        let mut destination_words =
-            vec![0_u64; (allocation.allocation_size as usize).div_ceil(8).max(1)];
-        let source_base = source_words.as_mut_ptr().cast::<u8>();
-        let destination_allocation_base = destination_words.as_mut_ptr().cast::<u8>();
-        let destination_base =
-            unsafe { destination_allocation_base.add(allocation.payload_offset as usize) };
+        debug_assert_eq!(source_allocation.payload_bytes, source_bytes as u64);
+        let mut source_storage = AlignedNativeBuffer::new(
+            source_allocation.allocation_size,
+            source_allocation.allocation_alignment as u32,
+        )?;
+        let mut destination_storage = AlignedNativeBuffer::new(
+            destination_allocation.allocation_size,
+            destination_allocation.allocation_alignment as u32,
+        )?;
+        let source_allocation_base = source_storage.as_mut_ptr();
+        let destination_allocation_base = destination_storage.as_mut_ptr();
+        // SAFETY: both payload offsets were checked against their complete
+        // allocation sizes by the allocation planners above.
+        let source_base =
+            unsafe { source_allocation_base.add(source_allocation.payload_offset as usize) };
+        let destination_base = unsafe {
+            destination_allocation_base.add(destination_allocation.payload_offset as usize)
+        };
+        let source_proof = PublishedVectorAllocationProof::new(
+            source_allocation_base as usize as u64,
+            source.len() as u64,
+            self.plan.source_element.element_size,
+            self.plan.source_element.element_stride,
+            self.plan.source_element.element_alignment,
+            &self.target,
+            source_storage.logical_size() as u64,
+        )
+        .map_err(|error| NativeJitError::InvalidInvocation(error.to_string()))?;
+        let destination_proof = PublishedVectorAllocationProof::new(
+            destination_allocation_base as usize as u64,
+            source.len() as u64,
+            self.plan.destination_element.element_size,
+            self.plan.destination_element.element_stride,
+            self.plan.destination_element.element_alignment,
+            &self.target,
+            destination_storage.logical_size() as u64,
+        )
+        .map_err(|error| NativeJitError::InvalidInvocation(error.to_string()))?;
+        validate_trivial_component_domains(&source_proof, &self.plan.source_element, source.len())?;
+        validate_trivial_component_domains(
+            &destination_proof,
+            &self.plan.destination_element,
+            source.len(),
+        )?;
         encode_values(
             source,
             source_base,
             &self.plan.source_element.components,
             self.plan.source_element.element_stride,
         );
-        validate_disjoint_live_allocations(
-            VectorMapAllocationRange {
-                base: source_base as usize as u64,
-                size: source_bytes as u64,
-            },
-            VectorMapAllocationRange {
-                base: destination_allocation_base as usize as u64,
-                size: allocation.allocation_size,
-            },
-            self.target.layout(),
-        )
-        .map_err(|error| NativeJitError::InvalidInvocation(error.to_string()))?;
-        let allocations_are_distinct = source_base != destination_allocation_base;
+        validate_disjoint_live_allocation_proofs(&source_proof, &destination_proof, &self.target)
+            .map_err(|error| NativeJitError::InvalidInvocation(error.to_string()))?;
+        let allocations_are_distinct = source_allocation_base != destination_allocation_base;
 
         unsafe { (self.entry)(source_base, destination_base, source.len()) };
         let values = decode_values(
@@ -109,13 +140,18 @@ impl NativeConsumedVectorMapKernel {
             &self.plan.destination_element.components,
             self.plan.destination_element.element_stride,
         );
-        drop(source_words);
-        let events = semantic_events(&self.plan, source, &values, allocation.allocation_size);
+        drop(source_storage);
+        let events = semantic_events(
+            &self.plan,
+            source,
+            &values,
+            destination_allocation.allocation_size,
+        );
         Ok(NativeConsumedVectorMapReport {
             values,
             events,
             allocations_are_distinct,
-            destination_storage: destination_words.into_boxed_slice(),
+            destination_storage_bytes: destination_storage.logical_size(),
         })
     }
 
@@ -314,6 +350,34 @@ fn payload_bytes(length: usize, stride: u32, label: &str) -> NativeJitResult<usi
     length
         .checked_mul(stride as usize)
         .ok_or_else(|| NativeJitError::InvalidInvocation(format!("{label} payload overflow")))
+}
+
+fn validate_trivial_component_domains(
+    proof: &PublishedVectorAllocationProof,
+    element: &crate::compiler::vector_map_consumed::TrivialVectorMapElementPlan,
+    length: usize,
+) -> NativeJitResult<()> {
+    if length == 0 {
+        return Ok(());
+    }
+    let last = u64::try_from(length - 1).map_err(|_| {
+        NativeJitError::InvalidInvocation(
+            "native trivial-map length is not representable by its allocation proof".into(),
+        )
+    })?;
+    for index in [0, last] {
+        for component in element.components.iter() {
+            proof
+                .checked_native_relative_offset(
+                    index,
+                    component.physical_offset,
+                    component.component_size,
+                    component.required_alignment,
+                )
+                .map_err(|error| NativeJitError::InvalidInvocation(error.to_string()))?;
+        }
+    }
+    Ok(())
 }
 
 fn validate_values(

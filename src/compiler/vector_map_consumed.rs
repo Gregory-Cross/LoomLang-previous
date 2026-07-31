@@ -8,7 +8,8 @@ use crate::compiler::lowering_plan::RepresentationId;
 use crate::compiler::optimizer_fingerprint::StableCandidateFingerprint;
 use crate::compiler::target_layout::{SelectedTarget, TargetDataLayout};
 use crate::compiler::vector_element_layout::{
-    StableVectorElementLayoutFingerprint, VECTOR_RUNTIME_HEADER_BYTES, VectorElementLayout,
+    AddressRange, PublishedVectorAllocationProof, StableVectorElementLayoutFingerprint,
+    VECTOR_RUNTIME_HEADER_BYTES, VectorAllocationProofError, VectorElementLayout,
     VectorElementOwnershipProfile, lir_type_tag, maximum_safe_allocation_bytes,
 };
 use crate::lir::module::{OwnershipClass, RepresentationTable};
@@ -728,6 +729,28 @@ pub fn validate_disjoint_live_allocations(
     Err(ConsumedVectorMapError::VectorMapLiveAllocationOverlap)
 }
 
+pub fn validate_disjoint_live_allocation_proofs(
+    source: &PublishedVectorAllocationProof,
+    destination: &PublishedVectorAllocationProof,
+    target: &SelectedTarget,
+) -> Result<(), ConsumedVectorMapError> {
+    source
+        .validate_integrity(target)
+        .map_err(|_| ConsumedVectorMapError::AllocationRangeEndOverflow)?;
+    destination
+        .validate_integrity(target)
+        .map_err(|_| ConsumedVectorMapError::AllocationRangeEndOverflow)?;
+    let source = source.complete_allocation();
+    let destination = destination.complete_allocation();
+    if source.base() == destination.base() {
+        return Err(ConsumedVectorMapError::SourceDestinationAliasing);
+    }
+    if source.overlaps(destination) {
+        return Err(ConsumedVectorMapError::VectorMapLiveAllocationOverlap);
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrivialVectorAuthorityState {
     Published,
@@ -740,7 +763,7 @@ pub struct PublishedTrivialVectorAuthority {
     pub vector_identity: StableVectorMapCarrierIdentity,
     pub layout_fingerprint: StableVectorElementLayoutFingerprint,
     pub length: u64,
-    pub allocation: VectorMapAllocationRange,
+    pub allocation: PublishedVectorAllocationProof,
     pub unique_owner: bool,
     pub active_interior_borrows: u32,
     pub active_destructive_operations: u32,
@@ -769,7 +792,7 @@ pub struct PreparedConsumedVectorMap {
     source_version: u64,
     length: u64,
     destination_allocation: CheckedVectorMapAllocation,
-    destination_range: VectorMapAllocationRange,
+    destination_allocation_proof: PublishedVectorAllocationProof,
     terminal: bool,
 }
 
@@ -778,8 +801,12 @@ impl PreparedConsumedVectorMap {
         self.destination_allocation
     }
 
-    pub fn destination_range(&self) -> VectorMapAllocationRange {
-        self.destination_range
+    pub fn destination_allocation_proof(&self) -> &PublishedVectorAllocationProof {
+        &self.destination_allocation_proof
+    }
+
+    pub fn destination_range(&self) -> AddressRange {
+        self.destination_allocation_proof.complete_allocation()
     }
 
     pub fn abandon(
@@ -835,9 +862,17 @@ pub fn prepare_consumed_vector_map(
     }
     if source.vector_identity != plan.source_vector_identity
         || source.layout_fingerprint != plan.source_element.layout_fingerprint
+        || source.length != source.allocation.length()
+        || source.allocation.element_size() != plan.source_element.element_size
+        || source.allocation.element_stride() != plan.source_element.element_stride
+        || source.allocation.payload_alignment() != plan.source_element.element_alignment
     {
         return Err(ConsumedVectorMapError::SourceLayoutMismatch);
     }
+    source
+        .allocation
+        .validate_integrity(target)
+        .map_err(|_| ConsumedVectorMapError::SourceLayoutMismatch)?;
     let destination_allocation = checked_destination_map_allocation(
         source.length,
         &plan.destination_element,
@@ -845,20 +880,53 @@ pub fn prepare_consumed_vector_map(
         allocator_maximum_object_size,
         prefix_capacity,
     )?;
-    let destination_range = VectorMapAllocationRange {
-        base: destination_base,
-        size: destination_allocation.allocation_size,
-    };
-    validate_disjoint_live_allocations(source.allocation, destination_range, target.layout())?;
+    let destination_allocation_proof = PublishedVectorAllocationProof::new(
+        destination_base,
+        source.length,
+        plan.destination_element.element_size,
+        plan.destination_element.element_stride,
+        plan.destination_element.element_alignment,
+        target,
+        allocator_maximum_object_size,
+    )
+    .map_err(map_allocation_proof_error)?;
+    validate_disjoint_live_allocation_proofs(
+        &source.allocation,
+        &destination_allocation_proof,
+        target,
+    )?;
     Ok(PreparedConsumedVectorMap {
         plan: plan.stable_fingerprint,
         source_vector: source.vector_identity,
         source_version: source.version,
         length: source.length,
         destination_allocation,
-        destination_range,
+        destination_allocation_proof,
         terminal: false,
     })
+}
+
+fn map_allocation_proof_error(error: VectorAllocationProofError) -> ConsumedVectorMapError {
+    match error {
+        VectorAllocationProofError::PayloadSizeOverflow => {
+            ConsumedVectorMapError::DestinationPayloadSizeOverflow
+        }
+        VectorAllocationProofError::PayloadOffsetOverflow => {
+            ConsumedVectorMapError::DestinationPayloadOffsetOverflow
+        }
+        VectorAllocationProofError::AllocationSizeOverflow
+        | VectorAllocationProofError::AddressRangeEndOverflow => {
+            ConsumedVectorMapError::DestinationAllocationSizeOverflow
+        }
+        VectorAllocationProofError::TargetLimitExceeded
+        | VectorAllocationProofError::NativeOffsetNotRepresentable => {
+            ConsumedVectorMapError::DestinationAllocationExceedsTargetLimit
+        }
+        VectorAllocationProofError::AllocatorLimitExceeded => {
+            ConsumedVectorMapError::DestinationAllocationExceedsAllocatorLimit
+        }
+        _ => ConsumedVectorMapError::UnsupportedTrivialDirectElement,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1098,7 +1166,7 @@ pub fn commit_consumed_vector_map(
             vector_identity: plan.destination_vector_identity,
             layout_fingerprint: plan.destination_element.layout_fingerprint,
             length: prepared.length,
-            allocation: prepared.destination_range,
+            allocation: prepared.destination_allocation_proof,
             unique_owner: true,
             active_interior_borrows: 0,
             active_destructive_operations: 0,
@@ -1235,6 +1303,7 @@ mod tests {
     }
 
     fn published_source(
+        target: &SelectedTarget,
         plan: &ConsumedVectorMapPlan,
         length: u64,
     ) -> PublishedTrivialVectorAuthority {
@@ -1242,10 +1311,16 @@ mod tests {
             vector_identity: plan.source_vector_identity,
             layout_fingerprint: plan.source_element.layout_fingerprint,
             length,
-            allocation: VectorMapAllocationRange {
-                base: 0x1000,
-                size: 0x200,
-            },
+            allocation: PublishedVectorAllocationProof::new(
+                0x1000,
+                length,
+                plan.source_element.element_size,
+                plan.source_element.element_stride,
+                plan.source_element.element_alignment,
+                target,
+                u64::MAX,
+            )
+            .unwrap(),
             unique_owner: true,
             active_interior_borrows: 0,
             active_destructive_operations: 0,
@@ -1487,7 +1562,7 @@ mod tests {
             &fixture.i64_layout,
             TrivialVectorMapMapper::PairI64Sum,
         );
-        let source = published_source(&plan, 3);
+        let source = published_source(&fixture.target, &plan, 3);
         let prepared = prepare_consumed_vector_map(
             &source,
             &plan,
@@ -1497,7 +1572,10 @@ mod tests {
             u32::MAX.into(),
         )
         .unwrap();
-        assert_ne!(source.allocation.base, prepared.destination_range().base);
+        assert_ne!(
+            source.allocation.complete_allocation().base(),
+            prepared.destination_range().base()
+        );
         prepared.abandon(&source).unwrap();
         assert_eq!(source.state, TrivialVectorAuthorityState::Published);
         source.observe().unwrap();
@@ -1513,7 +1591,7 @@ mod tests {
             TrivialVectorMapMapper::I64DuplicateIncrement,
         );
         for mutate in 0..5 {
-            let mut source = published_source(&plan, 2);
+            let mut source = published_source(&fixture.target, &plan, 2);
             match mutate {
                 0 => source.state = TrivialVectorAuthorityState::Destroyed,
                 1 => source.unique_owner = false,
@@ -1713,7 +1791,7 @@ mod tests {
             TrivialVectorMapMapper::I64DuplicateIncrement,
         );
         let values = matrix_values(plan.mapper);
-        let mut source = published_source(&plan, values.len() as u64);
+        let mut source = published_source(&fixture.target, &plan, values.len() as u64);
         let prepared = prepare_consumed_vector_map(
             &source,
             &plan,

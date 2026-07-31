@@ -118,7 +118,12 @@ impl NativeDeclarations {
             if !compilable(function.origin) {
                 continue;
             }
-            let native_abi = abi::function_abi(module, function_id, &function.physical_abi)?;
+            let native_abi = abi::function_abi(
+                module,
+                function_id,
+                &function.physical_abi,
+                &source.selected_target,
+            )?;
             declarations.functions[function_id] =
                 Some(module.declare_function(&name, Linkage::Local, &native_abi.signature)?);
             declarations.abis[function_id] = Some(native_abi);

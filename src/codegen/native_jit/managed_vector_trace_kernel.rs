@@ -5,6 +5,7 @@
 //! unwinding. Raw environment bits are diagnostic inputs only: stable logical
 //! ownership identities come from the source program's semantic atoms.
 
+use super::aligned_buffer::AlignedNativeBuffer;
 use super::{NativeJitError, NativeJitResult, target};
 #[cfg(test)]
 use crate::compiler::managed_vector_trace::compare_managed_vector_semantic_traces;
@@ -17,7 +18,9 @@ use crate::compiler::managed_vector_trace::{
     validate_managed_vector_physical_accesses, verify_managed_vector_ownership_trace,
 };
 use crate::compiler::target_layout::SelectedTarget;
-use crate::compiler::vector_element_layout::VectorElementLayout;
+use crate::compiler::vector_element_layout::{
+    PublishedVectorAllocationProof, VectorElementLayout, checked_vector_allocation,
+};
 use crate::compiler::vector_element_ownership::{
     ManagedElementDropOperationIdentity, ManagedElementRetainOperationIdentity,
     VectorElementDropGlueIdentity, VectorElementOwnershipPlan,
@@ -165,6 +168,7 @@ pub struct NativeManagedVectorTraceKernel {
     source: ManagedVectorLifecycleProgram,
     legalized: LegalizedManagedVectorProgram,
     layout: VectorElementLayout,
+    target: SelectedTarget,
     ownership_plan: VectorElementOwnershipPlan,
     representations: RepresentationTable,
     contract: ManagedVectorLifecycleContract,
@@ -199,10 +203,11 @@ impl NativeManagedVectorTraceKernel {
         let mut backing = NativeInvocationBacking::new(
             &self.source,
             &self.legalized,
-            self.layout.stride,
+            &self.layout,
+            &self.target,
             faults,
         )?;
-        let status = unsafe { (self.entry)(&mut backing.context, backing.payload.as_mut_ptr()) };
+        let status = unsafe { (self.entry)(&mut backing.context, backing.payload) };
         if status != 0 {
             return Err(NativeJitError::ManagedVectorTraceObserver(format!(
                 "native kernel returned status {status}"
@@ -226,10 +231,12 @@ impl Drop for NativeManagedVectorTraceKernel {
     }
 }
 
-#[allow(dead_code)] // Box fields keep every raw callback pointer alive and stable.
+#[allow(dead_code)] // Owned fields keep every raw callback pointer alive and stable.
 struct NativeInvocationBacking {
     records: Box<[MaybeUninit<NativeTraceRecord>]>,
-    payload: Box<[u8]>,
+    allocation: AlignedNativeBuffer,
+    allocation_proof: PublishedVectorAllocationProof,
+    payload: *mut u8,
     source_owned: Box<[u8]>,
     vector_owned: Box<[u8]>,
     element_environment_slots: Box<[u32]>,
@@ -247,7 +254,8 @@ impl NativeInvocationBacking {
     fn new(
         source: &ManagedVectorLifecycleProgram,
         legalized: &LegalizedManagedVectorProgram,
-        element_stride: u32,
+        layout: &VectorElementLayout,
+        target: &SelectedTarget,
         faults: NativeObserverFaults,
     ) -> NativeJitResult<Self> {
         let element_count = usize::try_from(source.element_count).map_err(|_| {
@@ -286,12 +294,27 @@ impl NativeInvocationBacking {
             &mut environment_refcounts,
             &mut environment_pointer_bits,
         )?;
-        let payload_size = element_count
-            .checked_mul(usize::try_from(element_stride).map_err(|_| {
-                NativeJitError::InvalidInvocation("element stride exceeds host usize".into())
-            })?)
-            .ok_or_else(|| NativeJitError::InvalidInvocation("payload size overflow".into()))?;
-        let payload = vec![0_u8; payload_size].into_boxed_slice();
+        let checked = checked_vector_allocation(element_count as u64, layout, target.layout())
+            .map_err(|error| NativeJitError::InvalidInvocation(error.to_string()))?;
+        let mut allocation = AlignedNativeBuffer::new(
+            checked.allocation_bytes,
+            checked.allocation_alignment as u32,
+        )?;
+        let allocation_base = allocation.as_mut_ptr();
+        let allocation_proof = PublishedVectorAllocationProof::new(
+            allocation_base as usize as u64,
+            element_count as u64,
+            layout.size,
+            layout.stride,
+            layout.alignment,
+            target,
+            allocation.logical_size() as u64,
+        )
+        .map_err(|error| NativeJitError::InvalidInvocation(error.to_string()))?;
+        validate_native_trace_component_domains(&allocation_proof, layout, element_count)?;
+        // SAFETY: the checked allocation planner and retained proof establish
+        // that this offset lies inside the complete aligned allocation.
+        let payload = unsafe { allocation_base.add(checked.payload_offset as usize) };
         let context = NativeManagedVectorCallbackContext {
             records: records.as_mut_ptr(),
             record_capacity,
@@ -322,6 +345,8 @@ impl NativeInvocationBacking {
         };
         Ok(Self {
             records,
+            allocation,
+            allocation_proof,
             payload,
             source_owned,
             vector_owned,
@@ -412,6 +437,37 @@ impl NativeInvocationBacking {
         }
         Ok(())
     }
+}
+
+fn validate_native_trace_component_domains(
+    proof: &PublishedVectorAllocationProof,
+    layout: &VectorElementLayout,
+    element_count: usize,
+) -> NativeJitResult<()> {
+    if element_count == 0 {
+        return Ok(());
+    }
+    let last = u64::try_from(element_count - 1).map_err(|_| {
+        NativeJitError::InvalidInvocation(
+            "native lifecycle length is not representable by its allocation proof".into(),
+        )
+    })?;
+    for index in [0, last] {
+        for component in layout.components.iter() {
+            let width = match component.ty {
+                LirType::FunctionRef | LirType::EnvironmentRef => 8,
+                _ => {
+                    return Err(NativeJitError::UnsupportedValueShape(
+                        "native lifecycle component lacks one exact supported width".into(),
+                    ));
+                }
+            };
+            proof
+                .checked_native_relative_offset(index, component.offset, width, component.alignment)
+                .map_err(|error| NativeJitError::InvalidInvocation(error.to_string()))?;
+        }
+    }
+    Ok(())
 }
 
 fn max_borrow_count(source: &ManagedVectorLifecycleProgram) -> NativeJitResult<usize> {
@@ -1149,6 +1205,7 @@ pub fn compile_managed_vector_trace_kernel(
         source: source.clone(),
         legalized: legalized.clone(),
         layout: layout.clone(),
+        target: target_layout.clone(),
         ownership_plan: ownership_plan.clone(),
         representations: representations.clone(),
         contract,
@@ -2157,12 +2214,12 @@ mod tests {
             let mut backing = NativeInvocationBacking::new(
                 &kernel.source,
                 &kernel.legalized,
-                kernel.layout.stride,
+                &kernel.layout,
+                &kernel.target,
                 faults,
             )
             .unwrap();
-            let status =
-                unsafe { (kernel.entry)(&mut backing.context, backing.payload.as_mut_ptr()) };
+            let status = unsafe { (kernel.entry)(&mut backing.context, backing.payload) };
             assert_eq!(status, 0);
             assert_ne!(backing.context.flags, 0);
             assert_eq!(backing.context.destroyed, 1);
@@ -2177,6 +2234,35 @@ mod tests {
             );
         }
         assert!(kernel.run().is_ok());
+    }
+
+    #[test]
+    fn native_payload_storage_satisfies_classifier_alignment() {
+        let fixture = fixture(0);
+        let (_, _, kernel) = compile_scenario(
+            &fixture,
+            ManagedVectorLifecycleScenario::PrincipalFullLifecycle,
+        );
+        let mut backing = NativeInvocationBacking::new(
+            &kernel.source,
+            &kernel.legalized,
+            &kernel.layout,
+            &kernel.target,
+            NativeObserverFaults::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            backing.payload as usize % kernel.layout.alignment as usize,
+            0
+        );
+        assert_eq!(
+            backing.payload as usize as u64,
+            backing.allocation_proof.payload().base()
+        );
+        assert_eq!(
+            backing.allocation_proof.complete_allocation().base(),
+            backing.allocation.as_mut_ptr() as usize as u64
+        );
     }
 
     #[test]
