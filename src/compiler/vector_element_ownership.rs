@@ -4,13 +4,16 @@
 //! store, drop loop, or native code. Existing provenance and heap-prefix
 //! authorities are borrowed for validation rather than duplicated here.
 
+use crate::compiler::canonical_identity::{
+    digest_canonical_bytes, encode_bytes, encode_fingerprint, encode_len,
+};
 use crate::compiler::heap_traversal::{
     AtomicTraversalElement, HeapTraversalCapabilityError, HeapTraversalConstruction,
     HeapTraversalDestinationState, InitializedPrefixId, NormalizedTraversalEvent,
     RawInitializationDebugPolicy, RawTraversalDestinationId, TraversalDescriptor,
     TraversalDescriptorId, TraversalElementOwnershipAction,
 };
-use crate::compiler::optimizer_fingerprint::{StableCandidateFingerprint, StableHashWriter};
+use crate::compiler::optimizer_fingerprint::StableCandidateFingerprint;
 use crate::compiler::target_layout::TargetDataLayout;
 use crate::compiler::vector_element_layout::{
     CheckedVectorAllocation, StableVectorElementLayoutFingerprint, VECTOR_RUNTIME_HEADER_BYTES,
@@ -30,6 +33,8 @@ use std::sync::Arc;
 
 pub const VECTOR_ELEMENT_OWNERSHIP_PLAN_SCHEMA_VERSION: u32 = 1;
 pub const VECTOR_ELEMENT_DROP_GLUE_SCHEMA_VERSION: u32 = 1;
+const VECTOR_ELEMENT_OWNERSHIP_PLAN_IDENTITY_DOMAIN: &str = "loom.vector.element-ownership-plan.v1";
+const VECTOR_ELEMENT_DROP_GLUE_IDENTITY_DOMAIN: &str = "loom.vector.element-drop-glue.v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct StableVectorElementOwnershipPlanFingerprint(pub StableCandidateFingerprint);
@@ -61,6 +66,7 @@ pub struct ManagedElementComponentPlan {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VectorElementOwnershipPlan {
     pub element_layout_fingerprint: StableVectorElementLayoutFingerprint,
+    element_layout_canonical_encoding: Box<[u8]>,
     pub managed_components: Box<[ManagedElementComponentPlan]>,
     pub drop_glue: VectorElementDropGlueIdentity,
     pub transfer_protocol: VectorElementTransferProtocol,
@@ -88,6 +94,10 @@ pub enum VectorElementOwnershipPlanError {
     ManagedComponentStrideMisaligned,
     #[error("a stable ownership-plan fingerprint was reused for unequal canonical bytes")]
     FingerprintCollision,
+    #[error("the ownership plan no longer matches its canonical stable identity")]
+    CorruptStableIdentity,
+    #[error("the ownership plan does not match the supplied element layout")]
+    ElementLayoutIdentityMismatch,
 }
 
 #[derive(Default)]
@@ -107,10 +117,59 @@ impl VectorElementOwnershipPlanCache {
             }
             return Ok(Arc::clone(existing));
         }
+        plan.validate_stable_identity()?;
         let fingerprint = plan.stable_fingerprint;
         let plan = Arc::new(plan);
         self.published.insert(fingerprint, Arc::clone(&plan));
         Ok(plan)
+    }
+}
+
+impl VectorElementOwnershipPlan {
+    pub fn element_layout_canonical_encoding(&self) -> &[u8] {
+        &self.element_layout_canonical_encoding
+    }
+
+    pub fn canonical_encoding(&self) -> &[u8] {
+        &self.canonical_encoding
+    }
+
+    pub fn stable_fingerprint(&self) -> StableVectorElementOwnershipPlanFingerprint {
+        self.stable_fingerprint
+    }
+
+    pub fn validate_stable_identity(&self) -> Result<(), VectorElementOwnershipPlanError> {
+        let expected = digest_canonical_bytes(
+            VECTOR_ELEMENT_OWNERSHIP_PLAN_IDENTITY_DOMAIN,
+            &self.canonical_encoding,
+        );
+        if expected != self.stable_fingerprint.0 {
+            return Err(VectorElementOwnershipPlanError::CorruptStableIdentity);
+        }
+        Ok(())
+    }
+
+    pub fn validate_integrity(
+        &self,
+        layout: &VectorElementLayout,
+        representations: &RepresentationTable,
+    ) -> Result<(), VectorElementOwnershipPlanError> {
+        self.validate_stable_identity()?;
+        layout
+            .validate_stable_identity()
+            .map_err(|_| VectorElementOwnershipPlanError::ElementLayoutIdentityMismatch)?;
+        if self.element_layout_fingerprint != layout.stable_fingerprint
+            || self.element_layout_canonical_encoding.as_ref() != layout.canonical_encoding.as_ref()
+        {
+            return Err(VectorElementOwnershipPlanError::ElementLayoutIdentityMismatch);
+        }
+        let rebuilt = derive_vector_element_ownership_plan(layout, representations)?;
+        if self.canonical_encoding != rebuilt.canonical_encoding
+            || self.stable_fingerprint != rebuilt.stable_fingerprint
+        {
+            return Err(VectorElementOwnershipPlanError::CorruptStableIdentity);
+        }
+        Ok(())
     }
 }
 
@@ -180,20 +239,26 @@ pub fn derive_vector_element_ownership_plan(
         return Err(VectorElementOwnershipPlanError::ManagedComponentCountNotSupported);
     }
     managed_components.sort_by(|left, right| left.semantic_path.cmp(&right.semantic_path));
-    let drop_glue = fingerprint_drop_glue(layout.stable_fingerprint, &managed_components);
+    let drop_glue = fingerprint_drop_glue(
+        layout.stable_fingerprint,
+        &layout.canonical_encoding,
+        &managed_components,
+    );
     let transfer_protocol = VectorElementTransferProtocol::AtomicInitializedPrefixV1;
     let canonical_encoding = encode_ownership_plan(
         layout.stable_fingerprint,
+        &layout.canonical_encoding,
         &managed_components,
         drop_glue,
         transfer_protocol,
     );
-    let stable_fingerprint = StableVectorElementOwnershipPlanFingerprint(fingerprint_bytes(
-        "loom.vector.element-ownership-plan.v1",
+    let stable_fingerprint = StableVectorElementOwnershipPlanFingerprint(digest_canonical_bytes(
+        VECTOR_ELEMENT_OWNERSHIP_PLAN_IDENTITY_DOMAIN,
         &canonical_encoding,
     ));
     Ok(VectorElementOwnershipPlan {
         element_layout_fingerprint: layout.stable_fingerprint,
+        element_layout_canonical_encoding: layout.canonical_encoding.clone(),
         managed_components: managed_components.into_boxed_slice(),
         drop_glue,
         transfer_protocol,
@@ -204,31 +269,35 @@ pub fn derive_vector_element_ownership_plan(
 
 fn fingerprint_drop_glue(
     layout: StableVectorElementLayoutFingerprint,
+    layout_canonical_encoding: &[u8],
     managed_components: &[ManagedElementComponentPlan],
 ) -> VectorElementDropGlueIdentity {
     let mut bytes = Vec::new();
     push_u32(&mut bytes, VECTOR_ELEMENT_DROP_GLUE_SCHEMA_VERSION);
-    push_fingerprint(&mut bytes, layout.0);
-    push_u64(&mut bytes, managed_components.len() as u64);
+    encode_fingerprint(&mut bytes, layout.0);
+    encode_bytes(&mut bytes, layout_canonical_encoding);
+    encode_len(&mut bytes, managed_components.len());
     for component in managed_components {
         encode_managed_component(&mut bytes, component);
     }
-    VectorElementDropGlueIdentity(fingerprint_bytes(
-        "loom.vector.element-drop-glue.v1",
+    VectorElementDropGlueIdentity(digest_canonical_bytes(
+        VECTOR_ELEMENT_DROP_GLUE_IDENTITY_DOMAIN,
         &bytes,
     ))
 }
 
 fn encode_ownership_plan(
     layout: StableVectorElementLayoutFingerprint,
+    layout_canonical_encoding: &[u8],
     managed_components: &[ManagedElementComponentPlan],
     drop_glue: VectorElementDropGlueIdentity,
     transfer: VectorElementTransferProtocol,
 ) -> Box<[u8]> {
     let mut bytes = Vec::new();
     push_u32(&mut bytes, VECTOR_ELEMENT_OWNERSHIP_PLAN_SCHEMA_VERSION);
-    push_fingerprint(&mut bytes, layout.0);
-    push_u64(&mut bytes, managed_components.len() as u64);
+    encode_fingerprint(&mut bytes, layout.0);
+    encode_bytes(&mut bytes, layout_canonical_encoding);
+    encode_len(&mut bytes, managed_components.len());
     for component in managed_components {
         encode_managed_component(&mut bytes, component);
     }
@@ -258,15 +327,6 @@ fn encode_managed_component(bytes: &mut Vec<u8>, component: &ManagedElementCompo
     });
 }
 
-fn fingerprint_bytes(domain: &str, bytes: &[u8]) -> StableCandidateFingerprint {
-    let mut writer = StableHashWriter::new(domain);
-    writer.write_len(bytes.len());
-    for byte in bytes {
-        writer.write_u8(*byte);
-    }
-    writer.finish()
-}
-
 fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
@@ -279,6 +339,10 @@ fn push_fingerprint(bytes: &mut Vec<u8>, fingerprint: StableCandidateFingerprint
     for lane in fingerprint.0 {
         push_u64(bytes, lane);
     }
+}
+
+fn fingerprint_bytes(domain: &'static str, bytes: &[u8]) -> StableCandidateFingerprint {
+    digest_canonical_bytes(domain, bytes)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -3380,6 +3444,14 @@ mod tests {
             first.plan.managed_components,
             second.plan.managed_components
         );
+
+        let mut cache = crate::compiler::vector_element_layout::VectorElementLayoutCache::default();
+        let cold = cache.intern(first.layout).unwrap();
+        let warm = cache.intern(second.layout).unwrap();
+        assert!(
+            Arc::ptr_eq(&cold, &warm),
+            "local arena IDs must not participate in stable layout interning"
+        );
     }
 
     #[test]
@@ -3394,6 +3466,31 @@ mod tests {
         assert_eq!(
             cache.intern(collision).unwrap_err(),
             VectorElementOwnershipPlanError::FingerprintCollision
+        );
+    }
+
+    #[test]
+    fn plan_integrity_reconstructs_nested_layout_identity() {
+        let fixture = callable_fixture(0);
+        assert_eq!(
+            fixture
+                .plan
+                .validate_integrity(&fixture.layout, &fixture.representations),
+            Ok(())
+        );
+
+        let mut corrupt = fixture.plan.clone();
+        corrupt.element_layout_canonical_encoding[0] ^= 1;
+        assert_eq!(
+            corrupt.validate_integrity(&fixture.layout, &fixture.representations),
+            Err(VectorElementOwnershipPlanError::ElementLayoutIdentityMismatch)
+        );
+
+        let mut corrupt = fixture.plan;
+        corrupt.canonical_encoding[0] ^= 1;
+        assert_eq!(
+            corrupt.validate_integrity(&fixture.layout, &fixture.representations),
+            Err(VectorElementOwnershipPlanError::CorruptStableIdentity)
         );
     }
 

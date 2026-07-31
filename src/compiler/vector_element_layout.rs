@@ -4,10 +4,11 @@
 //! types are Rust implementation plans for one already-classified concrete
 //! representation; they are not a Loom type ontology.
 
-use crate::compiler::lowering_plan::{PassingMode, RepresentationId};
-use crate::compiler::optimizer_fingerprint::{
-    StableCandidateFingerprint, StableHashWriter, fingerprint_structure,
+use crate::compiler::canonical_identity::{
+    CanonicalIdentity, digest_canonical_bytes, encode_bytes, encode_fingerprint, encode_len,
 };
+use crate::compiler::lowering_plan::{PassingMode, RepresentationId};
+use crate::compiler::optimizer_fingerprint::{StableCandidateFingerprint, fingerprint_structure};
 use crate::compiler::target_layout::{SelectedTarget, TargetDataLayout};
 use crate::lir::ids::LirFunctionId;
 use crate::lir::module::{OwnershipClass, RepresentationMemoryComponent, RepresentationTable};
@@ -18,7 +19,8 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-pub const VECTOR_ELEMENT_LAYOUT_SCHEMA_VERSION: u32 = 2;
+pub const VECTOR_ELEMENT_LAYOUT_SCHEMA_VERSION: u32 = 3;
+const VECTOR_ELEMENT_LAYOUT_IDENTITY_DOMAIN: &str = "loom.vector.element-layout.v3";
 pub const VECTOR_RUNTIME_HEADER_BYTES: u64 = 56;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
@@ -74,6 +76,8 @@ pub enum VectorElementLayoutError {
     UnsupportedTargetAddressWidth,
     #[error("a stable layout fingerprint was reused for different layout content")]
     FingerprintCollision,
+    #[error("the stored stable layout identity no longer matches its canonical bytes")]
+    CorruptStableIdentity,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,11 +106,12 @@ impl VectorElementLayoutCache {
         layout: VectorElementLayout,
     ) -> Result<Arc<VectorElementLayout>, VectorElementLayoutError> {
         if let Some(existing) = self.published.get(&layout.stable_fingerprint) {
-            if existing.as_ref() != &layout {
+            if existing.canonical_encoding != layout.canonical_encoding {
                 return Err(VectorElementLayoutError::FingerprintCollision);
             }
             return Ok(Arc::clone(existing));
         }
+        layout.validate_stable_identity()?;
         let fingerprint = layout.stable_fingerprint;
         let layout = Arc::new(layout);
         self.published.insert(fingerprint, Arc::clone(&layout));
@@ -119,6 +124,65 @@ impl VectorElementLayoutCache {
 
     pub fn is_empty(&self) -> bool {
         self.published.is_empty()
+    }
+}
+
+impl VectorElementLayout {
+    pub fn canonical_encoding(&self) -> &[u8] {
+        &self.canonical_encoding
+    }
+
+    pub fn stable_fingerprint(&self) -> StableVectorElementLayoutFingerprint {
+        self.stable_fingerprint
+    }
+
+    pub fn validate_stable_identity(&self) -> Result<(), VectorElementLayoutError> {
+        let expected = digest_canonical_bytes(
+            VECTOR_ELEMENT_LAYOUT_IDENTITY_DOMAIN,
+            &self.canonical_encoding,
+        );
+        if expected != self.stable_fingerprint.0 {
+            return Err(VectorElementLayoutError::CorruptStableIdentity);
+        }
+        Ok(())
+    }
+
+    pub fn validate_integrity(
+        &self,
+        structures: &StructureGraph,
+        representations: &RepresentationTable,
+        target: &SelectedTarget,
+    ) -> Result<(), VectorElementLayoutError> {
+        self.validate_stable_identity()?;
+        target
+            .validate_integrity()
+            .map_err(|_| VectorElementLayoutError::InvalidComponentPlan)?;
+        let classified = representations
+            .get(self.representation)
+            .ok_or(VectorElementLayoutError::MissingRepresentation)?;
+        if classified.size != self.size
+            || classified.alignment != self.alignment
+            || checked_align_up_u32(self.size, self.alignment)? != self.stride
+        {
+            return Err(VectorElementLayoutError::InvalidComponentPlan);
+        }
+        validate_direct_components(&self.components, representations, self.size)?;
+        let (fingerprint, canonical) = fingerprint_element_layout(
+            self.semantic_structure,
+            structures,
+            self.size,
+            self.alignment,
+            self.stride,
+            &self.components,
+            representations,
+            &self.ownership,
+            self.drop_glue,
+            target,
+        );
+        if fingerprint != self.stable_fingerprint || canonical != self.canonical_encoding {
+            return Err(VectorElementLayoutError::CorruptStableIdentity);
+        }
+        Ok(())
     }
 }
 
@@ -249,74 +313,64 @@ fn fingerprint_element_layout(
     drop_glue: Option<LirFunctionId>,
     target: &SelectedTarget,
 ) -> (StableVectorElementLayoutFingerprint, Box<[u8]>) {
-    let mut writer = StableHashWriter::new("loom.vector.element-layout.v2");
     let mut canonical = Vec::new();
-    canonical_write_u32(
-        &mut canonical,
-        &mut writer,
-        VECTOR_ELEMENT_LAYOUT_SCHEMA_VERSION,
-    );
+    canonical_write_u32(&mut canonical, VECTOR_ELEMENT_LAYOUT_SCHEMA_VERSION);
     let structure = fingerprint_structure(semantic_structure, structures);
-    for lane in structure.0 {
-        canonical_write_u64(&mut canonical, &mut writer, lane);
-    }
-    canonical_write_u64(&mut canonical, &mut writer, target.compact_fingerprint().0);
-    canonical_write_u32(&mut canonical, &mut writer, size);
-    canonical_write_u32(&mut canonical, &mut writer, alignment);
-    canonical_write_u32(&mut canonical, &mut writer, stride);
-    canonical_write_u64(&mut canonical, &mut writer, components.len() as u64);
+    encode_fingerprint(&mut canonical, structure);
+    encode_bytes(
+        &mut canonical,
+        target.data_layout_identity().canonical_encoding(),
+    );
+    canonical_write_u32(&mut canonical, size);
+    canonical_write_u32(&mut canonical, alignment);
+    canonical_write_u32(&mut canonical, stride);
+    encode_len(&mut canonical, components.len());
     for component in components {
-        canonical_write_u64(&mut canonical, &mut writer, component.path.len() as u64);
+        encode_len(&mut canonical, component.path.len());
         for ordinal in &component.path {
-            canonical_write_u16(&mut canonical, &mut writer, *ordinal);
+            canonical_write_u16(&mut canonical, *ordinal);
         }
-        canonical_write_u8(&mut canonical, &mut writer, lir_type_tag(component.ty));
-        canonical_write_u32(&mut canonical, &mut writer, component.offset);
-        canonical_write_u32(&mut canonical, &mut writer, component.alignment);
+        canonical_write_u8(&mut canonical, lir_type_tag(component.ty));
+        canonical_write_u32(&mut canonical, component.offset);
+        canonical_write_u32(&mut canonical, component.alignment);
         let scalar = &representations.entries[component.representation];
-        canonical_write_u32(&mut canonical, &mut writer, scalar.size);
-        canonical_write_u32(&mut canonical, &mut writer, scalar.alignment);
-        canonical_write_u8(&mut canonical, &mut writer, ownership_tag(scalar.ownership));
+        canonical_write_u32(&mut canonical, scalar.size);
+        canonical_write_u32(&mut canonical, scalar.alignment);
+        canonical_write_u8(&mut canonical, ownership_tag(scalar.ownership));
     }
     match ownership {
-        VectorElementOwnershipProfile::Trivial => {
-            canonical_write_u8(&mut canonical, &mut writer, 0)
-        }
+        VectorElementOwnershipProfile::Trivial => canonical_write_u8(&mut canonical, 0),
         VectorElementOwnershipProfile::ManagedDirect {
             managed_component_count,
         } => {
-            canonical_write_u8(&mut canonical, &mut writer, 1);
-            canonical_write_u16(&mut canonical, &mut writer, *managed_component_count);
+            canonical_write_u8(&mut canonical, 1);
+            canonical_write_u16(&mut canonical, *managed_component_count);
         }
     }
     // A compiled LIR function remains a local artifact binding. Only presence
     // participates here; V2.3's stable drop protocol lives in the separate
     // ownership-plan identity.
-    canonical_write_u8(&mut canonical, &mut writer, u8::from(drop_glue.is_some()));
-    (
-        StableVectorElementLayoutFingerprint(writer.finish()),
+    canonical_write_u8(&mut canonical, u8::from(drop_glue.is_some()));
+    let identity = CanonicalIdentity::from_canonical_bytes(
+        VECTOR_ELEMENT_LAYOUT_IDENTITY_DOMAIN,
         canonical.into_boxed_slice(),
+    );
+    (
+        StableVectorElementLayoutFingerprint(identity.stable_digest()),
+        identity.canonical_encoding().into(),
     )
 }
 
-fn canonical_write_u8(canonical: &mut Vec<u8>, writer: &mut StableHashWriter, value: u8) {
+fn canonical_write_u8(canonical: &mut Vec<u8>, value: u8) {
     canonical.push(value);
-    writer.write_u8(value);
 }
 
-fn canonical_write_u16(canonical: &mut Vec<u8>, writer: &mut StableHashWriter, value: u16) {
+fn canonical_write_u16(canonical: &mut Vec<u8>, value: u16) {
     canonical.extend_from_slice(&value.to_le_bytes());
-    writer.write_u16(value);
 }
 
-fn canonical_write_u32(canonical: &mut Vec<u8>, writer: &mut StableHashWriter, value: u32) {
+fn canonical_write_u32(canonical: &mut Vec<u8>, value: u32) {
     canonical.extend_from_slice(&value.to_le_bytes());
-    writer.write_u32(value);
-}
-
-fn canonical_write_u64(canonical: &mut Vec<u8>, writer: &mut StableHashWriter, value: u64) {
-    canonical.extend_from_slice(&value.to_le_bytes());
-    writer.write_u64(value);
 }
 
 fn ownership_tag(ownership: OwnershipClass) -> u8 {
@@ -500,6 +554,44 @@ mod tests {
         assert_eq!(cache.len(), 1);
         assert!(Arc::ptr_eq(&cold, &warm));
         assert_eq!(cold.stable_fingerprint, warm.stable_fingerprint);
+    }
+
+    #[test]
+    fn layout_integrity_reconstructs_exact_target_bound_canonical_bytes() {
+        let (target, layout) = i64_layout();
+        let mut graph = StructureGraph::new();
+        let structure = graph
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::I64));
+        let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
+        let representation = RepresentationClassifier::classify_vector_element(
+            structure,
+            &graph,
+            &mut representations,
+            target.layout(),
+        )
+        .unwrap();
+        let rebuilt = derive_vector_element_layout(
+            structure,
+            representation,
+            &graph,
+            &representations,
+            &target,
+            VectorElementEvidence::Static,
+        )
+        .unwrap();
+        assert_eq!(
+            rebuilt.validate_integrity(&graph, &representations, &target),
+            Ok(())
+        );
+        assert_eq!(layout.canonical_encoding, rebuilt.canonical_encoding);
+
+        let mut corrupt = rebuilt;
+        corrupt.canonical_encoding[0] ^= 1;
+        assert_eq!(
+            corrupt.validate_integrity(&graph, &representations, &target),
+            Err(VectorElementLayoutError::CorruptStableIdentity)
+        );
     }
 
     #[test]

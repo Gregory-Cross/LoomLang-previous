@@ -15,6 +15,8 @@ pub mod aggregate_consume;
 #[cfg(feature = "categorical-egraph-pilot")]
 pub mod associative_scheduling;
 pub mod callable_materialization;
+#[cfg(feature = "categorical-egraph-pilot")]
+pub mod canonical_identity;
 pub mod categorical_egraph;
 #[cfg(feature = "matroid-selection-pilot")]
 pub mod certified_matroid;

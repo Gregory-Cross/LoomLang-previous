@@ -5,6 +5,7 @@
 //! `EnvironmentRef`, retains it once, and publishes one independent
 //! destination obligation. Native execution remains V2.4C.
 
+use crate::compiler::canonical_identity::{digest_canonical_bytes, encode_bytes};
 use crate::compiler::optimizer_fingerprint::{StableCandidateFingerprint, StableHashWriter};
 use crate::compiler::target_layout::{SelectedTarget, TargetDataLayout};
 use crate::compiler::vector_element_layout::{
@@ -35,6 +36,9 @@ use std::sync::Arc;
 
 pub const RETAINED_OUTPUT_MAP_PLAN_VERSION: u32 = 1;
 pub const RETAINED_OUTPUT_FACTORY_CONTRACT_VERSION: u32 = 1;
+const RETAINED_OUTPUT_MAP_PLAN_IDENTITY_DOMAIN: &str = "loom.vector.retained-output-map-plan.v1";
+const RETAINED_OUTPUT_FACTORY_CONTRACT_IDENTITY_DOMAIN: &str =
+    "loom.vector.retained-output-factory-contract.v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct StableRetainedOutputMapPlanFingerprint(pub StableCandidateFingerprint);
@@ -98,10 +102,11 @@ impl ManagedOutputFactoryContract {
         push_u32(&mut canonical, 1);
         canonical.push(1); // non-consuming
         let canonical_encoding = canonical.into_boxed_slice();
-        let stable_fingerprint = StableManagedOutputFactoryContractFingerprint(fingerprint_bytes(
-            "loom.vector.retained-output-factory-contract.v1",
-            &canonical_encoding,
-        ));
+        let stable_fingerprint =
+            StableManagedOutputFactoryContractFingerprint(digest_canonical_bytes(
+                RETAINED_OUTPUT_FACTORY_CONTRACT_IDENTITY_DOMAIN,
+                &canonical_encoding,
+            ));
         Ok(Self {
             destination_path: managed_component.semantic_path.clone(),
             factory_projection_protocol,
@@ -119,9 +124,21 @@ impl ManagedOutputFactoryContract {
         &self,
         managed_component: &ManagedElementComponentPlan,
     ) -> Result<(), RetainedOutputMapError> {
+        self.validate_stable_identity()?;
         let expected = Self::exact(managed_component)?;
         if self != &expected {
             return Err(RetainedOutputMapError::VectorMapB2OutputFactoryContractMismatch);
+        }
+        Ok(())
+    }
+
+    fn validate_stable_identity(&self) -> Result<(), RetainedOutputMapError> {
+        if digest_canonical_bytes(
+            RETAINED_OUTPUT_FACTORY_CONTRACT_IDENTITY_DOMAIN,
+            &self.canonical_encoding,
+        ) != self.stable_fingerprint.0
+        {
+            return Err(RetainedOutputMapError::CorruptStableRetainedOutputIdentity);
         }
         Ok(())
     }
@@ -159,6 +176,8 @@ pub enum RetainedOutputMapError {
     RetainedOutputMapperRejected,
     #[error("matching retained-output plan digest names unequal canonical bytes")]
     StableRetainedOutputPlanHashCollision,
+    #[error("the retained-output plan no longer matches its canonical stable identity")]
+    CorruptStableRetainedOutputIdentity,
     #[error("the borrowed factory projection is stale or malformed")]
     InvalidFactoryProjection,
     #[error("the factory owner or caller borrow is not live")]
@@ -217,6 +236,7 @@ impl RetainedOutputMapPlanCache {
             }
             return Ok(Arc::clone(existing));
         }
+        plan.validate_stable_identity()?;
         let fingerprint = plan.stable_fingerprint;
         let plan = Arc::new(plan);
         self.plans.insert(fingerprint, Arc::clone(&plan));
@@ -240,6 +260,60 @@ impl RetainedOutputMapPlanCache {
     }
 }
 
+impl RetainedOutputMapPlan {
+    pub fn canonical_encoding(&self) -> &[u8] {
+        &self.canonical_encoding
+    }
+
+    pub fn stable_fingerprint(&self) -> StableRetainedOutputMapPlanFingerprint {
+        self.stable_fingerprint
+    }
+
+    pub fn validate_stable_identity(&self) -> Result<(), RetainedOutputMapError> {
+        if digest_canonical_bytes(
+            RETAINED_OUTPUT_MAP_PLAN_IDENTITY_DOMAIN,
+            &self.canonical_encoding,
+        ) != self.stable_fingerprint.0
+        {
+            return Err(RetainedOutputMapError::CorruptStableRetainedOutputIdentity);
+        }
+        self.factory_contract.validate_stable_identity()
+    }
+
+    pub fn validate_integrity(
+        &self,
+        source_layout: &VectorElementLayout,
+        destination_layout: &VectorElementLayout,
+        destination_ownership: &VectorElementOwnershipPlan,
+        representations: &RepresentationTable,
+    ) -> Result<(), RetainedOutputMapError> {
+        self.validate_stable_identity()?;
+        source_layout
+            .validate_stable_identity()
+            .map_err(|_| RetainedOutputMapError::CorruptStableRetainedOutputIdentity)?;
+        destination_layout
+            .validate_stable_identity()
+            .map_err(|_| RetainedOutputMapError::CorruptStableRetainedOutputIdentity)?;
+        destination_ownership
+            .validate_stable_identity()
+            .map_err(|_| RetainedOutputMapError::CorruptStableRetainedOutputIdentity)?;
+        let rebuilt = derive_retained_output_map_plan(
+            source_layout,
+            destination_layout,
+            destination_ownership,
+            representations,
+            self.code_mapper,
+            self.mapper_operational_contract,
+        )?;
+        if rebuilt.canonical_encoding != self.canonical_encoding
+            || rebuilt.stable_fingerprint != self.stable_fingerprint
+        {
+            return Err(RetainedOutputMapError::CorruptStableRetainedOutputIdentity);
+        }
+        Ok(())
+    }
+}
+
 /// Implements `impl:COLL-VECTOR-RETAINED-OUTPUT-MAP-PLAN`.
 /// Validates `impl:COLL-VECTOR-RETAINED-OUTPUT-MAP-PLAN-VALIDATOR`.
 pub fn derive_retained_output_map_plan(
@@ -250,6 +324,15 @@ pub fn derive_retained_output_map_plan(
     code_mapper: RetainedOutputCodeMapper,
     mapper_operational_contract: TrivialVectorMapperOperationalContract,
 ) -> Result<RetainedOutputMapPlan, RetainedOutputMapError> {
+    source_layout
+        .validate_stable_identity()
+        .map_err(|_| RetainedOutputMapError::VectorMapB2ManagedSourceUnsupported)?;
+    destination_layout
+        .validate_stable_identity()
+        .map_err(|_| RetainedOutputMapError::VectorMapB2DestinationProfileUnsupported)?;
+    destination_ownership
+        .validate_stable_identity()
+        .map_err(|_| RetainedOutputMapError::VectorMapB2DestinationProfileUnsupported)?;
     if source_layout.ownership != VectorElementOwnershipProfile::Trivial
         || !mapper_operational_contract_is_exact(mapper_operational_contract)
     {
@@ -293,8 +376,8 @@ pub fn derive_retained_output_map_plan(
         mapper_operational_contract,
         &factory_contract,
     );
-    let stable_fingerprint = StableRetainedOutputMapPlanFingerprint(fingerprint_bytes(
-        "loom.vector.retained-output-map-plan.v1",
+    let stable_fingerprint = StableRetainedOutputMapPlanFingerprint(digest_canonical_bytes(
+        RETAINED_OUTPUT_MAP_PLAN_IDENTITY_DOMAIN,
         &canonical_encoding,
     ));
     Ok(RetainedOutputMapPlan {
@@ -1749,8 +1832,11 @@ fn encode_plan(
     let mut bytes = Vec::new();
     push_u32(&mut bytes, RETAINED_OUTPUT_MAP_PLAN_VERSION);
     push_fingerprint(&mut bytes, source_layout.stable_fingerprint.0);
+    encode_bytes(&mut bytes, &source_layout.canonical_encoding);
     push_fingerprint(&mut bytes, destination_layout.stable_fingerprint.0);
+    encode_bytes(&mut bytes, &destination_layout.canonical_encoding);
     push_fingerprint(&mut bytes, destination_ownership.stable_fingerprint.0);
+    encode_bytes(&mut bytes, &destination_ownership.canonical_encoding);
     push_fingerprint(&mut bytes, destination_ownership.drop_glue.0);
     push_u32(&mut bytes, source_element.element_stride);
     push_u32(&mut bytes, destination_layout.stride);
@@ -1801,15 +1887,6 @@ fn push_fingerprint(bytes: &mut Vec<u8>, fingerprint: StableCandidateFingerprint
     for lane in fingerprint.0 {
         bytes.extend_from_slice(&lane.to_le_bytes());
     }
-}
-
-fn fingerprint_bytes(domain: &str, bytes: &[u8]) -> StableCandidateFingerprint {
-    let mut writer = StableHashWriter::new(domain);
-    writer.write_len(bytes.len());
-    for byte in bytes {
-        writer.write_u8(*byte);
-    }
-    writer.finish()
 }
 
 #[cfg(test)]

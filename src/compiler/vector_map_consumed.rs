@@ -3,8 +3,9 @@
 //! This module deliberately accepts only fixed-size direct layouts with
 //! completely trivial element ownership. Managed map ownership is V2.4B.
 
+use crate::compiler::canonical_identity::{digest_canonical_bytes, encode_bytes};
 use crate::compiler::lowering_plan::RepresentationId;
-use crate::compiler::optimizer_fingerprint::{StableCandidateFingerprint, StableHashWriter};
+use crate::compiler::optimizer_fingerprint::StableCandidateFingerprint;
 use crate::compiler::target_layout::{SelectedTarget, TargetDataLayout};
 use crate::compiler::vector_element_layout::{
     StableVectorElementLayoutFingerprint, VECTOR_RUNTIME_HEADER_BYTES, VectorElementLayout,
@@ -17,6 +18,7 @@ use std::sync::Arc;
 
 pub const CONSUMED_VECTOR_MAP_PLAN_VERSION: u32 = 1;
 pub const CONSUMED_VECTOR_MAP_PROTOCOL_VERSION: u32 = 1;
+const CONSUMED_VECTOR_MAP_PLAN_IDENTITY_DOMAIN: &str = "loom.vector.consumed-map-plan.v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct StableVectorMapCarrierIdentity(pub StableCandidateFingerprint);
@@ -175,6 +177,8 @@ pub enum ConsumedVectorMapError {
     MapperCodomainMismatch,
     #[error("matching consumed-map plan digest names unequal canonical bytes")]
     StablePlanHashCollision,
+    #[error("the consumed-map plan no longer matches its canonical stable identity")]
+    CorruptStablePlanIdentity,
     #[error("the source vector is not Published")]
     SourceNotPublished,
     #[error("the source vector does not have one unique owner")]
@@ -237,6 +241,7 @@ impl ConsumedVectorMapPlanCache {
             }
             return Ok(Arc::clone(existing));
         }
+        plan.validate_stable_identity()?;
         let fingerprint = plan.stable_fingerprint;
         let plan = Arc::new(plan);
         self.plans.insert(fingerprint, Arc::clone(&plan));
@@ -253,6 +258,55 @@ impl ConsumedVectorMapPlanCache {
             if existing.canonical_encoding.as_ref() != canonical_encoding {
                 return Err(ConsumedVectorMapError::StablePlanHashCollision);
             }
+        }
+        Ok(())
+    }
+}
+
+impl ConsumedVectorMapPlan {
+    pub fn canonical_encoding(&self) -> &[u8] {
+        &self.canonical_encoding
+    }
+
+    pub fn stable_fingerprint(&self) -> StableConsumedVectorMapPlanFingerprint {
+        self.stable_fingerprint
+    }
+
+    pub fn validate_stable_identity(&self) -> Result<(), ConsumedVectorMapError> {
+        if digest_canonical_bytes(
+            CONSUMED_VECTOR_MAP_PLAN_IDENTITY_DOMAIN,
+            &self.canonical_encoding,
+        ) != self.stable_fingerprint.0
+        {
+            return Err(ConsumedVectorMapError::CorruptStablePlanIdentity);
+        }
+        Ok(())
+    }
+
+    pub fn validate_integrity(
+        &self,
+        source_layout: &VectorElementLayout,
+        destination_layout: &VectorElementLayout,
+        representations: &RepresentationTable,
+    ) -> Result<(), ConsumedVectorMapError> {
+        self.validate_stable_identity()?;
+        source_layout
+            .validate_stable_identity()
+            .map_err(|_| ConsumedVectorMapError::CorruptStablePlanIdentity)?;
+        destination_layout
+            .validate_stable_identity()
+            .map_err(|_| ConsumedVectorMapError::CorruptStablePlanIdentity)?;
+        let rebuilt = derive_consumed_vector_map_plan(
+            Some(source_layout),
+            Some(destination_layout),
+            representations,
+            self.mapper,
+            self.mapper_operational_contract,
+        )?;
+        if rebuilt.canonical_encoding != self.canonical_encoding
+            || rebuilt.stable_fingerprint != self.stable_fingerprint
+        {
+            return Err(ConsumedVectorMapError::CorruptStablePlanIdentity);
         }
         Ok(())
     }
@@ -288,6 +342,8 @@ pub fn derive_consumed_vector_map_plan(
     let destination_allocation_protocol =
         DestinationAllocationProtocol::DistinctDestinationAllocationV1;
     let canonical_encoding = encode_plan(
+        source_layout,
+        destination_layout,
         source_vector_identity,
         destination_vector_identity,
         &source_element,
@@ -301,8 +357,8 @@ pub fn derive_consumed_vector_map_plan(
         source_destruction_protocol,
         destination_allocation_protocol,
     );
-    let stable_fingerprint = StableConsumedVectorMapPlanFingerprint(fingerprint_bytes(
-        "loom.vector.consumed-map-plan.v1",
+    let stable_fingerprint = StableConsumedVectorMapPlanFingerprint(digest_canonical_bytes(
+        CONSUMED_VECTOR_MAP_PLAN_IDENTITY_DOMAIN,
         &canonical_encoding,
     ));
     Ok(ConsumedVectorMapPlan {
@@ -438,6 +494,8 @@ fn signature_identity(
 
 #[allow(clippy::too_many_arguments)]
 fn encode_plan(
+    source_layout: &VectorElementLayout,
+    destination_layout: &VectorElementLayout,
     source_vector: StableVectorMapCarrierIdentity,
     destination_vector: StableVectorMapCarrierIdentity,
     source: &TrivialVectorMapElementPlan,
@@ -454,6 +512,8 @@ fn encode_plan(
     let mut canonical = Vec::new();
     canonical.extend_from_slice(b"LOOM\0VECTOR_CONSUMED_MAP_PLAN\0");
     push_u32(&mut canonical, CONSUMED_VECTOR_MAP_PLAN_VERSION);
+    encode_bytes(&mut canonical, &source_layout.canonical_encoding);
+    encode_bytes(&mut canonical, &destination_layout.canonical_encoding);
     push_fingerprint(&mut canonical, source_vector.0);
     push_fingerprint(&mut canonical, destination_vector.0);
     encode_element(&mut canonical, source);
@@ -520,13 +580,8 @@ fn encode_element(canonical: &mut Vec<u8>, element: &TrivialVectorMapElementPlan
     }
 }
 
-fn fingerprint_bytes(domain: &str, bytes: &[u8]) -> StableCandidateFingerprint {
-    let mut writer = StableHashWriter::new(domain);
-    writer.write_len(bytes.len());
-    for byte in bytes.iter().copied() {
-        writer.write_u8(byte);
-    }
-    writer.finish()
+fn fingerprint_bytes(domain: &'static str, bytes: &[u8]) -> StableCandidateFingerprint {
+    digest_canonical_bytes(domain, bytes)
 }
 
 fn push_fingerprint(bytes: &mut Vec<u8>, fingerprint: StableCandidateFingerprint) {

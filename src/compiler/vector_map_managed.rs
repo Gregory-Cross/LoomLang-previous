@@ -4,6 +4,7 @@
 //! profile. Native managed-map execution and managed-output factories remain
 //! outside this module.
 
+use crate::compiler::canonical_identity::{digest_canonical_bytes, encode_bytes};
 use crate::compiler::optimizer_fingerprint::{StableCandidateFingerprint, StableHashWriter};
 use crate::compiler::target_layout::{SelectedTarget, TargetDataLayout};
 use crate::compiler::vector_element_layout::{
@@ -24,6 +25,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 pub const MANAGED_CONSUMED_MAP_PLAN_VERSION: u32 = 1;
+const MANAGED_CONSUMED_MAP_PLAN_IDENTITY_DOMAIN: &str = "loom.vector.managed-consumed-map-plan.v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct StableManagedConsumedMapPlanFingerprint(pub StableCandidateFingerprint);
@@ -127,6 +129,8 @@ pub enum ManagedConsumedMapError {
     ManagedMapperSignatureMismatch,
     #[error("the managed map plan digest names unequal canonical bytes")]
     StableManagedMapHashCollision,
+    #[error("the managed map plan no longer matches its canonical stable identity")]
+    CorruptStableManagedMapIdentity,
     #[error("the managed source is not uniquely Published")]
     ManagedSourceNotPublishedOrUnique,
     #[error("the managed source has a live interior borrow or active operation")]
@@ -177,6 +181,7 @@ impl ManagedConsumedMapPlanCache {
             }
             return Ok(Arc::clone(existing));
         }
+        plan.validate_stable_identity()?;
         let fingerprint = plan.stable_fingerprint;
         let plan = Arc::new(plan);
         self.plans.insert(fingerprint, Arc::clone(&plan));
@@ -198,6 +203,62 @@ impl ManagedConsumedMapPlanCache {
     }
 }
 
+impl ManagedConsumedVectorMapPlan {
+    pub fn canonical_encoding(&self) -> &[u8] {
+        &self.canonical_encoding
+    }
+
+    pub fn stable_fingerprint(&self) -> StableManagedConsumedMapPlanFingerprint {
+        self.stable_fingerprint
+    }
+
+    pub fn validate_stable_identity(&self) -> Result<(), ManagedConsumedMapError> {
+        if digest_canonical_bytes(
+            MANAGED_CONSUMED_MAP_PLAN_IDENTITY_DOMAIN,
+            &self.canonical_encoding,
+        ) != self.stable_fingerprint.0
+        {
+            return Err(ManagedConsumedMapError::CorruptStableManagedMapIdentity);
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn validate_integrity(
+        &self,
+        source_layout: &VectorElementLayout,
+        source_ownership: &VectorElementOwnershipPlan,
+        destination_layout: &VectorElementLayout,
+        destination_ownership: Option<&VectorElementOwnershipPlan>,
+        trivial_destination: Option<&TrivialVectorMapElementPlan>,
+    ) -> Result<(), ManagedConsumedMapError> {
+        self.validate_stable_identity()?;
+        source_ownership
+            .validate_stable_identity()
+            .map_err(|_| ManagedConsumedMapError::CorruptStableManagedMapIdentity)?;
+        if let Some(ownership) = destination_ownership {
+            ownership
+                .validate_stable_identity()
+                .map_err(|_| ManagedConsumedMapError::CorruptStableManagedMapIdentity)?;
+        }
+        let rebuilt = derive_managed_consumed_map_plan(
+            source_layout,
+            source_ownership,
+            destination_layout,
+            destination_ownership,
+            trivial_destination,
+            self.mapper,
+            self.ownership_contract.clone(),
+        )?;
+        if rebuilt.canonical_encoding != self.canonical_encoding
+            || rebuilt.stable_fingerprint != self.stable_fingerprint
+        {
+            return Err(ManagedConsumedMapError::CorruptStableManagedMapIdentity);
+        }
+        Ok(())
+    }
+}
+
 /// Implements `impl:COLL-VECTOR-MANAGED-CONSUMED-MAP-PLAN`.
 /// Validates `impl:COLL-VECTOR-MANAGED-CONSUMED-MAP-PLAN-VALIDATOR`.
 #[allow(clippy::too_many_arguments)]
@@ -210,6 +271,20 @@ pub fn derive_managed_consumed_map_plan(
     mapper: ManagedSourceMapper,
     ownership_contract: ManagedMapperOwnershipContract,
 ) -> Result<ManagedConsumedVectorMapPlan, ManagedConsumedMapError> {
+    source_layout
+        .validate_stable_identity()
+        .map_err(|_| ManagedConsumedMapError::VectorMapUnsupportedManagedSourceProfile)?;
+    source_ownership
+        .validate_stable_identity()
+        .map_err(|_| ManagedConsumedMapError::VectorMapUnsupportedManagedSourceProfile)?;
+    destination_layout
+        .validate_stable_identity()
+        .map_err(|_| ManagedConsumedMapError::VectorMapUnsupportedManagedDestinationProfile)?;
+    if let Some(ownership) = destination_ownership {
+        ownership
+            .validate_stable_identity()
+            .map_err(|_| ManagedConsumedMapError::VectorMapUnsupportedManagedDestinationProfile)?;
+    }
     validate_callable_profile(source_layout, source_ownership)
         .map_err(|_| ManagedConsumedMapError::VectorMapUnsupportedManagedSourceProfile)?;
     let destination = match mapper {
@@ -265,8 +340,8 @@ pub fn derive_managed_consumed_map_plan(
         mapper_identity,
         &ownership_contract,
     );
-    let stable_fingerprint = StableManagedConsumedMapPlanFingerprint(fingerprint_bytes(
-        "loom.vector.managed-consumed-map-plan.v1",
+    let stable_fingerprint = StableManagedConsumedMapPlanFingerprint(digest_canonical_bytes(
+        MANAGED_CONSUMED_MAP_PLAN_IDENTITY_DOMAIN,
         &canonical_encoding,
     ));
     Ok(ManagedConsumedVectorMapPlan {
@@ -1588,14 +1663,18 @@ fn encode_plan(
     let mut bytes = Vec::new();
     push_u32(&mut bytes, MANAGED_CONSUMED_MAP_PLAN_VERSION);
     push_fingerprint(&mut bytes, source_layout.stable_fingerprint.0);
+    encode_bytes(&mut bytes, &source_layout.canonical_encoding);
     push_fingerprint(&mut bytes, source_ownership.stable_fingerprint.0);
+    encode_bytes(&mut bytes, &source_ownership.canonical_encoding);
     push_fingerprint(&mut bytes, source_ownership.drop_glue.0);
     push_u32(&mut bytes, source_layout.stride);
     push_u32(&mut bytes, source_layout.alignment);
     push_fingerprint(&mut bytes, destination_layout.stable_fingerprint.0);
+    encode_bytes(&mut bytes, &destination_layout.canonical_encoding);
     if let Some(ownership) = destination_ownership {
         bytes.push(1);
         push_fingerprint(&mut bytes, ownership.stable_fingerprint.0);
+        encode_bytes(&mut bytes, &ownership.canonical_encoding);
         push_fingerprint(&mut bytes, ownership.drop_glue.0);
     } else {
         bytes.push(0);
@@ -1667,15 +1746,6 @@ fn push_fingerprint(bytes: &mut Vec<u8>, fingerprint: StableCandidateFingerprint
     for lane in fingerprint.0 {
         bytes.extend_from_slice(&lane.to_le_bytes());
     }
-}
-
-fn fingerprint_bytes(domain: &str, bytes: &[u8]) -> StableCandidateFingerprint {
-    let mut writer = StableHashWriter::new(domain);
-    writer.write_len(bytes.len());
-    for byte in bytes {
-        writer.write_u8(*byte);
-    }
-    writer.finish()
 }
 
 #[cfg(test)]
