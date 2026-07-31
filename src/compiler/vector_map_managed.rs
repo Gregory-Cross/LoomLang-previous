@@ -926,29 +926,56 @@ pub fn drop_managed_map_destination(
     destination: &mut PublishedManagedMapDestination,
     plan: &ManagedConsumedVectorMapPlan,
 ) -> Result<Box<[ManagedMapOwnershipEvent]>, ManagedConsumedMapError> {
-    if !destination.published
-        || destination.vector_identity != plan.destination_vector_identity
-        || destination.layout_fingerprint
-            != match &plan.destination {
-                ManagedMapDestinationPlan::ManagedCallable {
-                    layout_fingerprint, ..
-                } => *layout_fingerprint,
+    let ManagedMapDestinationPlan::ManagedCallable {
+        layout_fingerprint,
+        ownership_plan_fingerprint,
+        drop_glue,
+        ..
+    } = &plan.destination
+    else {
+        return drop_managed_map_destination_with_identity(
+            destination,
+            plan.destination_vector_identity,
+            match &plan.destination {
                 ManagedMapDestinationPlan::TrivialI64 { element } => element.layout_fingerprint,
-            }
+                ManagedMapDestinationPlan::ManagedCallable { .. } => unreachable!(),
+            },
+            None,
+            None,
+        );
+    };
+    drop_managed_map_destination_with_identity(
+        destination,
+        plan.destination_vector_identity,
+        *layout_fingerprint,
+        Some(*ownership_plan_fingerprint),
+        Some(*drop_glue),
+    )
+}
+
+/// Shared V2.3C-compatible managed destination destruction. Callers provide
+/// only stable descriptor identities; no map-specific ownership behavior is
+/// admitted here.
+pub fn drop_managed_map_destination_with_identity(
+    destination: &mut PublishedManagedMapDestination,
+    expected_vector_identity: StableVectorMapCarrierIdentity,
+    expected_layout_fingerprint: StableVectorElementLayoutFingerprint,
+    expected_ownership_plan_fingerprint: Option<StableVectorElementOwnershipPlanFingerprint>,
+    expected_drop_glue: Option<VectorElementDropGlueIdentity>,
+) -> Result<Box<[ManagedMapOwnershipEvent]>, ManagedConsumedMapError> {
+    if !destination.published
+        || destination.vector_identity != expected_vector_identity
+        || destination.layout_fingerprint != expected_layout_fingerprint
     {
         return Err(ManagedConsumedMapError::ManagedDestinationDropMismatch);
     }
     let mut events = Vec::new();
-    match (&mut destination.values, &plan.destination) {
-        (
-            ManagedMapDestinationValues::Managed(children),
-            ManagedMapDestinationPlan::ManagedCallable {
-                ownership_plan_fingerprint,
-                drop_glue,
-                ..
-            },
-        ) if destination.ownership_plan_fingerprint == Some(*ownership_plan_fingerprint)
-            && destination.drop_glue == Some(*drop_glue) =>
+    match &mut destination.values {
+        ManagedMapDestinationValues::Managed(children)
+            if destination.ownership_plan_fingerprint == expected_ownership_plan_fingerprint
+                && destination.drop_glue == expected_drop_glue
+                && expected_ownership_plan_fingerprint.is_some()
+                && expected_drop_glue.is_some() =>
         {
             for (index, child) in children.iter_mut().enumerate() {
                 if !child.cleanup_active {
@@ -962,9 +989,11 @@ pub fn drop_managed_map_destination(
                 });
             }
         }
-        (ManagedMapDestinationValues::Trivial(_), ManagedMapDestinationPlan::TrivialI64 { .. })
+        ManagedMapDestinationValues::Trivial(_)
             if destination.ownership_plan_fingerprint.is_none()
-                && destination.drop_glue.is_none() => {}
+                && destination.drop_glue.is_none()
+                && expected_ownership_plan_fingerprint.is_none()
+                && expected_drop_glue.is_none() => {}
         _ => return Err(ManagedConsumedMapError::ManagedDestinationDropMismatch),
     }
     destination.published = false;
