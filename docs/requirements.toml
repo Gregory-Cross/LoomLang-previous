@@ -1534,6 +1534,89 @@ tests = [
 ]
 
 [[requirement]]
+id = "COLL-VECTOR-MANAGED-CONSUMED-MAP-PLAN-001"
+title = "Managed-source consumed maps bind an exact stable ownership contract and V2.3 destination drop identity"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#v24b1-managed-source-boundary"
+implementations = ["impl:COLL-VECTOR-MANAGED-CONSUMED-MAP-PLAN"]
+validators = ["impl:COLL-VECTOR-MANAGED-CONSUMED-MAP-PLAN-VALIDATOR"]
+tests = [
+    "stable_managed_map_plan_excludes_local_arena_ids",
+    "managed_plan_cache_compares_canonical_bytes_on_digest_match",
+    "incomplete_wrong_direction_and_retain_contracts_fail_closed",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-MANAGED-CONSUMED-MAP-PREFLIGHT-001"
+title = "Managed-source map preparation proves complete source ownership and a distinct checked destination without mutation"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#managed-map-preflight-and-element-commit"
+implementations = ["impl:COLL-VECTOR-MANAGED-CONSUMED-MAP-PREFLIGHT"]
+validators = ["impl:COLL-VECTOR-MANAGED-CONSUMED-MAP-PREFLIGHT-VALIDATOR"]
+tests = [
+    "preflight_rejection_preserves_all_source_ownership",
+    "equal_pointer_bits_never_coalesce_logical_ownership",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-MANAGED-CONSUMED-MAP-EXECUTION-001"
+title = "Managed-source consumed maps move or release exact component ownership while advancing strict dual prefixes"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#managed-map-preflight-and-element-commit"
+implementations = ["impl:COLL-VECTOR-MANAGED-CONSUMED-MAP-EXECUTION"]
+validators = ["impl:COLL-VECTOR-MANAGED-CONSUMED-MAP-EXECUTION-VALIDATOR"]
+tests = [
+    "managed_identity_and_function_transform_move_exact_lineage_with_zero_rc",
+    "managed_consume_to_trivial_releases_once_per_element_and_never_at_source_free",
+    "empty_managed_source_publishes_without_mapper_or_rc_events",
+    "move_destination_reuses_v23_drop_identity_and_releases_exactly_once",
+    "abstract_and_legalized_managed_traces_are_exact_and_tampering_fails",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-MANAGED-MAP-ABORT-PLAN-001"
+title = "Managed consumed-map abort behavior is a static ownership-contract-specific plan"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#managed-map-abort-plan-and-cleanup"
+implementations = ["impl:COLL-VECTOR-MANAGED-MAP-ABORT-PLAN"]
+validators = ["impl:COLL-VECTOR-MANAGED-MAP-ABORT-PLAN-VALIDATOR"]
+tests = [
+    "move_through_abort_cleans_only_destination_prefix_then_source_suffix",
+    "consume_to_trivial_abort_has_no_destination_managed_cleanup_block",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-MANAGED-MAP-ABORT-PREFLIGHT-001"
+title = "Managed consumed-map abort preflights every release address and ownership obligation before cleanup"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#managed-map-abort-plan-and-cleanup"
+implementations = ["impl:COLL-VECTOR-MANAGED-MAP-ABORT-PREFLIGHT"]
+validators = ["impl:COLL-VECTOR-MANAGED-MAP-ABORT-PREFLIGHT-VALIDATOR"]
+tests = [
+    "abort_preflight_rejects_plan_range_and_descriptor_tampering_before_release",
+    "stale_abort_ledger_fails_before_first_release",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-MANAGED-MAP-ABORT-CLEANUP-001"
+title = "Managed consumed-map abort releases the exact destination prefix and source suffix before freeing both allocations"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#managed-map-abort-plan-and-cleanup"
+implementations = ["impl:COLL-VECTOR-MANAGED-MAP-ABORT-CLEANUP"]
+validators = ["impl:COLL-VECTOR-MANAGED-MAP-ABORT-CLEANUP-VALIDATOR"]
+tests = [
+    "move_through_abort_cleans_only_destination_prefix_then_source_suffix",
+    "consume_to_trivial_abort_has_no_destination_managed_cleanup_block",
+    "stale_abort_ledger_fails_before_first_release",
+]
+
+[[requirement]]
 id = "LAB-REP-GRAPH-001"
 title = "LoomLab representation graphs bind complete problems to admitted semantic views"
 severity = "critical"

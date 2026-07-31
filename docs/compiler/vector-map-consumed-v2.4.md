@@ -136,3 +136,101 @@ Rejected cases include unresolved or managed layouts, mapper signature or
 operational mismatch, complete allocation overflow, target or allocator
 limits, prefix overflow, aliasing or overlap, malformed value shapes, stale
 prepared tokens, plan mismatch, and noncanonical LIR schedules.
+
+## V2.4B1 managed-source boundary
+
+V2.4B1 admits exactly one managed direct source carrier:
+`Callable<I64, I64>`, represented by a trivial `FunctionRef` and one owned
+`EnvironmentRef`. It proves two explicit ownership contracts:
+
+```text
+Callable -> Callable
+    move EnvironmentRef lineage into the destination
+    zero Retain
+    zero Release during successful map
+
+Callable -> I64
+    consume EnvironmentRef during mapping
+    zero Retain
+    exactly one Release per committed source element
+```
+
+`ManagedConsumedVectorMapPlan` binds the source layout, source ownership plan,
+source drop identity, exact managed component, mapper identity, ownership
+contract, and destination profile. A managed destination also binds its V2.3
+ownership-plan and drop-glue identities. Canonical plan bytes exclude
+snapshot-local representation or ownership IDs. Digest matches are confirmed
+by complete canonical-byte equality.
+
+The planner fails closed for incomplete ownership contracts, reversed
+component paths, Retain-bearing transfer, unresolved ownership, and any
+source or destination profile outside this bounded callable proof carrier.
+
+## Managed map preflight and element commit
+
+Global preparation proves the published source is uniquely owned, has no
+interior borrows or active operation, retains its owner cleanup obligation,
+and contains one distinct active owned child atom per element. It also proves
+the exact source and destination layouts, complete destination allocation,
+and disjoint live ranges. Preparation is read-only.
+
+Each element then follows this ownership schedule:
+
+```text
+load FunctionRef and EnvironmentRef
+move source ownership into mapper authority
+evaluate the mapper once
+validate the result ownership contract
+store destination components
+publish the destination element and consume source ownership
+advance source-consumed and destination-initialized prefixes together
+```
+
+The move-through contract creates a fresh destination logical atom carrying
+the exact source lineage and performs no RC operation. Equal native
+environment pointer bits never coalesce distinct atoms. The consume-to-trivial
+contract releases the source environment exactly once and publishes no
+managed destination obligation. `FunctionRef` is always trivial.
+
+After a successful traversal, the source allocation is freed without invoking
+ordinary source-vector drop, because every child obligation has already moved
+or released. Managed destinations use the exact V2.3 drop descriptor and
+ownership-plan identity when they are later destroyed.
+
+## Managed map abort plan and cleanup
+
+V2.4B1 defines two static abort variants:
+
+```text
+MoveThrough:
+    drop managed destination prefix [0, k)
+    drop still-owned source suffix [k, length)
+
+ConsumeToTrivial:
+    drop still-owned source suffix [k, length)
+    no managed destination-prefix cleanup exists
+```
+
+`ManagedMapAbortPlan` is derived solely from the validated map plan. Before the
+first abort release, `prepare_managed_map_abort_cleanup` validates the complete
+release ledger: prefix state, logical atoms, cleanup obligations, allocation
+ranges, descriptor identity, semantic component path, exact machine type and
+width, alignment, stride, offset, and release operation.
+
+After preflight, cleanup has no ordinary failure edge. It releases the
+destination prefix in ascending order, then the source suffix in ascending
+order, frees the destination allocation, and finally frees the source
+allocation. It never inspects or releases `FunctionRef`, padding, already
+consumed source prefix elements, or uninitialized destination suffix slots.
+The source and destination allocations are never exposed as partial vectors.
+
+The bounded injected-failure crucible covers `k = 0`, an interior prefix, and
+`k = length` for both ownership contracts. Descriptor, range, variant, and
+ledger tampering all fail before the first release.
+
+## V2.4B1 exclusions
+
+V2.4B1 does not provide a native managed-map kernel, a fallible user mapper,
+managed-output construction beyond the bounded callable carrier, general
+callable dispatch, map fusion, generic fold, source syntax, or in-place reuse.
+Native cross-tier execution is V2.4C.
