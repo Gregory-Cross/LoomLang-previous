@@ -62,6 +62,35 @@ pub use vector_pair_kernel::{
 
 use crate::lir::backend_legal::BackendLegalLirModule;
 
+/// Immutable authority proving that backend-legal validation and native
+/// preflight both succeeded for the enclosed module. No mutable view of the
+/// validated IR is exposed.
+pub struct ValidatedBackendLegalLirModule {
+    module: BackendLegalLirModule,
+}
+
+impl ValidatedBackendLegalLirModule {
+    fn validate(module: BackendLegalLirModule) -> NativeJitResult<Self> {
+        module
+            .selected_target
+            .validate_integrity()
+            .map_err(|error| NativeJitError::TargetMismatch(error.to_string()))?;
+        preflight::validate(&module)?;
+        module
+            .validate_for_target(&module.selected_target)
+            .map_err(|error| NativeJitError::TargetMismatch(error.to_string()))?;
+        Ok(Self { module })
+    }
+
+    pub fn module(&self) -> &BackendLegalLirModule {
+        &self.module
+    }
+
+    fn into_inner(self) -> BackendLegalLirModule {
+        self.module
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum NativeJitError {
     #[error("native target does not match backend-legal LIR: {0}")]
@@ -94,5 +123,5 @@ pub type NativeJitResult<T> = Result<T, NativeJitError>;
 /// host. The selected target embedded in the artifact is checked against the
 /// actual Cranelift ISA before any declaration is emitted.
 pub fn compile(module: BackendLegalLirModule) -> NativeJitResult<JitArtifact> {
-    emitter::compile(module)
+    emitter::compile(ValidatedBackendLegalLirModule::validate(module)?)
 }

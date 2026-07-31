@@ -1621,6 +1621,8 @@ fn translate_instruction(
             direct(
                 BackendInstruction::LoadDictionaryMethod {
                     dictionary: get(*dictionary, maps)?,
+                    schema: *schema,
+                    method: *method,
                     function_offset: mapping.function_offset,
                     environment_offset: mapping.environment_offset,
                     load_policy: guarantee.load_policy(),
@@ -1734,6 +1736,8 @@ fn translate_instruction(
             direct(
                 BackendInstruction::StoreDictionaryMethod {
                     raw: raw_value,
+                    schema,
+                    method: *method,
                     function_offset: mapping.function_offset,
                     environment_offset: mapping.environment_offset,
                     function: get(*function, maps)?,
@@ -1745,11 +1749,20 @@ fn translate_instruction(
             )?;
         }
         Instruction::PublishStackDictionary { raw, slot } => {
+            let raw_value = get(*raw, maps)?;
+            let schema = match output.values[raw_value].kind {
+                BackendValueKind::RawStackDictionary { schema, .. } => schema,
+                _ => {
+                    return Err(LegalizationError::Internal(
+                        "stack dictionary publication requires a raw stack dictionary".into(),
+                    ));
+                }
+            };
             let results = append_instruction(
                 output,
                 block,
                 BackendInstruction::PublishStackDictionary {
-                    raw: get(*raw, maps)?,
+                    raw: raw_value,
                     slot: *slot,
                 },
                 &[(
@@ -1757,6 +1770,7 @@ fn translate_instruction(
                     BackendValueKind::PublishedDictionary {
                         storage: crate::compiler::dictionary::DictionaryStorage::StackCandidate,
                         slot: Some(*slot),
+                        schema,
                     },
                 )],
                 p.clone(),
@@ -1765,8 +1779,8 @@ fn translate_instruction(
         }
         Instruction::PublishHeapDictionary { raw } => {
             let raw_value = get(*raw, maps)?;
-            let descriptor = match output.values[raw_value].kind {
-                BackendValueKind::RawHeapDictionary { descriptor, .. } => descriptor,
+            let (descriptor, schema) = match output.values[raw_value].kind {
+                BackendValueKind::RawHeapDictionary { descriptor, schema } => (descriptor, schema),
                 _ => {
                     return Err(LegalizationError::Internal(
                         "heap dictionary publication requires a raw heap dictionary".into(),
@@ -1785,6 +1799,7 @@ fn translate_instruction(
                     BackendValueKind::PublishedDictionary {
                         storage: crate::compiler::dictionary::DictionaryStorage::RcHeap,
                         slot: None,
+                        schema,
                     },
                 )],
                 p.clone(),

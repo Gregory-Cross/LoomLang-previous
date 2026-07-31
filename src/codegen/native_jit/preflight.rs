@@ -895,6 +895,8 @@ fn validate_instruction(
         }
         BackendInstruction::LoadDictionaryMethod {
             dictionary,
+            schema,
+            method,
             function_offset,
             environment_offset,
             load_policy,
@@ -906,6 +908,41 @@ fn validate_instruction(
                 &[LirType::EnvironmentRef],
                 &context,
             )?;
+            let BackendValueKind::PublishedDictionary {
+                schema: value_schema,
+                ..
+            } = function.values[*dictionary].kind
+            else {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} dictionary value lacks published schema authority"
+                )));
+            };
+            if value_schema != *schema {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} dictionary value/schema mismatch"
+                )));
+            }
+            let layout = source.dictionary_layouts.get(*schema).ok_or_else(|| {
+                NativeJitError::MissingDeclaration(format!(
+                    "{context} has no authoritative dictionary layout"
+                ))
+            })?;
+            let mapping = layout
+                .methods
+                .iter()
+                .find(|mapping| mapping.logical_ordinal == *method)
+                .ok_or_else(|| {
+                    NativeJitError::MissingDeclaration(format!(
+                        "{context} names a method absent from its dictionary schema"
+                    ))
+                })?;
+            if mapping.function_offset != *function_offset
+                || mapping.environment_offset != *environment_offset
+            {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} method offsets do not belong to the named semantic method"
+                )));
+            }
             if instruction.results.len() != 2 {
                 return Err(NativeJitError::UnsupportedValueShape(format!(
                     "{context} must produce one callable pointer pair"
@@ -985,6 +1022,10 @@ fn validate_instruction(
         }
         BackendInstruction::StoreDictionaryMethod {
             raw,
+            schema,
+            method,
+            function_offset,
+            environment_offset,
             function: code,
             environment,
             ..
@@ -998,6 +1039,47 @@ fn validate_instruction(
                 &[LirType::EnvironmentRef],
                 &context,
             )?;
+            let raw_schema = match function.values[*raw].kind {
+                BackendValueKind::RawStackDictionary {
+                    schema: value_schema,
+                    ..
+                }
+                | BackendValueKind::RawHeapDictionary {
+                    schema: value_schema,
+                    ..
+                } => value_schema,
+                _ => {
+                    return Err(NativeJitError::UnsupportedValueShape(format!(
+                        "{context} dictionary store lacks raw schema authority"
+                    )));
+                }
+            };
+            if raw_schema != *schema {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} dictionary store/schema mismatch"
+                )));
+            }
+            let layout = source.dictionary_layouts.get(*schema).ok_or_else(|| {
+                NativeJitError::MissingDeclaration(format!(
+                    "{context} has no authoritative dictionary layout"
+                ))
+            })?;
+            let mapping = layout
+                .methods
+                .iter()
+                .find(|mapping| mapping.logical_ordinal == *method)
+                .ok_or_else(|| {
+                    NativeJitError::MissingDeclaration(format!(
+                        "{context} names a method absent from its dictionary schema"
+                    ))
+                })?;
+            if mapping.function_offset != *function_offset
+                || mapping.environment_offset != *environment_offset
+            {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} store offsets do not belong to the named semantic method"
+                )));
+            }
             validate_no_results(instruction, &context)?;
         }
         BackendInstruction::PublishStackDictionary { raw, .. }

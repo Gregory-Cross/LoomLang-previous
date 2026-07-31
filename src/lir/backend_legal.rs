@@ -578,6 +578,7 @@ pub enum BackendValueKind {
     PublishedDictionary {
         storage: crate::compiler::dictionary::DictionaryStorage,
         slot: Option<StackDictionarySlot>,
+        schema: crate::pcg::ids::DictionarySchemaId,
     },
     PublishedEnvironment {
         origin: Option<NativeEnvironmentOrigin>,
@@ -685,6 +686,8 @@ pub enum BackendInstruction {
     },
     LoadDictionaryMethod {
         dictionary: BackendValueId,
+        schema: crate::pcg::ids::DictionarySchemaId,
+        method: u16,
         function_offset: u32,
         environment_offset: u32,
         load_policy: crate::compiler::dictionary::DictionaryLoadPolicy,
@@ -699,6 +702,8 @@ pub enum BackendInstruction {
     },
     StoreDictionaryMethod {
         raw: BackendValueId,
+        schema: crate::pcg::ids::DictionarySchemaId,
+        method: u16,
         function_offset: u32,
         environment_offset: u32,
         function: BackendValueId,

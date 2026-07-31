@@ -300,15 +300,10 @@ impl Drop for PendingJitModule {
     }
 }
 
-pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtifact> {
-    source
-        .selected_target
-        .validate_integrity()
-        .map_err(|error| NativeJitError::TargetMismatch(error.to_string()))?;
-    super::preflight::validate(&source)?;
-    source
-        .validate_for_target(&source.selected_target)
-        .map_err(|error| NativeJitError::TargetMismatch(error.to_string()))?;
+pub(crate) fn compile(
+    validated: super::ValidatedBackendLegalLirModule,
+) -> NativeJitResult<JitArtifact> {
+    let source = validated.into_inner();
     let isa = target::host_isa(&source.selected_target)?.into_isa();
     let mut jit_builder = JITBuilder::with_isa(isa, default_libcall_names());
     jit_builder.symbol("loom_rc_allocate", runtime::allocate as *const u8);
@@ -1666,6 +1661,7 @@ fn emit_instruction(
             function_offset,
             environment_offset,
             load_policy,
+            ..
         } => {
             let dictionary = scalar(values, *dictionary)?;
             let mut flags = if load_policy.trusted {
@@ -1751,6 +1747,7 @@ fn emit_instruction(
             function: method_function_value,
             environment,
             ownership,
+            ..
         } => {
             let raw_pointer = scalar(values, *raw)?;
             let method_function = scalar(values, *method_function_value)?;
@@ -1820,6 +1817,7 @@ fn emit_instruction(
             let BackendValueKind::PublishedDictionary {
                 storage: crate::compiler::dictionary::DictionaryStorage::StackCandidate,
                 slot: Some(slot),
+                ..
             } = function.values[*dictionary].kind
             else {
                 return Err(NativeJitError::InvalidControlFlow(
@@ -2461,6 +2459,7 @@ fn dictionary_cleanup_failure_target(
                     BackendValueKind::PublishedDictionary {
                         storage: crate::compiler::dictionary::DictionaryStorage::StackCandidate,
                         slot: Some(value_slot),
+                        ..
                     } if value_slot == slot
                 )
                 .then_some(value)
