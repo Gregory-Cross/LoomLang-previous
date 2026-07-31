@@ -7,6 +7,12 @@ The authoritative executable tests live in
 | Test | Contract |
 |---|---|
 | `contract_specialized_native_kernels_execute_exact_success_rc` | Executes MoveThrough, ConsumeToTrivial, and RetainedOutput with exact success RC totals and no runtime ownership dispatch. |
+| `retained_session_separates_map_terminal_from_post_map_lifecycle` | Proves a retained destination stays published and usable after explicit caller borrow/owner finalization, then destroys it exactly once. |
+| `retained_abort_preserves_caller_factory_authority_until_explicit_finish` | Checks abort prefixes `0`, `1`, and `length` preserve the caller's original factory borrow, owner, and reference. |
+| `panic_unwind_uses_infallible_session_cleanup_once` | Panics after the map terminal and observes the RAII fallback balancing caller authority, destination elements, allocation, and refcount exactly once. |
+| `raw_callable_bits_do_not_enter_v2_canonical_semantic_identity` | Varies raw function and environment bits across independent native artifacts while requiring identical version-2 semantic bytes and fingerprints. |
+| `retained_factory_pointer_bits_and_v1_bytes_cannot_define_v2_identity` | Varies retained factory pointer bits without changing semantic bytes and rejects historical version-1 bytes under the version-2 verifier. |
+| `logical_function_collision_check_compares_complete_canonical_bytes` | Forces an equal digest for unequal logical-function canonical bytes and requires fail-closed rejection. |
 | `native_abort_cleanup_is_exact_at_zero_one_and_length` | Executes every contract at failure prefixes `0`, `1`, and `length`; both partial allocations terminate without publication. |
 | `retained_factory_lowerings_preserve_identical_semantics_across_abi_calls` | Requires SSA-live and invocation-context-reload factory strategies to return equal values and semantic bytes under opaque calls. |
 | `empty_and_equal_pointer_inputs_preserve_distinct_logical_ownership` | Covers empty vectors and equal pointer bits carried by distinct logical atoms. |

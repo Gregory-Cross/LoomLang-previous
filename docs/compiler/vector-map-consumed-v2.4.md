@@ -454,6 +454,39 @@ does not alter lifecycle execution; terminal ownership state is checked before
 the harness reports the observer error. Independent concurrent invocations use
 separate artifacts, contexts, trace sinks, ledgers, allocations, and leases.
 
+## V2.4C-R transaction and post-map lifecycle boundary
+
+A successful native map returns an artifact-tethered invocation session. The
+map transaction stops after source destruction, destination publication, and
+transaction-lease release. It does not end the caller's factory borrow,
+release the factory owner, destroy destination elements, or free the
+destination allocation.
+
+The session keeps the JIT artifact, invocation backing, RC ledger, logical
+identity records, and published destination alive. Safe APIs return owned
+copies of destination values, explicitly end the retained-output caller borrow
+and release its owner, and destroy the published destination exactly once.
+Explicit `finish` is the authoritative proof path and returns a separate final
+lifecycle report. A `Drop` implementation is only panic-safety fallback: it is
+idempotent, non-panicking, allocation-free, lock-free, and invokes no user
+code.
+
+For retained output the required successful sequence is:
+
+```text
+map transaction returns Published destination
+    -> caller ends factory borrow
+    -> caller releases factory owner
+    -> destination remains inspectable
+    -> destination releases each retained EnvironmentRef
+    -> destination allocation is freed
+```
+
+The canonical map trace ends at destination publication and transaction-lease
+release. Caller lifecycle and destination destruction are recorded only in the
+final lifecycle report, so lawful cleanup timing cannot retroactively change
+the map's semantic bytes.
+
 ## V2.4C native abort and RC balance
 
 Failure injection occurs before source loads for index `k`. Native crucibles
@@ -476,11 +509,44 @@ RetainedOutput:
 ```
 
 Every abort frees destination once, frees source once, publishes neither
-partial vector, and reaches zero fixture-relative RC balance. The failure at
-`k = length` remains an abort before final publication; it does not silently
-fall through to success. Published managed destinations are subsequently
-dropped through the V2.3 component plan, producing one post-map Release per
-owned destination environment.
+partial vector, balances all transaction-owned references, and preserves the
+caller's original factory borrow and owner. The caller may finalize that
+authority after inspecting the abort terminal. The failure at `k = length`
+remains an abort before final publication; it does not silently fall through
+to success. Published managed destinations are later destroyed by the
+artifact-tethered session through the V2.3 component plan, producing one
+post-map Release per owned destination environment.
+
+## V2.4C-R logical callable trace identity
+
+Canonical trace protocol version 2 separates three channels:
+
+```text
+semantic ownership/lifecycle:
+    logical ownership and logical function identities only
+
+semantic value/result:
+    owned I64 values and callable values with logical function identities
+
+physical/diagnostic:
+    raw FunctionRef and EnvironmentRef bits, component geometry, and access data
+```
+
+`LogicalFunctionIdentity` is a strong Rust type whose domain-separated
+fingerprint is only an index hint. Complete length-prefixed canonical identity
+bytes are authoritative. Equal fingerprints with unequal canonical bytes fail
+closed. Native code addresses, raw callable bits, arena IDs, and payload
+addresses never enter canonical map trace bytes.
+
+Source callable fixtures receive stable logical identities. Identity mapping
+preserves them; callable XOR mapping derives a new identity from the source
+identity, exact mapper identity, mask, and protocol; retained I64 mapping
+derives one from the canonical I64 input, mapper identity, mask, and protocol.
+Element ordinals locate events and enter a function identity only when the
+fixture intentionally defines position-specific semantic functions.
+
+Version-1 trace bytes remain historical V2.4C artifacts and are not accepted
+as version 2.
 
 ## V2.4C cross-tier differential boundary
 
