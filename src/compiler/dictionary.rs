@@ -663,7 +663,7 @@ fn materialize_intrinsic_thunk(
     use crate::lir::inst::{Instruction, IntCondition, Terminator};
     use crate::pcg::arena::SourceAnchor;
 
-    if key.target != module.selected_target.fingerprint {
+    if key.target != module.selected_target.compact_fingerprint() {
         return Err(DictionaryError::TargetMismatch);
     }
     let abi_id = module
@@ -1416,7 +1416,7 @@ mod tests {
             &fixture.schemas,
             &fixture.registry,
             fixture.models.equality,
-            module.selected_target.fingerprint,
+            module.selected_target.compact_fingerprint(),
         )
         .unwrap();
         let mut thunks = IntrinsicDictionaryThunkTable::default();

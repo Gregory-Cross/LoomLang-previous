@@ -732,9 +732,9 @@ pub fn derive_native_managed_map_kernel_plan(
         }
         None => bytes.push(0),
     }
-    bytes.extend_from_slice(&target.fingerprint.0.to_le_bytes());
-    bytes.extend_from_slice(&target.layout.pointer_size.to_le_bytes());
-    bytes.extend_from_slice(&target.layout.pointer_alignment.to_le_bytes());
+    bytes.extend_from_slice(&target.compact_fingerprint().0.to_le_bytes());
+    bytes.extend_from_slice(&target.layout().pointer_size.to_le_bytes());
+    bytes.extend_from_slice(&target.layout().pointer_alignment.to_le_bytes());
     let canonical_encoding = bytes.into_boxed_slice();
     let stable_fingerprint = fingerprint_bytes(
         "loom.vector.native-managed-map-kernel.v2",
@@ -751,7 +751,7 @@ pub fn derive_native_managed_map_kernel_plan(
         retained_plan: retained_plan.cloned(),
         canonical_encoding,
         stable_fingerprint,
-        target_fingerprint: target.fingerprint.0,
+        target_fingerprint: target.compact_fingerprint().0,
     })
 }
 
@@ -864,7 +864,7 @@ impl NativeManagedMapInvocationBacking {
         factory_environment_bits: Option<u64>,
         faults: NativeObserverFaults,
     ) -> NativeJitResult<Self> {
-        if target.layout.pointer_size != 8 {
+        if target.layout().pointer_size != 8 {
             return Err(NativeJitError::UnsupportedValueShape(
                 "V2.4C currently requires one 64-bit native target".into(),
             ));
@@ -2251,8 +2251,8 @@ pub fn compile_native_managed_map_kernel(
     target_layout: &SelectedTarget,
     plan: &NativeManagedMapKernelPlan,
 ) -> NativeJitResult<NativeManagedMapKernel> {
-    if plan.target_fingerprint != target_layout.fingerprint.0
-        || target_layout.layout.pointer_size != 8
+    if plan.target_fingerprint != target_layout.compact_fingerprint().0
+        || target_layout.layout().pointer_size != 8
     {
         return Err(NativeJitError::TargetMismatch(
             "native managed-map plan does not match the selected 64-bit target".into(),
@@ -2277,7 +2277,7 @@ pub fn compile_native_managed_map_kernel(
         ));
     }
     let geometry = NativeMapGeometry::for_plan(plan)?;
-    let isa = target::host_isa(target_layout)?;
+    let isa = target::host_isa(target_layout)?.into_isa();
     let mut jit_builder = JITBuilder::with_isa(isa, default_libcall_names());
     install_symbols(&mut jit_builder);
     let mut module = JITModule::new(jit_builder);
@@ -5181,28 +5181,28 @@ mod tests {
             fields: smallvec![i64_structure, i64_structure],
         });
         let callable_structure = structures.nodes.push(ConcreteStructure::Closure);
-        let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+        let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
         for ordinal in 0..unrelated {
             representations
-                .push_callable(CallableEntrySignatureId::from_u32(ordinal), &target.layout)
+                .push_callable(CallableEntrySignatureId::from_u32(ordinal), target.layout())
                 .unwrap();
         }
         let i64_representation = RepresentationClassifier::classify_vector_element(
             i64_structure,
             &structures,
             &mut representations,
-            &target.layout,
+            target.layout(),
         )
         .unwrap();
         RepresentationClassifier::classify_vector_element(
             pair,
             &structures,
             &mut representations,
-            &target.layout,
+            target.layout(),
         )
         .unwrap();
         let callable_representation = representations
-            .push_callable(CallableEntrySignatureId::from_u32(100), &target.layout)
+            .push_callable(CallableEntrySignatureId::from_u32(100), target.layout())
             .unwrap();
         let i64_layout = derive_vector_element_layout(
             i64_structure,

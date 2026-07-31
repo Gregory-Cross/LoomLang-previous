@@ -309,7 +309,7 @@ pub(crate) fn compile(source: BackendLegalLirModule) -> NativeJitResult<JitArtif
     source
         .validate_for_target(&source.selected_target)
         .map_err(|error| NativeJitError::TargetMismatch(error.to_string()))?;
-    let isa = target::host_isa(&source.selected_target)?;
+    let isa = target::host_isa(&source.selected_target)?.into_isa();
     let mut jit_builder = JITBuilder::with_isa(isa, default_libcall_names());
     jit_builder.symbol("loom_rc_allocate", runtime::allocate as *const u8);
     jit_builder.symbol("loom_rc_publish", runtime::publish as *const u8);
@@ -863,7 +863,7 @@ fn emit_drop_glue(
             }
             let layout = source
                 .selected_target
-                .layout
+                .layout()
                 .scalar(&LirType::EnvironmentRef)
                 .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
             if offset % layout.alignment != 0 {
@@ -2011,10 +2011,11 @@ fn emit_instruction(
             let trusted = MemFlagsData::trusted();
             let mut component_offset = *offset;
             for (component, ty) in stored.iter().zip(component_types) {
-                let scalar_layout =
-                    source.selected_target.layout.scalar(&ty).map_err(|error| {
-                        NativeJitError::UnsupportedValueShape(error.to_string())
-                    })?;
+                let scalar_layout = source
+                    .selected_target
+                    .layout()
+                    .scalar(&ty)
+                    .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
                 component_offset = crate::compiler::target_layout::align_up(
                     component_offset,
                     scalar_layout.alignment,
@@ -2150,10 +2151,11 @@ fn emit_instruction(
             let mut component_offset = *offset;
             let mut loaded = SmallVec::new();
             for ty in representation_components(source, *representation)? {
-                let scalar_layout =
-                    source.selected_target.layout.scalar(&ty).map_err(|error| {
-                        NativeJitError::UnsupportedValueShape(error.to_string())
-                    })?;
+                let scalar_layout = source
+                    .selected_target
+                    .layout()
+                    .scalar(&ty)
+                    .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
                 component_offset = crate::compiler::target_layout::align_up(
                     component_offset,
                     scalar_layout.alignment,

@@ -61,7 +61,7 @@ impl LirModule {
     }
 
     pub fn with_selected_target(selected_target: SelectedTarget) -> Self {
-        let representations = RepresentationTable::bootstrap(&selected_target.layout)
+        let representations = RepresentationTable::bootstrap(selected_target.layout())
             .expect("the built-in target data layout must be valid");
         Self {
             selected_target,
@@ -90,7 +90,7 @@ impl LirModule {
     }
 
     pub fn target_data_layout(&self) -> &TargetDataLayout {
-        &self.selected_target.layout
+        self.selected_target.layout()
     }
 }
 

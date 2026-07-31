@@ -1063,7 +1063,7 @@ pub fn compile_managed_vector_trace_kernel(
     ownership_plan: &VectorElementOwnershipPlan,
     representations: &RepresentationTable,
 ) -> NativeJitResult<NativeManagedVectorTraceKernel> {
-    if target_layout.layout.pointer_size != 8 {
+    if target_layout.layout().pointer_size != 8 {
         return Err(NativeJitError::UnsupportedValueShape(
             "the V2.3E native callable crucible currently requires a 64-bit host".into(),
         ));
@@ -1089,7 +1089,7 @@ pub fn compile_managed_vector_trace_kernel(
     }
     validate_legalized_native_program(legalized, layout, representations)?;
 
-    let isa = target::host_isa(target_layout)?;
+    let isa = target::host_isa(target_layout)?.into_isa();
     let mut jit_builder = JITBuilder::with_isa(isa, default_libcall_names());
     jit_builder.symbol(
         "loom_managed_vector_trace_callback",
@@ -1958,16 +1958,16 @@ mod tests {
             structures.nodes.push(ConcreteStructure::Unit);
         }
         let structure = structures.nodes.push(ConcreteStructure::Closure);
-        let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+        let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
         for ordinal in 0..unrelated {
             representations
-                .push_callable(CallableEntrySignatureId::from_u32(ordinal), &target.layout)
+                .push_callable(CallableEntrySignatureId::from_u32(ordinal), target.layout())
                 .unwrap();
         }
         let representation = representations
             .push_callable(
                 CallableEntrySignatureId::from_u32(unrelated),
-                &target.layout,
+                target.layout(),
             )
             .unwrap();
         let layout = derive_vector_element_layout(

@@ -260,7 +260,7 @@ fn fingerprint_element_layout(
     for lane in structure.0 {
         canonical_write_u64(&mut canonical, &mut writer, lane);
     }
-    canonical_write_u64(&mut canonical, &mut writer, target.fingerprint.0);
+    canonical_write_u64(&mut canonical, &mut writer, target.compact_fingerprint().0);
     canonical_write_u32(&mut canonical, &mut writer, size);
     canonical_write_u32(&mut canonical, &mut writer, alignment);
     canonical_write_u32(&mut canonical, &mut writer, stride);
@@ -460,12 +460,12 @@ mod tests {
         let structure = graph
             .nodes
             .push(ConcreteStructure::Scalar(ScalarStructure::I64));
-        let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+        let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
         let representation = RepresentationClassifier::classify_vector_element(
             structure,
             &graph,
             &mut representations,
-            &target.layout,
+            target.layout(),
         )
         .unwrap();
         let layout = derive_vector_element_layout(
@@ -505,7 +505,7 @@ mod tests {
     #[test]
     fn vector_allocation_and_access_arithmetic_is_checked_end_to_end() {
         let (target, layout) = i64_layout();
-        let allocation = checked_vector_allocation(3, &layout, &target.layout).unwrap();
+        let allocation = checked_vector_allocation(3, &layout, target.layout()).unwrap();
         let final_element = checked_vector_element_address(2, 3, &layout, allocation).unwrap();
         assert_eq!(
             final_element.component_offsets[0],
@@ -513,7 +513,7 @@ mod tests {
         );
         assert!(checked_vector_element_address(3, 3, &layout, allocation).is_err());
         assert_eq!(
-            checked_vector_allocation(u64::MAX, &layout, &target.layout),
+            checked_vector_allocation(u64::MAX, &layout, target.layout()),
             Err(VectorElementLayoutError::AllocationSizeExceeded)
         );
 
@@ -522,7 +522,7 @@ mod tests {
         header_overflow.alignment = 1;
         header_overflow.stride = 1;
         assert_eq!(
-            checked_vector_allocation(u64::MAX - 32, &header_overflow, &target.layout),
+            checked_vector_allocation(u64::MAX - 32, &header_overflow, target.layout()),
             Err(VectorElementLayoutError::AllocationSizeExceeded)
         );
 
@@ -533,12 +533,12 @@ mod tests {
             checked_vector_allocation(
                 u64::MAX - payload_offset - 3,
                 &align_overflow,
-                &target.layout,
+                target.layout(),
             ),
             Err(VectorElementLayoutError::AllocationSizeExceeded)
         );
 
-        let mut narrow_target = target.layout.clone();
+        let mut narrow_target = target.layout().clone();
         narrow_target.pointer_size = 4;
         narrow_target.pointer_alignment = 4;
         assert_eq!(

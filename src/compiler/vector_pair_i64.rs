@@ -238,7 +238,7 @@ impl PairVectorArtifact {
         target: SelectedTarget,
         representation: VectorPairI64RepresentationPlan,
     ) -> Result<Self, VectorStatus> {
-        if target.fingerprint != representation.target {
+        if target.compact_fingerprint() != representation.target {
             return Err(VectorStatus::TargetLayoutMismatch);
         }
         let kernel = compile_vector_pair_i64_kernel(&target, &representation.element_layout)
@@ -278,7 +278,7 @@ impl PairVectorArtifact {
         let allocation = checked_vector_allocation(
             u64::from(capacity),
             &self.inner.representation.element_layout,
-            &self.inner.target.layout,
+            self.inner.target.layout(),
         )
         .map_err(|_| VectorStatus::AllocationSizeExceeded)?;
         if allocation.allocation_alignment > std::mem::align_of::<u64>() as u64 {
@@ -460,7 +460,7 @@ impl NativePairVectorHandle {
             object.length,
             object.allocation,
             expected_layout,
-            self.artifact.target.layout.endianness,
+            self.artifact.target.layout().endianness,
         )
     }
 }
@@ -617,7 +617,7 @@ pub fn register_vector_pair_i64(
         element,
         &staged_structures,
         &mut staged_representations,
-        &target.layout,
+        target.layout(),
     )
     .map_err(|_| VectorStatus::RepresentationMismatch)?;
     let element_layout = derive_vector_element_layout(
@@ -635,7 +635,7 @@ pub fn register_vector_pair_i64(
         smallvec![element],
     );
     let pointer = target
-        .layout
+        .layout()
         .scalar(&LirType::EnvironmentRef)
         .map_err(|_| VectorStatus::TargetLayoutMismatch)?;
     let vector_representation = staged_representations.entries.push(Representation {
@@ -651,7 +651,7 @@ pub fn register_vector_pair_i64(
     let plan = VectorPairI64RepresentationPlan {
         carrier: constructor,
         element_layout,
-        target: target.fingerprint,
+        target: target.compact_fingerprint(),
         header_payload_layout_version: VECTOR_LAYOUT_VERSION,
     };
     *structures = staged_structures;
@@ -680,7 +680,7 @@ mod tests {
     ) {
         let target = SelectedTarget::bootstrap_host();
         let mut structures = StructureGraph::new();
-        let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+        let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
         let (_, representation, _) =
             register_vector_pair_i64(&mut structures, &mut representations, &target).unwrap();
         let lir = VectorPairI64LirPlan::from_layout(&representation.element_layout).unwrap();

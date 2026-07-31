@@ -35,12 +35,62 @@ pub enum NativeCallingConvention {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct TargetLayoutFingerprint(pub u64);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StableTargetFingerprint([u64; 4]);
+
+impl StableTargetFingerprint {
+    pub fn lanes(self) -> [u64; 4] {
+        self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DataLayoutIdentity {
+    canonical_encoding: Box<[u8]>,
+    stable_fingerprint: StableTargetFingerprint,
+}
+
+impl DataLayoutIdentity {
+    pub fn canonical_encoding(&self) -> &[u8] {
+        &self.canonical_encoding
+    }
+
+    pub fn stable_fingerprint(&self) -> StableTargetFingerprint {
+        self.stable_fingerprint
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeTargetIdentity {
+    data_layout: DataLayoutIdentity,
+    canonical_encoding: Box<[u8]>,
+    stable_fingerprint: StableTargetFingerprint,
+}
+
+impl NativeTargetIdentity {
+    pub fn data_layout(&self) -> &DataLayoutIdentity {
+        &self.data_layout
+    }
+
+    pub fn canonical_encoding(&self) -> &[u8] {
+        &self.canonical_encoding
+    }
+
+    pub fn stable_fingerprint(&self) -> StableTargetFingerprint {
+        self.stable_fingerprint
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectedTarget {
-    pub triple: TargetTriple,
-    pub layout: TargetDataLayout,
-    pub fingerprint: TargetLayoutFingerprint,
-    pub default_calling_convention: NativeCallingConvention,
+    triple: TargetTriple,
+    layout: TargetDataLayout,
+    /// Compact indexing hint retained during the migration. Authorization must
+    /// compare the collision-checked identities below.
+    fingerprint: TargetLayoutFingerprint,
+    default_calling_convention: NativeCallingConvention,
+    data_layout_identity: DataLayoutIdentity,
+    native_identity: NativeTargetIdentity,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -58,6 +108,23 @@ pub enum LayoutError {
         "selected target fingerprint does not match its triple, layout, and calling convention"
     )]
     CorruptTargetFingerprint,
+
+    #[error("selected target canonical identity does not match its target fields")]
+    CorruptTargetIdentity,
+
+    #[error("unsupported target pointer size {0}")]
+    UnsupportedPointerSize(u32),
+
+    #[error("target scalar {scalar} has invalid size {size}")]
+    InvalidScalarSize { scalar: &'static str, size: u32 },
+
+    #[error("target pointer size {size} is incompatible with alignment {alignment}")]
+    IncompatiblePointerLayout { size: u32, alignment: u32 },
+
+    #[error(
+        "maximum aggregate alignment {maximum} is smaller than required scalar alignment {required}"
+    )]
+    InsufficientAggregateAlignment { maximum: u32, required: u32 },
 
     #[error("callable signature arena exceeds the compact representation tag capacity")]
     TooManyCallableSignatures,
@@ -125,16 +192,22 @@ impl SelectedTarget {
         layout: TargetDataLayout,
         default_calling_convention: NativeCallingConvention,
     ) -> Result<Self, LayoutError> {
-        validate_alignment(layout.pointer_alignment)?;
-        validate_alignment(layout.machine_i64.alignment)?;
-        validate_alignment(layout.boolean.alignment)?;
-        validate_alignment(layout.maximum_aggregate_alignment)?;
+        validate_data_layout(&layout)?;
+        let data_layout_identity = data_layout_identity(&layout);
+        let native_identity = native_target_identity(
+            &triple,
+            &layout,
+            default_calling_convention,
+            &data_layout_identity,
+        );
         let fingerprint = fingerprint_target(&triple, &layout, default_calling_convention);
         Ok(Self {
             triple,
             layout,
             fingerprint,
             default_calling_convention,
+            data_layout_identity,
+            native_identity,
         })
     }
 
@@ -169,17 +242,172 @@ impl SelectedTarget {
     }
 
     pub fn validate_integrity(&self) -> Result<(), LayoutError> {
-        validate_alignment(self.layout.pointer_alignment)?;
-        validate_alignment(self.layout.machine_i64.alignment)?;
-        validate_alignment(self.layout.boolean.alignment)?;
-        validate_alignment(self.layout.maximum_aggregate_alignment)?;
+        validate_data_layout(&self.layout)?;
         if self.fingerprint
             != fingerprint_target(&self.triple, &self.layout, self.default_calling_convention)
         {
             return Err(LayoutError::CorruptTargetFingerprint);
         }
+        let data_layout_identity = data_layout_identity(&self.layout);
+        let native_identity = native_target_identity(
+            &self.triple,
+            &self.layout,
+            self.default_calling_convention,
+            &data_layout_identity,
+        );
+        if self.data_layout_identity != data_layout_identity
+            || self.native_identity != native_identity
+        {
+            return Err(LayoutError::CorruptTargetIdentity);
+        }
         Ok(())
     }
+
+    pub fn triple(&self) -> &TargetTriple {
+        &self.triple
+    }
+
+    pub fn layout(&self) -> &TargetDataLayout {
+        &self.layout
+    }
+
+    pub fn default_calling_convention(&self) -> NativeCallingConvention {
+        self.default_calling_convention
+    }
+
+    pub fn data_layout_identity(&self) -> &DataLayoutIdentity {
+        &self.data_layout_identity
+    }
+
+    pub fn native_identity(&self) -> &NativeTargetIdentity {
+        &self.native_identity
+    }
+
+    pub fn compact_fingerprint(&self) -> TargetLayoutFingerprint {
+        self.fingerprint
+    }
+}
+
+fn validate_data_layout(layout: &TargetDataLayout) -> Result<(), LayoutError> {
+    if !matches!(layout.pointer_size, 4 | 8) {
+        return Err(LayoutError::UnsupportedPointerSize(layout.pointer_size));
+    }
+    if layout.machine_i64.size != 8 {
+        return Err(LayoutError::InvalidScalarSize {
+            scalar: "i64",
+            size: layout.machine_i64.size,
+        });
+    }
+    if layout.boolean.size != 1 {
+        return Err(LayoutError::InvalidScalarSize {
+            scalar: "bool",
+            size: layout.boolean.size,
+        });
+    }
+    validate_alignment(layout.pointer_alignment)?;
+    validate_alignment(layout.machine_i64.alignment)?;
+    validate_alignment(layout.boolean.alignment)?;
+    validate_alignment(layout.maximum_aggregate_alignment)?;
+    if layout.pointer_alignment > layout.pointer_size
+        || layout.pointer_size % layout.pointer_alignment != 0
+    {
+        return Err(LayoutError::IncompatiblePointerLayout {
+            size: layout.pointer_size,
+            alignment: layout.pointer_alignment,
+        });
+    }
+    let required = layout
+        .pointer_alignment
+        .max(layout.machine_i64.alignment)
+        .max(layout.boolean.alignment);
+    if layout.maximum_aggregate_alignment < required {
+        return Err(LayoutError::InsufficientAggregateAlignment {
+            maximum: layout.maximum_aggregate_alignment,
+            required,
+        });
+    }
+    Ok(())
+}
+
+fn data_layout_identity(layout: &TargetDataLayout) -> DataLayoutIdentity {
+    let canonical_encoding = canonical_data_layout(layout).into_boxed_slice();
+    let stable_fingerprint =
+        fingerprint_canonical("loom.target.data-layout.v1", &canonical_encoding);
+    DataLayoutIdentity {
+        canonical_encoding,
+        stable_fingerprint,
+    }
+}
+
+fn native_target_identity(
+    triple: &TargetTriple,
+    layout: &TargetDataLayout,
+    calling_convention: NativeCallingConvention,
+    data_layout: &DataLayoutIdentity,
+) -> NativeTargetIdentity {
+    let mut canonical_encoding = Vec::new();
+    push_bytes(&mut canonical_encoding, b"LOOM_NATIVE_TARGET_V1");
+    push_bytes(&mut canonical_encoding, data_layout.canonical_encoding());
+    push_bytes(&mut canonical_encoding, triple.0.as_bytes());
+    canonical_encoding.push(match calling_convention {
+        NativeCallingConvention::SystemV => 0,
+        NativeCallingConvention::WindowsFastcall => 1,
+        NativeCallingConvention::AppleAarch64 => 2,
+    });
+    // Retain the complete layout as authority even if future identity versions
+    // choose a different nested representation.
+    push_bytes(&mut canonical_encoding, &canonical_data_layout(layout));
+    let stable_fingerprint =
+        fingerprint_canonical("loom.target.native-target.v1", &canonical_encoding);
+    NativeTargetIdentity {
+        data_layout: data_layout.clone(),
+        canonical_encoding: canonical_encoding.into_boxed_slice(),
+        stable_fingerprint,
+    }
+}
+
+fn canonical_data_layout(layout: &TargetDataLayout) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    push_bytes(&mut bytes, b"LOOM_DATA_LAYOUT_V1");
+    for value in [
+        layout.pointer_size,
+        layout.pointer_alignment,
+        layout.machine_i64.size,
+        layout.machine_i64.alignment,
+        layout.boolean.size,
+        layout.boolean.alignment,
+        layout.maximum_aggregate_alignment,
+    ] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.push(match layout.endianness {
+        Endianness::Little => 0,
+        Endianness::Big => 1,
+    });
+    bytes
+}
+
+fn push_bytes(destination: &mut Vec<u8>, bytes: &[u8]) {
+    destination.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+    destination.extend_from_slice(bytes);
+}
+
+fn fingerprint_canonical(domain: &str, bytes: &[u8]) -> StableTargetFingerprint {
+    const OFFSETS: [u64; 4] = [
+        0xcbf29ce484222325,
+        0x84222325cbf29ce4,
+        0x9e3779b97f4a7c15,
+        0x6a09e667f3bcc909,
+    ];
+    const PRIMES: [u64; 4] = [0x100000001b3, 0x100000001c9, 0x100000001e7, 0x10000000233];
+    let mut lanes = OFFSETS;
+    for byte in domain.as_bytes().iter().chain(bytes) {
+        for (lane, prime) in lanes.iter_mut().zip(PRIMES) {
+            *lane ^= u64::from(*byte);
+            *lane = lane.wrapping_mul(prime);
+        }
+    }
+    StableTargetFingerprint(lanes)
 }
 
 pub fn fingerprint_layout(layout: &TargetDataLayout) -> TargetLayoutFingerprint {
@@ -287,10 +515,21 @@ mod tests {
             NativeCallingConvention::WindowsFastcall,
         )
         .unwrap();
-        assert_ne!(baseline.fingerprint, different_triple.fingerprint);
         assert_ne!(
-            baseline.fingerprint,
-            different_calling_convention.fingerprint
+            baseline.native_identity(),
+            different_triple.native_identity()
+        );
+        assert_ne!(
+            baseline.native_identity(),
+            different_calling_convention.native_identity()
+        );
+        assert_eq!(
+            baseline.data_layout_identity(),
+            different_triple.data_layout_identity()
+        );
+        assert_ne!(
+            baseline.native_identity().canonical_encoding(),
+            different_triple.native_identity().canonical_encoding()
         );
     }
 
@@ -301,6 +540,54 @@ mod tests {
         assert_eq!(
             target.validate_integrity(),
             Err(LayoutError::CorruptTargetFingerprint)
+        );
+    }
+
+    #[test]
+    fn selected_target_integrity_rejects_tampered_canonical_identity_bytes() {
+        let mut target = SelectedTarget::bootstrap_host();
+        target.data_layout_identity.canonical_encoding[0] ^= 0xff;
+        assert_eq!(
+            target.validate_integrity(),
+            Err(LayoutError::CorruptTargetIdentity)
+        );
+    }
+
+    #[test]
+    fn compact_digest_equality_does_not_authorize_distinct_native_targets() {
+        let baseline = SelectedTarget::bootstrap_host();
+        let mut other = SelectedTarget::new(
+            TargetTriple("synthetic-different-host".into()),
+            baseline.layout().clone(),
+            baseline.default_calling_convention(),
+        )
+        .unwrap();
+        other.fingerprint = baseline.compact_fingerprint();
+        assert_eq!(baseline.compact_fingerprint(), other.compact_fingerprint());
+        assert_ne!(baseline.native_identity(), other.native_identity());
+        assert_eq!(
+            other.validate_integrity(),
+            Err(LayoutError::CorruptTargetFingerprint)
+        );
+    }
+
+    #[test]
+    fn selected_target_constructor_rejects_incoherent_scalar_layouts() {
+        let mut layout = TargetDataLayout::bootstrap_64();
+        layout.pointer_size = 16;
+        assert_eq!(
+            SelectedTarget::bootstrap_for_layout(layout),
+            Err(LayoutError::UnsupportedPointerSize(16))
+        );
+
+        let mut layout = TargetDataLayout::bootstrap_64();
+        layout.boolean.size = 2;
+        assert_eq!(
+            SelectedTarget::bootstrap_for_layout(layout),
+            Err(LayoutError::InvalidScalarSize {
+                scalar: "bool",
+                size: 2
+            })
         );
     }
 }

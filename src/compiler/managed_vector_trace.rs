@@ -2091,16 +2091,16 @@ mod tests {
             structures.nodes.push(ConcreteStructure::Unit);
         }
         let structure = structures.nodes.push(ConcreteStructure::Closure);
-        let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+        let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
         for ordinal in 0..unrelated {
             representations
-                .push_callable(CallableEntrySignatureId::from_u32(ordinal), &target.layout)
+                .push_callable(CallableEntrySignatureId::from_u32(ordinal), target.layout())
                 .unwrap();
         }
         let representation = representations
             .push_callable(
                 CallableEntrySignatureId::from_u32(unrelated),
-                &target.layout,
+                target.layout(),
             )
             .unwrap();
         let layout = derive_vector_element_layout(

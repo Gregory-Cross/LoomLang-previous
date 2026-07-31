@@ -3254,16 +3254,16 @@ mod tests {
             structures.nodes.push(ConcreteStructure::Unit);
         }
         let semantic_structure = structures.nodes.push(ConcreteStructure::Closure);
-        let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+        let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
         for ordinal in 0..unrelated {
             representations
-                .push_callable(CallableEntrySignatureId::from_u32(ordinal), &target.layout)
+                .push_callable(CallableEntrySignatureId::from_u32(ordinal), target.layout())
                 .unwrap();
         }
         let representation = representations
             .push_callable(
                 CallableEntrySignatureId::from_u32(unrelated),
-                &target.layout,
+                target.layout(),
             )
             .unwrap();
         let layout = derive_vector_element_layout(
@@ -3303,11 +3303,11 @@ mod tests {
         assert_eq!(environment.machine_type, LirType::EnvironmentRef);
         assert_eq!(
             environment.component_size,
-            fixture.target.layout.pointer_size
+            fixture.target.layout().pointer_size
         );
         assert_eq!(
             environment.required_alignment,
-            fixture.target.layout.pointer_alignment
+            fixture.target.layout().pointer_alignment
         );
         assert_eq!(environment.ownership_class, OwnershipClass::Managed);
         assert_eq!(
@@ -3318,7 +3318,7 @@ mod tests {
         assert_eq!(loads.len(), 1);
         assert_eq!(loads[0].element_stride, fixture.layout.stride);
         assert_eq!(loads[0].component_offset, environment.physical_offset);
-        assert_eq!(loads[0].load_size, fixture.target.layout.pointer_size);
+        assert_eq!(loads[0].load_size, fixture.target.layout().pointer_size);
         assert!(
             !fixture
                 .plan
@@ -3332,7 +3332,7 @@ mod tests {
     fn managed_alignment_requires_base_offset_and_every_element_stride() {
         let fixture = callable_fixture(0);
         let mut bad_base = fixture.layout.clone();
-        bad_base.alignment = fixture.target.layout.pointer_alignment / 2;
+        bad_base.alignment = fixture.target.layout().pointer_alignment / 2;
         assert_eq!(
             derive_vector_element_ownership_plan(&bad_base, &fixture.representations),
             Err(VectorElementOwnershipPlanError::ManagedComponentBaseAlignmentInsufficient)
@@ -3402,9 +3402,9 @@ mod tests {
         let target = SelectedTarget::bootstrap_host();
         let mut structures = StructureGraph::new();
         let closure = structures.nodes.push(ConcreteStructure::Closure);
-        let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+        let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
         let callable = representations
-            .push_callable(CallableEntrySignatureId::from_u32(0), &target.layout)
+            .push_callable(CallableEntrySignatureId::from_u32(0), target.layout())
             .unwrap();
         assert_eq!(
             derive_vector_element_layout(
@@ -3423,7 +3423,7 @@ mod tests {
             unit,
             &structures,
             &mut representations,
-            &target.layout,
+            target.layout(),
         )
         .unwrap();
         assert_eq!(
@@ -3448,7 +3448,7 @@ mod tests {
             triple,
             &structures,
             &mut representations,
-            &target.layout,
+            target.layout(),
         )
         .unwrap();
         assert_eq!(
@@ -3464,14 +3464,14 @@ mod tests {
         );
 
         let second_callable = representations
-            .push_callable(CallableEntrySignatureId::from_u32(1), &target.layout)
+            .push_callable(CallableEntrySignatureId::from_u32(1), target.layout())
             .unwrap();
         let two_managed = representations
             .push_aggregate(
                 smallvec![LirType::EnvironmentRef, LirType::EnvironmentRef],
                 &[callable, second_callable],
                 OwnershipClass::Managed,
-                &target.layout,
+                target.layout(),
             )
             .unwrap();
         let managed_pair = structures.nodes.push(ConcreteStructure::Product {
@@ -3513,7 +3513,7 @@ mod tests {
             .intern([CleanupAction::ReleaseAtom(atom)]);
         frame.active_cleanup = Some(cleanup).into();
         let allocation =
-            checked_vector_allocation(2, &fixture.layout, &fixture.target.layout).unwrap();
+            checked_vector_allocation(2, &fixture.layout, fixture.target.layout()).unwrap();
         let request = PrepareVectorElementCommit {
             destination: RawTraversalDestinationId(7),
             expected_index: 0,
@@ -3647,7 +3647,7 @@ mod tests {
             RawInitializationDebugPolicy::Uninitialized,
             &callable.layout,
             &callable.plan,
-            &callable.target.layout,
+            callable.target.layout(),
         )
         .unwrap();
         let mut provenance = OwnershipProvenance::new();
@@ -3771,7 +3771,7 @@ mod tests {
                 pointer_bits,
                 &construction.callable.layout,
                 &construction.callable.plan,
-                &construction.callable.target.layout,
+                construction.callable.target.layout(),
             )
             .unwrap();
         PublishedDropFixture {
@@ -3790,7 +3790,7 @@ mod tests {
                 VectorRootAccess::UniqueOwned,
                 &fixture.callable.layout,
                 &fixture.callable.plan,
-                &fixture.callable.target.layout,
+                fixture.callable.target.layout(),
                 &mut fixture.provenance,
                 &fixture.frame,
             )
@@ -3814,7 +3814,7 @@ mod tests {
             &fixture.callable.layout,
             &fixture.callable.plan,
             &fixture.callable.representations,
-            &fixture.callable.target.layout,
+            fixture.callable.target.layout(),
             &mut fixture.provenance,
             &mut fixture.frame,
         )
@@ -3854,9 +3854,13 @@ mod tests {
     #[test]
     fn managed_allocation_proves_complete_header_payload_and_target_limits() {
         let fixture = callable_fixture(0);
-        let allocation =
-            checked_managed_vector_allocation(3, &fixture.layout, &fixture.target.layout, u64::MAX)
-                .unwrap();
+        let allocation = checked_managed_vector_allocation(
+            3,
+            &fixture.layout,
+            fixture.target.layout(),
+            u64::MAX,
+        )
+        .unwrap();
         assert!(allocation.payload_offset >= VECTOR_RUNTIME_HEADER_BYTES);
         assert_eq!(
             allocation.payload_offset % u64::from(fixture.layout.alignment),
@@ -3873,7 +3877,7 @@ mod tests {
             checked_managed_vector_allocation(
                 3,
                 &fixture.layout,
-                &fixture.target.layout,
+                fixture.target.layout(),
                 allocation.allocation_bytes - 1,
             ),
             Err(ManagedVectorAllocationError::VectorAllocationExceedsAllocatorLimit)
@@ -3882,7 +3886,7 @@ mod tests {
             checked_managed_vector_allocation(
                 u64::MAX,
                 &fixture.layout,
-                &fixture.target.layout,
+                fixture.target.layout(),
                 u64::MAX,
             ),
             Err(ManagedVectorAllocationError::VectorPayloadSizeOverflow)
@@ -4051,7 +4055,7 @@ mod tests {
                 RawInitializationDebugPolicy::Uninitialized,
                 &callable.layout,
                 &callable.plan,
-                &callable.target.layout,
+                callable.target.layout(),
             )
             .unwrap_err(),
             ManagedVectorConstructionError::Capability(
@@ -4383,11 +4387,11 @@ mod tests {
         assert_eq!(component.machine_type, LirType::EnvironmentRef);
         assert_eq!(
             component.component_size,
-            fixture.callable.target.layout.pointer_size
+            fixture.callable.target.layout().pointer_size
         );
         assert_eq!(
             component.required_alignment,
-            fixture.callable.target.layout.pointer_alignment
+            fixture.callable.target.layout().pointer_alignment
         );
         assert!(
             !descriptor
@@ -4399,7 +4403,7 @@ mod tests {
             descriptor,
             &fixture.callable.layout,
             &fixture.callable.plan,
-            &fixture.callable.target.layout,
+            fixture.callable.target.layout(),
         )
         .unwrap();
     }
@@ -4697,7 +4701,7 @@ mod tests {
                 VectorRootAccess::UniqueOwned,
                 &fixture.callable.layout,
                 &fixture.callable.plan,
-                &fixture.callable.target.layout,
+                fixture.callable.target.layout(),
                 &mut fixture.provenance,
                 &fixture.frame,
             )
@@ -4719,7 +4723,7 @@ mod tests {
                 VectorRootAccess::UniqueOwned,
                 &fixture.callable.layout,
                 &fixture.callable.plan,
-                &fixture.callable.target.layout,
+                fixture.callable.target.layout(),
                 &mut fixture.provenance,
                 &fixture.frame,
             ),
@@ -4765,7 +4769,7 @@ mod tests {
                     &layout,
                     &fixture.callable.plan,
                     &fixture.callable.representations,
-                    &fixture.callable.target.layout,
+                    fixture.callable.target.layout(),
                     &mut fixture.provenance,
                     &mut fixture.frame,
                 )
@@ -4782,7 +4786,7 @@ mod tests {
                     &fixture.callable.layout,
                     &plan,
                     &fixture.callable.representations,
-                    &fixture.callable.target.layout,
+                    fixture.callable.target.layout(),
                     &mut fixture.provenance,
                     &mut fixture.frame,
                 )
@@ -4803,7 +4807,7 @@ mod tests {
                 &layout,
                 &fixture.callable.plan,
                 &fixture.callable.representations,
-                &fixture.callable.target.layout,
+                fixture.callable.target.layout(),
             )
             .unwrap_err(),
             ManagedVectorGetError::VectorGetComponentTypeMismatch
@@ -4849,7 +4853,7 @@ mod tests {
             &first.callable.layout,
             &first.callable.plan,
             &first.callable.representations,
-            &first.callable.target.layout,
+            first.callable.target.layout(),
         )
         .unwrap();
         let second_plan = derive_borrowed_vector_element_projection_plan(
@@ -4857,7 +4861,7 @@ mod tests {
             &second.callable.layout,
             &second.callable.plan,
             &second.callable.representations,
-            &second.callable.target.layout,
+            second.callable.target.layout(),
         )
         .unwrap();
         assert_ne!(
@@ -4978,7 +4982,7 @@ mod tests {
                 VectorRootAccess::UniqueOwned,
                 &fixture.callable.layout,
                 &fixture.callable.plan,
-                &fixture.callable.target.layout,
+                fixture.callable.target.layout(),
                 &mut fixture.provenance,
                 &fixture.frame,
             ),
@@ -5569,7 +5573,7 @@ mod tests {
                 VectorRootAccess::UniqueOwned,
                 &fixture.callable.layout,
                 &fixture.callable.plan,
-                &fixture.callable.target.layout,
+                fixture.callable.target.layout(),
                 &mut fixture.provenance,
                 &fixture.frame,
             ),
@@ -5589,7 +5593,7 @@ mod tests {
                 VectorRootAccess::SharedOrBorrowed,
                 &fixture.callable.layout,
                 &fixture.callable.plan,
-                &fixture.callable.target.layout,
+                fixture.callable.target.layout(),
                 &mut fixture.provenance,
                 &fixture.frame,
             ),
@@ -5601,7 +5605,7 @@ mod tests {
                 VectorRootAccess::UniqueOwned,
                 &fixture.callable.layout,
                 &fixture.callable.plan,
-                &fixture.callable.target.layout,
+                fixture.callable.target.layout(),
                 &mut fixture.provenance,
                 &fixture.frame,
             ),
@@ -5634,7 +5638,7 @@ mod tests {
                 VectorRootAccess::UniqueOwned,
                 &fixture.callable.layout,
                 &fixture.callable.plan,
-                &fixture.callable.target.layout,
+                fixture.callable.target.layout(),
                 &mut fixture.provenance,
                 &fixture.frame,
             ),
@@ -5660,7 +5664,7 @@ mod tests {
                 VectorRootAccess::UniqueOwned,
                 &fixture.callable.layout,
                 &fixture.callable.plan,
-                &fixture.callable.target.layout,
+                fixture.callable.target.layout(),
                 &mut fixture.provenance,
                 &fixture.frame,
             )
@@ -5728,7 +5732,7 @@ mod tests {
                 VectorRootAccess::UniqueOwned,
                 &fixture.callable.layout,
                 &fixture.callable.plan,
-                &fixture.callable.target.layout,
+                fixture.callable.target.layout(),
                 &mut fixture.provenance,
                 &fixture.frame,
             )
@@ -5757,7 +5761,7 @@ mod tests {
                 VectorRootAccess::UniqueOwned,
                 &fixture.callable.layout,
                 &fixture.callable.plan,
-                &fixture.callable.target.layout,
+                fixture.callable.target.layout(),
                 &mut fixture.provenance,
                 &fixture.frame,
             )
@@ -5777,7 +5781,7 @@ mod tests {
                 VectorRootAccess::UniqueOwned,
                 &fixture.callable.layout,
                 &fixture.callable.plan,
-                &fixture.callable.target.layout,
+                fixture.callable.target.layout(),
                 &mut fixture.provenance,
                 &fixture.frame,
             )
@@ -5810,7 +5814,7 @@ mod tests {
                 VectorRootAccess::UniqueOwned,
                 &fixture.callable.layout,
                 &fixture.callable.plan,
-                &fixture.callable.target.layout,
+                fixture.callable.target.layout(),
                 &mut fixture.provenance,
                 &fixture.frame,
             ),

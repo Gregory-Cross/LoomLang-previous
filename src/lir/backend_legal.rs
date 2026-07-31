@@ -82,7 +82,7 @@ impl BackendLegalLirModule {
     }
 
     pub fn target_fingerprint(&self) -> TargetLayoutFingerprint {
-        self.selected_target.fingerprint
+        self.selected_target.compact_fingerprint()
     }
 
     pub fn validate_for_target(&self, target: &SelectedTarget) -> anyhow::Result<()> {
@@ -432,7 +432,7 @@ fn flat_memory_plan(
     let mut payload_alignment = 1_u32;
     let mut flattened = Vec::with_capacity(components.len());
     for (index, component) in components.iter().enumerate() {
-        let scalar = target.layout.scalar(&component.ty)?;
+        let scalar = target.layout().scalar(&component.ty)?;
         offset = align_up(offset, scalar.alignment)?;
         let representation = representations
             .get(component.representation)
@@ -462,9 +462,9 @@ fn flat_memory_plan(
             .ok_or_else(|| anyhow::anyhow!("host memory plan size overflow"))?;
         payload_alignment = payload_alignment.max(scalar.alignment);
     }
-    payload_alignment = payload_alignment.min(target.layout.maximum_aggregate_alignment);
+    payload_alignment = payload_alignment.min(target.layout().maximum_aggregate_alignment);
     Ok(FlatMemoryPlan {
-        target: target.fingerprint,
+        target: target.compact_fingerprint(),
         payload_size: align_up(offset, payload_alignment)?,
         payload_alignment,
         components: flattened,
@@ -1239,7 +1239,7 @@ impl BackendLegalValidator {
                         load_policy,
                         ..
                     } => {
-                        let pointer = module.selected_target.layout.pointer_size;
+                        let pointer = module.selected_target.layout().pointer_size;
                         validate_dictionary_method_projection(
                             instruction.results.len(),
                             pointer,
@@ -1598,7 +1598,7 @@ impl BackendLegalPrinter {
     pub fn print(module: &BackendLegalLirModule) -> String {
         let mut out = format!(
             "; Backend-Legal LIR\n; target-fingerprint: {:016x}\n\n",
-            fingerprint_layout(&module.selected_target.layout).0
+            fingerprint_layout(module.selected_target.layout()).0
         );
         for (descriptor, data) in module.descriptors.iter() {
             out.push_str(&format!(

@@ -617,7 +617,7 @@ impl<'a> Interpreter<'a> {
                 primitive,
                 &operands,
                 &PrimitiveEvaluationContext {
-                    target: self.module.selected_target.fingerprint,
+                    target: self.module.selected_target.compact_fingerprint(),
                     integer_semantics: IntegerSemantics::WrappingI64,
                     float_semantics: FloatSemantics::Unsupported,
                 },

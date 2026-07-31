@@ -714,7 +714,7 @@ pub fn prepare_managed_consumed_map(
     let destination_allocation = checked_destination_map_allocation(
         source.children.len() as u64,
         &destination_element,
-        &target.layout,
+        target.layout(),
         allocator_limit,
         u32::MAX.into(),
     )
@@ -723,7 +723,7 @@ pub fn prepare_managed_consumed_map(
         base: destination_base,
         size: destination_allocation.allocation_size,
     };
-    validate_disjoint_live_allocations(source.allocation, destination_range, &target.layout)
+    validate_disjoint_live_allocations(source.allocation, destination_range, target.layout())
         .map_err(|_| ManagedConsumedMapError::ManagedMapAllocationOverlap)?;
     Ok(PreparedManagedConsumedMap {
         plan: plan.stable_fingerprint,
@@ -1511,7 +1511,7 @@ pub fn execute_managed_map_with_preparation_failure(
         failure_index,
         prepared.destination_range,
         prepared.destination_allocation.payload_offset,
-        &target.layout,
+        target.layout(),
     )?;
     let abort = execute_managed_map_abort_cleanup(
         abort_token,
@@ -1716,28 +1716,28 @@ mod tests {
             fields: smallvec![i64_structure, i64_structure],
         });
         let callable_structure = structures.nodes.push(ConcreteStructure::Closure);
-        let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+        let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
         for ordinal in 0..unrelated {
             representations
-                .push_callable(CallableEntrySignatureId::from_u32(ordinal), &target.layout)
+                .push_callable(CallableEntrySignatureId::from_u32(ordinal), target.layout())
                 .unwrap();
         }
         let i64_representation = RepresentationClassifier::classify_vector_element(
             i64_structure,
             &structures,
             &mut representations,
-            &target.layout,
+            target.layout(),
         )
         .unwrap();
         let _unrelated_pair = RepresentationClassifier::classify_vector_element(
             pair_structure,
             &structures,
             &mut representations,
-            &target.layout,
+            target.layout(),
         )
         .unwrap();
         let callable_representation = representations
-            .push_callable(CallableEntrySignatureId::from_u32(100), &target.layout)
+            .push_callable(CallableEntrySignatureId::from_u32(100), target.layout())
             .unwrap();
         let i64_layout = derive_vector_element_layout(
             i64_structure,
@@ -2210,7 +2210,7 @@ mod tests {
                 0,
                 prepared.destination_range,
                 prepared.destination_allocation.payload_offset,
-                &fixture.target.layout,
+                fixture.target.layout(),
             ),
             Err(ManagedConsumedMapError::ManagedMapAbortPlanMismatch)
         );
@@ -2231,7 +2231,7 @@ mod tests {
                 0,
                 prepared.destination_range,
                 prepared.destination_allocation.payload_offset,
-                &fixture.target.layout,
+                fixture.target.layout(),
             ),
             Err(ManagedConsumedMapError::ManagedMapAbortPlanMismatch)
         );
@@ -2246,7 +2246,7 @@ mod tests {
                 3,
                 prepared.destination_range,
                 prepared.destination_allocation.payload_offset,
-                &fixture.target.layout,
+                fixture.target.layout(),
             ),
             Err(ManagedConsumedMapError::ManagedMapAbortPreflightFailed)
         );
@@ -2282,7 +2282,7 @@ mod tests {
             1,
             prepared.destination_range,
             prepared.destination_allocation.payload_offset,
-            &fixture.target.layout,
+            fixture.target.layout(),
         )
         .unwrap();
 

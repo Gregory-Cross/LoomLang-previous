@@ -4884,7 +4884,7 @@ fn runtime_equality_dictionary_module() -> (
         .unwrap();
     let callable_representation = module
         .representations
-        .push_callable(equality_signature, &module.selected_target.layout)
+        .push_callable(equality_signature, module.selected_target.layout())
         .unwrap();
 
     let mut thunk = LirFunction::new_declared(
@@ -4960,12 +4960,12 @@ fn runtime_equality_dictionary_module() -> (
             callable_representation,
             unit_offset: 0,
             function_offset: 0,
-            environment_offset: module.selected_target.layout.pointer_size,
+            environment_offset: module.selected_target.layout().pointer_size,
         }]),
         values: Box::new([]),
-        size: module.selected_target.layout.pointer_size * 2,
-        alignment: module.selected_target.layout.pointer_alignment,
-        target: module.selected_target.fingerprint,
+        size: module.selected_target.layout().pointer_size * 2,
+        alignment: module.selected_target.layout().pointer_alignment,
+        target: module.selected_target.compact_fingerprint(),
     });
     assert_eq!(schema, actual_schema);
     let dictionary = module
@@ -4977,11 +4977,11 @@ fn runtime_equality_dictionary_module() -> (
                 theory_operation: 0,
                 function: thunk_id,
                 function_offset: 0,
-                environment_offset: module.selected_target.layout.pointer_size,
+                environment_offset: module.selected_target.layout().pointer_size,
             }]),
             values_i64: Box::new([]),
-            size: module.selected_target.layout.pointer_size * 2,
-            alignment: module.selected_target.layout.pointer_alignment,
+            size: module.selected_target.layout().pointer_size * 2,
+            alignment: module.selected_target.layout().pointer_alignment,
         });
 
     let caller_abi = AbiSignature {
@@ -5654,7 +5654,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
             schema,
             actions: Box::new([DictionaryCleanupAction::ReleaseOwnedMethodEnvironment {
                 method: 0,
-                offset: module.selected_target.layout.pointer_size,
+                offset: module.selected_target.layout().pointer_size,
                 representation: module.representations.builtins.managed_environment,
             }]),
         });
@@ -6129,7 +6129,7 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
             schema,
             actions: Box::new([DictionaryCleanupAction::ReleaseOwnedMethodEnvironment {
                 method: 0,
-                offset: module.selected_target.layout.pointer_size,
+                offset: module.selected_target.layout().pointer_size,
                 representation: module.representations.builtins.managed_environment,
             }]),
         });
@@ -6586,7 +6586,7 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
         .unwrap();
     let callable_representation = module
         .representations
-        .push_callable(signature, &module.selected_target.layout)
+        .push_callable(signature, module.selected_target.layout())
         .unwrap();
 
     let make_thunk = |module: &mut LirModule,
@@ -6675,12 +6675,12 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
                 callable_representation,
                 unit_offset: 0,
                 function_offset: 0,
-                environment_offset: module.selected_target.layout.pointer_size,
+                environment_offset: module.selected_target.layout().pointer_size,
             }]),
             values: Box::new([]),
-            size: module.selected_target.layout.pointer_size * 2,
-            alignment: module.selected_target.layout.pointer_alignment,
-            target: module.selected_target.fingerprint,
+            size: module.selected_target.layout().pointer_size * 2,
+            alignment: module.selected_target.layout().pointer_alignment,
+            target: module.selected_target.compact_fingerprint(),
         }),
         schema
     );
@@ -6694,11 +6694,11 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
                     theory_operation: 0,
                     function,
                     function_offset: 0,
-                    environment_offset: module.selected_target.layout.pointer_size,
+                    environment_offset: module.selected_target.layout().pointer_size,
                 }]),
                 values_i64: Box::new([]),
-                size: module.selected_target.layout.pointer_size * 2,
-                alignment: module.selected_target.layout.pointer_alignment,
+                size: module.selected_target.layout().pointer_size * 2,
+                alignment: module.selected_target.layout().pointer_alignment,
             })
     };
     let additive = push_dictionary(add);

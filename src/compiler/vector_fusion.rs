@@ -495,7 +495,7 @@ mod tests {
     fn fixture() -> Fixture {
         let target = SelectedTarget::bootstrap_host();
         let mut structures = StructureGraph::new();
-        let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+        let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
         let (identity, representation, _) =
             register_vector_i64(&mut structures, &mut representations, &target).unwrap();
         let entry = CallableEntrySignatureId::from_u32(0);

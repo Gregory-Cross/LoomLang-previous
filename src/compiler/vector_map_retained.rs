@@ -503,7 +503,7 @@ pub fn prepare_retained_output_map(
     let destination_allocation = checked_destination_map_allocation(
         source.length,
         &destination_element,
-        &target.layout,
+        target.layout(),
         allocator_limit,
         u32::MAX.into(),
     )
@@ -512,14 +512,14 @@ pub fn prepare_retained_output_map(
         base: destination_base,
         size: destination_allocation.allocation_size,
     };
-    validate_disjoint_live_allocations(source.allocation, destination_range, &target.layout)
+    validate_disjoint_live_allocations(source.allocation, destination_range, target.layout())
         .map_err(|_| RetainedOutputMapError::RetainedOutputAllocationOverlap)?;
     validate_complete_address_domains(
         source,
         destination_range,
         destination_allocation.payload_offset,
         plan,
-        &target.layout,
+        target.layout(),
     )?;
     let transaction =
         RetainedOutputMapTransactionId(plan.stable_fingerprint.0.0[0] ^ source.version);
@@ -1559,7 +1559,7 @@ pub fn execute_retained_output_map_with_preparation_failure(
         retained_count,
         prepared.destination_range,
         prepared.destination_allocation.payload_offset,
-        &target.layout,
+        target.layout(),
     )?;
     let abort = execute_retained_output_abort_cleanup(
         abort_token,
@@ -1847,28 +1847,28 @@ mod tests {
             fields: smallvec![i64_structure, i64_structure],
         });
         let callable_structure = structures.nodes.push(ConcreteStructure::Closure);
-        let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+        let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
         for ordinal in 0..unrelated {
             representations
-                .push_callable(CallableEntrySignatureId::from_u32(ordinal), &target.layout)
+                .push_callable(CallableEntrySignatureId::from_u32(ordinal), target.layout())
                 .unwrap();
         }
         let i64_representation = RepresentationClassifier::classify_vector_element(
             i64_structure,
             &structures,
             &mut representations,
-            &target.layout,
+            target.layout(),
         )
         .unwrap();
         RepresentationClassifier::classify_vector_element(
             pair,
             &structures,
             &mut representations,
-            &target.layout,
+            target.layout(),
         )
         .unwrap();
         let callable_representation = representations
-            .push_callable(CallableEntrySignatureId::from_u32(100), &target.layout)
+            .push_callable(CallableEntrySignatureId::from_u32(100), target.layout())
             .unwrap();
         let i64_layout = derive_vector_element_layout(
             i64_structure,
@@ -2568,7 +2568,7 @@ mod tests {
                 1,
                 prepared.destination_range,
                 prepared.destination_allocation.payload_offset,
-                &fixture.target.layout,
+                fixture.target.layout(),
             ),
             Err(RetainedOutputMapError::InvalidRetainedOutputAbortSchedule)
         );
@@ -2589,7 +2589,7 @@ mod tests {
                     counts.2,
                     prepared.destination_range,
                     prepared.destination_allocation.payload_offset,
-                    &fixture.target.layout,
+                    fixture.target.layout(),
                 ),
                 Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed)
             );
@@ -2611,7 +2611,7 @@ mod tests {
                 1,
                 prepared.destination_range,
                 prepared.destination_allocation.payload_offset,
-                &fixture.target.layout,
+                fixture.target.layout(),
             ),
             Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed)
         );
@@ -2634,7 +2634,7 @@ mod tests {
                 1,
                 prepared.destination_range,
                 prepared.destination_allocation.payload_offset,
-                &fixture.target.layout,
+                fixture.target.layout(),
             ),
             Err(RetainedOutputMapError::RetainedOutputAbortPlanMismatch)
         );
@@ -2657,7 +2657,7 @@ mod tests {
                 1,
                 tiny_range,
                 prepared.destination_allocation.payload_offset,
-                &fixture.target.layout,
+                fixture.target.layout(),
             ),
             Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed)
         );
@@ -2685,7 +2685,7 @@ mod tests {
             2,
             prepared.destination_range,
             prepared.destination_allocation.payload_offset,
-            &fixture.target.layout,
+            fixture.target.layout(),
         )
         .unwrap();
         children[1].cleanup_active = false;

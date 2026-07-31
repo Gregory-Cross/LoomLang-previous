@@ -170,7 +170,7 @@ impl LirValidator {
             }
             module
                 .representations
-                .validate_aggregate(representation_id, &module.selected_target.layout)
+                .validate_aggregate(representation_id, module.selected_target.layout())
                 .map_err(|error| anyhow!(error))?;
         }
         Ok(())

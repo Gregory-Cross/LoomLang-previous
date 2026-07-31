@@ -449,7 +449,7 @@ fn optimize_enabled(
     let pilot = TypedEGraphPilot {
         limits: config.limits,
         constants: PrimitiveEvaluationContext {
-            target: SelectedTarget::bootstrap_host().fingerprint,
+            target: SelectedTarget::bootstrap_host().compact_fingerprint(),
             integer_semantics: IntegerSemantics::WrappingI64,
             float_semantics: FloatSemantics::Unsupported,
         },
@@ -1141,7 +1141,7 @@ fn optimize_option_fusion_regions(
                     &full_expression.root,
                     fingerprint,
                     planning.structures,
-                    &planning.target.layout,
+                    planning.target.layout(),
                     semantic_context,
                 );
                 let (physical_cost, mut telemetry) = plan_candidate(
@@ -1334,7 +1334,7 @@ fn optimize_associative_regions(
                     "associative plan lost validated operational evidence".into(),
                 )
             })?;
-        if validated.evidence.target != planning.target.fingerprint
+        if validated.evidence.target != planning.target.compact_fingerprint()
             || validated.evidence.active_floating_policy != config.floating_point_policy
         {
             continue;
@@ -1404,7 +1404,7 @@ fn optimize_associative_regions(
                     &expression.root,
                     fingerprint,
                     planning.structures,
-                    &planning.target.layout,
+                    planning.target.layout(),
                     semantic_context,
                 );
                 let (physical_cost, mut telemetry) = plan_candidate(
@@ -1620,7 +1620,7 @@ fn prepare_region_candidate(
                 &input.semantic.expression.root,
                 fingerprint,
                 planning.structures,
-                &planning.target.layout,
+                planning.target.layout(),
                 input
                     .semantic_context
                     .expect("planning has semantic context"),
@@ -2387,7 +2387,7 @@ pub fn interpret_mono_cat_region(
         &region.root,
         input,
         &PrimitiveEvaluationContext {
-            target: SelectedTarget::bootstrap_host().fingerprint,
+            target: SelectedTarget::bootstrap_host().compact_fingerprint(),
             integer_semantics: IntegerSemantics::WrappingI64,
             float_semantics: FloatSemantics::Unsupported,
         },
@@ -2776,7 +2776,7 @@ mod tests {
                         i64_structure,
                         &structures,
                     )),
-                    target: target.fingerprint,
+                    target: target.compact_fingerprint(),
                     associativity_law: LawId::MonoidAssociativity,
                     associativity_evidence: evidence,
                     evidence_policy: EvidencePolicy::Standard,

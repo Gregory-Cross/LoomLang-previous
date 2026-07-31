@@ -166,14 +166,14 @@ impl VectorArtifact {
         values: &[i64],
         allocation_succeeds: bool,
     ) -> Result<(NativeVectorHandle, VectorConstructionTrace), VectorStatus> {
-        if self.inner.target.fingerprint != self.inner.representation.target {
+        if self.inner.target.compact_fingerprint() != self.inner.representation.target {
             return Err(VectorStatus::TargetLayoutMismatch);
         }
         let capacity = u32::try_from(values.len()).map_err(|_| VectorStatus::OutOfMemory)?;
         checked_vector_allocation(
             u64::from(capacity),
             &self.inner.representation.element_layout,
-            &self.inner.target.layout,
+            self.inner.target.layout(),
         )
         .map_err(|_| VectorStatus::AllocationSizeExceeded)?;
         let mut construction = HeapTraversalConstruction::allocate(
@@ -908,7 +908,7 @@ pub fn register_vector_i64(
         element,
         &staged_structures,
         &mut staged_representations,
-        &target.layout,
+        target.layout(),
     )
     .map_err(|_| VectorStatus::RepresentationMismatch)?;
     let element_layout = derive_vector_element_layout(
@@ -937,7 +937,7 @@ pub fn register_vector_i64(
         smallvec![element],
     );
     let pointer = target
-        .layout
+        .layout()
         .scalar(&LirType::EnvironmentRef)
         .map_err(|_| VectorStatus::TargetLayoutMismatch)?;
     let representation = staged_representations.entries.push(Representation {
@@ -955,7 +955,7 @@ pub fn register_vector_i64(
     let plan = VectorI64RepresentationPlan {
         carrier: constructor,
         element: RepresentationSemanticFingerprint(writer.finish()),
-        target: target.fingerprint,
+        target: target.compact_fingerprint(),
         element_stride: VECTOR_I64_STRIDE,
         element_alignment: VECTOR_I64_ALIGNMENT,
         header_payload_layout_version: VECTOR_LAYOUT_VERSION,
@@ -1013,7 +1013,7 @@ mod tests {
     fn fixture() -> (VectorArtifact, VectorSemanticIdentity, RepresentationKind) {
         let target = SelectedTarget::bootstrap_host();
         let mut structures = StructureGraph::new();
-        let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+        let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
         let (identity, plan, representation) =
             register_vector_i64(&mut structures, &mut representations, &target).unwrap();
         validate_supported_vector_application(&structures, identity).unwrap();
@@ -1077,7 +1077,7 @@ mod tests {
     fn unsupported_element_application_is_rejected() {
         let target = SelectedTarget::bootstrap_host();
         let mut structures = StructureGraph::new();
-        let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+        let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
         let (mut identity, _, _) =
             register_vector_i64(&mut structures, &mut representations, &target).unwrap();
         identity.element = structures
@@ -1100,7 +1100,7 @@ mod tests {
     ) {
         let target = SelectedTarget::bootstrap_host();
         let mut structures = StructureGraph::new();
-        let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+        let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
         let (identity, representation, _) =
             register_vector_i64(&mut structures, &mut representations, &target).unwrap();
         let entry_signature = CallableEntrySignatureId::from_u32(0);
@@ -1164,7 +1164,7 @@ mod tests {
     fn callable_and_linear_capability_validation_fail_closed() {
         let target = SelectedTarget::bootstrap_host();
         let mut structures = StructureGraph::new();
-        let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+        let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
         let (identity, representation, _) =
             register_vector_i64(&mut structures, &mut representations, &target).unwrap();
         let mut evidence = EvidenceRegistry::new();

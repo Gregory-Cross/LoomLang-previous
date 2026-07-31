@@ -9,9 +9,9 @@ impl LirPrinter {
         out.push_str("; LIR Module\n\n");
         out.push_str(&format!(
             "; target: pointer(size={}, align={}), endian={:?}\n\n",
-            module.selected_target.layout.pointer_size,
-            module.selected_target.layout.pointer_alignment,
-            module.selected_target.layout.endianness
+            module.selected_target.layout().pointer_size,
+            module.selected_target.layout().pointer_alignment,
+            module.selected_target.layout().endianness
         ));
 
         for (func_id, func) in module.functions.iter() {

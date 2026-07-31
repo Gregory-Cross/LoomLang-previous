@@ -338,7 +338,7 @@ impl RepresentationClassifier {
         let mut sums = SecondaryMap::new();
         let (module, structures, selected_target, preliminary_closure_planning) =
             input.into_parts();
-        let target_data_layout = &selected_target.layout;
+        let target_data_layout = selected_target.layout();
         let mut representations = RepresentationTable::bootstrap(target_data_layout)?;
         let mut source_components: SecondaryMap<DefId, Option<Vec<CaptureSource>>> =
             SecondaryMap::new();

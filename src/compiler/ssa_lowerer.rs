@@ -4014,7 +4014,7 @@ mod tests {
                 ],
                 &component_representations,
                 crate::lir::module::OwnershipClass::Managed,
-                &mono.selected_target.layout,
+                mono.selected_target.layout(),
             )
             .unwrap();
         let signature = mono.module.definitions[helper].signature.clone().unwrap();

@@ -209,7 +209,7 @@ fn escaping_adder_uses_heap_publication_and_generated_drop_glue() {
 #[test]
 fn legalization_rejects_a_different_target_layout_fingerprint() {
     let module = compile("heap_make_adder");
-    let mut layout = module.selected_target.layout.clone();
+    let mut layout = module.selected_target.layout().clone();
     layout.pointer_size = 4;
     layout.pointer_alignment = 4;
     let wrong_target = SelectedTarget::new(
@@ -230,8 +230,8 @@ fn legalization_rejects_a_different_target_identity_with_the_same_layout() {
     let module = compile("heap_make_adder");
     let target = SelectedTarget::new(
         TargetTriple("same-layout-different-target".into()),
-        module.selected_target.layout.clone(),
-        module.selected_target.default_calling_convention,
+        module.selected_target.layout().clone(),
+        module.selected_target.default_calling_convention(),
     )
     .unwrap();
     let validated = OwnershipValidatedLirModule::validate(module).unwrap();

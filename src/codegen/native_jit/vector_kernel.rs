@@ -96,7 +96,7 @@ pub fn compile_vector_i64_kernel(
     }
     let stride = i64::from(element_layout.stride);
     let component_offset = i64::from(component.offset);
-    let isa = target::host_isa(target_layout)?;
+    let isa = target::host_isa(target_layout)?.into_isa();
     let jit_builder = JITBuilder::with_isa(isa, default_libcall_names());
     let mut module = JITModule::new(jit_builder);
     let pointer = module.target_config().pointer_type();

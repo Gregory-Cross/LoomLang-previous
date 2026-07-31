@@ -42,7 +42,7 @@ pub(crate) fn validate(source: &BackendLegalLirModule) -> NativeJitResult<()> {
 fn validate_module_scope(source: &BackendLegalLirModule) -> NativeJitResult<()> {
     for (layout_id, layout) in source.materialized_sum_layouts.iter() {
         layout
-            .validate(&source.representations, &source.selected_target.layout)
+            .validate(&source.representations, source.selected_target.layout())
             .map_err(|error| {
                 NativeJitError::UnsupportedValueShape(format!(
                     "materialized sum layout {} failed validation: {error}",
@@ -140,14 +140,14 @@ fn validate_representations(source: &BackendLegalLirModule) -> NativeJitResult<(
             .find(|layout| layout.representation == id);
         let (expected_size, expected_alignment) = if let Some(layout) = materialized_sum {
             layout
-                .validate(&source.representations, &source.selected_target.layout)
+                .validate(&source.representations, source.selected_target.layout())
                 .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
             (layout.size, layout.alignment)
         } else if representation.aggregate.is_some() {
             if representation.alignment == 0
                 || !representation.alignment.is_power_of_two()
                 || representation.alignment
-                    > source.selected_target.layout.maximum_aggregate_alignment
+                    > source.selected_target.layout().maximum_aggregate_alignment
                 || representation.size % representation.alignment != 0
             {
                 return Err(NativeJitError::UnsupportedValueShape(format!(
@@ -167,7 +167,7 @@ fn validate_representations(source: &BackendLegalLirModule) -> NativeJitResult<(
         } else if representation.components.len() == 1 {
             let scalar = source
                 .selected_target
-                .layout
+                .layout()
                 .scalar(&representation.components[0])
                 .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
             (scalar.size, scalar.alignment)
@@ -175,10 +175,11 @@ fn validate_representations(source: &BackendLegalLirModule) -> NativeJitResult<(
             let mut size = 0u32;
             let mut alignment = 1u32;
             for ty in &representation.components {
-                let scalar =
-                    source.selected_target.layout.scalar(ty).map_err(|error| {
-                        NativeJitError::UnsupportedValueShape(error.to_string())
-                    })?;
+                let scalar = source
+                    .selected_target
+                    .layout()
+                    .scalar(ty)
+                    .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
                 size = align_up(size, scalar.alignment)
                     .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
                 size = size.checked_add(scalar.size).ok_or_else(|| {
@@ -189,7 +190,7 @@ fn validate_representations(source: &BackendLegalLirModule) -> NativeJitResult<(
                 })?;
                 alignment = alignment.max(scalar.alignment);
             }
-            alignment = alignment.min(source.selected_target.layout.maximum_aggregate_alignment);
+            alignment = alignment.min(source.selected_target.layout().maximum_aggregate_alignment);
             size = align_up(size, alignment)
                 .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
             (size, alignment)
@@ -429,7 +430,7 @@ fn validate_flat_memory_plan(
     for (index, (component, expected)) in plan.components.iter().zip(expected).enumerate() {
         let scalar = source
             .selected_target
-            .layout
+            .layout()
             .scalar(&expected.ty)
             .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
         let expected_ownership =
@@ -924,7 +925,7 @@ fn validate_instruction(
                 &[LirType::EnvironmentRef],
                 &context,
             )?;
-            let pointer = source.selected_target.layout.pointer_size;
+            let pointer = source.selected_target.layout().pointer_size;
             if function_offset % pointer != 0
                 || environment_offset % pointer != 0
                 || function_offset == environment_offset

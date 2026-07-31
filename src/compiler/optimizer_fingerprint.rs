@@ -158,7 +158,7 @@ impl PlanningSemanticContextFingerprint {
         traversal_execution_contract: TraversalExecutionContract,
     ) -> Self {
         Self {
-            target: target.fingerprint,
+            target: target.compact_fingerprint(),
             representation_policy_version: REPRESENTATION_POLICY_VERSION,
             status_abi_version: STATUS_ABI_VERSION,
             primitive_semantics_version: PRIMITIVE_SEMANTICS_VERSION,

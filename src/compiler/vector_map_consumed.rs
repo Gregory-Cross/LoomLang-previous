@@ -786,7 +786,7 @@ pub fn prepare_consumed_vector_map(
     let destination_allocation = checked_destination_map_allocation(
         source.length,
         &plan.destination_element,
-        &target.layout,
+        target.layout(),
         allocator_maximum_object_size,
         prefix_capacity,
     )?;
@@ -794,7 +794,7 @@ pub fn prepare_consumed_vector_map(
         base: destination_base,
         size: destination_allocation.allocation_size,
     };
-    validate_disjoint_live_allocations(source.allocation, destination_range, &target.layout)?;
+    validate_disjoint_live_allocations(source.allocation, destination_range, target.layout())?;
     Ok(PreparedConsumedVectorMap {
         plan: plan.stable_fingerprint,
         source_vector: source.vector_identity,
@@ -1114,30 +1114,30 @@ mod tests {
             fields: smallvec![i64_structure, i64_structure],
         });
         let managed_structure = structures.nodes.push(ConcreteStructure::Closure);
-        let mut representations = RepresentationTable::bootstrap(&target.layout).unwrap();
+        let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
         for ordinal in 0..unrelated {
             representations
-                .push_callable(CallableEntrySignatureId::from_u32(ordinal), &target.layout)
+                .push_callable(CallableEntrySignatureId::from_u32(ordinal), target.layout())
                 .unwrap();
         }
         let i64_representation = RepresentationClassifier::classify_vector_element(
             i64_structure,
             &structures,
             &mut representations,
-            &target.layout,
+            target.layout(),
         )
         .unwrap();
         let pair_representation = RepresentationClassifier::classify_vector_element(
             pair_structure,
             &structures,
             &mut representations,
-            &target.layout,
+            target.layout(),
         )
         .unwrap();
         let managed_representation = representations
             .push_callable(
                 CallableEntrySignatureId::from_u32(unrelated),
-                &target.layout,
+                target.layout(),
             )
             .unwrap();
         let derive = |structure, representation| {
@@ -1326,7 +1326,7 @@ mod tests {
         let checked = checked_destination_map_allocation(
             3,
             &pair_to_i64.destination_element,
-            &fixture.target.layout,
+            fixture.target.layout(),
             u64::MAX,
             u32::MAX.into(),
         )
@@ -1335,7 +1335,7 @@ mod tests {
         assert!(checked.payload_offset >= VECTOR_RUNTIME_HEADER_BYTES);
         assert!(checked.allocation_size >= checked.payload_offset + checked.payload_bytes);
 
-        let mut narrow = fixture.target.layout.clone();
+        let mut narrow = fixture.target.layout().clone();
         narrow.pointer_size = 4;
         narrow.pointer_alignment = 4;
         assert_eq!(
@@ -1352,7 +1352,7 @@ mod tests {
             checked_destination_map_allocation(
                 1,
                 &pair_to_i64.destination_element,
-                &fixture.target.layout,
+                fixture.target.layout(),
                 1,
                 u64::MAX,
             ),
@@ -1362,7 +1362,7 @@ mod tests {
             checked_destination_map_allocation(
                 2,
                 &pair_to_i64.destination_element,
-                &fixture.target.layout,
+                fixture.target.layout(),
                 u64::MAX,
                 1,
             ),
@@ -1384,7 +1384,7 @@ mod tests {
                     base: 120,
                     size: 40
                 },
-                &target.layout,
+                target.layout(),
             ),
             Err(ConsumedVectorMapError::VectorMapLiveAllocationOverlap)
         );
@@ -1395,7 +1395,7 @@ mod tests {
                     base: 100,
                     size: 40
                 },
-                &target.layout,
+                target.layout(),
             ),
             Err(ConsumedVectorMapError::SourceDestinationAliasing)
         );
@@ -1406,7 +1406,7 @@ mod tests {
                     base: 140,
                     size: 40
                 },
-                &target.layout,
+                target.layout(),
             )
             .is_ok()
         );
@@ -1417,7 +1417,7 @@ mod tests {
                     size: 8
                 },
                 VectorMapAllocationRange { base: 0, size: 1 },
-                &target.layout,
+                target.layout(),
             ),
             Err(ConsumedVectorMapError::AllocationRangeEndOverflow)
         );
@@ -1556,7 +1556,7 @@ mod tests {
             let allocation = checked_destination_map_allocation(
                 values.len() as u64,
                 &plan.destination_element,
-                &fixture.target.layout,
+                fixture.target.layout(),
                 u64::MAX,
                 u64::MAX,
             )
@@ -1619,7 +1619,7 @@ mod tests {
         let allocation = checked_destination_map_allocation(
             0,
             &plan.destination_element,
-            &fixture.target.layout,
+            fixture.target.layout(),
             u64::MAX,
             u64::MAX,
         )

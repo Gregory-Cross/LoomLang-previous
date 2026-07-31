@@ -186,7 +186,7 @@ impl NativeDeclarations {
             })?;
             let mut bytes = vec![0_u8; dictionary.size as usize];
             for (offset, value) in dictionary.values_i64.iter().copied() {
-                let value = match source.selected_target.layout.endianness {
+                let value = match source.selected_target.layout().endianness {
                     crate::compiler::target_layout::Endianness::Little => value.to_le_bytes(),
                     crate::compiler::target_layout::Endianness::Big => value.to_be_bytes(),
                 };

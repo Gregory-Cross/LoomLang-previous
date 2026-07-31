@@ -69,7 +69,7 @@ impl NativeConsumedVectorMapKernel {
         let allocation = checked_destination_map_allocation(
             source.len() as u64,
             &self.plan.destination_element,
-            &self.target.layout,
+            self.target.layout(),
             u64::MAX,
             u64::MAX,
         )
@@ -97,7 +97,7 @@ impl NativeConsumedVectorMapKernel {
                 base: destination_allocation_base as usize as u64,
                 size: allocation.allocation_size,
             },
-            &self.target.layout,
+            self.target.layout(),
         )
         .map_err(|error| NativeJitError::InvalidInvocation(error.to_string()))?;
         let allocations_are_distinct = source_base != destination_allocation_base;
@@ -153,7 +153,7 @@ pub fn compile_consumed_vector_map_kernel(
             "V2.4A native maps accept only direct I64 scalar components".into(),
         ));
     }
-    let isa = target::host_isa(target_layout)?;
+    let isa = target::host_isa(target_layout)?.into_isa();
     let jit_builder = JITBuilder::with_isa(isa, default_libcall_names());
     let mut module = JITModule::new(jit_builder);
     let pointer = module.target_config().pointer_type();

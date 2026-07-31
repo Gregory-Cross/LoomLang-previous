@@ -1046,7 +1046,7 @@ impl Drop for JitArtifactInner {
 }
 
 fn validate_memory_layout(layout: &FlatMemoryPlan) -> NativeJitResult<()> {
-    if layout.target != SelectedTarget::bootstrap_host().fingerprint {
+    if layout.target != SelectedTarget::bootstrap_host().compact_fingerprint() {
         return Err(NativeJitError::InvalidInvocation(
             "host buffer plan target does not match the current host".into(),
         ));
@@ -1220,7 +1220,7 @@ mod tests {
     #[test]
     fn host_layout_rejects_components_that_cross_the_logical_buffer() {
         let layout = FlatMemoryPlan {
-            target: SelectedTarget::bootstrap_host().fingerprint,
+            target: SelectedTarget::bootstrap_host().compact_fingerprint(),
             components: vec![FlatMemoryComponent {
                 component: 0,
                 ty: LirType::I64,
@@ -1238,7 +1238,7 @@ mod tests {
     #[test]
     fn aligned_buffer_checks_bounds_before_pointer_arithmetic() {
         let layout = FlatMemoryPlan {
-            target: SelectedTarget::bootstrap_host().fingerprint,
+            target: SelectedTarget::bootstrap_host().compact_fingerprint(),
             components: Vec::new(),
             payload_size: 1,
             payload_alignment: 1,
@@ -1258,7 +1258,7 @@ mod tests {
             ownership: MemoryComponentOwnership::Trivial,
         };
         let layout = FlatMemoryPlan {
-            target: SelectedTarget::bootstrap_host().fingerprint,
+            target: SelectedTarget::bootstrap_host().compact_fingerprint(),
             components: vec![
                 component(0, LirType::FunctionRef, 0),
                 component(1, LirType::EnvironmentRef, 8),
