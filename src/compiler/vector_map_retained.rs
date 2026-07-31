@@ -1378,6 +1378,7 @@ pub struct PreparedRetainedOutputAbortCleanup {
     plan: StableRetainedOutputMapPlanFingerprint,
     transaction: RetainedOutputMapTransactionId,
     source_version: u64,
+    source_successor_version: u64,
     projection_version: u64,
     factory_owner: ManagedMapLogicalAtomId,
     factory_borrow: FactoryBorrowIdentity,
@@ -1437,6 +1438,10 @@ pub fn prepare_retained_output_abort_cleanup(
     {
         return Err(RetainedOutputMapError::RetainedOutputAbortPreflightFailed);
     }
+    let source_successor_version = source
+        .version
+        .checked_add(1)
+        .ok_or(RetainedOutputMapError::RetainedAuthorityVersionExhausted)?;
     source
         .allocation
         .validate_integrity(target)
@@ -1481,6 +1486,7 @@ pub fn prepare_retained_output_abort_cleanup(
         plan: plan.stable_fingerprint,
         transaction: lease.transaction,
         source_version: source.version,
+        source_successor_version,
         projection_version: projection.version,
         factory_owner: projection.logical_owner,
         factory_borrow: projection.borrow_identity,
@@ -1547,15 +1553,17 @@ pub fn execute_retained_output_abort_cleanup(
     if prepared.releases.len() != prepared.prefix as usize {
         return Err(RetainedOutputMapError::StalePreparedRetainedOutputAbort);
     }
-
-    let mut events = vec![RetainedOutputMapEvent::RetainedOutputAbortStarted {
+    let abort_releases = u32::try_from(prepared.releases.len())
+        .map_err(|_| RetainedOutputMapError::InvalidRetainedOutputPrefix)?;
+    let final_rc_delta = i64::from(prepared.prefix) - i64::from(abort_releases);
+    if final_rc_delta != 0 {
+        return Err(RetainedOutputMapError::InvalidRetainedOutputOwnershipBalance);
+    }
+    let mut events = Vec::with_capacity(prepared.releases.len() + 4);
+    events.push(RetainedOutputMapEvent::RetainedOutputAbortStarted {
         prefix: prepared.prefix,
-    }];
+    });
     for release in prepared.releases.iter() {
-        let child = destination_prefix
-            .get_mut(release.index as usize)
-            .expect("the complete retained-output abort ledger was preflighted");
-        child.cleanup_active = false;
         events.push(RetainedOutputMapEvent::DestinationPrefixReleasedOnAbort {
             index: release.index,
             destination_atom: release.destination_atom,
@@ -1566,19 +1574,8 @@ pub fn execute_retained_output_abort_cleanup(
     events.push(RetainedOutputMapEvent::FactoryBorrowLeaseReleasedOnAbort {
         transaction: prepared.transaction,
     });
-    source.state = TrivialVectorAuthorityState::Destroyed;
-    source.version = source
-        .version
-        .checked_add(1)
-        .ok_or(RetainedOutputMapError::InvalidRetainedOutputPrefix)?;
-    let abort_releases = prepared.releases.len() as u32;
-    let final_rc_delta = i64::from(prepared.prefix) - i64::from(abort_releases);
-    if final_rc_delta != 0 || destination_prefix.iter().any(|child| child.cleanup_active) {
-        return Err(RetainedOutputMapError::InvalidRetainedOutputOwnershipBalance);
-    }
-    let _destroyed_destination = prepared.destination_range;
     let stable_trace_identity = stable_trace_identity(&events);
-    Ok(RetainedOutputAbortExecution {
+    let execution = RetainedOutputAbortExecution {
         events: events.into_boxed_slice(),
         stable_trace_identity,
         prefix: prepared.prefix,
@@ -1589,7 +1586,30 @@ pub fn execute_retained_output_abort_cleanup(
         source_frees: 1,
         final_rc_delta,
         lease_released: true,
-    })
+    };
+    Ok(commit_retained_output_abort(
+        prepared,
+        source,
+        destination_prefix,
+        execution,
+    ))
+}
+
+fn commit_retained_output_abort(
+    prepared: PreparedRetainedOutputAbortCleanup,
+    source: &mut PublishedTrivialVectorAuthority,
+    destination_prefix: &mut [ManagedDestinationChild],
+    execution: RetainedOutputAbortExecution,
+) -> RetainedOutputAbortExecution {
+    // The complete ledger, report, balance, and successor version are fixed
+    // before this first release. No ordinary failure edge remains below.
+    for release in prepared.releases.iter() {
+        destination_prefix[release.index as usize].cleanup_active = false;
+    }
+    source.state = TrivialVectorAuthorityState::Destroyed;
+    source.version = prepared.source_successor_version;
+    let _destroyed_destination = prepared.destination_range;
+    execution
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2717,6 +2737,17 @@ mod tests {
                 })
                 .unwrap();
             assert!(destination_free < source_free);
+        }
+    }
+
+    #[test]
+    fn v24b2_abort_cannot_return_with_source_mapping() {
+        let fixture = fixture(0);
+        let plan = plan(&fixture);
+        for prefix in [0, 1, 2, 3] {
+            let (source, _, result) = abort_at(&fixture, &plan, prefix);
+            assert_eq!(source.state, TrivialVectorAuthorityState::Destroyed);
+            assert_eq!(result.abort.final_rc_delta, 0);
         }
     }
 

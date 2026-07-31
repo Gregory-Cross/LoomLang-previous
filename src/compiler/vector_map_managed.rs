@@ -1283,6 +1283,7 @@ pub struct PreparedManagedAbortRelease {
 pub struct PreparedManagedMapAbortCleanup {
     plan: StableManagedConsumedMapPlanFingerprint,
     source_version: u64,
+    source_successor_version: u64,
     prefix: u32,
     length: u32,
     releases: Box<[PreparedManagedAbortRelease]>,
@@ -1315,6 +1316,10 @@ pub fn prepare_managed_map_abort_cleanup(
     {
         return Err(ManagedConsumedMapError::ManagedMapAbortPreflightFailed);
     }
+    let source_successor_version = source
+        .version
+        .checked_add(1)
+        .ok_or(ManagedConsumedMapError::ManagedAuthorityVersionExhausted)?;
     let mut releases = Vec::new();
     match abort {
         ManagedMapAbortPlan::MoveThrough {
@@ -1370,6 +1375,7 @@ pub fn prepare_managed_map_abort_cleanup(
     Ok(PreparedManagedMapAbortCleanup {
         plan: plan.stable_fingerprint,
         source_version: source.version,
+        source_successor_version,
         prefix,
         length,
         releases: releases.into_boxed_slice(),
@@ -1451,7 +1457,13 @@ pub fn execute_managed_map_abort_cleanup(
         ManagedMapAbortPlan::MoveThrough { .. } => prepared.prefix as usize,
         ManagedMapAbortPlan::ConsumeToTrivial { .. } => 0,
     };
-    if destination_managed_prefix.len() != expected_destination_count {
+    let expected_committed_release_count = match abort {
+        ManagedMapAbortPlan::MoveThrough { .. } => 0,
+        ManagedMapAbortPlan::ConsumeToTrivial { .. } => prepared.prefix,
+    };
+    if destination_managed_prefix.len() != expected_destination_count
+        || committed_release_count != expected_committed_release_count
+    {
         return Err(ManagedConsumedMapError::StalePreparedManagedMapAbort);
     }
     for release in prepared.releases.iter() {
@@ -1478,64 +1490,79 @@ pub fn execute_managed_map_abort_cleanup(
             }
         }
     }
-    let mut events = vec![ManagedMapOwnershipEvent::MapAbortStarted {
-        prefix: prepared.prefix,
-    }];
-    let mut abort_release_count = 0_u32;
-    for release in prepared.releases.iter() {
-        match release.domain {
-            ManagedAbortReleaseDomain::DestinationPrefix => {
-                let child = destination_managed_prefix
-                    .get_mut(release.index as usize)
-                    .expect("the complete abort ledger was preflighted");
-                child.cleanup_active = false;
-                events.push(ManagedMapOwnershipEvent::DestinationPrefixReleased {
-                    index: release.index,
-                    atom: release.atom,
-                });
-            }
-            ManagedAbortReleaseDomain::SourceSuffix => {
-                let child = source
-                    .children
-                    .get_mut(release.index as usize)
-                    .expect("the complete abort ledger was preflighted");
-                child.cleanup_active = false;
-                child.state = ManagedMapChildState::Released;
-                events.push(ManagedMapOwnershipEvent::SourceSuffixReleased {
-                    index: release.index,
-                    atom: release.atom,
-                });
-            }
-        }
-        abort_release_count += 1;
-    }
-    if source.children.iter().any(|child| child.cleanup_active)
-        || destination_managed_prefix
-            .iter()
-            .any(|child| child.cleanup_active)
-    {
-        return Err(ManagedConsumedMapError::InvalidManagedMapOwnershipBalance);
-    }
-    events.push(ManagedMapOwnershipEvent::DestinationAllocationFreed);
-    events.push(ManagedMapOwnershipEvent::SourceAllocationFreed);
-    source.owner_cleanup_active = false;
-    source.state = ManagedMapSourceState::Destroyed;
-    source.version += 1;
-    let total = source.children.len() as i64;
+    let abort_release_count = u32::try_from(prepared.releases.len())
+        .map_err(|_| ManagedConsumedMapError::InvalidManagedMapOwnershipBalance)?;
+    let total = i64::from(prepared.length);
     let final_ownership_balance =
         total - i64::from(committed_release_count) - i64::from(abort_release_count);
     if final_ownership_balance != 0 {
         return Err(ManagedConsumedMapError::InvalidManagedMapOwnershipBalance);
     }
-    let _destroyed_destination = prepared.destination_range;
-    Ok(ManagedMapAbortExecution {
+    let mut events = Vec::with_capacity(prepared.releases.len() + 3);
+    events.push(ManagedMapOwnershipEvent::MapAbortStarted {
+        prefix: prepared.prefix,
+    });
+    for release in prepared.releases.iter() {
+        events.push(match release.domain {
+            ManagedAbortReleaseDomain::DestinationPrefix => {
+                ManagedMapOwnershipEvent::DestinationPrefixReleased {
+                    index: release.index,
+                    atom: release.atom,
+                }
+            }
+            ManagedAbortReleaseDomain::SourceSuffix => {
+                ManagedMapOwnershipEvent::SourceSuffixReleased {
+                    index: release.index,
+                    atom: release.atom,
+                }
+            }
+        });
+    }
+    events.push(ManagedMapOwnershipEvent::DestinationAllocationFreed);
+    events.push(ManagedMapOwnershipEvent::SourceAllocationFreed);
+    let execution = ManagedMapAbortExecution {
         events: events.into_boxed_slice(),
         committed_release_count,
         abort_release_count,
         destination_frees: 1,
         source_frees: 1,
         final_ownership_balance,
-    })
+    };
+    Ok(commit_managed_map_abort(
+        prepared,
+        source,
+        destination_managed_prefix,
+        execution,
+    ))
+}
+
+fn commit_managed_map_abort(
+    prepared: PreparedManagedMapAbortCleanup,
+    source: &mut PublishedManagedMapSource,
+    destination_managed_prefix: &mut [ManagedDestinationChild],
+    execution: ManagedMapAbortExecution,
+) -> ManagedMapAbortExecution {
+    // Every lookup, balance, version, and report allocation was validated before
+    // this infallible mutation region. Exclusive mutable access prevents the
+    // preflighted slices from changing while releases are committed.
+    for release in prepared.releases.iter() {
+        match release.domain {
+            ManagedAbortReleaseDomain::DestinationPrefix => {
+                let child = &mut destination_managed_prefix[release.index as usize];
+                child.cleanup_active = false;
+            }
+            ManagedAbortReleaseDomain::SourceSuffix => {
+                let child = &mut source.children[release.index as usize];
+                child.cleanup_active = false;
+                child.state = ManagedMapChildState::Released;
+            }
+        }
+    }
+    source.owner_cleanup_active = false;
+    source.state = ManagedMapSourceState::Destroyed;
+    source.version = prepared.source_successor_version;
+    let _destroyed_destination = prepared.destination_range;
+    execution
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2355,6 +2382,46 @@ mod tests {
                     .count(),
                 (3 - prefix) as usize
             );
+        }
+    }
+
+    #[test]
+    fn v24b1_abort_rejects_wrong_committed_count_before_first_release() {
+        let fixture = fixture(0);
+        let plan = move_plan(&fixture, ManagedSourceMapper::CallableIdentity);
+        let mut source = source(&fixture, &plan, &[0xCAFE]);
+        let prepared =
+            prepare_managed_consumed_map(&source, &plan, &fixture.target, 0x8000, u64::MAX)
+                .unwrap();
+        source.state = ManagedMapSourceState::Mapping;
+        let abort = derive_managed_map_abort_plan(&plan).unwrap();
+        let token = prepare_managed_map_abort_cleanup(
+            &plan,
+            &abort,
+            &source,
+            &[],
+            0,
+            &prepared.destination_allocation_proof,
+            &fixture.target,
+        )
+        .unwrap();
+        let before = source.clone();
+        assert_eq!(
+            execute_managed_map_abort_cleanup(token, &mut source, &plan, &mut [], 1),
+            Err(ManagedConsumedMapError::StalePreparedManagedMapAbort)
+        );
+        assert_eq!(source, before);
+        assert!(source.children[0].cleanup_active);
+    }
+
+    #[test]
+    fn v24b1_abort_cannot_return_with_source_mapping() {
+        let fixture = fixture(0);
+        let plan = move_plan(&fixture, ManagedSourceMapper::CallableIdentity);
+        for prefix in [0, 1, 3] {
+            let (source, result) = abort_at(&fixture, &plan, prefix);
+            assert_eq!(source.state, ManagedMapSourceState::Destroyed);
+            assert_eq!(result.abort.final_ownership_balance, 0);
         }
     }
 
