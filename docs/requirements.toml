@@ -1742,6 +1742,37 @@ tests = [
 ]
 
 [[requirement]]
+id = "COLL-VECTOR-MANAGED-MAP-POST-LIFECYCLE-001"
+title = "A native map transaction preserves caller factory authority and returns one artifact-tethered published destination session"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#v24c-r-transaction-and-post-map-lifecycle-boundary"
+implementations = ["impl:COLL-VECTOR-MANAGED-MAP-POST-LIFECYCLE"]
+validators = ["impl:COLL-VECTOR-MANAGED-MAP-TRACE-REPLAY-VALIDATOR"]
+tests = [
+    "retained_session_separates_map_terminal_from_post_map_lifecycle",
+    "retained_abort_preserves_caller_factory_authority_until_explicit_finish",
+    "panic_unwind_uses_infallible_session_cleanup_once",
+]
+
+[[requirement]]
+id = "COLL-VECTOR-MANAGED-MAP-LOGICAL-FUNCTION-001"
+title = "Canonical managed-map traces use collision-checked logical function identities and exclude raw callable bits"
+severity = "critical"
+enforced = true
+spec = "docs/compiler/vector-map-consumed-v2.4.md#v24c-r-logical-callable-trace-identity"
+implementations = [
+    "impl:COLL-VECTOR-MANAGED-MAP-LOGICAL-FUNCTION-IDENTITY",
+    "impl:COLL-VECTOR-MANAGED-MAP-CANONICAL-TRACE",
+]
+validators = ["impl:COLL-VECTOR-MANAGED-MAP-TRACE-REPLAY-VALIDATOR"]
+tests = [
+    "raw_callable_bits_do_not_enter_v2_canonical_semantic_identity",
+    "retained_factory_pointer_bits_and_v1_bytes_cannot_define_v2_identity",
+    "logical_function_collision_check_compares_complete_canonical_bytes",
+]
+
+[[requirement]]
 id = "COLL-VECTOR-MANAGED-MAP-CROSS-TIER-001"
 title = "Abstract, legalized-LIR, and native managed maps have identical canonical ownership traces and destination results"
 severity = "critical"
