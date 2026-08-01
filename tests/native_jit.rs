@@ -40,35 +40,20 @@ use Loom::pcg::mono_cat_node::MonoCatNode;
 use Loom::pcg::primitive::PrimitiveId;
 use Loom::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
 
-#[derive(Clone, Copy, Debug)]
-enum KnownNativeContractMismatch {
-    CallableAggregatePassing,
-    DictionarySchemaAuthority,
-}
-
-fn compile_or_characterize_known_contract_mismatch(
+fn compile_or_characterize_dictionary_schema_authority(
     legal: Loom::lir::backend_legal::BackendLegalLirModule,
-    expected: KnownNativeContractMismatch,
 ) -> Option<native_jit::JitArtifact> {
     match native_jit::compile(legal) {
         Ok(artifact) => Some(artifact),
         Err(native_jit::NativeJitError::UnsupportedValueShape(message)) => {
-            let matches = match expected {
-                KnownNativeContractMismatch::CallableAggregatePassing => {
-                    message.contains("has Indirect passing for 2 components; expected DirectPair")
-                }
-                KnownNativeContractMismatch::DictionarySchemaAuthority => {
-                    message.contains("dictionary value lacks published schema authority")
-                }
-            };
             assert!(
-                matches,
-                "unexpected native preflight rejection while characterizing {expected:?}: {message}"
+                message.contains("dictionary value lacks published schema authority"),
+                "unexpected native preflight rejection while characterizing dictionary schema authority: {message}"
             );
             None
         }
         Err(error) => panic!(
-            "unexpected native compilation failure while characterizing {expected:?}: {error}"
+            "unexpected native compilation failure while characterizing dictionary schema authority: {error}"
         ),
     }
 }
@@ -3377,12 +3362,7 @@ fn jit_borrowed_callable_join_retains_only_the_selected_edge() {
         assert!(active.iter().any(|binding| Some(binding.atom) == phi));
         assert!(!active.iter().any(|binding| Some(binding.atom) == temporary));
     }
-    let Some(artifact) = compile_or_characterize_known_contract_mismatch(
-        legal,
-        KnownNativeContractMismatch::CallableAggregatePassing,
-    ) else {
-        return;
-    };
+    let artifact = native_jit::compile(legal).unwrap();
     let before_left = artifact.runtime_state();
     let left = match artifact
         .create_closure(factory, &[NativeScalar::I64(5)])
@@ -3566,6 +3546,179 @@ fn multiple_callable_capture_units_remain_adjacent_after_layout_sorting() {
 }
 
 #[test]
+fn native_preflight_accepts_a_table_resident_classifier_indirect_aggregate() {
+    let (module, _, _, _, _, _, _) = lower_borrowed_callable_joins();
+    let indirect = module
+        .representations
+        .entries
+        .iter()
+        .find_map(|(id, representation)| {
+            (representation.aggregate.is_some()
+                && representation.components.len() == 2
+                && representation.passing == Loom::compiler::lowering_plan::PassingMode::Indirect)
+                .then_some(id)
+        })
+        .expect("fixture must classify a two-component aggregate as indirect");
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    assert!(legal.representations[indirect].aggregate.is_some());
+    assert_eq!(
+        legal.representations[indirect].passing,
+        Loom::compiler::lowering_plan::PassingMode::Indirect
+    );
+    assert!(
+        legal.functions.values().all(|function| function
+            .values
+            .values()
+            .all(|value| value.representation != indirect)),
+        "the regression carrier must remain table-resident rather than materialized as native SSA"
+    );
+    native_jit::compile(legal).expect("classifier-authoritative table entry must pass preflight");
+}
+
+#[test]
+fn native_preflight_still_rejects_a_materialized_indirect_value() {
+    let (module, _, _, _, _, _, _) = lower_borrowed_callable_joins();
+    let indirect = module
+        .representations
+        .entries
+        .iter()
+        .find_map(|(id, representation)| {
+            (representation.aggregate.is_some()
+                && representation.components.len() == 2
+                && representation.passing == Loom::compiler::lowering_plan::PassingMode::Indirect)
+                .then_some(id)
+        })
+        .unwrap();
+    let target = module.selected_target.clone();
+    let mut legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let value = legal
+        .functions
+        .values_mut()
+        .flat_map(|function| function.values.values_mut())
+        .find(|value| {
+            matches!(
+                value.kind,
+                Loom::lir::backend_legal::BackendValueKind::Scalar(_)
+            )
+        })
+        .expect("fixture must contain a materialized scalar value");
+    value.representation = indirect;
+
+    let error = native_jit::compile(legal)
+        .err()
+        .expect("materialized indirect value must fail native preflight");
+    assert!(
+        matches!(
+            error,
+            native_jit::NativeJitError::UnsupportedValueShape(ref message)
+                if message.contains("requires indirect representation")
+        ),
+        "unexpected native preflight error: {error}"
+    );
+}
+
+#[test]
+fn native_preflight_keeps_callable_protocol_validation_strict() {
+    #[derive(Clone, Copy)]
+    enum Corruption {
+        Indirect,
+        Direct,
+        SwappedComponents,
+        MissingCallableIdentity,
+    }
+
+    for corruption in [
+        Corruption::Indirect,
+        Corruption::Direct,
+        Corruption::SwappedComponents,
+        Corruption::MissingCallableIdentity,
+    ] {
+        let module = lower("double_plus_one");
+        let target = module.selected_target.clone();
+        let mut legal = legalize_storage(
+            OwnershipValidatedLirModule::validate(module).unwrap(),
+            &target,
+        )
+        .unwrap();
+        let callable = legal
+            .representations
+            .iter()
+            .find_map(|(id, representation)| {
+                representation
+                    .kind
+                    .callable_signature()
+                    .is_some()
+                    .then_some(id)
+            })
+            .expect("fixture must contain a semantic callable representation");
+        match corruption {
+            Corruption::Indirect => {
+                legal.representations[callable].passing =
+                    Loom::compiler::lowering_plan::PassingMode::Indirect;
+            }
+            Corruption::Direct => {
+                legal.representations[callable].passing =
+                    Loom::compiler::lowering_plan::PassingMode::Direct;
+            }
+            Corruption::SwappedComponents => {
+                legal.representations[callable].components.swap(0, 1);
+            }
+            Corruption::MissingCallableIdentity => {
+                legal.representations[callable].kind = Loom::lir::module::RepresentationKind::PLAIN;
+            }
+        }
+        assert!(matches!(
+            native_jit::compile(legal),
+            Err(native_jit::NativeJitError::UnsupportedValueShape(_))
+        ));
+    }
+}
+
+#[test]
+fn native_preflight_rejects_a_direct_pair_aggregate_without_a_direct_plan() {
+    let (module, _, _, _, _, _, _) = lower_borrowed_callable_joins();
+    let target = module.selected_target.clone();
+    let mut legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let aggregate = legal
+        .representations
+        .iter()
+        .find_map(|(id, representation)| {
+            (representation.aggregate.is_some()
+                && representation.components.len() == 2
+                && representation.passing == Loom::compiler::lowering_plan::PassingMode::Indirect)
+                .then_some(id)
+        })
+        .unwrap();
+    legal.representations[aggregate].passing =
+        Loom::compiler::lowering_plan::PassingMode::DirectPair;
+
+    let error = native_jit::compile(legal)
+        .err()
+        .expect("aggregate without a direct plan must fail native preflight");
+    assert!(
+        matches!(
+            error,
+            native_jit::NativeJitError::UnsupportedValueShape(ref message)
+                if message.contains("lacks a memory map")
+        ),
+        "unexpected native preflight error: {error}"
+    );
+}
+
+#[test]
 fn ownership_phi_rejects_a_still_live_temporary_edge_owner() {
     let (module, _, _, _, _, _, _) = lower_borrowed_callable_joins();
     let selector = module
@@ -3651,12 +3804,7 @@ fn jit_same_region_callable_join_has_no_rc_traffic() {
             .iter()
             .all(|plan| plan.actions.is_empty())
     );
-    let Some(artifact) = compile_or_characterize_known_contract_mismatch(
-        legal,
-        KnownNativeContractMismatch::CallableAggregatePassing,
-    ) else {
-        return;
-    };
+    let artifact = native_jit::compile(legal).unwrap();
     let left = match artifact
         .create_closure(factory, &[NativeScalar::I64(5)])
         .unwrap()
@@ -3714,12 +3862,7 @@ fn jit_shared_callable_oom_precedes_retain_and_preserves_caller_roots() {
         &target,
     )
     .unwrap();
-    let Some(artifact) = compile_or_characterize_known_contract_mismatch(
-        legal,
-        KnownNativeContractMismatch::CallableAggregatePassing,
-    ) else {
-        return;
-    };
+    let artifact = native_jit::compile(legal).unwrap();
     let left = match artifact
         .create_closure(factory, &[NativeScalar::I64(5)])
         .unwrap()
@@ -3835,12 +3978,7 @@ fn jit_borrow_escape_retains_the_returned_callable() {
         &target,
     )
     .unwrap();
-    let Some(artifact) = compile_or_characterize_known_contract_mismatch(
-        legal,
-        KnownNativeContractMismatch::CallableAggregatePassing,
-    ) else {
-        return;
-    };
+    let artifact = native_jit::compile(legal).unwrap();
     let before_inner = artifact.runtime_state();
     let inner = match artifact
         .create_closure(factory, &[NativeScalar::I64(5)])
@@ -3923,12 +4061,7 @@ fn jit_large_cleanup_pad_releases_eight_dynamic_operands_in_order() {
             .len(),
         8
     );
-    let Some(artifact) = compile_or_characterize_known_contract_mismatch(
-        legal,
-        KnownNativeContractMismatch::CallableAggregatePassing,
-    ) else {
-        return;
-    };
+    let artifact = native_jit::compile(legal).unwrap();
     let mut roots = Vec::new();
     let mut objects = Vec::new();
     for captured in 0..8_i64 {
@@ -4065,12 +4198,7 @@ fn jit_loop_owned_callable_has_zero_reference_count_drift() {
             .all(|frame| frame.active.len() <= 2)
     );
 
-    let Some(artifact) = compile_or_characterize_known_contract_mismatch(
-        legal,
-        KnownNativeContractMismatch::CallableAggregatePassing,
-    ) else {
-        return;
-    };
+    let artifact = native_jit::compile(legal).unwrap();
     let before_root = artifact.runtime_state();
     let root = match artifact
         .create_closure(factory, &[NativeScalar::I64(5)])
@@ -5241,10 +5369,7 @@ fn static_dictionary_drives_borrowed_dynamic_equality_with_exact_dispatch_shape(
         &target,
     )
     .unwrap();
-    let Some(artifact) = compile_or_characterize_known_contract_mismatch(
-        legal,
-        KnownNativeContractMismatch::DictionarySchemaAuthority,
-    ) else {
+    let Some(artifact) = compile_or_characterize_dictionary_schema_authority(legal) else {
         return;
     };
     assert_eq!(
@@ -5484,10 +5609,7 @@ fn stack_dictionary_is_published_dispatched_destroyed_and_ended_once() {
         &target,
     )
     .unwrap();
-    let Some(artifact) = compile_or_characterize_known_contract_mismatch(
-        legal,
-        KnownNativeContractMismatch::DictionarySchemaAuthority,
-    ) else {
+    let Some(artifact) = compile_or_characterize_dictionary_schema_authority(legal) else {
         return;
     };
     assert_eq!(
@@ -5682,10 +5804,7 @@ fn heap_dictionary_uses_descriptor_publication_drop_glue_and_oom_firewall() {
     )
     .unwrap();
     assert_eq!(legal.dictionary_descriptors.len(), 1);
-    let Some(artifact) = compile_or_characterize_known_contract_mismatch(
-        legal,
-        KnownNativeContractMismatch::DictionarySchemaAuthority,
-    ) else {
+    let Some(artifact) = compile_or_characterize_dictionary_schema_authority(legal) else {
         return;
     };
     assert_eq!(
@@ -6125,10 +6244,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
         &target,
     )
     .unwrap();
-    let Some(artifact) = compile_or_characterize_known_contract_mismatch(
-        legal,
-        KnownNativeContractMismatch::DictionarySchemaAuthority,
-    ) else {
+    let Some(artifact) = compile_or_characterize_dictionary_schema_authority(legal) else {
         return;
     };
     assert_eq!(
@@ -6564,10 +6680,7 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
         &target,
     )
     .unwrap();
-    let Some(artifact) = compile_or_characterize_known_contract_mismatch(
-        legal,
-        KnownNativeContractMismatch::DictionarySchemaAuthority,
-    ) else {
+    let Some(artifact) = compile_or_characterize_dictionary_schema_authority(legal) else {
         return;
     };
     assert_eq!(
@@ -6958,10 +7071,7 @@ fn runtime_dictionary_choice_preserves_additive_and_multiplicative_model_identit
         &target,
     )
     .unwrap();
-    let Some(artifact) = compile_or_characterize_known_contract_mismatch(
-        legal,
-        KnownNativeContractMismatch::DictionarySchemaAuthority,
-    ) else {
+    let Some(artifact) = compile_or_characterize_dictionary_schema_authority(legal) else {
         return;
     };
     for (selection, expected) in [(false, 9), (true, 24)] {

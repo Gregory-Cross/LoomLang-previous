@@ -2,18 +2,18 @@
 
 ## Scope and outcome
 
-This P0.75 checkpoint reconciles the twelve native-JIT failures exposed after the LIR golden baseline was restored. The failures are not stale hand-authored fixtures. They are two production contract mismatches between already-authoritative compiler phases:
+P0.75 reconciled the twelve native-JIT failures exposed after the LIR golden baseline was restored. P0.8 repairs the callable-representation cluster while retaining a narrowly scoped characterization gate for the still-open dictionary-schema cluster. The original failures were not stale hand-authored fixtures. They were two production contract mismatches between already-authoritative compiler phases:
 
-- six modules contain a classifier-produced two-component generic aggregate with `PassingMode::Indirect`, while native preflight still derives passing mode solely from component count and requires `DirectPair` for every two-component representation;
+- six modules contained a classifier-produced two-component generic aggregate with `PassingMode::Indirect`, while native preflight derived passing mode solely from component count and required `DirectPair` for every two-component representation;
 - six dictionary consumers reach native preflight through values whose legalized `BackendValueKind` has lost the schema authority required by `LoadDictionaryMethod` preflight.
 
-Production behavior is intentionally unchanged in P0.75. The affected positive tests now use a test-only characterization gate. The gate accepts only the exact known preflight rejection. If compilation begins to succeed, the original native assertions execute automatically; any different rejection still fails the test.
+P0.8 removes the blanket component-count reconstruction from native preflight and validates classifier-declared representations by kind. All six callable tests now compile and execute their complete native assertions without a characterization bypass. The six dictionary tests retain a dictionary-only gate that accepts only the exact known schema-authority rejection; any different rejection still fails the test.
 
 ## Environment
 
 | Item | Value |
 | --- | --- |
-| Starting commit | `d7d050e` (`Reconcile the LIR golden baseline`) |
+| P0.8 starting commit | `1f7face` (`Reconcile native JIT contract fixtures`) |
 | Worktree | `C:\Users\gregg\Loom-compiler` |
 | Toolchain | `stable-x86_64-pc-windows-msvc`; `rustc 1.96.1 (31fca3adb 2026-06-26)`; `cargo 1.96.1 (356927216 2026-06-26)` |
 | Target directory | `C:\Users\gregg\Loom-target-compiler-msvc` |
@@ -38,26 +38,31 @@ The classifier permits a generic aggregate with two flattened physical component
 
 That rule predates the classifier's representation-sensitive passing classification and is applied to every table entry, not only callable SSA values. Callable value preflight separately and correctly requires semantic callable identity, `[FunctionRef, EnvironmentRef]`, and `DirectPair`. The defect is therefore the earlier blanket component-count rule, not missing callable identity in these fixtures.
 
-| Test | Exact rejection | Earliest rejecting layer | Classification | Missing/inconsistent authority | P0.75 result |
+| Test | Original rejection | Earliest rejecting layer | Classification | Repaired authority | P0.8 result |
 | --- | --- | --- | --- | --- | --- |
-| `jit_borrowed_callable_join_retains_only_the_selected_edge` | representation 21 is `Indirect` for two components; preflight expected `DirectPair` | native-JIT representation preflight | production classifier/preflight contract mismatch | preflight ignores classifier-owned passing mode and representation kind | exact rejection characterized |
-| `jit_same_region_callable_join_has_no_rc_traffic` | same | native-JIT representation preflight | production classifier/preflight contract mismatch | same | exact rejection characterized |
-| `jit_shared_callable_oom_precedes_retain_and_preserves_caller_roots` | same | native-JIT representation preflight | production classifier/preflight contract mismatch | same | exact rejection characterized |
-| `jit_borrow_escape_retains_the_returned_callable` | same | native-JIT representation preflight | production classifier/preflight contract mismatch | same | exact rejection characterized |
-| `jit_large_cleanup_pad_releases_eight_dynamic_operands_in_order` | same | native-JIT representation preflight | production classifier/preflight contract mismatch | same | exact rejection characterized |
-| `jit_loop_owned_callable_has_zero_reference_count_drift` | same | native-JIT representation preflight | production classifier/preflight contract mismatch | same | exact rejection characterized |
+| `jit_borrowed_callable_join_retains_only_the_selected_edge` | representation 21 is `Indirect` for two components; preflight expected `DirectPair` | native-JIT representation preflight | production classifier/preflight contract mismatch | kind-specific preflight accepts the classifier-owned table entry while preserving callable `DirectPair` validation | full native assertions passed |
+| `jit_same_region_callable_join_has_no_rc_traffic` | same | native-JIT representation preflight | production classifier/preflight contract mismatch | same | full native assertions passed |
+| `jit_shared_callable_oom_precedes_retain_and_preserves_caller_roots` | same | native-JIT representation preflight | production classifier/preflight contract mismatch | same | full native assertions passed |
+| `jit_borrow_escape_retains_the_returned_callable` | same | native-JIT representation preflight | production classifier/preflight contract mismatch | same | full native assertions passed |
+| `jit_large_cleanup_pad_releases_eight_dynamic_operands_in_order` | same | native-JIT representation preflight | production classifier/preflight contract mismatch | same | full native assertions passed |
+| `jit_loop_owned_callable_has_zero_reference_count_drift` | same | native-JIT representation preflight | production classifier/preflight contract mismatch | same | full native assertions passed |
 
-Required later repair: make native representation preflight validate the classifier's kind-specific passing contract rather than reconstructing a universal contract from component count. The callable-specific `DirectPair` check must remain strict.
+P0.8 repair: native representation preflight now validates the classifier's kind-specific protocol rather than reconstructing a universal protocol from component count. A classifier-declared indirect aggregate may remain table-resident, while materialized indirect SSA values are still rejected. Callable identity, exact `[FunctionRef, EnvironmentRef]` components, managed ownership, and `DirectPair` passing remain strict.
+
+Focused production crucibles cover a table-resident classifier-declared indirect aggregate, an actually materialized indirect backend value, four callable-protocol corruptions, and a `DirectPair` aggregate without the required direct memory plan.
 
 ## Dictionary schema authority
 
 The dictionary fixtures publish an authoritative `DictionaryLayout`, a matching static dictionary record where applicable, exact method offsets, callable representation, storage lifecycle, cleanup plan, and memory guarantee. The rejection occurs because legalized dictionary values are not uniformly schema-bearing:
 
-- direct heap and stack publication produces `BackendValueKind::PublishedDictionary { schema, ... }`;
-- `StaticDictionaryRef`, dictionary-valued function parameters, and dictionary-valued block parameters are inferred as the weaker `BackendValueKind::DictionaryRef`;
+- raw heap and stack construction variants carry schema authority during publication;
+- direct heap and stack publication produces `BackendValueKind::PublishedDictionary { schema, ... }` and therefore retains schema authority;
+- `StaticDictionaryRef`, dictionary-valued function parameters, and dictionary-valued block parameters are inferred as the weaker schema-free `BackendValueKind::DictionaryRef`;
 - native `LoadDictionaryMethod` preflight accepts only `PublishedDictionary` and has no authoritative schema to validate on the weaker kind.
 
 No fixture API exists to attach the missing schema to those parameter or phi values. Inferring a schema from offsets or weakening preflight would violate the hardened contract.
+
+Source inspection at both `d7d050e` and `1f7face` confirms that `PublishedDictionary` already contains `DictionarySchemaId`; the unresolved loss is specifically on paths represented as schema-free `DictionaryRef`. This checked source history is authoritative over the contrary wording in the P0.75 review note.
 
 | Test | Exact rejection | Earliest rejecting layer | Classification | Missing/inconsistent authority | P0.75 result |
 | --- | --- | --- | --- | --- | --- |
@@ -70,20 +75,17 @@ No fixture API exists to attach the missing schema to those parameter or phi val
 
 Required later repair: propagate exact dictionary schema authority through static references, ABI parameters, and phi/block parameters. Native preflight must continue rejecting raw shape-based inference and must continue checking the value schema against the instruction schema and authoritative layout.
 
-## Test-only reconciliation
+## Remaining test-only reconciliation
 
-`compile_or_characterize_known_contract_mismatch` has two closed cases:
+`compile_or_characterize_dictionary_schema_authority` has one closed case. It accepts only an `UnsupportedValueShape` containing the exact missing published-schema-authority rejection.
 
-1. `CallableAggregatePassing` accepts only an `UnsupportedValueShape` containing the exact `Indirect`/two-component/`DirectPair` mismatch.
-2. `DictionarySchemaAuthority` accepts only an `UnsupportedValueShape` containing the exact missing published-schema-authority rejection.
-
-On success it returns the JIT artifact, so each original positive test continues with its complete native behavioral assertions. On any unexpected error it panics. This keeps the suite green while preserving an executable tripwire and without weakening production validation.
+On dictionary compilation success it returns the JIT artifact, so each original positive test continues with its complete native behavioral assertions. On any unexpected error it panics. There is no callable characterization gate after P0.8.
 
 ## Remaining production defects
 
-Both mismatches remain open by checkpoint policy. No production source, preflight rule, representation classifier, storage legalizer, ownership validator, dictionary schema, or stable semantic trace was changed.
+Only the dictionary-schema-authority mismatch remains open after P0.8. P0.8 changes native representation preflight but does not change the representation classifier, storage legalizer, ownership validator, dictionary schema, or stable semantic trace.
 
-These should be repaired before relying on the twelve tests as native execution coverage. P1A must not silently absorb either repair; they require separately bounded production changes and focused tests.
+The dictionary cluster should be repaired before relying on those six tests as native execution coverage. P1A must not silently absorb it; it requires the separately bounded P0.9 production change and focused tests.
 
 ## Validation
 
@@ -93,7 +95,7 @@ Focused reconciliation command:
 cargo +stable-x86_64-pc-windows-msvc test --test native_jit -j 2 -- --test-threads=1
 ```
 
-Result after reconciliation: `56 passed; 0 failed; 0 ignored`.
+P0.8 focused result: `60 passed; 0 failed; 0 ignored`. This includes the six original callable tests executing their full native assertions and four new classifier-authority crucibles.
 
 The first full `--all-targets` run also exposed a second backend-golden consumer in `tests/storage_legalization.rs` that still compared LF output directly with a CRLF fixture. This was the same test-comparator portability defect reconciled in P0.5, not backend semantic drift. P0.75 applies the same CRLF-to-LF normalization on both comparison operands; it does not rewrite the golden or change `BackendLegalPrinter` output.
 
@@ -102,6 +104,7 @@ Final matrix:
 | Command | Result |
 | --- | --- |
 | `cargo +stable-x86_64-pc-windows-msvc test --lib -j 2` | passed; 183 library tests |
+| `cargo +stable-x86_64-pc-windows-msvc test --test native_jit -j 2 -- --test-threads=1` | passed; 60 native-JIT tests |
 | `cargo +stable-x86_64-pc-windows-msvc test --all-targets -j 2` | passed after the storage-golden comparator normalization |
 | `cargo +stable-x86_64-pc-windows-msvc test --features categorical-egraph-pilot -j 2` | passed; 232 library tests plus integration/doc tests |
 | `cargo +stable-x86_64-pc-windows-msvc test --features heap-vector-pilot -j 2` | passed; 416 library tests plus integration/doc tests |

@@ -9,6 +9,7 @@ use crate::lir::backend_legal::{
 };
 use crate::lir::function::{FunctionOrigin, LirCallingConvention};
 use crate::lir::ids::{BackendBlockId, BackendInstId, BackendValueId, LirFunctionId};
+use crate::lir::module::OwnershipClass;
 use crate::lir::types::LirType;
 use cranelift_codegen::ir::TrapCode;
 use std::collections::HashSet;
@@ -118,22 +119,6 @@ fn validate_module_scope(source: &BackendLegalLirModule) -> NativeJitResult<()> 
 
 fn validate_representations(source: &BackendLegalLirModule) -> NativeJitResult<()> {
     for (id, representation) in source.representations.iter() {
-        let expected_passing = match representation.components.len() {
-            0 => PassingMode::ZeroSized,
-            1 => PassingMode::Direct,
-            2 => PassingMode::DirectPair,
-            _ => PassingMode::Indirect,
-        };
-        if representation.passing != expected_passing {
-            return Err(NativeJitError::UnsupportedValueShape(format!(
-                "representation {} has {:?} passing for {} components; expected {:?}",
-                id.as_u32(),
-                representation.passing,
-                representation.components.len(),
-                expected_passing
-            )));
-        }
-
         let materialized_sum = source
             .materialized_sum_layouts
             .values()
@@ -205,6 +190,121 @@ fn validate_representations(source: &BackendLegalLirModule) -> NativeJitResult<(
                 expected_alignment
             )));
         }
+        validate_representation_kind(source, id, representation, materialized_sum.is_some())?;
+    }
+    Ok(())
+}
+
+fn validate_representation_kind(
+    source: &BackendLegalLirModule,
+    id: RepresentationId,
+    representation: &crate::lir::module::Representation,
+    is_materialized_sum: bool,
+) -> NativeJitResult<()> {
+    let invalid = |message: &str| {
+        NativeJitError::UnsupportedValueShape(format!(
+            "representation {} has an invalid declared protocol: {message}",
+            id.as_u32()
+        ))
+    };
+
+    if representation.is_zero_sized() {
+        if !representation.kind.is_plain()
+            || representation.aggregate.is_some()
+            || representation.passing != PassingMode::ZeroSized
+            || representation.ownership != OwnershipClass::Trivial
+        {
+            return Err(invalid("malformed zero-sized representation"));
+        }
+        return Ok(());
+    }
+
+    if representation.kind.callable_signature().is_some() {
+        if representation.components.as_slice() != [LirType::FunctionRef, LirType::EnvironmentRef]
+            || representation.aggregate.is_some()
+            || representation.passing != PassingMode::DirectPair
+            || representation.ownership != OwnershipClass::Managed
+        {
+            return Err(invalid("malformed callable representation"));
+        }
+        return Ok(());
+    }
+
+    if is_materialized_sum {
+        // `MaterializedSumLayout::validate` above owns the complete carrier,
+        // region, target, and classifier-declared passing-mode contract.
+        return Ok(());
+    }
+
+    if let Some(aggregate) = &representation.aggregate {
+        if aggregate.fields.len() != representation.components.len() {
+            return Err(invalid("aggregate fields disagree with logical components"));
+        }
+        for field in &aggregate.fields {
+            if source.representations.get(*field).is_none() {
+                return Err(invalid(
+                    "aggregate references a missing field representation",
+                ));
+            }
+        }
+
+        let mut paths = HashSet::new();
+        let mut ranges = Vec::with_capacity(aggregate.memory.len());
+        for component in &aggregate.memory {
+            let Some(field) = component.path.first().copied() else {
+                return Err(invalid(
+                    "aggregate memory component has an empty semantic path",
+                ));
+            };
+            if field as usize >= aggregate.fields.len() || !paths.insert(component.path.clone()) {
+                return Err(invalid("aggregate memory path is invalid or duplicated"));
+            }
+            let scalar = source
+                .representations
+                .get(component.representation)
+                .ok_or_else(|| invalid("aggregate memory component has no representation"))?;
+            if scalar.aggregate.is_some()
+                || scalar.kind.callable_signature().is_some()
+                || scalar.components.as_slice() != [component.ty]
+                || component.alignment == 0
+                || component.alignment != scalar.alignment
+                || component.offset % component.alignment != 0
+            {
+                return Err(invalid(
+                    "aggregate memory component is non-scalar, unaligned, or ill-typed",
+                ));
+            }
+            let end = component
+                .offset
+                .checked_add(scalar.size)
+                .ok_or_else(|| invalid("aggregate memory component range overflows"))?;
+            if end > representation.size {
+                return Err(invalid("aggregate memory component exceeds its payload"));
+            }
+            ranges.push((component.offset, end));
+        }
+        ranges.sort_unstable();
+        if ranges.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+            return Err(invalid("aggregate memory components overlap"));
+        }
+
+        match representation.passing {
+            PassingMode::Direct if aggregate.memory.len() == 1 => {}
+            PassingMode::DirectPair if aggregate.memory.len() == 2 => {}
+            PassingMode::Indirect if !aggregate.memory.is_empty() => {}
+            _ => {
+                return Err(invalid(
+                    "aggregate lacks a memory map for its classifier-declared passing mode",
+                ));
+            }
+        }
+        return Ok(());
+    }
+
+    if representation.components.len() != 1 || representation.passing != PassingMode::Direct {
+        return Err(invalid(
+            "plain scalar representation must contain one direct component",
+        ));
     }
     Ok(())
 }
