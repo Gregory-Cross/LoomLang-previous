@@ -94,7 +94,9 @@ fn check_or_update_golden(path: &Path, actual: &str, update: bool) -> Result<(),
     }
 
     let expected = fs::read_to_string(path).unwrap_or_default();
-    if actual.trim() == expected.trim() {
+    let normalized_actual = actual.replace("\r\n", "\n");
+    let normalized_expected = expected.replace("\r\n", "\n");
+    if normalized_actual.trim() == normalized_expected.trim() {
         Ok(())
     } else {
         Err(format!(
@@ -251,6 +253,11 @@ fn assert_lir_golden(case: &str) {
     let module = lir_module;
 
     let textual_lir = LirPrinter::print(&module);
+    let repeated_textual_lir = LirPrinter::print(&module);
+    assert_eq!(
+        textual_lir, repeated_textual_lir,
+        "LIR printer output is nondeterministic for {case}"
+    );
 
     LirValidator::validate(&module).unwrap_or_else(|e| {
         panic!(
@@ -258,13 +265,6 @@ fn assert_lir_golden(case: &str) {
             case, e, textual_lir
         )
     });
-
-    check_or_update_golden(
-        Path::new(&lir_file),
-        &textual_lir,
-        std::env::var_os("UPDATE_GOLDENS").is_some(),
-    )
-    .unwrap_or_else(|message| panic!("Golden file mismatch for {case}:\n{message}"));
 
     // Evaluate via interpreter
     let mut interpreter = Interpreter::new(&module);
@@ -459,6 +459,15 @@ fn assert_lir_golden(case: &str) {
 
         interpreter.finish().unwrap();
     }
+
+    // Install an accepted snapshot only after validation, deterministic
+    // printing, and executable semantic checks have completed.
+    check_or_update_golden(
+        Path::new(&lir_file),
+        &textual_lir,
+        std::env::var_os("UPDATE_GOLDENS").is_some(),
+    )
+    .unwrap_or_else(|message| panic!("Golden file mismatch for {case}:\n{message}"));
 }
 
 #[test]
@@ -473,6 +482,25 @@ fn golden_mismatch_fails_without_rewriting_fixture() {
         "a mismatch must fail in ordinary test mode"
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), "expected fixture\n");
+
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn golden_comparison_is_independent_of_platform_line_endings() {
+    let path = std::env::temp_dir().join(format!(
+        "loom_line_ending_golden_{}.lir",
+        std::process::id()
+    ));
+    fs::write(&path, "line one\r\nline two\r\n").unwrap();
+
+    let result = check_or_update_golden(&path, "line one\nline two\n", false);
+    assert!(result.is_ok());
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        b"line one\r\nline two\r\n",
+        "comparison must not rewrite the checked-in snapshot"
+    );
 
     let _ = fs::remove_file(path);
 }
