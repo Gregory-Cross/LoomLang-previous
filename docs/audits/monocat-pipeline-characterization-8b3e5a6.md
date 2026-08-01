@@ -58,6 +58,14 @@ mapping returns `MissingImportedNodeMapping`, and the target graph remains
 unchanged. Other characterization findings remain open unless separately
 marked by their own repair audits.
 
+P1B.1 separately repairs the elaboration fallbacks found during the follow-up
+pipeline inventory: unsupported `BoundNode` variants no longer become
+`CatNode::Identity`, unresolved binders no longer become identity or invented
+constants, malformed graph access returns typed `ElaborationError` values, and
+let bodies now receive the exact extended lexical environment. This note does
+not rewrite the historical P0 observations or claim that P1B.2 signature work
+is complete.
+
 ## Fixtures
 
 Integration fixtures live in `tests/characterization.rs`. Private behavior is

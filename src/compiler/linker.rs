@@ -171,7 +171,7 @@ impl Linker {
 
         // Phase 6: Categorical Elaboration (AST -> Cat* combinators)
         let poly_pcg = crate::compiler::categorical_elaboration::elaborate(&poly_pcg)
-            .map_err(|e| anyhow::anyhow!("Categorical Elaboration failed: {}", e))?;
+            .context("Categorical Elaboration failed")?;
 
         // Phase 7.5: Monomorphization (PolyCatGraph -> MonoCatModule)
         let mut structures = crate::structure_graph::StructureGraph::new();
@@ -926,6 +926,40 @@ mod tests {
             .unwrap();
         assert_eq!(result.as_slice(), [RuntimeValue::I64(7)]);
         interpreter.release_root(&inner[0]).unwrap();
+        interpreter.finish().unwrap();
+    }
+
+    #[test]
+    fn public_pipeline_let_binder_evaluates_to_its_value() {
+        use crate::lir::interpreter::{Interpreter, RuntimeValue};
+
+        let temp_dir =
+            std::env::temp_dir().join(format!("loom_test_let_binder_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        let source_path = temp_dir.join("let_binder.loom");
+        fs::write(&source_path, "add{0, let{x, 41, x}}").unwrap();
+
+        let lir = Linker::new()
+            .link(source_path.to_str().unwrap())
+            .unwrap_or_else(|error| {
+                panic!("let binder should compile through the public pipeline: {error:#}")
+            });
+        let _ = fs::remove_dir_all(&temp_dir);
+        crate::lir::validator::LirValidator::validate(&lir).unwrap();
+
+        let entry = lir
+            .entry_point
+            .or_else(|| {
+                lir.functions
+                    .iter()
+                    .find(|(_, function)| function.name.starts_with("fn_"))
+                    .map(|(id, _)| id)
+            })
+            .expect("public pipeline must materialize the root expression");
+        let mut interpreter = Interpreter::new(&lir);
+        let result = interpreter.call(entry, &[]).unwrap();
+        assert_eq!(result.as_slice(), [RuntimeValue::I64(41)]);
         interpreter.finish().unwrap();
     }
 }

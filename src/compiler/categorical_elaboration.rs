@@ -4,11 +4,107 @@ use crate::pcg::cat_node::{CatNode, MorphismSignature};
 use crate::pcg::ids::StructureId;
 use crate::pcg::ids::{BoundId, CatId};
 use crate::pcg::types::Intrinsic;
-use anyhow::{Result, anyhow};
 use cranelift_entity::{EntityRef, SecondaryMap};
 use smallvec::SmallVec;
+use thiserror::Error;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoundNodeKind {
+    Variable,
+    Binder,
+    Hir,
+    Structure,
+    Lambda,
+    Let,
+    If,
+    Apply,
+    Literal,
+    Constructor,
+    Metadata,
+    Drop,
+    RcInc,
+}
+
+impl BoundNodeKind {
+    pub fn of(node: &BoundNode) -> Self {
+        match node {
+            BoundNode::Variable(_) => Self::Variable,
+            BoundNode::Binder(_) => Self::Binder,
+            BoundNode::HIR(_) => Self::Hir,
+            BoundNode::Structure { .. } => Self::Structure,
+            BoundNode::Lambda { .. } => Self::Lambda,
+            BoundNode::Let { .. } => Self::Let,
+            BoundNode::If { .. } => Self::If,
+            BoundNode::Apply { .. } => Self::Apply,
+            BoundNode::Literal(_) => Self::Literal,
+            BoundNode::Constructor { .. } => Self::Constructor,
+            BoundNode::Metadata { .. } => Self::Metadata,
+            BoundNode::Drop { .. } => Self::Drop,
+            BoundNode::RcInc { .. } => Self::RcInc,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ElaborationError {
+    #[error("bound node {node:?} is missing")]
+    MissingBoundNode { node: BoundId },
+
+    #[error("bound node {node:?} has no source provenance")]
+    MissingBoundProvenance { node: BoundId },
+
+    #[error("bound variable {use_node:?} cannot resolve binder {binder:?} at {provenance:?}")]
+    UnresolvedBinder {
+        use_node: BoundId,
+        binder: BoundId,
+        provenance: SourceAnchor,
+    },
+
+    #[error("let node {let_node:?} has invalid binder {binder:?} at {provenance:?}")]
+    InvalidLetBinder {
+        let_node: BoundId,
+        binder: BoundId,
+        provenance: SourceAnchor,
+    },
+
+    #[error("lambda {lambda:?} has invalid parameter binder {parameter:?} at {provenance:?}")]
+    InvalidLambdaParameter {
+        lambda: BoundId,
+        parameter: BoundId,
+        provenance: SourceAnchor,
+    },
+
+    #[error("unexpected {kind:?} bound node {node:?} at {provenance:?}")]
+    UnexpectedBoundNode {
+        node: BoundId,
+        kind: BoundNodeKind,
+        provenance: SourceAnchor,
+    },
+
+    #[error("recursive use {use_node:?} has invalid target {target:?} at {provenance:?}")]
+    InvalidRecursiveReference {
+        use_node: BoundId,
+        target: BoundId,
+        provenance: SourceAnchor,
+    },
+
+    #[error(
+        "bound variable {use_node:?} has an empty or malformed projection for {binder:?} at {provenance:?}"
+    )]
+    InvalidProjectionPath {
+        use_node: BoundId,
+        binder: BoundId,
+        provenance: SourceAnchor,
+    },
+
+    #[error("generated categorical node {node:?} is missing while elaborating {source_node:?}")]
+    MissingGeneratedCatNode { source_node: BoundId, node: CatId },
+
+    #[error("node {node:?} has {count} parameters, exceeding the categorical limit")]
+    ParameterCountOverflow { node: BoundId, count: usize },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectionStep {
     Fst,
     Snd,
@@ -34,7 +130,7 @@ impl BinderEnvironment {
     }
 
     pub fn insert(&mut self, id: BoundId, path: ProjectionPath) {
-        if self.projections[id].is_none() {
+        if self.projections.get(id).and_then(Option::as_ref).is_none() {
             self.order.push(id);
         }
         self.projections[id] = Some(path);
@@ -47,7 +143,7 @@ impl BinderEnvironment {
     // Removed values_mut, caller will iterate directly.
 }
 
-pub fn elaborate(graph: &BoundGraph) -> Result<CatGraph> {
+pub fn elaborate(graph: &BoundGraph) -> Result<CatGraph, ElaborationError> {
     let capacity = graph.node_count() * 2;
     let mut out = CatGraph::new_with_capacity(capacity);
 
@@ -61,14 +157,24 @@ pub fn elaborate(graph: &BoundGraph) -> Result<CatGraph> {
     for &root_id in &old_roots {
         let new_root = ctx.abstract_node(root_id, &env)?;
         ctx.out.mark_as_root(new_root);
-        if let Some(crate::pcg::bound_node::BoundNode::Lambda {
+        let root_metadata = if let BoundNode::Lambda {
             name: Some(n),
             params,
             ..
-        }) = ctx.src.get_node(root_id)
+        } = ctx.bound_node(root_id)?
         {
-            ctx.out.names[new_root] = n.clone();
-            ctx.out.parameter_counts[new_root] = params.len() as u16;
+            Some((n.clone(), params.len()))
+        } else {
+            None
+        };
+        if let Some((name, parameter_count)) = root_metadata {
+            ctx.out.names[new_root] = name;
+            ctx.out.parameter_counts[new_root] = u16::try_from(parameter_count).map_err(|_| {
+                ElaborationError::ParameterCountOverflow {
+                    node: root_id,
+                    count: parameter_count,
+                }
+            })?;
         }
     }
 
@@ -92,8 +198,120 @@ impl<'a> ElabCtx<'a> {
         self.out.add_node(node, Self::dummy_sig(), anchor)
     }
 
-    fn abstract_node(&mut self, node_id: BoundId, env: &BinderEnvironment) -> Result<CatId> {
+    fn bound_node(&self, node: BoundId) -> Result<&BoundNode, ElaborationError> {
+        self.src
+            .get_node(node)
+            .ok_or(ElaborationError::MissingBoundNode { node })
+    }
+
+    fn source_anchor(&self, node: BoundId) -> Result<SourceAnchor, ElaborationError> {
+        self.src
+            .provenance
+            .get(node)
+            .cloned()
+            .ok_or(ElaborationError::MissingBoundProvenance { node })
+    }
+
+    fn abstract_node(
+        &mut self,
+        node_id: BoundId,
+        env: &BinderEnvironment,
+    ) -> Result<CatId, ElaborationError> {
         self.abstract_node_with_tail(node_id, env, None, None)
+    }
+
+    fn prefix_environment(
+        &self,
+        env: &mut BinderEnvironment,
+        containing_node: BoundId,
+        provenance: &SourceAnchor,
+    ) -> Result<(), ElaborationError> {
+        for binder in env.order.clone() {
+            let Some(Some(path)) = env.projections.get_mut(binder) else {
+                return Err(ElaborationError::InvalidProjectionPath {
+                    use_node: containing_node,
+                    binder,
+                    provenance: provenance.clone(),
+                });
+            };
+            path.steps.insert(0, ProjectionStep::Fst);
+        }
+        Ok(())
+    }
+
+    fn projection(
+        &mut self,
+        use_node: BoundId,
+        binder: BoundId,
+        path: &ProjectionPath,
+        provenance: &SourceAnchor,
+    ) -> Result<CatId, ElaborationError> {
+        let Some((&first, rest)) = path.steps.split_first() else {
+            return Err(ElaborationError::InvalidProjectionPath {
+                use_node,
+                binder,
+                provenance: provenance.clone(),
+            });
+        };
+
+        let mut current = match first {
+            ProjectionStep::Fst => self.add_cat(CatNode::Fst, provenance.clone()),
+            ProjectionStep::Snd => self.add_cat(CatNode::Snd, provenance.clone()),
+        };
+        for step in rest {
+            let outer = match step {
+                ProjectionStep::Fst => self.add_cat(CatNode::Fst, provenance.clone()),
+                ProjectionStep::Snd => self.add_cat(CatNode::Snd, provenance.clone()),
+            };
+            current = self.add_cat(
+                CatNode::Compose {
+                    outer,
+                    inner: current,
+                },
+                provenance.clone(),
+            );
+        }
+        Ok(current)
+    }
+
+    fn generated_is_empty_constant(
+        &self,
+        source: BoundId,
+        node: CatId,
+    ) -> Result<bool, ElaborationError> {
+        let generated =
+            self.out
+                .get_node(node)
+                .ok_or(ElaborationError::MissingGeneratedCatNode {
+                    source_node: source,
+                    node,
+                })?;
+        Ok(matches!(generated, CatNode::Constant(name) if name.is_empty()))
+    }
+
+    fn abstract_right_associated_product(
+        &mut self,
+        children: &[BoundId],
+        env: &BinderEnvironment,
+        recursive_context: Option<BoundId>,
+        provenance: &SourceAnchor,
+    ) -> Result<Option<CatId>, ElaborationError> {
+        let mut reversed = children.iter().rev();
+        let Some(&last) = reversed.next() else {
+            return Ok(None);
+        };
+        let mut product = self.abstract_node_with_tail(last, env, None, recursive_context)?;
+        for &child in reversed {
+            let left = self.abstract_node_with_tail(child, env, None, recursive_context)?;
+            product = self.add_cat(
+                CatNode::Fanout {
+                    left,
+                    right: product,
+                },
+                provenance.clone(),
+            );
+        }
+        Ok(Some(product))
     }
 
     fn abstract_node_with_tail(
@@ -102,13 +320,9 @@ impl<'a> ElabCtx<'a> {
         env: &BinderEnvironment,
         tail_context: Option<BoundId>,
         recursive_context: Option<BoundId>,
-    ) -> Result<CatId> {
-        let anchor = self.src.provenance[node_id].clone();
-        let node = self
-            .src
-            .get_node(node_id)
-            .ok_or_else(|| anyhow!("Node {:?} not found during elaboration", node_id))?
-            .clone();
+    ) -> Result<CatId, ElaborationError> {
+        let node = self.bound_node(node_id)?.clone();
+        let anchor = self.source_anchor(node_id)?;
 
         match node {
             BoundNode::Lambda {
@@ -119,6 +333,13 @@ impl<'a> ElabCtx<'a> {
                 is_tail_recursive,
                 ..
             } => {
+                if is_recursive && name.is_none() {
+                    return Err(ElaborationError::InvalidRecursiveReference {
+                        use_node: node_id,
+                        target: node_id,
+                        provenance: anchor,
+                    });
+                }
                 let current_recursive = (is_recursive && name.is_some()).then_some(node_id);
                 if params.is_empty() {
                     return self.abstract_node_with_tail(
@@ -132,11 +353,15 @@ impl<'a> ElabCtx<'a> {
                 let mut current_env = env.clone();
 
                 for &param in &params {
-                    for &id in &current_env.order {
-                        if let Some(path) = current_env.projections[id].as_mut() {
-                            path.steps.insert(0, ProjectionStep::Fst);
-                        }
+                    if !matches!(self.bound_node(param)?, BoundNode::Binder(_)) {
+                        return Err(ElaborationError::InvalidLambdaParameter {
+                            lambda: node_id,
+                            parameter: param,
+                            provenance: anchor,
+                        });
                     }
+                    self.source_anchor(param)?;
+                    self.prefix_environment(&mut current_env, node_id, &anchor)?;
 
                     current_env.insert(
                         param,
@@ -165,7 +390,12 @@ impl<'a> ElabCtx<'a> {
                         CatNode::Iterate {
                             step: abs_body,
                             capture_components: 1,
-                            state_components: params.len() as u16,
+                            state_components: u16::try_from(params.len()).map_err(|_| {
+                                ElaborationError::ParameterCountOverflow {
+                                    node: node_id,
+                                    count: params.len(),
+                                }
+                            })?,
                         },
                         anchor.clone(),
                     );
@@ -221,42 +451,38 @@ impl<'a> ElabCtx<'a> {
 
             BoundNode::Variable(binder_id) => {
                 let mut res = if recursive_context == Some(binder_id) {
+                    if !matches!(
+                        self.bound_node(binder_id)?,
+                        BoundNode::Lambda {
+                            name: Some(_),
+                            is_recursive: true,
+                            ..
+                        }
+                    ) {
+                        return Err(ElaborationError::InvalidRecursiveReference {
+                            use_node: node_id,
+                            target: binder_id,
+                            provenance: anchor,
+                        });
+                    }
                     self.add_cat(CatNode::CurrentClosure, anchor.clone())
                 } else if let Some(path) = env.get(&binder_id) {
-                    if path.steps.is_empty() {
-                        self.add_cat(CatNode::Identity, anchor.clone())
-                    } else {
-                        let mut current = None;
-                        for step in &path.steps {
-                            let step_node = match step {
-                                ProjectionStep::Fst => self.add_cat(CatNode::Fst, anchor.clone()),
-                                ProjectionStep::Snd => self.add_cat(CatNode::Snd, anchor.clone()),
-                            };
-                            current = match current {
-                                None => Some(step_node),
-                                Some(inner) => Some(self.add_cat(
-                                    CatNode::Compose {
-                                        outer: step_node,
-                                        inner,
-                                    },
-                                    anchor.clone(),
-                                )),
-                            };
-                        }
-                        current.unwrap()
-                    }
+                    self.projection(node_id, binder_id, path, &anchor)?
                 } else {
-                    let name = match self.src.get_node(binder_id) {
-                        Some(BoundNode::Binder(name)) => Some(name.clone()),
+                    match self.src.get_node(binder_id) {
                         Some(BoundNode::Lambda {
                             name: Some(name), ..
-                        }) => Some(name.clone()),
-                        _ => None,
-                    };
-                    if let Some(name) = name {
-                        self.add_cat(CatNode::Constant(name), anchor.clone())
-                    } else {
-                        self.add_cat(CatNode::Identity, anchor.clone())
+                        }) if self.src.roots.contains(&binder_id) => {
+                            self.source_anchor(binder_id)?;
+                            self.add_cat(CatNode::Constant(name.clone()), anchor.clone())
+                        }
+                        Some(_) | None => {
+                            return Err(ElaborationError::UnresolvedBinder {
+                                use_node: node_id,
+                                binder: binder_id,
+                                provenance: anchor,
+                            });
+                        }
                     }
                 };
 
@@ -273,20 +499,11 @@ impl<'a> ElabCtx<'a> {
                 Ok(res)
             }
 
-            BoundNode::Binder(name) => {
-                let mut res = self.add_cat(CatNode::Constant(name), anchor.clone());
-                if tail_context.is_some() {
-                    let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                    res = self.add_cat(
-                        CatNode::Compose {
-                            outer: inl,
-                            inner: res,
-                        },
-                        anchor,
-                    );
-                }
-                Ok(res)
-            }
+            BoundNode::Binder(_) => Err(ElaborationError::UnexpectedBoundNode {
+                node: node_id,
+                kind: BoundNodeKind::Binder,
+                provenance: anchor,
+            }),
 
             BoundNode::HIR(intrinsic) => {
                 let mut res = if matches!(intrinsic, Intrinsic::Inl) {
@@ -313,36 +530,23 @@ impl<'a> ElabCtx<'a> {
 
             BoundNode::Structure { head, body, .. } => {
                 if let Some(target_id) = tail_context {
-                    if let Some(BoundNode::Variable(v_id)) = self.src.get_node(head) {
+                    if let BoundNode::Variable(v_id) = self.bound_node(head)? {
                         if *v_id == target_id {
                             let arg_eval = if body.is_empty() {
                                 self.add_cat(CatNode::Unit, anchor.clone())
                             } else if body.len() == 1 {
-                                self.abstract_node_with_tail(body[0], env, None, recursive_context)?
+                                let only = *body
+                                    .first()
+                                    .ok_or(ElaborationError::MissingBoundNode { node: head })?;
+                                self.abstract_node_with_tail(only, env, None, recursive_context)?
                             } else {
-                                let last_idx = body.len() - 1;
-                                let mut current_product = self.abstract_node_with_tail(
-                                    body[last_idx],
+                                self.abstract_right_associated_product(
+                                    &body,
                                     env,
-                                    None,
                                     recursive_context,
-                                )?;
-                                for i in (0..last_idx).rev() {
-                                    let left = self.abstract_node_with_tail(
-                                        body[i],
-                                        env,
-                                        None,
-                                        recursive_context,
-                                    )?;
-                                    current_product = self.add_cat(
-                                        CatNode::Fanout {
-                                            left,
-                                            right: current_product,
-                                        },
-                                        anchor.clone(),
-                                    );
-                                }
-                                current_product
+                                    &anchor,
+                                )?
+                                .ok_or(ElaborationError::MissingBoundNode { node: head })?
                             };
                             let inr = self.add_cat(CatNode::Inr, anchor.clone());
                             return Ok(self.add_cat(
@@ -357,7 +561,7 @@ impl<'a> ElabCtx<'a> {
                 }
 
                 let abs_head = self.abstract_node_with_tail(head, env, None, recursive_context)?;
-                let is_primitive = matches!(self.src.get_node(head), Some(BoundNode::HIR(_)));
+                let is_primitive = matches!(self.bound_node(head)?, BoundNode::HIR(_));
 
                 let mut res = if body.is_empty() {
                     let unit = self.add_cat(CatNode::Unit, anchor.clone());
@@ -370,10 +574,8 @@ impl<'a> ElabCtx<'a> {
                             anchor.clone(),
                         )
                     } else {
-                        if let CatNode::Constant(name) = self.out.get_node(abs_head).unwrap() {
-                            if name.is_empty() {
-                                return Ok(unit);
-                            }
+                        if self.generated_is_empty_constant(node_id, abs_head)? {
+                            return Ok(unit);
                         }
                         self.add_cat(
                             CatNode::Eval {
@@ -384,8 +586,11 @@ impl<'a> ElabCtx<'a> {
                         )
                     }
                 } else if body.len() == 1 {
+                    let only = *body
+                        .first()
+                        .ok_or(ElaborationError::MissingBoundNode { node: head })?;
                     let abs_arg =
-                        self.abstract_node_with_tail(body[0], env, None, recursive_context)?;
+                        self.abstract_node_with_tail(only, env, None, recursive_context)?;
                     if is_primitive {
                         self.add_cat(
                             CatNode::Compose {
@@ -395,10 +600,8 @@ impl<'a> ElabCtx<'a> {
                             anchor.clone(),
                         )
                     } else {
-                        if let CatNode::Constant(name) = self.out.get_node(abs_head).unwrap() {
-                            if name.is_empty() {
-                                return Ok(abs_arg);
-                            }
+                        if self.generated_is_empty_constant(node_id, abs_head)? {
+                            return Ok(abs_arg);
                         }
                         self.add_cat(
                             CatNode::Eval {
@@ -409,20 +612,9 @@ impl<'a> ElabCtx<'a> {
                         )
                     }
                 } else {
-                    let last_idx = body.len() - 1;
-                    let mut current_product =
-                        self.abstract_node_with_tail(body[last_idx], env, None, recursive_context)?;
-                    for i in (0..last_idx).rev() {
-                        let left =
-                            self.abstract_node_with_tail(body[i], env, None, recursive_context)?;
-                        current_product = self.add_cat(
-                            CatNode::Fanout {
-                                left,
-                                right: current_product,
-                            },
-                            anchor.clone(),
-                        );
-                    }
+                    let current_product = self
+                        .abstract_right_associated_product(&body, env, recursive_context, &anchor)?
+                        .ok_or(ElaborationError::MissingBoundNode { node: head })?;
                     if is_primitive {
                         self.add_cat(
                             CatNode::Compose {
@@ -432,10 +624,8 @@ impl<'a> ElabCtx<'a> {
                             anchor.clone(),
                         )
                     } else {
-                        if let CatNode::Constant(name) = self.out.get_node(abs_head).unwrap() {
-                            if name.is_empty() {
-                                return Ok(current_product);
-                            }
+                        if self.generated_is_empty_constant(node_id, abs_head)? {
+                            return Ok(current_product);
                         }
                         let arguments = body
                             .iter()
@@ -447,7 +637,7 @@ impl<'a> ElabCtx<'a> {
                                     recursive_context,
                                 )
                             })
-                            .collect::<Result<SmallVec<[CatId; 4]>>>()?;
+                            .collect::<Result<SmallVec<[CatId; 4]>, ElaborationError>>()?;
                         self.add_cat(
                             CatNode::Eval {
                                 closure: abs_head,
@@ -502,11 +692,32 @@ impl<'a> ElabCtx<'a> {
                 ))
             }
 
-            BoundNode::Let { value, body, .. } => {
+            BoundNode::Let {
+                pattern,
+                value,
+                body,
+            } => {
+                if !matches!(self.bound_node(pattern)?, BoundNode::Binder(_)) {
+                    return Err(ElaborationError::InvalidLetBinder {
+                        let_node: node_id,
+                        binder: pattern,
+                        provenance: anchor,
+                    });
+                }
+                self.source_anchor(pattern)?;
+
                 let abs_value =
                     self.abstract_node_with_tail(value, env, None, recursive_context)?;
+                let mut body_env = env.clone();
+                self.prefix_environment(&mut body_env, node_id, &anchor)?;
+                body_env.insert(
+                    pattern,
+                    ProjectionPath {
+                        steps: smallvec::smallvec![ProjectionStep::Snd],
+                    },
+                );
                 let abs_body =
-                    self.abstract_node_with_tail(body, env, tail_context, recursive_context)?;
+                    self.abstract_node_with_tail(body, &body_env, tail_context, recursive_context)?;
                 let curried_body = self.add_cat(
                     CatNode::Curry {
                         func: abs_body,
@@ -551,24 +762,14 @@ impl<'a> ElabCtx<'a> {
                         anchor.clone(),
                     );
 
-                    let last_idx = fields.len() - 1;
-                    let mut current_product = self.abstract_node_with_tail(
-                        fields[last_idx],
-                        env,
-                        None,
-                        recursive_context,
-                    )?;
-                    for i in (0..last_idx).rev() {
-                        let left =
-                            self.abstract_node_with_tail(fields[i], env, None, recursive_context)?;
-                        current_product = self.add_cat(
-                            CatNode::Fanout {
-                                left,
-                                right: current_product,
-                            },
-                            anchor.clone(),
-                        );
-                    }
+                    let current_product = self
+                        .abstract_right_associated_product(
+                            &fields,
+                            env,
+                            recursive_context,
+                            &anchor,
+                        )?
+                        .ok_or(ElaborationError::MissingBoundNode { node: node_id })?;
 
                     self.add_cat(
                         CatNode::Compose {
@@ -593,7 +794,7 @@ impl<'a> ElabCtx<'a> {
 
             BoundNode::Apply { func, args } => {
                 if let Some(target_id) = tail_context {
-                    if let Some(BoundNode::Variable(v_id)) = self.src.get_node(func) {
+                    if let BoundNode::Variable(v_id) = self.bound_node(func)? {
                         if *v_id == target_id {
                             let arg_eval =
                                 self.abstract_node_with_tail(args, env, None, recursive_context)?;
@@ -611,7 +812,7 @@ impl<'a> ElabCtx<'a> {
 
                 let f = self.abstract_node_with_tail(func, env, None, recursive_context)?;
                 let a = self.abstract_node_with_tail(args, env, None, recursive_context)?;
-                let is_primitive = matches!(self.src.get_node(func), Some(BoundNode::HIR(_)));
+                let is_primitive = matches!(self.bound_node(func)?, BoundNode::HIR(_));
 
                 let mut res = if is_primitive {
                     self.add_cat(CatNode::Compose { outer: f, inner: a }, anchor.clone())
@@ -638,20 +839,21 @@ impl<'a> ElabCtx<'a> {
                 Ok(res)
             }
 
-            _ => {
-                let mut res = self.add_cat(CatNode::Identity, anchor.clone());
-                if tail_context.is_some() {
-                    let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                    res = self.add_cat(
-                        CatNode::Compose {
-                            outer: inl,
-                            inner: res,
-                        },
-                        anchor,
-                    );
-                }
-                Ok(res)
-            }
+            BoundNode::Metadata { .. } => Err(ElaborationError::UnexpectedBoundNode {
+                node: node_id,
+                kind: BoundNodeKind::Metadata,
+                provenance: anchor,
+            }),
+            BoundNode::Drop { .. } => Err(ElaborationError::UnexpectedBoundNode {
+                node: node_id,
+                kind: BoundNodeKind::Drop,
+                provenance: anchor,
+            }),
+            BoundNode::RcInc { .. } => Err(ElaborationError::UnexpectedBoundNode {
+                node: node_id,
+                kind: BoundNodeKind::RcInc,
+                provenance: anchor,
+            }),
         }
     }
 }
@@ -680,5 +882,407 @@ fn intrinsic_info(intrinsic: &Intrinsic) -> (String, usize) {
         Intrinsic::Print => ("print".into(), 1),
         Intrinsic::Inl => ("inl".into(), 1),
         Intrinsic::Inr => ("inr".into(), 1),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pcg::types::{DelimiterPair, EscapeAnalysis};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    fn add(graph: &mut BoundGraph, node: BoundNode) -> BoundId {
+        graph.add_node(node, SourceAnchor::Synthetic)
+    }
+
+    fn root(graph: &mut BoundGraph, node: BoundNode) -> BoundId {
+        let id = add(graph, node);
+        graph.mark_as_root(id);
+        id
+    }
+
+    fn cat<'a>(graph: &'a CatGraph, id: CatId) -> &'a CatNode {
+        graph.get_node(id).expect("test CatId must resolve")
+    }
+
+    fn contains_node(graph: &CatGraph, predicate: impl Fn(&CatNode) -> bool) -> bool {
+        graph.nodes.values().any(predicate)
+    }
+
+    #[test]
+    fn current_bound_node_inventory_has_one_explicit_kind_per_variant() {
+        let id = BoundId::from_u32(0);
+        let nodes = [
+            BoundNode::Variable(id),
+            BoundNode::Binder("x".into()),
+            BoundNode::HIR(Intrinsic::Add),
+            BoundNode::Structure {
+                head: id,
+                delim: DelimiterPair::Brace,
+                body: SmallVec::new(),
+                type_params: SmallVec::new(),
+            },
+            BoundNode::Lambda {
+                name: None,
+                params: SmallVec::new(),
+                body: id,
+                captures: SmallVec::new(),
+                escape_info: EscapeAnalysis::NotAnalyzed,
+                is_recursive: false,
+                is_tail_recursive: false,
+                is_pure: true,
+            },
+            BoundNode::Let {
+                pattern: id,
+                value: id,
+                body: id,
+            },
+            BoundNode::If {
+                condition: id,
+                then_branch: id,
+                else_branch: id,
+            },
+            BoundNode::Apply { func: id, args: id },
+            BoundNode::Literal("1".into()),
+            BoundNode::Constructor {
+                name: "Some".into(),
+                fields: SmallVec::new(),
+            },
+            BoundNode::Metadata {
+                target: id,
+                key: "k".into(),
+                value: "v".into(),
+            },
+            BoundNode::Drop {
+                value: id,
+                cascade: None,
+            },
+            BoundNode::RcInc {
+                value: id,
+                cascade: None,
+            },
+        ];
+        let kinds = nodes.iter().map(BoundNodeKind::of).collect::<Vec<_>>();
+        assert_eq!(
+            kinds,
+            vec![
+                BoundNodeKind::Variable,
+                BoundNodeKind::Binder,
+                BoundNodeKind::Hir,
+                BoundNodeKind::Structure,
+                BoundNodeKind::Lambda,
+                BoundNodeKind::Let,
+                BoundNodeKind::If,
+                BoundNodeKind::Apply,
+                BoundNodeKind::Literal,
+                BoundNodeKind::Constructor,
+                BoundNodeKind::Metadata,
+                BoundNodeKind::Drop,
+                BoundNodeKind::RcInc,
+            ]
+        );
+    }
+
+    #[test]
+    fn malformed_nodes_return_typed_errors_without_panicking() {
+        let mut missing = BoundGraph::new();
+        missing.mark_as_root(BoundId::from_u32(7));
+        let outcome = catch_unwind(AssertUnwindSafe(|| elaborate(&missing)));
+        assert!(matches!(
+            outcome,
+            Ok(Err(ElaborationError::MissingBoundNode { node }))
+                if node == BoundId::from_u32(7)
+        ));
+
+        let mut no_provenance = BoundGraph::new();
+        let node = no_provenance.nodes.push(BoundNode::Literal("41".into()));
+        no_provenance.mark_as_root(node);
+        let outcome = catch_unwind(AssertUnwindSafe(|| elaborate(&no_provenance)));
+        assert!(matches!(
+            outcome,
+            Ok(Err(ElaborationError::MissingBoundProvenance { node: missing }))
+                if missing == node
+        ));
+    }
+
+    #[test]
+    fn unresolved_variables_and_direct_binders_fail_closed() {
+        let mut graph = BoundGraph::new();
+        let binder = add(&mut graph, BoundNode::Binder("x".into()));
+        let use_node = root(&mut graph, BoundNode::Variable(binder));
+        assert!(matches!(
+            elaborate(&graph),
+            Err(ElaborationError::UnresolvedBinder {
+                use_node: actual_use,
+                binder: actual_binder,
+                ..
+            }) if actual_use == use_node && actual_binder == binder
+        ));
+
+        let mut graph = BoundGraph::new();
+        let use_node = root(&mut graph, BoundNode::Variable(BoundId::from_u32(99)));
+        assert!(matches!(
+            elaborate(&graph),
+            Err(ElaborationError::UnresolvedBinder {
+                use_node: actual_use,
+                binder,
+                ..
+            }) if actual_use == use_node && binder == BoundId::from_u32(99)
+        ));
+
+        let mut graph = BoundGraph::new();
+        let binder = root(&mut graph, BoundNode::Binder("x".into()));
+        assert!(matches!(
+            elaborate(&graph),
+            Err(ElaborationError::UnexpectedBoundNode {
+                node,
+                kind: BoundNodeKind::Binder,
+                ..
+            }) if node == binder
+        ));
+    }
+
+    #[test]
+    fn named_top_level_lambda_remains_a_static_reference() {
+        let mut graph = BoundGraph::new();
+        let body = add(&mut graph, BoundNode::Literal("41".into()));
+        let definition = root(
+            &mut graph,
+            BoundNode::Lambda {
+                name: Some("answer".into()),
+                params: SmallVec::new(),
+                body,
+                captures: SmallVec::new(),
+                escape_info: EscapeAnalysis::NotAnalyzed,
+                is_recursive: false,
+                is_tail_recursive: false,
+                is_pure: true,
+            },
+        );
+        root(&mut graph, BoundNode::Variable(definition));
+
+        let elaborated = elaborate(&graph).unwrap();
+        let reference = *elaborated.roots.last().unwrap();
+        assert_eq!(
+            cat(&elaborated, reference),
+            &CatNode::Constant("answer".into())
+        );
+    }
+
+    #[test]
+    fn let_binder_projects_to_the_argument_and_is_not_in_scope_in_its_value() {
+        let mut graph = BoundGraph::new();
+        let binder = add(&mut graph, BoundNode::Binder("x".into()));
+        let value = add(&mut graph, BoundNode::Literal("41".into()));
+        let body = add(&mut graph, BoundNode::Variable(binder));
+        root(
+            &mut graph,
+            BoundNode::Let {
+                pattern: binder,
+                value,
+                body,
+            },
+        );
+        let elaborated = elaborate(&graph).unwrap();
+        let result = *elaborated.roots.first().unwrap();
+        let CatNode::Eval { closure, arguments } = cat(&elaborated, result) else {
+            panic!("let must elaborate through one synthetic application")
+        };
+        let CatNode::Curry { func, captures } = cat(&elaborated, *closure) else {
+            panic!("let body must be curried")
+        };
+        assert!(captures.is_empty());
+        assert_eq!(cat(&elaborated, *func), &CatNode::Snd);
+        assert_eq!(
+            cat(&elaborated, arguments[0]),
+            &CatNode::Constant("41".into())
+        );
+
+        let mut malformed = BoundGraph::new();
+        let binder = add(&mut malformed, BoundNode::Binder("x".into()));
+        let value = add(&mut malformed, BoundNode::Variable(binder));
+        let body = add(&mut malformed, BoundNode::Literal("0".into()));
+        let let_node = root(
+            &mut malformed,
+            BoundNode::Let {
+                pattern: binder,
+                value,
+                body,
+            },
+        );
+        assert!(matches!(
+            elaborate(&malformed),
+            Err(ElaborationError::UnresolvedBinder { use_node, .. }) if use_node == value
+        ));
+        assert_ne!(let_node, value);
+    }
+
+    #[test]
+    fn let_preserves_outer_projection_and_bound_id_shadowing() {
+        let mut graph = BoundGraph::new();
+        let outer = add(&mut graph, BoundNode::Binder("x".into()));
+        let inner = add(&mut graph, BoundNode::Binder("x".into()));
+        let value = add(&mut graph, BoundNode::Literal("41".into()));
+        let outer_use = add(&mut graph, BoundNode::Variable(outer));
+        let inner_use = add(&mut graph, BoundNode::Variable(inner));
+        let pair = add(
+            &mut graph,
+            BoundNode::Constructor {
+                name: "Pair".into(),
+                fields: smallvec::smallvec![outer_use, inner_use],
+            },
+        );
+        let let_node = add(
+            &mut graph,
+            BoundNode::Let {
+                pattern: inner,
+                value,
+                body: pair,
+            },
+        );
+        root(
+            &mut graph,
+            BoundNode::Lambda {
+                name: None,
+                params: smallvec::smallvec![outer],
+                body: let_node,
+                captures: SmallVec::new(),
+                escape_info: EscapeAnalysis::NotAnalyzed,
+                is_recursive: false,
+                is_tail_recursive: false,
+                is_pure: true,
+            },
+        );
+
+        let elaborated = elaborate(&graph).unwrap();
+        assert!(contains_node(&elaborated, |node| {
+            let CatNode::Compose { outer, inner } = node else {
+                return false;
+            };
+            matches!(cat(&elaborated, *outer), CatNode::Snd)
+                && matches!(cat(&elaborated, *inner), CatNode::Fst)
+        }));
+        assert!(contains_node(&elaborated, |node| matches!(
+            node,
+            CatNode::Snd
+        )));
+    }
+
+    #[test]
+    fn nested_lets_and_tail_recursion_preserve_lexical_identity() {
+        let mut graph = BoundGraph::new();
+        let lambda = graph.nodes.push(BoundNode::Literal("placeholder".into()));
+        graph.provenance[lambda] = SourceAnchor::Synthetic;
+        let parameter = add(&mut graph, BoundNode::Binder("p".into()));
+        let first = add(&mut graph, BoundNode::Binder("x".into()));
+        let second = add(&mut graph, BoundNode::Binder("y".into()));
+        let parameter_use = add(&mut graph, BoundNode::Variable(parameter));
+        let first_use = add(&mut graph, BoundNode::Variable(first));
+        let second_use = add(&mut graph, BoundNode::Variable(second));
+        let recursive = add(&mut graph, BoundNode::Variable(lambda));
+        let pair = add(
+            &mut graph,
+            BoundNode::Constructor {
+                name: "Pair".into(),
+                fields: smallvec::smallvec![first_use, second_use],
+            },
+        );
+        let call = add(
+            &mut graph,
+            BoundNode::Apply {
+                func: recursive,
+                args: pair,
+            },
+        );
+        let inner = add(
+            &mut graph,
+            BoundNode::Let {
+                pattern: second,
+                value: first_use,
+                body: call,
+            },
+        );
+        let outer = add(
+            &mut graph,
+            BoundNode::Let {
+                pattern: first,
+                value: parameter_use,
+                body: inner,
+            },
+        );
+        graph.nodes[lambda] = BoundNode::Lambda {
+            name: Some("loop".into()),
+            params: smallvec::smallvec![parameter],
+            body: outer,
+            captures: SmallVec::new(),
+            escape_info: EscapeAnalysis::NotAnalyzed,
+            is_recursive: true,
+            is_tail_recursive: true,
+            is_pure: true,
+        };
+        graph.mark_as_root(lambda);
+
+        let elaborated = elaborate(&graph).unwrap();
+        assert!(contains_node(&elaborated, |node| matches!(
+            node,
+            CatNode::Iterate { .. }
+        )));
+    }
+
+    #[test]
+    fn invalid_let_and_phase_inappropriate_nodes_are_structured_rejections() {
+        let mut graph = BoundGraph::new();
+        let pattern = add(&mut graph, BoundNode::Literal("not-a-binder".into()));
+        let value = add(&mut graph, BoundNode::Literal("1".into()));
+        let body = add(&mut graph, BoundNode::Literal("2".into()));
+        let let_node = root(
+            &mut graph,
+            BoundNode::Let {
+                pattern,
+                value,
+                body,
+            },
+        );
+        assert!(matches!(
+            elaborate(&graph),
+            Err(ElaborationError::InvalidLetBinder {
+                let_node: actual,
+                binder,
+                ..
+            }) if actual == let_node && binder == pattern
+        ));
+
+        for (node, expected) in [
+            (
+                BoundNode::Metadata {
+                    target: BoundId::from_u32(0),
+                    key: "k".into(),
+                    value: "v".into(),
+                },
+                BoundNodeKind::Metadata,
+            ),
+            (
+                BoundNode::Drop {
+                    value: BoundId::from_u32(0),
+                    cascade: None,
+                },
+                BoundNodeKind::Drop,
+            ),
+            (
+                BoundNode::RcInc {
+                    value: BoundId::from_u32(0),
+                    cascade: None,
+                },
+                BoundNodeKind::RcInc,
+            ),
+        ] {
+            let mut graph = BoundGraph::new();
+            let root = root(&mut graph, node);
+            assert!(matches!(
+                elaborate(&graph),
+                Err(ElaborationError::UnexpectedBoundNode { node, kind, .. })
+                    if node == root && kind == expected
+            ));
+        }
     }
 }
