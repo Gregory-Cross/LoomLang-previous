@@ -176,10 +176,11 @@ fn escaping_adder_uses_heap_publication_and_generated_drop_glue() {
     if std::env::var_os("UPDATE_BACKEND_GOLDENS").is_some() {
         std::fs::write(golden, &actual).unwrap();
     } else {
-        assert_eq!(
-            actual.trim(),
-            std::fs::read_to_string(golden).unwrap().trim()
-        );
+        let actual = actual.replace("\r\n", "\n");
+        let expected = std::fs::read_to_string(golden)
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert_eq!(actual.trim(), expected.trim());
     }
     let owner_function = legalized
         .functions
