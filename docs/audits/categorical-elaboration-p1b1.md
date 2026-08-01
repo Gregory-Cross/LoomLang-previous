@@ -141,9 +141,11 @@ isolated `C:\Users\gregg\Loom-target-compiler-msvc` target directory.
 The pre-existing warning set remains. P1B.1 adds no known warning or test
 failure.
 
-## Deferred P1B.2 work
+## P1B.2 follow-up
 
-`CatGraph` still stores placeholder `MorphismSignature` values through
-`dummy_sig()`. P1B.2 will introduce an honest untyped-to-typed CatGraph
-boundary. This checkpoint does not infer, guess, or redesign signatures and
-does not alter physical closure-capture representation.
+P1B.2 removes the placeholder `MorphismSignature` table and `dummy_sig()`.
+`CatGraph` is now explicitly pre-monomorphic, structural, point-free, and
+target-independent. Concrete definition and node signatures are established
+only on `MonoCatModule` by `semantic_signature::derive` after
+monomorphization. P1B.1's elaboration semantics and physical closure-capture
+behavior remain unchanged.

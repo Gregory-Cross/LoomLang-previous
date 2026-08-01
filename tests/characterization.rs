@@ -2,14 +2,14 @@ use Loom::compiler::evidence::EvidenceErasedModule;
 use Loom::compiler::monomorphization::Monomorphizer;
 use Loom::compiler::representation_classifier::SignedMonoCatModule;
 use Loom::pcg::arena::{CatGraph, MonoCatGraph, SourceAnchor};
-use Loom::pcg::cat_node::{CatNode, MorphismSignature};
+use Loom::pcg::cat_node::CatNode;
 use Loom::pcg::ids::{BoundId, CatId, EvidenceId};
 use Loom::pcg::module::{DefinitionKind, MonoCatModule};
 use Loom::pcg::mono_cat_node::MonoCatNode;
 use Loom::structure_graph::StructureGraph;
 
 fn add(graph: &mut CatGraph, node: CatNode) -> CatId {
-    graph.add_node(node, MorphismSignature::default(), SourceAnchor::default())
+    graph.add_node(node, SourceAnchor::default())
 }
 
 #[test]
@@ -62,6 +62,12 @@ fn monomorphization_currently_materializes_curry_uncurry_and_fix_helpers() {
         .filter(|(_, definition)| definition.kind == DefinitionKind::Closure)
         .count();
     assert_eq!(helper_count, 3);
+    assert!(
+        module
+            .definitions
+            .values()
+            .all(|definition| definition.signature.is_none())
+    );
     assert!(module.graph.nodes.values().any(|node| matches!(
         node,
         MonoCatNode::CatCurry { captures, .. }

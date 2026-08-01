@@ -166,7 +166,6 @@ impl Monomorphizer {
 
             CatNode::Curry { func, captures } => {
                 let f = self.resolve_id(mono_graph, cat_graph, *func, definitions);
-                let sig = cat_graph.get_signature(*func).unwrap();
                 let user_parameter_count = match cat_graph.get_node(*func) {
                     Some(CatNode::Iterate {
                         state_components, ..
@@ -178,10 +177,7 @@ impl Monomorphizer {
                     kind: DefinitionKind::Closure,
                     user_parameter_count,
                     root: f,
-                    signature: Some(crate::lir::types::ConcreteMorphismSignature {
-                        source: sig.source,
-                        target: sig.target,
-                    }),
+                    signature: None,
                     provenance: crate::pcg::arena::SourceAnchor::Synthetic,
                 });
                 MonoCatNode::CatCurry {
@@ -192,16 +188,12 @@ impl Monomorphizer {
 
             CatNode::Uncurry { func } => {
                 let f = self.resolve_id(mono_graph, cat_graph, *func, definitions);
-                let sig = cat_graph.get_signature(*func).unwrap();
                 let def_id = definitions.push(MonoCatDefinition {
                     name: format!("uncurry_closure_{}", func.as_u32()),
                     kind: DefinitionKind::Closure,
                     user_parameter_count: 1,
                     root: f,
-                    signature: Some(crate::lir::types::ConcreteMorphismSignature {
-                        source: sig.source,
-                        target: sig.target,
-                    }),
+                    signature: None,
                     provenance: crate::pcg::arena::SourceAnchor::Synthetic,
                 });
                 MonoCatNode::CatUncurry { func: def_id }
@@ -217,16 +209,12 @@ impl Monomorphizer {
 
             CatNode::Fix { func } => {
                 let f = self.resolve_id(mono_graph, cat_graph, *func, definitions);
-                let sig = cat_graph.get_signature(*func).unwrap();
                 let def_id = definitions.push(MonoCatDefinition {
                     name: format!("fix_{}", func.as_u32()),
                     kind: DefinitionKind::Closure,
                     user_parameter_count: 1,
                     root: f,
-                    signature: Some(crate::lir::types::ConcreteMorphismSignature {
-                        source: sig.source,
-                        target: sig.target,
-                    }),
+                    signature: None,
                     provenance: crate::pcg::arena::SourceAnchor::Synthetic,
                 });
                 MonoCatNode::CatFix { func: def_id }
@@ -255,10 +243,9 @@ impl Monomorphizer {
 mod tests {
     use super::*;
     use crate::pcg::arena::SourceAnchor;
-    use crate::pcg::cat_node::MorphismSignature;
 
     fn add(graph: &mut CatGraph, node: CatNode) -> CatId {
-        graph.add_node(node, MorphismSignature::default(), SourceAnchor::default())
+        graph.add_node(node, SourceAnchor::default())
     }
 
     #[test]
@@ -352,5 +339,107 @@ mod tests {
             panic!("inner curried call was flattened away")
         };
         assert_eq!(first_arguments.len(), 1);
+    }
+
+    #[test]
+    fn helper_definitions_are_unclassified_until_semantic_derivation() {
+        let mut graph = CatGraph::new();
+        let body = add(&mut graph, CatNode::Identity);
+        let curry = add(
+            &mut graph,
+            CatNode::Curry {
+                func: body,
+                captures: smallvec::smallvec![],
+            },
+        );
+        let fix = add(&mut graph, CatNode::Fix { func: body });
+        for (name, root) in [("curry", curry), ("fix", fix)] {
+            graph.names[root] = name.into();
+            graph.mark_as_root(root);
+        }
+
+        let mut structures = StructureGraph::new();
+        let module = Monomorphizer::new()
+            .monomorphize(&graph, &mut structures)
+            .unwrap();
+
+        assert!(
+            module
+                .definitions
+                .values()
+                .all(|definition| definition.signature.is_none())
+        );
+        assert!(module.graph.nodes.keys().all(|node| {
+            module
+                .node_signatures
+                .get(node)
+                .and_then(Option::as_ref)
+                .is_none()
+        }));
+        let signing = crate::compiler::representation_classifier::UnclassifiedMonoCatModule {
+            module,
+            structures,
+        }
+        .into_signed();
+        assert!(matches!(
+            signing,
+            Err(crate::compiler::errors::ClassificationError::MissingSignature(_))
+        ));
+    }
+
+    #[test]
+    fn semantic_derivation_is_the_concrete_signature_authority() {
+        let mut graph = CatGraph::new();
+        let root = add(&mut graph, CatNode::Constant("42".into()));
+        graph.names[root] = "answer".into();
+        graph.mark_as_root(root);
+
+        let mut structures = StructureGraph::new();
+        let mut module = Monomorphizer::new()
+            .monomorphize(&graph, &mut structures)
+            .unwrap();
+        assert!(
+            module
+                .definitions
+                .values()
+                .all(|definition| definition.signature.is_none())
+        );
+
+        crate::compiler::semantic_signature::derive(&mut module, &mut structures).unwrap();
+
+        assert!(
+            module
+                .definitions
+                .values()
+                .all(|definition| definition.signature.is_some())
+        );
+        assert!(
+            module
+                .graph
+                .nodes
+                .keys()
+                .all(|node| module.node_signatures[node].is_some())
+        );
+    }
+
+    #[test]
+    fn unconstrained_identity_remains_rejected_after_monomorphization() {
+        let mut graph = CatGraph::new();
+        let root = add(&mut graph, CatNode::Identity);
+        graph.names[root] = "identity".into();
+        graph.parameter_counts[root] = 1;
+        graph.mark_as_root(root);
+
+        let mut structures = StructureGraph::new();
+        let mut module = Monomorphizer::new()
+            .monomorphize(&graph, &mut structures)
+            .unwrap();
+        let error = crate::compiler::semantic_signature::derive(&mut module, &mut structures)
+            .expect_err("unconstrained identity must not receive a fabricated scalar signature");
+        assert!(
+            error
+                .to_string()
+                .contains("cannot derive an exact semantic type")
+        );
     }
 }

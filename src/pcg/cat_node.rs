@@ -1,21 +1,5 @@
-use crate::pcg::ids::{BoundId, CatId, StructureId};
+use crate::pcg::ids::{BoundId, CatId};
 use smallvec::SmallVec;
-
-/// Explicit categorical typing for each morphism
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MorphismSignature {
-    pub source: StructureId,
-    pub target: StructureId,
-}
-
-impl Default for MorphismSignature {
-    fn default() -> Self {
-        Self {
-            source: StructureId::from_u32(0),
-            target: StructureId::from_u32(0),
-        }
-    }
-}
 
 /// A node in the purely Categorical Graph (Phase 6).
 /// Contains NO variables, lambdas, or lexical environments.

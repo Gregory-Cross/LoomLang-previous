@@ -1,10 +1,9 @@
 use crate::pcg::arena::{BoundGraph, CatGraph, SourceAnchor};
 use crate::pcg::bound_node::BoundNode;
-use crate::pcg::cat_node::{CatNode, MorphismSignature};
-use crate::pcg::ids::StructureId;
+use crate::pcg::cat_node::CatNode;
 use crate::pcg::ids::{BoundId, CatId};
 use crate::pcg::types::Intrinsic;
-use cranelift_entity::{EntityRef, SecondaryMap};
+use cranelift_entity::SecondaryMap;
 use smallvec::SmallVec;
 use thiserror::Error;
 
@@ -187,15 +186,8 @@ struct ElabCtx<'a> {
 }
 
 impl<'a> ElabCtx<'a> {
-    fn dummy_sig() -> MorphismSignature {
-        MorphismSignature {
-            source: StructureId::new(0),
-            target: StructureId::new(0),
-        }
-    }
-
     fn add_cat(&mut self, node: CatNode, anchor: SourceAnchor) -> CatId {
-        self.out.add_node(node, Self::dummy_sig(), anchor)
+        self.out.add_node(node, anchor)
     }
 
     fn bound_node(&self, node: BoundId) -> Result<&BoundNode, ElaborationError> {
@@ -907,6 +899,66 @@ mod tests {
 
     fn contains_node(graph: &CatGraph, predicate: impl Fn(&CatNode) -> bool) -> bool {
         graph.nodes.values().any(predicate)
+    }
+
+    #[test]
+    fn elaboration_preserves_structural_metadata_without_concrete_signatures() {
+        let mut graph = BoundGraph::new();
+        let parameter = add(&mut graph, BoundNode::Binder("x".into()));
+        let parameter_use = add(&mut graph, BoundNode::Variable(parameter));
+        let one = add(&mut graph, BoundNode::Literal("1".into()));
+        let primitive = add(&mut graph, BoundNode::HIR(Intrinsic::Add));
+        let arguments = add(
+            &mut graph,
+            BoundNode::Constructor {
+                name: "Pair".into(),
+                fields: smallvec::smallvec![parameter_use, one],
+            },
+        );
+        let body = add(
+            &mut graph,
+            BoundNode::Apply {
+                func: primitive,
+                args: arguments,
+            },
+        );
+        let lambda = graph.add_node(
+            BoundNode::Lambda {
+                name: Some("increment".into()),
+                params: smallvec::smallvec![parameter],
+                body,
+                captures: SmallVec::new(),
+                escape_info: EscapeAnalysis::NotAnalyzed,
+                is_recursive: false,
+                is_tail_recursive: false,
+                is_pure: true,
+            },
+            SourceAnchor::Derived {
+                old_id: 17,
+                rule: "p1b2-fixture",
+            },
+        );
+        graph.mark_as_root(lambda);
+
+        let elaborated = elaborate(&graph).unwrap();
+        let root = elaborated.roots[0];
+        assert_eq!(elaborated.names[root], "increment");
+        assert_eq!(elaborated.parameter_counts[root], 1);
+        assert_eq!(
+            elaborated.provenance[root],
+            SourceAnchor::Derived {
+                old_id: 17,
+                rule: "p1b2-fixture",
+            }
+        );
+        assert!(contains_node(&elaborated, |node| matches!(
+            node,
+            CatNode::Primitive { name, arity } if name == "add" && *arity == 2
+        )));
+
+        let mut structural = CatGraph::new();
+        let identity = structural.add_node(CatNode::Identity, SourceAnchor::Synthetic);
+        assert_eq!(structural.get_node(identity), Some(&CatNode::Identity));
     }
 
     #[test]

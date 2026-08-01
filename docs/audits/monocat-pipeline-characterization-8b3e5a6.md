@@ -63,8 +63,15 @@ pipeline inventory: unsupported `BoundNode` variants no longer become
 `CatNode::Identity`, unresolved binders no longer become identity or invented
 constants, malformed graph access returns typed `ElaborationError` values, and
 let bodies now receive the exact extended lexical environment. This note does
-not rewrite the historical P0 observations or claim that P1B.2 signature work
-is complete.
+not rewrite the historical P0 observations.
+
+P1B.2 repairs the fabricated pre-monomorphic signature mechanism. `CatGraph`
+no longer stores a concrete-signature side table, categorical elaboration no
+longer emits `StructureId(0) -> StructureId(0)` through `dummy_sig()`, and
+monomorphization no longer unwraps or copies those placeholders into helper
+definitions. Concrete signatures are now absent until
+`semantic_signature::derive` establishes them on `MonoCatModule`. The raw
+signing typestate bypass remains a separately characterized P2 concern.
 
 ## Fixtures
 

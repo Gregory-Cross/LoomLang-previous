@@ -127,11 +127,14 @@ impl BoundGraph {
     }
 }
 
-/// The Categorical Graph (Phase 6). Point-free morphisms with explicit categorical typing.
+/// The Categorical Graph (Phase 6).
+///
+/// This graph is pre-monomorphic, structural, point-free, and target-independent.
+/// Concrete semantic source and target identities are established on the
+/// `MonoCatModule` by semantic signature derivation after monomorphization.
 #[derive(Clone)]
 pub struct CatGraph {
     pub nodes: PrimaryMap<CatId, crate::pcg::cat_node::CatNode>,
-    pub signatures: SecondaryMap<CatId, crate::pcg::cat_node::MorphismSignature>, // Strict categorical typing
     pub provenance: SecondaryMap<CatId, SourceAnchor>,
     pub names: SecondaryMap<CatId, String>,
     pub parameter_counts: SecondaryMap<CatId, u16>,
@@ -142,7 +145,6 @@ impl CatGraph {
     pub fn new() -> Self {
         Self {
             nodes: PrimaryMap::new(),
-            signatures: SecondaryMap::new(),
             provenance: SecondaryMap::new(),
             names: SecondaryMap::new(),
             parameter_counts: SecondaryMap::new(),
@@ -153,7 +155,6 @@ impl CatGraph {
     pub fn new_with_capacity(capacity: usize) -> Self {
         Self {
             nodes: PrimaryMap::with_capacity(capacity),
-            signatures: SecondaryMap::with_capacity(capacity),
             provenance: SecondaryMap::with_capacity(capacity),
             names: SecondaryMap::with_capacity(capacity),
             parameter_counts: SecondaryMap::with_capacity(capacity),
@@ -161,14 +162,8 @@ impl CatGraph {
         }
     }
 
-    pub fn add_node(
-        &mut self,
-        node: crate::pcg::cat_node::CatNode,
-        signature: crate::pcg::cat_node::MorphismSignature,
-        anchor: SourceAnchor,
-    ) -> CatId {
+    pub fn add_node(&mut self, node: crate::pcg::cat_node::CatNode, anchor: SourceAnchor) -> CatId {
         let id = self.nodes.push(node);
-        self.signatures[id] = signature;
         self.provenance[id] = anchor;
         id
     }
@@ -179,10 +174,6 @@ impl CatGraph {
 
     pub fn get_node(&self, id: CatId) -> Option<&crate::pcg::cat_node::CatNode> {
         self.nodes.get(id)
-    }
-
-    pub fn get_signature(&self, id: CatId) -> Option<&crate::pcg::cat_node::MorphismSignature> {
-        self.signatures.get(id)
     }
 
     pub fn node_count(&self) -> usize {
