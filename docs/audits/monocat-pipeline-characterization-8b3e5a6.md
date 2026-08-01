@@ -48,6 +48,16 @@ The default toolchain is `stable-x86_64-pc-windows-gnu`; P0 explicitly uses
 | Same-block use before definition | Accepted | SSA gap | Ordering plus dominance |
 | Abort/exit effects | Not executed in-process | Safety constraint | IR or isolated subprocess |
 
+## Repair status
+
+The historical observations above remain the behavior recorded at `8b3e5a6`.
+P1A repairs **Missing imported child remap — original `SurfaceId` silently
+retained** at `fb4eff0`'s successor checkpoint. Imported surface graphs now pass
+through exhaustive child traversal and a read-only validation plan; a missing
+mapping returns `MissingImportedNodeMapping`, and the target graph remains
+unchanged. Other characterization findings remain open unless separately
+marked by their own repair audits.
+
 ## Fixtures
 
 Integration fixtures live in `tests/characterization.rs`. Private behavior is

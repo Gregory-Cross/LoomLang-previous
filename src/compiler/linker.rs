@@ -19,11 +19,11 @@ use crate::compiler::representation_classifier::{
 };
 use crate::parser::lexer::Lexer;
 use crate::parser::parser::Parser;
-use crate::pcg::arena::SurfaceGraph;
+use crate::pcg::arena::{SourceAnchor, SurfaceGraph};
 use crate::pcg::ids::SurfaceId;
 use crate::pcg::surface_node::SurfaceNode;
 use anyhow::{Context, Result, anyhow};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -39,6 +39,36 @@ pub struct Linker {
 
     /// Set of modules currently being compiled (for cycle detection)
     compilation_stack: HashSet<PathBuf>,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum SurfaceMergeError {
+    #[error(
+        "source node {containing_node:?} references unmapped node {referenced_node:?} at {source_provenance:?}"
+    )]
+    MissingImportedNodeMapping {
+        containing_node: SurfaceId,
+        referenced_node: SurfaceId,
+        source_provenance: SourceAnchor,
+    },
+    #[error("source root {root:?} has no import mapping")]
+    MissingImportedRootMapping { root: SurfaceId },
+    #[error("source node {node:?} has no provenance")]
+    MissingImportedProvenance { node: SurfaceId },
+}
+
+#[derive(Debug)]
+struct PlannedSurfaceNode {
+    source_id: SurfaceId,
+    node: SurfaceNode,
+    provenance: SourceAnchor,
+}
+
+#[derive(Debug)]
+struct ValidatedMergePlan {
+    nodes: Vec<PlannedSurfaceNode>,
+    roots: Vec<SurfaceId>,
+    omitted_imports: HashSet<SurfaceId>,
 }
 
 impl Linker {
@@ -228,7 +258,13 @@ impl Linker {
             // Merge imported PCG into current PCG
             // Phase 15 Week 1: For now, just add all nodes from imported module
             // Later (Week 2+): We'll implement proper namespacing and selective imports
-            self.merge_pcg(&mut pcg, &imported_pcg);
+            self.merge_pcg(&mut pcg, &imported_pcg).with_context(|| {
+                format!(
+                    "Failed to merge imported module {} into {}",
+                    import_file_path.display(),
+                    module_path.display()
+                )
+            })?;
         }
 
         // Remove from compilation stack (we're done compiling this module)
@@ -257,122 +293,106 @@ impl Linker {
 
     /// Merge an imported PCG into the current PCG
     ///
-    /// Phase 15 Week 2 Day 2: Proper merge with NodeId remapping
-    /// - Copy all non-Import nodes from source to target
-    /// - Build mapping from old NodeIds to new NodeIds
-    /// - Remap all NodeId references inside cloned nodes
-    fn merge_pcg(&self, target: &mut SurfaceGraph, source: &SurfaceGraph) {
-        use std::collections::HashMap;
-
-        let mut id_map: HashMap<SurfaceId, SurfaceId> = HashMap::new();
-
-        for (old_id, node) in source.nodes.iter() {
-            if matches!(node, SurfaceNode::Import { .. }) {
-                continue;
-            }
-
-            let new_id = target.add_node(node.clone(), source.provenance[old_id].clone());
-            id_map.insert(old_id, new_id);
-
-            if source.roots.contains(&old_id) {
-                target.mark_as_root(new_id);
-            }
-        }
-
-        for (&_old_id, &new_id) in &id_map {
-            if let Some(node) = target.nodes.get(new_id) {
-                let remapped_node = self.remap_node_ids(node.clone(), &id_map);
-                target.nodes[new_id] = remapped_node;
-            }
-        }
-
-        // Phase 15 Week 2: We don't copy edges yet
-        // Edges will be recreated during binding/flow analysis
+    /// Plans and publishes one imported syntax graph as an atomic operation.
+    fn merge_pcg(
+        &self,
+        target: &mut SurfaceGraph,
+        source: &SurfaceGraph,
+    ) -> Result<(), SurfaceMergeError> {
+        let plan = Self::plan_merge(target, source)?;
+        Self::apply_merge(target, plan);
+        Ok(())
     }
 
-    /// Remap all NodeId references inside a PCGNode
-    fn remap_node_ids(
-        &self,
-        node: SurfaceNode,
-        id_map: &std::collections::HashMap<SurfaceId, SurfaceId>,
-    ) -> SurfaceNode {
-        match node {
-            SurfaceNode::Structure {
-                head,
-                delim,
-                body,
-                type_params,
-            } => SurfaceNode::Structure {
-                head: *id_map.get(&head).unwrap_or(&head),
-                delim,
-                body: body
-                    .iter()
-                    .map(|id| *id_map.get(id).unwrap_or(id))
-                    .collect(),
-                type_params,
-            },
-            SurfaceNode::Lambda { param, body } => SurfaceNode::Lambda {
-                param: *id_map.get(&param).unwrap_or(&param),
-                body: *id_map.get(&body).unwrap_or(&body),
-            },
-            SurfaceNode::Let { pattern, value } => SurfaceNode::Let {
-                pattern: *id_map.get(&pattern).unwrap_or(&pattern),
-                value: *id_map.get(&value).unwrap_or(&value),
-            },
-            SurfaceNode::If {
-                condition,
-                then_branch,
-                else_branch,
-            } => SurfaceNode::If {
-                condition: *id_map.get(&condition).unwrap_or(&condition),
-                then_branch: *id_map.get(&then_branch).unwrap_or(&then_branch),
-                else_branch: else_branch.map(|id| *id_map.get(&id).unwrap_or(&id)),
-            },
-            SurfaceNode::Case {
-                scrutinee,
-                branches,
-            } => SurfaceNode::Case {
-                scrutinee: *id_map.get(&scrutinee).unwrap_or(&scrutinee),
-                branches: branches
-                    .iter()
-                    .map(|id| *id_map.get(id).unwrap_or(id))
-                    .collect(),
-            },
-            SurfaceNode::Pattern { kind, bindings } => SurfaceNode::Pattern {
-                kind,
-                bindings: bindings
-                    .iter()
-                    .map(|id| *id_map.get(id).unwrap_or(id))
-                    .collect(),
-            },
-            SurfaceNode::Module { name, declarations } => SurfaceNode::Module {
-                name,
-                declarations: declarations
-                    .iter()
-                    .map(|id| *id_map.get(id).unwrap_or(id))
-                    .collect(),
-            },
-            SurfaceNode::Constructor { name, fields } => SurfaceNode::Constructor {
-                name,
-                fields: fields
-                    .iter()
-                    .map(|id| *id_map.get(id).unwrap_or(id))
-                    .collect(),
-            },
-            SurfaceNode::Drop { value, cascade } => SurfaceNode::Drop {
-                value: *id_map.get(&value).unwrap_or(&value),
-                cascade: cascade.map(|id| *id_map.get(&id).unwrap_or(&id)),
-            },
-            SurfaceNode::RcInc { value, cascade } => SurfaceNode::RcInc {
-                value: *id_map.get(&value).unwrap_or(&value),
-                cascade: cascade.map(|id| *id_map.get(&id).unwrap_or(&id)),
-            },
-            SurfaceNode::Metadata { target, key, value } => SurfaceNode::Metadata {
-                target: *id_map.get(&target).unwrap_or(&target),
-                key,
-                value,
-            },
-            other => other,
+    /// Validates the complete imported topology without mutable target access.
+    fn plan_merge(
+        _target: &SurfaceGraph,
+        source: &SurfaceGraph,
+    ) -> Result<ValidatedMergePlan, SurfaceMergeError> {
+        let mut nodes = Vec::with_capacity(source.nodes.len());
+        let mut copied_ids = HashSet::with_capacity(source.nodes.len());
+        let mut omitted_imports = HashSet::new();
+
+        for (source_id, node) in source.nodes.iter() {
+            if matches!(node, SurfaceNode::Import { .. }) {
+                omitted_imports.insert(source_id);
+                continue;
+            }
+            let provenance = source
+                .provenance
+                .get(source_id)
+                .cloned()
+                .ok_or(SurfaceMergeError::MissingImportedProvenance { node: source_id })?;
+            copied_ids.insert(source_id);
+            nodes.push(PlannedSurfaceNode {
+                source_id,
+                node: node.clone(),
+                provenance,
+            });
+        }
+
+        for planned in &nodes {
+            let mut validation_node = planned.node.clone();
+            validation_node.try_remap_children(|referenced_node| {
+                if copied_ids.contains(&referenced_node) {
+                    Ok(referenced_node)
+                } else {
+                    Err(SurfaceMergeError::MissingImportedNodeMapping {
+                        containing_node: planned.source_id,
+                        referenced_node,
+                        source_provenance: planned.provenance.clone(),
+                    })
+                }
+            })?;
+        }
+
+        let mut roots = Vec::with_capacity(source.roots.len());
+        for &root in &source.roots {
+            match source.nodes.get(root) {
+                Some(SurfaceNode::Import { .. }) if omitted_imports.contains(&root) => {}
+                Some(_) if copied_ids.contains(&root) => roots.push(root),
+                Some(_) | None => {
+                    return Err(SurfaceMergeError::MissingImportedRootMapping { root });
+                }
+            }
+        }
+
+        Ok(ValidatedMergePlan {
+            nodes,
+            roots,
+            omitted_imports,
+        })
+    }
+
+    /// Publishes a validated merge plan without an expected failure path.
+    fn apply_merge(target: &mut SurfaceGraph, plan: ValidatedMergePlan) {
+        let ValidatedMergePlan {
+            nodes,
+            roots,
+            omitted_imports,
+        } = plan;
+        debug_assert!(roots.iter().all(|root| !omitted_imports.contains(root)));
+
+        let mut id_map = HashMap::with_capacity(nodes.len());
+        let mut allocations = Vec::with_capacity(nodes.len());
+        for planned in &nodes {
+            let target_id = target.add_node(SurfaceNode::Error, planned.provenance.clone());
+            id_map.insert(planned.source_id, target_id);
+            allocations.push(target_id);
+        }
+
+        for (mut planned, target_id) in nodes.into_iter().zip(allocations) {
+            let result = planned
+                .node
+                .try_remap_children::<std::convert::Infallible>(|source_id| Ok(id_map[&source_id]));
+            match result {
+                Ok(()) => target.nodes[target_id] = planned.node,
+                Err(never) => match never {},
+            }
+        }
+
+        for root in roots {
+            target.mark_as_root(id_map[&root]);
         }
     }
 }
@@ -395,25 +415,165 @@ mod tests {
     use super::*;
     use std::fs;
 
-    #[test]
-    fn missing_imported_node_remap_is_currently_silently_preserved() {
-        let linker = Linker::new();
-        let missing_param = SurfaceId::from_u32(41);
-        let missing_body = SurfaceId::from_u32(42);
-        let remapped = linker.remap_node_ids(
-            SurfaceNode::Lambda {
-                param: missing_param,
-                body: missing_body,
-            },
-            &std::collections::HashMap::new(),
-        );
+    fn graph_snapshot(
+        graph: &SurfaceGraph,
+    ) -> (
+        Vec<(SurfaceId, SurfaceNode)>,
+        Vec<(SurfaceId, SourceAnchor)>,
+        Vec<SurfaceId>,
+    ) {
+        (
+            graph
+                .nodes
+                .iter()
+                .map(|(id, node)| (id, node.clone()))
+                .collect(),
+            graph
+                .nodes
+                .keys()
+                .map(|id| (id, graph.provenance[id].clone()))
+                .collect(),
+            graph.roots.clone(),
+        )
+    }
 
-        assert_eq!(
-            remapped,
+    #[test]
+    fn missing_imported_node_mapping_is_structured_and_atomic() {
+        let linker = Linker::new();
+        let mut target = SurfaceGraph::new();
+        target.add_node(SurfaceNode::Atom("target".into()), SourceAnchor::Synthetic);
+        let before = graph_snapshot(&target);
+
+        let mut source = SurfaceGraph::new();
+        let lambda = source.add_node(
             SurfaceNode::Lambda {
-                param: missing_param,
-                body: missing_body,
+                param: SurfaceId::from_u32(41),
+                body: SurfaceId::from_u32(42),
+            },
+            SourceAnchor::Derived {
+                old_id: 7,
+                rule: "import-test",
+            },
+        );
+        source.mark_as_root(lambda);
+
+        let error = linker.merge_pcg(&mut target, &source).unwrap_err();
+        assert!(matches!(
+            error,
+            SurfaceMergeError::MissingImportedNodeMapping {
+                containing_node,
+                referenced_node,
+                source_provenance: SourceAnchor::Derived {
+                    old_id: 7,
+                    rule: "import-test",
+                },
+            } if containing_node == lambda && referenced_node == SurfaceId::from_u32(41)
+        ));
+        assert_eq!(graph_snapshot(&target), before);
+    }
+
+    #[test]
+    fn copied_node_cannot_reference_an_omitted_import() {
+        let linker = Linker::new();
+        let mut target = SurfaceGraph::new();
+        let before = graph_snapshot(&target);
+        let mut source = SurfaceGraph::new();
+        let import = source.add_node(
+            SurfaceNode::Import {
+                module_path: vec!["dependency".into()],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let metadata = source.add_node(
+            SurfaceNode::Metadata {
+                target: import,
+                key: "key".into(),
+                value: "value".into(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        source.mark_as_root(metadata);
+
+        let error = linker.merge_pcg(&mut target, &source).unwrap_err();
+        assert!(matches!(
+            error,
+            SurfaceMergeError::MissingImportedNodeMapping {
+                containing_node,
+                referenced_node,
+                ..
+            } if containing_node == metadata && referenced_node == import
+        ));
+        assert_eq!(graph_snapshot(&target), before);
+    }
+
+    #[test]
+    fn invalid_root_and_missing_provenance_fail_before_publication() {
+        let linker = Linker::new();
+        let mut target = SurfaceGraph::new();
+        target.add_node(SurfaceNode::Atom("target".into()), SourceAnchor::Synthetic);
+        let before = graph_snapshot(&target);
+
+        let mut source = SurfaceGraph::new();
+        source.add_node(SurfaceNode::Atom("source".into()), SourceAnchor::Synthetic);
+        source.mark_as_root(SurfaceId::from_u32(99));
+        assert!(matches!(
+            linker.merge_pcg(&mut target, &source),
+            Err(SurfaceMergeError::MissingImportedRootMapping { root })
+                if root == SurfaceId::from_u32(99)
+        ));
+        assert_eq!(graph_snapshot(&target), before);
+
+        let mut source = SurfaceGraph::new();
+        let missing = source
+            .nodes
+            .push(SurfaceNode::Atom("missing-provenance".into()));
+        source.mark_as_root(missing);
+        assert!(matches!(
+            linker.merge_pcg(&mut target, &source),
+            Err(SurfaceMergeError::MissingImportedProvenance { node }) if node == missing
+        ));
+        assert_eq!(graph_snapshot(&target), before);
+    }
+
+    #[test]
+    fn import_nodes_and_import_roots_are_explicitly_omitted() {
+        let linker = Linker::new();
+        let mut target = SurfaceGraph::new();
+        let mut source = SurfaceGraph::new();
+        let import = source.add_node(
+            SurfaceNode::Import {
+                module_path: vec!["dependency".into()],
+            },
+            SourceAnchor::Synthetic,
+        );
+        source.mark_as_root(import);
+        let atom = source.add_node(
+            SurfaceNode::Atom("copied".into()),
+            SourceAnchor::Derived {
+                old_id: 9,
+                rule: "source-anchor",
+            },
+        );
+        source.mark_as_root(atom);
+
+        linker.merge_pcg(&mut target, &source).unwrap();
+
+        assert_eq!(target.nodes.len(), 1);
+        assert_eq!(target.roots.len(), 1);
+        let copied = target.roots[0];
+        assert_eq!(target.nodes[copied], SurfaceNode::Atom("copied".into()));
+        assert_eq!(
+            target.provenance[copied],
+            SourceAnchor::Derived {
+                old_id: 9,
+                rule: "source-anchor",
             }
+        );
+        assert!(
+            target
+                .nodes
+                .values()
+                .all(|node| !matches!(node, SurfaceNode::Import { .. }))
         );
     }
 
@@ -421,10 +581,11 @@ mod tests {
     fn duplicate_numeric_source_ids_are_remapped_when_every_child_is_present() {
         let linker = Linker::new();
         let mut target = SurfaceGraph::new();
-        target.add_node(
+        let target_root = target.add_node(
             SurfaceNode::Atom("target-zero".into()),
             crate::pcg::arena::SourceAnchor::Synthetic,
         );
+        target.mark_as_root(target_root);
 
         let mut source = SurfaceGraph::new();
         let source_param = source.add_node(
@@ -444,7 +605,16 @@ mod tests {
         );
         source.mark_as_root(source_lambda);
 
-        linker.merge_pcg(&mut target, &source);
+        linker.merge_pcg(&mut target, &source).unwrap();
+
+        assert_eq!(target.roots[0], target_root);
+        assert_eq!(
+            target.nodes[target_root],
+            SurfaceNode::Atom("target-zero".into())
+        );
+        assert_eq!(target.nodes.len(), 4);
+        assert_eq!(target.roots.len(), 2);
+        assert_eq!(target.roots[1], SurfaceId::from_u32(3));
 
         let (_, SurfaceNode::Lambda { param, body }) = target
             .nodes
@@ -459,6 +629,8 @@ mod tests {
             SurfaceNode::Atom("source-param".into())
         );
         assert_eq!(target.nodes[*body], SurfaceNode::Atom("source-body".into()));
+        assert_eq!(*param, SurfaceId::from_u32(1));
+        assert_eq!(*body, SurfaceId::from_u32(2));
         assert_ne!(*param, source_param);
         assert_ne!(*body, source_body);
     }
