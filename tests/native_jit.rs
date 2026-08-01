@@ -40,22 +40,14 @@ use Loom::pcg::mono_cat_node::MonoCatNode;
 use Loom::pcg::primitive::PrimitiveId;
 use Loom::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
 
-fn compile_or_characterize_dictionary_schema_authority(
-    legal: Loom::lir::backend_legal::BackendLegalLirModule,
-) -> Option<native_jit::JitArtifact> {
-    match native_jit::compile(legal) {
-        Ok(artifact) => Some(artifact),
-        Err(native_jit::NativeJitError::UnsupportedValueShape(message)) => {
-            assert!(
-                message.contains("dictionary value lacks published schema authority"),
-                "unexpected native preflight rejection while characterizing dictionary schema authority: {message}"
-            );
-            None
-        }
-        Err(error) => panic!(
-            "unexpected native compilation failure while characterizing dictionary schema authority: {error}"
-        ),
-    }
+fn managed_dictionary_representation(
+    module: &LirModule,
+    schema: DictionarySchemaId,
+) -> Loom::compiler::lowering_plan::RepresentationId {
+    module
+        .representations
+        .dictionary_representation(schema, Loom::lir::module::OwnershipClass::Managed)
+        .expect("fixture must install the exact managed dictionary representation")
 }
 
 struct Structures {
@@ -5160,6 +5152,15 @@ fn runtime_equality_dictionary_module() -> (
         target: module.selected_target.compact_fingerprint(),
     });
     assert_eq!(schema, actual_schema);
+    let mut representation_builder = module.representations.to_builder();
+    let dictionary_representation = representation_builder
+        .push_dictionary(
+            schema,
+            Loom::lir::module::OwnershipClass::Managed,
+            module.selected_target.layout(),
+        )
+        .unwrap();
+    module.representations = representation_builder.freeze().unwrap();
     let dictionary = module
         .static_dictionaries
         .entries
@@ -5180,7 +5181,7 @@ fn runtime_equality_dictionary_module() -> (
         params: smallvec::smallvec![
             AbiParameter {
                 ty: LirType::EnvironmentRef,
-                representation: environment_representation,
+                representation: dictionary_representation,
                 role: AbiParameterRole::User,
                 ownership: ParameterOwnership::Borrowed,
             },
@@ -5219,7 +5220,7 @@ fn runtime_equality_dictionary_module() -> (
         builder.set_entry_block(entry).unwrap();
         let dictionary_parameter = builder.append_block_parameter(
             entry,
-            environment_representation,
+            dictionary_representation,
             LirType::EnvironmentRef,
             provenance.clone(),
         );
@@ -5314,7 +5315,7 @@ fn runtime_equality_dictionary_module() -> (
         let dictionary_ref = builder.append_instruction(
             entry,
             Instruction::StaticDictionaryRef { dictionary },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -5344,6 +5345,414 @@ fn runtime_equality_dictionary_module() -> (
     (module, wrapper, dynamic_caller)
 }
 
+fn install_equivalent_dictionary_schema(
+    module: &mut LirModule,
+) -> (
+    DictionarySchemaId,
+    Loom::compiler::lowering_plan::RepresentationId,
+) {
+    let source_schema = DictionarySchemaId::from_u32(0);
+    let schema = DictionarySchemaId::from_u32(module.dictionary_layouts.len() as u32);
+    let mut layout = module.dictionary_layouts[source_schema].clone();
+    layout.schema = schema;
+    assert_eq!(module.dictionary_layouts.push(layout), schema);
+    let mut representations = module.representations.to_builder();
+    let representation = representations
+        .push_dictionary(
+            schema,
+            Loom::lir::module::OwnershipClass::Managed,
+            module.selected_target.layout(),
+        )
+        .unwrap();
+    module.representations = representations.freeze().unwrap();
+    (schema, representation)
+}
+
+fn append_dictionary_join(
+    module: &mut LirModule,
+    source_representation: Loom::compiler::lowering_plan::RepresentationId,
+    target_representation: Loom::compiler::lowering_plan::RepresentationId,
+    definition: u32,
+) {
+    let provenance = SourceAnchor::default();
+    let mut function = LirFunction::new_declared(
+        DefId::from_u32(definition),
+        format!("dictionary_join_{definition}"),
+        ConcreteMorphismSignature {
+            source: StructureId::from_u32(0),
+            target: StructureId::from_u32(1),
+        },
+        AbiSignature {
+            params: smallvec::smallvec![AbiParameter {
+                ty: LirType::EnvironmentRef,
+                representation: source_representation,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Borrowed,
+            }],
+            returns: smallvec::smallvec![],
+        },
+        provenance.clone(),
+    );
+    {
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let source = builder.append_block_parameter(
+            entry,
+            source_representation,
+            LirType::EnvironmentRef,
+            provenance.clone(),
+        );
+        builder.set_value_ownership(
+            source,
+            ValueOwnership::Borrowed {
+                source: Loom::lir::types::BorrowSource::Parameter(0),
+            },
+        );
+        let join = builder.create_block();
+        let joined = builder.append_block_parameter(
+            join,
+            target_representation,
+            LirType::EnvironmentRef,
+            provenance.clone(),
+        );
+        builder.set_value_ownership(
+            joined,
+            ValueOwnership::Borrowed {
+                source: Loom::lir::types::BorrowSource::Projection,
+            },
+        );
+        builder
+            .terminate(
+                entry,
+                Loom::lir::inst::Terminator::Jump {
+                    target: join,
+                    args: smallvec::smallvec![source],
+                },
+                provenance.clone(),
+            )
+            .unwrap();
+        builder
+            .terminate(
+                join,
+                Loom::lir::inst::Terminator::Return {
+                    values: smallvec::smallvec![],
+                },
+                provenance,
+            )
+            .unwrap();
+    }
+    module.functions.push(function);
+}
+
+#[test]
+fn dictionary_schema_authority_rejects_wrong_static_reference_and_method_load() {
+    let (mut module, wrapper, _) = runtime_equality_dictionary_module();
+    let (other_schema, other_representation) = install_equivalent_dictionary_schema(&mut module);
+    let static_result = module.functions[wrapper]
+        .instructions
+        .values()
+        .find_map(|instruction| {
+            matches!(
+                instruction.operation,
+                Instruction::StaticDictionaryRef { .. }
+            )
+            .then_some(instruction.results[0])
+        })
+        .unwrap();
+    module.functions[wrapper].values[static_result].representation = other_representation;
+    let error = Loom::lir::validator::LirValidator::validate(&module)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("static dictionary result has the wrong schema representation"));
+
+    let (mut module, _, dynamic_caller) = runtime_equality_dictionary_module();
+    let (other_schema_again, _) = install_equivalent_dictionary_schema(&mut module);
+    assert_eq!(other_schema, other_schema_again);
+    let instruction = module.functions[dynamic_caller]
+        .instructions
+        .values_mut()
+        .find(|instruction| {
+            matches!(
+                instruction.operation,
+                Instruction::LoadDictionaryMethod { .. }
+            )
+        })
+        .unwrap();
+    let Instruction::LoadDictionaryMethod { schema, .. } = &mut instruction.operation else {
+        unreachable!()
+    };
+    *schema = other_schema;
+    let error = Loom::lir::validator::LirValidator::validate(&module)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("dictionary method load schema disagrees with its value"));
+}
+
+#[test]
+fn dictionary_schema_authority_rejects_cross_schema_call_and_join() {
+    let (mut module, _, dynamic_caller) = runtime_equality_dictionary_module();
+    let (other_schema, other_representation) = install_equivalent_dictionary_schema(&mut module);
+    module.functions[dynamic_caller].abi_signature.params[0].representation = other_representation;
+    let entry = module.functions[dynamic_caller].entry_block.unwrap();
+    let parameter = module.functions[dynamic_caller].blocks[entry].params[0];
+    module.functions[dynamic_caller].values[parameter].representation = other_representation;
+    let instruction = module.functions[dynamic_caller]
+        .instructions
+        .values_mut()
+        .find(|instruction| {
+            matches!(
+                instruction.operation,
+                Instruction::LoadDictionaryMethod { .. }
+            )
+        })
+        .unwrap();
+    let Instruction::LoadDictionaryMethod { schema, .. } = &mut instruction.operation else {
+        unreachable!()
+    };
+    *schema = other_schema;
+    let error = Loom::lir::validator::LirValidator::validate(&module)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("call argument representation disagrees with ABI"));
+
+    let (mut module, _, _) = runtime_equality_dictionary_module();
+    let source = managed_dictionary_representation(&module, DictionarySchemaId::from_u32(0));
+    append_dictionary_join(&mut module, source, source, 90);
+    Loom::lir::validator::LirValidator::validate(&module).unwrap();
+
+    let (mut module, _, _) = runtime_equality_dictionary_module();
+    let source = managed_dictionary_representation(&module, DictionarySchemaId::from_u32(0));
+    let (_, other) = install_equivalent_dictionary_schema(&mut module);
+    append_dictionary_join(&mut module, source, other, 91);
+    let error = Loom::lir::validator::LirValidator::validate(&module)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("has representation"));
+}
+
+fn append_mismatched_dictionary_publication(module: &mut LirModule, heap: bool) {
+    use Loom::lir::ids::DictionaryCleanupPlanId;
+
+    let schema = DictionarySchemaId::from_u32(0);
+    let source = managed_dictionary_representation(module, schema);
+    let (_, other) = install_equivalent_dictionary_schema(module);
+    let cleanup = module
+        .dictionary_cleanup_plans
+        .entries
+        .push(StackDictionaryCleanupPlan {
+            schema,
+            actions: Box::new([]),
+        });
+    assert_eq!(cleanup, DictionaryCleanupPlanId::from_u32(0));
+    let provenance = SourceAnchor::default();
+    let mut function = LirFunction::new_declared(
+        DefId::from_u32(if heap { 93 } else { 92 }),
+        if heap {
+            "mismatched_heap_dictionary_publication".into()
+        } else {
+            "mismatched_stack_dictionary_publication".into()
+        },
+        ConcreteMorphismSignature {
+            source: StructureId::from_u32(0),
+            target: StructureId::from_u32(1),
+        },
+        AbiSignature {
+            params: smallvec::smallvec![],
+            returns: smallvec::smallvec![],
+        },
+        provenance.clone(),
+    );
+    {
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let raw = if heap {
+            builder.append_instruction(
+                entry,
+                Instruction::AllocateHeapDictionary { schema, cleanup },
+                &[source],
+                &[LirType::EnvironmentRef],
+                provenance.clone(),
+            )[0]
+        } else {
+            builder.append_instruction(
+                entry,
+                Instruction::BeginStackDictionary {
+                    slot: StackDictionarySlot::from_u32(0),
+                    schema,
+                    cleanup,
+                },
+                &[source],
+                &[LirType::EnvironmentRef],
+                provenance.clone(),
+            )[0]
+        };
+        let operation = if heap {
+            Instruction::PublishHeapDictionary { raw }
+        } else {
+            Instruction::PublishStackDictionary {
+                raw,
+                slot: StackDictionarySlot::from_u32(0),
+            }
+        };
+        builder.append_instruction(
+            entry,
+            operation,
+            &[other],
+            &[LirType::EnvironmentRef],
+            provenance.clone(),
+        );
+        builder
+            .terminate(
+                entry,
+                Loom::lir::inst::Terminator::Return {
+                    values: smallvec::smallvec![],
+                },
+                provenance,
+            )
+            .unwrap();
+    }
+    module.functions.push(function);
+}
+
+#[test]
+fn dictionary_publication_cannot_change_stack_or_heap_schema() {
+    let (mut module, _, _) = runtime_equality_dictionary_module();
+    append_mismatched_dictionary_publication(&mut module, false);
+    let error = Loom::lir::validator::LirValidator::validate(&module)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("dictionary publication changes or loses schema"));
+
+    let (mut module, _, _) = runtime_equality_dictionary_module();
+    append_mismatched_dictionary_publication(&mut module, true);
+    let error = Loom::lir::validator::LirValidator::validate(&module)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("dictionary publication changes or loses schema"));
+}
+
+fn dictionary_borrow_retain_fixture(mismatch_borrow: bool, mismatch_retain: bool) -> LirModule {
+    let (mut module, _, _) = runtime_equality_dictionary_module();
+    let schema = DictionarySchemaId::from_u32(0);
+    let (other_schema, other_managed) = install_equivalent_dictionary_schema(&mut module);
+    let mut representations = module.representations.to_builder();
+    let borrowed = representations
+        .push_dictionary(
+            schema,
+            Loom::lir::module::OwnershipClass::BorrowableReference,
+            module.selected_target.layout(),
+        )
+        .unwrap();
+    let other_borrowed = representations
+        .push_dictionary(
+            other_schema,
+            Loom::lir::module::OwnershipClass::BorrowableReference,
+            module.selected_target.layout(),
+        )
+        .unwrap();
+    module.representations = representations.freeze().unwrap();
+    let managed = managed_dictionary_representation(&module, schema);
+    let provenance = SourceAnchor::default();
+    let mut function = LirFunction::new_declared(
+        DefId::from_u32(94),
+        "dictionary_borrow_retain".into(),
+        ConcreteMorphismSignature {
+            source: StructureId::from_u32(0),
+            target: StructureId::from_u32(1),
+        },
+        AbiSignature {
+            params: smallvec::smallvec![AbiParameter {
+                ty: LirType::EnvironmentRef,
+                representation: borrowed,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Borrowed,
+            }],
+            returns: smallvec::smallvec![],
+        },
+        provenance.clone(),
+    );
+    {
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let parameter = builder.append_block_parameter(
+            entry,
+            borrowed,
+            LirType::EnvironmentRef,
+            provenance.clone(),
+        );
+        builder.set_value_ownership(
+            parameter,
+            ValueOwnership::Borrowed {
+                source: Loom::lir::types::BorrowSource::Parameter(0),
+            },
+        );
+        let projected = builder.append_instruction(
+            entry,
+            Instruction::BorrowProjection { value: parameter },
+            &[if mismatch_borrow {
+                other_borrowed
+            } else {
+                borrowed
+            }],
+            &[LirType::EnvironmentRef],
+            provenance.clone(),
+        )[0];
+        builder.set_value_ownership(
+            projected,
+            ValueOwnership::Borrowed {
+                source: Loom::lir::types::BorrowSource::Projection,
+            },
+        );
+        let retained = builder.append_instruction(
+            entry,
+            Instruction::Retain { value: projected },
+            &[if mismatch_retain {
+                other_managed
+            } else {
+                managed
+            }],
+            &[LirType::EnvironmentRef],
+            provenance.clone(),
+        )[0];
+        builder.append_instruction(
+            entry,
+            Instruction::Release { value: retained },
+            &[],
+            &[],
+            provenance.clone(),
+        );
+        builder
+            .terminate(
+                entry,
+                Loom::lir::inst::Terminator::Return {
+                    values: smallvec::smallvec![],
+                },
+                provenance,
+            )
+            .unwrap();
+    }
+    module.functions.push(function);
+    module
+}
+
+#[test]
+fn dictionary_borrow_and_retain_preserve_schema_identity() {
+    Loom::lir::validator::LirValidator::validate(&dictionary_borrow_retain_fixture(false, false))
+        .unwrap();
+    for module in [
+        dictionary_borrow_retain_fixture(true, false),
+        dictionary_borrow_retain_fixture(false, true),
+    ] {
+        let error = Loom::lir::validator::LirValidator::validate(&module)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("borrow/retain changed dictionary schema"));
+    }
+}
+
 #[test]
 fn static_dictionary_drives_borrowed_dynamic_equality_with_exact_dispatch_shape() {
     let (module, caller, dynamic_caller) = runtime_equality_dictionary_module();
@@ -5369,9 +5778,7 @@ fn static_dictionary_drives_borrowed_dynamic_equality_with_exact_dispatch_shape(
         &target,
     )
     .unwrap();
-    let Some(artifact) = compile_or_characterize_dictionary_schema_authority(legal) else {
-        return;
-    };
+    let artifact = native_jit::compile(legal).unwrap();
     assert_eq!(
         artifact
             .invoke(caller, &[NativeScalar::I64(7), NativeScalar::I64(7)])
@@ -5427,6 +5834,7 @@ fn stack_dictionary_is_published_dispatched_destroyed_and_ended_once() {
     let bool_representation = module.representations.builtins.boolean;
     let function_representation = module.representations.builtins.function_ref;
     let environment_representation = module.representations.builtins.managed_environment;
+    let dictionary_representation = managed_dictionary_representation(&module, schema);
     let mut function = LirFunction::new_declared(
         definition,
         "stack_dynamic_i64_equality".into(),
@@ -5478,7 +5886,7 @@ fn stack_dictionary_is_published_dispatched_destroyed_and_ended_once() {
             Instruction::StaticDictionaryRef {
                 dictionary: StaticDictionaryId::from_u32(0),
             },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -5503,7 +5911,7 @@ fn stack_dictionary_is_published_dispatched_destroyed_and_ended_once() {
                 schema,
                 cleanup,
             },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -5532,7 +5940,7 @@ fn stack_dictionary_is_published_dispatched_destroyed_and_ended_once() {
         let dictionary = builder.append_instruction(
             entry,
             Instruction::PublishStackDictionary { raw, slot },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -5609,9 +6017,7 @@ fn stack_dictionary_is_published_dispatched_destroyed_and_ended_once() {
         &target,
     )
     .unwrap();
-    let Some(artifact) = compile_or_characterize_dictionary_schema_authority(legal) else {
-        return;
-    };
+    let artifact = native_jit::compile(legal).unwrap();
     assert_eq!(
         artifact
             .invoke(function, &[NativeScalar::I64(11), NativeScalar::I64(11)])
@@ -5646,6 +6052,7 @@ fn heap_dictionary_uses_descriptor_publication_drop_glue_and_oom_firewall() {
     let bool_representation = module.representations.builtins.boolean;
     let function_representation = module.representations.builtins.function_ref;
     let environment_representation = module.representations.builtins.managed_environment;
+    let dictionary_representation = managed_dictionary_representation(&module, schema);
     let definition = DefId::from_u32(51);
     let mut wrapper = LirFunction::new_declared(
         definition,
@@ -5699,7 +6106,7 @@ fn heap_dictionary_uses_descriptor_publication_drop_glue_and_oom_firewall() {
             Instruction::StaticDictionaryRef {
                 dictionary: Loom::lir::ids::StaticDictionaryId::from_u32(0),
             },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -5720,7 +6127,7 @@ fn heap_dictionary_uses_descriptor_publication_drop_glue_and_oom_firewall() {
         let raw = builder.append_instruction(
             entry,
             Instruction::AllocateHeapDictionary { schema, cleanup },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -5746,7 +6153,7 @@ fn heap_dictionary_uses_descriptor_publication_drop_glue_and_oom_firewall() {
         dictionary = builder.append_instruction(
             entry,
             Instruction::PublishHeapDictionary { raw },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -5785,13 +6192,13 @@ fn heap_dictionary_uses_descriptor_publication_drop_glue_and_oom_firewall() {
             .unwrap();
     }
     let dictionary_atom = wrapper.ownership_provenance.create_owned_atom(
-        environment_representation,
+        dictionary_representation,
         Loom::lir::provenance::OwnershipAtomSource::CallResult,
     );
     wrapper.values[dictionary].ownership_atom = Some(dictionary_atom).into();
     wrapper.ownership_provenance.record_bundle(
         smallvec::smallvec![dictionary],
-        environment_representation,
+        dictionary_representation,
         Some(dictionary_atom),
     );
     let wrapper = module.functions.push(wrapper);
@@ -5804,9 +6211,7 @@ fn heap_dictionary_uses_descriptor_publication_drop_glue_and_oom_firewall() {
     )
     .unwrap();
     assert_eq!(legal.dictionary_descriptors.len(), 1);
-    let Some(artifact) = compile_or_characterize_dictionary_schema_authority(legal) else {
-        return;
-    };
+    let artifact = native_jit::compile(legal).unwrap();
     assert_eq!(
         artifact
             .invoke(wrapper, &[NativeScalar::I64(17), NativeScalar::I64(17)])
@@ -5868,6 +6273,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
     let i64_representation = module.representations.builtins.machine_i64;
     let function_representation = module.representations.builtins.function_ref;
     let environment_representation = module.representations.builtins.managed_environment;
+    let dictionary_representation = managed_dictionary_representation(&module, schema);
     let definition = DefId::from_u32(52);
     let slot = StackDictionarySlot::from_u32(0);
     let mut wrapper = LirFunction::new_declared(
@@ -5909,7 +6315,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
             Instruction::StaticDictionaryRef {
                 dictionary: Loom::lir::ids::StaticDictionaryId::from_u32(0),
             },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -5934,7 +6340,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
                 schema,
                 cleanup: empty_cleanup,
             },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -5960,7 +6366,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
         owned_environment = builder.append_instruction(
             entry,
             Instruction::PublishHeapDictionary { raw: raw_heap },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -5979,7 +6385,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
                 schema,
                 cleanup: owned_cleanup,
             },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -6011,7 +6417,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
                 raw: raw_stack,
                 slot,
             },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -6065,7 +6471,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
                 schema,
                 cleanup: empty_cleanup,
             },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -6093,7 +6499,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
             Instruction::PublishHeapDictionary {
                 raw: second_raw_heap,
             },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -6114,7 +6520,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
                 schema,
                 cleanup: owned_cleanup,
             },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -6146,7 +6552,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
                 raw: second_raw_stack,
                 slot,
             },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -6216,23 +6622,23 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
             .unwrap();
     }
     let atom = wrapper.ownership_provenance.create_owned_atom(
-        environment_representation,
+        dictionary_representation,
         Loom::lir::provenance::OwnershipAtomSource::CallResult,
     );
     wrapper.values[owned_environment].ownership_atom = Some(atom).into();
     wrapper.ownership_provenance.record_bundle(
         smallvec::smallvec![owned_environment],
-        environment_representation,
+        dictionary_representation,
         Some(atom),
     );
     let second_atom = wrapper.ownership_provenance.create_owned_atom(
-        environment_representation,
+        dictionary_representation,
         Loom::lir::provenance::OwnershipAtomSource::CallResult,
     );
     wrapper.values[second_owned_environment].ownership_atom = Some(second_atom).into();
     wrapper.ownership_provenance.record_bundle(
         smallvec::smallvec![second_owned_environment],
-        environment_representation,
+        dictionary_representation,
         Some(second_atom),
     );
     let wrapper = module.functions.push(wrapper);
@@ -6244,9 +6650,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
         &target,
     )
     .unwrap();
-    let Some(artifact) = compile_or_characterize_dictionary_schema_authority(legal) else {
-        return;
-    };
+    let artifact = native_jit::compile(legal).unwrap();
     assert_eq!(
         artifact.invoke(wrapper, &[NativeScalar::I64(1)]).unwrap(),
         ExecutionOutcome::Returned(vec![NativeScalar::I64(1)])
@@ -6346,6 +6750,7 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
     let bool_representation = module.representations.builtins.boolean;
     let function_representation = module.representations.builtins.function_ref;
     let environment_representation = module.representations.builtins.managed_environment;
+    let dictionary_representation = managed_dictionary_representation(&module, schema);
     let definition = DefId::from_u32(53);
     let mut wrapper = LirFunction::new_declared(
         definition,
@@ -6403,7 +6808,7 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
             Instruction::StaticDictionaryRef {
                 dictionary: Loom::lir::ids::StaticDictionaryId::from_u32(0),
             },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -6427,7 +6832,7 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
                 schema,
                 cleanup: empty_cleanup,
             },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -6453,7 +6858,7 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
         inner = builder.append_instruction(
             entry,
             Instruction::PublishHeapDictionary { raw: raw_inner },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -6470,7 +6875,7 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
                 schema,
                 cleanup: owned_cleanup,
             },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -6496,7 +6901,7 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
         outer = builder.append_instruction(
             entry,
             Instruction::PublishHeapDictionary { raw: raw_outer },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -6559,7 +6964,7 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
                 schema,
                 cleanup: owned_cleanup,
             },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -6587,7 +6992,7 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
             Instruction::PublishHeapDictionary {
                 raw: second_raw_outer,
             },
-            &[environment_representation],
+            &[dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
@@ -6642,32 +7047,40 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
             )
             .unwrap();
     }
-    for (value, source) in [
+    for (value, representation, source) in [
         (
             inner,
+            dictionary_representation,
             Loom::lir::provenance::OwnershipAtomSource::CallResult,
         ),
         (
             outer,
+            dictionary_representation,
             Loom::lir::provenance::OwnershipAtomSource::CallResult,
         ),
-        (promoted, Loom::lir::provenance::OwnershipAtomSource::Retain),
+        (
+            promoted,
+            environment_representation,
+            Loom::lir::provenance::OwnershipAtomSource::Retain,
+        ),
         (
             shared_alias,
+            environment_representation,
             Loom::lir::provenance::OwnershipAtomSource::Retain,
         ),
         (
             second_outer,
+            dictionary_representation,
             Loom::lir::provenance::OwnershipAtomSource::CallResult,
         ),
     ] {
         let atom = wrapper
             .ownership_provenance
-            .create_owned_atom(environment_representation, source);
+            .create_owned_atom(representation, source);
         wrapper.values[value].ownership_atom = Some(atom).into();
         wrapper.ownership_provenance.record_bundle(
             smallvec::smallvec![value],
-            environment_representation,
+            representation,
             Some(atom),
         );
     }
@@ -6680,9 +7093,7 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
         &target,
     )
     .unwrap();
-    let Some(artifact) = compile_or_characterize_dictionary_schema_authority(legal) else {
-        return;
-    };
+    let artifact = native_jit::compile(legal).unwrap();
     assert_eq!(
         artifact
             .invoke(wrapper, &[NativeScalar::I64(21), NativeScalar::I64(21)])
@@ -6887,6 +7298,15 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
         }),
         schema
     );
+    let mut representation_builder = module.representations.to_builder();
+    let dictionary_representation = representation_builder
+        .push_dictionary(
+            schema,
+            Loom::lir::module::OwnershipClass::Managed,
+            module.selected_target.layout(),
+        )
+        .unwrap();
+    module.representations = representation_builder.freeze().unwrap();
     let mut push_dictionary = |function| {
         module
             .static_dictionaries
@@ -6944,7 +7364,7 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
         );
         let dictionary_parameter = builder.append_block_parameter(
             join,
-            environment_representation,
+            dictionary_representation,
             LirType::EnvironmentRef,
             provenance.clone(),
         );
@@ -6970,7 +7390,7 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
             let value = builder.append_instruction(
                 block,
                 Instruction::StaticDictionaryRef { dictionary },
-                &[environment_representation],
+                &[dictionary_representation],
                 &[LirType::EnvironmentRef],
                 provenance.clone(),
             )[0];
@@ -7071,9 +7491,7 @@ fn runtime_dictionary_choice_preserves_additive_and_multiplicative_model_identit
         &target,
     )
     .unwrap();
-    let Some(artifact) = compile_or_characterize_dictionary_schema_authority(legal) else {
-        return;
-    };
+    let artifact = native_jit::compile(legal).unwrap();
     for (selection, expected) in [(false, 9), (true, 24)] {
         assert_eq!(
             artifact

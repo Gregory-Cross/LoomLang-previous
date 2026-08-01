@@ -2,18 +2,19 @@
 
 ## Scope and outcome
 
-P0.75 reconciled the twelve native-JIT failures exposed after the LIR golden baseline was restored. P0.8 repairs the callable-representation cluster while retaining a narrowly scoped characterization gate for the still-open dictionary-schema cluster. The original failures were not stale hand-authored fixtures. They were two production contract mismatches between already-authoritative compiler phases:
+P0.75 reconciled the twelve native-JIT failures exposed after the LIR golden baseline was restored. P0.8 repaired the callable-representation cluster. P0.9 repairs the dictionary-schema cluster and removes the final characterization gate. The original failures were not stale hand-authored fixtures. They were two production contract mismatches between already-authoritative compiler phases:
 
 - six modules contained a classifier-produced two-component generic aggregate with `PassingMode::Indirect`, while native preflight derived passing mode solely from component count and required `DirectPair` for every two-component representation;
-- six dictionary consumers reach native preflight through values whose legalized `BackendValueKind` has lost the schema authority required by `LoadDictionaryMethod` preflight.
+- six dictionary consumers reached native preflight through values whose legalized `BackendValueKind` had lost the schema authority required by `LoadDictionaryMethod` preflight.
 
-P0.8 removes the blanket component-count reconstruction from native preflight and validates classifier-declared representations by kind. All six callable tests now compile and execute their complete native assertions without a characterization bypass. The six dictionary tests retain a dictionary-only gate that accepts only the exact known schema-authority rejection; any different rejection still fails the test.
+P0.8 removes the blanket component-count reconstruction from native preflight and validates classifier-declared representations by kind. P0.9 adds schema-specific representation identity and propagates it through LIR, storage legalization, backend values, ABI/CFG boundaries, and native preflight. All twelve original tests now compile and execute their complete native assertions without a characterization bypass.
 
 ## Environment
 
 | Item | Value |
 | --- | --- |
 | P0.8 starting commit | `1f7face` (`Reconcile native JIT contract fixtures`) |
+| P0.9 starting commit | `a023e71` (`Respect classifier passing modes in native preflight`) |
 | Worktree | `C:\Users\gregg\Loom-compiler` |
 | Toolchain | `stable-x86_64-pc-windows-msvc`; `rustc 1.96.1 (31fca3adb 2026-06-26)`; `cargo 1.96.1 (356927216 2026-06-26)` |
 | Target directory | `C:\Users\gregg\Loom-target-compiler-msvc` |
@@ -53,39 +54,53 @@ Focused production crucibles cover a table-resident classifier-declared indirect
 
 ## Dictionary schema authority
 
-The dictionary fixtures publish an authoritative `DictionaryLayout`, a matching static dictionary record where applicable, exact method offsets, callable representation, storage lifecycle, cleanup plan, and memory guarantee. The rejection occurs because legalized dictionary values are not uniformly schema-bearing:
+The dictionary fixtures publish an authoritative `DictionaryLayout`, a matching static dictionary record where applicable, exact method offsets, callable representation, storage lifecycle, cleanup plan, and memory guarantee. Before P0.9, raw heap/stack and published dictionary capabilities retained schema authority, but `StaticDictionaryRef`, function parameters, and block parameters were represented as the schema-free `BackendValueKind::DictionaryRef`. Native preflight therefore could not validate an externally supplied or joined dictionary without either guessing from pointer geometry or weakening the load contract.
 
-- raw heap and stack construction variants carry schema authority during publication;
-- direct heap and stack publication produces `BackendValueKind::PublishedDictionary { schema, ... }` and therefore retains schema authority;
-- `StaticDictionaryRef`, dictionary-valued function parameters, and dictionary-valued block parameters are inferred as the weaker schema-free `BackendValueKind::DictionaryRef`;
-- native `LoadDictionaryMethod` preflight accepts only `PublishedDictionary` and has no authoritative schema to validate on the weaker kind.
+Source inspection of committed Git objects at both `d7d050e` and `1f7face` confirms the exact historical definitions: `PublishedDictionary { storage, slot, schema }` was already schema-bearing; only `DictionaryRef` lacked the schema. P0.9 changes the latter to `DictionaryRef { schema }` and retains the existing schema-bearing raw and published variants. This checked history is authoritative over the older review wording that described publication as schema-free.
 
-No fixture API exists to attach the missing schema to those parameter or phi values. Inferring a schema from offsets or weakening preflight would violate the hardened contract.
+### Compact representation encoding
 
-Source inspection at both `d7d050e` and `1f7face` confirms that `PublishedDictionary` already contains `DictionarySchemaId`; the unresolved loss is specifically on paths represented as schema-free `DictionaryRef`. This checked source history is authoritative over the contrary wording in the P0.75 review note.
+`RepresentationKind` remains four bytes and `RepresentationKey` remains eight bytes. The two high tag bits now have an exhaustive semantic assignment:
 
-| Test | Exact rejection | Earliest rejecting layer | Classification | Missing/inconsistent authority | P0.75 result |
-| --- | --- | --- | --- | --- | --- |
-| `static_dictionary_drives_borrowed_dynamic_equality_with_exact_dispatch_shape` | function 1 instruction 0 dictionary value lacks published schema authority | native-JIT instruction preflight | production classifier/preflight contract mismatch | schema is lost at dictionary-valued consumer parameter | exact rejection characterized |
-| `stack_dictionary_is_published_dispatched_destroyed_and_ended_once` | same | native-JIT instruction preflight | production classifier/preflight contract mismatch | same | exact rejection characterized |
-| `heap_dictionary_uses_descriptor_publication_drop_glue_and_oom_firewall` | same | native-JIT instruction preflight | production classifier/preflight contract mismatch | same | exact rejection characterized |
-| `stack_dictionary_releases_owned_method_environment_and_reuses_slot` | same | native-JIT instruction preflight | production classifier/preflight contract mismatch | same | exact rejection characterized |
-| `promoted_method_and_shared_environment_survive_two_heap_dictionaries` | same | native-JIT instruction preflight | production classifier/preflight contract mismatch | same | exact rejection characterized |
-| `runtime_dictionary_choice_preserves_additive_and_multiplicative_model_identity` | function 2 instruction 2 dictionary value lacks published schema authority | native-JIT instruction preflight | production classifier/preflight contract mismatch | schema is lost across the dictionary-valued join parameter | exact rejection characterized |
+```text
+00  plain representation
+10  callable(entry signature)
+01  collection(carrier)
+11  dictionary(schema)
+```
 
-Required later repair: propagate exact dictionary schema authority through static references, ABI parameters, and phi/block parameters. Native preflight must continue rejecting raw shape-based inference and must continue checking the value schema against the instruction schema and authoritative layout.
+`RepresentationTable::push_dictionary` is the checked interner. A dictionary representation has exactly one `EnvironmentRef` component, no aggregate plan, `PassingMode::Direct`, target pointer size/alignment, explicitly selected ownership, and `RepresentationKind::dictionary(schema)`. Physically identical dictionaries from different schemas receive distinct `RepresentationId` values. A generic environment representation is never accepted as dictionary identity.
+
+### Propagation and validation
+
+The schema-specific representation is authoritative for dictionary-valued ABI parameters/results, instruction results, function/block parameters, returns, calls, and CFG edges. Storage legalization requires the instruction or static declaration schema to match the source representation, carries the same representation into backend values, and derives parameter kinds from `RepresentationKind::dictionary(schema)` rather than `EnvironmentRef` shape.
+
+`StaticDictionaryRef`, raw stack/heap construction, stack/heap publication, cleanup, and `LoadDictionaryMethod` now cross-check all available authorities. `BorrowProjection` and `Retain` may legitimately change ownership-specific representation identity, but must retain the same dictionary schema. Calls and returns compare dictionary schema against the ABI. Existing exact CFG representation equality rejects mixed-schema jumps, branches, switches, and joins before backend emission.
+
+`BackendLegalValidator` and native preflight independently compare each schema-bearing backend kind with its representation. Native method-load preflight accepts both `DictionaryRef { schema }` and `PublishedDictionary { schema, ... }`, so a schema-bearing external/function parameter needs no local publication. It still requires the authoritative layout, method ordinal, exact offsets, callable representation, readonly/trusted load policy, ownership contract, cleanup/descriptor integrity, and target identity.
+
+### Negative crucibles and gate removal
+
+Focused tests cover distinct representations for physically equal schemas; exact static-reference identity; external function-parameter dispatch; same-schema joins; cross-schema call and join rejection; instruction/value mismatch; wrong-schema static results; forbidden stack/heap publication changes; and schema preservation across borrow/retain ownership changes.
+
+The dictionary-only characterization helper is removed. These six original tests now call `native_jit::compile` directly and execute every original dispatch, ownership, cleanup, OOM, stack-slot reuse, readonly-memory, model-identity, and lifecycle assertion:
+
+| Test | P0.9 result |
+| --- | --- |
+| `static_dictionary_drives_borrowed_dynamic_equality_with_exact_dispatch_shape` | full native assertions passed |
+| `stack_dictionary_is_published_dispatched_destroyed_and_ended_once` | full native assertions passed |
+| `heap_dictionary_uses_descriptor_publication_drop_glue_and_oom_firewall` | full native assertions passed |
+| `stack_dictionary_releases_owned_method_environment_and_reuses_slot` | full native assertions passed |
+| `promoted_method_and_shared_environment_survive_two_heap_dictionaries` | full native assertions passed |
+| `runtime_dictionary_choice_preserves_additive_and_multiplicative_model_identity` | full native assertions passed |
 
 ## Remaining test-only reconciliation
 
-`compile_or_characterize_dictionary_schema_authority` has one closed case. It accepts only an `UnsupportedValueShape` containing the exact missing published-schema-authority rejection.
-
-On dictionary compilation success it returns the JIT artifact, so each original positive test continues with its complete native behavioral assertions. On any unexpected error it panics. There is no callable characterization gate after P0.8.
+None. The callable and dictionary characterization gates are both removed.
 
 ## Remaining production defects
 
-Only the dictionary-schema-authority mismatch remains open after P0.8. P0.8 changes native representation preflight but does not change the representation classifier, storage legalizer, ownership validator, dictionary schema, or stable semantic trace.
-
-The dictionary cluster should be repaired before relying on those six tests as native execution coverage. P1A must not silently absorb it; it requires the separately bounded P0.9 production change and focused tests.
+Neither of the two P0.75 native-contract clusters remains open. Further MonoCat hardening begins only under the separately reviewed P1A scope.
 
 ## Validation
 
@@ -95,7 +110,7 @@ Focused reconciliation command:
 cargo +stable-x86_64-pc-windows-msvc test --test native_jit -j 2 -- --test-threads=1
 ```
 
-P0.8 focused result: `60 passed; 0 failed; 0 ignored`. This includes the six original callable tests executing their full native assertions and four new classifier-authority crucibles.
+P0.9 focused result: `64 passed; 0 failed; 0 ignored`. This includes all twelve original callable/dictionary tests executing their full native assertions plus four dictionary-schema crucibles. The unit suite also includes the compact-representation interning crucible.
 
 The first full `--all-targets` run also exposed a second backend-golden consumer in `tests/storage_legalization.rs` that still compared LF output directly with a CRLF fixture. This was the same test-comparator portability defect reconciled in P0.5, not backend semantic drift. P0.75 applies the same CRLF-to-LF normalization on both comparison operands; it does not rewrite the golden or change `BackendLegalPrinter` output.
 
@@ -103,12 +118,12 @@ Final matrix:
 
 | Command | Result |
 | --- | --- |
-| `cargo +stable-x86_64-pc-windows-msvc test --lib -j 2` | passed; 183 library tests |
-| `cargo +stable-x86_64-pc-windows-msvc test --test native_jit -j 2 -- --test-threads=1` | passed; 60 native-JIT tests |
-| `cargo +stable-x86_64-pc-windows-msvc test --all-targets -j 2` | passed after the storage-golden comparator normalization |
-| `cargo +stable-x86_64-pc-windows-msvc test --features categorical-egraph-pilot -j 2` | passed; 232 library tests plus integration/doc tests |
-| `cargo +stable-x86_64-pc-windows-msvc test --features heap-vector-pilot -j 2` | passed; 416 library tests plus integration/doc tests |
-| `cargo +stable-x86_64-pc-windows-msvc test --all-features -j 2` | passed; 576 library tests plus integration/doc tests |
+| `cargo +stable-x86_64-pc-windows-msvc test --lib -j 2` | passed; 184 library tests |
+| `cargo +stable-x86_64-pc-windows-msvc test --test native_jit -j 2 -- --test-threads=1` | passed; 64 native-JIT tests |
+| `cargo +stable-x86_64-pc-windows-msvc test --all-targets -j 2` | passed |
+| `cargo +stable-x86_64-pc-windows-msvc test --features categorical-egraph-pilot -j 2` | passed; 233 library tests plus integration/doc tests |
+| `cargo +stable-x86_64-pc-windows-msvc test --features heap-vector-pilot -j 2` | passed; 417 library tests plus integration/doc tests |
+| `cargo +stable-x86_64-pc-windows-msvc test --all-features -j 2` | passed on the warmed rerun; 577 library tests plus integration/doc tests. The first run exceeded its command timeout immediately after compilation and closed the test pipe; it exposed no test assertion failure. |
 | `cargo +stable-x86_64-pc-windows-msvc xtask spec-check manifest` | passed |
 | `git diff --check` | passed |
 

@@ -230,6 +230,17 @@ fn validate_representation_kind(
         return Ok(());
     }
 
+    if let Some(schema) = representation.kind.dictionary_schema() {
+        if source.dictionary_layouts.get(schema).is_none()
+            || representation.components.as_slice() != [LirType::EnvironmentRef]
+            || representation.aggregate.is_some()
+            || representation.passing != PassingMode::Direct
+        {
+            return Err(invalid("malformed dictionary representation"));
+        }
+        return Ok(());
+    }
+
     if is_materialized_sum {
         // `MaterializedSumLayout::validate` above owns the complete carrier,
         // region, target, and classifier-declared passing-mode contract.
@@ -619,7 +630,7 @@ fn validate_value_representations(
             | BackendValueKind::RawStackDictionary { .. }
             | BackendValueKind::RawHeapDictionary { .. }
             | BackendValueKind::PublishedDictionary { .. }
-            | BackendValueKind::DictionaryRef => LirType::EnvironmentRef,
+            | BackendValueKind::DictionaryRef { .. } => LirType::EnvironmentRef,
             BackendValueKind::RawStackEnvironment { .. }
             | BackendValueKind::RawHeapEnvironment { .. } => LirType::EnvironmentRef,
             BackendValueKind::DroppingEnvironment { .. }
@@ -644,6 +655,18 @@ fn validate_value_representations(
                 value.representation.as_u32(),
                 representation.passing,
                 representation.components
+            )));
+        }
+        let value_schema = match value.kind {
+            BackendValueKind::DictionaryRef { schema }
+            | BackendValueKind::RawStackDictionary { schema, .. }
+            | BackendValueKind::RawHeapDictionary { schema, .. }
+            | BackendValueKind::PublishedDictionary { schema, .. } => Some(schema),
+            _ => None,
+        };
+        if value_schema != representation.kind.dictionary_schema() {
+            return Err(NativeJitError::UnsupportedValueShape(format!(
+                "{context} dictionary kind/representation schema mismatch"
             )));
         }
     }
@@ -979,7 +1002,7 @@ fn validate_instruction(
             )?;
         }
         BackendInstruction::StaticDictionaryRef { dictionary } => {
-            source.static_dictionaries.get(*dictionary).ok_or_else(|| {
+            let dictionary = source.static_dictionaries.get(*dictionary).ok_or_else(|| {
                 NativeJitError::MissingDeclaration(format!(
                     "{context} references static dictionary {}",
                     dictionary.as_u32()
@@ -992,6 +1015,18 @@ fn validate_instruction(
                 &[LirType::EnvironmentRef],
                 &context,
             )?;
+            let result = instruction.results[0];
+            let schema = dictionary.layout;
+            if function.values[result].kind != (BackendValueKind::DictionaryRef { schema })
+                || source.representations[function.values[result].representation]
+                    .kind
+                    .dictionary_schema()
+                    != Some(schema)
+            {
+                return Err(NativeJitError::UnsupportedValueShape(format!(
+                    "{context} static dictionary result has the wrong schema authority"
+                )));
+            }
         }
         BackendInstruction::LoadDictionaryMethod {
             dictionary,
@@ -1008,16 +1043,20 @@ fn validate_instruction(
                 &[LirType::EnvironmentRef],
                 &context,
             )?;
-            let BackendValueKind::PublishedDictionary {
-                schema: value_schema,
-                ..
-            } = function.values[*dictionary].kind
-            else {
-                return Err(NativeJitError::UnsupportedValueShape(format!(
-                    "{context} dictionary value lacks published schema authority"
-                )));
+            let value_schema = match function.values[*dictionary].kind {
+                BackendValueKind::DictionaryRef { schema }
+                | BackendValueKind::PublishedDictionary { schema, .. } => schema,
+                _ => {
+                    return Err(NativeJitError::UnsupportedValueShape(format!(
+                        "{context} dictionary value lacks schema authority"
+                    )));
+                }
             };
-            if value_schema != *schema {
+            let representation_schema = source.representations
+                [function.values[*dictionary].representation]
+                .kind
+                .dictionary_schema();
+            if value_schema != *schema || representation_schema != Some(*schema) {
                 return Err(NativeJitError::UnsupportedValueShape(format!(
                     "{context} dictionary value/schema mismatch"
                 )));

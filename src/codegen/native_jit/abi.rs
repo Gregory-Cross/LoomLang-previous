@@ -223,7 +223,7 @@ pub(crate) fn value_component_types(
         | BackendValueKind::RawStackDictionary { .. }
         | BackendValueKind::RawHeapDictionary { .. }
         | BackendValueKind::PublishedDictionary { .. }
-        | BackendValueKind::DictionaryRef => {
+        | BackendValueKind::DictionaryRef { .. } => {
             smallvec::smallvec![LirType::EnvironmentRef]
         }
         BackendValueKind::DroppingEnvironment { .. }

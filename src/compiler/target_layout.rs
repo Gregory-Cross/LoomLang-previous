@@ -133,6 +133,9 @@ pub enum LayoutError {
     #[error("callable signature arena exceeds the compact representation tag capacity")]
     TooManyCallableSignatures,
 
+    #[error("dictionary schema arena exceeds the compact representation tag capacity")]
+    TooManyDictionarySchemas,
+
     #[error("invalid aggregate representation shape: {0}")]
     InvalidAggregateShape(&'static str),
 

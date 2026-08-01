@@ -215,6 +215,7 @@ pub struct RepresentationKind(u32);
 impl RepresentationKind {
     const CALLABLE_TAG: u32 = 1 << 31;
     const COLLECTION_TAG: u32 = 1 << 30;
+    const DICTIONARY_TAG: u32 = Self::CALLABLE_TAG | Self::COLLECTION_TAG;
     const TAG_MASK: u32 = Self::CALLABLE_TAG | Self::COLLECTION_TAG;
     const ID_MASK: u32 = !Self::TAG_MASK;
 
@@ -246,6 +247,19 @@ impl RepresentationKind {
     pub fn collection_carrier(self) -> Option<crate::pcg::ids::CollectionCarrierId> {
         (self.0 & Self::TAG_MASK == Self::COLLECTION_TAG)
             .then(|| crate::pcg::ids::CollectionCarrierId::from_u32(self.0 & Self::ID_MASK))
+    }
+
+    pub fn dictionary(schema: crate::pcg::ids::DictionarySchemaId) -> Result<Self, LayoutError> {
+        let raw = schema.as_u32();
+        if raw > Self::ID_MASK {
+            return Err(LayoutError::TooManyDictionarySchemas);
+        }
+        Ok(Self(Self::DICTIONARY_TAG | raw))
+    }
+
+    pub fn dictionary_schema(self) -> Option<crate::pcg::ids::DictionarySchemaId> {
+        (self.0 & Self::TAG_MASK == Self::DICTIONARY_TAG)
+            .then(|| crate::pcg::ids::DictionarySchemaId::from_u32(self.0 & Self::ID_MASK))
     }
 
     pub const fn is_plain(self) -> bool {
@@ -523,6 +537,18 @@ impl RepresentationTable {
     ) -> Option<RepresentationId> {
         self.entries.iter().find_map(|(id, representation)| {
             (representation.kind.callable_signature() == Some(signature)).then_some(id)
+        })
+    }
+
+    pub fn dictionary_representation(
+        &self,
+        schema: crate::pcg::ids::DictionarySchemaId,
+        ownership: OwnershipClass,
+    ) -> Option<RepresentationId> {
+        self.entries.iter().find_map(|(id, representation)| {
+            (representation.kind.dictionary_schema() == Some(schema)
+                && representation.ownership == ownership)
+                .then_some(id)
         })
     }
 
@@ -937,6 +963,28 @@ impl RepresentationTable {
         }))
     }
 
+    pub fn push_dictionary(
+        &mut self,
+        schema: crate::pcg::ids::DictionarySchemaId,
+        ownership: OwnershipClass,
+        target: &TargetDataLayout,
+    ) -> Result<RepresentationId, LayoutError> {
+        self.validate_target(target)?;
+        if let Some(existing) = self.dictionary_representation(schema, ownership) {
+            return Ok(existing);
+        }
+        let scalar = self.target_layout.scalar(&LirType::EnvironmentRef)?;
+        Ok(self.entries.push(Representation {
+            kind: RepresentationKind::dictionary(schema)?,
+            components: smallvec::smallvec![LirType::EnvironmentRef],
+            aggregate: None,
+            size: scalar.size,
+            alignment: scalar.alignment,
+            passing: PassingMode::Direct,
+            ownership,
+        }))
+    }
+
     fn derive_aggregate_ownership(
         &self,
         components: &[RepresentationId],
@@ -1154,6 +1202,20 @@ impl RepresentationTable {
             }
             return Ok(());
         }
+        if representation.kind.dictionary_schema().is_some() {
+            let scalar = self.target_layout.scalar(&LirType::EnvironmentRef)?;
+            if representation.components.as_slice() != [LirType::EnvironmentRef]
+                || representation.aggregate.is_some()
+                || representation.passing != PassingMode::Direct
+                || representation.size != scalar.size
+                || representation.alignment != scalar.alignment
+            {
+                return Err(LayoutError::InvalidAggregateLayout(format!(
+                    "representation {id:?}: malformed dictionary representation"
+                )));
+            }
+            return Ok(());
+        }
         if representation.aggregate.is_some() {
             self.validate_aggregate_bound(id)?;
             let aggregate = representation.aggregate.as_ref().expect("checked above");
@@ -1212,7 +1274,42 @@ pub enum ConstantData {
 #[cfg(test)]
 mod callable_representation_tests {
     use super::*;
-    use crate::pcg::ids::CallableEntrySignatureId;
+    use crate::pcg::ids::{CallableEntrySignatureId, DictionarySchemaId};
+
+    #[test]
+    fn physically_equal_dictionary_schemas_have_distinct_compact_representations() {
+        let target = TargetDataLayout::bootstrap_64();
+        let mut table = RepresentationTable::bootstrap(&target).unwrap();
+        let first_schema = DictionarySchemaId::from_u32(0);
+        let second_schema = DictionarySchemaId::from_u32(1);
+        let first = table
+            .push_dictionary(first_schema, OwnershipClass::Managed, &target)
+            .unwrap();
+        let first_again = table
+            .push_dictionary(first_schema, OwnershipClass::Managed, &target)
+            .unwrap();
+        let second = table
+            .push_dictionary(second_schema, OwnershipClass::Managed, &target)
+            .unwrap();
+
+        assert_eq!(first, first_again);
+        assert_ne!(first, second);
+        assert_eq!(
+            table.entries[first].components,
+            table.entries[second].components
+        );
+        assert_eq!(table.entries[first].size, table.entries[second].size);
+        assert_eq!(
+            table.entries[first].kind.dictionary_schema(),
+            Some(first_schema)
+        );
+        assert_eq!(
+            table.entries[second].kind.dictionary_schema(),
+            Some(second_schema)
+        );
+        assert_eq!(std::mem::size_of::<RepresentationKind>(), 4);
+        assert_eq!(std::mem::size_of::<RepresentationKey>(), 8);
+    }
 
     #[test]
     fn physically_equal_callable_protocols_have_distinct_representations() {

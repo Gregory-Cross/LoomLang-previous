@@ -1588,19 +1588,42 @@ fn translate_instruction(
             output,
             maps,
         )?,
-        Instruction::StaticDictionaryRef { dictionary } => direct(
-            BackendInstruction::StaticDictionaryRef {
-                dictionary: *dictionary,
-            },
-            output,
-            maps,
-        )?,
+        Instruction::StaticDictionaryRef { dictionary } => {
+            let static_dictionary = module
+                .static_dictionaries
+                .entries
+                .get(*dictionary)
+                .ok_or_else(|| {
+                    LegalizationError::Internal("static dictionary reference is undeclared".into())
+                })?;
+            let result_representation = source.values[data.results[0]].representation;
+            require_dictionary_representation(
+                module,
+                result_representation,
+                static_dictionary.layout,
+                "static dictionary reference",
+            )?;
+            direct(
+                BackendInstruction::StaticDictionaryRef {
+                    dictionary: *dictionary,
+                },
+                output,
+                maps,
+            )?;
+        }
         Instruction::LoadDictionaryMethod {
             dictionary,
             schema,
             method,
             guarantee,
         } => {
+            let dictionary_representation = source.values[*dictionary].representation;
+            require_dictionary_representation(
+                module,
+                dictionary_representation,
+                *schema,
+                "dictionary method load",
+            )?;
             let layout = module.dictionary_layouts.get(*schema).ok_or_else(|| {
                 LegalizationError::Internal(format!(
                     "missing dictionary layout {}",
@@ -1632,6 +1655,13 @@ fn translate_instruction(
             )?;
         }
         Instruction::BeginStackDictionary { slot, schema, .. } => {
+            let representation = source.values[data.results[0]].representation;
+            require_dictionary_representation(
+                module,
+                representation,
+                *schema,
+                "raw stack dictionary",
+            )?;
             let results = append_instruction(
                 output,
                 block,
@@ -1640,7 +1670,7 @@ fn translate_instruction(
                     schema: *schema,
                 },
                 &[(
-                    module.representations.builtins.managed_environment,
+                    representation,
                     BackendValueKind::RawStackDictionary {
                         slot: *slot,
                         schema: *schema,
@@ -1651,6 +1681,13 @@ fn translate_instruction(
             map_results(source, data, &results, output, maps)?;
         }
         Instruction::AllocateHeapDictionary { schema, cleanup } => {
+            let representation = source.values[data.results[0]].representation;
+            require_dictionary_representation(
+                module,
+                representation,
+                *schema,
+                "raw heap dictionary",
+            )?;
             let plan = module
                 .dictionary_cleanup_plans
                 .entries
@@ -1696,7 +1733,7 @@ fn translate_instruction(
                     schema: *schema,
                 },
                 &[(
-                    module.representations.builtins.managed_environment,
+                    representation,
                     BackendValueKind::RawHeapDictionary {
                         descriptor,
                         schema: *schema,
@@ -1758,6 +1795,13 @@ fn translate_instruction(
                     ));
                 }
             };
+            let representation = source.values[data.results[0]].representation;
+            require_dictionary_representation(
+                module,
+                representation,
+                schema,
+                "published stack dictionary",
+            )?;
             let results = append_instruction(
                 output,
                 block,
@@ -1766,7 +1810,7 @@ fn translate_instruction(
                     slot: *slot,
                 },
                 &[(
-                    module.representations.builtins.managed_environment,
+                    representation,
                     BackendValueKind::PublishedDictionary {
                         storage: crate::compiler::dictionary::DictionaryStorage::StackCandidate,
                         slot: Some(*slot),
@@ -1787,6 +1831,13 @@ fn translate_instruction(
                     ));
                 }
             };
+            let representation = source.values[data.results[0]].representation;
+            require_dictionary_representation(
+                module,
+                representation,
+                schema,
+                "published heap dictionary",
+            )?;
             let results = append_instruction(
                 output,
                 block,
@@ -1795,7 +1846,7 @@ fn translate_instruction(
                     descriptor,
                 },
                 &[(
-                    module.representations.builtins.managed_environment,
+                    representation,
                     BackendValueKind::PublishedDictionary {
                         storage: crate::compiler::dictionary::DictionaryStorage::RcHeap,
                         slot: None,
@@ -2583,6 +2634,25 @@ fn map_results(
     Ok(())
 }
 
+fn require_dictionary_representation(
+    module: &LirModule,
+    representation: crate::compiler::lowering_plan::RepresentationId,
+    schema: crate::pcg::ids::DictionarySchemaId,
+    context: &str,
+) -> Result<(), LegalizationError> {
+    let actual = module
+        .representations
+        .entries
+        .get(representation)
+        .and_then(|representation| representation.kind.dictionary_schema());
+    if actual != Some(schema) {
+        return Err(LegalizationError::Internal(format!(
+            "{context} representation has dictionary schema {actual:?}, expected {schema:?}"
+        )));
+    }
+    Ok(())
+}
+
 fn value_kind(
     module: &LirModule,
     function: &crate::lir::function::LirFunction,
@@ -2590,25 +2660,21 @@ fn value_kind(
     role: Option<&AbiParameterRole>,
 ) -> Result<BackendValueKind, LegalizationError> {
     let data = &function.values[value];
+    if let Some(schema) = module.representations.entries[data.representation]
+        .kind
+        .dictionary_schema()
+    {
+        if data.lir_type != LirType::EnvironmentRef {
+            return Err(LegalizationError::Internal(
+                "dictionary representation is attached to a non-environment value".into(),
+            ));
+        }
+        return Ok(BackendValueKind::DictionaryRef { schema });
+    }
     Ok(match data.lir_type {
         LirType::FunctionRef => BackendValueKind::FunctionRef,
         LirType::EnvironmentRef => {
-            if function.instructions.values().any(|instruction| {
-                matches!(
-                    instruction.operation,
-                    Instruction::LoadDictionaryMethod { dictionary, .. }
-                        if dictionary == value
-                )
-            }) || matches!(
-                data.definition,
-                ValueDefinition::InstructionResult { instruction, .. }
-                    if matches!(
-                        function.instructions[instruction].operation,
-                        Instruction::StaticDictionaryRef { .. }
-                    )
-            ) {
-                BackendValueKind::DictionaryRef
-            } else if matches!(
+            if matches!(
                 data.definition,
                 ValueDefinition::InstructionResult {
                     instruction,

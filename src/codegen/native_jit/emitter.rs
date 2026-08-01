@@ -220,7 +220,7 @@ impl NativeValueState {
                 | BackendValueKind::RawStackDictionary { .. }
                 | BackendValueKind::RawHeapDictionary { .. }
                 | BackendValueKind::PublishedDictionary { .. }
-                | BackendValueKind::DictionaryRef
+                | BackendValueKind::DictionaryRef { .. }
                 | BackendValueKind::Scalar(_)
                 | BackendValueKind::FunctionRef => None,
             };
@@ -254,7 +254,7 @@ impl NativeValueState {
                     | BackendValueKind::RawStackDictionary { .. }
                     | BackendValueKind::RawHeapDictionary { .. }
                     | BackendValueKind::PublishedDictionary { .. }
-                    | BackendValueKind::DictionaryRef
+                    | BackendValueKind::DictionaryRef { .. }
                     | BackendValueKind::Scalar(_)
                     | BackendValueKind::FunctionRef => None,
                 }
@@ -1325,7 +1325,7 @@ fn native_environment_component(
         }
         BackendValueKind::Scalar(_)
         | BackendValueKind::FunctionRef
-        | BackendValueKind::DictionaryRef
+        | BackendValueKind::DictionaryRef { .. }
         | BackendValueKind::RawHeapEnvironment { .. }
         | BackendValueKind::RawStackEnvironment { .. }
         | BackendValueKind::RawStackDictionary { .. }

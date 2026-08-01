@@ -555,7 +555,9 @@ pub struct BackendInstructionData {
 pub enum BackendValueKind {
     Scalar(LirType),
     FunctionRef,
-    DictionaryRef,
+    DictionaryRef {
+        schema: crate::pcg::ids::DictionarySchemaId,
+    },
     Callable {
         origin: Option<NativeEnvironmentOrigin>,
     },
@@ -965,9 +967,22 @@ impl BackendLegalValidator {
         function: &BackendLegalFunction,
     ) -> anyhow::Result<()> {
         for (_, value) in function.values.iter() {
+            let representation = module
+                .representations
+                .get(value.representation)
+                .ok_or_else(|| {
+                    anyhow::anyhow!("backend value references an unavailable representation")
+                })?;
+            let value_schema = match value.kind {
+                BackendValueKind::DictionaryRef { schema }
+                | BackendValueKind::RawStackDictionary { schema, .. }
+                | BackendValueKind::RawHeapDictionary { schema, .. }
+                | BackendValueKind::PublishedDictionary { schema, .. } => Some(schema),
+                _ => None,
+            };
             anyhow::ensure!(
-                module.representations.get(value.representation).is_some(),
-                "backend value references an unavailable representation"
+                value_schema == representation.kind.dictionary_schema(),
+                "backend dictionary kind/representation schema mismatch"
             );
         }
         let mut active_stack_slots = HashSet::new();
@@ -1237,13 +1252,33 @@ impl BackendLegalValidator {
                                 && dictionary.alignment == layout.alignment,
                             "static dictionary bytes disagree with finalized layout"
                         );
+                        let result = instruction.results[0];
+                        anyhow::ensure!(
+                            matches!(
+                                function.values[result].kind,
+                                BackendValueKind::DictionaryRef { schema }
+                                    if schema == dictionary.layout
+                            ),
+                            "static dictionary result loses schema authority"
+                        );
                     }
                     BackendInstruction::LoadDictionaryMethod {
+                        dictionary,
+                        schema,
                         function_offset,
                         environment_offset,
                         load_policy,
                         ..
                     } => {
+                        anyhow::ensure!(
+                            matches!(
+                                function.values[*dictionary].kind,
+                                BackendValueKind::DictionaryRef { schema: value_schema }
+                                    | BackendValueKind::PublishedDictionary { schema: value_schema, .. }
+                                    if value_schema == *schema
+                            ),
+                            "dictionary method load schema disagrees with its value"
+                        );
                         let pointer = module.selected_target.layout().pointer_size;
                         validate_dictionary_method_projection(
                             instruction.results.len(),
@@ -1252,6 +1287,100 @@ impl BackendLegalValidator {
                             *environment_offset,
                             *load_policy,
                         )?;
+                    }
+                    BackendInstruction::BeginStackDictionary { slot, schema } => {
+                        let result = instruction.results[0];
+                        anyhow::ensure!(
+                            matches!(
+                                function.values[result].kind,
+                                BackendValueKind::RawStackDictionary {
+                                    slot: result_slot,
+                                    schema: result_schema,
+                                } if result_slot == *slot && result_schema == *schema
+                            ),
+                            "stack dictionary begin loses schema or slot authority"
+                        );
+                    }
+                    BackendInstruction::AllocateHeapDictionary { descriptor, schema } => {
+                        let result = instruction.results[0];
+                        anyhow::ensure!(
+                            matches!(
+                                function.values[result].kind,
+                                BackendValueKind::RawHeapDictionary {
+                                    descriptor: result_descriptor,
+                                    schema: result_schema,
+                                } if result_descriptor == *descriptor && result_schema == *schema
+                            ),
+                            "heap dictionary allocation loses schema or descriptor authority"
+                        );
+                    }
+                    BackendInstruction::PublishStackDictionary { raw, slot } => {
+                        let BackendValueKind::RawStackDictionary {
+                            slot: raw_slot,
+                            schema,
+                        } = function.values[*raw].kind
+                        else {
+                            anyhow::bail!(
+                                "stack dictionary publication has no raw schema authority"
+                            )
+                        };
+                        anyhow::ensure!(
+                            raw_slot == *slot,
+                            "stack dictionary publication changes slot"
+                        );
+                        anyhow::ensure!(
+                            matches!(
+                                function.values[instruction.results[0]].kind,
+                                BackendValueKind::PublishedDictionary {
+                                    storage: crate::compiler::dictionary::DictionaryStorage::StackCandidate,
+                                    slot: Some(result_slot),
+                                    schema: result_schema,
+                                } if result_slot == *slot && result_schema == schema
+                            ),
+                            "stack dictionary publication changes schema"
+                        );
+                    }
+                    BackendInstruction::PublishHeapDictionary { raw, descriptor } => {
+                        let BackendValueKind::RawHeapDictionary {
+                            descriptor: raw_descriptor,
+                            schema,
+                        } = function.values[*raw].kind
+                        else {
+                            anyhow::bail!("heap dictionary publication has no raw schema authority")
+                        };
+                        anyhow::ensure!(
+                            raw_descriptor == *descriptor,
+                            "heap dictionary publication changes descriptor"
+                        );
+                        anyhow::ensure!(
+                            matches!(
+                                function.values[instruction.results[0]].kind,
+                                BackendValueKind::PublishedDictionary {
+                                    storage: crate::compiler::dictionary::DictionaryStorage::RcHeap,
+                                    slot: None,
+                                    schema: result_schema,
+                                } if result_schema == schema
+                            ),
+                            "heap dictionary publication changes schema"
+                        );
+                    }
+                    BackendInstruction::DestroyStackDictionary {
+                        dictionary,
+                        cleanup,
+                    } => {
+                        let plan = module
+                            .dictionary_cleanup_plans
+                            .entries
+                            .get(*cleanup)
+                            .ok_or_else(|| anyhow::anyhow!("dictionary cleanup plan is missing"))?;
+                        anyhow::ensure!(
+                            matches!(
+                                function.values[*dictionary].kind,
+                                BackendValueKind::PublishedDictionary { schema, .. }
+                                    if schema == plan.schema
+                            ),
+                            "dictionary destruction uses a different schema cleanup"
+                        );
                     }
                     BackendInstruction::PublishStackEnvironment { raw, slot } => {
                         let state = raw_states.get_mut(raw).ok_or_else(|| {

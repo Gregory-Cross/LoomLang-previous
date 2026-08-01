@@ -58,6 +58,7 @@ impl LirValidator {
     pub fn validate(module: &LirModule) -> Result<()> {
         Self::validate_aggregate_representations(module)?;
         Self::validate_callable_representations(module)?;
+        Self::validate_dictionary_representations(module)?;
         Self::validate_closure_metadata(module)?;
         for (_func_id, func) in module.functions.iter() {
             for (_, instruction) in func.instructions.iter() {
@@ -157,7 +158,8 @@ impl LirValidator {
                     }
                 }
             }
-            Self::validate_function(func).map_err(|e| anyhow!("Function %{}: {}", func.name, e))?;
+            Self::validate_function_in_module(module, func)
+                .map_err(|e| anyhow!("Function %{}: {}", func.name, e))?;
         }
         crate::lir::ownership_validator::OwnershipValidator::validate(module)?;
         Ok(())
@@ -205,6 +207,31 @@ impl LirValidator {
             if module.abi_signatures.get(abi).is_none() {
                 return Err(anyhow!(
                     "callable representation {representation_id:?} references missing ABI {abi:?}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_dictionary_representations(module: &LirModule) -> Result<()> {
+        use crate::compiler::lowering_plan::PassingMode;
+        use crate::lir::types::LirType;
+
+        for (representation_id, representation) in module.representations.entries.iter() {
+            let Some(schema) = representation.kind.dictionary_schema() else {
+                continue;
+            };
+            if module.dictionary_layouts.get(schema).is_none() {
+                return Err(anyhow!(
+                    "dictionary representation {representation_id:?} references missing schema {schema:?}"
+                ));
+            }
+            if representation.components.as_slice() != [LirType::EnvironmentRef]
+                || representation.aggregate.is_some()
+                || representation.passing != PassingMode::Direct
+            {
+                return Err(anyhow!(
+                    "dictionary representation {representation_id:?} has invalid pointer geometry"
                 ));
             }
         }
@@ -428,7 +455,12 @@ impl LirValidator {
         Ok(())
     }
 
+    #[cfg(test)]
     fn validate_function(func: &LirFunction) -> Result<()> {
+        Self::validate_function_in_module(&LirModule::new(), func)
+    }
+
+    fn validate_function_in_module(module: &LirModule, func: &LirFunction) -> Result<()> {
         // 1. Entry block exists
         if let Some(entry) = func.entry_block {
             if func.blocks.get(entry).is_none() {
@@ -538,6 +570,7 @@ impl LirValidator {
                     ));
                 }
             }
+            Self::validate_instruction_representations(module, func, inst)?;
         }
 
         // 6. Verify terminators and control flow
@@ -568,6 +601,25 @@ impl LirValidator {
                                     expected.ty
                                 ));
                             }
+                            let found_representation = func.values[value].representation;
+                            let found_schema = module.representations.entries[found_representation]
+                                .kind
+                                .dictionary_schema();
+                            let expected_schema = module.representations.entries
+                                [expected.representation]
+                                .kind
+                                .dictionary_schema();
+                            if found_schema != expected_schema
+                                && (found_schema.is_some() || expected_schema.is_some())
+                            {
+                                return Err(anyhow!(
+                                    "Block {} return component {} has dictionary representation {:?}, expected {:?}",
+                                    block_id.as_u32(),
+                                    index,
+                                    found_representation,
+                                    expected.representation
+                                ));
+                            }
                         }
                     }
                     crate::lir::inst::Terminator::Jump { target, args } => {
@@ -595,6 +647,158 @@ impl LirValidator {
             }
         }
 
+        Ok(())
+    }
+
+    fn validate_instruction_representations(
+        module: &LirModule,
+        func: &LirFunction,
+        instruction: &crate::lir::inst::InstructionData,
+    ) -> Result<()> {
+        use crate::lir::inst::Instruction;
+
+        let dictionary_schema = |value: crate::lir::ids::ValueId| {
+            module.representations.entries[func.values[value].representation]
+                .kind
+                .dictionary_schema()
+        };
+        let result_schema = |index: usize| {
+            instruction
+                .results
+                .get(index)
+                .copied()
+                .and_then(dictionary_schema)
+        };
+        match &instruction.operation {
+            Instruction::StaticDictionaryRef { dictionary } => {
+                let declared = module
+                    .static_dictionaries
+                    .entries
+                    .get(*dictionary)
+                    .ok_or_else(|| anyhow!("static dictionary reference is undeclared"))?;
+                if result_schema(0) != Some(declared.layout) {
+                    return Err(anyhow!(
+                        "static dictionary result has the wrong schema representation"
+                    ));
+                }
+            }
+            Instruction::LoadDictionaryMethod {
+                dictionary, schema, ..
+            } => {
+                if dictionary_schema(*dictionary) != Some(*schema) {
+                    return Err(anyhow!(
+                        "dictionary method load schema disagrees with its value"
+                    ));
+                }
+            }
+            Instruction::BeginStackDictionary { schema, .. }
+            | Instruction::AllocateHeapDictionary { schema, .. } => {
+                if result_schema(0) != Some(*schema) {
+                    return Err(anyhow!(
+                        "raw dictionary result has the wrong schema representation"
+                    ));
+                }
+            }
+            Instruction::PublishStackDictionary { raw, .. }
+            | Instruction::PublishHeapDictionary { raw } => {
+                let raw_schema = dictionary_schema(*raw);
+                if raw_schema.is_none() || result_schema(0) != raw_schema {
+                    return Err(anyhow!("dictionary publication changes or loses schema"));
+                }
+            }
+            Instruction::DestroyStackDictionary {
+                dictionary,
+                cleanup,
+            } => {
+                let cleanup = module
+                    .dictionary_cleanup_plans
+                    .entries
+                    .get(*cleanup)
+                    .ok_or_else(|| anyhow!("dictionary cleanup plan is missing"))?;
+                if dictionary_schema(*dictionary) != Some(cleanup.schema) {
+                    return Err(anyhow!(
+                        "dictionary destruction uses a different schema cleanup"
+                    ));
+                }
+            }
+            Instruction::BorrowProjection { value } | Instruction::Retain { value } => {
+                if let Some(&result) = instruction.results.first() {
+                    let source_schema = dictionary_schema(*value);
+                    let result_schema = dictionary_schema(result);
+                    if source_schema.is_some() || result_schema.is_some() {
+                        if source_schema != result_schema {
+                            return Err(anyhow!("borrow/retain changed dictionary schema"));
+                        }
+                    }
+                }
+            }
+            Instruction::CallStatic { function, args } => {
+                let callee = module
+                    .functions
+                    .get(*function)
+                    .ok_or_else(|| anyhow!("static call target is missing"))?;
+                Self::validate_call_representations(
+                    module,
+                    func,
+                    args,
+                    &instruction.results,
+                    &callee.abi_signature,
+                )?;
+            }
+            Instruction::CallIndirect {
+                signature,
+                arguments,
+                ..
+            } => {
+                let abi = module
+                    .abi_signatures
+                    .get(*signature)
+                    .ok_or_else(|| anyhow!("indirect call signature is missing"))?;
+                Self::validate_call_representations(
+                    module,
+                    func,
+                    arguments,
+                    &instruction.results,
+                    abi,
+                )?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn validate_call_representations(
+        module: &LirModule,
+        func: &LirFunction,
+        arguments: &[crate::lir::ids::ValueId],
+        results: &[crate::lir::ids::ValueId],
+        abi: &crate::lir::types::AbiSignature,
+    ) -> Result<()> {
+        if arguments.len() != abi.params.len() || results.len() != abi.returns.len() {
+            return Err(anyhow!("call arity disagrees with ABI"));
+        }
+        for (&value, parameter) in arguments.iter().zip(&abi.params) {
+            let actual = module.representations.entries[func.values[value].representation]
+                .kind
+                .dictionary_schema();
+            let expected = module.representations.entries[parameter.representation]
+                .kind
+                .dictionary_schema();
+            if actual != expected && (actual.is_some() || expected.is_some()) {
+                return Err(anyhow!("call argument representation disagrees with ABI"));
+            }
+        }
+        for (&value, result) in results.iter().zip(&abi.returns) {
+            let actual = module.representations.entries[func.values[value].representation]
+                .kind
+                .dictionary_schema();
+            let expected = module.representations.entries[result.representation]
+                .kind
+                .dictionary_schema();
+            if actual != expected && (actual.is_some() || expected.is_some()) {
+                return Err(anyhow!("call result representation disagrees with ABI"));
+            }
+        }
         Ok(())
     }
 }
