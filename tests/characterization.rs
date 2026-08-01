@@ -1,0 +1,187 @@
+use Loom::compiler::evidence::EvidenceErasedModule;
+use Loom::compiler::monomorphization::Monomorphizer;
+use Loom::compiler::representation_classifier::SignedMonoCatModule;
+use Loom::pcg::arena::{CatGraph, MonoCatGraph, SourceAnchor};
+use Loom::pcg::cat_node::{CatNode, MorphismSignature};
+use Loom::pcg::ids::{BoundId, CatId, EvidenceId};
+use Loom::pcg::module::{DefinitionKind, MonoCatModule};
+use Loom::pcg::mono_cat_node::MonoCatNode;
+use Loom::structure_graph::StructureGraph;
+
+fn add(graph: &mut CatGraph, node: CatNode) -> CatId {
+    graph.add_node(node, MorphismSignature::default(), SourceAnchor::default())
+}
+
+#[test]
+fn surviving_static_evidence_is_currently_rejected_at_explicit_erasure_boundary() {
+    let mut graph = MonoCatGraph::new();
+    graph.add_node(
+        MonoCatNode::CatEvidenceOperation {
+            evidence: EvidenceId::from_u32(0),
+            operation: 0,
+        },
+        SourceAnchor::Synthetic,
+    );
+
+    let result = EvidenceErasedModule::validate(MonoCatModule::new(graph));
+    assert!(result.is_err());
+}
+
+#[test]
+fn raw_empty_module_can_currently_bypass_directly_into_signing() {
+    let module = MonoCatModule::new(MonoCatGraph::new());
+    let result = SignedMonoCatModule::try_new(module, StructureGraph::new());
+    assert!(result.is_ok());
+}
+
+#[test]
+fn monomorphization_currently_materializes_curry_uncurry_and_fix_helpers() {
+    let mut graph = CatGraph::new();
+    let body = add(&mut graph, CatNode::Identity);
+    let curry = add(
+        &mut graph,
+        CatNode::Curry {
+            func: body,
+            captures: smallvec::smallvec![BoundId::from_u32(7)],
+        },
+    );
+    let uncurry = add(&mut graph, CatNode::Uncurry { func: body });
+    let fix = add(&mut graph, CatNode::Fix { func: body });
+    for (name, root) in [("curry", curry), ("uncurry", uncurry), ("fix", fix)] {
+        graph.names[root] = name.into();
+        graph.mark_as_root(root);
+    }
+
+    let module = Monomorphizer::new()
+        .monomorphize(&graph, &mut StructureGraph::new())
+        .unwrap();
+
+    let helper_count = module
+        .definitions
+        .iter()
+        .filter(|(_, definition)| definition.kind == DefinitionKind::Closure)
+        .count();
+    assert_eq!(helper_count, 3);
+    assert!(module.graph.nodes.values().any(|node| matches!(
+        node,
+        MonoCatNode::CatCurry { captures, .. }
+            if captures.as_slice() == [BoundId::from_u32(7)]
+    )));
+    assert!(
+        module
+            .graph
+            .nodes
+            .values()
+            .any(|node| matches!(node, MonoCatNode::CatUncurry { .. }))
+    );
+    assert!(
+        module
+            .graph
+            .nodes
+            .values()
+            .any(|node| matches!(node, MonoCatNode::CatFix { .. }))
+    );
+}
+
+#[test]
+fn dynamic_eval_current_closure_and_iterate_shapes_survive_monomorphization() {
+    let mut graph = CatGraph::new();
+    let closure = add(&mut graph, CatNode::Constant("callable".into()));
+    let argument = add(&mut graph, CatNode::Constant("argument".into()));
+    let eval = add(
+        &mut graph,
+        CatNode::Eval {
+            closure,
+            arguments: smallvec::smallvec![argument],
+        },
+    );
+    let current = add(&mut graph, CatNode::CurrentClosure);
+    let step = body_identity(&mut graph);
+    let iterate = add(
+        &mut graph,
+        CatNode::Iterate {
+            step,
+            capture_components: 1,
+            state_components: 2,
+        },
+    );
+    for (name, root) in [("eval", eval), ("current", current), ("iterate", iterate)] {
+        graph.names[root] = name.into();
+        graph.mark_as_root(root);
+    }
+
+    let module = Monomorphizer::new()
+        .monomorphize(&graph, &mut StructureGraph::new())
+        .unwrap();
+    assert!(module.graph.nodes.values().any(|node| matches!(
+        node,
+        MonoCatNode::CatEval { arguments, .. } if arguments.len() == 1
+    )));
+    assert!(
+        module
+            .graph
+            .nodes
+            .values()
+            .any(|node| matches!(node, MonoCatNode::CatCurrentClosure))
+    );
+    assert!(module.graph.nodes.values().any(|node| matches!(
+        node,
+        MonoCatNode::CatIterate {
+            capture_components: 1,
+            ..
+        }
+    )));
+}
+
+fn body_identity(graph: &mut CatGraph) -> CatId {
+    add(graph, CatNode::Identity)
+}
+
+#[test]
+fn fanout_currently_preserves_left_then_right_graph_order_without_effect_metadata() {
+    let mut graph = CatGraph::new();
+    let left = add(
+        &mut graph,
+        CatNode::Primitive {
+            name: "div".into(),
+            arity: 2,
+        },
+    );
+    let right = add(
+        &mut graph,
+        CatNode::Primitive {
+            name: "mod".into(),
+            arity: 2,
+        },
+    );
+    let fanout = add(&mut graph, CatNode::Fanout { left, right });
+    graph.names[fanout] = "ordered_fanout".into();
+    graph.mark_as_root(fanout);
+
+    let module = Monomorphizer::new()
+        .monomorphize(&graph, &mut StructureGraph::new())
+        .unwrap();
+    let root = module
+        .definitions
+        .iter()
+        .find(|(_, definition)| definition.name == "ordered_fanout")
+        .map(|(_, definition)| definition.root)
+        .unwrap();
+    let MonoCatNode::CatFanout { left, right } = module.graph.nodes[root] else {
+        panic!("fanout shape changed during monomorphization")
+    };
+    assert!(matches!(
+        module.graph.nodes[left],
+        MonoCatNode::CatPrimitive {
+            primitive: Loom::pcg::primitive::PrimitiveId::I64Div,
+            ..
+        }
+    ));
+    assert!(matches!(
+        module.graph.nodes[right],
+        MonoCatNode::CatPrimitive {
+            primitive: Loom::pcg::primitive::PrimitiveId::I64Mod,
+            ..
+        }
+    ));
+}

@@ -1,0 +1,102 @@
+# MonoCat Pipeline Characterization at 8b3e5a6
+
+## Scope
+
+This audit records behavior observed at compiler base commit `8b3e5a6`
+(`Migrate benchmarks to immutable target accessors`). It is a characterization
+checkpoint, not a repair. Tests assert existing desirable and undesirable
+behavior so the suite remains green before pipeline hardening.
+
+No non-test production behavior was changed. The pre-existing unstaged
+`src/lib.rs` edit was excluded from this checkpoint.
+
+## Toolchain
+
+```text
+rustc 1.96.1 (31fca3adb 2026-06-26)
+cargo 1.96.1 (356927216 2026-06-26)
+host/target: x86_64-pc-windows-msvc
+LLVM 22.1.2
+CARGO_BUILD_JOBS=2
+CARGO_TARGET_DIR=C:\Users\gregg\Loom-target-compiler-msvc
+```
+
+The default toolchain is `stable-x86_64-pc-windows-gnu`; P0 explicitly uses
+`+stable-x86_64-pc-windows-msvc`.
+
+## Observed behavior
+
+| Feature or hazard | Observed result | Classification | Intended later behavior |
+|---|---|---|---|
+| Surviving `CatEvidenceOperation` at erased boundary | Structured rejection | Valid boundary | Preserve through sealed evidence typestate |
+| Resolved compound evidence operation | Existing fixture rewrites to `CatApplyStatic` | Valid | Preserve signatures and provenance |
+| Raw empty MonoCat module | Direct signing succeeds | Typestate bypass | Private validating constructor |
+| Constant callable and dynamic `CatEval` | Distinct shapes survive | Valid | Total callable identities/signatures |
+| `CatCurry` | Monomorphization creates closure helper | Existing behavior | Materialization validates/finalizes helper |
+| `CatUncurry` | Creates helper and leaves `CatUncurry` | Incomplete | Exact adapter protocol |
+| `CatFix` | Monomorphization creates closure helper | Existing behavior | Validate recursive protocol/context |
+| Captured Curry | Source `BoundId` survives | Phase-identity hazard | Monomorphic capture identity/schema |
+| `CatCurrentClosure` | Survives without context proof | Validation gap | Restrict to compatible helper |
+| `CatIterate` | Carries physical `capture_components` | Phase leak | Semantic capture schema identity |
+| Fanout of `div` then `mod` | Order preserved; no failure/effect summary | Rewrite gap | Summary authorizes rewrites |
+| Complete remap with colliding numeric IDs | Children map to copied source nodes | Valid | Exhaustive remapping API |
+| Missing imported child remap | Original `SurfaceId` silently retained | Semantic hazard | Structured error |
+| Orphan LIR instruction | Accepted | Validator gap | Reject unowned instruction |
+| Instruction in two blocks | Accepted | Validator gap | Global exact ownership |
+| Invalid `Switch` target | Accepted | Validator gap | Structured target error |
+| `Switch` argument mismatch | Accepted | Validator gap | Validate every edge |
+| Same-block use before definition | Accepted | SSA gap | Ordering plus dominance |
+| Abort/exit effects | Not executed in-process | Safety constraint | IR or isolated subprocess |
+
+## Fixtures
+
+Integration fixtures live in `tests/characterization.rs`. Private behavior is
+covered by test modules in `src/compiler/linker.rs` and
+`src/lir/validator.rs`. Existing direct-static evidence coverage is provided by
+`compound_evidence_operation_erases_to_direct_static_application`.
+
+## Validation matrix
+
+```powershell
+cargo +stable-x86_64-pc-windows-msvc test --lib
+cargo +stable-x86_64-pc-windows-msvc test --all-targets
+cargo +stable-x86_64-pc-windows-msvc test --features categorical-egraph-pilot
+cargo +stable-x86_64-pc-windows-msvc test --features heap-vector-pilot
+cargo +stable-x86_64-pc-windows-msvc test --all-features
+cargo +stable-x86_64-pc-windows-msvc xtask spec-check manifest
+git diff --check
+```
+
+Focused and full-library execution passed 12 new characterization tests before the
+full matrix.
+
+### Matrix results
+
+| Command | Result |
+|---|---|
+| `cargo test --lib` | Passed: 183 tests |
+| `cargo test --all-targets` | Library and characterization tests passed; pre-existing `lir_golden` mismatch: 1 passed, 22 failed |
+| `cargo test --features categorical-egraph-pilot` | 232 unit and 5 characterization tests passed; same 22 stale `lir_golden` snapshots failed |
+| `cargo test --features heap-vector-pilot` | 416 unit and 5 characterization tests passed; same 22 stale `lir_golden` snapshots failed |
+| `cargo test --all-features` | 576 unit and 5 characterization tests passed; same 22 stale `lir_golden` snapshots failed |
+
+The 22 failures are byte-for-byte LIR golden-output drift introduced before
+P0 by the completed backend/vector hardening series. P0 does not update those
+snapshots or alter production lowering merely to make the matrix green. The
+failing fixtures are the existing identity, constant, composition, projection,
+fanout, forward-call, iteration, lambda, closure, and sum-case golden cases.
+
+## Pre-existing warnings and state
+
+The baseline emits existing warnings for unused imports/variables, duplicated
+`no_mangle` attributes, unnecessary `unsafe`, dead target accessors, and the
+non-snake-case crate name. P0 does not alter unrelated modules to suppress them.
+
+The only pre-existing edit is the first-line comment correction in
+`src/lib.rs`. Entry hash:
+
+```text
+SHA-256 466925C19CB301BE2A70111637B610D4A633D2816C5498A54472EDEE9E70A00C
+```
+
+It must remain byte-for-byte unchanged and unstaged at completion.

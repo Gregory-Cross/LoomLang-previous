@@ -396,6 +396,74 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn missing_imported_node_remap_is_currently_silently_preserved() {
+        let linker = Linker::new();
+        let missing_param = SurfaceId::from_u32(41);
+        let missing_body = SurfaceId::from_u32(42);
+        let remapped = linker.remap_node_ids(
+            SurfaceNode::Lambda {
+                param: missing_param,
+                body: missing_body,
+            },
+            &std::collections::HashMap::new(),
+        );
+
+        assert_eq!(
+            remapped,
+            SurfaceNode::Lambda {
+                param: missing_param,
+                body: missing_body,
+            }
+        );
+    }
+
+    #[test]
+    fn duplicate_numeric_source_ids_are_remapped_when_every_child_is_present() {
+        let linker = Linker::new();
+        let mut target = SurfaceGraph::new();
+        target.add_node(
+            SurfaceNode::Atom("target-zero".into()),
+            crate::pcg::arena::SourceAnchor::Synthetic,
+        );
+
+        let mut source = SurfaceGraph::new();
+        let source_param = source.add_node(
+            SurfaceNode::Atom("source-param".into()),
+            crate::pcg::arena::SourceAnchor::Synthetic,
+        );
+        let source_body = source.add_node(
+            SurfaceNode::Atom("source-body".into()),
+            crate::pcg::arena::SourceAnchor::Synthetic,
+        );
+        let source_lambda = source.add_node(
+            SurfaceNode::Lambda {
+                param: source_param,
+                body: source_body,
+            },
+            crate::pcg::arena::SourceAnchor::Synthetic,
+        );
+        source.mark_as_root(source_lambda);
+
+        linker.merge_pcg(&mut target, &source);
+
+        let (_, SurfaceNode::Lambda { param, body }) = target
+            .nodes
+            .iter()
+            .find(|(_, node)| matches!(node, SurfaceNode::Lambda { .. }))
+            .expect("merged lambda")
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            target.nodes[*param],
+            SurfaceNode::Atom("source-param".into())
+        );
+        assert_eq!(target.nodes[*body], SurfaceNode::Atom("source-body".into()));
+        assert_ne!(*param, source_param);
+        assert_ne!(*body, source_body);
+    }
+
+    #[test]
     fn test_simple_link() {
         // Create temporary directory structure for testing
         let temp_dir = std::env::temp_dir().join("loom_test_linker");

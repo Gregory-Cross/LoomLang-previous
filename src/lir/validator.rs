@@ -604,7 +604,7 @@ mod tests {
     use super::*;
     use crate::compiler::lowering_plan::{PassingMode, RepresentationId};
     use crate::lir::function::{LirBlock, ValueData, ValueOwnership};
-    use crate::lir::inst::{Terminator, TerminatorData};
+    use crate::lir::inst::{Instruction, InstructionData, SwitchArm, Terminator, TerminatorData};
     use crate::lir::module::{OwnershipClass, Representation, RepresentationKind};
     use crate::lir::types::{AbiSignature, ConcreteMorphismSignature, LirType};
     use crate::pcg::arena::SourceAnchor;
@@ -652,6 +652,182 @@ mod tests {
         });
         let bid = func.blocks.push(b);
         func.entry_block = Some(bid);
+        assert!(LirValidator::validate_function(&func).is_ok());
+    }
+
+    fn add_return_block(func: &mut LirFunction) -> crate::lir::ids::BlockId {
+        let mut block = LirBlock::new();
+        block.terminator = Some(TerminatorData {
+            operation: Terminator::Return {
+                values: smallvec::SmallVec::new(),
+            },
+            provenance: SourceAnchor::default(),
+        });
+        func.blocks.push(block)
+    }
+
+    #[test]
+    fn orphan_instruction_is_currently_accepted() {
+        let mut func = create_empty_function();
+        let entry = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        func.instructions.push(InstructionData {
+            operation: Instruction::IConst { value: 7 },
+            results: smallvec::SmallVec::new(),
+            provenance: SourceAnchor::default(),
+        });
+
+        assert!(LirValidator::validate_function(&func).is_ok());
+    }
+
+    #[test]
+    fn instruction_referenced_by_multiple_blocks_is_currently_accepted() {
+        let mut func = create_empty_function();
+        let first = add_return_block(&mut func);
+        let second = add_return_block(&mut func);
+        func.entry_block = Some(first);
+        let instruction = func.instructions.push(InstructionData {
+            operation: Instruction::IConst { value: 7 },
+            results: smallvec::SmallVec::new(),
+            provenance: SourceAnchor::default(),
+        });
+        func.blocks[first].instructions.push(instruction);
+        func.blocks[second].instructions.push(instruction);
+
+        assert!(LirValidator::validate_function(&func).is_ok());
+    }
+
+    #[test]
+    fn malformed_switch_target_is_currently_accepted() {
+        let mut func = create_empty_function();
+        let entry = func.blocks.push(LirBlock::new());
+        func.entry_block = Some(entry);
+        let discriminant = func.values.push(ValueData {
+            representation: RepresentationId::from_u32(1),
+            lir_type: LirType::I64,
+            ownership: ValueOwnership::Trivial,
+            ownership_atom: Default::default(),
+            environment_origin: None,
+            definition: ValueDefinition::BlockParameter {
+                block: entry,
+                index: 0,
+            },
+            provenance: SourceAnchor::default(),
+        });
+        func.blocks[entry].params.push(discriminant);
+        func.blocks[entry].terminator = Some(TerminatorData {
+            operation: Terminator::Switch {
+                discriminant,
+                arms: vec![SwitchArm {
+                    value: 0,
+                    target: crate::lir::ids::BlockId::from_u32(99),
+                    args: smallvec::SmallVec::new(),
+                }],
+                default_target: crate::lir::ids::BlockId::from_u32(100),
+                default_args: smallvec::SmallVec::new(),
+            },
+            provenance: SourceAnchor::default(),
+        });
+
+        assert!(LirValidator::validate_function(&func).is_ok());
+    }
+
+    #[test]
+    fn switch_argument_mismatch_is_currently_accepted() {
+        let mut func = create_empty_function();
+        let entry = func.blocks.push(LirBlock::new());
+        let target = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        let discriminant = func.values.push(ValueData {
+            representation: RepresentationId::from_u32(1),
+            lir_type: LirType::I64,
+            ownership: ValueOwnership::Trivial,
+            ownership_atom: Default::default(),
+            environment_origin: None,
+            definition: ValueDefinition::BlockParameter {
+                block: entry,
+                index: 0,
+            },
+            provenance: SourceAnchor::default(),
+        });
+        let target_parameter = func.values.push(ValueData {
+            representation: RepresentationId::from_u32(1),
+            lir_type: LirType::I64,
+            ownership: ValueOwnership::Trivial,
+            ownership_atom: Default::default(),
+            environment_origin: None,
+            definition: ValueDefinition::BlockParameter {
+                block: target,
+                index: 0,
+            },
+            provenance: SourceAnchor::default(),
+        });
+        func.blocks[entry].params.push(discriminant);
+        func.blocks[target].params.push(target_parameter);
+        func.blocks[entry].terminator = Some(TerminatorData {
+            operation: Terminator::Switch {
+                discriminant,
+                arms: vec![SwitchArm {
+                    value: 0,
+                    target,
+                    args: smallvec::SmallVec::new(),
+                }],
+                default_target: target,
+                default_args: smallvec::SmallVec::new(),
+            },
+            provenance: SourceAnchor::default(),
+        });
+
+        assert!(LirValidator::validate_function(&func).is_ok());
+    }
+
+    #[test]
+    fn same_block_use_before_definition_is_currently_accepted() {
+        let mut func = create_empty_function();
+        let entry = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        let add = func.instructions.push(InstructionData {
+            operation: Instruction::IConst { value: 0 },
+            results: smallvec::SmallVec::new(),
+            provenance: SourceAnchor::default(),
+        });
+        let constant = func.instructions.push(InstructionData {
+            operation: Instruction::IConst { value: 1 },
+            results: smallvec::SmallVec::new(),
+            provenance: SourceAnchor::default(),
+        });
+        let constant_value = func.values.push(ValueData {
+            representation: RepresentationId::from_u32(1),
+            lir_type: LirType::I64,
+            ownership: ValueOwnership::Trivial,
+            ownership_atom: Default::default(),
+            environment_origin: None,
+            definition: ValueDefinition::InstructionResult {
+                instruction: constant,
+                index: 0,
+            },
+            provenance: SourceAnchor::default(),
+        });
+        let add_value = func.values.push(ValueData {
+            representation: RepresentationId::from_u32(1),
+            lir_type: LirType::I64,
+            ownership: ValueOwnership::Trivial,
+            ownership_atom: Default::default(),
+            environment_origin: None,
+            definition: ValueDefinition::InstructionResult {
+                instruction: add,
+                index: 0,
+            },
+            provenance: SourceAnchor::default(),
+        });
+        func.instructions[add].operation = Instruction::IAdd {
+            lhs: constant_value,
+            rhs: constant_value,
+        };
+        func.instructions[add].results.push(add_value);
+        func.instructions[constant].results.push(constant_value);
+        func.blocks[entry].instructions.extend([add, constant]);
+
         assert!(LirValidator::validate_function(&func).is_ok());
     }
 
