@@ -85,6 +85,14 @@ called until evidence validation, signature derivation, and target-bound
 optimization have succeeded. See
 `docs/audits/monocat-typestate-sealing-p2a.md`.
 
+P2A-R later reconciled the golden harness after P2A accidentally replaced its
+controlled concrete late-phase fixtures with the public source pipeline. Ten
+fixtures were underconstrained at that boundary and twelve experienced
+deterministic `StructureId` allocation-order drift. Restoring the layered
+fixture while retaining every sealed P2A transition returned the suite to its
+P0.5 baseline of 24/24 without changing snapshots or production lowering. The
+historical P0 matrix below remains a record of behavior at `8b3e5a6`.
+
 ## Fixtures
 
 Integration fixtures live in `tests/characterization.rs`. Private behavior is

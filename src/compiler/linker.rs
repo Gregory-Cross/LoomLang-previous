@@ -825,25 +825,49 @@ mod tests {
     }
 
     #[test]
-    fn public_linker_rejects_ambiguous_identity_signature() {
-        let temp_dir =
-            std::env::temp_dir().join(format!("loom_test_public_ambiguous_{}", std::process::id()));
+    fn public_linker_rejects_underconstrained_source_signatures() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "loom_test_public_underconstrained_{}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&temp_dir);
         fs::create_dir_all(&temp_dir).unwrap();
-        let source_path = temp_dir.join("identity.loom");
-        fs::write(&source_path, "fn{identity, {x}, x}").unwrap();
 
-        let error = match Linker::new().link(source_path.to_str().unwrap()) {
-            Ok(_) => panic!("unannotated identity must not be guessed to be I64"),
-            Err(error) => error,
-        };
+        // Source-level parameterized specialization is not implemented yet.
+        // Until it is, these genuinely underconstrained programs must fail
+        // closed instead of being guessed to use a concrete scalar structure.
+        let cases = [
+            ("identity", "fn{identity, {x}, x}"),
+            ("constant", "fn{constant, {x}, 42}"),
+            ("fst_projection", "fn{fst_projection, {x, y}, x}"),
+            ("snd_projection", "fn{snd_projection, {x, y}, y}"),
+            (
+                "unused_parameter",
+                "fn{unused_parameter, {a, b}, mul{a, a}}",
+            ),
+        ];
+
+        for (name, source) in cases {
+            let source_path = temp_dir.join(format!("{name}.loom"));
+            fs::write(&source_path, source).unwrap();
+
+            let error = match Linker::new().link(source_path.to_str().unwrap()) {
+                Ok(_) => panic!("underconstrained source case {name} must fail closed"),
+                Err(error) => error,
+            };
+
+            let message = format!("{error:#}");
+            assert!(
+                message.contains("Semantic signature derivation failed"),
+                "underconstrained case {name} bypassed the semantic-signature boundary: {message}"
+            );
+            assert!(
+                message.contains("cannot derive an exact semantic type"),
+                "unexpected ambiguity error for {name}: {message}"
+            );
+        }
+
         let _ = fs::remove_dir_all(&temp_dir);
-
-        let message = format!("{error:#}");
-        assert!(
-            message.contains("cannot derive an exact semantic type"),
-            "unexpected ambiguity error: {message}"
-        );
     }
 
     #[test]

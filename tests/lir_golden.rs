@@ -5,7 +5,32 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
+use Loom::compiler::categorical_egraph::{
+    CategoricalEGraphConfig, EGraphOptimizationDisposition, optimize_categorical_module_for_target,
+};
+use Loom::compiler::mono_cat_phase::{EvidenceErasedMonoCatProgram, MonomorphizedMonoCatProgram};
+use Loom::compiler::representation_classifier::{
+    RepresentationClassifier, TargetSignedMonoCatProgram,
+};
+use Loom::compiler::ssa_lowerer::SSALowerer;
 use Loom::lir::interpreter::{EnvironmentHandle, Interpreter, OwnershipEvent, RuntimeValue};
+use Loom::lir::types::ConcreteMorphismSignature;
+use Loom::pcg::ids::StructureId;
+use Loom::pcg::module::DefinitionKind;
+use Loom::pcg::mono_cat_node::MonoCatNode;
+use Loom::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
+
+pub struct TestStructureFixture {
+    pub graph: StructureGraph,
+    pub unit: StructureId,
+    pub machine_i64: StructureId,
+    pub closure: StructureId,
+    pub closure_and_i64: StructureId,
+    pub closure_and_two_i64: StructureId,
+    pub closure_and_closure: StructureId,
+    pub pair_i64_i64: StructureId,
+    pub tuple_i64_i64_i64: StructureId,
+}
 
 fn replace_golden(path: &Path, contents: &str) {
     let temporary = path.with_extension(format!("lir.tmp.{}", std::process::id()));
@@ -110,13 +135,131 @@ fn call_unary_closure(
         .into_vec()
 }
 
+impl TestStructureFixture {
+    pub fn new() -> Self {
+        let mut graph = StructureGraph::new();
+        let unit = graph.nodes.push(ConcreteStructure::Unit);
+        let machine_i64 = graph
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        let closure = graph.nodes.push(ConcreteStructure::Closure);
+        let closure_and_i64 = graph.nodes.push(ConcreteStructure::Product {
+            fields: smallvec::smallvec![closure, machine_i64],
+        });
+        let closure_and_closure = graph.nodes.push(ConcreteStructure::Product {
+            fields: smallvec::smallvec![closure, closure],
+        });
+        let pair_i64_i64 = graph.nodes.push(ConcreteStructure::Product {
+            fields: smallvec::smallvec![machine_i64, machine_i64],
+        });
+        let tuple_i64_i64_i64 = graph.nodes.push(ConcreteStructure::Product {
+            fields: smallvec::smallvec![machine_i64, machine_i64, machine_i64],
+        });
+        let closure_and_two_i64 = graph.nodes.push(ConcreteStructure::Product {
+            fields: smallvec::smallvec![closure, machine_i64, machine_i64],
+        });
+
+        Self {
+            graph,
+            unit,
+            machine_i64,
+            closure,
+            closure_and_i64,
+            closure_and_two_i64,
+            closure_and_closure,
+            pair_i64_i64,
+            tuple_i64_i64_i64,
+        }
+    }
+}
+
 fn assert_lir_golden(case: &str) {
     let loom_file = format!("tests/fixtures/lir/{}.loom", case);
     let lir_file = format!("tests/fixtures/lir/{}.lir", case);
 
-    let module = Linker::new()
-        .link(&loom_file)
-        .unwrap_or_else(|e| panic!("Failed to compile {case}: {e:?}"));
+    let initial = Linker::new()
+        .link_unclassified(&loom_file)
+        .unwrap_or_else(|e| panic!("Failed to elaborate {case}: {e:?}"));
+    let mut module = initial.module().clone();
+    let fixture = TestStructureFixture::new();
+
+    // Golden fixtures deliberately instantiate pre-monomorphic source programs
+    // at the earliest public MonoCat boundary. This keeps the suite focused on
+    // concrete classification and LIR while still crossing every sealed P2A
+    // transition.
+    let definition_ids = module.definitions.keys().collect::<Vec<_>>();
+    for definition_id in definition_ids {
+        let definition = &module.definitions[definition_id];
+        let iterate_state_source = match module.graph.get_node(definition.root) {
+            Some(MonoCatNode::CatIterate { .. }) => match case {
+                "iterate_countdown" => Some(fixture.closure_and_i64),
+                "iterate_factorial" | "iterate_gcd" => Some(fixture.closure_and_two_i64),
+                _ => None,
+            },
+            _ => None,
+        };
+        let returns_closure = matches!(
+            module.graph.get_node(definition.root),
+            Some(MonoCatNode::CatCurry { .. } | MonoCatNode::CatFix { .. })
+        );
+        let accepts_callable = match module.graph.get_node(definition.root) {
+            Some(MonoCatNode::CatCurry { func, .. }) => {
+                match module.graph.get_node(module.definitions[*func].root) {
+                    Some(MonoCatNode::CatEval { closure, .. }) => !matches!(
+                        module.graph.get_node(*closure),
+                        Some(MonoCatNode::CatConstant(_))
+                    ),
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+        let signature = ConcreteMorphismSignature {
+            source: iterate_state_source.unwrap_or_else(|| match definition.kind {
+                DefinitionKind::GlobalInitializer => fixture.unit,
+                DefinitionKind::Closure if accepts_callable => fixture.closure_and_closure,
+                DefinitionKind::Closure => fixture.closure_and_i64,
+                DefinitionKind::Function => match definition.user_parameter_count {
+                    0 => fixture.unit,
+                    1 => fixture.machine_i64,
+                    2 => fixture.pair_i64_i64,
+                    3 => fixture.tuple_i64_i64_i64,
+                    count => panic!("unsupported fixture function arity {count}"),
+                },
+            }),
+            target: if returns_closure {
+                fixture.closure
+            } else {
+                fixture.machine_i64
+            },
+        };
+        module.definitions[definition_id].signature = Some(signature);
+    }
+
+    let monomorphized = MonomorphizedMonoCatProgram::from_parts(module, fixture.graph);
+    let evidence_erased = EvidenceErasedMonoCatProgram::validate(monomorphized)
+        .unwrap_or_else(|error| panic!("Evidence boundary failed for {case}: {error:?}"));
+    let semantically_typed = Loom::compiler::semantic_signature::derive(evidence_erased)
+        .unwrap_or_else(|error| panic!("Signature derivation failed for {case}: {error:?}"));
+    let optimized = optimize_categorical_module_for_target(
+        semantically_typed,
+        Loom::compiler::target_layout::SelectedTarget::bootstrap_host(),
+        &CategoricalEGraphConfig {
+            enabled: false,
+            ..CategoricalEGraphConfig::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("Optimization boundary failed for {case}: {error:?}"));
+    assert_eq!(
+        optimized.optimization_reports().disposition(),
+        EGraphOptimizationDisposition::DisabledPassThrough
+    );
+    let signed = TargetSignedMonoCatProgram::validate(optimized)
+        .unwrap_or_else(|error| panic!("Signing failed for {case}: {error:?}"));
+    let lowerable = RepresentationClassifier::classify(signed)
+        .unwrap_or_else(|error| panic!("Classification failed for {case}: {error:?}"));
+    let module = SSALowerer::lower(lowerable)
+        .unwrap_or_else(|error| panic!("Lowering failed for {case}: {error:?}"));
 
     let textual_lir = LirPrinter::print(&module);
     let repeated_textual_lir = LirPrinter::print(&module);

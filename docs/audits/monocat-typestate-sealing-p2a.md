@@ -124,26 +124,57 @@ emission. Those remain P2B or later milestones.
 
 ## Validation
 
-The final command outcomes are recorded after execution:
+### P2A-R golden reconciliation
+
+P2A changed `tests/lir_golden.rs` from its controlled concrete late-phase
+fixture boundary to the public source pipeline. That change conflated two
+different contracts. Ten fixtures are intentionally underconstrained at the
+current source-language boundary and therefore failed closed during semantic
+signature derivation. The other twelve reached lowering but acquired different
+`StructureId` ordinals because the controlled fixture's deterministic concrete
+structure allocation order had been removed.
+
+P2A-R restores the layered golden boundary without restoring a raw phase
+bypass. Each fixture supplies its controlled concrete definition constraints,
+then crosses the sealed evidence-free, semantic-typing, target-bound optimizer,
+target-signing, representation-classification, and SSA-lowering transitions.
+The snapshots and production lowering are unchanged. Separate table-driven
+source tests assert that representative identity, constant, projection, and
+unused-parameter programs remain fail-closed until parameterized source
+specialization exists.
+
+The CRLF/LF comparator defect was already repaired by P0.5. It was not the
+cause of the P2A failures.
+
+The final command outcomes are recorded after P2A-R execution:
 
 | Command | Result |
 |---|---|
 | `cargo fmt --all -- --check` | Passed |
 | `cargo test --lib` | Passed: 204 tests |
-| `cargo test --all-targets` | Library and characterization targets passed; the documented 22 stale `lir_golden` fixtures failed |
-| `cargo test --features categorical-egraph-pilot` | Feature library passed: 253 tests; characterization passed: 5 tests; the same 22 `lir_golden` fixtures failed |
-| `cargo test --features heap-vector-pilot` | Feature library passed: 437 tests; the same 22 `lir_golden` fixtures failed |
-| `cargo test --all-features` | Feature library passed: 597 tests; characterization passed: 5 tests; the same 22 `lir_golden` fixtures failed |
+| `cargo test --test characterization` | Passed: 5 tests |
+| `cargo test --test lir_golden -- --test-threads=1` | Passed: 24 tests |
+| `cargo test --test native_jit -- --test-threads=1` | Passed: 64 tests |
+| `cargo test --all-targets` | Passed: library 204, characterization 5, golden 24, native JIT 64, negative ABI 2, smoke 3 |
+| `cargo test --features categorical-egraph-pilot` | Passed: library 253, characterization 5, golden 24, native JIT 65, negative ABI 2, smoke 3, doctests 4 |
+| `cargo test --features heap-vector-pilot` | Passed: library 437, characterization 5, golden 24, native JIT 65, negative ABI 2, smoke 3, vector map 5, doctests 4 |
+| `cargo test --all-features` | Passed: library 597, characterization 5, golden 24, native JIT 66, negative ABI 2, smoke 3, vector map 5, doctests 4 |
 | `cargo xtask spec-check manifest` | Passed |
 | `git diff --check` | Passed |
 
-The full commands were executed rather than replaced by check-only builds. The
-22 golden failures are the pre-existing snapshot drift recorded by the P0
-characterization audit. Some fixtures now fail earlier because the honest
-semantic-signature authority rejects unconstrained polymorphic programs; the
-remaining fixtures differ in generated structure ordinals. P2A does not update
-golden authority or fabricate signatures to force those unrelated snapshots
-green.
+The original P2A report incorrectly classified its 22 failures as accepted
+pre-existing snapshot drift. P0.5 had already established a green 24-test
+golden baseline. P2A-R identifies and repairs the test-layer regression while
+preserving the honest fail-closed public source boundary.
+
+The full matrix also exposed two negative-ABI fixtures that P2A had moved onto
+the wrong phase contract. An incompatible concrete signature now asserts
+rejection at semantic derivation instead of expecting later lowering success.
+The deliberately recursive physical structure now enters the classifier
+through its public transactional structure-classification boundary and asserts
+`RecursiveStructure`; it is not first passed through semantic derivation, whose
+contract is unrelated to that physical-cycle fixture. These are test-only
+corrections and do not change production compiler behavior.
 
 During the matrix, the new fixture boundary exposed one old optimizer unit test
 that deliberately supplied a missing `StructureGraph` to provoke a downstream

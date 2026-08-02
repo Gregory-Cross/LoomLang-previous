@@ -103,3 +103,18 @@ Six failures reject legacy two-component callable fixtures now classified as
 the published schema authority required by hardened preflight. These are
 classified as suspected stale fixtures or compiler/test-contract defects. The
 directive prohibits repairing them in this checkpoint.
+
+## Later history: P2A and P2A-R
+
+P2A temporarily changed the LIR golden harness from controlled concrete
+late-phase fixtures to the public source pipeline. This produced 22 failures,
+but they were not a recurrence of the CRLF/LF defect repaired here: ten
+fixtures correctly failed closed as underconstrained source programs, while
+twelve compiled with different `StructureId` ordinals after the controlled
+structure-allocation fixture was removed.
+
+P2A-R restored the layered fixture boundary and routed every fixture through
+the sealed P2A transitions. No `.lir` snapshot and no production lowering
+behavior changed. The focused golden suite again passes 24/24. Representative
+underconstrained source programs are covered separately and remain structured
+semantic-signature errors.
