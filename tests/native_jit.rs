@@ -66,7 +66,17 @@ fn lower(case: &str) -> Loom::lir::LirModule {
     Linker::new().link(&path).unwrap()
 }
 
-fn lower_fixture(module: MonoCatModule, structures: StructureGraph) -> Loom::lir::LirModule {
+fn lower_fixture(mut module: MonoCatModule, structures: StructureGraph) -> Loom::lir::LirModule {
+    for definition in module.definitions.values() {
+        if module
+            .node_signatures
+            .get(definition.root)
+            .and_then(Option::as_ref)
+            .is_none()
+        {
+            module.node_signatures[definition.root] = definition.signature.clone();
+        }
+    }
     let monomorphized =
         Loom::compiler::mono_cat_phase::MonomorphizedMonoCatProgram::from_parts(module, structures);
     let erased =
@@ -235,6 +245,7 @@ fn categorical_egraph_differential_fixture(
         expected.push((definition, result));
     }
 
+    let selected_target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host();
     for (definition, result) in &expected {
         assert_eq!(
             interpret_mono_cat_region(
@@ -244,6 +255,7 @@ fn categorical_egraph_differential_fixture(
                     Box::new(Loom::egraph::typed_pilot::PilotValue::I64(5)),
                     Box::new(Loom::egraph::typed_pilot::PilotValue::I64(7)),
                 ),
+                &selected_target,
             )
             .unwrap(),
             Loom::egraph::typed_pilot::PilotValue::I64(*result)
@@ -269,12 +281,8 @@ fn categorical_egraph_differential_fixture(
         Loom::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
             .unwrap();
     let typed = Loom::compiler::semantic_signature::validate_existing(erased).unwrap();
-    let optimized = optimize_categorical_module_for_target(
-        typed,
-        Loom::compiler::target_layout::SelectedTarget::bootstrap_host(),
-        &config,
-    )
-    .unwrap();
+    let optimized =
+        optimize_categorical_module_for_target(typed, selected_target, &config).unwrap();
     if optimize {
         for (definition, _) in &expected {
             let report = optimized.optimization_reports().functions()[*definition]
@@ -294,6 +302,7 @@ fn categorical_egraph_differential_fixture(
                     Box::new(Loom::egraph::typed_pilot::PilotValue::I64(5)),
                     Box::new(Loom::egraph::typed_pilot::PilotValue::I64(7)),
                 ),
+                optimized.selected_target(),
             )
             .unwrap(),
             Loom::egraph::typed_pilot::PilotValue::I64(*result)

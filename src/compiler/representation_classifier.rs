@@ -1301,9 +1301,19 @@ mod sum_layout_tests {
     use crate::pcg::mono_cat_node::MonoCatNode;
 
     fn classify_fixture(
-        module: MonoCatModule,
+        mut module: MonoCatModule,
         structures: StructureGraph,
     ) -> LowerableMonoCatModule {
+        for definition in module.definitions.values() {
+            if module
+                .node_signatures
+                .get(definition.root)
+                .and_then(Option::as_ref)
+                .is_none()
+            {
+                module.node_signatures[definition.root] = definition.signature.clone();
+            }
+        }
         let monomorphized =
             crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram::from_parts(
                 module, structures,

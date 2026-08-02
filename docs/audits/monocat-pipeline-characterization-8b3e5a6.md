@@ -125,11 +125,16 @@ full matrix.
 | `cargo test --features heap-vector-pilot` | 416 unit and 5 characterization tests passed; same 22 stale `lir_golden` snapshots failed |
 | `cargo test --all-features` | 576 unit and 5 characterization tests passed; same 22 stale `lir_golden` snapshots failed |
 
-The 22 failures are byte-for-byte LIR golden-output drift introduced before
-P0 by the completed backend/vector hardening series. P0 does not update those
-snapshots or alter production lowering merely to make the matrix green. The
-failing fixtures are the existing identity, constant, composition, projection,
-fanout, forward-call, iteration, lambda, closure, and sum-case golden cases.
+**P0.5 correction:** subsequent deterministic double-printing, interpreter
+validation, and line-ending-normalized comparison proved that these 22 P0
+failures were CRLF/LF comparator failures, not LIR semantic drift. The table
+above is preserved as the observation reported at P0, but its original
+classification is superseded by P0.5.
+
+At P0 these failures were incorrectly classified as byte-for-byte LIR
+golden-output drift introduced before P0. P0 did not update those snapshots or
+alter production lowering. P0.5 later established the corrected green 24-test
+baseline.
 
 ## Pre-existing warnings and state
 

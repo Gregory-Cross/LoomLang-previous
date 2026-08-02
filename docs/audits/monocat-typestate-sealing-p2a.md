@@ -75,6 +75,11 @@ nodes that the current derivation contract intentionally omits. Missing or
 inconsistent fixture data returns a structured
 `ExistingSemanticSignatureError`.
 
+P2A.1 completes this boundary with an exhaustive per-`MonoCatNode` signature
+disposition, exact definition-root agreement, cycle-safe helper/callee
+traversal, callable-table cross-checks, and focused structured-error crucibles.
+See `docs/audits/semantic-fixture-and-target-authority-p2a1.md`.
+
 ## Target locking and optimization reports
 
 The optimization boundary consumes the semantically typed artifact and one
@@ -86,6 +91,13 @@ the exact target from the optimized artifact. Representation classification
 inherits it again. Optimization reports survive both signing and
 classification and remain available on the lowerable artifact; a disabled
 phase therefore cannot become an invisible shortcut.
+
+P2A.1 additionally removes the remaining hidden host substitution from
+target-bound primitive evaluation and requires the standalone region
+interpreter helper to receive an explicit `SelectedTarget`. Synthetic equal-
+layout targets with distinct identities now prove that optimization context,
+candidate fingerprints, disabled pass-through, and signing all preserve exact
+target authority.
 
 ## Public driver sequence
 

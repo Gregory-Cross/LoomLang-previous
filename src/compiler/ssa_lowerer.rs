@@ -3950,9 +3950,19 @@ mod tests {
     }
 
     fn classify_existing_fixture(
-        module: MonoCatModule,
+        mut module: MonoCatModule,
         structures: StructureGraph,
     ) -> crate::compiler::representation_classifier::LowerableMonoCatModule {
+        for definition in module.definitions.values() {
+            if module
+                .node_signatures
+                .get(definition.root)
+                .and_then(Option::as_ref)
+                .is_none()
+            {
+                module.node_signatures[definition.root] = definition.signature.clone();
+            }
+        }
         let monomorphized =
             crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram::from_parts(
                 module, structures,
@@ -4366,7 +4376,50 @@ mod tests {
                 fields: std::iter::repeat_n(i64_structure, count).collect(),
             }),
         };
+        let sum_structure = structures.nodes.push(ConcreteStructure::Sum {
+            variants: smallvec::smallvec![i64_structure, source],
+        });
         let mut module = MonoCatModule::new(graph);
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let source_object = match source_components {
+            0 => module
+                .callable_signatures
+                .objects
+                .push(SemanticObject::Unit),
+            1 => i64_object,
+            count => module
+                .callable_signatures
+                .objects
+                .push(SemanticObject::Product(
+                    std::iter::repeat_n(i64_object, count).collect(),
+                )),
+        };
+        let sum_object =
+            module
+                .callable_signatures
+                .objects
+                .push(SemanticObject::Sum(smallvec::smallvec![
+                    i64_object,
+                    source_object
+                ]));
+        for (node, value) in module.graph.nodes.iter() {
+            let input = match value {
+                MonoCatNode::CatInl => Some((i64_structure, i64_object)),
+                MonoCatNode::CatInr => Some((source, source_object)),
+                _ => None,
+            };
+            if let Some((concrete_source, semantic_source)) = input {
+                module.node_signatures[node] = Some(crate::lir::types::ConcreteMorphismSignature {
+                    source: concrete_source,
+                    target: sum_structure,
+                });
+                module.node_semantic_signatures[node] =
+                    Some(crate::pcg::callable_signature::SemanticMorphismSignature {
+                        source: semantic_source,
+                        target: sum_object,
+                    });
+            }
+        }
         module.definitions.push(MonoCatDefinition {
             name: "main".into(),
             kind: DefinitionKind::Function,

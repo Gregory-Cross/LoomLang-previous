@@ -492,7 +492,6 @@ fn optimize_enabled(
     use crate::compiler::primitive_semantics::{
         FloatSemantics, IntegerSemantics, PrimitiveEvaluationContext,
     };
-    use crate::compiler::target_layout::SelectedTarget;
     use crate::egraph::typed_pilot::{
         OptimizationEvidenceContext, RewriteCertificateChecker, TypedEGraphPilot,
     };
@@ -509,10 +508,15 @@ fn optimize_enabled(
         config.traversal_execution_contract,
     )
     .map_err(|error| EGraphIntegrationError::Internal(error.to_string()))?;
+    let exact_planning = planning.ok_or_else(|| {
+        EGraphIntegrationError::Internal(
+            "target-bound optimization requires an exact physical planning context".into(),
+        )
+    })?;
     let pilot = TypedEGraphPilot {
         limits: config.limits,
         constants: PrimitiveEvaluationContext {
-            target: SelectedTarget::bootstrap_host().compact_fingerprint(),
+            target: exact_planning.target.compact_fingerprint(),
             integer_semantics: IntegerSemantics::WrappingI64,
             float_semantics: FloatSemantics::Unsupported,
         },
@@ -2438,18 +2442,18 @@ pub fn interpret_mono_cat_region(
     module: &MonoCatModule,
     root: MonoCatId,
     input: crate::egraph::typed_pilot::PilotValue,
+    selected_target: &crate::compiler::target_layout::SelectedTarget,
 ) -> Result<crate::egraph::typed_pilot::PilotValue, EGraphIntegrationError> {
     use crate::compiler::primitive_semantics::{
         FloatSemantics, IntegerSemantics, PrimitiveEvaluationContext,
     };
-    use crate::compiler::target_layout::SelectedTarget;
     let region = convert_region(module, root)
         .map_err(|reason| EGraphIntegrationError::Internal(format!("{reason:?}")))?;
     crate::egraph::typed_pilot::interpret_region(
         &region.root,
         input,
         &PrimitiveEvaluationContext {
-            target: SelectedTarget::bootstrap_host().compact_fingerprint(),
+            target: selected_target.compact_fingerprint(),
             integer_semantics: IntegerSemantics::WrappingI64,
             float_semantics: FloatSemantics::Unsupported,
         },
@@ -3067,12 +3071,111 @@ mod tests {
     }
 
     #[test]
+    fn exact_selected_target_survives_disabled_enabled_and_signing_boundaries() {
+        use crate::compiler::target_layout::{
+            NativeCallingConvention, TargetDataLayout, TargetTriple,
+        };
+
+        let layout = TargetDataLayout::bootstrap_64();
+        let target_a = SelectedTarget::new(
+            TargetTriple("p2a1-target-a".into()),
+            layout.clone(),
+            NativeCallingConvention::SystemV,
+        )
+        .unwrap();
+        let target_b = SelectedTarget::new(
+            TargetTriple("p2a1-target-b".into()),
+            layout,
+            NativeCallingConvention::SystemV,
+        )
+        .unwrap();
+        assert_eq!(target_a.layout(), target_b.layout());
+        assert_ne!(target_a.native_identity(), target_b.native_identity());
+        assert_ne!(
+            target_a.compact_fingerprint(),
+            target_b.compact_fingerprint()
+        );
+
+        let (module, _, _) = reducible_module();
+        let disabled = optimize_fixture_for_target(
+            module,
+            reducible_structures(),
+            target_a.clone(),
+            &CategoricalEGraphConfig {
+                enabled: false,
+                ..CategoricalEGraphConfig::default()
+            },
+        );
+        assert_eq!(disabled.selected_target(), &target_a);
+        assert_eq!(
+            disabled.optimization_reports().disposition(),
+            EGraphOptimizationDisposition::DisabledPassThrough
+        );
+        let signed =
+            crate::compiler::representation_classifier::TargetSignedMonoCatProgram::validate(
+                disabled,
+            )
+            .unwrap();
+        assert_eq!(signed.selected_target(), &target_a);
+
+        let (module_a, definition_a, _) = reducible_module();
+        let enabled_a = optimize_fixture_for_target(
+            module_a,
+            reducible_structures(),
+            target_a.clone(),
+            &CategoricalEGraphConfig::default(),
+        );
+        let (module_b, definition_b, _) = reducible_module();
+        let enabled_b = optimize_fixture_for_target(
+            module_b,
+            reducible_structures(),
+            target_b.clone(),
+            &CategoricalEGraphConfig::default(),
+        );
+        assert_eq!(enabled_a.selected_target(), &target_a);
+        assert_eq!(enabled_b.selected_target(), &target_b);
+        let fingerprint_a = enabled_a.optimization_reports().functions()[definition_a]
+            .as_ref()
+            .and_then(|report| report.regions.first())
+            .and_then(|region| region.selected_candidate_fingerprint.as_ref())
+            .expect("enabled target A must report a selected candidate");
+        let fingerprint_b = enabled_b.optimization_reports().functions()[definition_b]
+            .as_ref()
+            .and_then(|report| report.regions.first())
+            .and_then(|region| region.selected_candidate_fingerprint.as_ref())
+            .expect("enabled target B must report a selected candidate");
+        assert_ne!(fingerprint_a, fingerprint_b);
+    }
+
+    #[test]
     fn recursion_and_dynamic_application_delimit_regions() {
         let (mut module, definition, _) = reducible_module();
+        let definition_signature = module.definitions[definition].signature.clone().unwrap();
         let fix = module.graph.add_node(
             MonoCatNode::CatFix { func: definition },
             SourceAnchor::Synthetic,
         );
+        module.node_signatures[fix] = Some(definition_signature);
+        let i64_object = module
+            .callable_signatures
+            .objects
+            .push(crate::pcg::callable_signature::SemanticObject::I64);
+        let pair_object = module.callable_signatures.objects.push(
+            crate::pcg::callable_signature::SemanticObject::Product(smallvec::smallvec![
+                i64_object, i64_object
+            ]),
+        );
+        let callable = module.callable_signatures.declare(
+            crate::pcg::callable_signature::CallableEntrySignature {
+                domain: pair_object,
+                codomain: i64_object,
+                parameter_ownership: crate::pcg::callable_signature::OwnershipConvention::Consumed,
+                result_ownership: crate::pcg::callable_signature::OwnershipConvention::Produced,
+                effects: module.callable_signatures.pure_effects,
+            },
+        );
+        module.callable_signatures.by_definition[definition] = Some(callable);
+        module.callable_signatures.outputs_by_definition[definition] = Some(i64_object);
         module.definitions[definition].root = fix;
         let original_count = module.graph.node_count();
         let optimized = optimize_fixture(

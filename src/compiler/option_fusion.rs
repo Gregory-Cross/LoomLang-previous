@@ -1209,6 +1209,7 @@ mod tests {
 
     #[test]
     fn exact_option_fusion_preserves_some_none_and_order() {
+        let selected_target = crate::compiler::target_layout::SelectedTarget::bootstrap_host();
         for (fixture, input, expected) in [
             (
                 fixture(true),
@@ -1252,13 +1253,17 @@ mod tests {
                     &fixture.module,
                     fixture.plan.root,
                     input.clone(),
+                    &selected_target,
                 )
                 .unwrap(),
                 expected
             );
             assert_eq!(
                 crate::compiler::categorical_egraph::interpret_mono_cat_region(
-                    &fused, fused_root, input,
+                    &fused,
+                    fused_root,
+                    input,
+                    &selected_target,
                 )
                 .unwrap(),
                 expected
@@ -1499,12 +1504,14 @@ mod tests {
                     &original_module,
                     original_module.definitions[fixture.definition].root,
                     input.clone(),
+                    optimized.selected_target(),
                 )
                 .unwrap(),
                 crate::compiler::categorical_egraph::interpret_mono_cat_region(
                     optimized.module(),
                     optimized.module().definitions[fixture.definition].root,
                     input,
+                    optimized.selected_target(),
                 )
                 .unwrap()
             );
@@ -1716,12 +1723,14 @@ mod tests {
                 &original,
                 original.definitions[fixture.definition].root,
                 PilotValue::Unit,
+                optimized.selected_target(),
             )
             .unwrap(),
             crate::compiler::categorical_egraph::interpret_mono_cat_region(
                 optimized.module(),
                 optimized.module().definitions[fixture.definition].root,
                 PilotValue::Unit,
+                optimized.selected_target(),
             )
             .unwrap(),
         );
@@ -1805,6 +1814,7 @@ mod tests {
                     optimized.module(),
                     optimized.module().definitions[selected_fixture.definition].root,
                     PilotValue::Unit,
+                    optimized.selected_target(),
                 )
                 .unwrap(),
                 PilotValue::I64(12)
