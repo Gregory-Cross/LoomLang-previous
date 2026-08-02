@@ -71,7 +71,19 @@ longer emits `StructureId(0) -> StructureId(0)` through `dummy_sig()`, and
 monomorphization no longer unwraps or copies those placeholders into helper
 definitions. Concrete signatures are now absent until
 `semantic_signature::derive` establishes them on `MonoCatModule`. The raw
-signing typestate bypass remains a separately characterized P2 concern.
+signing typestate bypass was subsequently repaired by P2A.
+
+P2A seals the five currently implemented MonoCat transitions. The module and
+its `StructureGraph` now move together through private-field, consuming
+typestates; evidence-free validation precedes semantic signature derivation;
+optimization always produces an explicit target-bound result, including its
+disabled pass-through path; and target signing inherits that exact target
+without a second caller-supplied argument. The historical **Raw empty MonoCat
+module - direct signing succeeds** observation is therefore repaired: raw
+packaging establishes only the monomorphized state, and signing cannot be
+called until evidence validation, signature derivation, and target-bound
+optimization have succeeded. See
+`docs/audits/monocat-typestate-sealing-p2a.md`.
 
 ## Fixtures
 

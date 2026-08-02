@@ -3881,9 +3881,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compiler::representation_classifier::{
-        RepresentationClassifier, UnclassifiedMonoCatModule,
-    };
+    use crate::compiler::representation_classifier::RepresentationClassifier;
     use crate::lir::interpreter::{Interpreter, OwnershipEvent, RuntimeValue};
     use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
     use crate::pcg::callable_signature::{
@@ -3919,6 +3917,66 @@ mod tests {
         module.callable_signatures.by_definition[definition] = Some(signature);
         module.callable_signatures.outputs_by_definition[definition] = Some(i64_object);
         signature
+    }
+
+    fn classify_fixture(
+        module: MonoCatModule,
+        structures: StructureGraph,
+    ) -> crate::compiler::representation_classifier::LowerableMonoCatModule {
+        let monomorphized =
+            crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram::from_parts(
+                module, structures,
+            );
+        let erased =
+            crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
+                .unwrap();
+        let typed = crate::compiler::semantic_signature::derive(erased).unwrap();
+        let optimized =
+            crate::compiler::categorical_egraph::optimize_categorical_module_for_target(
+                typed,
+                crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+                &crate::compiler::categorical_egraph::CategoricalEGraphConfig {
+                    enabled: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let signed =
+            crate::compiler::representation_classifier::TargetSignedMonoCatProgram::validate(
+                optimized,
+            )
+            .unwrap();
+        RepresentationClassifier::classify(signed).unwrap()
+    }
+
+    fn classify_existing_fixture(
+        module: MonoCatModule,
+        structures: StructureGraph,
+    ) -> crate::compiler::representation_classifier::LowerableMonoCatModule {
+        let monomorphized =
+            crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram::from_parts(
+                module, structures,
+            );
+        let erased =
+            crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
+                .unwrap();
+        let typed = crate::compiler::semantic_signature::validate_existing(erased).unwrap();
+        let optimized =
+            crate::compiler::categorical_egraph::optimize_categorical_module_for_target(
+                typed,
+                crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+                &crate::compiler::categorical_egraph::CategoricalEGraphConfig {
+                    enabled: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let signed =
+            crate::compiler::representation_classifier::TargetSignedMonoCatProgram::validate(
+                optimized,
+            )
+            .unwrap();
+        RepresentationClassifier::classify(signed).unwrap()
     }
 
     #[test]
@@ -3993,10 +4051,7 @@ mod tests {
             .push(SemanticObject::Callable(callable_signature));
         module.callable_signatures.outputs_by_definition[caller] = Some(callable_output);
 
-        let signed = UnclassifiedMonoCatModule { module, structures }
-            .into_signed()
-            .unwrap();
-        let mut mono = RepresentationClassifier::classify(signed).unwrap();
+        let mut mono = classify_fixture(module, structures);
         let component_representations = [
             mono.representations.builtins.machine_i64,
             mono.representations.builtins.boolean,
@@ -4290,13 +4345,7 @@ mod tests {
             provenance: SourceAnchor::default(),
         });
 
-        crate::compiler::semantic_signature::derive(&mut module, &mut structures)
-            .expect("test semantic signatures should derive");
-        let signed = UnclassifiedMonoCatModule { module, structures }
-            .into_signed()
-            .expect("test module should be signed");
-        let lowerable =
-            RepresentationClassifier::classify(signed).expect("test module should classify");
+        let lowerable = classify_fixture(module, structures);
         SSALowerer::lower(lowerable).expect("test module should lower")
     }
 
@@ -4329,11 +4378,7 @@ mod tests {
             }),
             provenance: SourceAnchor::default(),
         });
-        let signed = UnclassifiedMonoCatModule { module, structures }
-            .into_signed()
-            .expect("test module should be signed");
-        let lowerable =
-            RepresentationClassifier::classify(signed).expect("test module should classify");
+        let lowerable = classify_existing_fixture(module, structures);
         SSALowerer::lower(lowerable)
     }
 
@@ -4395,10 +4440,7 @@ mod tests {
         module.callable_signatures.by_definition[definition] = Some(function_signature);
         module.callable_signatures.outputs_by_definition[definition] = Some(pair_object);
 
-        let signed = UnclassifiedMonoCatModule { module, structures }
-            .into_signed()
-            .unwrap();
-        let classified = RepresentationClassifier::classify(signed).unwrap();
+        let classified = classify_existing_fixture(module, structures);
         let mut lir = match SSALowerer::lower(classified) {
             Err(error) => {
                 assert!(
@@ -4806,12 +4848,7 @@ mod tests {
                 source: sum_object,
                 target: sum_object,
             });
-        let classified = RepresentationClassifier::classify(
-            UnclassifiedMonoCatModule { module, structures }
-                .into_signed()
-                .unwrap(),
-        )
-        .unwrap();
+        let classified = classify_existing_fixture(module, structures);
         let mut lir = LirModule::with_selected_target(classified.selected_target.clone());
         lir.representations = classified.representations.clone();
         lir.callable_signatures = classified.module.callable_signatures.clone();
@@ -5077,10 +5114,7 @@ mod tests {
             provenance: SourceAnchor::default(),
         });
 
-        let signed = UnclassifiedMonoCatModule { module, structures }
-            .into_signed()
-            .unwrap();
-        let lowerable = RepresentationClassifier::classify(signed).unwrap();
+        let lowerable = classify_existing_fixture(module, structures);
         let error = SSALowerer::lower(lowerable)
             .err()
             .expect("wrong component type must be rejected");
@@ -5151,10 +5185,7 @@ mod tests {
             provenance: SourceAnchor::default(),
         });
 
-        let signed = UnclassifiedMonoCatModule { module, structures }
-            .into_signed()
-            .unwrap();
-        let lowerable = RepresentationClassifier::classify(signed).unwrap();
+        let lowerable = classify_existing_fixture(module, structures);
         let error = SSALowerer::lower(lowerable)
             .err()
             .expect("wrong indirect-call arity must be rejected");
@@ -5253,10 +5284,7 @@ mod tests {
             provenance: SourceAnchor::default(),
         });
 
-        let signed = UnclassifiedMonoCatModule { module, structures }
-            .into_signed()
-            .unwrap();
-        let lowerable = RepresentationClassifier::classify(signed).unwrap();
+        let lowerable = classify_existing_fixture(module, structures);
         let error = SSALowerer::lower(lowerable)
             .err()
             .expect("wrong indirect-call physical type must be rejected");
@@ -5360,10 +5388,7 @@ mod tests {
             provenance: SourceAnchor::default(),
         });
 
-        let signed = UnclassifiedMonoCatModule { module, structures }
-            .into_signed()
-            .unwrap();
-        let lowerable = RepresentationClassifier::classify(signed).unwrap();
+        let lowerable = classify_existing_fixture(module, structures);
         let lir = SSALowerer::lower(lowerable).unwrap();
         crate::lir::validator::LirValidator::validate(&lir).unwrap();
 
@@ -5538,10 +5563,7 @@ mod tests {
         });
         module.callable_signatures.outputs_by_definition[caller] = Some(returned_callable);
 
-        let signed = UnclassifiedMonoCatModule { module, structures }
-            .into_signed()
-            .unwrap();
-        let lowerable = RepresentationClassifier::classify(signed).unwrap();
+        let lowerable = classify_existing_fixture(module, structures);
         assert_eq!(
             lowerable.closure_planning.plans
                 [lowerable.closure_planning.plan_by_node[direct_site].unwrap()]

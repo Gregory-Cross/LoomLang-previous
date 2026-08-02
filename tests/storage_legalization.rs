@@ -1,78 +1,15 @@
 use Loom::compiler::closure_plan::EnvironmentStorageClass;
 use Loom::compiler::linker::Linker;
-use Loom::compiler::representation_classifier::RepresentationClassifier;
-use Loom::compiler::ssa_lowerer::SSALowerer;
 use Loom::compiler::storage_legalizer::legalize_storage;
 use Loom::compiler::target_layout::{NativeCallingConvention, SelectedTarget, TargetTriple};
 use Loom::lir::backend_legal::{BackendInstruction, BackendLegalPrinter};
 use Loom::lir::function::FunctionOrigin;
-use Loom::lir::types::{AbiParameterRole, ConcreteMorphismSignature, LirType};
+use Loom::lir::types::{AbiParameterRole, LirType};
 use Loom::lir::validated::OwnershipValidatedLirModule;
-use Loom::pcg::ids::StructureId;
-use Loom::pcg::module::DefinitionKind;
-use Loom::pcg::mono_cat_node::MonoCatNode;
-use Loom::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
-
-struct Structures {
-    graph: StructureGraph,
-    unit: StructureId,
-    i64: StructureId,
-    closure: StructureId,
-    closure_and_i64: StructureId,
-}
-
-fn structures() -> Structures {
-    let mut graph = StructureGraph::new();
-    let unit = graph.nodes.push(ConcreteStructure::Unit);
-    let i64 = graph
-        .nodes
-        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
-    let closure = graph.nodes.push(ConcreteStructure::Closure);
-    let closure_and_i64 = graph.nodes.push(ConcreteStructure::Product {
-        fields: smallvec::smallvec![closure, i64],
-    });
-    Structures {
-        graph,
-        unit,
-        i64,
-        closure,
-        closure_and_i64,
-    }
-}
 
 fn compile(case: &str) -> Loom::lir::LirModule {
     let path = format!("tests/fixtures/lir/{case}.loom");
-    let mut unclassified = Linker::new().link_unclassified(&path).unwrap();
-    let fixture = structures();
-    let definitions = unclassified.module.definitions.keys().collect::<Vec<_>>();
-    for definition in definitions {
-        let data = &unclassified.module.definitions[definition];
-        let returns_closure = matches!(
-            unclassified.module.graph.get_node(data.root),
-            Some(MonoCatNode::CatCurry { .. } | MonoCatNode::CatFix { .. })
-        );
-        unclassified.module.definitions[definition].signature = Some(ConcreteMorphismSignature {
-            source: if data.kind == DefinitionKind::GlobalInitializer {
-                fixture.unit
-            } else {
-                fixture.closure_and_i64
-            },
-            target: if returns_closure {
-                fixture.closure
-            } else {
-                fixture.i64
-            },
-        });
-    }
-    unclassified.structures = fixture.graph;
-    Loom::compiler::semantic_signature::derive(
-        &mut unclassified.module,
-        &mut unclassified.structures,
-    )
-    .expect("storage fixture callable identity derivation");
-    let signed = unclassified.into_signed().unwrap();
-    let classified = RepresentationClassifier::classify(signed).unwrap();
-    SSALowerer::lower(classified).unwrap()
+    Linker::new().link(&path).unwrap()
 }
 
 fn operations(

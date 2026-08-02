@@ -1,11 +1,12 @@
 use crate::compiler::lowering_plan::RepresentationId;
+use crate::compiler::mono_cat_phase::{EvidenceErasedMonoCatProgram, MonomorphizedMonoCatProgram};
 use crate::lir::types::ConcreteMorphismSignature;
 use crate::pcg::arena::SourceAnchor;
 use crate::pcg::ids::{
     AlgebraicTheoryId, CallableEntrySignatureId, DefId, DictionarySchemaId, EvidenceId, ModelId,
     StructureId,
 };
-use crate::pcg::module::{MonoCatModule, StaticOperationEvidenceSelection};
+use crate::pcg::module::StaticOperationEvidenceSelection;
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::primitive::PrimitiveId;
 use cranelift_entity::PrimaryMap;
@@ -422,36 +423,37 @@ impl EvidenceRegistry {
 /// Semantic metadata that exists only before evidence erasure. Static evidence
 /// is deliberately not represented by graph values.
 pub struct EvidenceResolvedModule {
-    pub module: MonoCatModule,
+    pub program: MonomorphizedMonoCatProgram,
     pub static_parameters: HashMap<DefId, Box<[EvidenceId]>>,
     pub static_captures: HashMap<DefId, Box<[EvidenceId]>>,
 }
 
-#[derive(Debug)]
-pub struct EvidenceErasedModule(MonoCatModule);
-
-impl EvidenceErasedModule {
+impl EvidenceErasedMonoCatProgram {
     /// Implements `impl:EVID-STATIC-ERASURE-VALIDATOR`.
     /// Requirements: `EVID-STATIC-ERASURE-001`.
-    pub fn validate(module: MonoCatModule) -> Result<Self, EvidenceError> {
-        if let Some((node, _)) = module
-            .graph
-            .nodes
-            .iter()
-            .find(|(_, node)| matches!(node, MonoCatNode::CatEvidenceOperation { .. }))
-        {
-            return Err(
-                EvidenceError::StaticEvidenceReachedCallableMaterialization {
-                    node: node.as_u32(),
-                },
-            );
-        }
-        Ok(Self(module))
+    pub fn validate(program: MonomorphizedMonoCatProgram) -> Result<Self, EvidenceError> {
+        let artifact = program.into_artifact();
+        validate_no_static_evidence(artifact.module())?;
+        Ok(Self::from_artifact(artifact))
     }
+}
 
-    pub fn into_module(self) -> MonoCatModule {
-        self.0
+pub(crate) fn validate_no_static_evidence(
+    module: &crate::pcg::module::MonoCatModule,
+) -> Result<(), EvidenceError> {
+    if let Some((node, _)) = module
+        .graph
+        .nodes
+        .iter()
+        .find(|(_, node)| matches!(node, MonoCatNode::CatEvidenceOperation { .. }))
+    {
+        return Err(
+            EvidenceError::StaticEvidenceReachedCallableMaterialization {
+                node: node.as_u32(),
+            },
+        );
     }
+    Ok(())
 }
 
 pub struct EvidenceErasure;
@@ -462,9 +464,10 @@ impl EvidenceErasure {
     pub fn run(
         mut resolved: EvidenceResolvedModule,
         registry: &EvidenceRegistry,
-    ) -> Result<EvidenceErasedModule, EvidenceError> {
-        let evidence_nodes = resolved
-            .module
+    ) -> Result<EvidenceErasedMonoCatProgram, EvidenceError> {
+        let mut artifact = resolved.program.into_artifact();
+        let evidence_nodes = artifact
+            .module()
             .graph
             .nodes
             .iter()
@@ -497,7 +500,7 @@ impl EvidenceErasure {
                     MonoCatNode::CatConstant(value.to_string())
                 }
                 ResolvedOperation::Function { definition, .. } => {
-                    let input = resolved.module.graph.add_node(
+                    let input = artifact.module_mut().graph.add_node(
                         MonoCatNode::CatIdentity,
                         SourceAnchor::Derived {
                             old_id: node.as_u32(),
@@ -510,8 +513,8 @@ impl EvidenceErasure {
                     }
                 }
             };
-            resolved.module.graph.nodes[node] = replacement;
-            resolved.module.static_operation_evidence[node] =
+            artifact.module_mut().graph.nodes[node] = replacement;
+            artifact.module_mut().static_operation_evidence[node] =
                 Some(StaticOperationEvidenceSelection {
                     model: evidence.model,
                     evidence: evidence_id,
@@ -523,7 +526,7 @@ impl EvidenceErasure {
         // ValueBundles and cannot leak into captures, ownership, LIR, or ABI.
         drop(resolved.static_parameters);
         drop(resolved.static_captures);
-        EvidenceErasedModule::validate(resolved.module)
+        EvidenceErasedMonoCatProgram::validate(MonomorphizedMonoCatProgram::from_artifact(artifact))
     }
 }
 
@@ -729,7 +732,7 @@ pub fn register_initial_i64_models(
 mod tests {
     use super::*;
     use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
-    use crate::pcg::module::{DefinitionKind, MonoCatDefinition};
+    use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
     use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
     use cranelift_entity::{EntityRef, PrimaryMap};
     use std::collections::{HashMap, HashSet};
@@ -819,14 +822,14 @@ mod tests {
         let module = MonoCatModule::new(graph);
         let erased = EvidenceErasure::run(
             EvidenceResolvedModule {
-                module,
+                program: MonomorphizedMonoCatProgram::from_parts(module, StructureGraph::new()),
                 static_parameters: HashMap::new(),
                 static_captures: HashMap::new(),
             },
             &registry,
         )
-        .unwrap()
-        .into_module();
+        .unwrap();
+        let erased = erased.module();
         assert_eq!(
             erased.graph.get_node(operation),
             Some(&MonoCatNode::CatPrimitive {
@@ -862,7 +865,12 @@ mod tests {
             },
             SourceAnchor::Synthetic,
         );
-        let error = EvidenceErasedModule::validate(MonoCatModule::new(graph)).unwrap_err();
+        let error =
+            EvidenceErasedMonoCatProgram::validate(MonomorphizedMonoCatProgram::from_parts(
+                MonoCatModule::new(graph),
+                StructureGraph::new(),
+            ))
+            .unwrap_err();
         assert_eq!(
             error,
             EvidenceError::StaticEvidenceReachedCallableMaterialization {
@@ -984,14 +992,17 @@ mod tests {
         );
         let erased = EvidenceErasure::run(
             EvidenceResolvedModule {
-                module: MonoCatModule::new(graph),
+                program: MonomorphizedMonoCatProgram::from_parts(
+                    MonoCatModule::new(graph),
+                    StructureGraph::new(),
+                ),
                 static_parameters: HashMap::new(),
                 static_captures: HashMap::new(),
             },
             &registry,
         )
-        .unwrap()
-        .into_module();
+        .unwrap();
+        let erased = erased.module();
         let Some(MonoCatNode::CatApplyStatic { callee, args }) = erased.graph.get_node(operation)
         else {
             panic!("compound evidence operation did not become CallStatic")
@@ -1135,15 +1146,33 @@ mod tests {
 
         let erased = EvidenceErasure::run(
             EvidenceResolvedModule {
-                module,
+                program: MonomorphizedMonoCatProgram::from_parts(module, structures.clone()),
                 static_parameters: HashMap::from([(definition, vec![evidence].into_boxed_slice())]),
                 static_captures: HashMap::new(),
             },
             &registry,
         )
-        .unwrap()
-        .into_module();
-        let lir = crate::compiler::layout_translator::translate(erased, &structures).unwrap();
+        .unwrap();
+        let typed = crate::compiler::semantic_signature::derive(erased).unwrap();
+        let optimized =
+            crate::compiler::categorical_egraph::optimize_categorical_module_for_target(
+                typed,
+                crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+                &crate::compiler::categorical_egraph::CategoricalEGraphConfig {
+                    enabled: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let signed =
+            crate::compiler::representation_classifier::TargetSignedMonoCatProgram::validate(
+                optimized,
+            )
+            .unwrap();
+        let lowerable =
+            crate::compiler::representation_classifier::RepresentationClassifier::classify(signed)
+                .unwrap();
+        let lir = crate::compiler::ssa_lowerer::SSALowerer::lower(lowerable).unwrap();
         let (entry, function) = lir
             .functions
             .iter()

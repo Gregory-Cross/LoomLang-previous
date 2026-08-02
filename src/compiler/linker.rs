@@ -14,8 +14,9 @@
 // - Explicit dependency order
 
 use crate::compiler::ModuleResolver;
+use crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram;
 use crate::compiler::representation_classifier::{
-    RepresentationClassifier, UnclassifiedMonoCatModule,
+    RepresentationClassifier, TargetSignedMonoCatProgram,
 };
 use crate::parser::lexer::Lexer;
 use crate::parser::parser::Parser;
@@ -115,29 +116,21 @@ impl Linker {
         entry_file: &str,
         selected_target: crate::compiler::target_layout::SelectedTarget,
     ) -> Result<crate::lir::module::LirModule> {
-        let mut unclassified = self.link_unclassified(entry_file)?;
+        let monomorphized = self.link_unclassified(entry_file)?;
 
-        // Phase 7.75: derive and validate concrete semantic signatures before
-        // representation classification. Keeping this as an explicit boundary
-        // prevents the classifier from silently inventing machine types.
-        crate::compiler::semantic_signature::derive(
-            &mut unclassified.module,
-            &mut unclassified.structures,
-        )
-        .context("Semantic signature derivation failed")?;
-        let erased = crate::compiler::evidence::EvidenceErasedModule::validate(unclassified.module)
-            .context("Static evidence erasure boundary failed")?;
-        unclassified.module =
+        let erased =
+            crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
+                .context("Static evidence erasure boundary failed")?;
+        let typed = crate::compiler::semantic_signature::derive(erased)
+            .context("Semantic signature derivation failed")?;
+        let optimized =
             crate::compiler::categorical_egraph::optimize_categorical_module_for_target(
-                erased,
-                &unclassified.structures,
-                &selected_target,
+                typed,
+                selected_target,
                 &crate::compiler::categorical_egraph::CategoricalEGraphConfig::default(),
             )
-            .context("Categorical e-graph integration failed")?
-            .into_module();
-        let signed = unclassified
-            .into_signed_for_target(selected_target)
+            .context("Categorical e-graph integration failed")?;
+        let signed = TargetSignedMonoCatProgram::validate(optimized)
             .context("Semantic signature validation failed")?;
 
         // Phase 8: ABI Representation Classification
@@ -151,7 +144,7 @@ impl Linker {
         Ok(lir_module)
     }
 
-    pub fn link_unclassified(mut self, entry_file: &str) -> Result<UnclassifiedMonoCatModule> {
+    pub fn link_unclassified(mut self, entry_file: &str) -> Result<MonomorphizedMonoCatProgram> {
         let entry_path = std::path::PathBuf::from(entry_file).canonicalize()?;
 
         // Compile entry file and all dependencies
@@ -174,16 +167,12 @@ impl Linker {
             .context("Categorical Elaboration failed")?;
 
         // Phase 7.5: Monomorphization (PolyCatGraph -> MonoCatModule)
-        let mut structures = crate::structure_graph::StructureGraph::new();
         let mut monomorphizer = crate::compiler::monomorphization::Monomorphizer::new();
-        let mono_module = monomorphizer
-            .monomorphize(&poly_pcg, &mut structures)
+        let monomorphized = monomorphizer
+            .monomorphize(&poly_pcg, crate::structure_graph::StructureGraph::new())
             .map_err(|e| anyhow::anyhow!("Monomorphization failed: {}", e))?;
 
-        Ok(UnclassifiedMonoCatModule {
-            module: mono_module,
-            structures,
-        })
+        Ok(monomorphized)
     }
 
     /// Compile a single module and its dependencies
@@ -662,7 +651,7 @@ mod tests {
         let module = result.unwrap();
         // Should have functions from both files
         assert!(
-            module.module.definitions.len() > 0,
+            module.module().definitions.len() > 0,
             "Expected non-empty Module"
         );
 

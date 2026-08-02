@@ -1,11 +1,14 @@
 use Loom::codegen::native_jit::{self, ExecutionOutcome, NativeScalar};
 use Loom::compiler::categorical_egraph::{
-    CandidatePlanningReport, CategoricalEGraphConfig, PhysicalOptimizationProfile,
-    optimize_categorical_module, optimize_categorical_module_for_target,
+    CandidatePlanningReport, CategoricalEGraphConfig, EGraphOptimizedMonoCatProgram,
+    PhysicalOptimizationProfile, optimize_categorical_module,
+    optimize_categorical_module_for_target,
 };
-use Loom::compiler::evidence::EvidenceErasedModule;
 use Loom::compiler::evidence::{
     EvidencePolicy, EvidenceRegistry, EvidenceStatus, register_initial_i64_models,
+};
+use Loom::compiler::mono_cat_phase::{
+    EvidenceErasedMonoCatProgram, MonomorphizedMonoCatProgram, SemanticallyTypedMonoCatProgram,
 };
 use Loom::compiler::operational_semantics::{ResourceFailureSemantics, TraversalExecutionContract};
 use Loom::compiler::optimizer_fingerprint::{
@@ -24,7 +27,7 @@ use Loom::compiler::reassociation::{
     ReassociationOwnershipBehavior, ReassociationStatusBehavior, ReassociationTrapBehavior,
 };
 use Loom::compiler::representation_classifier::{
-    RepresentationClassifier, UnclassifiedMonoCatModule,
+    RepresentationClassifier, TargetSignedMonoCatProgram,
 };
 use Loom::compiler::ssa_lowerer::SSALowerer;
 use Loom::compiler::storage_legalizer::legalize_storage;
@@ -295,9 +298,8 @@ fn run(arguments: BenchmarkArguments) {
             });
     }
     let optimized = optimize_categorical_module_for_target(
-        EvidenceErasedModule::validate(module).expect("valid evidence-erased corpus"),
-        &structures,
-        &target,
+        validate_fixture(module, structures.clone()),
+        target,
         &optimizer_config,
     )
     .expect("categorical optimization");
@@ -315,48 +317,44 @@ fn run(arguments: BenchmarkArguments) {
     let reports = cases
         .iter()
         .map(|case| {
-            optimized.reports[case.definition]
+            optimized.optimization_reports().functions()[case.definition]
                 .clone()
                 .unwrap_or_default()
         })
         .collect::<Vec<_>>();
     #[cfg(feature = "matroid-selection-pilot")]
-    let matroid_budget =
-        optimized
-            .matroid_budget_report
-            .as_ref()
-            .map(|budget| MatroidBudgetBenchmarkReport {
-                requested_rank: budget.requested_rank,
-                effective_rank: budget.effective_rank,
-                total_weight: budget.certificate.total_weight,
-                certificate_length: budget.certificate.sorted_candidates.len()
-                    + budget.certificate.accepted.len()
-                    + budget.certificate.rejected.len(),
-                decisions: budget.decisions.clone(),
-            });
+    let matroid_budget = optimized
+        .optimization_reports()
+        .matroid_budget()
+        .map(|budget| MatroidBudgetBenchmarkReport {
+            requested_rank: budget.requested_rank,
+            effective_rank: budget.effective_rank,
+            total_weight: budget.certificate.total_weight,
+            certificate_length: budget.certificate.sorted_candidates.len()
+                + budget.certificate.accepted.len()
+                + budget.certificate.rejected.len(),
+            decisions: budget.decisions.clone(),
+        });
     #[cfg(feature = "laminar-matroid-pilot")]
-    let laminar_budget =
-        optimized
-            .laminar_budget_report
-            .as_ref()
-            .map(|budget| LaminarBudgetBenchmarkReport {
-                module_capacity: budget.module_capacity,
-                ground_set_size: budget.ground_set_size,
-                scope_count: budget.scope_count,
-                hierarchy_depth: budget.hierarchy_depth,
-                total_weight: budget.certificate.total_weight,
-                certificate_length: budget.certificate.ordered_ground_set.len()
-                    + budget.certificate.accepted.len()
-                    + budget.certificate.rejected.len(),
-                decisions: budget.decisions.clone(),
-                rolled_back_functions: budget.rolled_back_functions.len(),
-            });
-    let optimized_module = optimized.into_module();
-
+    let laminar_budget = optimized
+        .optimization_reports()
+        .laminar_budget()
+        .map(|budget| LaminarBudgetBenchmarkReport {
+            module_capacity: budget.module_capacity,
+            ground_set_size: budget.ground_set_size,
+            scope_count: budget.scope_count,
+            hierarchy_depth: budget.hierarchy_depth,
+            total_weight: budget.certificate.total_weight,
+            certificate_length: budget.certificate.ordered_ground_set.len()
+                + budget.certificate.accepted.len()
+                + budget.certificate.rejected.len(),
+            decisions: budget.decisions.clone(),
+            rolled_back_functions: budget.rolled_back_functions.len(),
+        });
     eprintln!("lowering original corpus");
     let original_lir = lower(original_module, structures.clone());
     eprintln!("lowering optimized corpus");
-    let optimized_lir = lower(optimized_module, structures);
+    let optimized_lir = lower_optimized(optimized);
     let original_functions = cases
         .iter()
         .map(|case| source_function(&original_lir, case.definition))
@@ -1259,8 +1257,13 @@ fn boundary_corpus() -> Vec<BoundaryReport> {
     let graph_nodes = module.graph.node_count();
     let definitions = module.definitions.len();
 
+    let mut structures = StructureGraph::new();
+    structures
+        .nodes
+        .push(ConcreteStructure::Scalar(ScalarStructure::I64));
+    structures.nodes.push(ConcreteStructure::Closure);
     let optimized = optimize_categorical_module(
-        EvidenceErasedModule::validate(module).expect("boundary evidence erasure"),
+        validate_fixture(module, structures),
         &CategoricalEGraphConfig::default(),
     )
     .expect("boundary optimization");
@@ -1278,10 +1281,16 @@ fn boundary_corpus() -> Vec<BoundaryReport> {
         let reports = if name == "compiler_like_module" {
             compiler_definitions
                 .iter()
-                .filter_map(|definition| optimized.reports[*definition].clone())
+                .filter_map(|definition| {
+                    optimized.optimization_reports().functions()[*definition].clone()
+                })
                 .collect::<Vec<_>>()
         } else {
-            vec![optimized.reports[definition].clone().unwrap_or_default()]
+            vec![
+                optimized.optimization_reports().functions()[definition]
+                    .clone()
+                    .unwrap_or_default(),
+            ]
         };
         BoundaryReport {
             name,
@@ -1332,9 +1341,31 @@ fn boundary_corpus() -> Vec<BoundaryReport> {
 }
 
 fn lower(module: MonoCatModule, structures: StructureGraph) -> Loom::lir::LirModule {
-    let signed = UnclassifiedMonoCatModule { module, structures }
-        .into_signed()
-        .expect("signed corpus");
+    let optimized = optimize_categorical_module_for_target(
+        validate_fixture(module, structures),
+        Loom::compiler::target_layout::SelectedTarget::bootstrap_host(),
+        &CategoricalEGraphConfig {
+            enabled: false,
+            ..CategoricalEGraphConfig::default()
+        },
+    )
+    .expect("disabled optimization transition");
+    lower_optimized(optimized)
+}
+
+fn validate_fixture(
+    module: MonoCatModule,
+    structures: StructureGraph,
+) -> SemanticallyTypedMonoCatProgram {
+    let monomorphized = MonomorphizedMonoCatProgram::from_parts(module, structures);
+    let erased =
+        EvidenceErasedMonoCatProgram::validate(monomorphized).expect("evidence-free corpus");
+    Loom::compiler::semantic_signature::validate_existing(erased)
+        .expect("complete semantic benchmark fixture")
+}
+
+fn lower_optimized(optimized: EGraphOptimizedMonoCatProgram) -> Loom::lir::LirModule {
+    let signed = TargetSignedMonoCatProgram::validate(optimized).expect("signed corpus");
     SSALowerer::lower(RepresentationClassifier::classify(signed).expect("classified corpus"))
         .expect("lowered corpus")
 }

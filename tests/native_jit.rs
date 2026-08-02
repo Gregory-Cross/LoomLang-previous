@@ -8,9 +8,7 @@ use Loom::compiler::dictionary::{
     MaterializedStaticDictionaryMethod, StackDictionaryCleanupPlan,
 };
 use Loom::compiler::linker::Linker;
-use Loom::compiler::representation_classifier::{
-    RepresentationClassifier, UnclassifiedMonoCatModule,
-};
+use Loom::compiler::representation_classifier::RepresentationClassifier;
 use Loom::compiler::ssa_lowerer::SSALowerer;
 use Loom::compiler::storage_legalizer::{
     legalize_backend_ownership_cfg, legalize_storage, refresh_backend_provenance,
@@ -50,18 +48,6 @@ fn managed_dictionary_representation(
         .expect("fixture must install the exact managed dictionary representation")
 }
 
-struct Structures {
-    graph: StructureGraph,
-    unit: StructureId,
-    i64: StructureId,
-    closure: StructureId,
-    closure_and_i64: StructureId,
-    closure_and_two_i64: StructureId,
-    closure_and_closure: StructureId,
-    pair_i64_i64: StructureId,
-    tuple_i64_i64_i64: StructureId,
-}
-
 fn declare_i64_callable_protocol(module: &mut MonoCatModule, definition: DefId) {
     let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
     let signature = module.callable_signatures.declare(CallableEntrySignature {
@@ -75,126 +61,30 @@ fn declare_i64_callable_protocol(module: &mut MonoCatModule, definition: DefId) 
     module.callable_signatures.outputs_by_definition[definition] = Some(i64_object);
 }
 
-fn structures() -> Structures {
-    let mut graph = StructureGraph::new();
-    let unit = graph.nodes.push(ConcreteStructure::Unit);
-    let i64 = graph
-        .nodes
-        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
-    let closure = graph.nodes.push(ConcreteStructure::Closure);
-    let closure_and_i64 = graph.nodes.push(ConcreteStructure::Product {
-        fields: smallvec::smallvec![closure, i64],
-    });
-    let closure_and_two_i64 = graph.nodes.push(ConcreteStructure::Product {
-        fields: smallvec::smallvec![closure, i64, i64],
-    });
-    let closure_and_closure = graph.nodes.push(ConcreteStructure::Product {
-        fields: smallvec::smallvec![closure, closure],
-    });
-    let pair_i64_i64 = graph.nodes.push(ConcreteStructure::Product {
-        fields: smallvec::smallvec![i64, i64],
-    });
-    let tuple_i64_i64_i64 = graph.nodes.push(ConcreteStructure::Product {
-        fields: smallvec::smallvec![i64, i64, i64],
-    });
-    Structures {
-        graph,
-        unit,
-        i64,
-        closure,
-        closure_and_i64,
-        closure_and_two_i64,
-        closure_and_closure,
-        pair_i64_i64,
-        tuple_i64_i64_i64,
-    }
-}
-
 fn lower(case: &str) -> Loom::lir::LirModule {
     let path = format!("tests/fixtures/lir/{case}.loom");
-    let mut unclassified = Linker::new().link_unclassified(&path).unwrap();
-    let fixture = structures();
-    let definitions = unclassified.module.definitions.keys().collect::<Vec<_>>();
-    let shared_callable_helper = case
-        .starts_with("wrap_shared")
-        .then(|| {
-            unclassified
-                .module
-                .definitions
-                .iter()
-                .find(|(_, definition)| definition.name.starts_with("use_"))
-                .and_then(|(_, definition)| {
-                    match unclassified.module.graph.get_node(definition.root) {
-                        Some(MonoCatNode::CatCurry { func, .. }) => Some(*func),
-                        _ => None,
-                    }
-                })
-        })
-        .flatten();
-    for definition in definitions {
-        let data = &unclassified.module.definitions[definition];
-        let iterate_source = match unclassified.module.graph.get_node(data.root) {
-            Some(MonoCatNode::CatIterate { .. }) => match case {
-                "iterate_countdown" => Some(fixture.closure_and_i64),
-                "iterate_factorial" | "iterate_gcd" => Some(fixture.closure_and_two_i64),
-                _ => None,
-            },
-            _ => None,
-        };
-        let returns_closure = matches!(
-            unclassified.module.graph.get_node(data.root),
-            Some(MonoCatNode::CatCurry { .. } | MonoCatNode::CatFix { .. })
-        );
-        let accepts_callable = match unclassified.module.graph.get_node(data.root) {
-            Some(MonoCatNode::CatCurry { func, .. }) => match unclassified
-                .module
-                .graph
-                .get_node(unclassified.module.definitions[*func].root)
-            {
-                Some(MonoCatNode::CatEval { closure, .. }) => !matches!(
-                    unclassified.module.graph.get_node(*closure),
-                    Some(MonoCatNode::CatConstant(_))
-                ),
-                _ => false,
-            },
-            _ => false,
-        };
-        let source = if shared_callable_helper == Some(definition) {
-            fixture.closure_and_closure
-        } else {
-            iterate_source.unwrap_or_else(|| match data.kind {
-                DefinitionKind::GlobalInitializer => fixture.unit,
-                DefinitionKind::Closure if accepts_callable => fixture.closure_and_closure,
-                DefinitionKind::Closure => match data.user_parameter_count {
-                    1 => fixture.closure_and_i64,
-                    2 => fixture.closure_and_two_i64,
-                    count => panic!("unsupported closure fixture arity {count}"),
-                },
-                DefinitionKind::Function => match data.user_parameter_count {
-                    0 => fixture.unit,
-                    1 => fixture.i64,
-                    2 => fixture.pair_i64_i64,
-                    3 => fixture.tuple_i64_i64_i64,
-                    count => panic!("unsupported function fixture arity {count}"),
-                },
-            })
-        };
-        unclassified.module.definitions[definition].signature = Some(ConcreteMorphismSignature {
-            source,
-            target: if returns_closure {
-                fixture.closure
-            } else {
-                fixture.i64
-            },
-        });
-    }
-    unclassified.structures = fixture.graph;
-    Loom::compiler::semantic_signature::derive(
-        &mut unclassified.module,
-        &mut unclassified.structures,
+    Linker::new().link(&path).unwrap()
+}
+
+fn lower_fixture(module: MonoCatModule, structures: StructureGraph) -> Loom::lir::LirModule {
+    let monomorphized =
+        Loom::compiler::mono_cat_phase::MonomorphizedMonoCatProgram::from_parts(module, structures);
+    let erased =
+        Loom::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
+            .unwrap();
+    let typed = Loom::compiler::semantic_signature::validate_existing(erased).unwrap();
+    let optimized = Loom::compiler::categorical_egraph::optimize_categorical_module_for_target(
+        typed,
+        Loom::compiler::target_layout::SelectedTarget::bootstrap_host(),
+        &Loom::compiler::categorical_egraph::CategoricalEGraphConfig {
+            enabled: false,
+            ..Default::default()
+        },
     )
-    .expect("native fixture callable identity derivation");
-    let signed = unclassified.into_signed().unwrap();
+    .unwrap();
+    let signed =
+        Loom::compiler::representation_classifier::TargetSignedMonoCatProgram::validate(optimized)
+            .unwrap();
     let classified = RepresentationClassifier::classify(signed).unwrap();
     SSALowerer::lower(classified).unwrap()
 }
@@ -258,7 +148,6 @@ fn categorical_egraph_differential_fixture(
     use Loom::compiler::categorical_egraph::{
         CategoricalEGraphConfig, interpret_mono_cat_region, optimize_categorical_module_for_target,
     };
-    use Loom::compiler::evidence::EvidenceErasedModule;
 
     let mut structures = StructureGraph::new();
     let i64_structure = structures
@@ -374,16 +263,23 @@ fn categorical_egraph_differential_fixture(
     };
     #[cfg(not(feature = "matroid-selection-pilot"))]
     let _ = budget;
+    let monomorphized =
+        Loom::compiler::mono_cat_phase::MonomorphizedMonoCatProgram::from_parts(module, structures);
+    let erased =
+        Loom::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
+            .unwrap();
+    let typed = Loom::compiler::semantic_signature::validate_existing(erased).unwrap();
     let optimized = optimize_categorical_module_for_target(
-        EvidenceErasedModule::validate(module).unwrap(),
-        &structures,
-        &Loom::compiler::target_layout::SelectedTarget::bootstrap_host(),
+        typed,
+        Loom::compiler::target_layout::SelectedTarget::bootstrap_host(),
         &config,
     )
     .unwrap();
     if optimize {
         for (definition, _) in &expected {
-            let report = optimized.reports[*definition].as_ref().unwrap();
+            let report = optimized.optimization_reports().functions()[*definition]
+                .as_ref()
+                .unwrap();
             assert!(report.regions.iter().any(|region| {
                 region.fallback.is_none() && region.optimized_nodes < region.original_nodes
             }));
@@ -403,12 +299,9 @@ fn categorical_egraph_differential_fixture(
             Loom::egraph::typed_pilot::PilotValue::I64(*result)
         );
     }
-    let signed = UnclassifiedMonoCatModule {
-        module: optimized.into_module(),
-        structures,
-    }
-    .into_signed()
-    .unwrap();
+    let signed =
+        Loom::compiler::representation_classifier::TargetSignedMonoCatProgram::validate(optimized)
+            .unwrap();
     let lir = SSALowerer::lower(RepresentationClassifier::classify(signed).unwrap()).unwrap();
     let functions = expected
         .into_iter()
@@ -818,11 +711,7 @@ fn lower_apply_immediately(
         }),
         provenance: SourceAnchor::default(),
     });
-    let signed = UnclassifiedMonoCatModule { module, structures }
-        .into_signed()
-        .unwrap();
-    let classified = RepresentationClassifier::classify(signed).unwrap();
-    let lir = SSALowerer::lower(classified).unwrap();
+    let lir = lower_fixture(module, structures);
     let caller = lir
         .functions
         .iter()
@@ -1293,11 +1182,7 @@ fn lower_borrowed_callable_joins() -> (
     module.callable_signatures.by_definition[loop_definition] = Some(loop_signature);
     module.callable_signatures.outputs_by_definition[loop_definition] = Some(i64_object);
 
-    let signed = UnclassifiedMonoCatModule { module, structures }
-        .into_signed()
-        .unwrap();
-    let classified = RepresentationClassifier::classify(signed).unwrap();
-    let mut lir = SSALowerer::lower(classified).unwrap();
+    let mut lir = lower_fixture(module, structures);
     let find = |definition| {
         lir.functions
             .iter()
@@ -1888,11 +1773,7 @@ fn lower_static_callable_capture() -> (
     module.callable_signatures.outputs_by_definition[wrapper_factory_definition] =
         Some(wrapper_object);
 
-    let signed = UnclassifiedMonoCatModule { module, structures }
-        .into_signed()
-        .unwrap();
-    let classified = RepresentationClassifier::classify(signed).unwrap();
-    let lir = SSALowerer::lower(classified).unwrap();
+    let lir = lower_fixture(module, structures);
     let find = |definition| {
         lir.functions
             .iter()
@@ -1998,11 +1879,7 @@ fn lower_apply_two_captures() -> (Loom::lir::LirModule, Loom::lir::ids::LirFunct
         }),
         provenance: SourceAnchor::default(),
     });
-    let signed = UnclassifiedMonoCatModule { module, structures }
-        .into_signed()
-        .unwrap();
-    let classified = RepresentationClassifier::classify(signed).unwrap();
-    let lir = SSALowerer::lower(classified).unwrap();
+    let lir = lower_fixture(module, structures);
     let caller = lir
         .functions
         .iter()
@@ -2186,11 +2063,7 @@ fn lower_catfix_factorial() -> (
         .push(SemanticObject::Callable(helper_signature));
     module.callable_signatures.outputs_by_definition[initializer] = Some(callable_output);
 
-    let signed = UnclassifiedMonoCatModule { module, structures }
-        .into_signed()
-        .unwrap();
-    let classified = RepresentationClassifier::classify(signed).unwrap();
-    let lir = SSALowerer::lower(classified).unwrap();
+    let lir = lower_fixture(module, structures);
     let find = |definition| {
         lir.functions
             .iter()
@@ -2315,11 +2188,7 @@ fn lower_mutual_parity() -> (
     module.definitions[even].root = build(&mut module, odd, 1);
     module.definitions[odd].root = build(&mut module, even, 0);
 
-    let signed = UnclassifiedMonoCatModule { module, structures }
-        .into_signed()
-        .unwrap();
-    let classified = RepresentationClassifier::classify(signed).unwrap();
-    let lir = SSALowerer::lower(classified).unwrap();
+    let lir = lower_fixture(module, structures);
     let find = |definition| {
         lir.functions
             .iter()

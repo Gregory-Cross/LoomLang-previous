@@ -928,7 +928,6 @@ pub fn verify_traversal_fusion_certificate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compiler::evidence::EvidenceErasedModule;
     use crate::compiler::operational_semantics::ResourceFailureSemantics;
     use crate::compiler::traversal_fusion::{
         AllocationEquivalenceDisposition, CardinalityBehavior, ElementwisePurity,
@@ -948,6 +947,33 @@ mod tests {
         applications: OptionTraversalApplicationRegistry,
         fusion_evidence: TraversalFusionEvidenceRegistry,
         plan: OptionFusionPlan,
+    }
+
+    fn typed_fixture(
+        module: MonoCatModule,
+        structures: StructureGraph,
+    ) -> crate::compiler::mono_cat_phase::SemanticallyTypedMonoCatProgram {
+        let monomorphized =
+            crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram::from_parts(
+                module, structures,
+            );
+        let erased =
+            crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
+                .unwrap();
+        crate::compiler::semantic_signature::validate_existing(erased).unwrap()
+    }
+
+    fn optimize_fixture_for_target(
+        module: MonoCatModule,
+        structures: StructureGraph,
+        config: &crate::compiler::categorical_egraph::CategoricalEGraphConfig,
+    ) -> crate::compiler::categorical_egraph::EGraphOptimizedMonoCatProgram {
+        crate::compiler::categorical_egraph::optimize_categorical_module_for_target(
+            typed_fixture(module, structures),
+            crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+            config,
+        )
+        .unwrap()
     }
 
     fn add_node(
@@ -1160,7 +1186,7 @@ mod tests {
             }),
             provenance: SourceAnchor::Synthetic,
         });
-        EvidenceErasedModule::validate(module.clone()).unwrap();
+        crate::compiler::evidence::validate_no_static_evidence(&module).unwrap();
         let plan = discover_option_fusion_plans(
             &module,
             definition_root,
@@ -1416,35 +1442,26 @@ mod tests {
 
     #[test]
     fn exact_physical_planning_commits_only_the_better_fused_candidate() {
-        use crate::compiler::callable_materialization::CallableMaterialization;
-        use crate::compiler::categorical_egraph::{
-            CategoricalEGraphConfig, optimize_categorical_module_for_target,
-        };
-        use crate::compiler::effect_audit::EffectAudit;
-        use crate::compiler::representation_classifier::{
-            RepresentationClassifier, SignedMonoCatModule,
-        };
+        use crate::compiler::categorical_egraph::CategoricalEGraphConfig;
+        use crate::compiler::representation_classifier::RepresentationClassifier;
         use crate::lir::function::FunctionOrigin;
         use crate::lir::interpreter::{Interpreter, RuntimeValue};
         use crate::lir::validated::OwnershipValidatedLirModule;
 
         fn lower(module: MonoCatModule, structures: &StructureGraph) -> crate::lir::LirModule {
-            let target = crate::compiler::target_layout::SelectedTarget::bootstrap_host();
-            let identity = optimize_categorical_module_for_target(
-                EvidenceErasedModule::validate(module).unwrap(),
-                structures,
-                &target,
+            let optimized = optimize_fixture_for_target(
+                module,
+                structures.clone(),
                 &CategoricalEGraphConfig {
                     enabled: false,
                     ..CategoricalEGraphConfig::default()
                 },
-            )
-            .unwrap();
-            let materialized = CallableMaterialization::run_optimized(identity).unwrap();
-            let audited = EffectAudit::run(materialized).unwrap();
+            );
             let signed =
-                SignedMonoCatModule::try_new_for_target(audited, structures.clone(), target)
-                    .unwrap();
+                crate::compiler::representation_classifier::TargetSignedMonoCatProgram::validate(
+                    optimized,
+                )
+                .unwrap();
             crate::compiler::ssa_lowerer::SSALowerer::lower(
                 RepresentationClassifier::classify(signed).unwrap(),
             )
@@ -1459,14 +1476,9 @@ mod tests {
             resource_failure_semantics: ResourceFailureSemantics::EXACT,
             ..CategoricalEGraphConfig::default()
         };
-        let optimized = optimize_categorical_module_for_target(
-            EvidenceErasedModule::validate(fixture.module).unwrap(),
-            &fixture.structures,
-            &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
-            &config,
-        )
-        .unwrap();
-        let report = &optimized.reports[fixture.definition]
+        let optimized =
+            optimize_fixture_for_target(fixture.module, fixture.structures.clone(), &config);
+        let report = &optimized.optimization_reports().functions()[fixture.definition]
             .as_ref()
             .unwrap()
             .option_fusion_regions[0];
@@ -1556,9 +1568,7 @@ mod tests {
     #[cfg(feature = "laminar-matroid-pilot")]
     #[test]
     fn live_laminar_budget_selects_and_commits_option_fusion_site() {
-        use crate::compiler::categorical_egraph::{
-            CategoricalEGraphConfig, optimize_categorical_module_for_target,
-        };
+        use crate::compiler::categorical_egraph::CategoricalEGraphConfig;
         use crate::compiler::laminar_budget::LaminarOptimizationBudget;
         use std::collections::BTreeMap;
 
@@ -1576,16 +1586,10 @@ mod tests {
             }),
             ..CategoricalEGraphConfig::default()
         };
-        let optimized = optimize_categorical_module_for_target(
-            EvidenceErasedModule::validate(fixture.module).unwrap(),
-            &fixture.structures,
-            &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
-            &config,
-        )
-        .unwrap();
+        let optimized = optimize_fixture_for_target(fixture.module, fixture.structures, &config);
         let budget = optimized
-            .laminar_budget_report
-            .as_ref()
+            .optimization_reports()
+            .laminar_budget()
             .expect("the exact site enters the live laminar selector");
         assert_eq!(budget.ground_set_size, 1);
         assert_eq!(budget.certificate.accepted.len(), 1);
@@ -1596,7 +1600,9 @@ mod tests {
             original.definitions[fixture.definition].root
         );
 
-        let report = optimized.reports[fixture.definition].as_ref().unwrap();
+        let report = optimized.optimization_reports().functions()[fixture.definition]
+            .as_ref()
+            .unwrap();
         let site = report.option_fusion_regions[0].site.unwrap();
         let footprint = report.option_fusion_regions[0]
             .site_footprint
@@ -1609,9 +1615,7 @@ mod tests {
     #[cfg(feature = "laminar-matroid-pilot")]
     #[test]
     fn live_laminar_function_capacity_selects_two_of_three_independent_option_sites() {
-        use crate::compiler::categorical_egraph::{
-            CategoricalEGraphConfig, optimize_categorical_module_for_target,
-        };
+        use crate::compiler::categorical_egraph::CategoricalEGraphConfig;
         use crate::compiler::laminar_budget::LaminarOptimizationBudget;
         use std::collections::BTreeMap;
 
@@ -1694,14 +1698,8 @@ mod tests {
             }),
             ..CategoricalEGraphConfig::default()
         };
-        let optimized = optimize_categorical_module_for_target(
-            EvidenceErasedModule::validate(fixture.module).unwrap(),
-            &fixture.structures,
-            &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
-            &config,
-        )
-        .unwrap();
-        let budget = optimized.laminar_budget_report.as_ref().unwrap();
+        let optimized = optimize_fixture_for_target(fixture.module, fixture.structures, &config);
+        let budget = optimized.optimization_reports().laminar_budget().unwrap();
         assert_eq!(budget.ground_set_size, 3);
         assert_eq!(budget.certificate.accepted.len(), 2);
         assert_eq!(
@@ -1738,7 +1736,7 @@ mod tests {
             planning_cache_mode: crate::compiler::planning_cache::PlanningCacheMode,
         ) -> (
             Fixture,
-            crate::compiler::categorical_egraph::EGraphOptimizedMonoCatModule,
+            crate::compiler::categorical_egraph::EGraphOptimizedMonoCatProgram,
         ) {
             let config = crate::compiler::categorical_egraph::CategoricalEGraphConfig {
                 option_traversal_applications: fixture.applications.clone(),
@@ -1748,14 +1746,11 @@ mod tests {
                 planning_cache_mode,
                 ..crate::compiler::categorical_egraph::CategoricalEGraphConfig::default()
             };
-            let optimized =
-                crate::compiler::categorical_egraph::optimize_categorical_module_for_target(
-                    EvidenceErasedModule::validate(fixture.module.clone()).unwrap(),
-                    &fixture.structures,
-                    &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
-                    &config,
-                )
-                .unwrap();
+            let optimized = optimize_fixture_for_target(
+                fixture.module.clone(),
+                fixture.structures.clone(),
+                &config,
+            );
             (fixture, optimized)
         }
 
@@ -1770,8 +1765,8 @@ mod tests {
         );
         assert_eq!(
             rolled_back
-                .matroid_budget_report
-                .as_ref()
+                .optimization_reports()
+                .matroid_budget()
                 .unwrap()
                 .certificate
                 .accepted
@@ -1793,12 +1788,16 @@ mod tests {
             selected.module().definitions[selected_fixture.definition].root,
             selected_fixture.module.definitions[selected_fixture.definition].root
         );
-        let budget = selected.matroid_budget_report.as_ref().unwrap();
+        let budget = selected.optimization_reports().matroid_budget().unwrap();
         assert_eq!(budget.eligible_candidates, 1);
         assert_eq!(budget.certificate.accepted.len(), 1);
         assert_eq!(
             budget.certificate,
-            uncached.matroid_budget_report.as_ref().unwrap().certificate
+            uncached
+                .optimization_reports()
+                .matroid_budget()
+                .unwrap()
+                .certificate
         );
         for optimized in [&rolled_back, &selected] {
             assert_eq!(

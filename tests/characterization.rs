@@ -1,6 +1,5 @@
-use Loom::compiler::evidence::EvidenceErasedModule;
+use Loom::compiler::mono_cat_phase::{EvidenceErasedMonoCatProgram, MonomorphizedMonoCatProgram};
 use Loom::compiler::monomorphization::Monomorphizer;
-use Loom::compiler::representation_classifier::SignedMonoCatModule;
 use Loom::pcg::arena::{CatGraph, MonoCatGraph, SourceAnchor};
 use Loom::pcg::cat_node::CatNode;
 use Loom::pcg::ids::{BoundId, CatId, EvidenceId};
@@ -23,15 +22,45 @@ fn surviving_static_evidence_is_currently_rejected_at_explicit_erasure_boundary(
         SourceAnchor::Synthetic,
     );
 
-    let result = EvidenceErasedModule::validate(MonoCatModule::new(graph));
+    let result = EvidenceErasedMonoCatProgram::validate(MonomorphizedMonoCatProgram::from_parts(
+        MonoCatModule::new(graph),
+        StructureGraph::new(),
+    ));
     assert!(result.is_err());
 }
 
 #[test]
-fn raw_empty_module_can_currently_bypass_directly_into_signing() {
+fn raw_empty_module_must_cross_each_implemented_phase_boundary() {
     let module = MonoCatModule::new(MonoCatGraph::new());
-    let result = SignedMonoCatModule::try_new(module, StructureGraph::new());
-    assert!(result.is_ok());
+    let monomorphized = MonomorphizedMonoCatProgram::from_parts(module, StructureGraph::new());
+    let erased = EvidenceErasedMonoCatProgram::validate(monomorphized).unwrap();
+    let typed = Loom::compiler::semantic_signature::derive(erased).unwrap();
+    let selected_target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host();
+    let optimized = Loom::compiler::categorical_egraph::optimize_categorical_module_for_target(
+        typed,
+        selected_target.clone(),
+        &Loom::compiler::categorical_egraph::CategoricalEGraphConfig {
+            enabled: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        optimized.optimization_reports().disposition(),
+        Loom::compiler::categorical_egraph::EGraphOptimizationDisposition::DisabledPassThrough
+    );
+    let signed =
+        Loom::compiler::representation_classifier::TargetSignedMonoCatProgram::validate(optimized)
+            .unwrap();
+    assert_eq!(signed.selected_target(), &selected_target);
+    let lowerable =
+        Loom::compiler::representation_classifier::RepresentationClassifier::classify(signed)
+            .unwrap();
+    assert_eq!(lowerable.selected_target, selected_target);
+    assert_eq!(
+        lowerable.optimization_reports.disposition(),
+        Loom::compiler::categorical_egraph::EGraphOptimizationDisposition::DisabledPassThrough
+    );
 }
 
 #[test]
@@ -52,9 +81,10 @@ fn monomorphization_currently_materializes_curry_uncurry_and_fix_helpers() {
         graph.mark_as_root(root);
     }
 
-    let module = Monomorphizer::new()
-        .monomorphize(&graph, &mut StructureGraph::new())
+    let program = Monomorphizer::new()
+        .monomorphize(&graph, StructureGraph::new())
         .unwrap();
+    let module = program.module();
 
     let helper_count = module
         .definitions
@@ -116,9 +146,10 @@ fn dynamic_eval_current_closure_and_iterate_shapes_survive_monomorphization() {
         graph.mark_as_root(root);
     }
 
-    let module = Monomorphizer::new()
-        .monomorphize(&graph, &mut StructureGraph::new())
+    let program = Monomorphizer::new()
+        .monomorphize(&graph, StructureGraph::new())
         .unwrap();
+    let module = program.module();
     assert!(module.graph.nodes.values().any(|node| matches!(
         node,
         MonoCatNode::CatEval { arguments, .. } if arguments.len() == 1
@@ -164,9 +195,10 @@ fn fanout_currently_preserves_left_then_right_graph_order_without_effect_metadat
     graph.names[fanout] = "ordered_fanout".into();
     graph.mark_as_root(fanout);
 
-    let module = Monomorphizer::new()
-        .monomorphize(&graph, &mut StructureGraph::new())
+    let program = Monomorphizer::new()
+        .monomorphize(&graph, StructureGraph::new())
         .unwrap();
+    let module = program.module();
     let root = module
         .definitions
         .iter()

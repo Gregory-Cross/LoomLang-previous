@@ -1,3 +1,6 @@
+use crate::compiler::categorical_egraph::{
+    EGraphOptimizationReports, EGraphOptimizedMonoCatProgram,
+};
 use crate::compiler::closure_plan::{
     BinderRepresentationTable, CaptureSource, ClosurePlanner, ClosurePlanning,
     PreliminaryClosurePlanning,
@@ -5,6 +8,7 @@ use crate::compiler::closure_plan::{
 use crate::compiler::errors::ClassificationError;
 use crate::compiler::lowering_plan::PassingMode;
 use crate::compiler::lowering_plan::RepresentationId;
+use crate::compiler::mono_cat_phase::MonoCatArtifact;
 use crate::compiler::ownership::OwnershipPlanning;
 use crate::compiler::target_layout::{
     DataLayoutIdentity, LayoutError, SelectedTarget, TargetDataLayout, TargetLayoutFingerprint,
@@ -294,61 +298,18 @@ pub struct VariantRegionLayout {
 
 pub type SumRepresentation = MaterializedSumLayout;
 
-pub struct UnclassifiedMonoCatModule {
-    pub module: MonoCatModule,
-    pub structures: StructureGraph,
-}
-
-pub struct SignedMonoCatModule {
-    module: MonoCatModule,
-    structures: StructureGraph,
+pub struct TargetSignedMonoCatProgram {
+    artifact: MonoCatArtifact,
     selected_target: SelectedTarget,
     preliminary_closure_planning: PreliminaryClosurePlanning,
+    optimization_reports: EGraphOptimizationReports,
 }
 
-impl UnclassifiedMonoCatModule {
-    pub fn into_signed(self) -> Result<SignedMonoCatModule, ClassificationError> {
-        self.into_signed_for_target(SelectedTarget::bootstrap_host())
-    }
-
-    pub fn into_signed_with_layout(
-        self,
-        target_data_layout: TargetDataLayout,
-    ) -> Result<SignedMonoCatModule, ClassificationError> {
-        let selected_target = SelectedTarget::bootstrap_for_layout(target_data_layout)?;
-        self.into_signed_for_target(selected_target)
-    }
-
-    pub fn into_signed_for_target(
-        self,
-        selected_target: SelectedTarget,
-    ) -> Result<SignedMonoCatModule, ClassificationError> {
-        SignedMonoCatModule::try_new_for_target(self.module, self.structures, selected_target)
-    }
-}
-
-impl SignedMonoCatModule {
-    pub fn try_new(
-        module: MonoCatModule,
-        structures: StructureGraph,
-    ) -> Result<Self, ClassificationError> {
-        Self::try_new_for_target(module, structures, SelectedTarget::bootstrap_host())
-    }
-
-    pub fn try_new_with_layout(
-        module: MonoCatModule,
-        structures: StructureGraph,
-        target_data_layout: TargetDataLayout,
-    ) -> Result<Self, ClassificationError> {
-        let selected_target = SelectedTarget::bootstrap_for_layout(target_data_layout)?;
-        Self::try_new_for_target(module, structures, selected_target)
-    }
-
-    pub fn try_new_for_target(
-        module: MonoCatModule,
-        structures: StructureGraph,
-        selected_target: SelectedTarget,
-    ) -> Result<Self, ClassificationError> {
+impl TargetSignedMonoCatProgram {
+    pub fn validate(input: EGraphOptimizedMonoCatProgram) -> Result<Self, ClassificationError> {
+        let (artifact, selected_target, optimization_reports) = input.into_signing_parts();
+        let module = artifact.module();
+        let structures = artifact.structures();
         for (definition_id, definition) in module.definitions.iter() {
             let signature = definition
                 .signature
@@ -362,11 +323,27 @@ impl SignedMonoCatModule {
         }
         let preliminary_closure_planning = ClosurePlanner::analyze(&module)?;
         Ok(Self {
-            module,
-            structures,
+            artifact,
             selected_target,
             preliminary_closure_planning,
+            optimization_reports,
         })
+    }
+
+    pub fn module(&self) -> &MonoCatModule {
+        self.artifact.module()
+    }
+
+    pub fn structures(&self) -> &StructureGraph {
+        self.artifact.structures()
+    }
+
+    pub fn selected_target(&self) -> &SelectedTarget {
+        &self.selected_target
+    }
+
+    pub fn optimization_reports(&self) -> &EGraphOptimizationReports {
+        &self.optimization_reports
     }
 
     fn into_parts(
@@ -376,12 +353,15 @@ impl SignedMonoCatModule {
         StructureGraph,
         SelectedTarget,
         PreliminaryClosurePlanning,
+        EGraphOptimizationReports,
     ) {
+        let (module, structures) = self.artifact.into_parts();
         (
-            self.module,
-            self.structures,
+            module,
+            structures,
             self.selected_target,
             self.preliminary_closure_planning,
+            self.optimization_reports,
         )
     }
 }
@@ -390,6 +370,7 @@ impl SignedMonoCatModule {
 pub struct LowerableMonoCatModule {
     pub module: MonoCatModule,
     pub selected_target: SelectedTarget,
+    pub optimization_reports: EGraphOptimizationReports,
     pub closure_planning: ClosurePlanning,
     pub binder_representations: BinderRepresentationTable,
     pub ownership_planning: OwnershipPlanning,
@@ -475,14 +456,19 @@ impl RepresentationClassifier {
     }
 
     pub fn classify(
-        input: SignedMonoCatModule,
+        input: TargetSignedMonoCatProgram,
     ) -> Result<LowerableMonoCatModule, ClassificationError> {
         let mut classifier = Self::new();
         let mut function_abis = SecondaryMap::new();
         let mut structure_representations = SecondaryMap::new();
         let mut sums = SecondaryMap::new();
-        let (module, structures, selected_target, preliminary_closure_planning) =
-            input.into_parts();
+        let (
+            module,
+            structures,
+            selected_target,
+            preliminary_closure_planning,
+            optimization_reports,
+        ) = input.into_parts();
         let target_data_layout = selected_target.layout();
         let mut representations = RepresentationTableBuilder::bootstrap(target_data_layout)?;
         let mut source_components: SecondaryMap<DefId, Option<Vec<CaptureSource>>> =
@@ -747,6 +733,7 @@ impl RepresentationClassifier {
         Ok(LowerableMonoCatModule {
             module,
             selected_target,
+            optimization_reports,
             closure_planning,
             binder_representations,
             ownership_planning,
@@ -1313,6 +1300,32 @@ mod sum_layout_tests {
     use crate::pcg::module::{DefinitionKind, MonoCatDefinition};
     use crate::pcg::mono_cat_node::MonoCatNode;
 
+    fn classify_fixture(
+        module: MonoCatModule,
+        structures: StructureGraph,
+    ) -> LowerableMonoCatModule {
+        let monomorphized =
+            crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram::from_parts(
+                module, structures,
+            );
+        let erased =
+            crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
+                .unwrap();
+        let typed = crate::compiler::semantic_signature::validate_existing(erased).unwrap();
+        let optimized =
+            crate::compiler::categorical_egraph::optimize_categorical_module_for_target(
+                typed,
+                SelectedTarget::bootstrap_for_layout(TargetDataLayout::bootstrap_64()).unwrap(),
+                &crate::compiler::categorical_egraph::CategoricalEGraphConfig {
+                    enabled: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let signed = TargetSignedMonoCatProgram::validate(optimized).unwrap();
+        RepresentationClassifier::classify(signed).unwrap()
+    }
+
     #[test]
     fn materialized_sum_regions_are_independently_aligned_and_tail_padded() {
         let mut structures = StructureGraph::new();
@@ -1340,12 +1353,7 @@ mod sum_layout_tests {
             provenance: SourceAnchor::default(),
         });
 
-        let classified = RepresentationClassifier::classify(
-            UnclassifiedMonoCatModule { module, structures }
-                .into_signed_with_layout(TargetDataLayout::bootstrap_64())
-                .unwrap(),
-        )
-        .unwrap();
+        let classified = classify_fixture(module, structures);
         let layout = classified.sums[sum].as_ref().unwrap();
         assert_eq!(layout.alignment, 8);
         assert_eq!(layout.size, 16);
@@ -1437,12 +1445,7 @@ mod sum_layout_tests {
             target: sum_object,
         });
 
-        let classified = RepresentationClassifier::classify(
-            UnclassifiedMonoCatModule { module, structures }
-                .into_signed_with_layout(TargetDataLayout::bootstrap_64())
-                .unwrap(),
-        )
-        .unwrap();
+        let classified = classify_fixture(module, structures);
         let layout = classified.semantic_sums[sum_object].as_ref().unwrap();
         let left = &layout.variant_regions[SumVariant::Left.ordinal()];
         let right = &layout.variant_regions[SumVariant::Right.ordinal()];

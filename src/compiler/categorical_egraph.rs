@@ -1,4 +1,5 @@
-use crate::compiler::evidence::EvidenceErasedModule;
+use crate::compiler::mono_cat_phase::{MonoCatArtifact, SemanticallyTypedMonoCatProgram};
+use crate::compiler::target_layout::SelectedTarget;
 #[cfg(feature = "categorical-egraph-pilot")]
 use crate::pcg::arena::SourceAnchor;
 use crate::pcg::ids::{DefId, MonoCatId};
@@ -302,25 +303,96 @@ pub struct AssociativeRegionOptimizationReport {
 }
 
 #[derive(Clone, Debug)]
-pub struct EGraphOptimizedMonoCatModule {
-    module: MonoCatModule,
-    pub reports: SecondaryMap<DefId, Option<FunctionOptimizationReport>>,
+pub struct EGraphOptimizationReports {
+    disposition: EGraphOptimizationDisposition,
+    reports: SecondaryMap<DefId, Option<FunctionOptimizationReport>>,
     #[cfg(feature = "matroid-selection-pilot")]
-    pub matroid_budget_report:
-        Option<crate::compiler::matroid_budget::MatroidBudgetSelectionReport>,
+    matroid_budget_report: Option<crate::compiler::matroid_budget::MatroidBudgetSelectionReport>,
     #[cfg(feature = "laminar-matroid-pilot")]
-    pub laminar_budget_report:
-        Option<crate::compiler::laminar_budget::LaminarBudgetSelectionReport>,
+    laminar_budget_report: Option<crate::compiler::laminar_budget::LaminarBudgetSelectionReport>,
 }
 
-impl EGraphOptimizedMonoCatModule {
-    pub fn into_module(self) -> MonoCatModule {
-        self.module
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EGraphOptimizationDisposition {
+    DisabledPassThrough,
+    Executed,
+}
+
+impl EGraphOptimizationReports {
+    pub fn disposition(&self) -> EGraphOptimizationDisposition {
+        self.disposition
     }
 
-    pub fn module(&self) -> &MonoCatModule {
-        &self.module
+    pub fn functions(&self) -> &SecondaryMap<DefId, Option<FunctionOptimizationReport>> {
+        &self.reports
     }
+
+    #[cfg(feature = "matroid-selection-pilot")]
+    pub fn matroid_budget(
+        &self,
+    ) -> Option<&crate::compiler::matroid_budget::MatroidBudgetSelectionReport> {
+        self.matroid_budget_report.as_ref()
+    }
+
+    #[cfg(feature = "laminar-matroid-pilot")]
+    pub fn laminar_budget(
+        &self,
+    ) -> Option<&crate::compiler::laminar_budget::LaminarBudgetSelectionReport> {
+        self.laminar_budget_report.as_ref()
+    }
+}
+
+#[derive(Clone)]
+pub struct EGraphOptimizedMonoCatProgram {
+    artifact: MonoCatArtifact,
+    selected_target: SelectedTarget,
+    optimization_reports: EGraphOptimizationReports,
+}
+
+impl EGraphOptimizedMonoCatProgram {
+    pub fn module(&self) -> &MonoCatModule {
+        self.artifact.module()
+    }
+
+    pub fn structures(&self) -> &crate::structure_graph::StructureGraph {
+        self.artifact.structures()
+    }
+
+    pub fn selected_target(&self) -> &SelectedTarget {
+        &self.selected_target
+    }
+
+    pub fn optimization_reports(&self) -> &EGraphOptimizationReports {
+        &self.optimization_reports
+    }
+
+    pub(crate) fn from_parts(
+        module: MonoCatModule,
+        structures: crate::structure_graph::StructureGraph,
+        selected_target: SelectedTarget,
+        optimization_reports: EGraphOptimizationReports,
+    ) -> Self {
+        Self {
+            artifact: MonoCatArtifact::new(module, structures),
+            selected_target,
+            optimization_reports,
+        }
+    }
+
+    pub(crate) fn into_signing_parts(
+        self,
+    ) -> (MonoCatArtifact, SelectedTarget, EGraphOptimizationReports) {
+        (
+            self.artifact,
+            self.selected_target,
+            self.optimization_reports,
+        )
+    }
+}
+
+struct OptimizedModule {
+    module: MonoCatModule,
+    reports: EGraphOptimizationReports,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -335,81 +407,72 @@ pub enum EGraphIntegrationError {
 /// The only live compiler entry point for the categorical e-graph pilot.
 /// Feature-disabled builds execute an exact identity transition.
 pub fn optimize_categorical_module(
-    module: EvidenceErasedModule,
+    program: SemanticallyTypedMonoCatProgram,
     config: &CategoricalEGraphConfig,
-) -> Result<EGraphOptimizedMonoCatModule, EGraphIntegrationError> {
-    let module = module.into_module();
-    if !config.enabled {
-        return Ok(EGraphOptimizedMonoCatModule {
-            module,
+) -> Result<EGraphOptimizedMonoCatProgram, EGraphIntegrationError> {
+    optimize_categorical_module_for_target(program, SelectedTarget::bootstrap_host(), config)
+}
+
+fn disabled_optimization(module: MonoCatModule) -> OptimizedModule {
+    OptimizedModule {
+        module,
+        reports: EGraphOptimizationReports {
+            disposition: EGraphOptimizationDisposition::DisabledPassThrough,
             reports: SecondaryMap::new(),
             #[cfg(feature = "matroid-selection-pilot")]
             matroid_budget_report: None,
             #[cfg(feature = "laminar-matroid-pilot")]
             laminar_budget_report: None,
-        });
-    }
-
-    #[cfg(feature = "categorical-egraph-pilot")]
-    {
-        optimize_enabled(module, config, None)
-    }
-
-    #[cfg(not(feature = "categorical-egraph-pilot"))]
-    {
-        Ok(EGraphOptimizedMonoCatModule {
-            module,
-            reports: SecondaryMap::new(),
-            #[cfg(feature = "matroid-selection-pilot")]
-            matroid_budget_report: None,
-            #[cfg(feature = "laminar-matroid-pilot")]
-            laminar_budget_report: None,
-        })
+        },
     }
 }
 
-/// Runs the certified optimizer with the concrete structure and target context
-/// required to compare exact downstream physical plans. The semantic-only
-/// entry point remains available for phase-local tests, but production
-/// translation uses this boundary.
+/// Runs target-aware categorical optimization and binds its output to the
+/// exact selected target. Disabled optimization still executes this consuming
+/// pass-through boundary and records an empty report set.
 pub fn optimize_categorical_module_for_target(
-    module: EvidenceErasedModule,
-    structures: &crate::structure_graph::StructureGraph,
-    target: &crate::compiler::target_layout::SelectedTarget,
+    program: SemanticallyTypedMonoCatProgram,
+    selected_target: SelectedTarget,
     config: &CategoricalEGraphConfig,
-) -> Result<EGraphOptimizedMonoCatModule, EGraphIntegrationError> {
-    let module = module.into_module();
+) -> Result<EGraphOptimizedMonoCatProgram, EGraphIntegrationError> {
+    let (module, structures) = program.into_artifact().into_parts();
     if !config.enabled {
-        return Ok(EGraphOptimizedMonoCatModule {
-            module,
-            reports: SecondaryMap::new(),
-            #[cfg(feature = "matroid-selection-pilot")]
-            matroid_budget_report: None,
-            #[cfg(feature = "laminar-matroid-pilot")]
-            laminar_budget_report: None,
-        });
+        let optimized = disabled_optimization(module);
+        return Ok(EGraphOptimizedMonoCatProgram::from_parts(
+            optimized.module,
+            structures,
+            selected_target,
+            optimized.reports,
+        ));
     }
 
     #[cfg(feature = "categorical-egraph-pilot")]
     {
-        optimize_enabled(
+        let optimized = optimize_enabled(
             module,
             config,
-            Some(PhysicalPlanningContext { structures, target }),
-        )
+            Some(PhysicalPlanningContext {
+                structures: &structures,
+                target: &selected_target,
+            }),
+        )?;
+        Ok(EGraphOptimizedMonoCatProgram::from_parts(
+            optimized.module,
+            structures,
+            selected_target,
+            optimized.reports,
+        ))
     }
 
     #[cfg(not(feature = "categorical-egraph-pilot"))]
     {
-        let _ = (structures, target);
-        Ok(EGraphOptimizedMonoCatModule {
-            module,
-            reports: SecondaryMap::new(),
-            #[cfg(feature = "matroid-selection-pilot")]
-            matroid_budget_report: None,
-            #[cfg(feature = "laminar-matroid-pilot")]
-            laminar_budget_report: None,
-        })
+        let optimized = disabled_optimization(module);
+        Ok(EGraphOptimizedMonoCatProgram::from_parts(
+            optimized.module,
+            structures,
+            selected_target,
+            optimized.reports,
+        ))
     }
 }
 
@@ -425,7 +488,7 @@ fn optimize_enabled(
     original: MonoCatModule,
     config: &CategoricalEGraphConfig,
     planning: Option<PhysicalPlanningContext<'_>>,
-) -> Result<EGraphOptimizedMonoCatModule, EGraphIntegrationError> {
+) -> Result<OptimizedModule, EGraphIntegrationError> {
     use crate::compiler::primitive_semantics::{
         FloatSemantics, IntegerSemantics, PrimitiveEvaluationContext,
     };
@@ -799,13 +862,16 @@ fn optimize_enabled(
         None
     };
 
-    Ok(EGraphOptimizedMonoCatModule {
+    Ok(OptimizedModule {
         module: candidate,
-        reports,
-        #[cfg(feature = "matroid-selection-pilot")]
-        matroid_budget_report,
-        #[cfg(feature = "laminar-matroid-pilot")]
-        laminar_budget_report,
+        reports: EGraphOptimizationReports {
+            disposition: EGraphOptimizationDisposition::Executed,
+            reports,
+            #[cfg(feature = "matroid-selection-pilot")]
+            matroid_budget_report,
+            #[cfg(feature = "laminar-matroid-pilot")]
+            laminar_budget_report,
+        },
     })
 }
 
@@ -1660,32 +1726,28 @@ fn plan_candidate(
     stable_hash: u64,
     planning: PhysicalPlanningContext<'_>,
 ) -> Result<(PhysicalPlanCost, CandidatePlanningTelemetry), CandidatePlanningFailure> {
-    use crate::compiler::callable_materialization::CallableMaterialization;
-    use crate::compiler::effect_audit::EffectAudit;
     use crate::compiler::representation_classifier::{
-        RepresentationClassifier, SignedMonoCatModule,
+        RepresentationClassifier, TargetSignedMonoCatProgram,
     };
     use crate::lir::backend_legal::{BackendInstruction, BackendTerminator};
     use crate::lir::function::FunctionOrigin;
 
-    let materialized = CallableMaterialization::run_optimized(EGraphOptimizedMonoCatModule {
-        module: module.clone(),
-        reports: SecondaryMap::new(),
-        #[cfg(feature = "matroid-selection-pilot")]
-        matroid_budget_report: None,
-        #[cfg(feature = "laminar-matroid-pilot")]
-        laminar_budget_report: None,
-    })
-    .map_err(|_| CandidatePlanningFailure::SignatureValidation)?;
-    let audited = EffectAudit::run(materialized)
-        .map_err(|_| CandidatePlanningFailure::SignatureValidation)?;
-    let classification_start = std::time::Instant::now();
-    let signed = SignedMonoCatModule::try_new_for_target(
-        audited,
+    let optimized = EGraphOptimizedMonoCatProgram::from_parts(
+        module.clone(),
         planning.structures.clone(),
         planning.target.clone(),
-    )
-    .map_err(|_| CandidatePlanningFailure::SignatureValidation)?;
+        EGraphOptimizationReports {
+            disposition: EGraphOptimizationDisposition::Executed,
+            reports: SecondaryMap::new(),
+            #[cfg(feature = "matroid-selection-pilot")]
+            matroid_budget_report: None,
+            #[cfg(feature = "laminar-matroid-pilot")]
+            laminar_budget_report: None,
+        },
+    );
+    let classification_start = std::time::Instant::now();
+    let signed = TargetSignedMonoCatProgram::validate(optimized)
+        .map_err(|_| CandidatePlanningFailure::SignatureValidation)?;
     let lowerable = RepresentationClassifier::classify(signed)
         .map_err(|_| CandidatePlanningFailure::RepresentationClassification)?;
     let representation_classification_micros = classification_start.elapsed().as_micros();
@@ -2622,7 +2684,6 @@ fn collect_region_anchors(
 #[cfg(all(test, feature = "categorical-egraph-pilot"))]
 mod tests {
     use super::*;
-    use crate::compiler::evidence::EvidenceErasedModule;
     use crate::egraph::typed_pilot::SaturationLimits;
     use crate::lir::types::ConcreteMorphismSignature;
     use crate::pcg::arena::MonoCatGraph;
@@ -2633,6 +2694,38 @@ mod tests {
     use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
     use cranelift_entity::EntityRef;
     use std::time::Duration;
+
+    fn typed_fixture(
+        module: MonoCatModule,
+        structures: StructureGraph,
+    ) -> SemanticallyTypedMonoCatProgram {
+        let monomorphized =
+            crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram::from_parts(
+                module, structures,
+            );
+        let erased =
+            crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
+                .unwrap();
+        crate::compiler::semantic_signature::validate_existing(erased).unwrap()
+    }
+
+    fn optimize_fixture(
+        module: MonoCatModule,
+        structures: StructureGraph,
+        config: &CategoricalEGraphConfig,
+    ) -> EGraphOptimizedMonoCatProgram {
+        optimize_categorical_module(typed_fixture(module, structures), config).unwrap()
+    }
+
+    fn optimize_fixture_for_target(
+        module: MonoCatModule,
+        structures: StructureGraph,
+        target: SelectedTarget,
+        config: &CategoricalEGraphConfig,
+    ) -> EGraphOptimizedMonoCatProgram {
+        optimize_categorical_module_for_target(typed_fixture(module, structures), target, config)
+            .unwrap()
+    }
 
     fn reducible_module() -> (MonoCatModule, DefId, MonoCatId) {
         let pair = StructureId::new(0);
@@ -2905,12 +2998,14 @@ mod tests {
     fn live_module_region_is_substituted_only_after_certificate_validation() {
         let (module, definition, root) = reducible_module();
         let original_count = module.graph.node_count();
-        let optimized = optimize_categorical_module(
-            EvidenceErasedModule::validate(module).unwrap(),
+        let optimized = optimize_fixture(
+            module,
+            reducible_structures(),
             &CategoricalEGraphConfig::default(),
-        )
-        .unwrap();
-        let report = optimized.reports[definition].as_ref().unwrap();
+        );
+        let report = optimized.optimization_reports().functions()[definition]
+            .as_ref()
+            .unwrap();
         assert_eq!(report.regions.len(), 1);
         assert_eq!(report.regions[0].original_root, root);
         assert!(
@@ -2934,23 +3029,24 @@ mod tests {
     #[test]
     fn disabled_and_resource_limited_passes_preserve_the_source_root() {
         let (module, definition, root) = reducible_module();
-        let disabled = optimize_categorical_module(
-            EvidenceErasedModule::validate(module.clone()).unwrap(),
+        let disabled = optimize_fixture(
+            module.clone(),
+            reducible_structures(),
             &CategoricalEGraphConfig {
                 enabled: false,
                 limits: SaturationLimits::default(),
                 ..CategoricalEGraphConfig::default()
             },
-        )
-        .unwrap();
+        );
         assert_eq!(disabled.module().definitions[definition].root, root);
         assert_eq!(
             disabled.module().graph.node_count(),
             module.graph.node_count()
         );
 
-        let limited = optimize_categorical_module(
-            EvidenceErasedModule::validate(module.clone()).unwrap(),
+        let limited = optimize_fixture(
+            module.clone(),
+            reducible_structures(),
             &CategoricalEGraphConfig {
                 enabled: true,
                 limits: SaturationLimits {
@@ -2962,8 +3058,7 @@ mod tests {
                 },
                 ..CategoricalEGraphConfig::default()
             },
-        )
-        .unwrap();
+        );
         assert_eq!(limited.module().definitions[definition].root, root);
         assert_eq!(
             limited.module().graph.node_count(),
@@ -2980,11 +3075,11 @@ mod tests {
         );
         module.definitions[definition].root = fix;
         let original_count = module.graph.node_count();
-        let optimized = optimize_categorical_module(
-            EvidenceErasedModule::validate(module).unwrap(),
+        let optimized = optimize_fixture(
+            module,
+            reducible_structures(),
             &CategoricalEGraphConfig::default(),
-        )
-        .unwrap();
+        );
         assert_eq!(optimized.module().definitions[definition].root, fix);
         assert_eq!(optimized.module().graph.node_count(), original_count);
     }
@@ -3003,15 +3098,15 @@ mod tests {
         module.node_signatures[wrapper] = module.node_signatures[reducible_root].clone();
         module.definitions[definition].root = wrapper;
         let original_count = module.graph.node_count();
-        let optimized = optimize_categorical_module(
-            EvidenceErasedModule::validate(module).unwrap(),
+        let optimized = optimize_fixture(
+            module,
+            reducible_structures(),
             &CategoricalEGraphConfig::default(),
-        )
-        .unwrap();
+        );
         assert_eq!(optimized.module().definitions[definition].root, wrapper);
         assert_eq!(optimized.module().graph.node_count(), original_count);
         assert!(
-            optimized.reports[definition]
+            optimized.optimization_reports().functions()[definition]
                 .as_ref()
                 .unwrap()
                 .regions
@@ -3023,14 +3118,16 @@ mod tests {
     #[test]
     fn exact_physical_planning_selects_lower_backend_instruction_candidate() {
         let (module, definition, _) = reducible_module();
-        let optimized = optimize_categorical_module_for_target(
-            EvidenceErasedModule::validate(module).unwrap(),
-            &reducible_structures(),
-            &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+        let optimized = optimize_fixture_for_target(
+            module,
+            reducible_structures(),
+            crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
             &CategoricalEGraphConfig::default(),
-        )
-        .unwrap();
-        let region = &optimized.reports[definition].as_ref().unwrap().regions[0];
+        );
+        let region = &optimized.optimization_reports().functions()[definition]
+            .as_ref()
+            .unwrap()
+            .regions[0];
         assert_eq!(region.candidate_count, 2);
         assert_eq!(region.valid_candidate_count, 2);
         assert_eq!(region.physical_frontier_size, 1);
@@ -3064,23 +3161,22 @@ mod tests {
             });
         }
         let compile = |rank, cache| {
-            optimize_categorical_module_for_target(
-                EvidenceErasedModule::validate(module.clone()).unwrap(),
-                &reducible_structures(),
-                &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+            optimize_fixture_for_target(
+                module.clone(),
+                reducible_structures(),
+                crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
                 &CategoricalEGraphConfig {
                     matroid_optimization_budget: Some(rank),
                     planning_cache_mode: cache,
                     ..CategoricalEGraphConfig::default()
                 },
             )
-            .unwrap()
         };
 
         let cached = compile(2, PlanningCacheMode::Enabled);
         let uncached = compile(2, PlanningCacheMode::Disabled);
-        let cached_budget = cached.matroid_budget_report.as_ref().unwrap();
-        let uncached_budget = uncached.matroid_budget_report.as_ref().unwrap();
+        let cached_budget = cached.optimization_reports().matroid_budget().unwrap();
+        let uncached_budget = uncached.optimization_reports().matroid_budget().unwrap();
         assert_eq!(cached_budget.eligible_candidates, 4);
         assert_eq!(cached_budget.certificate, uncached_budget.certificate);
         assert_eq!(
@@ -3136,18 +3232,17 @@ mod tests {
         use crate::compiler::associative_scheduling::AssociativeSchedule;
         let (module, definition, structures, registry) =
             associative_optimizer_fixture(PrimitiveId::I64Add, 8, 0);
-        let optimized = optimize_categorical_module_for_target(
-            EvidenceErasedModule::validate(module).unwrap(),
-            &structures,
-            &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+        let optimized = optimize_fixture_for_target(
+            module,
+            structures,
+            crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
             &CategoricalEGraphConfig {
                 physical_profile: PhysicalOptimizationProfile::LowDependencyDepth,
                 reassociation_evidence: registry,
                 ..CategoricalEGraphConfig::default()
             },
-        )
-        .unwrap();
-        let associative = &optimized.reports[definition]
+        );
+        let associative = &optimized.optimization_reports().functions()[definition]
             .as_ref()
             .unwrap()
             .associative_regions;
@@ -3185,18 +3280,17 @@ mod tests {
         use crate::compiler::associative_scheduling::AssociativeSchedule;
         let (module, definition, structures, registry) =
             associative_optimizer_fixture(PrimitiveId::I64Add, 4, 10);
-        let optimized = optimize_categorical_module_for_target(
-            EvidenceErasedModule::validate(module).unwrap(),
-            &structures,
-            &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+        let optimized = optimize_fixture_for_target(
+            module,
+            structures,
+            crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
             &CategoricalEGraphConfig {
                 physical_profile: PhysicalOptimizationProfile::LowDependencyDepth,
                 reassociation_evidence: registry,
                 ..CategoricalEGraphConfig::default()
             },
-        )
-        .unwrap();
-        let associative = &optimized.reports[definition]
+        );
+        let associative = &optimized.optimization_reports().functions()[definition]
             .as_ref()
             .unwrap()
             .associative_regions[0];
@@ -3228,19 +3322,18 @@ mod tests {
         let compile = |mode| {
             let (module, definition, structures, registry) =
                 associative_optimizer_fixture(PrimitiveId::I64Mul, 8, 0);
-            let optimized = optimize_categorical_module_for_target(
-                EvidenceErasedModule::validate(module).unwrap(),
-                &structures,
-                &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+            let optimized = optimize_fixture_for_target(
+                module,
+                structures,
+                crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
                 &CategoricalEGraphConfig {
                     physical_profile: PhysicalOptimizationProfile::LowDependencyDepth,
                     planning_cache_mode: mode,
                     reassociation_evidence: registry,
                     ..CategoricalEGraphConfig::default()
                 },
-            )
-            .unwrap();
-            optimized.reports[definition]
+            );
+            optimized.optimization_reports().functions()[definition]
                 .as_ref()
                 .unwrap()
                 .associative_regions[0]
@@ -3286,18 +3379,23 @@ mod tests {
     fn physical_selection_is_deterministic_across_repeated_compilation() {
         let (module, definition, root) = reducible_module();
         let compile = || {
-            optimize_categorical_module_for_target(
-                EvidenceErasedModule::validate(module.clone()).unwrap(),
-                &reducible_structures(),
-                &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+            optimize_fixture_for_target(
+                module.clone(),
+                reducible_structures(),
+                crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
                 &CategoricalEGraphConfig::default(),
             )
-            .unwrap()
         };
         let first = compile();
         let second = compile();
-        let first_report = &first.reports[definition].as_ref().unwrap().regions[0];
-        let second_report = &second.reports[definition].as_ref().unwrap().regions[0];
+        let first_report = &first.optimization_reports().functions()[definition]
+            .as_ref()
+            .unwrap()
+            .regions[0];
+        let second_report = &second.optimization_reports().functions()[definition]
+            .as_ref()
+            .unwrap()
+            .regions[0];
         assert_eq!(
             first_report.selected_candidate_hash,
             second_report.selected_candidate_hash
@@ -3323,21 +3421,26 @@ mod tests {
         use crate::compiler::planning_cache::PlanningCacheMode;
         let (module, definition, _) = reducible_module();
         let compile = |mode| {
-            optimize_categorical_module_for_target(
-                EvidenceErasedModule::validate(module.clone()).unwrap(),
-                &reducible_structures(),
-                &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+            optimize_fixture_for_target(
+                module.clone(),
+                reducible_structures(),
+                crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
                 &CategoricalEGraphConfig {
                     planning_cache_mode: mode,
                     ..CategoricalEGraphConfig::default()
                 },
             )
-            .unwrap()
         };
         let cached = compile(PlanningCacheMode::Enabled);
         let uncached = compile(PlanningCacheMode::Disabled);
-        let cached_region = &cached.reports[definition].as_ref().unwrap().regions[0];
-        let uncached_region = &uncached.reports[definition].as_ref().unwrap().regions[0];
+        let cached_region = &cached.optimization_reports().functions()[definition]
+            .as_ref()
+            .unwrap()
+            .regions[0];
+        let uncached_region = &uncached.optimization_reports().functions()[definition]
+            .as_ref()
+            .unwrap()
+            .regions[0];
         assert_eq!(
             cached_region.selected_candidate_index,
             uncached_region.selected_candidate_index
@@ -3406,28 +3509,24 @@ mod tests {
     }
 
     #[test]
-    fn downstream_candidate_failure_retains_original_module() {
+    fn invalid_downstream_fixture_is_rejected_before_optimizer() {
         let (module, definition, root) = reducible_module();
-        let optimized = optimize_categorical_module_for_target(
-            EvidenceErasedModule::validate(module.clone()).unwrap(),
-            &StructureGraph::new(),
-            &crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
-            &CategoricalEGraphConfig::default(),
-        )
-        .unwrap();
-        let region = &optimized.reports[definition].as_ref().unwrap().regions[0];
-        assert_eq!(optimized.module().definitions[definition].root, root);
-        assert_eq!(
-            optimized.module().graph.node_count(),
-            module.graph.node_count()
-        );
-        assert_eq!(region.valid_candidate_count, 0);
-        assert!(
-            region
-                .candidates
-                .iter()
-                .all(|candidate| candidate.failure.is_some())
-        );
+        let expected_nodes = module.graph.node_count();
+        let monomorphized =
+            crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram::from_parts(
+                module.clone(),
+                StructureGraph::new(),
+            );
+        let erased =
+            crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
+                .unwrap();
+        let result = crate::compiler::semantic_signature::validate_existing(erased);
+        assert!(matches!(
+            result,
+            Err(crate::compiler::semantic_signature::ExistingSemanticSignatureError::MissingStructure(_))
+        ));
+        assert_eq!(module.definitions[definition].root, root);
+        assert_eq!(module.graph.node_count(), expected_nodes);
     }
 
     #[test]

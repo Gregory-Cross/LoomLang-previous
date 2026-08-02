@@ -8,7 +8,6 @@
 use crate::compiler::certified_matroid::{
     ModularObjectiveCertificate, WeightedMatroidElement, stable_ground_set_fingerprint,
 };
-use crate::compiler::evidence::EvidenceErasedModule;
 use crate::compiler::laminar_matroid::{
     CertifiedLaminarScope, LaminarMatroidCertificate, LaminarMatroidError, LaminarScopeId,
     LaminarSelectionCertificate, StableLaminarConstructionFingerprint,
@@ -391,7 +390,7 @@ where
             &mut HashMap::new(),
         )?;
         transaction.definitions[definition].root = rebuilt;
-        if EvidenceErasedModule::validate(transaction.clone()).is_err() {
+        if crate::compiler::evidence::validate_no_static_evidence(&transaction).is_err() {
             rolled_back.insert(stable_function_budget_fingerprint(
                 &original_definition.name,
             ));

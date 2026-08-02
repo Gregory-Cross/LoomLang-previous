@@ -7,6 +7,7 @@ pub mod introspection;
 pub mod lifetime_verifier;
 pub mod linker;
 pub mod module_resolver;
+pub mod mono_cat_phase;
 pub mod monomorphization;
 pub mod value;
 

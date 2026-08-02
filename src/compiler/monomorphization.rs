@@ -1,3 +1,4 @@
+use crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram;
 use crate::pcg::arena::{CatGraph, MonoCatGraph};
 use crate::pcg::cat_node::CatNode;
 use crate::pcg::ids::{CatId, DefId, MonoCatId};
@@ -25,8 +26,8 @@ impl Monomorphizer {
     pub fn monomorphize(
         &mut self,
         cat_graph: &CatGraph,
-        _structures: &mut StructureGraph,
-    ) -> Result<MonoCatModule> {
+        structures: StructureGraph,
+    ) -> Result<MonomorphizedMonoCatProgram> {
         let mut mono_graph = MonoCatGraph::new_with_capacity(cat_graph.node_count());
         let mut definitions = PrimaryMap::new();
         let mut root_definitions = Vec::new();
@@ -91,7 +92,7 @@ impl Monomorphizer {
         let mut module = MonoCatModule::new(mono_graph);
         module.definitions = definitions;
 
-        Ok(module)
+        Ok(MonomorphizedMonoCatProgram::from_parts(module, structures))
     }
 
     fn resolve_id(
@@ -293,10 +294,10 @@ mod tests {
         graph.names[second_application] = "curried_application".into();
         graph.mark_as_root(second_application);
 
-        let mut structures = StructureGraph::new();
-        let module = Monomorphizer::new()
-            .monomorphize(&graph, &mut structures)
+        let program = Monomorphizer::new()
+            .monomorphize(&graph, StructureGraph::new())
             .unwrap();
+        let module = program.module();
 
         let product_root = module
             .definitions
@@ -358,10 +359,10 @@ mod tests {
             graph.mark_as_root(root);
         }
 
-        let mut structures = StructureGraph::new();
-        let module = Monomorphizer::new()
-            .monomorphize(&graph, &mut structures)
+        let program = Monomorphizer::new()
+            .monomorphize(&graph, StructureGraph::new())
             .unwrap();
+        let module = program.module();
 
         assert!(
             module
@@ -376,15 +377,10 @@ mod tests {
                 .and_then(Option::as_ref)
                 .is_none()
         }));
-        let signing = crate::compiler::representation_classifier::UnclassifiedMonoCatModule {
-            module,
-            structures,
-        }
-        .into_signed();
-        assert!(matches!(
-            signing,
-            Err(crate::compiler::errors::ClassificationError::MissingSignature(_))
-        ));
+        let erased =
+            crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(program)
+                .unwrap();
+        assert!(crate::compiler::semantic_signature::derive(erased).is_err());
     }
 
     #[test]
@@ -394,10 +390,10 @@ mod tests {
         graph.names[root] = "answer".into();
         graph.mark_as_root(root);
 
-        let mut structures = StructureGraph::new();
-        let mut module = Monomorphizer::new()
-            .monomorphize(&graph, &mut structures)
+        let program = Monomorphizer::new()
+            .monomorphize(&graph, StructureGraph::new())
             .unwrap();
+        let module = program.module();
         assert!(
             module
                 .definitions
@@ -405,7 +401,11 @@ mod tests {
                 .all(|definition| definition.signature.is_none())
         );
 
-        crate::compiler::semantic_signature::derive(&mut module, &mut structures).unwrap();
+        let erased =
+            crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(program)
+                .unwrap();
+        let typed = crate::compiler::semantic_signature::derive(erased).unwrap();
+        let module = typed.module();
 
         assert!(
             module
@@ -430,11 +430,13 @@ mod tests {
         graph.parameter_counts[root] = 1;
         graph.mark_as_root(root);
 
-        let mut structures = StructureGraph::new();
-        let mut module = Monomorphizer::new()
-            .monomorphize(&graph, &mut structures)
+        let program = Monomorphizer::new()
+            .monomorphize(&graph, StructureGraph::new())
             .unwrap();
-        let error = crate::compiler::semantic_signature::derive(&mut module, &mut structures)
+        let erased =
+            crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(program)
+                .unwrap();
+        let error = crate::compiler::semantic_signature::derive(erased)
             .expect_err("unconstrained identity must not receive a fabricated scalar signature");
         assert!(
             error

@@ -1,3 +1,6 @@
+use crate::compiler::mono_cat_phase::{
+    EvidenceErasedMonoCatProgram, SemanticallyTypedMonoCatProgram,
+};
 use crate::lir::types::ConcreteMorphismSignature;
 use crate::pcg::callable_signature::{
     CallableEntrySignature, CallableSignatureTable, OwnershipConvention, SemanticMorphismSignature,
@@ -11,6 +14,49 @@ use anyhow::{Result, anyhow, bail};
 use cranelift_entity::SecondaryMap;
 use smallvec::SmallVec;
 use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ExistingSemanticSignatureError {
+    #[error("definition {0:?} lacks a concrete signature")]
+    MissingDefinitionSignature(DefId),
+    #[error("semantic fixture references missing structure {0:?}")]
+    MissingStructure(StructureId),
+    #[error("definition {definition:?} references missing root {root:?}")]
+    MissingDefinitionRoot { definition: DefId, root: MonoCatId },
+    #[error("node {node:?} references missing child {child:?}")]
+    MissingNodeChild { node: MonoCatId, child: MonoCatId },
+    #[error("semantic fixture references missing graph node {0:?}")]
+    MissingGraphNode(MonoCatId),
+    #[error("node {node:?} references missing helper definition {definition:?}")]
+    MissingHelperDefinition { node: MonoCatId, definition: DefId },
+    #[error("sum node {0:?} lacks the semantic or concrete signature required by lowering")]
+    MissingSumNodeSignature(MonoCatId),
+    #[error("definition {definition:?} references unknown callable signature {signature:?}")]
+    MissingCallableSignature {
+        definition: DefId,
+        signature: crate::pcg::ids::CallableEntrySignatureId,
+    },
+    #[error("definition {definition:?} references unknown semantic output {object:?}")]
+    MissingDefinitionOutput {
+        definition: DefId,
+        object: crate::pcg::ids::SemanticObjectId,
+    },
+    #[error("callable signature {signature:?} references an unknown semantic object")]
+    MissingCallableObject {
+        signature: crate::pcg::ids::CallableEntrySignatureId,
+    },
+    #[error("callable signature {signature:?} references an unknown effect identity")]
+    MissingCallableEffect {
+        signature: crate::pcg::ids::CallableEntrySignatureId,
+    },
+    #[error("semantic object {object:?} references unknown child {child:?}")]
+    MissingSemanticObjectChild {
+        object: crate::pcg::ids::SemanticObjectId,
+        child: crate::pcg::ids::SemanticObjectId,
+    },
+    #[error("node {node:?} references an unknown semantic object")]
+    MissingNodeSemanticObject { node: MonoCatId },
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum SemanticType {
@@ -178,7 +224,9 @@ fn contains_variable(ty: &SemanticType) -> bool {
 /// accepts definitions whose types are established by their actual semantics.
 /// It never defaults an unconstrained value to an integer or infers application
 /// count from a flattened ABI layout.
-pub fn derive(module: &mut MonoCatModule, structures: &mut StructureGraph) -> Result<()> {
+pub fn derive(program: EvidenceErasedMonoCatProgram) -> Result<SemanticallyTypedMonoCatProgram> {
+    let mut artifact = program.into_artifact();
+    let (module, structures) = artifact.parts_mut();
     let (signatures, node_types) = {
         let mut derivation = Derivation::new(module, structures)?;
         derivation.derive_all()?
@@ -207,7 +255,181 @@ pub fn derive(module: &mut MonoCatModule, structures: &mut StructureGraph) -> Re
         let target = materialize_structure(structures, types.output);
         module.node_signatures[node] = Some(ConcreteMorphismSignature { source, target });
     }
-    Ok(())
+    Ok(SemanticallyTypedMonoCatProgram::from_artifact(artifact))
+}
+
+/// Validates a deliberately hand-authored semantic fixture without deriving or
+/// fabricating any missing signature information.
+///
+/// Production source compilation uses [`derive`]. This boundary exists for
+/// representation and lowering fixtures whose purpose is to exercise a later
+/// malformed physical contract. It checks the exact tables consumed by those
+/// downstream passes and remains a consuming typestate transition.
+pub fn validate_existing(
+    program: EvidenceErasedMonoCatProgram,
+) -> Result<SemanticallyTypedMonoCatProgram, ExistingSemanticSignatureError> {
+    use crate::pcg::callable_signature::CallableSignatureState;
+
+    let artifact = program.into_artifact();
+    let module = artifact.module();
+    let structures = artifact.structures();
+
+    for (definition, data) in module.definitions.iter() {
+        let signature = data.signature.as_ref().ok_or(
+            ExistingSemanticSignatureError::MissingDefinitionSignature(definition),
+        )?;
+        for structure in [signature.source, signature.target] {
+            if structures.nodes.get(structure).is_none() {
+                return Err(ExistingSemanticSignatureError::MissingStructure(structure));
+            }
+        }
+        if module.graph.nodes.get(data.root).is_none() {
+            return Err(ExistingSemanticSignatureError::MissingDefinitionRoot {
+                definition,
+                root: data.root,
+            });
+        }
+    }
+
+    for (definition, signature) in module.callable_signatures.by_definition.iter() {
+        if let Some(signature) = signature {
+            if module.definitions.get(definition).is_none()
+                || module.callable_signatures.entries.get(*signature).is_none()
+            {
+                return Err(ExistingSemanticSignatureError::MissingCallableSignature {
+                    definition,
+                    signature: *signature,
+                });
+            }
+        }
+    }
+    for (definition, object) in module.callable_signatures.outputs_by_definition.iter() {
+        if let Some(object) = object {
+            if module.definitions.get(definition).is_none()
+                || module.callable_signatures.objects.get(*object).is_none()
+            {
+                return Err(ExistingSemanticSignatureError::MissingDefinitionOutput {
+                    definition,
+                    object: *object,
+                });
+            }
+        }
+    }
+    for (signature, state) in module.callable_signatures.entries.iter() {
+        let semantic = match state {
+            CallableSignatureState::Reserved { .. } => {
+                return Err(ExistingSemanticSignatureError::MissingCallableObject { signature });
+            }
+            CallableSignatureState::Declared { semantic }
+            | CallableSignatureState::Resolved { semantic, .. } => semantic,
+        };
+        if module
+            .callable_signatures
+            .objects
+            .get(semantic.domain)
+            .is_none()
+            || module
+                .callable_signatures
+                .objects
+                .get(semantic.codomain)
+                .is_none()
+        {
+            return Err(ExistingSemanticSignatureError::MissingCallableObject { signature });
+        }
+        if module
+            .callable_signatures
+            .effects
+            .get(semantic.effects)
+            .is_none()
+        {
+            return Err(ExistingSemanticSignatureError::MissingCallableEffect { signature });
+        }
+    }
+    for (object, value) in module.callable_signatures.objects.iter() {
+        let children: &[crate::pcg::ids::SemanticObjectId] = match value {
+            SemanticObject::Product(children) | SemanticObject::Sum(children) => children,
+            SemanticObject::Unit
+            | SemanticObject::I64
+            | SemanticObject::Bool
+            | SemanticObject::Callable(_) => &[],
+        };
+        for child in children {
+            if module.callable_signatures.objects.get(*child).is_none() {
+                return Err(ExistingSemanticSignatureError::MissingSemanticObjectChild {
+                    object,
+                    child: *child,
+                });
+            }
+        }
+        if let SemanticObject::Callable(signature) = value {
+            if module.callable_signatures.entries.get(*signature).is_none() {
+                return Err(ExistingSemanticSignatureError::MissingCallableObject {
+                    signature: *signature,
+                });
+            }
+        }
+    }
+
+    let mut reachable = HashSet::new();
+    let mut pending = module
+        .definitions
+        .values()
+        .map(|definition| definition.root)
+        .collect::<Vec<_>>();
+    while let Some(node) = pending.pop() {
+        if !reachable.insert(node) {
+            continue;
+        }
+        let value = module
+            .graph
+            .nodes
+            .get(node)
+            .ok_or(ExistingSemanticSignatureError::MissingGraphNode(node))?;
+        value.visit_children(|child| pending.push(child));
+        let helper = match value {
+            MonoCatNode::CatCurry { func, .. }
+            | MonoCatNode::CatUncurry { func }
+            | MonoCatNode::CatFix { func }
+            | MonoCatNode::CatTailRec { func } => Some(*func),
+            MonoCatNode::CatApplyStatic { callee, .. } => Some(*callee),
+            _ => None,
+        };
+        if let Some(definition) = helper {
+            if module.definitions.get(definition).is_none() {
+                return Err(ExistingSemanticSignatureError::MissingHelperDefinition {
+                    node,
+                    definition,
+                });
+            }
+        }
+    }
+
+    for node in reachable {
+        if let Some(Some(signature)) = module.node_signatures.get(node) {
+            for structure in [signature.source, signature.target] {
+                if structures.nodes.get(structure).is_none() {
+                    return Err(ExistingSemanticSignatureError::MissingStructure(structure));
+                }
+            }
+        }
+        if let Some(Some(signature)) = module.node_semantic_signatures.get(node) {
+            if module
+                .callable_signatures
+                .objects
+                .get(signature.source)
+                .is_none()
+                || module
+                    .callable_signatures
+                    .objects
+                    .get(signature.target)
+                    .is_none()
+            {
+                return Err(ExistingSemanticSignatureError::MissingNodeSemanticObject { node });
+            }
+        }
+    }
+
+    Ok(SemanticallyTypedMonoCatProgram::from_artifact(artifact))
 }
 
 struct Derivation<'a> {
@@ -974,5 +1196,72 @@ fn materialize_structure(structures: &mut StructureGraph, semantic: SemanticType
         existing
     } else {
         structures.nodes.push(structure)
+    }
+}
+
+#[cfg(test)]
+mod existing_fixture_tests {
+    use super::{ExistingSemanticSignatureError, validate_existing};
+    use crate::compiler::mono_cat_phase::{
+        EvidenceErasedMonoCatProgram, MonomorphizedMonoCatProgram,
+    };
+    use crate::lir::types::ConcreteMorphismSignature;
+    use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+    use crate::pcg::ids::CallableEntrySignatureId;
+    use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
+    use crate::pcg::mono_cat_node::MonoCatNode;
+    use crate::structure_graph::{ConcreteStructure, StructureGraph};
+    fn fixture(signature: Option<ConcreteMorphismSignature>) -> (MonoCatModule, StructureGraph) {
+        let mut graph = MonoCatGraph::new();
+        let root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let mut module = MonoCatModule::new(graph);
+        module.definitions.push(MonoCatDefinition {
+            name: "fixture".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 0,
+            root,
+            signature,
+            provenance: SourceAnchor::Synthetic,
+        });
+        let mut structures = StructureGraph::new();
+        structures.nodes.push(ConcreteStructure::Unit);
+        (module, structures)
+    }
+
+    fn erased(module: MonoCatModule, structures: StructureGraph) -> EvidenceErasedMonoCatProgram {
+        EvidenceErasedMonoCatProgram::validate(MonomorphizedMonoCatProgram::from_parts(
+            module, structures,
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn existing_fixture_rejects_missing_definition_signature() {
+        let (module, structures) = fixture(None);
+        assert!(matches!(
+            validate_existing(erased(module, structures)),
+            Err(ExistingSemanticSignatureError::MissingDefinitionSignature(
+                _
+            ))
+        ));
+    }
+
+    #[test]
+    fn existing_fixture_rejects_unknown_callable_mapping() {
+        let signature = ConcreteMorphismSignature {
+            source: crate::pcg::ids::StructureId::from_u32(0),
+            target: crate::pcg::ids::StructureId::from_u32(0),
+        };
+        let (mut module, structures) = fixture(Some(signature));
+        let definition = module.definitions.keys().next().unwrap();
+        let unknown = CallableEntrySignatureId::from_u32(9);
+        module.callable_signatures.by_definition[definition] = Some(unknown);
+        assert!(matches!(
+            validate_existing(erased(module, structures)),
+            Err(ExistingSemanticSignatureError::MissingCallableSignature {
+                signature,
+                ..
+            }) if signature == unknown
+        ));
     }
 }

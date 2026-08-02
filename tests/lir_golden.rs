@@ -5,26 +5,7 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-use Loom::compiler::representation_classifier::RepresentationClassifier;
-use Loom::compiler::ssa_lowerer::SSALowerer;
 use Loom::lir::interpreter::{EnvironmentHandle, Interpreter, OwnershipEvent, RuntimeValue};
-use Loom::lir::types::ConcreteMorphismSignature;
-use Loom::pcg::ids::StructureId;
-use Loom::pcg::module::DefinitionKind;
-use Loom::pcg::mono_cat_node::MonoCatNode;
-use Loom::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
-
-pub struct TestStructureFixture {
-    pub graph: StructureGraph,
-    pub unit: StructureId,
-    pub machine_i64: StructureId,
-    pub closure: StructureId,
-    pub closure_and_i64: StructureId,
-    pub closure_and_two_i64: StructureId,
-    pub closure_and_closure: StructureId,
-    pub pair_i64_i64: StructureId,
-    pub tuple_i64_i64_i64: StructureId,
-}
 
 fn replace_golden(path: &Path, contents: &str) {
     let temporary = path.with_extension(format!("lir.tmp.{}", std::process::id()));
@@ -129,128 +110,13 @@ fn call_unary_closure(
         .into_vec()
 }
 
-impl TestStructureFixture {
-    pub fn new() -> Self {
-        let mut graph = StructureGraph::new();
-        let unit = graph.nodes.push(ConcreteStructure::Unit);
-        let machine_i64 = graph
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
-        let closure = graph.nodes.push(ConcreteStructure::Closure);
-        let closure_and_i64 = graph.nodes.push(ConcreteStructure::Product {
-            fields: smallvec::smallvec![closure, machine_i64],
-        });
-        let closure_and_closure = graph.nodes.push(ConcreteStructure::Product {
-            fields: smallvec::smallvec![closure, closure],
-        });
-        let mut fields = smallvec::SmallVec::new();
-        fields.push(machine_i64);
-        fields.push(machine_i64);
-        let pair_i64_i64 = graph.nodes.push(ConcreteStructure::Product { fields });
-        let mut fields3 = smallvec::SmallVec::new();
-        fields3.push(machine_i64);
-        fields3.push(machine_i64);
-        fields3.push(machine_i64);
-        let tuple_i64_i64_i64 = graph
-            .nodes
-            .push(ConcreteStructure::Product { fields: fields3 });
-        let closure_and_two_i64 = graph.nodes.push(ConcreteStructure::Product {
-            fields: smallvec::smallvec![closure, machine_i64, machine_i64],
-        });
-
-        Self {
-            graph,
-            unit,
-            machine_i64,
-            closure,
-            closure_and_i64,
-            closure_and_two_i64,
-            closure_and_closure,
-            pair_i64_i64,
-            tuple_i64_i64_i64,
-        }
-    }
-}
-
 fn assert_lir_golden(case: &str) {
     let loom_file = format!("tests/fixtures/lir/{}.loom", case);
     let lir_file = format!("tests/fixtures/lir/{}.lir", case);
 
-    let linker = Linker::new();
-    let mut unclassified = linker
-        .link_unclassified(&loom_file)
-        .unwrap_or_else(|e| panic!("Failed to compile {}: {:?}", case, e));
-
-    let fixture = TestStructureFixture::new();
-
-    // These fixtures intentionally test classification in isolation, so assign
-    // semantic structures explicitly while preserving callable kind.
-    let definition_ids: Vec<_> = unclassified.module.definitions.keys().collect();
-    for definition_id in definition_ids {
-        let def = &unclassified.module.definitions[definition_id];
-        let iterate_state_source = match unclassified.module.graph.get_node(def.root) {
-            Some(MonoCatNode::CatIterate { .. }) => match case {
-                "iterate_countdown" => Some(fixture.closure_and_i64),
-                "iterate_factorial" | "iterate_gcd" => Some(fixture.closure_and_two_i64),
-                _ => None,
-            },
-            _ => None,
-        };
-        let returns_closure = matches!(
-            unclassified.module.graph.get_node(def.root),
-            Some(MonoCatNode::CatCurry { .. } | MonoCatNode::CatFix { .. })
-        );
-        let accepts_callable = match unclassified.module.graph.get_node(def.root) {
-            Some(MonoCatNode::CatCurry { func, .. }) => match unclassified
-                .module
-                .graph
-                .get_node(unclassified.module.definitions[*func].root)
-            {
-                Some(MonoCatNode::CatEval { closure, .. }) => !matches!(
-                    unclassified.module.graph.get_node(*closure),
-                    Some(MonoCatNode::CatConstant(_))
-                ),
-                _ => false,
-            },
-            _ => false,
-        };
-        let sig = ConcreteMorphismSignature {
-            source: iterate_state_source.unwrap_or_else(|| match def.kind {
-                DefinitionKind::GlobalInitializer => fixture.unit,
-                DefinitionKind::Closure if accepts_callable => fixture.closure_and_closure,
-                DefinitionKind::Closure => fixture.closure_and_i64,
-                DefinitionKind::Function => match def.user_parameter_count {
-                    0 => fixture.unit,
-                    1 => fixture.machine_i64,
-                    2 => fixture.pair_i64_i64,
-                    3 => fixture.tuple_i64_i64_i64,
-                    count => panic!("unsupported fixture function arity {count}"),
-                },
-            }),
-            target: if returns_closure {
-                fixture.closure
-            } else {
-                fixture.machine_i64
-            },
-        };
-        unclassified.module.definitions[definition_id].signature = Some(sig);
-    }
-    unclassified.structures = fixture.graph;
-    Loom::compiler::semantic_signature::derive(
-        &mut unclassified.module,
-        &mut unclassified.structures,
-    )
-    .expect("callable identity derivation");
-
-    let signed_module = unclassified
-        .into_signed()
-        .unwrap_or_else(|e| panic!("Signature boundary failed for {}: {:?}", case, e));
-    let lowerable_module = RepresentationClassifier::classify(signed_module)
-        .unwrap_or_else(|e| panic!("Classification failed for {}: {:?}", case, e));
-
-    let lir_module = SSALowerer::lower(lowerable_module)
-        .unwrap_or_else(|e| panic!("Lowering failed for {}: {:?}", case, e));
-    let module = lir_module;
+    let module = Linker::new()
+        .link(&loom_file)
+        .unwrap_or_else(|e| panic!("Failed to compile {case}: {e:?}"));
 
     let textual_lir = LirPrinter::print(&module);
     let repeated_textual_lir = LirPrinter::print(&module);

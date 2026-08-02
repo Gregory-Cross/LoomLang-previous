@@ -3227,55 +3227,14 @@ fn block_for(
 mod tests {
     use crate::codegen::native_jit::runtime::NormalizedOwnershipEvent;
     use crate::compiler::linker::Linker;
-    use crate::compiler::representation_classifier::RepresentationClassifier;
-    use crate::compiler::ssa_lowerer::SSALowerer;
     use crate::compiler::storage_legalizer::legalize_storage;
     use crate::lir::ids::{CaptureFieldId, RcAllocationDescriptorId};
-    use crate::lir::types::ConcreteMorphismSignature;
     use crate::lir::validated::OwnershipValidatedLirModule;
-    use crate::pcg::module::DefinitionKind;
-    use crate::pcg::mono_cat_node::MonoCatNode;
-    use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
 
     fn heap_make_adder() -> crate::lir::backend_legal::BackendLegalLirModule {
-        let mut unclassified = Linker::new()
-            .link_unclassified("tests/fixtures/lir/heap_make_adder.loom")
+        let lir = Linker::new()
+            .link("tests/fixtures/lir/heap_make_adder.loom")
             .unwrap();
-        let mut structures = StructureGraph::new();
-        let unit = structures.nodes.push(ConcreteStructure::Unit);
-        let i64 = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
-        let closure = structures.nodes.push(ConcreteStructure::Closure);
-        let closure_and_i64 = structures.nodes.push(ConcreteStructure::Product {
-            fields: smallvec::smallvec![closure, i64],
-        });
-        let definitions = unclassified.module.definitions.keys().collect::<Vec<_>>();
-        for definition in definitions {
-            let data = &unclassified.module.definitions[definition];
-            let returns_closure = matches!(
-                unclassified.module.graph.get_node(data.root),
-                Some(MonoCatNode::CatCurry { .. } | MonoCatNode::CatFix { .. })
-            );
-            unclassified.module.definitions[definition].signature =
-                Some(ConcreteMorphismSignature {
-                    source: if data.kind == DefinitionKind::GlobalInitializer {
-                        unit
-                    } else {
-                        closure_and_i64
-                    },
-                    target: if returns_closure { closure } else { i64 },
-                });
-        }
-        unclassified.structures = structures;
-        crate::compiler::semantic_signature::derive(
-            &mut unclassified.module,
-            &mut unclassified.structures,
-        )
-        .unwrap();
-        let signed = unclassified.into_signed().unwrap();
-        let classified = RepresentationClassifier::classify(signed).unwrap();
-        let lir = SSALowerer::lower(classified).unwrap();
         let target = lir.selected_target.clone();
         legalize_storage(OwnershipValidatedLirModule::validate(lir).unwrap(), &target).unwrap()
     }
