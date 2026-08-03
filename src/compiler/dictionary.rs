@@ -9,7 +9,7 @@ use crate::lir::ids::{
     DictionaryCleanupPlanId, LirFunctionId, StackDictionarySlot, StaticDictionaryId,
 };
 use crate::lir::module::{Representation, RepresentationTable};
-use crate::lir::types::{BorrowSource, LirType, ParameterOwnership};
+use crate::lir::types::{LirType, ParameterOwnership};
 use crate::pcg::dictionary::{DictionarySchema, DictionarySchemaTable};
 use crate::pcg::ids::{
     CallableEntrySignatureId, DefId, DictionarySchemaId, EvidenceId, ModelId, StructureId,
@@ -659,7 +659,7 @@ fn materialize_intrinsic_thunk(
     key: IntrinsicDictionaryThunkKey,
 ) -> Result<LirFunctionId, DictionaryError> {
     use crate::lir::builder::LirFunctionBuilder;
-    use crate::lir::function::{LirFunction, NativeEnvironmentOrigin, ValueOwnership};
+    use crate::lir::function::{LirFunction, NativeEnvironmentOrigin};
     use crate::lir::inst::{Instruction, IntCondition, Terminator};
     use crate::pcg::arena::SourceAnchor;
 
@@ -696,16 +696,9 @@ fn materialize_intrinsic_thunk(
                 provenance.clone(),
             );
             if parameter.ownership == ParameterOwnership::Borrowed {
-                builder.set_value_ownership(
-                    value,
-                    ValueOwnership::Borrowed {
-                        source: if index == 0 {
-                            BorrowSource::HiddenEnvironment
-                        } else {
-                            BorrowSource::Parameter(index as u16)
-                        },
-                    },
-                );
+                builder
+                    .annotate_declared_borrowed_entry_parameter(entry, index)
+                    .map_err(|_| DictionaryError::UnsupportedIntrinsicThunk(key.primitive))?;
             }
             if index == 0 && parameter.ty == LirType::EnvironmentRef {
                 builder

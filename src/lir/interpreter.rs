@@ -1468,6 +1468,14 @@ mod tests {
             },
         );
         builder.set_environment_origin(inner, Some(EnvironmentOrigin::RcHeap));
+        let inner_atom = builder
+            .function_mut()
+            .ownership_provenance
+            .create_owned_atom(
+                managed,
+                crate::lir::provenance::OwnershipAtomSource::HeapEnvironment(inner_plan),
+            );
+        builder.function_mut().values[inner].ownership_atom = Some(inner_atom).into();
         let alias = builder.append_instruction(
             entry,
             Instruction::Retain { value: inner },
@@ -1475,6 +1483,18 @@ mod tests {
             &[LirType::EnvironmentRef],
             SourceAnchor::default(),
         )[0];
+        builder.set_value_ownership(
+            alias,
+            ValueOwnership::Owned {
+                origin: OwnedOrigin::Retain,
+            },
+        );
+        builder.set_environment_origin(alias, Some(EnvironmentOrigin::RcHeap));
+        let alias_atom = builder
+            .function_mut()
+            .ownership_provenance
+            .create_owned_atom(managed, crate::lir::provenance::OwnershipAtomSource::Retain);
+        builder.function_mut().values[alias].ownership_atom = Some(alias_atom).into();
         let outer = builder.append_instruction(
             entry,
             Instruction::MakeEnvironment {
@@ -1492,6 +1512,14 @@ mod tests {
             },
         );
         builder.set_environment_origin(outer, Some(EnvironmentOrigin::RcHeap));
+        let outer_atom = builder
+            .function_mut()
+            .ownership_provenance
+            .create_owned_atom(
+                managed,
+                crate::lir::provenance::OwnershipAtomSource::HeapEnvironment(outer_plan),
+            );
+        builder.function_mut().values[outer].ownership_atom = Some(outer_atom).into();
         builder
             .terminate(
                 entry,

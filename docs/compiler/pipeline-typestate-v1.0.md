@@ -117,6 +117,10 @@ cross-block SSA dominance, including predecessor-site validation of edge
 arguments. P7B.2A requires exact function-entry, static-call, indirect-call,
 function-reference, and return contracts, including exact `LirType` and
 `RepresentationId` slots plus unique indirect callable-protocol authority.
+P7B.2B additionally requires exact entry/call/return ownership conventions,
+transactional consumed-argument transfer, ultimate-root alias checks, exact
+call-result atom publication, borrowed-result lineage/region preservation, and
+proven static-lifetime metadata.
 
 Raw `LirModule` still requires these distinct boundaries before executable
 authority:
@@ -124,13 +128,14 @@ authority:
 ```text
 structural and checked-ID validation
 entry-rooted reachability, ordering, and SSA dominance validation
-exact call and return contract validation
-ownership validation, including call/return and CFG joins
+exact call and return shape validation
+exact entry, call, and return ownership validation
+CFG ownership-join and cleanup convergence validation
 storage legalization and backend legality
 ```
 
-P7B.2A proves shape, not ownership. Ownership joins, validated-LIR construction
-authority, storage legalization, JIT/AOT compilation, and executable linking
-remain separate operations. P2B.3 must wait until P7B/P7C complete those
-contracts, so the canonical pipeline does not bless an incomplete downstream
-boundary.
+P7B.2A proves shape and P7B.2B proves interprocedural ownership meaning. CFG
+ownership joins, validated-LIR construction authority, storage legalization,
+JIT/AOT compilation, and executable linking remain separate operations.
+P2B.3 must wait until P7B/P7C complete those contracts, so the canonical
+pipeline does not bless an incomplete downstream boundary.

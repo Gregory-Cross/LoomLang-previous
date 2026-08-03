@@ -780,14 +780,14 @@ impl RepresentationClassifier {
             let params_abi: smallvec::SmallVec<[AbiParameter; 4]> = params
                 .into_iter()
                 .enumerate()
-                .map(|(index, (ty, mut representation))| {
+                .map(|(index, (ty, mut representation))| -> Result<_, ClassificationError> {
                     let role = if def.kind == DefinitionKind::Closure && index == 0 {
                         representation = representations.builtins.borrowed_environment;
                         AbiParameterRole::HiddenEnvironment
                     } else {
                         AbiParameterRole::User
                     };
-                    let ownership = match role {
+                    let mut ownership = match role {
                         AbiParameterRole::HiddenEnvironment => ParameterOwnership::Borrowed,
                         AbiParameterRole::User => {
                             match representations.entries[representation].ownership {
@@ -810,14 +810,38 @@ impl RepresentationClassifier {
                             }
                         }
                     };
-                    AbiParameter {
+                    if role == AbiParameterRole::User
+                        && ty == LirType::EnvironmentRef
+                        && semantic_parameter_ownership
+                            == Some(
+                                crate::pcg::callable_signature::OwnershipConvention::Borrowed,
+                            )
+                    {
+                        // Preserve callable protocol identity while removing
+                        // transfer authority. A generic borrowed environment
+                        // would erase the exact indirect-call contract.
+                        representation = if let Some(signature) = representations.entries
+                            [representation]
+                            .kind
+                            .callable_signature()
+                        {
+                            representations.push_borrowed_callable(
+                                signature,
+                                target_data_layout,
+                            )?
+                        } else {
+                            representations.builtins.borrowed_environment
+                        };
+                        ownership = ParameterOwnership::Borrowed;
+                    }
+                    Ok(AbiParameter {
                         ty,
                         representation,
                         role,
                         ownership,
-                    }
+                    })
                 })
-                .collect();
+                .collect::<Result<_, _>>()?;
             source_components[def_id] = Some(
                 params_abi
                     .iter()

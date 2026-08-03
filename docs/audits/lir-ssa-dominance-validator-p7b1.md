@@ -200,3 +200,9 @@ function-entry, `FunctionRef`, static-call, indirect-call, and return shape.
 Arity, `LirType`, and `RepresentationId` must agree slot-for-slot with the
 authoritative ABI, and indirect calls require one exact resolved callable
 protocol. See `docs/audits/lir-call-return-contracts-p7b2a.md`.
+
+P7B.2B subsequently validates call and return ownership only after this
+reachability, ordering, and dominance boundary has established every use site.
+It resolves consumed and borrowed arguments by ultimate ownership root and
+preserves exact borrowed-result regions. CFG ownership joins remain a separate
+later proof. See `docs/audits/lir-call-return-ownership-p7b2b.md`.

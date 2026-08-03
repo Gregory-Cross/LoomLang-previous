@@ -381,6 +381,11 @@ impl SSALowerer<'_> {
                 },
             };
             builder.set_value_ownership(val, ownership);
+            if parameter.ownership == ParameterOwnership::Consumed
+                && parameter.ty == LirType::EnvironmentRef
+            {
+                builder.set_environment_origin(val, Some(EnvironmentOrigin::RcHeap));
+            }
             input_vals.push(val);
             parameter_bundles.push((val, parameter.representation));
         }
@@ -416,6 +421,12 @@ impl SSALowerer<'_> {
                             &[result.ty],
                             definition.provenance.clone(),
                         );
+                        if result.ty == LirType::EnvironmentRef {
+                            context.builder.set_environment_origin(
+                                retained[0],
+                                Some(EnvironmentOrigin::RcHeap),
+                            );
+                        }
                         let retained = context
                             .new_bundle(retained.into_iter().collect(), result.representation);
                         returned[index] = retained.values[0];
@@ -440,6 +451,29 @@ impl SSALowerer<'_> {
             .map_err(|_| LoweringError::Internal("Failed to finish builder".to_string()))?;
         Ok(())
     }
+}
+
+fn attach_external_borrowed_parameter_atom(
+    builder: &mut LirFunctionBuilder<'_>,
+    value: ValueId,
+    representation: RepresentationId,
+    parameter: u16,
+) {
+    let atom = builder
+        .function_mut()
+        .ownership_provenance
+        .create_borrowed_atom(
+            representation,
+            BorrowRoot::ExternalParameter { parameter },
+            None,
+            BorrowOrigin::Parameter { parameter },
+        );
+    builder.function_mut().values[value].ownership_atom = Some(atom).into();
+    builder.function_mut().ownership_provenance.record_bundle(
+        smallvec::smallvec![value],
+        representation,
+        Some(atom),
+    );
 }
 
 pub fn materialize_drop_glue(module: &mut LirModule) -> Result<(), LoweringError> {
@@ -495,6 +529,12 @@ pub fn materialize_drop_glue(module: &mut LirModule) -> Result<(), LoweringError
             ValueOwnership::Borrowed {
                 source: BorrowSource::Parameter(0),
             },
+        );
+        attach_external_borrowed_parameter_atom(
+            &mut builder,
+            environment,
+            module.representations.builtins.dropping_environment,
+            0,
         );
 
         for action in &drop_plan.actions {
@@ -624,6 +664,12 @@ fn materialize_dictionary_drop_glue(module: &mut LirModule) -> Result<(), Loweri
                 source: BorrowSource::Parameter(0),
             },
         );
+        attach_external_borrowed_parameter_atom(
+            &mut builder,
+            dictionary,
+            module.representations.builtins.dropping_environment,
+            0,
+        );
         for (action_index, action) in plan.actions.iter().enumerate() {
             let (field, representation) = match action {
                 crate::compiler::dictionary::DictionaryCleanupAction::ReleaseOwnedMethodEnvironment {
@@ -742,6 +788,12 @@ fn materialize_sum_drop_glue(
         ValueOwnership::Borrowed {
             source: BorrowSource::Parameter(0),
         },
+    );
+    attach_external_borrowed_parameter_atom(
+        &mut builder,
+        environment,
+        module.representations.builtins.dropping_environment,
+        0,
     );
     let tag = builder.append_instruction(
         entry,
@@ -2105,22 +2157,34 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 Some(provenance.create_owned_atom(representation, source))
             }
             Some(ValueOwnership::Borrowed { source }) => {
-                let parameter = match source {
-                    BorrowSource::Parameter(parameter) => parameter,
-                    BorrowSource::HiddenEnvironment => u16::MAX,
-                    BorrowSource::StackEnvironment { .. } => u16::MAX - 1,
-                    BorrowSource::StackDictionary { .. } => u16::MAX - 3,
-                    BorrowSource::Projection => u16::MAX - 2,
+                let (root, origin) = match source {
+                    BorrowSource::Parameter(parameter) => (
+                        BorrowRoot::ExternalParameter { parameter },
+                        BorrowOrigin::Parameter { parameter },
+                    ),
+                    // HiddenEnvironment is the first ABI parameter. Preserve
+                    // that exact interprocedural authority instead of using a
+                    // sentinel index that cannot be validated across calls.
+                    BorrowSource::HiddenEnvironment => (
+                        BorrowRoot::ExternalParameter { parameter: 0 },
+                        BorrowOrigin::Parameter { parameter: 0 },
+                    ),
+                    BorrowSource::StackEnvironment { owner, slot } => (
+                        BorrowRoot::StackEnvironment { owner, slot },
+                        BorrowOrigin::Parameter { parameter: 0 },
+                    ),
+                    BorrowSource::StackDictionary { owner, slot } => (
+                        BorrowRoot::StackDictionary { owner, slot },
+                        BorrowOrigin::Parameter { parameter: 0 },
+                    ),
+                    // A projection must inherit a pre-existing region. It
+                    // cannot invent an interprocedural root.
+                    BorrowSource::Projection => return None,
                     BorrowSource::Static => {
                         return Some(provenance.create_static_atom(representation));
                     }
                 };
-                Some(provenance.create_borrowed_atom(
-                    representation,
-                    BorrowRoot::ExternalParameter { parameter },
-                    None,
-                    BorrowOrigin::Parameter { parameter },
-                ))
+                Some(provenance.create_borrowed_atom(representation, root, None, origin))
             }
             Some(ValueOwnership::Static) | None
                 if matches!(shape, OwnershipShape::ImmortalOnly) || has_static =>
@@ -2247,6 +2311,97 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             };
             self.builder.set_value_ownership(value, ownership);
         }
+    }
+
+    fn annotate_call_results(
+        &mut self,
+        values: &[ValueId],
+        results: &[AbiResult],
+        actual_arguments: &[ValueId],
+    ) -> Result<(), LoweringError> {
+        if values.len() != results.len() {
+            return Err(LoweringError::Internal(
+                "call-result ownership annotation arity mismatch".into(),
+            ));
+        }
+        for (&value, result) in values.iter().zip(results) {
+            let ResultOwnership::BorrowedFrom(source) = result.ownership else {
+                self.annotate_results(std::slice::from_ref(&value), std::slice::from_ref(result));
+                continue;
+            };
+            let source_index = match source {
+                BorrowSource::Parameter(parameter) => usize::from(parameter),
+                BorrowSource::HiddenEnvironment => 0,
+                BorrowSource::Static => {
+                    let atom = self
+                        .builder
+                        .function_mut()
+                        .ownership_provenance
+                        .create_static_atom(result.representation);
+                    self.builder
+                        .set_value_ownership(value, ValueOwnership::Static);
+                    if result.ty == LirType::EnvironmentRef {
+                        self.builder
+                            .set_environment_origin(value, Some(EnvironmentOrigin::ImmortalStatic));
+                    }
+                    self.builder.function_mut().values[value].ownership_atom = Some(atom).into();
+                    continue;
+                }
+                BorrowSource::Projection
+                | BorrowSource::StackEnvironment { .. }
+                | BorrowSource::StackDictionary { .. } => {
+                    return Err(LoweringError::Internal(format!(
+                        "unsupported interprocedural borrowed-result source {source:?}"
+                    )));
+                }
+            };
+            let source_value = *actual_arguments.get(source_index).ok_or_else(|| {
+                LoweringError::Internal("borrowed result references missing call argument".into())
+            })?;
+            let source_data = &self.builder.function().values[source_value];
+            let source_origin = source_data.environment_origin;
+            let source_atom = source_data.ownership_atom.expand().ok_or_else(|| {
+                LoweringError::Internal("borrowed result source has no ownership atom".into())
+            })?;
+            let atom_origin =
+                self.builder.function().ownership_provenance.atoms[source_atom].origin;
+            match atom_origin {
+                OwnershipAtomOrigin::ImmortalStatic => {
+                    let atom = self
+                        .builder
+                        .function_mut()
+                        .ownership_provenance
+                        .create_static_atom(result.representation);
+                    self.builder
+                        .set_value_ownership(value, ValueOwnership::Static);
+                    self.builder
+                        .set_environment_origin(value, Some(EnvironmentOrigin::ImmortalStatic));
+                    self.builder.function_mut().values[value].ownership_atom = Some(atom).into();
+                }
+                OwnershipAtomOrigin::Borrowed { region } => {
+                    let atom = self
+                        .builder
+                        .function_mut()
+                        .ownership_provenance
+                        .create_borrowed_atom_for_region(result.representation, region);
+                    self.builder.set_value_ownership(
+                        value,
+                        ValueOwnership::Borrowed {
+                            source: BorrowSource::Projection,
+                        },
+                    );
+                    self.builder.set_environment_origin(value, source_origin);
+                    self.builder.function_mut().values[value].ownership_atom = Some(atom).into();
+                }
+                OwnershipAtomOrigin::Owned { .. } => {
+                    return Err(LoweringError::Internal(
+                        "borrowed result source reached call without an explicit borrow projection"
+                            .into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn validate_continuation_arguments(
@@ -2561,6 +2716,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         .iter()
                         .map(|result| result.ty)
                         .collect::<Vec<_>>();
+                    let call_arguments = marshalled.clone();
                     let results = self.builder.append_instruction(
                         args_block,
                         Instruction::CallStatic {
@@ -2571,7 +2727,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         &result_types,
                         provenance,
                     );
-                    self.annotate_results(&results, &abi.returns);
+                    self.annotate_call_results(&results, &abi.returns, &call_arguments)?;
                     let representation = self.bundle_representation(&results);
                     let value = self.new_bundle(results.into_iter().collect(), representation);
                     return Ok(FlowResult::Continues {
@@ -2663,6 +2819,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         .map(|result| result.ty)
                         .collect::<Vec<_>>();
 
+                    let call_arguments = marshalled.clone();
                     let res_call = self.builder.append_instruction(
                         current_block,
                         Instruction::CallIndirect {
@@ -2674,7 +2831,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         &return_types,
                         provenance.clone(),
                     );
-                    self.annotate_results(&res_call, &abi.returns);
+                    self.annotate_call_results(&res_call, &abi.returns, &call_arguments)?;
 
                     if self.mono.ownership_planning.callee_action(morphism)
                         == crate::compiler::ownership::CalleeOwnershipAction::ReleaseOwnedAfterCall
@@ -2766,6 +2923,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         .iter()
                         .map(|result| result.ty)
                         .collect::<Vec<_>>();
+                    let call_arguments = arguments.clone();
                     let res = self.builder.append_instruction(
                         block,
                         Instruction::CallStatic {
@@ -2776,7 +2934,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         &return_types,
                         provenance,
                     );
-                    self.annotate_results(&res, &abi.returns);
+                    self.annotate_call_results(&res, &abi.returns, &call_arguments)?;
                     let representation = self.bundle_representation(&res);
                     let value = self.new_bundle(res.into_iter().collect(), representation);
                     return Ok(FlowResult::Continues { block, value });
@@ -3033,6 +3191,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     .map(|result| result.ty)
                     .collect::<Vec<_>>();
 
+                let call_arguments = args.clone();
                 let res = self.builder.append_instruction(
                     args_exit,
                     crate::lir::inst::Instruction::CallStatic {
@@ -3043,7 +3202,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     &return_types,
                     provenance,
                 );
-                self.annotate_results(&res, &abi_signature.returns);
+                self.annotate_call_results(&res, &abi_signature.returns, &call_arguments)?;
 
                 let mut values = smallvec::SmallVec::new();
                 for v in res {
@@ -3935,6 +4094,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             }
             if expected_param.role == AbiParameterRole::User
                 && value.representation != expected_param.representation
+                && expected_param.ownership != ParameterOwnership::Borrowed
             {
                 return Err(LoweringError::RepresentationMismatch {
                     expected: expected_param.representation,
@@ -3946,17 +4106,40 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
 
         let mut marshalled = input.values;
         for (index, expected_param) in abi.params.iter().enumerate() {
-            if expected_param.role != AbiParameterRole::HiddenEnvironment {
+            if expected_param.ownership != ParameterOwnership::Borrowed {
                 continue;
             }
             let source = marshalled[index];
             let source_data = &self.builder.function().values[source];
-            if source_data.representation == expected_param.representation {
-                continue;
-            }
+            let source_representation = source_data.representation;
+            let source_ownership = source_data.ownership;
             let environment_origin = source_data.environment_origin;
             let source_atom = source_data.ownership_atom.expand();
-            let projected_atom = source_atom.map(|atom| {
+            if source_representation == expected_param.representation
+                && matches!(
+                    source_ownership,
+                    ValueOwnership::Borrowed { .. } | ValueOwnership::Static
+                )
+            {
+                continue;
+            }
+            if !matches!(
+                source_ownership,
+                ValueOwnership::Owned { .. }
+                    | ValueOwnership::Borrowed { .. }
+                    | ValueOwnership::Static
+            ) {
+                return Err(LoweringError::Internal(format!(
+                    "borrowed ABI parameter {index} has no borrowable source authority"
+                )));
+            }
+            let source_atom = source_atom.ok_or_else(|| {
+                LoweringError::Internal(format!(
+                    "borrowed ABI parameter {index} source has no ownership atom"
+                ))
+            })?;
+            let projected_atom = {
+                let atom = source_atom;
                 let origin = self.builder.function().ownership_provenance.atoms[atom].origin;
                 let provenance = &mut self.builder.function_mut().ownership_provenance;
                 match origin {
@@ -3982,7 +4165,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         )
                     }
                 }
-            });
+            };
             let projected = self.builder.append_instruction(
                 block,
                 Instruction::BorrowProjection { value: source },
@@ -3990,26 +4173,24 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 &[expected_param.ty],
                 provenance.clone(),
             )[0];
-            let projected_ownership = projected_atom
-                .map(
-                    |atom| match self.builder.function().ownership_provenance.atoms[atom].origin {
-                        OwnershipAtomOrigin::ImmortalStatic => ValueOwnership::Static,
-                        OwnershipAtomOrigin::Borrowed { .. } => ValueOwnership::Borrowed {
-                            source: BorrowSource::Projection,
-                        },
-                        OwnershipAtomOrigin::Owned { .. } => {
-                            unreachable!("hidden-environment projection cannot create an owner")
-                        }
+            let projected_ownership =
+                match self.builder.function().ownership_provenance.atoms[projected_atom].origin {
+                    OwnershipAtomOrigin::ImmortalStatic => ValueOwnership::Static,
+                    OwnershipAtomOrigin::Borrowed { .. } => ValueOwnership::Borrowed {
+                        source: BorrowSource::Projection,
                     },
-                )
-                .unwrap_or(ValueOwnership::Borrowed {
-                    source: BorrowSource::Projection,
-                });
+                    OwnershipAtomOrigin::Owned { .. } => {
+                        return Err(LoweringError::Internal(
+                            "borrow projection unexpectedly created an owned atom".into(),
+                        ));
+                    }
+                };
             self.builder
                 .set_value_ownership(projected, projected_ownership);
             self.builder
                 .set_environment_origin(projected, environment_origin);
-            self.builder.function_mut().values[projected].ownership_atom = projected_atom.into();
+            self.builder.function_mut().values[projected].ownership_atom =
+                Some(projected_atom).into();
             marshalled[index] = projected;
         }
         for (index, expected_param) in abi.params.iter().enumerate() {

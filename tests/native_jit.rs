@@ -48,6 +48,19 @@ fn managed_dictionary_representation(
         .expect("fixture must install the exact managed dictionary representation")
 }
 
+fn borrowed_dictionary_representation(
+    module: &LirModule,
+    schema: DictionarySchemaId,
+) -> Loom::compiler::lowering_plan::RepresentationId {
+    module
+        .representations
+        .dictionary_representation(
+            schema,
+            Loom::lir::module::OwnershipClass::BorrowableReference,
+        )
+        .expect("fixture must install the exact borrowed dictionary representation")
+}
+
 fn declare_i64_callable_protocol(module: &mut MonoCatModule, definition: DefId) {
     let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
     let signature = module.callable_signatures.declare(CallableEntrySignature {
@@ -3824,6 +3837,8 @@ fn jit_borrow_escape_retains_the_returned_callable() {
         ValueDefinition::OwnershipAlias { source, .. } => source,
         ref definition => panic!("projected return was not retained: {definition:?}"),
     };
+    malformed.functions[projector].values[borrowed].representation =
+        malformed.functions[projector].abi_signature.returns[0].representation;
     match &mut malformed.functions[projector].blocks[return_block]
         .terminator
         .as_mut()
@@ -3836,9 +3851,10 @@ fn jit_borrow_escape_retains_the_returned_callable() {
     let error = OwnershipValidatedLirModule::validate(malformed)
         .err()
         .expect("unretained borrow escape must fail ownership validation");
+    let diagnostic = format!("{error:#}");
     assert!(
-        error.to_string().contains("not an owned token"),
-        "unexpected validation error: {error}"
+        diagnostic.contains("return in block") && diagnostic.contains("has invalid atom"),
+        "unexpected validation error: {diagnostic}"
     );
 
     let (module, factory, _, _, projector_factory, _, _) = lower_borrowed_callable_joins();
@@ -4970,11 +4986,11 @@ fn runtime_equality_dictionary_module() -> (
             LirType::EnvironmentRef,
             provenance.clone(),
         );
-        builder.set_value_ownership(
-            environment,
-            ValueOwnership::Borrowed {
-                source: Loom::lir::types::BorrowSource::HiddenEnvironment,
-            },
+        assert_eq!(
+            builder
+                .annotate_declared_borrowed_entry_parameter(entry, 0)
+                .unwrap(),
+            environment
         );
         builder.set_environment_origin(environment, Some(NativeEnvironmentOrigin::ImmortalStatic));
         let left = builder.append_block_parameter(
@@ -5031,10 +5047,17 @@ fn runtime_equality_dictionary_module() -> (
     });
     assert_eq!(schema, actual_schema);
     let mut representation_builder = module.representations.to_builder();
-    let dictionary_representation = representation_builder
+    representation_builder
         .push_dictionary(
             schema,
             Loom::lir::module::OwnershipClass::Managed,
+            module.selected_target.layout(),
+        )
+        .unwrap();
+    let dictionary_representation = representation_builder
+        .push_dictionary(
+            schema,
+            Loom::lir::module::OwnershipClass::BorrowableReference,
             module.selected_target.layout(),
         )
         .unwrap();
@@ -5092,22 +5115,21 @@ fn runtime_equality_dictionary_module() -> (
         caller_abi.clone(),
         provenance.clone(),
     );
+    let dictionary_parameter;
+    let projected_environment;
     {
         let mut builder = LirFunctionBuilder::new(&mut caller);
         let entry = builder.create_block();
         builder.set_entry_block(entry).unwrap();
-        let dictionary_parameter = builder.append_block_parameter(
+        dictionary_parameter = builder.append_block_parameter(
             entry,
             dictionary_representation,
             LirType::EnvironmentRef,
             provenance.clone(),
         );
-        builder.set_value_ownership(
-            dictionary_parameter,
-            ValueOwnership::Borrowed {
-                source: Loom::lir::types::BorrowSource::Parameter(0),
-            },
-        );
+        builder
+            .annotate_declared_borrowed_entry_parameter(entry, 0)
+            .unwrap();
         let left = builder.append_block_parameter(
             entry,
             i64_representation,
@@ -5138,6 +5160,7 @@ fn runtime_equality_dictionary_module() -> (
                 source: Loom::lir::types::BorrowSource::Projection,
             },
         );
+        projected_environment = method[1];
         let result = builder.append_instruction(
             entry,
             Instruction::CallIndirect {
@@ -5159,6 +5182,20 @@ fn runtime_equality_dictionary_module() -> (
             )
             .unwrap();
     }
+    let parent_region = match caller.ownership_provenance.atoms
+        [caller.values[dictionary_parameter].ownership_atom.unwrap()]
+    .origin
+    {
+        Loom::lir::provenance::OwnershipAtomOrigin::Borrowed { region } => region,
+        origin => panic!("dictionary parameter has unexpected atom origin: {origin:?}"),
+    };
+    let method_atom = caller.ownership_provenance.create_borrowed_atom(
+        environment_representation,
+        Loom::lir::provenance::BorrowRoot::ExternalParameter { parameter: 0 },
+        Some(parent_region),
+        Loom::lir::provenance::BorrowOrigin::Parameter { parameter: 0 },
+    );
+    caller.values[projected_environment].ownership_atom = Some(method_atom).into();
     let dynamic_caller = module.functions.push(caller);
 
     let mut wrapper = LirFunction::new_declared(
@@ -5174,6 +5211,7 @@ fn runtime_equality_dictionary_module() -> (
         },
         provenance.clone(),
     );
+    let dictionary_ref;
     {
         let mut builder = LirFunctionBuilder::new(&mut wrapper);
         let entry = builder.create_block();
@@ -5190,7 +5228,7 @@ fn runtime_equality_dictionary_module() -> (
             LirType::I64,
             provenance.clone(),
         );
-        let dictionary_ref = builder.append_instruction(
+        dictionary_ref = builder.append_instruction(
             entry,
             Instruction::StaticDictionaryRef { dictionary },
             &[dictionary_representation],
@@ -5198,6 +5236,10 @@ fn runtime_equality_dictionary_module() -> (
             provenance.clone(),
         )[0];
         builder.set_value_ownership(dictionary_ref, ValueOwnership::Static);
+        builder.set_environment_origin(
+            dictionary_ref,
+            Some(NativeEnvironmentOrigin::ImmortalStatic),
+        );
         let result = builder.append_instruction(
             entry,
             Instruction::CallStatic {
@@ -5218,6 +5260,8 @@ fn runtime_equality_dictionary_module() -> (
             )
             .unwrap();
     }
+    wrapper.values[dictionary_ref].ownership_atom =
+        Some(wrapper.ownership_provenance.immortal_static()).into();
     let wrapper = module.functions.push(wrapper);
     module.entry_point = Some(wrapper);
     (module, wrapper, dynamic_caller)
@@ -5271,24 +5315,23 @@ fn append_dictionary_join(
         },
         provenance.clone(),
     );
+    let source;
+    let joined;
     {
         let mut builder = LirFunctionBuilder::new(&mut function);
         let entry = builder.create_block();
         builder.set_entry_block(entry).unwrap();
-        let source = builder.append_block_parameter(
+        source = builder.append_block_parameter(
             entry,
             source_representation,
             LirType::EnvironmentRef,
             provenance.clone(),
         );
-        builder.set_value_ownership(
-            source,
-            ValueOwnership::Borrowed {
-                source: Loom::lir::types::BorrowSource::Parameter(0),
-            },
-        );
+        builder
+            .annotate_declared_borrowed_entry_parameter(entry, 0)
+            .unwrap();
         let join = builder.create_block();
-        let joined = builder.append_block_parameter(
+        joined = builder.append_block_parameter(
             join,
             target_representation,
             LirType::EnvironmentRef,
@@ -5320,6 +5363,18 @@ fn append_dictionary_join(
             )
             .unwrap();
     }
+    let source_atom = function.values[source].ownership_atom.unwrap();
+    let source_region = match function.ownership_provenance.atoms[source_atom].origin {
+        Loom::lir::provenance::OwnershipAtomOrigin::Borrowed { region } => region,
+        origin => panic!("dictionary parameter has unexpected atom origin: {origin:?}"),
+    };
+    let joined_atom = function.ownership_provenance.create_borrowed_atom(
+        target_representation,
+        Loom::lir::provenance::BorrowRoot::ExternalParameter { parameter: 0 },
+        Some(source_region),
+        Loom::lir::provenance::BorrowOrigin::Parameter { parameter: 0 },
+    );
+    function.values[joined].ownership_atom = Some(joined_atom).into();
     module.functions.push(function);
 }
 
@@ -5404,13 +5459,22 @@ fn dictionary_schema_authority_rejects_cross_schema_call_and_join() {
     );
 
     let (mut module, _, _) = runtime_equality_dictionary_module();
-    let source = managed_dictionary_representation(&module, DictionarySchemaId::from_u32(0));
+    let source = borrowed_dictionary_representation(&module, DictionarySchemaId::from_u32(0));
     append_dictionary_join(&mut module, source, source, 90);
     Loom::lir::validator::LirValidator::validate(&module).unwrap();
 
     let (mut module, _, _) = runtime_equality_dictionary_module();
-    let source = managed_dictionary_representation(&module, DictionarySchemaId::from_u32(0));
-    let (_, other) = install_equivalent_dictionary_schema(&mut module);
+    let source = borrowed_dictionary_representation(&module, DictionarySchemaId::from_u32(0));
+    let (other_schema, _) = install_equivalent_dictionary_schema(&mut module);
+    let mut representations = module.representations.to_builder();
+    let other = representations
+        .push_dictionary(
+            other_schema,
+            Loom::lir::module::OwnershipClass::BorrowableReference,
+            module.selected_target.layout(),
+        )
+        .unwrap();
+    module.representations = representations.freeze().unwrap();
     append_dictionary_join(&mut module, source, other, 91);
     let error = Loom::lir::validator::LirValidator::validate(&module)
         .unwrap_err()
@@ -5566,23 +5630,22 @@ fn dictionary_borrow_retain_fixture(mismatch_borrow: bool, mismatch_retain: bool
         },
         provenance.clone(),
     );
+    let parameter;
+    let projected;
     {
         let mut builder = LirFunctionBuilder::new(&mut function);
         let entry = builder.create_block();
         builder.set_entry_block(entry).unwrap();
-        let parameter = builder.append_block_parameter(
+        parameter = builder.append_block_parameter(
             entry,
             borrowed,
             LirType::EnvironmentRef,
             provenance.clone(),
         );
-        builder.set_value_ownership(
-            parameter,
-            ValueOwnership::Borrowed {
-                source: Loom::lir::types::BorrowSource::Parameter(0),
-            },
-        );
-        let projected = builder.append_instruction(
+        builder
+            .annotate_declared_borrowed_entry_parameter(entry, 0)
+            .unwrap();
+        projected = builder.append_instruction(
             entry,
             Instruction::BorrowProjection { value: parameter },
             &[if mismatch_borrow {
@@ -5627,6 +5690,20 @@ fn dictionary_borrow_retain_fixture(mismatch_borrow: bool, mismatch_retain: bool
             )
             .unwrap();
     }
+    let parent_region = match function.ownership_provenance.atoms
+        [function.values[parameter].ownership_atom.unwrap()]
+    .origin
+    {
+        Loom::lir::provenance::OwnershipAtomOrigin::Borrowed { region } => region,
+        origin => panic!("dictionary parameter has unexpected atom origin: {origin:?}"),
+    };
+    let projected_atom = function.ownership_provenance.create_borrowed_atom(
+        function.values[projected].representation,
+        Loom::lir::provenance::BorrowRoot::ExternalParameter { parameter: 0 },
+        Some(parent_region),
+        Loom::lir::provenance::BorrowOrigin::Parameter { parameter: 0 },
+    );
+    function.values[projected].ownership_atom = Some(projected_atom).into();
     module.functions.push(function);
     module
 }
@@ -5729,9 +5806,9 @@ fn stack_dictionary_is_published_dispatched_destroyed_and_ended_once() {
     let i64_representation = module.representations.builtins.machine_i64;
     let bool_representation = module.representations.builtins.boolean;
     let function_representation = module.representations.builtins.function_ref;
-    let environment_representation = module.representations.builtins.managed_environment;
     let borrowed_environment_representation = module.representations.builtins.borrowed_environment;
     let dictionary_representation = managed_dictionary_representation(&module, schema);
+    let borrowed_dictionary_representation = borrowed_dictionary_representation(&module, schema);
     let mut function = LirFunction::new_declared(
         definition,
         "stack_dynamic_i64_equality".into(),
@@ -5762,6 +5839,11 @@ fn stack_dictionary_is_published_dispatched_destroyed_and_ended_once() {
         },
         provenance.clone(),
     );
+    let raw;
+    let dictionary;
+    let method_environment;
+    let static_dictionary;
+    let static_method_environment;
     {
         let mut builder = LirFunctionBuilder::new(&mut function);
         let entry = builder.create_block();
@@ -5778,16 +5860,20 @@ fn stack_dictionary_is_published_dispatched_destroyed_and_ended_once() {
             LirType::I64,
             provenance.clone(),
         );
-        let static_dictionary = builder.append_instruction(
+        static_dictionary = builder.append_instruction(
             entry,
             Instruction::StaticDictionaryRef {
                 dictionary: StaticDictionaryId::from_u32(0),
             },
-            &[dictionary_representation],
+            &[borrowed_dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
         builder.set_value_ownership(static_dictionary, ValueOwnership::Static);
+        builder.set_environment_origin(
+            static_dictionary,
+            Some(NativeEnvironmentOrigin::ImmortalStatic),
+        );
         let static_method = builder.append_instruction(
             entry,
             Instruction::LoadDictionaryMethod {
@@ -5796,12 +5882,17 @@ fn stack_dictionary_is_published_dispatched_destroyed_and_ended_once() {
                 method: 0,
                 guarantee: DictionaryMemoryGuarantee::ImmortalReadonly,
             },
-            &[function_representation, environment_representation],
+            &[function_representation, borrowed_environment_representation],
             &[LirType::FunctionRef, LirType::EnvironmentRef],
             provenance.clone(),
         );
         builder.set_value_ownership(static_method[1], ValueOwnership::Static);
-        let raw = builder.append_instruction(
+        builder.set_environment_origin(
+            static_method[1],
+            Some(NativeEnvironmentOrigin::ImmortalStatic),
+        );
+        static_method_environment = static_method[1];
+        raw = builder.append_instruction(
             entry,
             Instruction::BeginStackDictionary {
                 slot,
@@ -5834,7 +5925,7 @@ fn stack_dictionary_is_published_dispatched_destroyed_and_ended_once() {
             &[],
             provenance.clone(),
         );
-        let dictionary = builder.append_instruction(
+        dictionary = builder.append_instruction(
             entry,
             Instruction::PublishStackDictionary { raw, slot },
             &[dictionary_representation],
@@ -5868,6 +5959,7 @@ fn stack_dictionary_is_published_dispatched_destroyed_and_ended_once() {
                 source: Loom::lir::types::BorrowSource::Projection,
             },
         );
+        method_environment = method[1];
         let result = builder.append_instruction(
             entry,
             Instruction::CallIndirect {
@@ -5906,6 +5998,55 @@ fn stack_dictionary_is_published_dispatched_destroyed_and_ended_once() {
             )
             .unwrap();
     }
+    let immortal = function.ownership_provenance.immortal_static();
+    function.values[static_dictionary].ownership_atom = Some(immortal).into();
+    function.values[static_method_environment].ownership_atom = Some(immortal).into();
+    let raw_bundle = function.ownership_provenance.record_bundle(
+        smallvec::smallvec![raw],
+        dictionary_representation,
+        None,
+    );
+    let raw_atom = function
+        .ownership_provenance
+        .create_projection_borrowed_atom(
+            dictionary_representation,
+            Loom::lir::provenance::BorrowRoot::StackDictionary {
+                owner: definition,
+                slot,
+            },
+            None,
+            raw_bundle,
+            0,
+        );
+    function.values[raw].ownership_atom = Some(raw_atom).into();
+    function.ownership_provenance.bundles[raw_bundle].ownership_atom = Some(raw_atom).into();
+    function.ownership_provenance.bundles[raw_bundle].field_atoms[0] = Some(raw_atom).into();
+    let raw_region = match function.ownership_provenance.atoms[raw_atom].origin {
+        Loom::lir::provenance::OwnershipAtomOrigin::Borrowed { region } => region,
+        origin => panic!("stack dictionary has unexpected atom origin: {origin:?}"),
+    };
+    let dictionary_atom = function
+        .ownership_provenance
+        .create_borrowed_atom_for_region(dictionary_representation, raw_region);
+    function.values[dictionary].ownership_atom = Some(dictionary_atom).into();
+    let dictionary_bundle = function.ownership_provenance.record_bundle(
+        smallvec::smallvec![dictionary],
+        dictionary_representation,
+        Some(dictionary_atom),
+    );
+    let method_atom = function
+        .ownership_provenance
+        .create_projection_borrowed_atom(
+            borrowed_environment_representation,
+            Loom::lir::provenance::BorrowRoot::StackDictionary {
+                owner: definition,
+                slot,
+            },
+            Some(raw_region),
+            dictionary_bundle,
+            0,
+        );
+    function.values[method_environment].ownership_atom = Some(method_atom).into();
     let function = module.functions.push(function);
     module.entry_point = Some(function);
     let target = module.selected_target.clone();
@@ -5948,8 +6089,9 @@ fn heap_dictionary_uses_descriptor_publication_drop_glue_and_oom_firewall() {
     let i64_representation = module.representations.builtins.machine_i64;
     let bool_representation = module.representations.builtins.boolean;
     let function_representation = module.representations.builtins.function_ref;
-    let environment_representation = module.representations.builtins.managed_environment;
+    let environment_representation = module.representations.builtins.borrowed_environment;
     let dictionary_representation = managed_dictionary_representation(&module, schema);
+    let borrowed_dictionary_representation = borrowed_dictionary_representation(&module, schema);
     let definition = DefId::from_u32(51);
     let mut wrapper = LirFunction::new_declared(
         definition,
@@ -5982,6 +6124,9 @@ fn heap_dictionary_uses_descriptor_publication_drop_glue_and_oom_firewall() {
         provenance.clone(),
     );
     let dictionary;
+    let dictionary_borrow;
+    let static_dictionary;
+    let static_method_environment;
     {
         let mut builder = LirFunctionBuilder::new(&mut wrapper);
         let entry = builder.create_block();
@@ -5998,16 +6143,20 @@ fn heap_dictionary_uses_descriptor_publication_drop_glue_and_oom_firewall() {
             LirType::I64,
             provenance.clone(),
         );
-        let static_dictionary = builder.append_instruction(
+        static_dictionary = builder.append_instruction(
             entry,
             Instruction::StaticDictionaryRef {
                 dictionary: Loom::lir::ids::StaticDictionaryId::from_u32(0),
             },
-            &[dictionary_representation],
+            &[borrowed_dictionary_representation],
             &[LirType::EnvironmentRef],
             provenance.clone(),
         )[0];
         builder.set_value_ownership(static_dictionary, ValueOwnership::Static);
+        builder.set_environment_origin(
+            static_dictionary,
+            Some(NativeEnvironmentOrigin::ImmortalStatic),
+        );
         let static_method = builder.append_instruction(
             entry,
             Instruction::LoadDictionaryMethod {
@@ -6021,6 +6170,11 @@ fn heap_dictionary_uses_descriptor_publication_drop_glue_and_oom_firewall() {
             provenance.clone(),
         );
         builder.set_value_ownership(static_method[1], ValueOwnership::Static);
+        builder.set_environment_origin(
+            static_method[1],
+            Some(NativeEnvironmentOrigin::ImmortalStatic),
+        );
+        static_method_environment = static_method[1];
         let raw = builder.append_instruction(
             entry,
             Instruction::AllocateHeapDictionary { schema, cleanup },
@@ -6061,11 +6215,25 @@ fn heap_dictionary_uses_descriptor_publication_drop_glue_and_oom_firewall() {
             },
         );
         builder.set_environment_origin(dictionary, Some(NativeEnvironmentOrigin::RcHeap));
+        dictionary_borrow = builder.append_instruction(
+            entry,
+            Instruction::BorrowProjection { value: dictionary },
+            &[borrowed_dictionary_representation],
+            &[LirType::EnvironmentRef],
+            provenance.clone(),
+        )[0];
+        builder.set_value_ownership(
+            dictionary_borrow,
+            ValueOwnership::Borrowed {
+                source: Loom::lir::types::BorrowSource::Projection,
+            },
+        );
+        builder.set_environment_origin(dictionary_borrow, Some(NativeEnvironmentOrigin::RcHeap));
         let result = builder.append_instruction(
             entry,
             Instruction::CallStatic {
                 function: dynamic_caller,
-                args: smallvec::smallvec![dictionary, left, right],
+                args: smallvec::smallvec![dictionary_borrow, left, right],
             },
             &[bool_representation],
             &[LirType::Bool],
@@ -6093,11 +6261,24 @@ fn heap_dictionary_uses_descriptor_publication_drop_glue_and_oom_firewall() {
         Loom::lir::provenance::OwnershipAtomSource::CallResult,
     );
     wrapper.values[dictionary].ownership_atom = Some(dictionary_atom).into();
-    wrapper.ownership_provenance.record_bundle(
+    let dictionary_bundle = wrapper.ownership_provenance.record_bundle(
         smallvec::smallvec![dictionary],
         dictionary_representation,
         Some(dictionary_atom),
     );
+    let dictionary_borrow_atom = wrapper
+        .ownership_provenance
+        .create_projection_borrowed_atom(
+            borrowed_dictionary_representation,
+            Loom::lir::provenance::BorrowRoot::OwnedAtom(dictionary_atom),
+            None,
+            dictionary_bundle,
+            0,
+        );
+    wrapper.values[dictionary_borrow].ownership_atom = Some(dictionary_borrow_atom).into();
+    let immortal = wrapper.ownership_provenance.immortal_static();
+    wrapper.values[static_dictionary].ownership_atom = Some(immortal).into();
+    wrapper.values[static_method_environment].ownership_atom = Some(immortal).into();
     let wrapper = module.functions.push(wrapper);
     module.entry_point = Some(wrapper);
     Loom::compiler::ssa_lowerer::materialize_drop_glue(&mut module).unwrap();
@@ -6198,6 +6379,11 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
     );
     let owned_environment;
     let second_owned_environment;
+    let raw_stack;
+    let dictionary;
+    let second_raw_stack;
+    let second_dictionary;
+    let second_method_environment;
     {
         let mut builder = LirFunctionBuilder::new(&mut wrapper);
         let entry = builder.create_block();
@@ -6276,7 +6462,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
         );
         builder.set_environment_origin(owned_environment, Some(NativeEnvironmentOrigin::RcHeap));
 
-        let raw_stack = builder.append_instruction(
+        raw_stack = builder.append_instruction(
             entry,
             Instruction::BeginStackDictionary {
                 slot,
@@ -6309,7 +6495,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
             &[],
             provenance.clone(),
         );
-        let dictionary = builder.append_instruction(
+        dictionary = builder.append_instruction(
             entry,
             Instruction::PublishStackDictionary {
                 raw: raw_stack,
@@ -6411,7 +6597,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
             second_owned_environment,
             Some(NativeEnvironmentOrigin::RcHeap),
         );
-        let second_raw_stack = builder.append_instruction(
+        second_raw_stack = builder.append_instruction(
             entry,
             Instruction::BeginStackDictionary {
                 slot,
@@ -6444,7 +6630,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
             &[],
             provenance.clone(),
         );
-        let second_dictionary = builder.append_instruction(
+        second_dictionary = builder.append_instruction(
             entry,
             Instruction::PublishStackDictionary {
                 raw: second_raw_stack,
@@ -6481,6 +6667,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
                 source: Loom::lir::types::BorrowSource::Projection,
             },
         );
+        second_method_environment = second_method[1];
         builder.append_instruction(
             entry,
             Instruction::CallIndirect {
@@ -6519,6 +6706,85 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
             )
             .unwrap();
     }
+    let first_raw_bundle = wrapper.ownership_provenance.record_bundle(
+        smallvec::smallvec![raw_stack],
+        dictionary_representation,
+        None,
+    );
+    let first_raw_atom = wrapper.ownership_provenance.create_borrowed_atom(
+        dictionary_representation,
+        Loom::lir::provenance::BorrowRoot::StackDictionary {
+            owner: definition,
+            slot,
+        },
+        None,
+        Loom::lir::provenance::BorrowOrigin::Projection {
+            source: first_raw_bundle,
+            component: 0,
+        },
+    );
+    wrapper.values[raw_stack].ownership_atom = Some(first_raw_atom).into();
+    wrapper.ownership_provenance.bundles[first_raw_bundle].ownership_atom =
+        Some(first_raw_atom).into();
+    wrapper.ownership_provenance.bundles[first_raw_bundle].field_atoms[0] =
+        Some(first_raw_atom).into();
+    let first_region = match wrapper.ownership_provenance.atoms[first_raw_atom].origin {
+        Loom::lir::provenance::OwnershipAtomOrigin::Borrowed { region } => region,
+        origin => panic!("stack dictionary has unexpected atom origin: {origin:?}"),
+    };
+    let first_dictionary_atom = wrapper
+        .ownership_provenance
+        .create_borrowed_atom_for_region(dictionary_representation, first_region);
+    wrapper.values[dictionary].ownership_atom = Some(first_dictionary_atom).into();
+
+    let second_raw_bundle = wrapper.ownership_provenance.record_bundle(
+        smallvec::smallvec![second_raw_stack],
+        dictionary_representation,
+        None,
+    );
+    let second_raw_atom = wrapper.ownership_provenance.create_borrowed_atom(
+        dictionary_representation,
+        Loom::lir::provenance::BorrowRoot::StackDictionary {
+            owner: definition,
+            slot,
+        },
+        None,
+        Loom::lir::provenance::BorrowOrigin::Projection {
+            source: second_raw_bundle,
+            component: 0,
+        },
+    );
+    wrapper.values[second_raw_stack].ownership_atom = Some(second_raw_atom).into();
+    wrapper.ownership_provenance.bundles[second_raw_bundle].ownership_atom =
+        Some(second_raw_atom).into();
+    wrapper.ownership_provenance.bundles[second_raw_bundle].field_atoms[0] =
+        Some(second_raw_atom).into();
+    let second_region = match wrapper.ownership_provenance.atoms[second_raw_atom].origin {
+        Loom::lir::provenance::OwnershipAtomOrigin::Borrowed { region } => region,
+        origin => panic!("reused stack dictionary has unexpected atom origin: {origin:?}"),
+    };
+    let second_dictionary_atom = wrapper
+        .ownership_provenance
+        .create_borrowed_atom_for_region(dictionary_representation, second_region);
+    wrapper.values[second_dictionary].ownership_atom = Some(second_dictionary_atom).into();
+    let second_dictionary_bundle = wrapper.ownership_provenance.record_bundle(
+        smallvec::smallvec![second_dictionary],
+        dictionary_representation,
+        Some(second_dictionary_atom),
+    );
+    let second_method_atom = wrapper
+        .ownership_provenance
+        .create_projection_borrowed_atom(
+            borrowed_environment_representation,
+            Loom::lir::provenance::BorrowRoot::StackDictionary {
+                owner: definition,
+                slot,
+            },
+            Some(second_region),
+            second_dictionary_bundle,
+            0,
+        );
+    wrapper.values[second_method_environment].ownership_atom = Some(second_method_atom).into();
     let atom = wrapper.ownership_provenance.create_owned_atom(
         dictionary_representation,
         Loom::lir::provenance::OwnershipAtomSource::CallResult,
@@ -6624,7 +6890,10 @@ fn runtime_dictionary_method_cannot_escape_its_borrow_without_promotion() {
     let error = OwnershipValidatedLirModule::validate(module)
         .err()
         .expect("a borrowed method environment cannot become a produced result");
-    assert!(error.to_string().contains("owned"), "{error:#}");
+    assert!(
+        format!("{error:#}").contains("incompatible representation"),
+        "{error:#}"
+    );
 }
 
 #[test]
@@ -7170,12 +7439,9 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
             LirType::EnvironmentRef,
             provenance.clone(),
         );
-        builder.set_value_ownership(
-            environment,
-            ValueOwnership::Borrowed {
-                source: Loom::lir::types::BorrowSource::HiddenEnvironment,
-            },
-        );
+        builder
+            .annotate_declared_borrowed_entry_parameter(entry, 0)
+            .unwrap();
         builder.set_environment_origin(environment, Some(NativeEnvironmentOrigin::ImmortalStatic));
         let lhs = builder.append_block_parameter(
             entry,
@@ -7291,6 +7557,9 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
         },
         provenance.clone(),
     );
+    let dictionary_parameter;
+    let method_environment;
+    let mut static_dictionary_values = Vec::new();
     {
         let mut builder = LirFunctionBuilder::new(&mut caller);
         let entry = builder.create_block();
@@ -7304,7 +7573,7 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
             LirType::Bool,
             provenance.clone(),
         );
-        let dictionary_parameter = builder.append_block_parameter(
+        dictionary_parameter = builder.append_block_parameter(
             join,
             dictionary_representation,
             LirType::EnvironmentRef,
@@ -7338,6 +7607,7 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
             )[0];
             builder.set_value_ownership(value, ValueOwnership::Static);
             builder.set_environment_origin(value, Some(NativeEnvironmentOrigin::ImmortalStatic));
+            static_dictionary_values.push(value);
             builder
                 .terminate(
                     block,
@@ -7363,6 +7633,7 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
         );
         builder.set_value_ownership(method[1], ValueOwnership::Static);
         builder.set_environment_origin(method[1], Some(NativeEnvironmentOrigin::ImmortalStatic));
+        method_environment = method[1];
         let constants = [2, 3, 4].map(|value| {
             builder.append_instruction(
                 join,
@@ -7403,6 +7674,12 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
                 provenance,
             )
             .unwrap();
+    }
+    let immortal = caller.ownership_provenance.immortal_static();
+    caller.values[dictionary_parameter].ownership_atom = Some(immortal).into();
+    caller.values[method_environment].ownership_atom = Some(immortal).into();
+    for value in static_dictionary_values {
+        caller.values[value].ownership_atom = Some(immortal).into();
     }
     let caller = module.functions.push(caller);
     module.entry_point = Some(caller);

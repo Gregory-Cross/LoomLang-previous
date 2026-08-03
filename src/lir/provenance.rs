@@ -155,7 +155,7 @@ pub enum OwnershipAtomState {
     Consumed { site: OwnershipUseSite },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BorrowRoot {
     OwnedAtom(OwnershipAtomId),
     ImmortalStatic,
@@ -163,6 +163,17 @@ pub enum BorrowRoot {
     /// current call unless explicitly retained into a new owned atom.
     ExternalParameter {
         parameter: u16,
+    },
+    /// Function-local semantic stack authority. Storage legalization proves
+    /// the narrower physical slot interval; this root is active only in the
+    /// function provenance that registered it and can never cross an ABI.
+    StackEnvironment {
+        owner: crate::pcg::ids::DefId,
+        slot: StackEnvironmentSlot,
+    },
+    StackDictionary {
+        owner: crate::pcg::ids::DefId,
+        slot: crate::lir::ids::StackDictionarySlot,
     },
 }
 
@@ -267,6 +278,7 @@ impl CleanupPlanTable {
 pub struct OwnershipFrame {
     pub states: SecondaryMap<OwnershipAtomId, Option<OwnershipAtomState>>,
     pub active_cleanup: PackedOption<CleanupPlanId>,
+    active_local_borrow_roots: std::collections::HashSet<BorrowRoot>,
 }
 
 impl OwnershipFrame {
@@ -282,6 +294,7 @@ impl OwnershipFrame {
         Self {
             states,
             active_cleanup: PackedOption::default(),
+            active_local_borrow_roots: provenance.local_borrow_roots.clone(),
         }
     }
 
@@ -345,6 +358,7 @@ pub struct OwnershipProvenance {
     pub edge_plans: Vec<ProvenanceEdgePlan>,
     pub cleanup_plans: CleanupPlanTable,
     immortal_static: OwnershipAtomId,
+    local_borrow_roots: std::collections::HashSet<BorrowRoot>,
 }
 
 impl OwnershipProvenance {
@@ -365,6 +379,7 @@ impl OwnershipProvenance {
             edge_plans: Vec::new(),
             cleanup_plans: CleanupPlanTable::default(),
             immortal_static,
+            local_borrow_roots: std::collections::HashSet::new(),
         }
     }
 
@@ -417,6 +432,12 @@ impl OwnershipProvenance {
         parent: Option<BorrowRegionId>,
         origin: BorrowOrigin,
     ) -> OwnershipAtomId {
+        if matches!(
+            root,
+            BorrowRoot::StackEnvironment { .. } | BorrowRoot::StackDictionary { .. }
+        ) {
+            self.local_borrow_roots.insert(root);
+        }
         let requested = BorrowRegion {
             root,
             parent: parent.into(),
@@ -1033,6 +1054,13 @@ impl OwnershipProvenance {
                 }
             },
             BorrowRoot::ImmortalStatic | BorrowRoot::ExternalParameter { .. } => Ok(()),
+            root @ (BorrowRoot::StackEnvironment { .. } | BorrowRoot::StackDictionary { .. }) => {
+                if frame.active_local_borrow_roots.contains(&root) {
+                    Ok(())
+                } else {
+                    Err(ProvenanceError::InactiveLocalBorrowRoot(root))
+                }
+            }
         }
     }
 
@@ -1177,6 +1205,8 @@ pub enum ProvenanceError {
     },
     #[error("borrow root {0:?} is not an owned or immortal atom")]
     InvalidBorrowRoot(OwnershipAtomId),
+    #[error("function-local borrow root {0:?} is not active in this ownership frame")]
+    InactiveLocalBorrowRoot(BorrowRoot),
     #[error("trivial value bundle {0:?} has an ownership atom")]
     TrivialBundleHasAtom(ValueBundleId),
     #[error("managed value bundle {0:?} has no ownership atom")]

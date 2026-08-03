@@ -186,3 +186,13 @@ The full required matrix ran with the stable MSVC toolchain,
 | `cargo test --all-features -j 2` | Passed: library 653 tests; native JIT 66 tests; all integration and doctest groups |
 
 The existing repository warnings remain unchanged and are outside P7B.2A.
+
+## Later history: P7B.2B
+
+P7B.2B assigns exact ownership meaning to the slot vectors proven here. Entry
+parameters, call arguments/results, and returns now agree with their
+`ParameterOwnership`/`ResultOwnership`, ownership atoms, ultimate roots, borrow
+regions, and environment origins. Call preflight is transactional and rejects
+consume/borrow aliasing across distinct projections. CFG ownership convergence
+and validated-LIR authority remain deferred. See
+`docs/audits/lir-call-return-ownership-p7b2b.md`.

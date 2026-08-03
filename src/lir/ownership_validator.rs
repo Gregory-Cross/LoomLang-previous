@@ -1,21 +1,209 @@
 use crate::lir::function::{
-    BlockOrigin, EnvironmentOrigin, FunctionOrigin, LirFunction, ValueDefinition, ValueOwnership,
+    BlockOrigin, EnvironmentOrigin, FunctionOrigin, LirFunction, OwnedOrigin, ValueDefinition,
+    ValueOwnership,
 };
-use crate::lir::ids::{BlockId, ValueId};
+use crate::lir::ids::{BlockId, BorrowRegionId, InstId, OwnershipAtomId, ValueId};
 use crate::lir::inst::{Instruction, InstructionData, Terminator};
-use crate::lir::module::{LirModule, OwnershipClass};
-use crate::lir::provenance::{EdgeOwnershipAction, OwnershipAtomOrigin};
-use crate::lir::types::{AbiParameterRole, FieldOwnership, ResultOwnership};
-use anyhow::{Result, anyhow};
-use std::collections::{HashSet, VecDeque};
+use crate::lir::module::{LirModule, OwnershipClass, OwnershipShape};
+use crate::lir::provenance::{
+    BorrowRoot, EdgeOwnershipAction, OwnershipAtomOrigin, OwnershipAtomSource,
+};
+use crate::lir::types::{
+    AbiParameter, AbiParameterRole, AbiResult, BorrowSource, FieldOwnership, ParameterOwnership,
+    ResultOwnership,
+};
+use anyhow::{Context, Result, anyhow};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 pub struct OwnershipValidator;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OwnershipAuthorityRoot {
+    Owned(OwnershipAtomId),
+    ExternalParameter(u16),
+    ImmortalStatic,
+    StackEnvironment {
+        owner: crate::pcg::ids::DefId,
+        slot: crate::lir::ids::StackEnvironmentSlot,
+    },
+    StackDictionary {
+        owner: crate::pcg::ids::DefId,
+        slot: crate::lir::ids::StackDictionarySlot,
+    },
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum LirOwnershipContractError {
+    #[error(
+        "ABI parameter {index} uses {ownership:?} with incompatible representation {representation:?} ({class:?})"
+    )]
+    InvalidParameterRepresentation {
+        index: usize,
+        ownership: ParameterOwnership,
+        representation: crate::compiler::lowering_plan::RepresentationId,
+        class: OwnershipClass,
+    },
+    #[error(
+        "ABI result {index} uses {ownership:?} with incompatible representation {representation:?} ({class:?})"
+    )]
+    InvalidResultRepresentation {
+        index: usize,
+        ownership: ResultOwnership,
+        representation: crate::compiler::lowering_plan::RepresentationId,
+        class: OwnershipClass,
+    },
+    #[error("ABI result {index} uses unsupported interprocedural borrow source {borrow_source:?}")]
+    UnsupportedBorrowSource {
+        index: usize,
+        borrow_source: BorrowSource,
+    },
+    #[error(
+        "entry parameter {index} value {value:?} has ownership {actual:?}, expected {expected:?}"
+    )]
+    EntryParameterOwnershipMismatch {
+        index: usize,
+        value: ValueId,
+        expected: ParameterOwnership,
+        actual: ValueOwnership,
+    },
+    #[error("entry parameter {index} value {value:?} has invalid ownership atom {atom:?}")]
+    EntryParameterAtomMismatch {
+        index: usize,
+        value: ValueId,
+        atom: Option<OwnershipAtomId>,
+    },
+    #[error(
+        "entry parameter {index} value {value:?} has borrow root {actual:?}, expected {expected:?}"
+    )]
+    EntryParameterBorrowSourceMismatch {
+        index: usize,
+        value: ValueId,
+        expected: OwnershipAuthorityRoot,
+        actual: OwnershipAuthorityRoot,
+    },
+    #[error(
+        "call {instruction:?} argument {index} value {value:?} has ownership {actual:?}, expected {expected:?}"
+    )]
+    CallArgumentOwnershipMismatch {
+        instruction: InstId,
+        index: usize,
+        value: ValueId,
+        expected: ParameterOwnership,
+        actual: ValueOwnership,
+    },
+    #[error("call {instruction:?} argument {index} value {value:?} has invalid atom {atom:?}")]
+    CallArgumentAtomMismatch {
+        instruction: InstId,
+        index: usize,
+        value: ValueId,
+        atom: Option<OwnershipAtomId>,
+    },
+    #[error(
+        "call {instruction:?} consumes ownership root {root:?} in argument slots {first_index} and {second_index}"
+    )]
+    ConsumedCallArgumentAliased {
+        instruction: InstId,
+        first_index: usize,
+        second_index: usize,
+        root: OwnershipAuthorityRoot,
+    },
+    #[error(
+        "call {instruction:?} consumes root {root:?} in slot {consumed_index} while borrowing it in slot {borrowed_index}"
+    )]
+    ConsumedAndBorrowedAliasInSameCall {
+        instruction: InstId,
+        consumed_index: usize,
+        borrowed_index: usize,
+        root: OwnershipAuthorityRoot,
+    },
+    #[error(
+        "call {instruction:?} result {index} value {value:?} has ownership {actual:?}, expected {expected:?}"
+    )]
+    CallResultOwnershipMismatch {
+        instruction: InstId,
+        index: usize,
+        value: ValueId,
+        expected: ResultOwnership,
+        actual: ValueOwnership,
+    },
+    #[error("call {instruction:?} result {index} value {value:?} has invalid atom {atom:?}")]
+    CallResultAtomMismatch {
+        instruction: InstId,
+        index: usize,
+        value: ValueId,
+        atom: Option<OwnershipAtomId>,
+    },
+    #[error(
+        "call {instruction:?} borrowed result {index} has root {actual:?}, expected {expected:?}"
+    )]
+    BorrowedCallResultLineageMismatch {
+        instruction: InstId,
+        index: usize,
+        expected: OwnershipAuthorityRoot,
+        actual: OwnershipAuthorityRoot,
+    },
+    #[error(
+        "call {instruction:?} borrowed result {index} has region {actual:?}, expected {expected:?}"
+    )]
+    BorrowedCallResultRegionMismatch {
+        instruction: InstId,
+        index: usize,
+        expected: BorrowRegionId,
+        actual: Option<BorrowRegionId>,
+    },
+    #[error(
+        "return in block {block:?} result {index} value {value:?} has ownership {actual:?}, expected {expected:?}"
+    )]
+    ReturnOwnershipMismatch {
+        block: BlockId,
+        index: usize,
+        value: ValueId,
+        expected: ResultOwnership,
+        actual: ValueOwnership,
+    },
+    #[error("return in block {block:?} result {index} value {value:?} has invalid atom {atom:?}")]
+    ReturnAtomMismatch {
+        block: BlockId,
+        index: usize,
+        value: ValueId,
+        atom: Option<OwnershipAtomId>,
+    },
+    #[error(
+        "return in block {block:?} borrowed result {index} has root {actual:?}, expected {expected:?}"
+    )]
+    BorrowedReturnLineageMismatch {
+        block: BlockId,
+        index: usize,
+        expected: OwnershipAuthorityRoot,
+        actual: OwnershipAuthorityRoot,
+    },
+    #[error("return in block {block:?} lets stack environment/value {value:?} escape")]
+    StackValueEscapesReturn { block: BlockId, value: ValueId },
+    #[error(
+        "value {value:?} claims static authority with representation {representation:?}, environment origin {environment_origin:?}, and atom origin {atom_origin:?}"
+    )]
+    StaticMetadataMismatch {
+        value: ValueId,
+        representation: crate::compiler::lowering_plan::RepresentationId,
+        environment_origin: Option<EnvironmentOrigin>,
+        atom_origin: Option<OwnershipAtomOrigin>,
+    },
+    #[error("value {value:?} references missing ownership atom {atom:?}")]
+    MissingOwnershipAtom {
+        value: ValueId,
+        atom: OwnershipAtomId,
+    },
+    #[error("ownership atom {atom:?} references missing borrow region")]
+    MissingBorrowRegion { atom: OwnershipAtomId },
+    #[error("call {instruction:?} ownership slot count disagrees with the exact ABI")]
+    CallOwnershipArityInvariant { instruction: InstId },
+}
 
 impl OwnershipValidator {
     pub fn validate(module: &LirModule) -> Result<()> {
         for (_, function) in module.functions.iter() {
             Self::validate_function(module, function)
-                .map_err(|error| anyhow!("Function %{} ownership: {error}", function.name))?;
+                .with_context(|| format!("Function %{} ownership", function.name))?;
         }
         Ok(())
     }
@@ -24,6 +212,7 @@ impl OwnershipValidator {
         function
             .ownership_provenance
             .validate_bundle_shapes(&module.representations, &function.values)?;
+        Self::validate_interprocedural_contracts(module, function)?;
         Self::validate_edge_plans(function)?;
         if matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
             Self::validate_drop_glue(module, function)?;
@@ -515,6 +704,582 @@ impl OwnershipValidator {
             }
         }
         Self::validate_cfg_ownership(module, function)?;
+        Ok(())
+    }
+
+    fn validate_interprocedural_contracts(
+        module: &LirModule,
+        function: &LirFunction,
+    ) -> Result<()> {
+        Self::validate_abi_ownership(
+            module,
+            &function.abi_signature.params,
+            &function.abi_signature.returns,
+        )?;
+        let entry = function
+            .entry_block
+            .ok_or_else(|| anyhow!("function has no entry block"))?;
+        let entry_values = function
+            .blocks
+            .get(entry)
+            .ok_or_else(|| anyhow!("function entry block is missing"))?
+            .params
+            .as_slice();
+        if entry_values.len() != function.abi_signature.params.len() {
+            return Err(anyhow!("entry ownership arity does not match exact ABI"));
+        }
+
+        let mut consumed_entry_roots = HashMap::new();
+        for (index, (&value, parameter)) in entry_values
+            .iter()
+            .zip(function.abi_signature.params.iter())
+            .enumerate()
+        {
+            Self::validate_entry_parameter(module, function, index, value, parameter)?;
+            if parameter.ownership == ParameterOwnership::Consumed {
+                let root = ultimate_value_root(module, function, value)?;
+                if let Some(first_index) = consumed_entry_roots.insert(root, index) {
+                    return Err(LirOwnershipContractError::ConsumedCallArgumentAliased {
+                        instruction: InstId::from_u32(u32::MAX),
+                        first_index,
+                        second_index: index,
+                        root,
+                    }
+                    .into());
+                }
+            }
+        }
+
+        for (block_id, block) in function.blocks.iter() {
+            for instruction_id in &block.instructions {
+                let instruction = function.instructions.get(*instruction_id).ok_or_else(|| {
+                    anyhow!("ownership validation references missing instruction")
+                })?;
+                match &instruction.operation {
+                    Instruction::CallStatic {
+                        function: callee,
+                        args,
+                    } => {
+                        let abi = &module
+                            .functions
+                            .get(*callee)
+                            .ok_or_else(|| {
+                                anyhow!("ownership validation references missing callee")
+                            })?
+                            .abi_signature;
+                        Self::validate_call_ownership(
+                            module,
+                            function,
+                            *instruction_id,
+                            args,
+                            &instruction.results,
+                            &abi.params,
+                            &abi.returns,
+                        )?;
+                    }
+                    Instruction::CallIndirect {
+                        signature,
+                        arguments,
+                        ..
+                    } => {
+                        let abi = module.abi_signatures.get(*signature).ok_or_else(|| {
+                            anyhow!("ownership validation references missing indirect ABI")
+                        })?;
+                        Self::validate_call_ownership(
+                            module,
+                            function,
+                            *instruction_id,
+                            arguments,
+                            &instruction.results,
+                            &abi.params,
+                            &abi.returns,
+                        )?;
+                    }
+                    _ => {}
+                }
+            }
+
+            if let Some(terminator) = &block.terminator
+                && let Terminator::Return { values } = &terminator.operation
+            {
+                Self::validate_return_ownership(module, function, block_id, entry_values, values)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_abi_ownership(
+        module: &LirModule,
+        parameters: &[AbiParameter],
+        results: &[AbiResult],
+    ) -> Result<()> {
+        for (index, parameter) in parameters.iter().enumerate() {
+            let representation = module
+                .representations
+                .get(parameter.representation)
+                .ok_or_else(|| anyhow!("ABI parameter has missing representation"))?;
+            let shape = module
+                .representations
+                .ownership_shape(parameter.representation);
+            let valid = match parameter.ownership {
+                ParameterOwnership::Trivial => {
+                    shape == OwnershipShape::Trivial
+                        || representation_permits_static(module, parameter.representation)
+                }
+                ParameterOwnership::Borrowed => {
+                    representation.ownership == OwnershipClass::BorrowableReference
+                }
+                ParameterOwnership::Consumed => {
+                    representation.ownership == OwnershipClass::Managed
+                        && !matches!(
+                            shape,
+                            OwnershipShape::Trivial | OwnershipShape::ImmortalOnly
+                        )
+                }
+            };
+            if !valid {
+                return Err(LirOwnershipContractError::InvalidParameterRepresentation {
+                    index,
+                    ownership: parameter.ownership,
+                    representation: parameter.representation,
+                    class: representation.ownership,
+                }
+                .into());
+            }
+        }
+        for (index, result) in results.iter().enumerate() {
+            let representation = module
+                .representations
+                .get(result.representation)
+                .ok_or_else(|| anyhow!("ABI result has missing representation"))?;
+            let shape = module
+                .representations
+                .ownership_shape(result.representation);
+            let valid = match result.ownership {
+                ResultOwnership::Trivial => {
+                    shape == OwnershipShape::Trivial
+                        || representation_permits_static(module, result.representation)
+                }
+                ResultOwnership::Produced => {
+                    representation.ownership == OwnershipClass::Managed
+                        && !matches!(
+                            shape,
+                            OwnershipShape::Trivial | OwnershipShape::ImmortalOnly
+                        )
+                }
+                ResultOwnership::BorrowedFrom(source) => {
+                    validate_interprocedural_borrow_source(index, source)?;
+                    representation.ownership == OwnershipClass::BorrowableReference
+                }
+            };
+            if !valid {
+                return Err(LirOwnershipContractError::InvalidResultRepresentation {
+                    index,
+                    ownership: result.ownership,
+                    representation: result.representation,
+                    class: representation.ownership,
+                }
+                .into());
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_entry_parameter(
+        module: &LirModule,
+        function: &LirFunction,
+        index: usize,
+        value: ValueId,
+        parameter: &AbiParameter,
+    ) -> Result<()> {
+        let data = function
+            .values
+            .get(value)
+            .ok_or_else(|| anyhow!("entry ownership references missing value"))?;
+        match parameter.ownership {
+            ParameterOwnership::Trivial => {
+                if representation_permits_static(module, parameter.representation) {
+                    require_static_value(module, function, value)?;
+                } else if data.ownership != ValueOwnership::Trivial || data.ownership_atom.is_some()
+                {
+                    return Err(LirOwnershipContractError::EntryParameterOwnershipMismatch {
+                        index,
+                        value,
+                        expected: parameter.ownership,
+                        actual: data.ownership,
+                    }
+                    .into());
+                }
+            }
+            ParameterOwnership::Borrowed => {
+                let expected_source = if parameter.role == AbiParameterRole::HiddenEnvironment {
+                    BorrowSource::HiddenEnvironment
+                } else {
+                    BorrowSource::Parameter(index as u16)
+                };
+                if data.ownership
+                    != (ValueOwnership::Borrowed {
+                        source: expected_source,
+                    })
+                {
+                    return Err(LirOwnershipContractError::EntryParameterOwnershipMismatch {
+                        index,
+                        value,
+                        expected: parameter.ownership,
+                        actual: data.ownership,
+                    }
+                    .into());
+                }
+                let expected = OwnershipAuthorityRoot::ExternalParameter(index as u16);
+                let actual = ultimate_value_root(module, function, value)?;
+                if actual != expected {
+                    return Err(
+                        LirOwnershipContractError::EntryParameterBorrowSourceMismatch {
+                            index,
+                            value,
+                            expected,
+                            actual,
+                        }
+                        .into(),
+                    );
+                }
+            }
+            ParameterOwnership::Consumed => {
+                if data.ownership
+                    != (ValueOwnership::Owned {
+                        origin: OwnedOrigin::Parameter(index as u16),
+                    })
+                {
+                    return Err(LirOwnershipContractError::EntryParameterOwnershipMismatch {
+                        index,
+                        value,
+                        expected: parameter.ownership,
+                        actual: data.ownership,
+                    }
+                    .into());
+                }
+                require_owned_atom_source(
+                    function,
+                    value,
+                    OwnershipAtomSource::Parameter(index as u16),
+                )
+                .map_err(|_| {
+                    LirOwnershipContractError::EntryParameterAtomMismatch {
+                        index,
+                        value,
+                        atom: data.ownership_atom.expand(),
+                    }
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_call_ownership(
+        module: &LirModule,
+        function: &LirFunction,
+        instruction: InstId,
+        arguments: &[ValueId],
+        results: &[ValueId],
+        parameters: &[AbiParameter],
+        abi_results: &[AbiResult],
+    ) -> Result<()> {
+        if arguments.len() != parameters.len() || results.len() != abi_results.len() {
+            return Err(
+                LirOwnershipContractError::CallOwnershipArityInvariant { instruction }.into(),
+            );
+        }
+        Self::validate_abi_ownership(module, parameters, abi_results)?;
+
+        let mut consumed_roots = HashMap::new();
+        let mut borrowed_roots = Vec::new();
+        for (index, (&value, parameter)) in arguments.iter().zip(parameters).enumerate() {
+            let data = function
+                .values
+                .get(value)
+                .ok_or_else(|| anyhow!("call ownership references missing argument"))?;
+            match parameter.ownership {
+                ParameterOwnership::Trivial => {
+                    if data.ownership == ValueOwnership::Static {
+                        require_static_value(module, function, value)?;
+                    } else if data.ownership != ValueOwnership::Trivial
+                        || data.ownership_atom.is_some()
+                    {
+                        return Err(LirOwnershipContractError::CallArgumentOwnershipMismatch {
+                            instruction,
+                            index,
+                            value,
+                            expected: parameter.ownership,
+                            actual: data.ownership,
+                        }
+                        .into());
+                    }
+                }
+                ParameterOwnership::Borrowed => match data.ownership {
+                    ValueOwnership::Borrowed { .. } => {
+                        borrowed_roots.push((index, ultimate_value_root(module, function, value)?));
+                    }
+                    ValueOwnership::Static => {
+                        require_static_value(module, function, value)?;
+                        borrowed_roots.push((index, OwnershipAuthorityRoot::ImmortalStatic));
+                    }
+                    _ => {
+                        return Err(LirOwnershipContractError::CallArgumentOwnershipMismatch {
+                            instruction,
+                            index,
+                            value,
+                            expected: parameter.ownership,
+                            actual: data.ownership,
+                        }
+                        .into());
+                    }
+                },
+                ParameterOwnership::Consumed => {
+                    if !matches!(data.ownership, ValueOwnership::Owned { .. }) {
+                        return Err(LirOwnershipContractError::CallArgumentOwnershipMismatch {
+                            instruction,
+                            index,
+                            value,
+                            expected: parameter.ownership,
+                            actual: data.ownership,
+                        }
+                        .into());
+                    }
+                    let root = ultimate_value_root(module, function, value)?;
+                    if let Some(first_index) = consumed_roots.insert(root, index) {
+                        return Err(LirOwnershipContractError::ConsumedCallArgumentAliased {
+                            instruction,
+                            first_index,
+                            second_index: index,
+                            root,
+                        }
+                        .into());
+                    }
+                }
+            }
+        }
+
+        for (borrowed_index, root) in borrowed_roots {
+            if root == OwnershipAuthorityRoot::ImmortalStatic {
+                continue;
+            }
+            if let Some(consumed_index) = consumed_roots.get(&root).copied() {
+                return Err(
+                    LirOwnershipContractError::ConsumedAndBorrowedAliasInSameCall {
+                        instruction,
+                        consumed_index,
+                        borrowed_index,
+                        root,
+                    }
+                    .into(),
+                );
+            }
+        }
+
+        for (index, (&value, result)) in results.iter().zip(abi_results).enumerate() {
+            let data = &function.values[value];
+            match result.ownership {
+                ResultOwnership::Trivial => {
+                    if data.ownership == ValueOwnership::Static {
+                        require_static_value(module, function, value)?;
+                    } else if data.ownership != ValueOwnership::Trivial
+                        || data.ownership_atom.is_some()
+                    {
+                        return Err(LirOwnershipContractError::CallResultOwnershipMismatch {
+                            instruction,
+                            index,
+                            value,
+                            expected: result.ownership,
+                            actual: data.ownership,
+                        }
+                        .into());
+                    }
+                }
+                ResultOwnership::Produced => {
+                    if data.ownership
+                        != (ValueOwnership::Owned {
+                            origin: OwnedOrigin::CallResult,
+                        })
+                        || require_owned_atom_source(
+                            function,
+                            value,
+                            OwnershipAtomSource::CallResult,
+                        )
+                        .is_err()
+                        || (data.lir_type == crate::lir::types::LirType::EnvironmentRef
+                            && data.environment_origin != Some(EnvironmentOrigin::RcHeap))
+                    {
+                        return Err(LirOwnershipContractError::CallResultAtomMismatch {
+                            instruction,
+                            index,
+                            value,
+                            atom: data.ownership_atom.expand(),
+                        }
+                        .into());
+                    }
+                }
+                ResultOwnership::BorrowedFrom(source) => {
+                    let expected = resolve_call_borrow_source(
+                        module,
+                        function,
+                        instruction,
+                        parameters,
+                        arguments,
+                        source,
+                    )?;
+                    let actual = ultimate_value_root(module, function, value)?;
+                    if actual != expected {
+                        return Err(
+                            LirOwnershipContractError::BorrowedCallResultLineageMismatch {
+                                instruction,
+                                index,
+                                expected,
+                                actual,
+                            }
+                            .into(),
+                        );
+                    }
+                    if source != BorrowSource::Static {
+                        let expected_region =
+                            call_borrow_source_region(function, parameters, arguments, source)?;
+                        let actual_region = value_borrow_region(function, value)?;
+                        if actual_region != Some(expected_region) {
+                            return Err(
+                                LirOwnershipContractError::BorrowedCallResultRegionMismatch {
+                                    instruction,
+                                    index,
+                                    expected: expected_region,
+                                    actual: actual_region,
+                                }
+                                .into(),
+                            );
+                        }
+                    }
+                    match (source, data.ownership) {
+                        (BorrowSource::Static, ValueOwnership::Static) => {
+                            require_static_value(module, function, value)?;
+                        }
+                        (_, ValueOwnership::Borrowed { .. }) => {}
+                        _ => {
+                            return Err(LirOwnershipContractError::CallResultOwnershipMismatch {
+                                instruction,
+                                index,
+                                value,
+                                expected: result.ownership,
+                                actual: data.ownership,
+                            }
+                            .into());
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_return_ownership(
+        module: &LirModule,
+        function: &LirFunction,
+        block: BlockId,
+        entry_values: &[ValueId],
+        values: &[ValueId],
+    ) -> Result<()> {
+        if values.len() != function.abi_signature.returns.len() {
+            return Err(anyhow!("return ownership arity does not match exact ABI"));
+        }
+        for (index, (&value, result)) in values
+            .iter()
+            .zip(function.abi_signature.returns.iter())
+            .enumerate()
+        {
+            let data = &function.values[value];
+            if matches!(
+                data.environment_origin,
+                Some(EnvironmentOrigin::Stack { .. })
+            ) {
+                return Err(
+                    LirOwnershipContractError::StackValueEscapesReturn { block, value }.into(),
+                );
+            }
+            match result.ownership {
+                ResultOwnership::Trivial => {
+                    if data.ownership == ValueOwnership::Static {
+                        require_static_value(module, function, value)?;
+                    } else if data.ownership != ValueOwnership::Trivial
+                        || data.ownership_atom.is_some()
+                    {
+                        return Err(LirOwnershipContractError::ReturnOwnershipMismatch {
+                            block,
+                            index,
+                            value,
+                            expected: result.ownership,
+                            actual: data.ownership,
+                        }
+                        .into());
+                    }
+                }
+                ResultOwnership::Produced => {
+                    if !matches!(data.ownership, ValueOwnership::Owned { .. })
+                        || owned_atom_source(function, value).is_err()
+                    {
+                        return Err(LirOwnershipContractError::ReturnAtomMismatch {
+                            block,
+                            index,
+                            value,
+                            atom: data.ownership_atom.expand(),
+                        }
+                        .into());
+                    }
+                    if data.lir_type == crate::lir::types::LirType::EnvironmentRef
+                        && data.environment_origin != Some(EnvironmentOrigin::RcHeap)
+                    {
+                        return Err(LirOwnershipContractError::ReturnOwnershipMismatch {
+                            block,
+                            index,
+                            value,
+                            expected: result.ownership,
+                            actual: data.ownership,
+                        }
+                        .into());
+                    }
+                }
+                ResultOwnership::BorrowedFrom(source) => {
+                    let expected = resolve_return_borrow_source(
+                        module,
+                        function,
+                        entry_values,
+                        source,
+                        index,
+                    )?;
+                    let actual = ultimate_value_root(module, function, value)?;
+                    if actual != expected {
+                        return Err(LirOwnershipContractError::BorrowedReturnLineageMismatch {
+                            block,
+                            index,
+                            expected,
+                            actual,
+                        }
+                        .into());
+                    }
+                    match (source, data.ownership) {
+                        (BorrowSource::Static, ValueOwnership::Static) => {
+                            require_static_value(module, function, value)?;
+                        }
+                        (_, ValueOwnership::Borrowed { .. }) => {}
+                        _ => {
+                            return Err(LirOwnershipContractError::ReturnOwnershipMismatch {
+                                block,
+                                index,
+                                value,
+                                expected: result.ownership,
+                                actual: data.ownership,
+                            }
+                            .into());
+                        }
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1377,6 +2142,379 @@ impl OwnershipValidator {
     }
 }
 
+fn representation_permits_static(
+    module: &LirModule,
+    representation: crate::compiler::lowering_plan::RepresentationId,
+) -> bool {
+    representation == module.representations.builtins.static_environment
+        // A borrowed environment projection may denote an immortal root. The
+        // representation carries no release authority; the complete static
+        // conjunction below still requires Static ownership, an immortal
+        // environment origin, and an ImmortalStatic atom.
+        || representation == module.representations.builtins.borrowed_environment
+        || module.representations.entries[representation]
+            .kind
+            .callable_signature()
+            .is_some()
+        || (module.representations.entries[representation]
+            .kind
+            .dictionary_schema()
+            .is_some()
+            && module.representations.entries[representation].ownership
+                == OwnershipClass::BorrowableReference)
+        || matches!(
+            module.representations.ownership_shape(representation),
+            OwnershipShape::ImmortalOnly
+        )
+}
+
+fn validate_interprocedural_borrow_source(index: usize, source: BorrowSource) -> Result<()> {
+    match source {
+        BorrowSource::Static | BorrowSource::Parameter(_) | BorrowSource::HiddenEnvironment => {
+            Ok(())
+        }
+        BorrowSource::Projection
+        | BorrowSource::StackEnvironment { .. }
+        | BorrowSource::StackDictionary { .. } => {
+            Err(LirOwnershipContractError::UnsupportedBorrowSource {
+                index,
+                borrow_source: source,
+            }
+            .into())
+        }
+    }
+}
+
+fn require_static_value(module: &LirModule, function: &LirFunction, value: ValueId) -> Result<()> {
+    let data = &function.values[value];
+    let atom_origin = data.ownership_atom.expand().and_then(|atom| {
+        function
+            .ownership_provenance
+            .atoms
+            .get(atom)
+            .map(|metadata| metadata.origin)
+    });
+    let static_metadata_mismatch = || LirOwnershipContractError::StaticMetadataMismatch {
+        value,
+        representation: data.representation,
+        environment_origin: data.environment_origin,
+        atom_origin,
+    };
+    if data.ownership != ValueOwnership::Static
+        || !representation_permits_static(module, data.representation)
+        || (matches!(
+            data.lir_type,
+            crate::lir::types::LirType::EnvironmentRef
+                | crate::lir::types::LirType::DroppingEnvironmentRef
+        ) && data.environment_origin != Some(EnvironmentOrigin::ImmortalStatic))
+    {
+        return Err(static_metadata_mismatch().into());
+    }
+    if !matches!(
+        module.representations.ownership_shape(data.representation),
+        OwnershipShape::Trivial
+    ) {
+        let atom = data
+            .ownership_atom
+            .expand()
+            .ok_or_else(&static_metadata_mismatch)?;
+        if !matches!(
+            function
+                .ownership_provenance
+                .atoms
+                .get(atom)
+                .map(|atom| atom.origin),
+            Some(OwnershipAtomOrigin::ImmortalStatic)
+        ) {
+            return Err(static_metadata_mismatch().into());
+        }
+    }
+    Ok(())
+}
+
+fn owned_atom_source(function: &LirFunction, value: ValueId) -> Result<OwnershipAtomSource> {
+    let data = &function.values[value];
+    let atom = data
+        .ownership_atom
+        .expand()
+        .ok_or_else(|| anyhow!("owned value has no ownership atom"))?;
+    let metadata = function
+        .ownership_provenance
+        .atoms
+        .get(atom)
+        .ok_or(LirOwnershipContractError::MissingOwnershipAtom { value, atom })?;
+    if metadata.representation != Some(data.representation) {
+        return Err(anyhow!("owned atom representation mismatch"));
+    }
+    let OwnershipAtomOrigin::Owned { source, .. } = metadata.origin else {
+        return Err(anyhow!("owned value has a non-owned atom"));
+    };
+    Ok(source)
+}
+
+fn require_owned_atom_source(
+    function: &LirFunction,
+    value: ValueId,
+    expected: OwnershipAtomSource,
+) -> Result<()> {
+    let actual = owned_atom_source(function, value)?;
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(anyhow!(
+            "owned value has atom source {actual:?}, expected {expected:?}"
+        ))
+    }
+}
+
+fn ultimate_value_root(
+    module: &LirModule,
+    function: &LirFunction,
+    value: ValueId,
+) -> Result<OwnershipAuthorityRoot> {
+    let data = function
+        .values
+        .get(value)
+        .ok_or_else(|| anyhow!("ownership root references missing value"))?;
+    match data.ownership {
+        ValueOwnership::Static => {
+            require_static_value(module, function, value)?;
+            Ok(OwnershipAuthorityRoot::ImmortalStatic)
+        }
+        ValueOwnership::Owned { .. } => {
+            owned_atom_source(function, value)?;
+            let atom = data
+                .ownership_atom
+                .expand()
+                .ok_or_else(|| anyhow!("owned value has no atom"))?;
+            Ok(OwnershipAuthorityRoot::Owned(atom))
+        }
+        ValueOwnership::Borrowed { .. } => {
+            let atom = data
+                .ownership_atom
+                .expand()
+                .ok_or_else(|| anyhow!("borrowed value {value:?} has no atom"))?;
+            let atom_data = function
+                .ownership_provenance
+                .atoms
+                .get(atom)
+                .ok_or(LirOwnershipContractError::MissingOwnershipAtom { value, atom })?;
+            if atom_data.representation != Some(data.representation) {
+                return Err(anyhow!("borrowed atom representation mismatch"));
+            }
+            let OwnershipAtomOrigin::Borrowed { region } = atom_data.origin else {
+                return Err(anyhow!("borrowed value has a non-borrowed atom"));
+            };
+            let region_data = function
+                .ownership_provenance
+                .regions
+                .get(region)
+                .ok_or(LirOwnershipContractError::MissingBorrowRegion { atom })?;
+            let root = match region_data.root {
+                BorrowRoot::OwnedAtom(root) => {
+                    let root_data = function.ownership_provenance.atoms.get(root).ok_or(
+                        LirOwnershipContractError::MissingOwnershipAtom { value, atom: root },
+                    )?;
+                    if !matches!(root_data.origin, OwnershipAtomOrigin::Owned { .. }) {
+                        return Err(anyhow!("borrow root is not an owned atom"));
+                    }
+                    OwnershipAuthorityRoot::Owned(root)
+                }
+                BorrowRoot::ImmortalStatic => OwnershipAuthorityRoot::ImmortalStatic,
+                BorrowRoot::ExternalParameter { parameter } => {
+                    OwnershipAuthorityRoot::ExternalParameter(parameter)
+                }
+                BorrowRoot::StackEnvironment { owner, slot } => {
+                    OwnershipAuthorityRoot::StackEnvironment { owner, slot }
+                }
+                BorrowRoot::StackDictionary { owner, slot } => {
+                    OwnershipAuthorityRoot::StackDictionary { owner, slot }
+                }
+            };
+            let mut parent = region_data.parent.expand();
+            let mut seen = HashSet::new();
+            while let Some(parent_region) = parent {
+                if !seen.insert(parent_region) {
+                    return Err(anyhow!("borrow-region parent cycle"));
+                }
+                let parent_data = function
+                    .ownership_provenance
+                    .regions
+                    .get(parent_region)
+                    .ok_or(LirOwnershipContractError::MissingBorrowRegion { atom })?;
+                let parent_root = match parent_data.root {
+                    BorrowRoot::OwnedAtom(root) => OwnershipAuthorityRoot::Owned(root),
+                    BorrowRoot::ImmortalStatic => OwnershipAuthorityRoot::ImmortalStatic,
+                    BorrowRoot::ExternalParameter { parameter } => {
+                        OwnershipAuthorityRoot::ExternalParameter(parameter)
+                    }
+                    BorrowRoot::StackEnvironment { owner, slot } => {
+                        OwnershipAuthorityRoot::StackEnvironment { owner, slot }
+                    }
+                    BorrowRoot::StackDictionary { owner, slot } => {
+                        OwnershipAuthorityRoot::StackDictionary { owner, slot }
+                    }
+                };
+                if parent_root != root {
+                    return Err(anyhow!("borrow-region parent changes ultimate root"));
+                }
+                parent = parent_data.parent.expand();
+            }
+            Ok(root)
+        }
+        ValueOwnership::Trivial | ValueOwnership::Consumed => {
+            Err(anyhow!("value has no ownership authority root"))
+        }
+    }
+}
+
+fn value_borrow_region(function: &LirFunction, value: ValueId) -> Result<Option<BorrowRegionId>> {
+    let data = function
+        .values
+        .get(value)
+        .ok_or_else(|| anyhow!("borrow-region lookup references missing value"))?;
+    let Some(atom) = data.ownership_atom.expand() else {
+        return Ok(None);
+    };
+    let atom = function
+        .ownership_provenance
+        .atoms
+        .get(atom)
+        .ok_or(LirOwnershipContractError::MissingOwnershipAtom { value, atom })?;
+    Ok(match atom.origin {
+        OwnershipAtomOrigin::Borrowed { region } => Some(region),
+        OwnershipAtomOrigin::Owned { .. } | OwnershipAtomOrigin::ImmortalStatic => None,
+    })
+}
+
+fn call_borrow_source_region(
+    function: &LirFunction,
+    parameters: &[AbiParameter],
+    arguments: &[ValueId],
+    source: BorrowSource,
+) -> Result<BorrowRegionId> {
+    let index = match source {
+        BorrowSource::Parameter(parameter) => usize::from(parameter),
+        BorrowSource::HiddenEnvironment => 0,
+        BorrowSource::Static
+        | BorrowSource::Projection
+        | BorrowSource::StackEnvironment { .. }
+        | BorrowSource::StackDictionary { .. } => {
+            return Err(anyhow!("borrowed call result has no lexical source region"));
+        }
+    };
+    let parameter = parameters
+        .get(index)
+        .ok_or_else(|| anyhow!("borrowed call result references missing parameter"))?;
+    if parameter.ownership != ParameterOwnership::Borrowed {
+        return Err(anyhow!("borrowed call result source is not borrowed"));
+    }
+    let argument = *arguments
+        .get(index)
+        .ok_or_else(|| anyhow!("borrowed call result references missing argument"))?;
+    value_borrow_region(function, argument)?
+        .ok_or_else(|| anyhow!("borrowed call result source has no live borrow region"))
+}
+
+fn resolve_call_borrow_source(
+    module: &LirModule,
+    function: &LirFunction,
+    instruction: InstId,
+    parameters: &[AbiParameter],
+    arguments: &[ValueId],
+    source: BorrowSource,
+) -> Result<OwnershipAuthorityRoot> {
+    validate_interprocedural_borrow_source(0, source)?;
+    match source {
+        BorrowSource::Static => Ok(OwnershipAuthorityRoot::ImmortalStatic),
+        BorrowSource::Parameter(parameter) => {
+            let index = usize::from(parameter);
+            let abi = parameters.get(index).ok_or_else(|| {
+                anyhow!("call {instruction:?} borrowed result references missing parameter")
+            })?;
+            if abi.ownership != ParameterOwnership::Borrowed || abi.role != AbiParameterRole::User {
+                return Err(anyhow!(
+                    "borrowed result parameter source is not an ordinary borrowed parameter"
+                ));
+            }
+            ultimate_value_root(module, function, arguments[index])
+        }
+        BorrowSource::HiddenEnvironment => {
+            let abi = parameters.first().ok_or_else(|| {
+                anyhow!("call {instruction:?} borrowed result has no hidden environment")
+            })?;
+            if abi.ownership != ParameterOwnership::Borrowed
+                || abi.role != AbiParameterRole::HiddenEnvironment
+            {
+                return Err(anyhow!(
+                    "borrowed result has invalid hidden-environment source"
+                ));
+            }
+            ultimate_value_root(module, function, arguments[0])
+        }
+        BorrowSource::Projection
+        | BorrowSource::StackEnvironment { .. }
+        | BorrowSource::StackDictionary { .. } => {
+            Err(LirOwnershipContractError::UnsupportedBorrowSource {
+                index: 0,
+                borrow_source: source,
+            }
+            .into())
+        }
+    }
+}
+
+fn resolve_return_borrow_source(
+    module: &LirModule,
+    function: &LirFunction,
+    entry_values: &[ValueId],
+    source: BorrowSource,
+    result_index: usize,
+) -> Result<OwnershipAuthorityRoot> {
+    validate_interprocedural_borrow_source(result_index, source)?;
+    match source {
+        BorrowSource::Static => Ok(OwnershipAuthorityRoot::ImmortalStatic),
+        BorrowSource::Parameter(parameter) => {
+            let index = usize::from(parameter);
+            let abi = function
+                .abi_signature
+                .params
+                .get(index)
+                .ok_or_else(|| anyhow!("borrowed return references missing parameter"))?;
+            if abi.ownership != ParameterOwnership::Borrowed || abi.role != AbiParameterRole::User {
+                return Err(anyhow!(
+                    "borrowed return source is not an ordinary borrowed parameter"
+                ));
+            }
+            ultimate_value_root(module, function, entry_values[index])
+        }
+        BorrowSource::HiddenEnvironment => {
+            let abi = function
+                .abi_signature
+                .params
+                .first()
+                .ok_or_else(|| anyhow!("borrowed return has no hidden environment"))?;
+            if abi.ownership != ParameterOwnership::Borrowed
+                || abi.role != AbiParameterRole::HiddenEnvironment
+            {
+                return Err(anyhow!(
+                    "borrowed return has invalid hidden-environment source"
+                ));
+            }
+            ultimate_value_root(module, function, entry_values[0])
+        }
+        BorrowSource::Projection
+        | BorrowSource::StackEnvironment { .. }
+        | BorrowSource::StackDictionary { .. } => {
+            Err(LirOwnershipContractError::UnsupportedBorrowSource {
+                index: result_index,
+                borrow_source: source,
+            }
+            .into())
+        }
+    }
+}
+
 fn remove_live(live: &mut HashSet<ValueId>, value: ValueId) -> Result<()> {
     if live.remove(&value) {
         Ok(())
@@ -1436,11 +2574,13 @@ fn remove_consumed_call_arguments(
     arguments: &[ValueId],
     parameters: &[crate::lir::types::AbiParameter],
 ) -> Result<()> {
+    let mut next_live = live.clone();
     for (&argument, parameter) in arguments.iter().zip(parameters) {
         if parameter.ownership == crate::lir::types::ParameterOwnership::Consumed {
-            remove_live(live, argument)?;
+            remove_live(&mut next_live, argument)?;
         }
     }
+    *live = next_live;
     Ok(())
 }
 
@@ -1549,12 +2689,16 @@ fn consume_call_arguments(
     consumed: &mut HashSet<ValueId>,
     function_sinks: &mut HashSet<ValueId>,
 ) -> Result<()> {
+    let mut next_consumed = consumed.clone();
+    let mut next_function_sinks = function_sinks.clone();
     for (&argument, parameter) in arguments.iter().zip(parameters) {
         if parameter.ownership == crate::lir::types::ParameterOwnership::Consumed {
             require_owned(function, argument)?;
-            consume(argument, consumed, function_sinks)?;
+            consume(argument, &mut next_consumed, &mut next_function_sinks)?;
         }
     }
+    *consumed = next_consumed;
+    *function_sinks = next_function_sinks;
     Ok(())
 }
 
@@ -1701,6 +2845,39 @@ mod tests {
             },
         );
         builder.set_environment_origin(value, Some(EnvironmentOrigin::RcHeap));
+        let atom = builder
+            .function_mut()
+            .ownership_provenance
+            .create_owned_atom(representation, OwnershipAtomSource::Parameter(0));
+        builder.function_mut().values[value].ownership_atom = Some(atom).into();
+        value
+    }
+
+    fn borrowed_parameter(
+        builder: &mut LirFunctionBuilder<'_>,
+        block: crate::lir::ids::BlockId,
+        representation: crate::compiler::lowering_plan::RepresentationId,
+        lir_type: LirType,
+        source: BorrowSource,
+        parameter: u16,
+    ) -> ValueId {
+        let value = builder.append_block_parameter(
+            block,
+            representation,
+            lir_type,
+            SourceAnchor::default(),
+        );
+        builder.set_value_ownership(value, ValueOwnership::Borrowed { source });
+        let atom = builder
+            .function_mut()
+            .ownership_provenance
+            .create_borrowed_atom(
+                representation,
+                BorrowRoot::ExternalParameter { parameter },
+                None,
+                crate::lir::provenance::BorrowOrigin::Parameter { parameter },
+            );
+        builder.function_mut().values[value].ownership_atom = Some(atom).into();
         value
     }
 
@@ -1817,10 +2994,10 @@ mod tests {
     fn branch_paths_must_agree_on_consumption() {
         OwnershipValidator::validate(&branch_module(true)).unwrap();
         let error = OwnershipValidator::validate(&branch_module(false)).unwrap_err();
+        let diagnostic = format!("{error:#}");
         assert!(
-            error
-                .to_string()
-                .contains("fails to transfer live owned tokens")
+            diagnostic.contains("fails to transfer live owned tokens"),
+            "{error:#}"
         );
     }
 
@@ -1851,17 +3028,13 @@ mod tests {
         let mut builder = LirFunctionBuilder::new(&mut function);
         let entry = builder.create_block();
         builder.set_entry_block(entry).unwrap();
-        let source = builder.append_block_parameter(
+        let source = borrowed_parameter(
+            &mut builder,
             entry,
             borrowed,
             LirType::EnvironmentRef,
-            SourceAnchor::default(),
-        );
-        builder.set_value_ownership(
-            source,
-            ValueOwnership::Borrowed {
-                source: BorrowSource::HiddenEnvironment,
-            },
+            BorrowSource::HiddenEnvironment,
+            0,
         );
         builder.set_environment_origin(source, Some(EnvironmentOrigin::RcHeap));
         let code = builder.append_instruction(
@@ -1924,10 +3097,10 @@ mod tests {
         module.functions.push(function);
 
         let error = OwnershipValidator::validate(&module).unwrap_err();
+        let diagnostic = format!("{error:#}");
         assert!(
-            error
-                .to_string()
-                .contains("used after its ownership token was consumed")
+            diagnostic.contains("used after its ownership token was consumed"),
+            "{error:#}"
         );
     }
 
@@ -1955,7 +3128,7 @@ mod tests {
                 smallvec::smallvec![AbiResult {
                     ty: LirType::EnvironmentRef,
                     representation: borrowed,
-                    ownership: ResultOwnership::BorrowedFrom(BorrowSource::Parameter(0)),
+                    ownership: ResultOwnership::BorrowedFrom(BorrowSource::HiddenEnvironment),
                 }]
             } else {
                 smallvec::smallvec![]
@@ -1976,17 +3149,13 @@ mod tests {
         let mut builder = LirFunctionBuilder::new(&mut function);
         let entry = builder.create_block();
         builder.set_entry_block(entry).unwrap();
-        let stack = builder.append_block_parameter(
+        let stack = borrowed_parameter(
+            &mut builder,
             entry,
             borrowed,
             LirType::EnvironmentRef,
-            SourceAnchor::default(),
-        );
-        builder.set_value_ownership(
-            stack,
-            ValueOwnership::Borrowed {
-                source: BorrowSource::HiddenEnvironment,
-            },
+            BorrowSource::HiddenEnvironment,
+            0,
         );
         builder.set_environment_origin(
             stack,
@@ -2077,7 +3246,10 @@ mod tests {
             StackMisuse::HeapStore,
         ] {
             let error = OwnershipValidator::validate(&stack_misuse_module(misuse)).unwrap_err();
-            assert!(error.to_string().contains("stack environment"));
+            assert!(
+                format!("{error:#}").contains("stack environment"),
+                "{error:#}"
+            );
         }
     }
 
@@ -2183,5 +3355,340 @@ mod tests {
         builder.finish().unwrap();
         module.functions.push(function);
         OwnershipValidator::validate(&module).unwrap();
+    }
+
+    fn consumed_and_borrowed_alias_module() -> LirModule {
+        let mut module = LirModule::new();
+        let managed = module.representations.builtins.managed_environment;
+        let borrowed = module.representations.builtins.borrowed_environment;
+        let callee_abi = AbiSignature {
+            params: smallvec::smallvec![
+                AbiParameter {
+                    ty: LirType::EnvironmentRef,
+                    representation: managed,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Consumed,
+                },
+                AbiParameter {
+                    ty: LirType::EnvironmentRef,
+                    representation: borrowed,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Borrowed,
+                },
+            ],
+            returns: smallvec::smallvec![],
+        };
+        let mut callee = LirFunction::new_runtime_shim(
+            "consume_and_borrow".into(),
+            callee_abi,
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut callee);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let owner = owned_parameter(&mut builder, entry, managed);
+        borrowed_parameter(
+            &mut builder,
+            entry,
+            borrowed,
+            LirType::EnvironmentRef,
+            BorrowSource::Parameter(1),
+            1,
+        );
+        builder.append_instruction(
+            entry,
+            Instruction::Release { value: owner },
+            &[],
+            &[],
+            SourceAnchor::default(),
+        );
+        builder
+            .terminate(
+                entry,
+                Terminator::Return {
+                    values: smallvec::smallvec![],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+        let callee = module.functions.push(callee);
+
+        let caller_abi = AbiSignature {
+            params: smallvec::smallvec![AbiParameter {
+                ty: LirType::EnvironmentRef,
+                representation: managed,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Consumed,
+            }],
+            returns: smallvec::smallvec![],
+        };
+        let mut caller = LirFunction::new_runtime_shim(
+            "aliasing_caller".into(),
+            caller_abi,
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut caller);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let owner = owned_parameter(&mut builder, entry, managed);
+        let owner_atom = builder.function().values[owner]
+            .ownership_atom
+            .expand()
+            .unwrap();
+        let projection = builder.append_instruction(
+            entry,
+            Instruction::BorrowProjection { value: owner },
+            &[borrowed],
+            &[LirType::EnvironmentRef],
+            SourceAnchor::default(),
+        )[0];
+        builder.set_value_ownership(
+            projection,
+            ValueOwnership::Borrowed {
+                source: BorrowSource::Projection,
+            },
+        );
+        builder.set_environment_origin(projection, Some(EnvironmentOrigin::RcHeap));
+        let projection_atom = builder
+            .function_mut()
+            .ownership_provenance
+            .create_borrowed_atom(
+                borrowed,
+                BorrowRoot::OwnedAtom(owner_atom),
+                None,
+                crate::lir::provenance::BorrowOrigin::EnvironmentField {
+                    owner_atom,
+                    capture: 0,
+                    component: 0,
+                },
+            );
+        builder.function_mut().values[projection].ownership_atom = Some(projection_atom).into();
+        builder.append_instruction(
+            entry,
+            Instruction::CallStatic {
+                function: callee,
+                args: smallvec::smallvec![owner, projection],
+            },
+            &[],
+            &[],
+            SourceAnchor::default(),
+        );
+        builder
+            .terminate(
+                entry,
+                Terminator::Return {
+                    values: smallvec::smallvec![],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+        module.functions.push(caller);
+        module
+    }
+
+    #[test]
+    fn one_call_cannot_consume_and_borrow_the_same_root() {
+        let module = consumed_and_borrowed_alias_module();
+        for _ in 0..2 {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                OwnershipValidator::validate(&module)
+            }));
+            let error = outcome
+                .expect("malformed call ownership must not panic")
+                .expect_err("consume/borrow aliasing must fail closed");
+            assert!(matches!(
+                error.downcast_ref::<LirOwnershipContractError>(),
+                Some(LirOwnershipContractError::ConsumedAndBorrowedAliasInSameCall { .. })
+            ));
+        }
+    }
+
+    fn borrowed_call_results_module(mismatch_second_region: bool) -> LirModule {
+        let mut module = LirModule::new();
+        let borrowed = module.representations.builtins.borrowed_environment;
+        let borrowed_parameter_abi = AbiParameter {
+            ty: LirType::EnvironmentRef,
+            representation: borrowed,
+            role: AbiParameterRole::User,
+            ownership: ParameterOwnership::Borrowed,
+        };
+        let borrowed_result = AbiResult {
+            ty: LirType::EnvironmentRef,
+            representation: borrowed,
+            ownership: ResultOwnership::BorrowedFrom(BorrowSource::Parameter(0)),
+        };
+        let callee_abi = AbiSignature {
+            params: smallvec::smallvec![borrowed_parameter_abi.clone()],
+            returns: smallvec::smallvec![borrowed_result.clone(), borrowed_result],
+        };
+        let mut callee = LirFunction::new_runtime_shim(
+            "return_two_borrows".into(),
+            callee_abi,
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut callee);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let parameter = borrowed_parameter(
+            &mut builder,
+            entry,
+            borrowed,
+            LirType::EnvironmentRef,
+            BorrowSource::Parameter(0),
+            0,
+        );
+        builder
+            .terminate(
+                entry,
+                Terminator::Return {
+                    values: smallvec::smallvec![parameter, parameter],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+        let callee = module.functions.push(callee);
+
+        let caller_abi = AbiSignature {
+            params: smallvec::smallvec![borrowed_parameter_abi],
+            returns: smallvec::smallvec![],
+        };
+        let mut caller = LirFunction::new_runtime_shim(
+            "borrow_result_caller".into(),
+            caller_abi,
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut caller);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let argument = borrowed_parameter(
+            &mut builder,
+            entry,
+            borrowed,
+            LirType::EnvironmentRef,
+            BorrowSource::Parameter(0),
+            0,
+        );
+        let results = builder.append_instruction(
+            entry,
+            Instruction::CallStatic {
+                function: callee,
+                args: smallvec::smallvec![argument],
+            },
+            &[borrowed, borrowed],
+            &[LirType::EnvironmentRef, LirType::EnvironmentRef],
+            SourceAnchor::default(),
+        );
+        let argument_atom = builder.function().values[argument]
+            .ownership_atom
+            .expand()
+            .unwrap();
+        let OwnershipAtomOrigin::Borrowed { region } =
+            builder.function().ownership_provenance.atoms[argument_atom].origin
+        else {
+            unreachable!()
+        };
+        for (index, result) in results.iter().copied().enumerate() {
+            builder.set_value_ownership(
+                result,
+                ValueOwnership::Borrowed {
+                    source: BorrowSource::Projection,
+                },
+            );
+            let atom = if mismatch_second_region && index == 1 {
+                builder
+                    .function_mut()
+                    .ownership_provenance
+                    .create_borrowed_atom(
+                        borrowed,
+                        BorrowRoot::ExternalParameter { parameter: 0 },
+                        None,
+                        crate::lir::provenance::BorrowOrigin::Parameter { parameter: 99 },
+                    )
+            } else {
+                builder
+                    .function_mut()
+                    .ownership_provenance
+                    .create_borrowed_atom_for_region(borrowed, region)
+            };
+            builder.function_mut().values[result].ownership_atom = Some(atom).into();
+        }
+        builder
+            .terminate(
+                entry,
+                Terminator::Return {
+                    values: smallvec::smallvec![],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+        module.functions.push(caller);
+        module
+    }
+
+    #[test]
+    fn borrowed_call_results_preserve_one_source_region() {
+        OwnershipValidator::validate(&borrowed_call_results_module(false)).unwrap();
+        let error = OwnershipValidator::validate(&borrowed_call_results_module(true)).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::BorrowedCallResultRegionMismatch { index: 1, .. })
+        ));
+    }
+
+    #[test]
+    fn contradictory_static_parameter_metadata_fails_with_typed_error() {
+        let mut module = LirModule::new();
+        let representation = module.representations.builtins.static_environment;
+        let abi = AbiSignature {
+            params: smallvec::smallvec![AbiParameter {
+                ty: LirType::EnvironmentRef,
+                representation,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Trivial,
+            }],
+            returns: smallvec::smallvec![],
+        };
+        let mut function = LirFunction::new_runtime_shim(
+            "contradictory_static".into(),
+            abi,
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let value = builder.append_block_parameter(
+            entry,
+            representation,
+            LirType::EnvironmentRef,
+            SourceAnchor::default(),
+        );
+        builder.set_value_ownership(value, ValueOwnership::Static);
+        builder.set_environment_origin(value, Some(EnvironmentOrigin::RcHeap));
+        let atom = builder
+            .function_mut()
+            .ownership_provenance
+            .create_static_atom(representation);
+        builder.function_mut().values[value].ownership_atom = Some(atom).into();
+        builder
+            .terminate(
+                entry,
+                Terminator::Return {
+                    values: smallvec::smallvec![],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+        module.functions.push(function);
+
+        let error = OwnershipValidator::validate(&module).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::StaticMetadataMismatch { .. })
+        ));
     }
 }

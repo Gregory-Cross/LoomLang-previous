@@ -223,7 +223,10 @@ fn validate_representation_kind(
         if representation.components.as_slice() != [LirType::FunctionRef, LirType::EnvironmentRef]
             || representation.aggregate.is_some()
             || representation.passing != PassingMode::DirectPair
-            || representation.ownership != OwnershipClass::Managed
+            || !matches!(
+                representation.ownership,
+                OwnershipClass::Managed | OwnershipClass::BorrowableReference
+            )
         {
             return Err(invalid("malformed callable representation"));
         }
@@ -813,7 +816,21 @@ fn validate_instruction(
                     result.kind,
                     crate::lir::backend_legal::BackendValueKind::PublishedEnvironment { .. }
                 );
-            if input.representation != result.representation && !exact_environment_borrow {
+            let input_representation = &source.representations[input.representation];
+            let result_representation = &source.representations[result.representation];
+            let exact_dictionary_borrow = input_representation.kind.dictionary_schema().is_some()
+                && input_representation.kind.dictionary_schema()
+                    == result_representation.kind.dictionary_schema()
+                && input_representation.ownership == OwnershipClass::Managed
+                && result_representation.ownership == OwnershipClass::BorrowableReference
+                && input_representation.components == result_representation.components
+                && input_representation.size == result_representation.size
+                && input_representation.alignment == result_representation.alignment
+                && input_representation.passing == result_representation.passing;
+            if input.representation != result.representation
+                && !exact_environment_borrow
+                && !exact_dictionary_borrow
+            {
                 return Err(NativeJitError::UnsupportedValueShape(format!(
                     "{context} changes representation across a borrow projection"
                 )));

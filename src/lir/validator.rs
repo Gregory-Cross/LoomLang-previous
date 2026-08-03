@@ -1345,7 +1345,10 @@ impl LirValidator {
             if representation.components.as_slice()
                 != [LirType::FunctionRef, LirType::EnvironmentRef]
                 || representation.passing != PassingMode::DirectPair
-                || representation.ownership != OwnershipClass::Managed
+                || !matches!(
+                    representation.ownership,
+                    OwnershipClass::Managed | OwnershipClass::BorrowableReference
+                )
             {
                 return Err(anyhow!(
                     "callable representation {representation_id:?} has an invalid pointer-pair shape"

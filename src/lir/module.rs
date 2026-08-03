@@ -536,7 +536,20 @@ impl RepresentationTable {
         signature: crate::pcg::ids::CallableEntrySignatureId,
     ) -> Option<RepresentationId> {
         self.entries.iter().find_map(|(id, representation)| {
-            (representation.kind.callable_signature() == Some(signature)).then_some(id)
+            (representation.kind.callable_signature() == Some(signature)
+                && representation.ownership == OwnershipClass::Managed)
+                .then_some(id)
+        })
+    }
+
+    pub fn borrowed_callable_representation(
+        &self,
+        signature: crate::pcg::ids::CallableEntrySignatureId,
+    ) -> Option<RepresentationId> {
+        self.entries.iter().find_map(|(id, representation)| {
+            (representation.kind.callable_signature() == Some(signature)
+                && representation.ownership == OwnershipClass::BorrowableReference)
+                .then_some(id)
         })
     }
 
@@ -963,6 +976,37 @@ impl RepresentationTable {
         }))
     }
 
+    pub fn push_borrowed_callable(
+        &mut self,
+        entry_signature: crate::pcg::ids::CallableEntrySignatureId,
+        target: &TargetDataLayout,
+    ) -> Result<RepresentationId, LayoutError> {
+        self.validate_target(target)?;
+        if let Some(existing) = self.borrowed_callable_representation(entry_signature) {
+            return Ok(existing);
+        }
+        let target = &self.target_layout;
+        let function = target.scalar(&LirType::FunctionRef)?;
+        let environment = target.scalar(&LirType::EnvironmentRef)?;
+        let environment_offset = align_up(function.size, environment.alignment)?;
+        let alignment = function.alignment.max(environment.alignment);
+        let size = align_up(
+            environment_offset
+                .checked_add(environment.size)
+                .ok_or(LayoutError::SizeOverflow)?,
+            alignment,
+        )?;
+        Ok(self.entries.push(Representation {
+            kind: RepresentationKind::callable(entry_signature)?,
+            components: smallvec::smallvec![LirType::FunctionRef, LirType::EnvironmentRef],
+            aggregate: None,
+            size,
+            alignment,
+            passing: PassingMode::DirectPair,
+            ownership: OwnershipClass::BorrowableReference,
+        }))
+    }
+
     pub fn push_dictionary(
         &mut self,
         schema: crate::pcg::ids::DictionarySchemaId,
@@ -1179,7 +1223,10 @@ impl RepresentationTable {
                 != [LirType::FunctionRef, LirType::EnvironmentRef]
                 || representation.aggregate.is_some()
                 || representation.passing != PassingMode::DirectPair
-                || representation.ownership != OwnershipClass::Managed
+                || !matches!(
+                    representation.ownership,
+                    OwnershipClass::Managed | OwnershipClass::BorrowableReference
+                )
             {
                 return Err(LayoutError::InvalidAggregateLayout(format!(
                     "representation {id:?}: malformed callable representation"
@@ -1330,6 +1377,41 @@ mod callable_representation_tests {
         assert_eq!(table.entries[first].size, table.entries[second].size);
         assert_eq!(std::mem::size_of::<RepresentationKind>(), 4);
         assert_eq!(std::mem::size_of::<RepresentationKey>(), 8);
+    }
+
+    #[test]
+    fn borrowed_callable_preserves_protocol_geometry_without_ownership_aliasing() {
+        let target = TargetDataLayout::bootstrap_64();
+        let mut table = RepresentationTable::bootstrap(&target).unwrap();
+        let signature = CallableEntrySignatureId::from_u32(7);
+        let managed = table.push_callable(signature, &target).unwrap();
+        let borrowed = table.push_borrowed_callable(signature, &target).unwrap();
+
+        assert_ne!(managed, borrowed);
+        assert_eq!(table.callable_representation(signature), Some(managed));
+        assert_eq!(
+            table.borrowed_callable_representation(signature),
+            Some(borrowed)
+        );
+        assert_eq!(table.entries[managed].kind, table.entries[borrowed].kind);
+        assert_eq!(
+            table.entries[managed].components,
+            table.entries[borrowed].components
+        );
+        assert_eq!(table.entries[managed].size, table.entries[borrowed].size);
+        assert_eq!(
+            table.entries[managed].alignment,
+            table.entries[borrowed].alignment
+        );
+        assert_eq!(
+            table.entries[managed].passing,
+            table.entries[borrowed].passing
+        );
+        assert_eq!(table.entries[managed].ownership, OwnershipClass::Managed);
+        assert_eq!(
+            table.entries[borrowed].ownership,
+            OwnershipClass::BorrowableReference
+        );
     }
 
     #[test]

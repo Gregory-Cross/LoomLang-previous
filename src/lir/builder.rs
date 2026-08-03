@@ -4,7 +4,8 @@ use crate::lir::function::{
 };
 use crate::lir::ids::{BlockId, ValueId};
 use crate::lir::inst::{Instruction, InstructionData};
-use crate::lir::types::LirType;
+use crate::lir::provenance::{BorrowOrigin, BorrowRoot};
+use crate::lir::types::{AbiParameterRole, BorrowSource, LirType, ParameterOwnership};
 use crate::pcg::arena::SourceAnchor;
 use smallvec::SmallVec;
 
@@ -148,6 +149,56 @@ impl<'a> LirFunctionBuilder<'a> {
 
     pub fn set_value_ownership(&mut self, value: ValueId, ownership: ValueOwnership) {
         self.func.values[value].ownership = ownership;
+    }
+
+    pub fn annotate_declared_borrowed_entry_parameter(
+        &mut self,
+        block: BlockId,
+        index: usize,
+    ) -> anyhow::Result<ValueId> {
+        anyhow::ensure!(
+            self.func.entry_block == Some(block),
+            "borrowed entry ownership may only be attached to the entry block"
+        );
+        let parameter = self
+            .func
+            .abi_signature
+            .params
+            .get(index)
+            .ok_or_else(|| anyhow::anyhow!("missing ABI parameter {index}"))?;
+        anyhow::ensure!(
+            parameter.ownership == ParameterOwnership::Borrowed,
+            "ABI parameter {index} is not declared Borrowed"
+        );
+        let value = *self
+            .func
+            .blocks
+            .get(block)
+            .and_then(|entry| entry.params.get(index))
+            .ok_or_else(|| anyhow::anyhow!("missing entry parameter {index}"))?;
+        let data = &self.func.values[value];
+        anyhow::ensure!(
+            data.representation == parameter.representation && data.lir_type == parameter.ty,
+            "entry parameter {index} does not match its ABI representation"
+        );
+        let parameter = u16::try_from(index)
+            .map_err(|_| anyhow::anyhow!("entry parameter index exceeds u16"))?;
+        let source =
+            if self.func.abi_signature.params[index].role == AbiParameterRole::HiddenEnvironment {
+                anyhow::ensure!(index == 0, "hidden environment must be ABI parameter zero");
+                BorrowSource::HiddenEnvironment
+            } else {
+                BorrowSource::Parameter(parameter)
+            };
+        let atom = self.func.ownership_provenance.create_borrowed_atom(
+            data.representation,
+            BorrowRoot::ExternalParameter { parameter },
+            None,
+            BorrowOrigin::Parameter { parameter },
+        );
+        self.func.values[value].ownership = ValueOwnership::Borrowed { source };
+        self.func.values[value].ownership_atom = Some(atom).into();
+        Ok(value)
     }
 
     pub fn set_environment_origin(&mut self, value: ValueId, origin: Option<EnvironmentOrigin>) {
