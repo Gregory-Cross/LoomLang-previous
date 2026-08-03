@@ -223,3 +223,104 @@ fn fanout_currently_preserves_left_then_right_graph_order_without_effect_metadat
         }
     ));
 }
+
+#[test]
+fn same_block_use_before_definition_is_rejected_at_public_lir_boundary() {
+    use Loom::compiler::lowering_plan::RepresentationId;
+    use Loom::lir::function::{LirBlock, LirFunction, ValueData, ValueDefinition, ValueOwnership};
+    use Loom::lir::inst::{Instruction, InstructionData, Terminator, TerminatorData};
+    use Loom::lir::module::LirModule;
+    use Loom::lir::types::{AbiSignature, ConcreteMorphismSignature, LirType};
+    use Loom::lir::validator::{LirStructuralError, LirUseSite, LirValidator};
+    use Loom::pcg::ids::{DefId, StructureId};
+
+    let mut function = LirFunction::new_declared(
+        DefId::from_u32(0),
+        "same_block_ordering".into(),
+        ConcreteMorphismSignature {
+            source: StructureId::from_u32(0),
+            target: StructureId::from_u32(0),
+        },
+        AbiSignature {
+            params: smallvec::SmallVec::new(),
+            returns: smallvec::SmallVec::new(),
+        },
+        SourceAnchor::default(),
+    );
+    let mut block = LirBlock::new();
+    block.terminator = Some(TerminatorData {
+        operation: Terminator::Return {
+            values: smallvec::SmallVec::new(),
+        },
+        provenance: SourceAnchor::default(),
+    });
+    let entry = function.blocks.push(block);
+    function.entry_block = Some(entry);
+    let use_instruction = function.instructions.push(InstructionData {
+        operation: Instruction::IConst { value: 0 },
+        results: smallvec::SmallVec::new(),
+        provenance: SourceAnchor::default(),
+    });
+    let definition_instruction = function.instructions.push(InstructionData {
+        operation: Instruction::IConst { value: 1 },
+        results: smallvec::SmallVec::new(),
+        provenance: SourceAnchor::default(),
+    });
+    let defined_late = function.values.push(ValueData {
+        representation: RepresentationId::from_u32(1),
+        lir_type: LirType::I64,
+        ownership: ValueOwnership::Trivial,
+        ownership_atom: Default::default(),
+        environment_origin: None,
+        definition: ValueDefinition::InstructionResult {
+            instruction: definition_instruction,
+            index: 0,
+        },
+        provenance: SourceAnchor::default(),
+    });
+    let use_result = function.values.push(ValueData {
+        representation: RepresentationId::from_u32(1),
+        lir_type: LirType::I64,
+        ownership: ValueOwnership::Trivial,
+        ownership_atom: Default::default(),
+        environment_origin: None,
+        definition: ValueDefinition::InstructionResult {
+            instruction: use_instruction,
+            index: 0,
+        },
+        provenance: SourceAnchor::default(),
+    });
+    function.instructions[use_instruction].operation = Instruction::IAdd {
+        lhs: defined_late,
+        rhs: defined_late,
+    };
+    function.instructions[use_instruction]
+        .results
+        .push(use_result);
+    function.instructions[definition_instruction]
+        .results
+        .push(defined_late);
+    function.blocks[entry]
+        .instructions
+        .extend([use_instruction, definition_instruction]);
+    let mut module = LirModule::new();
+    module.functions.push(function);
+
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        LirValidator::validate(&module)
+    }));
+    let error = outcome
+        .expect("public LIR validation must not panic")
+        .expect_err("use-before-definition must fail closed");
+    let structural = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<LirStructuralError>());
+    assert!(matches!(
+        structural,
+        Some(LirStructuralError::UseBeforeDefinition {
+            definition_instruction: definition,
+            use_site: LirUseSite::InstructionOperand { instruction, .. },
+            ..
+        }) if *definition == definition_instruction && *instruction == use_instruction
+    ));
+}

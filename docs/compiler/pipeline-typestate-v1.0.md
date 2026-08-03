@@ -111,8 +111,11 @@ validate their invariants.
 ## Downstream boundaries
 
 `LirModule` is not yet a backend-legal proof state. P7A makes instruction
-ownership and target-bearing CFG-edge checks exact, but SSA dominance,
-instruction ordering, call/return joins, validated-LIR construction authority,
-storage legalization, JIT/AOT compilation, and executable linking remain
-separate operations. P2B.3 must wait until P7B/P7C complete those contracts, so
-the canonical pipeline does not bless an incomplete downstream boundary.
+ownership and target-bearing CFG-edge checks exact. P7B.1 additionally requires
+entry-rooted block reachability, same-block definition-before-use ordering, and
+cross-block SSA dominance, including predecessor-site validation of edge
+arguments. Call/return ownership conventions, ownership joins, validated-LIR
+construction authority, storage legalization, JIT/AOT compilation, and
+executable linking remain separate operations. P2B.3 must wait until P7B/P7C
+complete those contracts, so the canonical pipeline does not bless an
+incomplete downstream boundary.

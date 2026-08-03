@@ -102,6 +102,14 @@ validator's source chain instead of panicking. Same-block use before definition
 remains the preserved P7B characterization boundary. See
 `docs/audits/lir-structural-validator-p7a.md`.
 
+P7B.1 repairs the historical **Same-block use before definition - Accepted**
+observation without rewriting the P0 table. The public validator now rejects
+same-block ordering violations with `UseBeforeDefinition`, rejects dead blocks,
+and requires every cross-block definition to dominate its exact use site.
+Diamonds and loops cross values through block parameters instead of direct
+non-dominating references. See
+`docs/audits/lir-ssa-dominance-validator-p7b1.md`.
+
 ## Fixtures
 
 Integration fixtures live in `tests/characterization.rs`. Private behavior is

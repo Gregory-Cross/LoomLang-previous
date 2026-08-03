@@ -134,3 +134,11 @@ are complete.
 | `git diff --check` | Passed (only Git's expected LF-to-CRLF working-copy notices) |
 
 No LIR snapshot update is authorized by P7A.
+
+## Later history: P7B.1
+
+P7B.1 completes the function-local structural proof by requiring every block
+to be entry-reachable, every same-block operand to follow its definition, and
+every cross-block definition to dominate its use. Edge arguments are checked
+at predecessor terminators and loop-carried values use explicit block
+parameters. See `docs/audits/lir-ssa-dominance-validator-p7b1.md`.

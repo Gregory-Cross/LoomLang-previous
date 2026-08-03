@@ -3,6 +3,7 @@ use crate::lir::function::{LirFunction, ValueDefinition};
 use crate::lir::ids::{BlockId, InstId, ValueId};
 use crate::lir::module::LirModule;
 use anyhow::{Result, anyhow};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LirCfgEdge {
@@ -11,6 +12,21 @@ pub enum LirCfgEdge {
     BranchElse,
     SwitchArm { index: usize },
     SwitchDefault,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LirUseSite {
+    InstructionOperand {
+        instruction: InstId,
+        operand_index: usize,
+    },
+    TerminatorOperand {
+        operand_index: usize,
+    },
+    EdgeArgument {
+        edge: LirCfgEdge,
+        argument_index: usize,
+    },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -82,6 +98,339 @@ pub enum LirStructuralError {
         expected: RepresentationId,
         actual: RepresentationId,
     },
+    #[error("block {block:?} is not reachable from the function entry block")]
+    UnreachableBlock { block: BlockId },
+    #[error("reachable non-entry block {block:?} has no reachable predecessor")]
+    MissingReachablePredecessor { block: BlockId },
+    #[error(
+        "value {value:?}, defined by {definition_instruction:?}, is used before its definition in block {use_block:?} at {use_site:?}"
+    )]
+    UseBeforeDefinition {
+        value: ValueId,
+        definition_instruction: InstId,
+        use_block: BlockId,
+        use_site: LirUseSite,
+    },
+    #[error(
+        "value {value:?}, defined in block {definition_block:?}, does not dominate its use in block {use_block:?} at {use_site:?}"
+    )]
+    DefinitionDoesNotDominateUse {
+        value: ValueId,
+        definition_block: BlockId,
+        use_block: BlockId,
+        use_site: LirUseSite,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DefinitionSite {
+    BlockEntry {
+        block: BlockId,
+        parameter_index: u16,
+    },
+    Instruction {
+        block: BlockId,
+        instruction: InstId,
+        instruction_index: usize,
+        result_index: u16,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum TerminatorOperandRole {
+    Operand,
+    EdgeArgument {
+        edge: LirCfgEdge,
+        argument_index: usize,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DenseBitSet {
+    words: Vec<u64>,
+    len: usize,
+}
+
+impl DenseBitSet {
+    fn empty(len: usize) -> Self {
+        Self {
+            words: vec![0; len.div_ceil(64)],
+            len,
+        }
+    }
+
+    fn full(len: usize) -> Self {
+        let mut result = Self {
+            words: vec![u64::MAX; len.div_ceil(64)],
+            len,
+        };
+        if let Some(last) = result.words.last_mut() {
+            let trailing = len % 64;
+            if trailing != 0 {
+                *last &= (1_u64 << trailing) - 1;
+            }
+        }
+        result
+    }
+
+    fn insert(&mut self, index: usize) {
+        debug_assert!(index < self.len);
+        self.words[index / 64] |= 1_u64 << (index % 64);
+    }
+
+    fn contains(&self, index: usize) -> bool {
+        debug_assert!(index < self.len);
+        self.words[index / 64] & (1_u64 << (index % 64)) != 0
+    }
+
+    fn intersect_with(&mut self, other: &Self) {
+        debug_assert_eq!(self.len, other.len);
+        for (left, right) in self.words.iter_mut().zip(&other.words) {
+            *left &= *right;
+        }
+    }
+}
+
+#[derive(Debug)]
+struct ValidatedFunctionCfg {
+    reverse_postorder: Vec<BlockId>,
+    dense_indices: HashMap<BlockId, usize>,
+    predecessors: HashMap<BlockId, Vec<BlockId>>,
+    successors: HashMap<BlockId, Vec<BlockId>>,
+    dominators: Vec<DenseBitSet>,
+}
+
+impl ValidatedFunctionCfg {
+    fn build(func: &LirFunction, entry: BlockId) -> Result<Self> {
+        let mut successors = HashMap::new();
+        for (block_id, block) in func.blocks.iter() {
+            let terminator = block
+                .terminator
+                .as_ref()
+                .ok_or(LirStructuralError::MissingTerminator { block: block_id })?;
+            successors.insert(block_id, Self::successor_blocks(&terminator.operation));
+        }
+
+        let (reachable, reverse_postorder) = Self::reachable_reverse_postorder(entry, &successors);
+        for (block_id, _) in func.blocks.iter() {
+            if !reachable.contains(&block_id) {
+                return Err(LirStructuralError::UnreachableBlock { block: block_id }.into());
+            }
+        }
+
+        let mut predecessors = HashMap::new();
+        for (block_id, _) in func.blocks.iter() {
+            predecessors.insert(block_id, Vec::new());
+        }
+        for &source in &reverse_postorder {
+            for &target in successors
+                .get(&source)
+                .expect("reachable block has a derived successor list")
+            {
+                let target_predecessors = predecessors
+                    .get_mut(&target)
+                    .expect("P7A target validation precedes CFG derivation");
+                if !target_predecessors.contains(&source) {
+                    target_predecessors.push(source);
+                }
+            }
+        }
+        for &block in &reverse_postorder {
+            if block != entry
+                && predecessors
+                    .get(&block)
+                    .is_none_or(|incoming| incoming.is_empty())
+            {
+                return Err(LirStructuralError::MissingReachablePredecessor { block }.into());
+            }
+        }
+
+        let dense_indices = reverse_postorder
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(index, block)| (block, index))
+            .collect::<HashMap<_, _>>();
+        let dominators =
+            Self::compute_dominators(entry, &reverse_postorder, &dense_indices, &predecessors);
+
+        Ok(Self {
+            reverse_postorder,
+            dense_indices,
+            predecessors,
+            successors,
+            dominators,
+        })
+    }
+
+    fn successor_blocks(terminator: &crate::lir::inst::Terminator) -> Vec<BlockId> {
+        use crate::lir::inst::Terminator;
+
+        match terminator {
+            Terminator::Return { .. }
+            | Terminator::Trap { .. }
+            | Terminator::AbortInvalidSumTag { .. }
+            | Terminator::Unreachable => Vec::new(),
+            Terminator::Jump { target, .. } => vec![*target],
+            Terminator::Branch {
+                then_target,
+                else_target,
+                ..
+            } => vec![*then_target, *else_target],
+            Terminator::Switch {
+                arms,
+                default_target,
+                ..
+            } => arms
+                .iter()
+                .map(|arm| arm.target)
+                .chain(std::iter::once(*default_target))
+                .collect(),
+        }
+    }
+
+    fn reachable_reverse_postorder(
+        entry: BlockId,
+        successors: &HashMap<BlockId, Vec<BlockId>>,
+    ) -> (HashSet<BlockId>, Vec<BlockId>) {
+        let mut discovered = HashSet::new();
+        let mut postorder = Vec::new();
+        let mut stack = Vec::new();
+        discovered.insert(entry);
+        stack.push((entry, 0_usize));
+
+        while !stack.is_empty() {
+            let next = {
+                let (block, successor_index) = stack
+                    .last_mut()
+                    .expect("non-empty traversal stack has one frame");
+                let block_successors = successors
+                    .get(block)
+                    .expect("every validated block has a successor list");
+                if *successor_index < block_successors.len() {
+                    let successor = block_successors[*successor_index];
+                    *successor_index += 1;
+                    Some(successor)
+                } else {
+                    None
+                }
+            };
+
+            if let Some(successor) = next {
+                if discovered.insert(successor) {
+                    stack.push((successor, 0));
+                }
+            } else {
+                let (block, _) = stack.pop().expect("completed traversal frame exists");
+                postorder.push(block);
+            }
+        }
+
+        postorder.reverse();
+        (discovered, postorder)
+    }
+
+    fn compute_dominators(
+        entry: BlockId,
+        reverse_postorder: &[BlockId],
+        dense_indices: &HashMap<BlockId, usize>,
+        predecessors: &HashMap<BlockId, Vec<BlockId>>,
+    ) -> Vec<DenseBitSet> {
+        let block_count = reverse_postorder.len();
+        let entry_index = dense_indices[&entry];
+        let mut dominators = vec![DenseBitSet::full(block_count); block_count];
+        dominators[entry_index] = DenseBitSet::empty(block_count);
+        dominators[entry_index].insert(entry_index);
+
+        loop {
+            let mut changed = false;
+            for &block in reverse_postorder {
+                if block == entry {
+                    continue;
+                }
+                let block_index = dense_indices[&block];
+                let incoming = predecessors
+                    .get(&block)
+                    .expect("every reachable block has a predecessor set");
+                let mut next = DenseBitSet::full(block_count);
+                for predecessor in incoming {
+                    next.intersect_with(&dominators[dense_indices[predecessor]]);
+                }
+                next.insert(block_index);
+                if next != dominators[block_index] {
+                    dominators[block_index] = next;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        dominators
+    }
+
+    fn dominates(&self, definition: BlockId, use_block: BlockId) -> bool {
+        debug_assert!(self.successors.contains_key(&definition));
+        debug_assert!(self.predecessors.contains_key(&use_block));
+        let Some(&definition_index) = self.dense_indices.get(&definition) else {
+            return false;
+        };
+        let Some(&use_index) = self.dense_indices.get(&use_block) else {
+            return false;
+        };
+        self.dominators[use_index].contains(definition_index)
+    }
+
+    #[cfg(test)]
+    fn reference_dominates(&self, definition: BlockId, use_block: BlockId) -> bool {
+        let all_blocks = self
+            .reverse_postorder
+            .iter()
+            .copied()
+            .collect::<HashSet<_>>();
+        let entry = self.reverse_postorder[0];
+        let mut dominators = self
+            .reverse_postorder
+            .iter()
+            .copied()
+            .map(|block| {
+                let initial = if block == entry {
+                    HashSet::from([entry])
+                } else {
+                    all_blocks.clone()
+                };
+                (block, initial)
+            })
+            .collect::<HashMap<_, _>>();
+
+        loop {
+            let mut changed = false;
+            for &block in &self.reverse_postorder {
+                if block == entry {
+                    continue;
+                }
+                let mut incoming = self.predecessors[&block].iter();
+                let first = incoming
+                    .next()
+                    .expect("reachable non-entry block has a predecessor");
+                let mut next = dominators[first].clone();
+                for predecessor in incoming {
+                    next.retain(|candidate| dominators[predecessor].contains(candidate));
+                }
+                next.insert(block);
+                if next != dominators[&block] {
+                    dominators.insert(block, next);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        dominators[&use_block].contains(&definition)
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -613,9 +962,26 @@ impl LirValidator {
         func: &LirFunction,
         instruction: &crate::lir::inst::Instruction,
     ) -> Result<()> {
+        let mut result = Ok(());
+        Self::visit_instruction_operands(instruction, |value, _, context| {
+            if result.is_ok() {
+                result = Self::require_value(func, value, context);
+            }
+        });
+        result
+    }
+
+    fn visit_instruction_operands(
+        instruction: &crate::lir::inst::Instruction,
+        mut visit: impl FnMut(ValueId, usize, &'static str),
+    ) {
         use crate::lir::inst::Instruction;
 
-        let require = |value, context| Self::require_value(func, value, context);
+        let mut operand_index = 0;
+        let mut emit = |value, context| {
+            visit(value, operand_index, context);
+            operand_index += 1;
+        };
         match instruction {
             Instruction::Poison { .. }
             | Instruction::IConst { .. }
@@ -626,7 +992,7 @@ impl LirValidator {
             | Instruction::EndStackDictionaryLifetime { .. } => {}
             Instruction::ConstructSum { payload, .. } => {
                 for &value in payload {
-                    require(value, "ConstructSum payload")?;
+                    emit(value, "ConstructSum payload");
                 }
             }
             Instruction::IAdd { lhs, rhs }
@@ -635,31 +1001,31 @@ impl LirValidator {
             | Instruction::IDiv { lhs, rhs }
             | Instruction::IMod { lhs, rhs }
             | Instruction::ICmp { lhs, rhs, .. } => {
-                require(*lhs, "integer operation left operand")?;
-                require(*rhs, "integer operation right operand")?;
+                emit(*lhs, "integer operation left operand");
+                emit(*rhs, "integer operation right operand");
             }
-            Instruction::Load { address, .. } => require(*address, "Load address")?,
+            Instruction::Load { address, .. } => emit(*address, "Load address"),
             Instruction::Store { address, value, .. } => {
-                require(*address, "Store address")?;
-                require(*value, "Store value")?;
+                emit(*address, "Store address");
+                emit(*value, "Store value");
             }
             Instruction::CallStatic { args, .. } => {
                 for &value in args {
-                    require(value, "static call argument")?;
+                    emit(value, "static call argument");
                 }
             }
             Instruction::CallIndirect {
                 callee, arguments, ..
             } => {
-                require(*callee, "indirect call callee")?;
+                emit(*callee, "indirect call callee");
                 for &value in arguments {
-                    require(value, "indirect call argument")?;
+                    emit(value, "indirect call argument");
                 }
             }
             Instruction::LoadDictionaryMethod { dictionary, .. }
             | Instruction::DestroyStackDictionary { dictionary, .. }
             | Instruction::TakeOwnedDictionaryFieldForDrop { dictionary, .. } => {
-                require(*dictionary, "dictionary operand")?;
+                emit(*dictionary, "dictionary operand");
             }
             Instruction::StoreDictionaryMethod {
                 raw,
@@ -667,31 +1033,342 @@ impl LirValidator {
                 environment,
                 ..
             } => {
-                require(*raw, "dictionary storage")?;
-                require(*function, "dictionary method function")?;
-                require(*environment, "dictionary method environment")?;
+                emit(*raw, "dictionary storage");
+                emit(*function, "dictionary method function");
+                emit(*environment, "dictionary method environment");
             }
             Instruction::PublishStackDictionary { raw, .. }
             | Instruction::PublishHeapDictionary { raw } => {
-                require(*raw, "dictionary publication")?;
+                emit(*raw, "dictionary publication");
             }
             Instruction::MakeEnvironment { captures, .. } => {
                 for &value in captures {
-                    require(value, "environment capture")?;
+                    emit(value, "environment capture");
                 }
             }
             Instruction::LoadCapture { environment, .. }
             | Instruction::TakeOwnedCaptureForDrop { environment, .. }
             | Instruction::TakeOwnedSumFieldForDrop { environment, .. } => {
-                require(*environment, "environment operand")?;
+                emit(*environment, "environment operand");
             }
             Instruction::BorrowProjection { value }
             | Instruction::Retain { value }
-            | Instruction::Release { value } => require(*value, "instruction operand")?,
+            | Instruction::Release { value } => emit(*value, "instruction operand"),
             Instruction::ConsumeAggregate { values, .. }
             | Instruction::ConsumeSumVariant { values, .. } => {
                 for &value in values {
-                    require(value, "consumption operand")?;
+                    emit(value, "consumption operand");
+                }
+            }
+        }
+    }
+
+    fn validate_terminator_operands(
+        func: &LirFunction,
+        terminator: &crate::lir::inst::Terminator,
+    ) -> Result<()> {
+        let mut result = Ok(());
+        Self::visit_terminator_operands(terminator, |value, _, _, context| {
+            if result.is_ok() {
+                result = Self::require_value(func, value, context);
+            }
+        });
+        result
+    }
+
+    fn visit_terminator_operands(
+        terminator: &crate::lir::inst::Terminator,
+        mut visit: impl FnMut(ValueId, usize, TerminatorOperandRole, &'static str),
+    ) {
+        use crate::lir::inst::Terminator;
+
+        let mut operand_index = 0;
+        let mut emit = |value, role, context| {
+            visit(value, operand_index, role, context);
+            operand_index += 1;
+        };
+        match terminator {
+            Terminator::Return { values } => {
+                for &value in values {
+                    emit(value, TerminatorOperandRole::Operand, "Return operand");
+                }
+            }
+            Terminator::Jump { args, .. } => {
+                for (argument_index, &value) in args.iter().enumerate() {
+                    emit(
+                        value,
+                        TerminatorOperandRole::EdgeArgument {
+                            edge: LirCfgEdge::Jump,
+                            argument_index,
+                        },
+                        "Jump argument",
+                    );
+                }
+            }
+            Terminator::Branch {
+                condition,
+                then_args,
+                else_args,
+                ..
+            } => {
+                emit(
+                    *condition,
+                    TerminatorOperandRole::Operand,
+                    "Branch condition",
+                );
+                for (argument_index, &value) in then_args.iter().enumerate() {
+                    emit(
+                        value,
+                        TerminatorOperandRole::EdgeArgument {
+                            edge: LirCfgEdge::BranchThen,
+                            argument_index,
+                        },
+                        "Branch then argument",
+                    );
+                }
+                for (argument_index, &value) in else_args.iter().enumerate() {
+                    emit(
+                        value,
+                        TerminatorOperandRole::EdgeArgument {
+                            edge: LirCfgEdge::BranchElse,
+                            argument_index,
+                        },
+                        "Branch else argument",
+                    );
+                }
+            }
+            Terminator::Switch {
+                discriminant,
+                arms,
+                default_args,
+                ..
+            } => {
+                emit(
+                    *discriminant,
+                    TerminatorOperandRole::Operand,
+                    "Switch discriminant",
+                );
+                for (arm_index, arm) in arms.iter().enumerate() {
+                    for (argument_index, &value) in arm.args.iter().enumerate() {
+                        emit(
+                            value,
+                            TerminatorOperandRole::EdgeArgument {
+                                edge: LirCfgEdge::SwitchArm { index: arm_index },
+                                argument_index,
+                            },
+                            "Switch arm argument",
+                        );
+                    }
+                }
+                for (argument_index, &value) in default_args.iter().enumerate() {
+                    emit(
+                        value,
+                        TerminatorOperandRole::EdgeArgument {
+                            edge: LirCfgEdge::SwitchDefault,
+                            argument_index,
+                        },
+                        "Switch default argument",
+                    );
+                }
+            }
+            Terminator::AbortInvalidSumTag { observed_tag, .. } => emit(
+                *observed_tag,
+                TerminatorOperandRole::Operand,
+                "invalid-sum tag",
+            ),
+            Terminator::Trap { .. } | Terminator::Unreachable => {}
+        }
+    }
+
+    fn definition_sites(
+        func: &LirFunction,
+        instruction_owners: &HashMap<InstId, BlockId>,
+        instruction_positions: &HashMap<InstId, usize>,
+    ) -> Result<HashMap<ValueId, DefinitionSite>> {
+        let mut sites = HashMap::new();
+        for (value_id, value) in func.values.iter() {
+            let site = match value.definition {
+                ValueDefinition::BlockParameter { block, index } => DefinitionSite::BlockEntry {
+                    block,
+                    parameter_index: index,
+                },
+                ValueDefinition::InstructionResult { instruction, index } => {
+                    let block = instruction_owners
+                        .get(&instruction)
+                        .copied()
+                        .ok_or(LirStructuralError::OrphanInstruction { instruction })?;
+                    let instruction_index = instruction_positions
+                        .get(&instruction)
+                        .copied()
+                        .ok_or(LirStructuralError::OrphanInstruction { instruction })?;
+                    DefinitionSite::Instruction {
+                        block,
+                        instruction,
+                        instruction_index,
+                        result_index: index,
+                    }
+                }
+                ValueDefinition::OwnershipAlias { retain, .. } => {
+                    let block = instruction_owners.get(&retain).copied().ok_or(
+                        LirStructuralError::OrphanInstruction {
+                            instruction: retain,
+                        },
+                    )?;
+                    let instruction_index = instruction_positions.get(&retain).copied().ok_or(
+                        LirStructuralError::OrphanInstruction {
+                            instruction: retain,
+                        },
+                    )?;
+                    DefinitionSite::Instruction {
+                        block,
+                        instruction: retain,
+                        instruction_index,
+                        result_index: 0,
+                    }
+                }
+            };
+            sites.insert(value_id, site);
+        }
+        Ok(sites)
+    }
+
+    fn validate_ssa_uses(
+        func: &LirFunction,
+        cfg: &ValidatedFunctionCfg,
+        instruction_owners: &HashMap<InstId, BlockId>,
+        instruction_positions: &HashMap<InstId, usize>,
+    ) -> Result<()> {
+        let definition_sites =
+            Self::definition_sites(func, instruction_owners, instruction_positions)?;
+
+        for &block_id in &cfg.reverse_postorder {
+            let block = func
+                .blocks
+                .get(block_id)
+                .expect("validated reachable block exists");
+            for (instruction_index, &instruction_id) in block.instructions.iter().enumerate() {
+                let instruction = func
+                    .instructions
+                    .get(instruction_id)
+                    .expect("P7A instruction ownership validation precedes SSA validation");
+                let mut error = None;
+                Self::visit_instruction_operands(
+                    &instruction.operation,
+                    |value, operand_index, _| {
+                        if error.is_none() {
+                            let use_site = LirUseSite::InstructionOperand {
+                                instruction: instruction_id,
+                                operand_index,
+                            };
+                            error = Self::validate_value_use(
+                                value,
+                                block_id,
+                                Some(instruction_index),
+                                use_site,
+                                &definition_sites,
+                                cfg,
+                            )
+                            .err();
+                        }
+                    },
+                );
+                if let Some(error) = error {
+                    return Err(error);
+                }
+            }
+
+            let terminator = block
+                .terminator
+                .as_ref()
+                .expect("validated reachable block has a terminator");
+            let mut error = None;
+            Self::visit_terminator_operands(
+                &terminator.operation,
+                |value, operand_index, role, _| {
+                    if error.is_none() {
+                        let use_site = match role {
+                            TerminatorOperandRole::Operand => {
+                                LirUseSite::TerminatorOperand { operand_index }
+                            }
+                            TerminatorOperandRole::EdgeArgument {
+                                edge,
+                                argument_index,
+                            } => LirUseSite::EdgeArgument {
+                                edge,
+                                argument_index,
+                            },
+                        };
+                        error = Self::validate_value_use(
+                            value,
+                            block_id,
+                            None,
+                            use_site,
+                            &definition_sites,
+                            cfg,
+                        )
+                        .err();
+                    }
+                },
+            );
+            if let Some(error) = error {
+                return Err(error);
+            }
+        }
+
+        Ok(())
+    }
+
+    fn validate_value_use(
+        value: ValueId,
+        use_block: BlockId,
+        instruction_use_index: Option<usize>,
+        use_site: LirUseSite,
+        definition_sites: &HashMap<ValueId, DefinitionSite>,
+        cfg: &ValidatedFunctionCfg,
+    ) -> Result<()> {
+        let definition = definition_sites
+            .get(&value)
+            .expect("P7A operand validation precedes SSA use validation");
+        match *definition {
+            DefinitionSite::BlockEntry {
+                block,
+                parameter_index: _,
+            } => {
+                if block != use_block && !cfg.dominates(block, use_block) {
+                    return Err(LirStructuralError::DefinitionDoesNotDominateUse {
+                        value,
+                        definition_block: block,
+                        use_block,
+                        use_site,
+                    }
+                    .into());
+                }
+            }
+            DefinitionSite::Instruction {
+                block,
+                instruction,
+                instruction_index,
+                result_index: _,
+            } => {
+                if block == use_block {
+                    if instruction_use_index.is_some_and(|use_index| instruction_index >= use_index)
+                    {
+                        return Err(LirStructuralError::UseBeforeDefinition {
+                            value,
+                            definition_instruction: instruction,
+                            use_block,
+                            use_site,
+                        }
+                        .into());
+                    }
+                } else if !cfg.dominates(block, use_block) {
+                    return Err(LirStructuralError::DefinitionDoesNotDominateUse {
+                        value,
+                        definition_block: block,
+                        use_block,
+                        use_site,
+                    }
+                    .into());
                 }
             }
         }
@@ -735,26 +1412,26 @@ impl LirValidator {
 
     fn validate_function_in_module(module: &LirModule, func: &LirFunction) -> Result<()> {
         // 1. Entry block exists
-        if let Some(entry) = func.entry_block {
-            if func.blocks.get(entry).is_none() {
-                return Err(LirStructuralError::MissingEntryBlockTarget { block: entry }.into());
-            }
-        } else {
-            return Err(LirStructuralError::MissingEntryBlock.into());
+        let entry = func
+            .entry_block
+            .ok_or(LirStructuralError::MissingEntryBlock)?;
+        if func.blocks.get(entry).is_none() {
+            return Err(LirStructuralError::MissingEntryBlockTarget { block: entry }.into());
         }
 
         Self::validate_function_value_domains(module, func)?;
 
         // 2. All blocks have terminators
-        let mut instruction_owners = std::collections::HashMap::new();
+        let mut instruction_owners = HashMap::new();
+        let mut instruction_positions = HashMap::new();
         for (block_id, block) in func.blocks.iter() {
             if block.terminator.is_none() {
                 return Err(LirStructuralError::MissingTerminator { block: block_id }.into());
             }
 
             // 3. Check instructions belong to exactly one block, and append order
-            let mut inst_seen = std::collections::HashSet::new();
-            for inst_id in &block.instructions {
+            let mut inst_seen = HashSet::new();
+            for (instruction_index, inst_id) in block.instructions.iter().enumerate() {
                 if !inst_seen.insert(*inst_id) {
                     return Err(LirStructuralError::DuplicateInstructionInBlock {
                         block: block_id,
@@ -777,6 +1454,7 @@ impl LirValidator {
                     }
                     .into());
                 }
+                instruction_positions.insert(*inst_id, instruction_index);
             }
 
             // 4. Verify parameter definitions
@@ -928,6 +1606,7 @@ impl LirValidator {
         // 6. Verify terminators and control flow
         for (block_id, block) in func.blocks.iter() {
             if let Some(term) = &block.terminator {
+                Self::validate_terminator_operands(func, &term.operation)?;
                 match &term.operation {
                     crate::lir::inst::Terminator::Return { values } => {
                         if values.len() != func.abi_signature.returns.len() {
@@ -1047,6 +1726,9 @@ impl LirValidator {
                 }
             }
         }
+
+        let cfg = ValidatedFunctionCfg::build(func, entry)?;
+        Self::validate_ssa_uses(func, &cfg, &instruction_owners, &instruction_positions)?;
 
         Ok(())
     }
@@ -1269,6 +1951,89 @@ mod tests {
             provenance: SourceAnchor::default(),
         });
         func.blocks.push(block)
+    }
+
+    fn set_terminator(func: &mut LirFunction, block: BlockId, operation: Terminator) {
+        func.blocks[block].terminator = Some(TerminatorData {
+            operation,
+            provenance: SourceAnchor::default(),
+        });
+    }
+
+    fn add_parameter(func: &mut LirFunction, block: BlockId, lir_type: LirType) -> ValueId {
+        let index = func.blocks[block].params.len() as u16;
+        let value = func.values.push(ValueData {
+            representation: RepresentationId::from_u32(1),
+            lir_type,
+            ownership: ValueOwnership::Trivial,
+            ownership_atom: Default::default(),
+            environment_origin: None,
+            definition: ValueDefinition::BlockParameter { block, index },
+            provenance: SourceAnchor::default(),
+        });
+        func.blocks[block].params.push(value);
+        value
+    }
+
+    fn append_result_instruction(
+        func: &mut LirFunction,
+        block: BlockId,
+        operation: Instruction,
+        lir_type: LirType,
+    ) -> (InstId, ValueId) {
+        let instruction = func.instructions.push(InstructionData {
+            operation,
+            results: smallvec::SmallVec::new(),
+            provenance: SourceAnchor::default(),
+        });
+        let value = func.values.push(ValueData {
+            representation: RepresentationId::from_u32(1),
+            lir_type,
+            ownership: ValueOwnership::Trivial,
+            ownership_atom: Default::default(),
+            environment_origin: None,
+            definition: ValueDefinition::InstructionResult {
+                instruction,
+                index: 0,
+            },
+            provenance: SourceAnchor::default(),
+        });
+        func.instructions[instruction].results.push(value);
+        func.blocks[block].instructions.push(instruction);
+        (instruction, value)
+    }
+
+    fn append_retain(func: &mut LirFunction, block: BlockId, source: ValueId) -> (InstId, ValueId) {
+        let instruction = func.instructions.push(InstructionData {
+            operation: Instruction::Retain { value: source },
+            results: smallvec::SmallVec::new(),
+            provenance: SourceAnchor::default(),
+        });
+        let value = func.values.push(ValueData {
+            representation: RepresentationId::from_u32(1),
+            lir_type: LirType::EnvironmentRef,
+            ownership: ValueOwnership::Owned {
+                origin: crate::lir::function::OwnedOrigin::Retain,
+            },
+            ownership_atom: Default::default(),
+            environment_origin: None,
+            definition: ValueDefinition::OwnershipAlias {
+                retain: instruction,
+                source,
+            },
+            provenance: SourceAnchor::default(),
+        });
+        func.instructions[instruction].results.push(value);
+        func.blocks[block].instructions.push(instruction);
+        (instruction, value)
+    }
+
+    fn structural_failure(func: &LirFunction) -> anyhow::Error {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            LirValidator::validate_function(func)
+        }))
+        .expect("malformed SSA must not panic")
+        .expect_err("malformed SSA must fail closed")
     }
 
     #[test]
@@ -1523,7 +2288,7 @@ mod tests {
     }
 
     #[test]
-    fn same_block_use_before_definition_is_currently_accepted() {
+    fn same_block_use_before_definition_is_rejected() {
         let mut func = create_empty_function();
         let entry = add_return_block(&mut func);
         func.entry_block = Some(entry);
@@ -1569,7 +2334,793 @@ mod tests {
         func.instructions[constant].results.push(constant_value);
         func.blocks[entry].instructions.extend([add, constant]);
 
-        assert!(LirValidator::validate_function(&func).is_ok());
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            LirValidator::validate_function(&func)
+        }));
+        let error = outcome
+            .expect("same-block use-before-definition must not panic")
+            .expect_err("same-block use-before-definition must fail closed");
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::UseBeforeDefinition {
+                value,
+                definition_instruction,
+                use_block,
+                use_site: LirUseSite::InstructionOperand {
+                    instruction,
+                    ..
+                },
+            }) if *value == constant_value
+                && *definition_instruction == constant
+                && *use_block == entry
+                && *instruction == add
+        ));
+    }
+
+    #[test]
+    fn unreachable_isolated_block_is_rejected() {
+        let mut func = create_empty_function();
+        let entry = add_return_block(&mut func);
+        let dead = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+
+        let error = structural_failure(&func);
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::UnreachableBlock { block }) if *block == dead
+        ));
+    }
+
+    #[test]
+    fn unreachable_cycle_is_rejected() {
+        let mut func = create_empty_function();
+        let entry = add_return_block(&mut func);
+        let first = func.blocks.push(LirBlock::new());
+        let second = func.blocks.push(LirBlock::new());
+        func.entry_block = Some(entry);
+        set_terminator(
+            &mut func,
+            first,
+            Terminator::Jump {
+                target: second,
+                args: smallvec::SmallVec::new(),
+            },
+        );
+        set_terminator(
+            &mut func,
+            second,
+            Terminator::Jump {
+                target: first,
+                args: smallvec::SmallVec::new(),
+            },
+        );
+
+        let error = structural_failure(&func);
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::UnreachableBlock { block }) if *block == first
+        ));
+    }
+
+    #[test]
+    fn unreachable_block_with_valid_instruction_is_rejected() {
+        let mut func = create_empty_function();
+        let entry = add_return_block(&mut func);
+        let dead = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        append_result_instruction(
+            &mut func,
+            dead,
+            Instruction::IConst { value: 7 },
+            LirType::I64,
+        );
+
+        let error = structural_failure(&func);
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::UnreachableBlock { block }) if *block == dead
+        ));
+    }
+
+    #[test]
+    fn reachable_unreachable_terminator_is_valid() {
+        let mut func = create_empty_function();
+        let entry = func.blocks.push(LirBlock::new());
+        func.entry_block = Some(entry);
+        set_terminator(&mut func, entry, Terminator::Unreachable);
+
+        LirValidator::validate_function(&func).unwrap();
+    }
+
+    #[test]
+    fn reachable_switch_arms_and_default_are_valid() {
+        let mut func = create_empty_function();
+        let entry = func.blocks.push(LirBlock::new());
+        let arm = add_return_block(&mut func);
+        let default = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        let discriminant = add_parameter(&mut func, entry, LirType::I64);
+        set_terminator(
+            &mut func,
+            entry,
+            Terminator::Switch {
+                discriminant,
+                arms: vec![SwitchArm {
+                    value: 0,
+                    target: arm,
+                    args: smallvec::SmallVec::new(),
+                }],
+                default_target: default,
+                default_args: smallvec::SmallVec::new(),
+            },
+        );
+
+        LirValidator::validate_function(&func).unwrap();
+    }
+
+    #[test]
+    fn duplicate_edges_preserve_exact_successors_but_one_dominator_predecessor() {
+        let mut func = create_empty_function();
+        let entry = func.blocks.push(LirBlock::new());
+        let target = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        let condition = add_parameter(&mut func, entry, LirType::Bool);
+        set_terminator(
+            &mut func,
+            entry,
+            Terminator::Branch {
+                condition,
+                then_target: target,
+                then_args: smallvec::SmallVec::new(),
+                else_target: target,
+                else_args: smallvec::SmallVec::new(),
+            },
+        );
+
+        LirValidator::validate_function(&func).unwrap();
+        let cfg = ValidatedFunctionCfg::build(&func, entry).unwrap();
+        assert_eq!(cfg.successors[&entry], [target, target]);
+        assert_eq!(cfg.predecessors[&target], [entry]);
+        for &definition in &cfg.reverse_postorder {
+            for &use_block in &cfg.reverse_postorder {
+                assert_eq!(
+                    cfg.dominates(definition, use_block),
+                    cfg.reference_dominates(definition, use_block)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn same_block_earlier_definition_is_valid() {
+        let mut func = create_empty_function();
+        let entry = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        let (_, constant) = append_result_instruction(
+            &mut func,
+            entry,
+            Instruction::IConst { value: 2 },
+            LirType::I64,
+        );
+        append_result_instruction(
+            &mut func,
+            entry,
+            Instruction::IAdd {
+                lhs: constant,
+                rhs: constant,
+            },
+            LirType::I64,
+        );
+
+        LirValidator::validate_function(&func).unwrap();
+    }
+
+    #[test]
+    fn entry_parameter_dominates_descendant_use() {
+        let mut func = create_empty_function();
+        let entry = func.blocks.push(LirBlock::new());
+        let descendant = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        let parameter = add_parameter(&mut func, entry, LirType::I64);
+        append_result_instruction(
+            &mut func,
+            descendant,
+            Instruction::IAdd {
+                lhs: parameter,
+                rhs: parameter,
+            },
+            LirType::I64,
+        );
+        set_terminator(
+            &mut func,
+            entry,
+            Terminator::Jump {
+                target: descendant,
+                args: smallvec::SmallVec::new(),
+            },
+        );
+
+        LirValidator::validate_function(&func).unwrap();
+    }
+
+    #[test]
+    fn diamond_values_join_through_block_parameter() {
+        let mut func = create_empty_function();
+        let entry = func.blocks.push(LirBlock::new());
+        let then_block = func.blocks.push(LirBlock::new());
+        let else_block = func.blocks.push(LirBlock::new());
+        let join = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        let condition = add_parameter(&mut func, entry, LirType::Bool);
+        let (_, then_value) = append_result_instruction(
+            &mut func,
+            then_block,
+            Instruction::IConst { value: 1 },
+            LirType::I64,
+        );
+        let (_, else_value) = append_result_instruction(
+            &mut func,
+            else_block,
+            Instruction::IConst { value: 2 },
+            LirType::I64,
+        );
+        let joined = add_parameter(&mut func, join, LirType::I64);
+        append_result_instruction(
+            &mut func,
+            join,
+            Instruction::IAdd {
+                lhs: joined,
+                rhs: joined,
+            },
+            LirType::I64,
+        );
+        set_terminator(
+            &mut func,
+            entry,
+            Terminator::Branch {
+                condition,
+                then_target: then_block,
+                then_args: smallvec::SmallVec::new(),
+                else_target: else_block,
+                else_args: smallvec::SmallVec::new(),
+            },
+        );
+        set_terminator(
+            &mut func,
+            then_block,
+            Terminator::Jump {
+                target: join,
+                args: smallvec::smallvec![then_value],
+            },
+        );
+        set_terminator(
+            &mut func,
+            else_block,
+            Terminator::Jump {
+                target: join,
+                args: smallvec::smallvec![else_value],
+            },
+        );
+
+        LirValidator::validate_function(&func).unwrap();
+    }
+
+    #[test]
+    fn loop_carried_value_crosses_backedge_through_header_parameter() {
+        let mut func = create_empty_function();
+        let entry = func.blocks.push(LirBlock::new());
+        let header = func.blocks.push(LirBlock::new());
+        let body = func.blocks.push(LirBlock::new());
+        func.entry_block = Some(entry);
+        let (_, initial) = append_result_instruction(
+            &mut func,
+            entry,
+            Instruction::IConst { value: 0 },
+            LirType::I64,
+        );
+        let state = add_parameter(&mut func, header, LirType::I64);
+        let (_, one) = append_result_instruction(
+            &mut func,
+            body,
+            Instruction::IConst { value: 1 },
+            LirType::I64,
+        );
+        let (_, next) = append_result_instruction(
+            &mut func,
+            body,
+            Instruction::IAdd {
+                lhs: state,
+                rhs: one,
+            },
+            LirType::I64,
+        );
+        set_terminator(
+            &mut func,
+            entry,
+            Terminator::Jump {
+                target: header,
+                args: smallvec::smallvec![initial],
+            },
+        );
+        set_terminator(
+            &mut func,
+            header,
+            Terminator::Jump {
+                target: body,
+                args: smallvec::SmallVec::new(),
+            },
+        );
+        set_terminator(
+            &mut func,
+            body,
+            Terminator::Jump {
+                target: header,
+                args: smallvec::smallvec![next],
+            },
+        );
+
+        LirValidator::validate_function(&func).unwrap();
+    }
+
+    #[test]
+    fn nested_loops_converge_and_match_reference_dominators() {
+        let mut func = create_empty_function();
+        let entry = func.blocks.push(LirBlock::new());
+        let outer_header = func.blocks.push(LirBlock::new());
+        let inner_header = func.blocks.push(LirBlock::new());
+        let inner_body = func.blocks.push(LirBlock::new());
+        let outer_latch = func.blocks.push(LirBlock::new());
+        func.entry_block = Some(entry);
+        let condition = add_parameter(&mut func, entry, LirType::Bool);
+        for (source, target) in [
+            (entry, outer_header),
+            (outer_header, inner_header),
+            (inner_header, inner_body),
+            (outer_latch, outer_header),
+        ] {
+            set_terminator(
+                &mut func,
+                source,
+                Terminator::Jump {
+                    target,
+                    args: smallvec::SmallVec::new(),
+                },
+            );
+        }
+        set_terminator(
+            &mut func,
+            inner_body,
+            Terminator::Branch {
+                condition,
+                then_target: inner_header,
+                then_args: smallvec::SmallVec::new(),
+                else_target: outer_latch,
+                else_args: smallvec::SmallVec::new(),
+            },
+        );
+
+        LirValidator::validate_function(&func).unwrap();
+        let cfg = ValidatedFunctionCfg::build(&func, entry).unwrap();
+        for &definition in &cfg.reverse_postorder {
+            for &use_block in &cfg.reverse_postorder {
+                assert_eq!(
+                    cfg.dominates(definition, use_block),
+                    cfg.reference_dominates(definition, use_block)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ownership_alias_is_available_after_retain() {
+        let mut func = create_empty_function();
+        let entry = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        let source = add_parameter(&mut func, entry, LirType::EnvironmentRef);
+        let (_, alias) = append_retain(&mut func, entry, source);
+        let release = func.instructions.push(InstructionData {
+            operation: Instruction::Release { value: alias },
+            results: smallvec::SmallVec::new(),
+            provenance: SourceAnchor::default(),
+        });
+        func.blocks[entry].instructions.push(release);
+
+        LirValidator::validate_function(&func).unwrap();
+    }
+
+    #[test]
+    fn instruction_self_reference_is_rejected() {
+        let mut func = create_empty_function();
+        let entry = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        let (instruction, value) = append_result_instruction(
+            &mut func,
+            entry,
+            Instruction::IConst { value: 0 },
+            LirType::I64,
+        );
+        func.instructions[instruction].operation = Instruction::IAdd {
+            lhs: value,
+            rhs: value,
+        };
+
+        let error = structural_failure(&func);
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::UseBeforeDefinition {
+                definition_instruction,
+                use_site: LirUseSite::InstructionOperand { instruction: use_instruction, .. },
+                ..
+            }) if *definition_instruction == instruction && *use_instruction == instruction
+        ));
+    }
+
+    #[test]
+    fn ownership_alias_before_retain_is_rejected() {
+        let mut func = create_empty_function();
+        let entry = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        let source = add_parameter(&mut func, entry, LirType::EnvironmentRef);
+        let (retain, alias) = append_retain(&mut func, entry, source);
+        let release = func.instructions.push(InstructionData {
+            operation: Instruction::Release { value: alias },
+            results: smallvec::SmallVec::new(),
+            provenance: SourceAnchor::default(),
+        });
+        func.blocks[entry].instructions.insert(0, release);
+
+        let error = structural_failure(&func);
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::UseBeforeDefinition {
+                definition_instruction,
+                ..
+            }) if *definition_instruction == retain
+        ));
+    }
+
+    fn branch_local_value_fixture(use_in_join: bool) -> LirFunction {
+        let mut func = create_empty_function();
+        let entry = func.blocks.push(LirBlock::new());
+        let then_block = func.blocks.push(LirBlock::new());
+        let else_block = func.blocks.push(LirBlock::new());
+        let join = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        let condition = add_parameter(&mut func, entry, LirType::Bool);
+        let (_, then_value) = append_result_instruction(
+            &mut func,
+            then_block,
+            Instruction::IConst { value: 1 },
+            LirType::I64,
+        );
+        let use_block = if use_in_join { join } else { else_block };
+        append_result_instruction(
+            &mut func,
+            use_block,
+            Instruction::IAdd {
+                lhs: then_value,
+                rhs: then_value,
+            },
+            LirType::I64,
+        );
+        set_terminator(
+            &mut func,
+            entry,
+            Terminator::Branch {
+                condition,
+                then_target: then_block,
+                then_args: smallvec::SmallVec::new(),
+                else_target: else_block,
+                else_args: smallvec::SmallVec::new(),
+            },
+        );
+        set_terminator(
+            &mut func,
+            then_block,
+            Terminator::Jump {
+                target: join,
+                args: smallvec::SmallVec::new(),
+            },
+        );
+        set_terminator(
+            &mut func,
+            else_block,
+            Terminator::Jump {
+                target: join,
+                args: smallvec::SmallVec::new(),
+            },
+        );
+        func
+    }
+
+    #[test]
+    fn branch_local_value_cannot_be_used_in_sibling_branch() {
+        let func = branch_local_value_fixture(false);
+        let error = structural_failure(&func);
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::DefinitionDoesNotDominateUse { .. })
+        ));
+    }
+
+    #[test]
+    fn branch_local_value_cannot_be_used_directly_in_join() {
+        let func = branch_local_value_fixture(true);
+        let error = structural_failure(&func);
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::DefinitionDoesNotDominateUse { .. })
+        ));
+    }
+
+    #[test]
+    fn loop_body_value_cannot_be_used_directly_in_header() {
+        let mut func = create_empty_function();
+        let entry = func.blocks.push(LirBlock::new());
+        let header = func.blocks.push(LirBlock::new());
+        let body = func.blocks.push(LirBlock::new());
+        func.entry_block = Some(entry);
+        let (_, body_value) = append_result_instruction(
+            &mut func,
+            body,
+            Instruction::IConst { value: 1 },
+            LirType::I64,
+        );
+        append_result_instruction(
+            &mut func,
+            header,
+            Instruction::IAdd {
+                lhs: body_value,
+                rhs: body_value,
+            },
+            LirType::I64,
+        );
+        for (source, target) in [(entry, header), (header, body), (body, header)] {
+            set_terminator(
+                &mut func,
+                source,
+                Terminator::Jump {
+                    target,
+                    args: smallvec::SmallVec::new(),
+                },
+            );
+        }
+
+        let error = structural_failure(&func);
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::DefinitionDoesNotDominateUse { .. })
+        ));
+    }
+
+    fn sibling_edge_argument_fixture(edge: LirCfgEdge) -> LirFunction {
+        let mut func = create_empty_function();
+        let entry = func.blocks.push(LirBlock::new());
+        let then_block = func.blocks.push(LirBlock::new());
+        let else_block = func.blocks.push(LirBlock::new());
+        let join = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        let condition = add_parameter(&mut func, entry, LirType::Bool);
+        let (_, then_value) = append_result_instruction(
+            &mut func,
+            then_block,
+            Instruction::IConst { value: 1 },
+            LirType::I64,
+        );
+        add_parameter(&mut func, join, LirType::I64);
+        set_terminator(
+            &mut func,
+            entry,
+            Terminator::Branch {
+                condition,
+                then_target: then_block,
+                then_args: smallvec::SmallVec::new(),
+                else_target: else_block,
+                else_args: smallvec::SmallVec::new(),
+            },
+        );
+        set_terminator(
+            &mut func,
+            then_block,
+            Terminator::Jump {
+                target: join,
+                args: smallvec::smallvec![then_value],
+            },
+        );
+        let (_, else_value) = append_result_instruction(
+            &mut func,
+            else_block,
+            Instruction::IConst { value: 2 },
+            LirType::I64,
+        );
+        let else_terminator = match edge {
+            LirCfgEdge::Jump => Terminator::Jump {
+                target: join,
+                args: smallvec::smallvec![then_value],
+            },
+            LirCfgEdge::SwitchArm { .. } => Terminator::Switch {
+                discriminant: condition,
+                arms: vec![SwitchArm {
+                    value: 0,
+                    target: join,
+                    args: smallvec::smallvec![then_value],
+                }],
+                default_target: join,
+                default_args: smallvec::smallvec![else_value],
+            },
+            LirCfgEdge::SwitchDefault => Terminator::Switch {
+                discriminant: condition,
+                arms: vec![SwitchArm {
+                    value: 0,
+                    target: join,
+                    args: smallvec::smallvec![else_value],
+                }],
+                default_target: join,
+                default_args: smallvec::smallvec![then_value],
+            },
+            LirCfgEdge::BranchThen | LirCfgEdge::BranchElse => unreachable!(),
+        };
+        set_terminator(&mut func, else_block, else_terminator);
+        func
+    }
+
+    #[test]
+    fn sibling_value_cannot_feed_jump_edge_argument() {
+        let func = sibling_edge_argument_fixture(LirCfgEdge::Jump);
+        let error = structural_failure(&func);
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::DefinitionDoesNotDominateUse {
+                use_site: LirUseSite::EdgeArgument {
+                    edge: LirCfgEdge::Jump,
+                    ..
+                },
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn sibling_value_cannot_feed_switch_arm_or_default_argument() {
+        let func = sibling_edge_argument_fixture(LirCfgEdge::SwitchArm { index: 0 });
+        let error = structural_failure(&func);
+        assert!(
+            matches!(
+                error.downcast_ref::<LirStructuralError>(),
+                Some(LirStructuralError::DefinitionDoesNotDominateUse {
+                    use_site: LirUseSite::EdgeArgument {
+                        edge: LirCfgEdge::SwitchArm { index: 0 },
+                        ..
+                    },
+                    ..
+                })
+            ),
+            "unexpected Switch-arm error: {error:?}"
+        );
+
+        let func = sibling_edge_argument_fixture(LirCfgEdge::SwitchDefault);
+        let error = structural_failure(&func);
+        assert!(
+            matches!(
+                error.downcast_ref::<LirStructuralError>(),
+                Some(LirStructuralError::DefinitionDoesNotDominateUse {
+                    use_site: LirUseSite::EdgeArgument {
+                        edge: LirCfgEdge::SwitchDefault,
+                        ..
+                    },
+                    ..
+                })
+            ),
+            "unexpected Switch-default error: {error:?}"
+        );
+    }
+
+    #[test]
+    fn non_dominating_value_in_terminator_is_rejected() {
+        let mut func = create_empty_function();
+        let entry = func.blocks.push(LirBlock::new());
+        let then_block = add_return_block(&mut func);
+        let else_block = func.blocks.push(LirBlock::new());
+        func.entry_block = Some(entry);
+        let condition = add_parameter(&mut func, entry, LirType::Bool);
+        let (_, then_value) = append_result_instruction(
+            &mut func,
+            then_block,
+            Instruction::IConst { value: 7 },
+            LirType::I64,
+        );
+        set_terminator(
+            &mut func,
+            entry,
+            Terminator::Branch {
+                condition,
+                then_target: then_block,
+                then_args: smallvec::SmallVec::new(),
+                else_target: else_block,
+                else_args: smallvec::SmallVec::new(),
+            },
+        );
+        set_terminator(
+            &mut func,
+            else_block,
+            Terminator::AbortInvalidSumTag {
+                layout: crate::lir::ids::MaterializedSumLayoutId::from_u32(0),
+                observed_tag: then_value,
+            },
+        );
+
+        let error = structural_failure(&func);
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::DefinitionDoesNotDominateUse {
+                use_site: LirUseSite::TerminatorOperand { .. },
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn block_parameter_cannot_be_used_outside_its_dominated_region() {
+        let mut func = create_empty_function();
+        let entry = func.blocks.push(LirBlock::new());
+        let then_block = add_return_block(&mut func);
+        let else_block = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        let condition = add_parameter(&mut func, entry, LirType::Bool);
+        let incoming = add_parameter(&mut func, entry, LirType::I64);
+        let then_parameter = add_parameter(&mut func, then_block, LirType::I64);
+        append_result_instruction(
+            &mut func,
+            else_block,
+            Instruction::IAdd {
+                lhs: then_parameter,
+                rhs: then_parameter,
+            },
+            LirType::I64,
+        );
+        set_terminator(
+            &mut func,
+            entry,
+            Terminator::Branch {
+                condition,
+                then_target: then_block,
+                then_args: smallvec::smallvec![incoming],
+                else_target: else_block,
+                else_args: smallvec::SmallVec::new(),
+            },
+        );
+
+        let error = structural_failure(&func);
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::DefinitionDoesNotDominateUse {
+                value,
+                definition_block,
+                use_block,
+                ..
+            }) if *value == then_parameter
+                && *definition_block == then_block
+                && *use_block == else_block
+        ));
+    }
+
+    #[test]
+    fn block_parameter_cannot_appear_twice() {
+        let mut func = create_empty_function();
+        let entry = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        let parameter = add_parameter(&mut func, entry, LirType::I64);
+        func.blocks[entry].params.push(parameter);
+
+        let error = structural_failure(&func);
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::InvalidBlockParameterDefinition {
+                block,
+                index: 1,
+                value,
+            }) if *block == entry && *value == parameter
+        ));
     }
 
     #[test]
