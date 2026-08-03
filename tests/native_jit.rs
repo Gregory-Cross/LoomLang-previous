@@ -5342,7 +5342,10 @@ fn dictionary_schema_authority_rejects_wrong_static_reference_and_method_load() 
     let error = Loom::lir::validator::LirValidator::validate(&module)
         .unwrap_err()
         .to_string();
-    assert!(error.contains("static dictionary result has the wrong schema representation"));
+    assert!(
+        error.contains("static dictionary result has the wrong schema representation"),
+        "{error}"
+    );
 
     let (mut module, _, dynamic_caller) = runtime_equality_dictionary_module();
     let (other_schema_again, _) = install_equivalent_dictionary_schema(&mut module);
@@ -5364,7 +5367,10 @@ fn dictionary_schema_authority_rejects_wrong_static_reference_and_method_load() 
     let error = Loom::lir::validator::LirValidator::validate(&module)
         .unwrap_err()
         .to_string();
-    assert!(error.contains("dictionary method load schema disagrees with its value"));
+    assert!(
+        error.contains("dictionary method load schema disagrees with its value"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -5392,7 +5398,10 @@ fn dictionary_schema_authority_rejects_cross_schema_call_and_join() {
     let error = Loom::lir::validator::LirValidator::validate(&module)
         .unwrap_err()
         .to_string();
-    assert!(error.contains("call argument representation disagrees with ABI"));
+    assert!(
+        error.contains("call argument representation disagrees with ABI"),
+        "{error}"
+    );
 
     let (mut module, _, _) = runtime_equality_dictionary_module();
     let source = managed_dictionary_representation(&module, DictionarySchemaId::from_u32(0));
@@ -5501,14 +5510,20 @@ fn dictionary_publication_cannot_change_stack_or_heap_schema() {
     let error = Loom::lir::validator::LirValidator::validate(&module)
         .unwrap_err()
         .to_string();
-    assert!(error.contains("dictionary publication changes or loses schema"));
+    assert!(
+        error.contains("dictionary publication changes or loses schema"),
+        "{error}"
+    );
 
     let (mut module, _, _) = runtime_equality_dictionary_module();
     append_mismatched_dictionary_publication(&mut module, true);
     let error = Loom::lir::validator::LirValidator::validate(&module)
         .unwrap_err()
         .to_string();
-    assert!(error.contains("dictionary publication changes or loses schema"));
+    assert!(
+        error.contains("dictionary publication changes or loses schema"),
+        "{error}"
+    );
 }
 
 fn dictionary_borrow_retain_fixture(mismatch_borrow: bool, mismatch_retain: bool) -> LirModule {
@@ -5627,7 +5642,10 @@ fn dictionary_borrow_and_retain_preserve_schema_identity() {
         let error = Loom::lir::validator::LirValidator::validate(&module)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("borrow/retain changed dictionary schema"));
+        assert!(
+            error.contains("borrow/retain changed dictionary schema"),
+            "{error}"
+        );
     }
 }
 

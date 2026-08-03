@@ -1,55 +1,160 @@
+use crate::compiler::lowering_plan::RepresentationId;
 use crate::lir::function::{LirFunction, ValueDefinition};
+use crate::lir::ids::{BlockId, InstId, ValueId};
 use crate::lir::module::LirModule;
 use anyhow::{Result, anyhow};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LirCfgEdge {
+    Jump,
+    BranchThen,
+    BranchElse,
+    SwitchArm { index: usize },
+    SwitchDefault,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum LirStructuralError {
+    #[error("function has no entry block")]
+    MissingEntryBlock,
+    #[error("entry block {block:?} does not exist")]
+    MissingEntryBlockTarget { block: BlockId },
+    #[error("block {block:?} is missing a terminator")]
+    MissingTerminator { block: BlockId },
+    #[error("block {block:?} references missing instruction {instruction:?}")]
+    MissingInstruction { block: BlockId, instruction: InstId },
+    #[error("instruction {instruction:?} appears more than once in block {block:?}")]
+    DuplicateInstructionInBlock { block: BlockId, instruction: InstId },
+    #[error("instruction {instruction:?} is owned by both block {first:?} and block {second:?}")]
+    InstructionOwnedByMultipleBlocks {
+        instruction: InstId,
+        first: BlockId,
+        second: BlockId,
+    },
+    #[error("instruction {instruction:?} is not owned by any block")]
+    OrphanInstruction { instruction: InstId },
+    #[error("{context} references missing value {value:?}")]
+    MissingValue {
+        context: &'static str,
+        value: ValueId,
+    },
+    #[error("block {block:?} parameter {index} has an invalid definition at value {value:?}")]
+    InvalidBlockParameterDefinition {
+        block: BlockId,
+        index: usize,
+        value: ValueId,
+    },
+    #[error(
+        "instruction {instruction:?} result {index} has an invalid definition at value {value:?}"
+    )]
+    InvalidInstructionResultDefinition {
+        instruction: InstId,
+        index: usize,
+        value: ValueId,
+    },
+    #[error("ownership alias {value:?} has an invalid Retain definition")]
+    InvalidOwnershipAliasDefinition { value: ValueId },
+    #[error("{context} references missing representation {representation:?}")]
+    MissingRepresentation {
+        context: &'static str,
+        representation: RepresentationId,
+    },
+    #[error("{edge:?} targets missing block {target:?}")]
+    InvalidCfgTarget { edge: LirCfgEdge, target: BlockId },
+    #[error("{edge:?} supplies {actual} arguments to block {target:?}, which requires {expected}")]
+    CfgArgumentCountMismatch {
+        edge: LirCfgEdge,
+        target: BlockId,
+        expected: usize,
+        actual: usize,
+    },
+    #[error("{edge:?} argument {index} has type {actual:?}, expected {expected:?}")]
+    CfgArgumentTypeMismatch {
+        edge: LirCfgEdge,
+        index: usize,
+        expected: crate::lir::types::LirType,
+        actual: crate::lir::types::LirType,
+    },
+    #[error("{edge:?} argument {index} has representation {actual:?}, expected {expected:?}")]
+    CfgArgumentRepresentationMismatch {
+        edge: LirCfgEdge,
+        index: usize,
+        expected: RepresentationId,
+        actual: RepresentationId,
+    },
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("Function %{function}: {source}")]
+struct FunctionValidationError {
+    function: String,
+    #[source]
+    source: anyhow::Error,
+}
 
 pub struct LirValidator;
 
 impl LirValidator {
     fn validate_edge(
         func: &LirFunction,
-        target: crate::lir::ids::BlockId,
-        args: &[crate::lir::ids::ValueId],
-        edge: &str,
+        target: BlockId,
+        args: &[ValueId],
+        edge: LirCfgEdge,
     ) -> Result<()> {
-        let target_block = func
-            .blocks
-            .get(target)
-            .ok_or_else(|| anyhow!("{} target block {} does not exist", edge, target.as_u32()))?;
+        let target_block =
+            func.blocks
+                .get(target)
+                .ok_or_else(|| LirStructuralError::InvalidCfgTarget {
+                    edge: edge.clone(),
+                    target,
+                })?;
         if args.len() != target_block.params.len() {
-            return Err(anyhow!(
-                "{} to block {} has {} args, but block expects {}",
+            return Err(LirStructuralError::CfgArgumentCountMismatch {
                 edge,
-                target.as_u32(),
-                args.len(),
-                target_block.params.len()
-            ));
+                target,
+                expected: target_block.params.len(),
+                actual: args.len(),
+            }
+            .into());
         }
         for (index, (&argument, &parameter)) in
             args.iter().zip(target_block.params.iter()).enumerate()
         {
-            let argument_type = &func.values[argument].lir_type;
-            let parameter_type = &func.values[parameter].lir_type;
+            let argument_data =
+                func.values
+                    .get(argument)
+                    .ok_or_else(|| LirStructuralError::MissingValue {
+                        context: "CFG edge argument",
+                        value: argument,
+                    })?;
+            let parameter_data =
+                func.values
+                    .get(parameter)
+                    .ok_or_else(|| LirStructuralError::MissingValue {
+                        context: "CFG target parameter",
+                        value: parameter,
+                    })?;
+            let argument_type = &argument_data.lir_type;
+            let parameter_type = &parameter_data.lir_type;
             if argument_type != parameter_type {
-                return Err(anyhow!(
-                    "{} to block {} has type {:?} at component {}, expected {:?}",
+                return Err(LirStructuralError::CfgArgumentTypeMismatch {
                     edge,
-                    target.as_u32(),
-                    argument_type,
                     index,
-                    parameter_type
-                ));
+                    expected: parameter_type.clone(),
+                    actual: argument_type.clone(),
+                }
+                .into());
             }
-            let argument_representation = func.values[argument].representation;
-            let parameter_representation = func.values[parameter].representation;
+            let argument_representation = argument_data.representation;
+            let parameter_representation = parameter_data.representation;
             if argument_representation != parameter_representation {
-                return Err(anyhow!(
-                    "{} to block {} has representation {:?} at component {}, expected {:?}",
+                return Err(LirStructuralError::CfgArgumentRepresentationMismatch {
                     edge,
-                    target.as_u32(),
-                    argument_representation,
                     index,
-                    parameter_representation
-                ));
+                    expected: parameter_representation,
+                    actual: argument_representation,
+                }
+                .into());
             }
         }
         Ok(())
@@ -59,6 +164,22 @@ impl LirValidator {
         Self::validate_aggregate_representations(module)?;
         Self::validate_callable_representations(module)?;
         Self::validate_dictionary_representations(module)?;
+        for (_func_id, func) in module.functions.iter() {
+            Self::validate_function_value_domains(module, func).map_err(|source| {
+                FunctionValidationError {
+                    function: func.name.clone(),
+                    source,
+                }
+            })?;
+        }
+        for (_func_id, func) in module.functions.iter() {
+            Self::validate_function_in_module(module, func).map_err(|source| {
+                FunctionValidationError {
+                    function: func.name.clone(),
+                    source,
+                }
+            })?;
+        }
         Self::validate_closure_metadata(module)?;
         for (_func_id, func) in module.functions.iter() {
             for (_, instruction) in func.instructions.iter() {
@@ -158,8 +279,6 @@ impl LirValidator {
                     }
                 }
             }
-            Self::validate_function_in_module(module, func)
-                .map_err(|e| anyhow!("Function %{}: {}", func.name, e))?;
         }
         crate::lir::ownership_validator::OwnershipValidator::validate(module)?;
         Ok(())
@@ -197,7 +316,9 @@ impl LirValidator {
                 ));
             }
             if representation.kind == RepresentationKind::PLAIN {
-                unreachable!("a callable signature cannot have the plain tag");
+                return Err(anyhow!(
+                    "callable representation {representation_id:?} has the plain tag"
+                ));
             }
             let abi = module.callable_signatures.abi(signature).map_err(|error| {
                 anyhow!(
@@ -335,7 +456,12 @@ impl LirValidator {
                     "closure layout drop plan does not cover its owned fields"
                 ));
             }
-            let schema_id = module.closure_planning.schema_by_plan[plan_id]
+            let schema_id = module
+                .closure_planning
+                .schema_by_plan
+                .get(plan_id)
+                .copied()
+                .flatten()
                 .ok_or_else(|| anyhow!("closure plan {plan_id:?} has no helper schema"))?;
             let schema = module
                 .closure_planning
@@ -411,10 +537,18 @@ impl LirValidator {
             }
         }
         for (drop_plan, data) in module.closure_planning.drop_plans.iter() {
-            let glue = module.drop_glue_by_layout[data.layout]
+            let glue = module
+                .drop_glue_by_layout
+                .get(data.layout)
+                .copied()
+                .flatten()
                 .ok_or_else(|| anyhow!("drop plan {drop_plan:?} has no generated glue"))?;
+            let glue_function = module
+                .functions
+                .get(glue)
+                .ok_or_else(|| anyhow!("drop plan {drop_plan:?} references missing glue"))?;
             if !matches!(
-                module.functions[glue].origin,
+                glue_function.origin,
                 crate::lir::function::FunctionOrigin::DropGlue {
                     drop_plan: origin_plan,
                     layout,
@@ -426,10 +560,18 @@ impl LirValidator {
         for (layout, schema) in module.materialized_sum_layouts.iter() {
             let needs_glue = !schema.ownership.left.managed_components.is_empty()
                 || !schema.ownership.right.managed_components.is_empty();
-            match module.sum_drop_glue_by_layout[layout] {
+            match module
+                .sum_drop_glue_by_layout
+                .get(layout)
+                .copied()
+                .flatten()
+            {
                 Some(glue) if needs_glue => {
+                    let glue_function = module.functions.get(glue).ok_or_else(|| {
+                        anyhow!("materialized sum {layout:?} references missing drop glue")
+                    })?;
                     if !matches!(
-                        module.functions[glue].origin,
+                        glue_function.origin,
                         crate::lir::function::FunctionOrigin::SumDropGlue {
                             layout: origin_layout
                         } if origin_layout == layout
@@ -460,41 +602,180 @@ impl LirValidator {
         Self::validate_function_in_module(&LirModule::new(), func)
     }
 
+    fn require_value(func: &LirFunction, value: ValueId, context: &'static str) -> Result<()> {
+        if func.values.get(value).is_none() {
+            return Err(LirStructuralError::MissingValue { context, value }.into());
+        }
+        Ok(())
+    }
+
+    fn validate_instruction_operands(
+        func: &LirFunction,
+        instruction: &crate::lir::inst::Instruction,
+    ) -> Result<()> {
+        use crate::lir::inst::Instruction;
+
+        let require = |value, context| Self::require_value(func, value, context);
+        match instruction {
+            Instruction::Poison { .. }
+            | Instruction::IConst { .. }
+            | Instruction::FunctionRef { .. }
+            | Instruction::StaticDictionaryRef { .. }
+            | Instruction::BeginStackDictionary { .. }
+            | Instruction::AllocateHeapDictionary { .. }
+            | Instruction::EndStackDictionaryLifetime { .. } => {}
+            Instruction::ConstructSum { payload, .. } => {
+                for &value in payload {
+                    require(value, "ConstructSum payload")?;
+                }
+            }
+            Instruction::IAdd { lhs, rhs }
+            | Instruction::ISub { lhs, rhs }
+            | Instruction::IMul { lhs, rhs }
+            | Instruction::IDiv { lhs, rhs }
+            | Instruction::IMod { lhs, rhs }
+            | Instruction::ICmp { lhs, rhs, .. } => {
+                require(*lhs, "integer operation left operand")?;
+                require(*rhs, "integer operation right operand")?;
+            }
+            Instruction::Load { address, .. } => require(*address, "Load address")?,
+            Instruction::Store { address, value, .. } => {
+                require(*address, "Store address")?;
+                require(*value, "Store value")?;
+            }
+            Instruction::CallStatic { args, .. } => {
+                for &value in args {
+                    require(value, "static call argument")?;
+                }
+            }
+            Instruction::CallIndirect {
+                callee, arguments, ..
+            } => {
+                require(*callee, "indirect call callee")?;
+                for &value in arguments {
+                    require(value, "indirect call argument")?;
+                }
+            }
+            Instruction::LoadDictionaryMethod { dictionary, .. }
+            | Instruction::DestroyStackDictionary { dictionary, .. }
+            | Instruction::TakeOwnedDictionaryFieldForDrop { dictionary, .. } => {
+                require(*dictionary, "dictionary operand")?;
+            }
+            Instruction::StoreDictionaryMethod {
+                raw,
+                function,
+                environment,
+                ..
+            } => {
+                require(*raw, "dictionary storage")?;
+                require(*function, "dictionary method function")?;
+                require(*environment, "dictionary method environment")?;
+            }
+            Instruction::PublishStackDictionary { raw, .. }
+            | Instruction::PublishHeapDictionary { raw } => {
+                require(*raw, "dictionary publication")?;
+            }
+            Instruction::MakeEnvironment { captures, .. } => {
+                for &value in captures {
+                    require(value, "environment capture")?;
+                }
+            }
+            Instruction::LoadCapture { environment, .. }
+            | Instruction::TakeOwnedCaptureForDrop { environment, .. }
+            | Instruction::TakeOwnedSumFieldForDrop { environment, .. } => {
+                require(*environment, "environment operand")?;
+            }
+            Instruction::BorrowProjection { value }
+            | Instruction::Retain { value }
+            | Instruction::Release { value } => require(*value, "instruction operand")?,
+            Instruction::ConsumeAggregate { values, .. }
+            | Instruction::ConsumeSumVariant { values, .. } => {
+                for &value in values {
+                    require(value, "consumption operand")?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_function_value_domains(module: &LirModule, func: &LirFunction) -> Result<()> {
+        for (_, value) in func.values.iter() {
+            if module.representations.get(value.representation).is_none() {
+                return Err(LirStructuralError::MissingRepresentation {
+                    context: "function value",
+                    representation: value.representation,
+                }
+                .into());
+            }
+        }
+        for parameter in &func.abi_signature.params {
+            if module
+                .representations
+                .get(parameter.representation)
+                .is_none()
+            {
+                return Err(LirStructuralError::MissingRepresentation {
+                    context: "function ABI parameter",
+                    representation: parameter.representation,
+                }
+                .into());
+            }
+        }
+        for result in &func.abi_signature.returns {
+            if module.representations.get(result.representation).is_none() {
+                return Err(LirStructuralError::MissingRepresentation {
+                    context: "function ABI result",
+                    representation: result.representation,
+                }
+                .into());
+            }
+        }
+        Ok(())
+    }
+
     fn validate_function_in_module(module: &LirModule, func: &LirFunction) -> Result<()> {
         // 1. Entry block exists
         if let Some(entry) = func.entry_block {
             if func.blocks.get(entry).is_none() {
-                return Err(anyhow!("Entry block {} does not exist", entry.as_u32()));
+                return Err(LirStructuralError::MissingEntryBlockTarget { block: entry }.into());
             }
         } else {
-            return Err(anyhow!("Function {} has no entry block", func.name));
+            return Err(LirStructuralError::MissingEntryBlock.into());
         }
 
+        Self::validate_function_value_domains(module, func)?;
+
         // 2. All blocks have terminators
+        let mut instruction_owners = std::collections::HashMap::new();
         for (block_id, block) in func.blocks.iter() {
             if block.terminator.is_none() {
-                return Err(anyhow!(
-                    "Block {} is missing a terminator",
-                    block_id.as_u32()
-                ));
+                return Err(LirStructuralError::MissingTerminator { block: block_id }.into());
             }
 
             // 3. Check instructions belong to exactly one block, and append order
             let mut inst_seen = std::collections::HashSet::new();
             for inst_id in &block.instructions {
                 if !inst_seen.insert(*inst_id) {
-                    return Err(anyhow!(
-                        "Instruction {} appears multiple times in block {}",
-                        inst_id.as_u32(),
-                        block_id.as_u32()
-                    ));
+                    return Err(LirStructuralError::DuplicateInstructionInBlock {
+                        block: block_id,
+                        instruction: *inst_id,
+                    }
+                    .into());
                 }
                 if func.instructions.get(*inst_id).is_none() {
-                    return Err(anyhow!(
-                        "Block {} references non-existent instruction {}",
-                        block_id.as_u32(),
-                        inst_id.as_u32()
-                    ));
+                    return Err(LirStructuralError::MissingInstruction {
+                        block: block_id,
+                        instruction: *inst_id,
+                    }
+                    .into());
+                }
+                if let Some(first) = instruction_owners.insert(*inst_id, block_id) {
+                    return Err(LirStructuralError::InstructionOwnedByMultipleBlocks {
+                        instruction: *inst_id,
+                        first,
+                        second: block_id,
+                    }
+                    .into());
                 }
             }
 
@@ -504,73 +785,144 @@ impl LirValidator {
                     match val_data.definition {
                         ValueDefinition::BlockParameter { block: b, index } => {
                             if b != block_id || index != (idx as u16) {
-                                return Err(anyhow!(
-                                    "Value {} has incorrect BlockParameter definition",
-                                    param_val.as_u32()
-                                ));
+                                return Err(LirStructuralError::InvalidBlockParameterDefinition {
+                                    block: block_id,
+                                    index: idx,
+                                    value: *param_val,
+                                }
+                                .into());
                             }
                         }
                         _ => {
-                            return Err(anyhow!(
-                                "Block parameter {} does not have a BlockParameter definition",
-                                param_val.as_u32()
-                            ));
+                            return Err(LirStructuralError::InvalidBlockParameterDefinition {
+                                block: block_id,
+                                index: idx,
+                                value: *param_val,
+                            }
+                            .into());
                         }
                     }
                 } else {
-                    return Err(anyhow!(
-                        "Block parameter references non-existent value {}",
-                        param_val.as_u32()
-                    ));
+                    return Err(LirStructuralError::MissingValue {
+                        context: "block parameter",
+                        value: *param_val,
+                    }
+                    .into());
                 }
+            }
+        }
+
+        for (inst_id, _) in func.instructions.iter() {
+            if !instruction_owners.contains_key(&inst_id) {
+                return Err(LirStructuralError::OrphanInstruction {
+                    instruction: inst_id,
+                }
+                .into());
             }
         }
 
         // 5. Verify instruction results
         for (inst_id, inst) in func.instructions.iter() {
+            Self::validate_instruction_operands(func, &inst.operation)?;
             for (idx, res_val) in inst.results.iter().enumerate() {
                 if let Some(val_data) = func.values.get(*res_val) {
                     match val_data.definition {
                         ValueDefinition::InstructionResult { instruction, index } => {
                             if instruction != inst_id || index != (idx as u16) {
-                                return Err(anyhow!(
-                                    "Value {} has incorrect InstructionResult definition",
-                                    res_val.as_u32()
-                                ));
+                                return Err(
+                                    LirStructuralError::InvalidInstructionResultDefinition {
+                                        instruction: inst_id,
+                                        index: idx,
+                                        value: *res_val,
+                                    }
+                                    .into(),
+                                );
                             }
                         }
-                        ValueDefinition::OwnershipAlias { retain, .. } => {
+                        ValueDefinition::OwnershipAlias { retain, source } => {
                             if retain != inst_id || idx != 0 {
-                                return Err(anyhow!(
-                                    "Value {} has incorrect OwnershipAlias definition",
-                                    res_val.as_u32()
-                                ));
+                                return Err(LirStructuralError::InvalidOwnershipAliasDefinition {
+                                    value: *res_val,
+                                }
+                                .into());
                             }
                             if !matches!(
                                 inst.operation,
                                 crate::lir::inst::Instruction::Retain { .. }
                             ) {
-                                return Err(anyhow!(
-                                    "OwnershipAlias {} is not produced by Retain",
-                                    res_val.as_u32()
-                                ));
+                                return Err(LirStructuralError::InvalidOwnershipAliasDefinition {
+                                    value: *res_val,
+                                }
+                                .into());
                             }
+                            Self::require_value(func, source, "ownership alias source")?;
                         }
                         _ => {
-                            return Err(anyhow!(
-                                "Instruction result {} does not have an InstructionResult definition",
-                                res_val.as_u32()
-                            ));
+                            return Err(LirStructuralError::InvalidInstructionResultDefinition {
+                                instruction: inst_id,
+                                index: idx,
+                                value: *res_val,
+                            }
+                            .into());
                         }
                     }
                 } else {
-                    return Err(anyhow!(
-                        "Instruction result references non-existent value {}",
-                        res_val.as_u32()
-                    ));
+                    return Err(LirStructuralError::MissingValue {
+                        context: "instruction result",
+                        value: *res_val,
+                    }
+                    .into());
                 }
             }
             Self::validate_instruction_representations(module, func, inst)?;
+        }
+
+        for (value_id, value) in func.values.iter() {
+            match value.definition {
+                ValueDefinition::BlockParameter { block, index } => {
+                    let is_exact_parameter = func
+                        .blocks
+                        .get(block)
+                        .and_then(|data| data.params.get(index as usize))
+                        .is_some_and(|parameter| *parameter == value_id);
+                    if !is_exact_parameter {
+                        return Err(LirStructuralError::InvalidBlockParameterDefinition {
+                            block,
+                            index: index as usize,
+                            value: value_id,
+                        }
+                        .into());
+                    }
+                }
+                ValueDefinition::InstructionResult { instruction, index } => {
+                    let is_exact_result = func
+                        .instructions
+                        .get(instruction)
+                        .and_then(|data| data.results.get(index as usize))
+                        .is_some_and(|result| *result == value_id);
+                    if !is_exact_result {
+                        return Err(LirStructuralError::InvalidInstructionResultDefinition {
+                            instruction,
+                            index: index as usize,
+                            value: value_id,
+                        }
+                        .into());
+                    }
+                }
+                ValueDefinition::OwnershipAlias { retain, source } => {
+                    let is_exact_alias = func.instructions.get(retain).is_some_and(|data| {
+                        matches!(data.operation, crate::lir::inst::Instruction::Retain { .. })
+                            && data.results.first() == Some(&value_id)
+                    });
+                    if !is_exact_alias {
+                        return Err(LirStructuralError::InvalidOwnershipAliasDefinition {
+                            value: value_id,
+                        }
+                        .into());
+                    }
+                    Self::require_value(func, source, "ownership alias source")?;
+                }
+            }
         }
 
         // 6. Verify terminators and control flow
@@ -591,7 +943,13 @@ impl LirValidator {
                             .zip(func.abi_signature.returns.iter())
                             .enumerate()
                         {
-                            let found = &func.values[value].lir_type;
+                            let value_data = func.values.get(value).ok_or_else(|| {
+                                LirStructuralError::MissingValue {
+                                    context: "Return operand",
+                                    value,
+                                }
+                            })?;
+                            let found = &value_data.lir_type;
                             if found != &expected.ty {
                                 return Err(anyhow!(
                                     "Block {} return component {} has type {:?}, expected {:?}",
@@ -601,12 +959,23 @@ impl LirValidator {
                                     expected.ty
                                 ));
                             }
-                            let found_representation = func.values[value].representation;
-                            let found_schema = module.representations.entries[found_representation]
+                            let found_representation = value_data.representation;
+                            let found_schema = module
+                                .representations
+                                .get(found_representation)
+                                .ok_or_else(|| LirStructuralError::MissingRepresentation {
+                                    context: "Return operand",
+                                    representation: found_representation,
+                                })?
                                 .kind
                                 .dictionary_schema();
-                            let expected_schema = module.representations.entries
-                                [expected.representation]
+                            let expected_schema = module
+                                .representations
+                                .get(expected.representation)
+                                .ok_or_else(|| LirStructuralError::MissingRepresentation {
+                                    context: "Return ABI",
+                                    representation: expected.representation,
+                                })?
                                 .kind
                                 .dictionary_schema();
                             if found_schema != expected_schema
@@ -623,7 +992,7 @@ impl LirValidator {
                         }
                     }
                     crate::lir::inst::Terminator::Jump { target, args } => {
-                        Self::validate_edge(func, *target, args, "Jump")?;
+                        Self::validate_edge(func, *target, args, LirCfgEdge::Jump)?;
                     }
                     crate::lir::inst::Terminator::Branch {
                         condition,
@@ -632,17 +1001,49 @@ impl LirValidator {
                         else_target,
                         else_args,
                     } => {
-                        if func.values[*condition].lir_type != crate::lir::types::LirType::Bool {
+                        let condition_data = func.values.get(*condition).ok_or_else(|| {
+                            LirStructuralError::MissingValue {
+                                context: "Branch condition",
+                                value: *condition,
+                            }
+                        })?;
+                        if condition_data.lir_type != crate::lir::types::LirType::Bool {
                             return Err(anyhow!(
                                 "Branch condition in block {} has type {:?}, expected Bool",
                                 block_id.as_u32(),
-                                func.values[*condition].lir_type
+                                condition_data.lir_type
                             ));
                         }
-                        Self::validate_edge(func, *then_target, then_args, "Branch then-edge")?;
-                        Self::validate_edge(func, *else_target, else_args, "Branch else-edge")?;
+                        Self::validate_edge(func, *then_target, then_args, LirCfgEdge::BranchThen)?;
+                        Self::validate_edge(func, *else_target, else_args, LirCfgEdge::BranchElse)?;
                     }
-                    _ => {} // Other terminators
+                    crate::lir::inst::Terminator::Switch {
+                        discriminant,
+                        arms,
+                        default_target,
+                        default_args,
+                    } => {
+                        Self::require_value(func, *discriminant, "Switch discriminant")?;
+                        for (index, arm) in arms.iter().enumerate() {
+                            Self::validate_edge(
+                                func,
+                                arm.target,
+                                &arm.args,
+                                LirCfgEdge::SwitchArm { index },
+                            )?;
+                        }
+                        Self::validate_edge(
+                            func,
+                            *default_target,
+                            default_args,
+                            LirCfgEdge::SwitchDefault,
+                        )?;
+                    }
+                    crate::lir::inst::Terminator::AbortInvalidSumTag { observed_tag, .. } => {
+                        Self::require_value(func, *observed_tag, "invalid-sum tag")?;
+                    }
+                    crate::lir::inst::Terminator::Trap { .. }
+                    | crate::lir::inst::Terminator::Unreachable => {}
                 }
             }
         }
@@ -871,7 +1272,7 @@ mod tests {
     }
 
     #[test]
-    fn orphan_instruction_is_currently_accepted() {
+    fn orphan_instruction_is_rejected_with_structured_error() {
         let mut func = create_empty_function();
         let entry = add_return_block(&mut func);
         func.entry_block = Some(entry);
@@ -881,11 +1282,15 @@ mod tests {
             provenance: SourceAnchor::default(),
         });
 
-        assert!(LirValidator::validate_function(&func).is_ok());
+        let error = LirValidator::validate_function(&func).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::OrphanInstruction { .. })
+        ));
     }
 
     #[test]
-    fn instruction_referenced_by_multiple_blocks_is_currently_accepted() {
+    fn instruction_referenced_by_multiple_blocks_is_rejected_with_structured_error() {
         let mut func = create_empty_function();
         let first = add_return_block(&mut func);
         let second = add_return_block(&mut func);
@@ -898,11 +1303,79 @@ mod tests {
         func.blocks[first].instructions.push(instruction);
         func.blocks[second].instructions.push(instruction);
 
-        assert!(LirValidator::validate_function(&func).is_ok());
+        let error = LirValidator::validate_function(&func).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::InstructionOwnedByMultipleBlocks { .. })
+        ));
     }
 
     #[test]
-    fn malformed_switch_target_is_currently_accepted() {
+    fn duplicate_instruction_in_one_block_is_rejected_with_structured_error() {
+        let mut func = create_empty_function();
+        let entry = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        let instruction = func.instructions.push(InstructionData {
+            operation: Instruction::IConst { value: 7 },
+            results: smallvec::SmallVec::new(),
+            provenance: SourceAnchor::default(),
+        });
+        func.blocks[entry]
+            .instructions
+            .extend([instruction, instruction]);
+
+        let error = LirValidator::validate_function(&func).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::DuplicateInstructionInBlock { .. })
+        ));
+    }
+
+    #[test]
+    fn missing_block_instruction_is_rejected_with_structured_error() {
+        let mut func = create_empty_function();
+        let entry = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        func.blocks[entry]
+            .instructions
+            .push(crate::lir::ids::InstId::from_u32(99));
+
+        let error = LirValidator::validate_function(&func).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::MissingInstruction { .. })
+        ));
+    }
+
+    #[test]
+    fn missing_instruction_operand_is_rejected_without_panicking() {
+        let mut func = create_empty_function();
+        let entry = add_return_block(&mut func);
+        func.entry_block = Some(entry);
+        let instruction = func.instructions.push(InstructionData {
+            operation: Instruction::IAdd {
+                lhs: ValueId::from_u32(98),
+                rhs: ValueId::from_u32(99),
+            },
+            results: smallvec::SmallVec::new(),
+            provenance: SourceAnchor::default(),
+        });
+        func.blocks[entry].instructions.push(instruction);
+
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            LirValidator::validate_function(&func)
+        }));
+        let error = outcome
+            .expect("malformed operand must not panic")
+            .expect_err("malformed operand must fail closed");
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::MissingValue { .. })
+        ));
+    }
+
+    #[test]
+    fn malformed_switch_target_is_rejected_with_structured_error() {
         let mut func = create_empty_function();
         let entry = func.blocks.push(LirBlock::new());
         func.entry_block = Some(entry);
@@ -933,11 +1406,18 @@ mod tests {
             provenance: SourceAnchor::default(),
         });
 
-        assert!(LirValidator::validate_function(&func).is_ok());
+        let error = LirValidator::validate_function(&func).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::InvalidCfgTarget {
+                edge: LirCfgEdge::SwitchArm { index: 0 },
+                ..
+            })
+        ));
     }
 
     #[test]
-    fn switch_argument_mismatch_is_currently_accepted() {
+    fn switch_argument_mismatch_is_rejected_with_structured_error() {
         let mut func = create_empty_function();
         let entry = func.blocks.push(LirBlock::new());
         let target = add_return_block(&mut func);
@@ -982,7 +1462,64 @@ mod tests {
             provenance: SourceAnchor::default(),
         });
 
-        assert!(LirValidator::validate_function(&func).is_ok());
+        let error = LirValidator::validate_function(&func).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LirStructuralError>(),
+            Some(LirStructuralError::CfgArgumentCountMismatch {
+                edge: LirCfgEdge::SwitchArm { index: 0 },
+                expected: 1,
+                actual: 0,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn malformed_switch_rejection_preserves_structured_source_through_module_context() {
+        let mut func = create_empty_function();
+        let entry = func.blocks.push(LirBlock::new());
+        func.entry_block = Some(entry);
+        let discriminant = func.values.push(ValueData {
+            representation: RepresentationId::from_u32(1),
+            lir_type: LirType::I64,
+            ownership: ValueOwnership::Trivial,
+            ownership_atom: Default::default(),
+            environment_origin: None,
+            definition: ValueDefinition::BlockParameter {
+                block: entry,
+                index: 0,
+            },
+            provenance: SourceAnchor::default(),
+        });
+        func.blocks[entry].params.push(discriminant);
+        func.blocks[entry].terminator = Some(TerminatorData {
+            operation: Terminator::Switch {
+                discriminant,
+                arms: Vec::new(),
+                default_target: crate::lir::ids::BlockId::from_u32(99),
+                default_args: smallvec::SmallVec::new(),
+            },
+            provenance: SourceAnchor::default(),
+        });
+        let mut module = LirModule::new();
+        module.functions.push(func);
+
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            LirValidator::validate(&module)
+        }));
+        let error = outcome
+            .expect("malformed Switch must not panic")
+            .expect_err("malformed Switch must fail closed");
+        let structural = error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<LirStructuralError>());
+        assert!(matches!(
+            structural,
+            Some(LirStructuralError::InvalidCfgTarget {
+                edge: LirCfgEdge::SwitchDefault,
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -1066,7 +1603,7 @@ mod tests {
         });
         func.blocks[target].params.push(parameter);
 
-        let error = LirValidator::validate_edge(&func, target, &[argument], "test edge")
+        let error = LirValidator::validate_edge(&func, target, &[argument], LirCfgEdge::Jump)
             .expect_err("different callable protocols must not join");
         assert!(error.to_string().contains("representation"));
     }

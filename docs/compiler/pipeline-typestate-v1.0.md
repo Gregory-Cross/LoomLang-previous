@@ -110,8 +110,9 @@ validate their invariants.
 
 ## Downstream boundaries
 
-`LirModule` is not yet a backend-legal proof state. LIR structural/CFG
-validation, ownership validation, storage legalization, JIT/AOT compilation,
-and executable linking remain separate operations. P2B.3 must wait until the
-known validator gaps are repaired, so the canonical pipeline does not bless an
-incomplete downstream boundary.
+`LirModule` is not yet a backend-legal proof state. P7A makes instruction
+ownership and target-bearing CFG-edge checks exact, but SSA dominance,
+instruction ordering, call/return joins, validated-LIR construction authority,
+storage legalization, JIT/AOT compilation, and executable linking remain
+separate operations. P2B.3 must wait until P7B/P7C complete those contracts, so
+the canonical pipeline does not bless an incomplete downstream boundary.

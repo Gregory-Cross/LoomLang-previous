@@ -93,6 +93,15 @@ fixture while retaining every sealed P2A transition returned the suite to its
 P0.5 baseline of 24/24 without changing snapshots or production lowering. The
 historical P0 matrix below remains a record of behavior at `8b3e5a6`.
 
+P7A repairs the four function-structure and CFG-edge gaps recorded above.
+Instructions now have exactly one owning block; orphaned, duplicated, and
+multiply owned instructions are structured rejections. `Switch` validates
+every arm and its default edge, including targets and exact argument lists.
+Malformed function-local IDs return `LirStructuralError` through the public
+validator's source chain instead of panicking. Same-block use before definition
+remains the preserved P7B characterization boundary. See
+`docs/audits/lir-structural-validator-p7a.md`.
+
 ## Fixtures
 
 Integration fixtures live in `tests/characterization.rs`. Private behavior is
