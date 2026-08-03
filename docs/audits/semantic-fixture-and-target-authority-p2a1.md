@@ -100,6 +100,11 @@ P2A.2 will restrict generic `from_artifact`/`into_artifact` proof minting and
 broad mutable artifact extraction. P2A.1 deliberately does not begin that API
 sealing or P2B driver consolidation.
 
+**Later history:** P2A.2 subsequently removed those generic constructors and
+extractors and restricted publication of validated states to pass-specific
+completion capabilities. This does not change P2A.1's historical validation
+result or broaden its node-signature sufficiency claim.
+
 ## Validation
 
 The final MSVC matrix used

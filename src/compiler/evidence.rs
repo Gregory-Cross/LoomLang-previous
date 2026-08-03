@@ -428,13 +428,47 @@ pub struct EvidenceResolvedModule {
     pub static_captures: HashMap<DefId, Box<[EvidenceId]>>,
 }
 
+pub(crate) struct EvidencePassAccess {
+    _private: (),
+}
+
+impl EvidencePassAccess {
+    fn new() -> Self {
+        Self { _private: () }
+    }
+}
+
+pub(crate) struct EvidenceValidationCertificate {
+    _private: (),
+}
+
+impl EvidenceValidationCertificate {
+    fn new() -> Self {
+        Self { _private: () }
+    }
+}
+
+pub(crate) struct EvidenceRewriteCertificate {
+    _private: (),
+}
+
+impl EvidenceRewriteCertificate {
+    fn new() -> Self {
+        Self { _private: () }
+    }
+}
+
 impl EvidenceErasedMonoCatProgram {
     /// Implements `impl:EVID-STATIC-ERASURE-VALIDATOR`.
     /// Requirements: `EVID-STATIC-ERASURE-001`.
     pub fn validate(program: MonomorphizedMonoCatProgram) -> Result<Self, EvidenceError> {
-        let artifact = program.into_artifact();
-        validate_no_static_evidence(artifact.module())?;
-        Ok(Self::from_artifact(artifact))
+        let (module, structures) = program.open_for_evidence_pass(EvidencePassAccess::new());
+        validate_no_static_evidence(&module)?;
+        Ok(Self::publish_validated(
+            module,
+            structures,
+            EvidenceValidationCertificate::new(),
+        ))
     }
 }
 
@@ -462,12 +496,16 @@ impl EvidenceErasure {
     /// Implements `impl:EVID-STATIC-ERASURE`.
     /// Requirements: `EVID-STATIC-ERASURE-001`.
     pub fn run(
-        mut resolved: EvidenceResolvedModule,
+        resolved: EvidenceResolvedModule,
         registry: &EvidenceRegistry,
     ) -> Result<EvidenceErasedMonoCatProgram, EvidenceError> {
-        let mut artifact = resolved.program.into_artifact();
-        let evidence_nodes = artifact
-            .module()
+        let EvidenceResolvedModule {
+            program,
+            static_parameters,
+            static_captures,
+        } = resolved;
+        let (mut module, structures) = program.open_for_evidence_pass(EvidencePassAccess::new());
+        let evidence_nodes = module
             .graph
             .nodes
             .iter()
@@ -500,7 +538,7 @@ impl EvidenceErasure {
                     MonoCatNode::CatConstant(value.to_string())
                 }
                 ResolvedOperation::Function { definition, .. } => {
-                    let input = artifact.module_mut().graph.add_node(
+                    let input = module.graph.add_node(
                         MonoCatNode::CatIdentity,
                         SourceAnchor::Derived {
                             old_id: node.as_u32(),
@@ -513,20 +551,24 @@ impl EvidenceErasure {
                     }
                 }
             };
-            artifact.module_mut().graph.nodes[node] = replacement;
-            artifact.module_mut().static_operation_evidence[node] =
-                Some(StaticOperationEvidenceSelection {
-                    model: evidence.model,
-                    evidence: evidence_id,
-                    operation_ordinal: operation,
-                });
+            module.graph.nodes[node] = replacement;
+            module.static_operation_evidence[node] = Some(StaticOperationEvidenceSelection {
+                model: evidence.model,
+                evidence: evidence_id,
+                operation_ordinal: operation,
+            });
         }
 
         // Dropping these tables is the erasure step. They have never been
         // ValueBundles and cannot leak into captures, ownership, LIR, or ABI.
-        drop(resolved.static_parameters);
-        drop(resolved.static_captures);
-        EvidenceErasedMonoCatProgram::validate(MonomorphizedMonoCatProgram::from_artifact(artifact))
+        drop(static_parameters);
+        drop(static_captures);
+        validate_no_static_evidence(&module)?;
+        Ok(EvidenceErasedMonoCatProgram::publish_rewritten(
+            module,
+            structures,
+            EvidenceRewriteCertificate::new(),
+        ))
     }
 }
 

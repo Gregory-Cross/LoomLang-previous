@@ -99,6 +99,14 @@ layout targets with distinct identities now prove that optimization context,
 candidate fingerprints, disabled pass-through, and signing all preserve exact
 target authority.
 
+P2A.2 seals construction authority for these states. Generic artifact
+constructors, mutation, and extraction are removed; pass-specific non-cloneable
+capabilities now authorize evidence, semantic, optimization, signing, and
+classification transitions. Internal optimizer candidates use a distinct
+certified capability instead of impersonating final optimized and signed
+programs. See
+`docs/audits/monocat-proof-construction-authority-p2a2.md`.
+
 ## Public driver sequence
 
 `Linker::link_for_target` now executes the complete implemented order directly:

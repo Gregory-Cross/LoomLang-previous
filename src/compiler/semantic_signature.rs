@@ -109,6 +109,36 @@ enum NodeSignatureDisposition {
     ForbiddenInSemanticallyTypedFixture,
 }
 
+pub(crate) struct SemanticPassAccess {
+    _private: (),
+}
+
+impl SemanticPassAccess {
+    fn new() -> Self {
+        Self { _private: () }
+    }
+}
+
+pub(crate) struct SemanticDerivationCertificate {
+    _private: (),
+}
+
+impl SemanticDerivationCertificate {
+    fn new() -> Self {
+        Self { _private: () }
+    }
+}
+
+pub(crate) struct ExistingSemanticValidationCertificate {
+    _private: (),
+}
+
+impl ExistingSemanticValidationCertificate {
+    fn new() -> Self {
+        Self { _private: () }
+    }
+}
+
 fn node_signature_disposition(node: &MonoCatNode) -> NodeSignatureDisposition {
     use NodeSignatureDisposition::{
         ConcreteOrSemantic, ForbiddenInSemanticallyTypedFixture, NoNodeSignatureRequired,
@@ -319,15 +349,14 @@ fn contains_variable(ty: &SemanticType) -> bool {
 /// It never defaults an unconstrained value to an integer or infers application
 /// count from a flattened ABI layout.
 pub fn derive(program: EvidenceErasedMonoCatProgram) -> Result<SemanticallyTypedMonoCatProgram> {
-    let mut artifact = program.into_artifact();
-    let (module, structures) = artifact.parts_mut();
+    let (mut module, mut structures) = program.open_for_semantic_pass(SemanticPassAccess::new());
     let (signatures, node_types) = {
-        let mut derivation = Derivation::new(module, structures)?;
+        let mut derivation = Derivation::new(&module, &structures)?;
         derivation.derive_all()?
     };
 
     let (callable_signatures, node_semantic_signatures) =
-        build_callable_signatures(module, &signatures, &node_types)?;
+        build_callable_signatures(&module, &signatures, &node_types)?;
     module.callable_signatures = callable_signatures;
     module.node_semantic_signatures = node_semantic_signatures;
     if !module.callable_signatures.entries.is_empty()
@@ -339,17 +368,21 @@ pub fn derive(program: EvidenceErasedMonoCatProgram) -> Result<SemanticallyTyped
         structures.nodes.push(ConcreteStructure::Closure);
     }
     for (definition, input, output) in signatures {
-        let source = materialize_structure(structures, input);
-        let target = materialize_structure(structures, output);
+        let source = materialize_structure(&mut structures, input);
+        let target = materialize_structure(&mut structures, output);
         module.definitions[definition].signature =
             Some(ConcreteMorphismSignature { source, target });
     }
     for (node, types) in node_types {
-        let source = materialize_structure(structures, types.input);
-        let target = materialize_structure(structures, types.output);
+        let source = materialize_structure(&mut structures, types.input);
+        let target = materialize_structure(&mut structures, types.output);
         module.node_signatures[node] = Some(ConcreteMorphismSignature { source, target });
     }
-    Ok(SemanticallyTypedMonoCatProgram::from_artifact(artifact))
+    Ok(SemanticallyTypedMonoCatProgram::publish_derived(
+        module,
+        structures,
+        SemanticDerivationCertificate::new(),
+    ))
 }
 
 /// Validates a deliberately hand-authored semantic fixture without deriving or
@@ -364,9 +397,7 @@ pub fn validate_existing(
 ) -> Result<SemanticallyTypedMonoCatProgram, ExistingSemanticSignatureError> {
     use crate::pcg::callable_signature::CallableSignatureState;
 
-    let artifact = program.into_artifact();
-    let module = artifact.module();
-    let structures = artifact.structures();
+    let (module, structures) = program.open_for_semantic_pass(SemanticPassAccess::new());
 
     if module
         .callable_signatures
@@ -523,7 +554,7 @@ pub fn validate_existing(
         }
         let concrete = data.signature.as_ref().expect("checked above");
         if !structure_matches_semantic_object(
-            structures,
+            &structures,
             &module.callable_signatures,
             concrete.target,
             output,
@@ -538,7 +569,7 @@ pub fn validate_existing(
         }
         if matches!(data.kind, DefinitionKind::Function)
             && !structure_matches_semantic_object(
-                structures,
+                &structures,
                 &module.callable_signatures,
                 concrete.source,
                 semantic.domain,
@@ -707,7 +738,7 @@ pub fn validate_existing(
                 ("output", concrete.target, semantic.target),
             ] {
                 if !structure_matches_semantic_object(
-                    structures,
+                    &structures,
                     &module.callable_signatures,
                     structure,
                     object,
@@ -724,7 +755,11 @@ pub fn validate_existing(
         }
     }
 
-    Ok(SemanticallyTypedMonoCatProgram::from_artifact(artifact))
+    Ok(SemanticallyTypedMonoCatProgram::publish_validated(
+        module,
+        structures,
+        ExistingSemanticValidationCertificate::new(),
+    ))
 }
 
 fn callable_semantic(
@@ -1560,9 +1595,12 @@ fn materialize_structure(structures: &mut StructureGraph, semantic: SemanticType
 
 #[cfg(test)]
 mod existing_fixture_tests {
-    use super::{ExistingSemanticSignatureError, validate_existing};
+    use super::{
+        ExistingSemanticSignatureError, NodeSignatureDisposition, node_signature_disposition,
+        validate_existing,
+    };
     use crate::compiler::mono_cat_phase::{
-        EvidenceErasedMonoCatProgram, MonoCatArtifact, MonomorphizedMonoCatProgram,
+        EvidenceErasedMonoCatProgram, MonomorphizedMonoCatProgram,
     };
     use crate::lir::types::ConcreteMorphismSignature;
     use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
@@ -1818,7 +1856,7 @@ mod existing_fixture_tests {
     }
 
     #[test]
-    fn existing_fixture_rejects_unknown_callable_object_and_surviving_evidence() {
+    fn existing_fixture_rejects_unknown_callable_object_and_forbids_surviving_evidence() {
         let signature = ConcreteMorphismSignature {
             source: crate::pcg::ids::StructureId::from_u32(0),
             target: crate::pcg::ids::StructureId::from_u32(0),
@@ -1835,18 +1873,13 @@ mod existing_fixture_tests {
             Err(ExistingSemanticSignatureError::MissingCallableObject { .. })
         ));
 
-        let (mut evidence, structures) = fixture(Some(signature));
-        let root = evidence.definitions.values().next().unwrap().root;
-        evidence.graph.nodes[root] = MonoCatNode::CatEvidenceOperation {
+        let evidence = MonoCatNode::CatEvidenceOperation {
             evidence: crate::pcg::ids::EvidenceId::from_u32(0),
             operation: 0,
         };
-        let unchecked =
-            EvidenceErasedMonoCatProgram::from_artifact(MonoCatArtifact::new(evidence, structures));
-        assert!(matches!(
-            validate_existing(unchecked),
-            Err(ExistingSemanticSignatureError::ForbiddenTypedFixtureNode { node, .. })
-                if node == root
-        ));
+        assert_eq!(
+            node_signature_disposition(&evidence),
+            NodeSignatureDisposition::ForbiddenInSemanticallyTypedFixture
+        );
     }
 }

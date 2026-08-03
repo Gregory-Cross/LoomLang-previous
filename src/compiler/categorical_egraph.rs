@@ -316,9 +316,24 @@ pub struct EGraphOptimizationReports {
 pub enum EGraphOptimizationDisposition {
     DisabledPassThrough,
     Executed,
+    /// Internal report authority used only while costing a certified trial
+    /// candidate. It never escapes as a final optimized program.
+    CandidatePlanning,
 }
 
 impl EGraphOptimizationReports {
+    #[cfg(feature = "categorical-egraph-pilot")]
+    fn candidate_planning() -> Self {
+        Self {
+            disposition: EGraphOptimizationDisposition::CandidatePlanning,
+            reports: SecondaryMap::new(),
+            #[cfg(feature = "matroid-selection-pilot")]
+            matroid_budget_report: None,
+            #[cfg(feature = "laminar-matroid-pilot")]
+            laminar_budget_report: None,
+        }
+    }
+
     pub fn disposition(&self) -> EGraphOptimizationDisposition {
         self.disposition
     }
@@ -349,6 +364,71 @@ pub struct EGraphOptimizedMonoCatProgram {
     optimization_reports: EGraphOptimizationReports,
 }
 
+pub(crate) struct OptimizationPassAccess {
+    _private: (),
+}
+
+impl OptimizationPassAccess {
+    fn new() -> Self {
+        Self { _private: () }
+    }
+}
+
+pub(crate) struct OptimizationCompletionCertificate {
+    _private: (),
+}
+
+impl OptimizationCompletionCertificate {
+    fn new() -> Self {
+        Self { _private: () }
+    }
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+pub(crate) struct CandidateValidationCertificate {
+    _private: (),
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+impl CandidateValidationCertificate {
+    fn new() -> Self {
+        Self { _private: () }
+    }
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+pub(crate) struct CertifiedOptimizerCandidate {
+    artifact: MonoCatArtifact,
+    selected_target: SelectedTarget,
+    planning_reports: EGraphOptimizationReports,
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+impl CertifiedOptimizerCandidate {
+    fn certify(
+        module: MonoCatModule,
+        structures: crate::structure_graph::StructureGraph,
+        selected_target: SelectedTarget,
+    ) -> Self {
+        Self {
+            artifact: MonoCatArtifact::after_candidate_validation(
+                module,
+                structures,
+                CandidateValidationCertificate::new(),
+            ),
+            selected_target,
+            planning_reports: EGraphOptimizationReports::candidate_planning(),
+        }
+    }
+
+    pub(crate) fn open_for_candidate_classification(
+        self,
+        _access: crate::compiler::representation_classifier::CandidateClassificationAccess,
+    ) -> (MonoCatArtifact, SelectedTarget, EGraphOptimizationReports) {
+        (self.artifact, self.selected_target, self.planning_reports)
+    }
+}
+
 impl EGraphOptimizedMonoCatProgram {
     pub fn module(&self) -> &MonoCatModule {
         self.artifact.module()
@@ -366,23 +446,28 @@ impl EGraphOptimizedMonoCatProgram {
         &self.optimization_reports
     }
 
-    pub(crate) fn from_parts(
+    fn complete(
         module: MonoCatModule,
         structures: crate::structure_graph::StructureGraph,
         selected_target: SelectedTarget,
         optimization_reports: EGraphOptimizationReports,
     ) -> Self {
         Self {
-            artifact: MonoCatArtifact::new(module, structures),
+            artifact: MonoCatArtifact::after_optimization(
+                module,
+                structures,
+                OptimizationCompletionCertificate::new(),
+            ),
             selected_target,
             optimization_reports,
         }
     }
 
-    pub(crate) fn into_signing_parts(
+    pub(crate) fn begin_target_signing(
         self,
-    ) -> (MonoCatArtifact, SelectedTarget, EGraphOptimizationReports) {
-        (
+        _access: crate::compiler::representation_classifier::TargetSigningAccess,
+    ) -> crate::compiler::representation_classifier::TargetSigningInput {
+        crate::compiler::representation_classifier::TargetSigningInput::accept(
             self.artifact,
             self.selected_target,
             self.optimization_reports,
@@ -435,10 +520,10 @@ pub fn optimize_categorical_module_for_target(
     selected_target: SelectedTarget,
     config: &CategoricalEGraphConfig,
 ) -> Result<EGraphOptimizedMonoCatProgram, EGraphIntegrationError> {
-    let (module, structures) = program.into_artifact().into_parts();
+    let (module, structures) = program.open_for_optimization(OptimizationPassAccess::new());
     if !config.enabled {
         let optimized = disabled_optimization(module);
-        return Ok(EGraphOptimizedMonoCatProgram::from_parts(
+        return Ok(EGraphOptimizedMonoCatProgram::complete(
             optimized.module,
             structures,
             selected_target,
@@ -456,7 +541,7 @@ pub fn optimize_categorical_module_for_target(
                 target: &selected_target,
             }),
         )?;
-        Ok(EGraphOptimizedMonoCatProgram::from_parts(
+        Ok(EGraphOptimizedMonoCatProgram::complete(
             optimized.module,
             structures,
             selected_target,
@@ -467,7 +552,7 @@ pub fn optimize_categorical_module_for_target(
     #[cfg(not(feature = "categorical-egraph-pilot"))]
     {
         let optimized = disabled_optimization(module);
-        Ok(EGraphOptimizedMonoCatProgram::from_parts(
+        Ok(EGraphOptimizedMonoCatProgram::complete(
             optimized.module,
             structures,
             selected_target,
@@ -1730,30 +1815,26 @@ fn plan_candidate(
     stable_hash: u64,
     planning: PhysicalPlanningContext<'_>,
 ) -> Result<(PhysicalPlanCost, CandidatePlanningTelemetry), CandidatePlanningFailure> {
-    use crate::compiler::representation_classifier::{
-        RepresentationClassifier, TargetSignedMonoCatProgram,
-    };
+    use crate::compiler::representation_classifier::RepresentationClassifier;
     use crate::lir::backend_legal::{BackendInstruction, BackendTerminator};
     use crate::lir::function::FunctionOrigin;
 
-    let optimized = EGraphOptimizedMonoCatProgram::from_parts(
+    let candidate = CertifiedOptimizerCandidate::certify(
         module.clone(),
         planning.structures.clone(),
         planning.target.clone(),
-        EGraphOptimizationReports {
-            disposition: EGraphOptimizationDisposition::Executed,
-            reports: SecondaryMap::new(),
-            #[cfg(feature = "matroid-selection-pilot")]
-            matroid_budget_report: None,
-            #[cfg(feature = "laminar-matroid-pilot")]
-            laminar_budget_report: None,
-        },
     );
     let classification_start = std::time::Instant::now();
-    let signed = TargetSignedMonoCatProgram::validate(optimized)
-        .map_err(|_| CandidatePlanningFailure::SignatureValidation)?;
-    let lowerable = RepresentationClassifier::classify(signed)
-        .map_err(|_| CandidatePlanningFailure::RepresentationClassification)?;
+    let lowerable = RepresentationClassifier::classify_optimizer_candidate(candidate).map_err(
+        |failure| match failure {
+            crate::compiler::representation_classifier::CandidateClassificationFailure::Signing => {
+                CandidatePlanningFailure::SignatureValidation
+            }
+            crate::compiler::representation_classifier::CandidateClassificationFailure::Representation => {
+                CandidatePlanningFailure::RepresentationClassification
+            }
+        },
+    )?;
     let representation_classification_micros = classification_start.elapsed().as_micros();
     let ssa_start = std::time::Instant::now();
     let lir = crate::compiler::ssa_lowerer::SSALowerer::lower(lowerable)

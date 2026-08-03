@@ -1,3 +1,5 @@
+#[cfg(feature = "categorical-egraph-pilot")]
+use crate::compiler::categorical_egraph::CertifiedOptimizerCandidate;
 use crate::compiler::categorical_egraph::{
     EGraphOptimizationReports, EGraphOptimizedMonoCatProgram,
 };
@@ -298,6 +300,64 @@ pub struct VariantRegionLayout {
 
 pub type SumRepresentation = MaterializedSumLayout;
 
+pub(crate) struct TargetSigningAccess {
+    _private: (),
+}
+
+impl TargetSigningAccess {
+    fn new() -> Self {
+        Self { _private: () }
+    }
+}
+
+pub(crate) struct TargetSigningInput {
+    artifact: MonoCatArtifact,
+    selected_target: SelectedTarget,
+    optimization_reports: EGraphOptimizationReports,
+}
+
+impl TargetSigningInput {
+    pub(crate) fn accept(
+        artifact: MonoCatArtifact,
+        selected_target: SelectedTarget,
+        optimization_reports: EGraphOptimizationReports,
+    ) -> Self {
+        Self {
+            artifact,
+            selected_target,
+            optimization_reports,
+        }
+    }
+}
+
+pub(crate) struct ClassificationPayloadAccess {
+    _private: (),
+}
+
+impl ClassificationPayloadAccess {
+    fn new() -> Self {
+        Self { _private: () }
+    }
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+pub(crate) struct CandidateClassificationAccess {
+    _private: (),
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+impl CandidateClassificationAccess {
+    fn new() -> Self {
+        Self { _private: () }
+    }
+}
+
+#[cfg(feature = "categorical-egraph-pilot")]
+pub(crate) enum CandidateClassificationFailure {
+    Signing,
+    Representation,
+}
+
 pub struct TargetSignedMonoCatProgram {
     artifact: MonoCatArtifact,
     selected_target: SelectedTarget,
@@ -307,26 +367,13 @@ pub struct TargetSignedMonoCatProgram {
 
 impl TargetSignedMonoCatProgram {
     pub fn validate(input: EGraphOptimizedMonoCatProgram) -> Result<Self, ClassificationError> {
-        let (artifact, selected_target, optimization_reports) = input.into_signing_parts();
-        let module = artifact.module();
-        let structures = artifact.structures();
-        for (definition_id, definition) in module.definitions.iter() {
-            let signature = definition
-                .signature
-                .as_ref()
-                .ok_or(ClassificationError::MissingSignature(definition_id))?;
-            for structure in [signature.source, signature.target] {
-                if structures.nodes.get(structure).is_none() {
-                    return Err(ClassificationError::MissingStructure(structure));
-                }
-            }
-        }
-        let preliminary_closure_planning = ClosurePlanner::analyze(&module)?;
+        let input = input.begin_target_signing(TargetSigningAccess::new());
+        let preliminary_closure_planning = validate_signing_artifact(&input.artifact)?;
         Ok(Self {
-            artifact,
-            selected_target,
+            artifact: input.artifact,
+            selected_target: input.selected_target,
             preliminary_closure_planning,
-            optimization_reports,
+            optimization_reports: input.optimization_reports,
         })
     }
 
@@ -346,7 +393,7 @@ impl TargetSignedMonoCatProgram {
         &self.optimization_reports
     }
 
-    fn into_parts(
+    fn take_for_classification(
         self,
     ) -> (
         MonoCatModule,
@@ -355,7 +402,9 @@ impl TargetSignedMonoCatProgram {
         PreliminaryClosurePlanning,
         EGraphOptimizationReports,
     ) {
-        let (module, structures) = self.artifact.into_parts();
+        let (module, structures) = self
+            .artifact
+            .open_for_classification(ClassificationPayloadAccess::new());
         (
             module,
             structures,
@@ -364,6 +413,25 @@ impl TargetSignedMonoCatProgram {
             self.optimization_reports,
         )
     }
+}
+
+fn validate_signing_artifact(
+    artifact: &MonoCatArtifact,
+) -> Result<PreliminaryClosurePlanning, ClassificationError> {
+    let module = artifact.module();
+    let structures = artifact.structures();
+    for (definition_id, definition) in module.definitions.iter() {
+        let signature = definition
+            .signature
+            .as_ref()
+            .ok_or(ClassificationError::MissingSignature(definition_id))?;
+        for structure in [signature.source, signature.target] {
+            if structures.nodes.get(structure).is_none() {
+                return Err(ClassificationError::MissingStructure(structure));
+            }
+        }
+    }
+    Ok(ClosurePlanner::analyze(module)?)
 }
 
 #[derive(Clone)]
@@ -458,17 +526,53 @@ impl RepresentationClassifier {
     pub fn classify(
         input: TargetSignedMonoCatProgram,
     ) -> Result<LowerableMonoCatModule, ClassificationError> {
-        let mut classifier = Self::new();
-        let mut function_abis = SecondaryMap::new();
-        let mut structure_representations = SecondaryMap::new();
-        let mut sums = SecondaryMap::new();
         let (
             module,
             structures,
             selected_target,
             preliminary_closure_planning,
             optimization_reports,
-        ) = input.into_parts();
+        ) = input.take_for_classification();
+        Self::classify_validated_payload(
+            module,
+            structures,
+            selected_target,
+            preliminary_closure_planning,
+            optimization_reports,
+        )
+    }
+
+    #[cfg(feature = "categorical-egraph-pilot")]
+    pub(crate) fn classify_optimizer_candidate(
+        candidate: CertifiedOptimizerCandidate,
+    ) -> Result<LowerableMonoCatModule, CandidateClassificationFailure> {
+        let (artifact, selected_target, planning_reports) =
+            candidate.open_for_candidate_classification(CandidateClassificationAccess::new());
+        let preliminary_closure_planning = validate_signing_artifact(&artifact)
+            .map_err(|_| CandidateClassificationFailure::Signing)?;
+        let (module, structures) =
+            artifact.open_for_classification(ClassificationPayloadAccess::new());
+        Self::classify_validated_payload(
+            module,
+            structures,
+            selected_target,
+            preliminary_closure_planning,
+            planning_reports,
+        )
+        .map_err(|_| CandidateClassificationFailure::Representation)
+    }
+
+    fn classify_validated_payload(
+        module: MonoCatModule,
+        structures: StructureGraph,
+        selected_target: SelectedTarget,
+        preliminary_closure_planning: PreliminaryClosurePlanning,
+        optimization_reports: EGraphOptimizationReports,
+    ) -> Result<LowerableMonoCatModule, ClassificationError> {
+        let mut classifier = Self::new();
+        let mut function_abis = SecondaryMap::new();
+        let mut structure_representations = SecondaryMap::new();
+        let mut sums = SecondaryMap::new();
         let target_data_layout = selected_target.layout();
         let mut representations = RepresentationTableBuilder::bootstrap(target_data_layout)?;
         let mut source_components: SecondaryMap<DefId, Option<Vec<CaptureSource>>> =

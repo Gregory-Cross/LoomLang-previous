@@ -3,9 +3,9 @@ use crate::structure_graph::StructureGraph;
 
 /// Compiler-private payload shared by the implemented MonoCat typestates.
 ///
-/// The module and the structure authority move together after
-/// monomorphization. No phase wrapper exposes mutable or destructive access to
-/// callers outside the validating compiler passes.
+/// The module and its structure authority always move together. Constructing
+/// or opening this payload requires a pass-specific capability; unrelated
+/// compiler modules cannot split it and republish a later proof state.
 #[derive(Clone)]
 pub(crate) struct MonoCatArtifact {
     module: MonoCatModule,
@@ -13,7 +13,7 @@ pub(crate) struct MonoCatArtifact {
 }
 
 impl MonoCatArtifact {
-    pub(crate) fn new(module: MonoCatModule, structures: StructureGraph) -> Self {
+    fn new(module: MonoCatModule, structures: StructureGraph) -> Self {
         Self { module, structures }
     }
 
@@ -25,34 +25,33 @@ impl MonoCatArtifact {
         &self.structures
     }
 
-    pub(crate) fn module_mut(&mut self) -> &mut MonoCatModule {
-        &mut self.module
+    pub(crate) fn after_optimization(
+        module: MonoCatModule,
+        structures: StructureGraph,
+        _certificate: crate::compiler::categorical_egraph::OptimizationCompletionCertificate,
+    ) -> Self {
+        Self::new(module, structures)
     }
 
-    pub(crate) fn parts_mut(&mut self) -> (&mut MonoCatModule, &mut StructureGraph) {
-        (&mut self.module, &mut self.structures)
+    #[cfg(feature = "categorical-egraph-pilot")]
+    pub(crate) fn after_candidate_validation(
+        module: MonoCatModule,
+        structures: StructureGraph,
+        _certificate: crate::compiler::categorical_egraph::CandidateValidationCertificate,
+    ) -> Self {
+        Self::new(module, structures)
     }
 
-    pub(crate) fn into_parts(self) -> (MonoCatModule, StructureGraph) {
+    pub(crate) fn open_for_classification(
+        self,
+        _access: crate::compiler::representation_classifier::ClassificationPayloadAccess,
+    ) -> (MonoCatModule, StructureGraph) {
         (self.module, self.structures)
     }
 }
 
-macro_rules! readonly_phase {
+macro_rules! readonly_accessors {
     ($name:ident) => {
-        #[derive(Clone)]
-        pub struct $name {
-            artifact: MonoCatArtifact,
-        }
-
-        impl std::fmt::Debug for $name {
-            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter
-                    .debug_struct(stringify!($name))
-                    .finish_non_exhaustive()
-            }
-        }
-
         impl $name {
             pub fn module(&self) -> &MonoCatModule {
                 self.artifact.module()
@@ -61,26 +60,163 @@ macro_rules! readonly_phase {
             pub fn structures(&self) -> &StructureGraph {
                 self.artifact.structures()
             }
-
-            pub(crate) fn from_artifact(artifact: MonoCatArtifact) -> Self {
-                Self { artifact }
-            }
-
-            pub(crate) fn into_artifact(self) -> MonoCatArtifact {
-                self.artifact
-            }
         }
     };
 }
 
-readonly_phase!(MonomorphizedMonoCatProgram);
-readonly_phase!(EvidenceErasedMonoCatProgram);
-readonly_phase!(SemanticallyTypedMonoCatProgram);
+#[derive(Clone)]
+pub struct MonomorphizedMonoCatProgram {
+    artifact: MonoCatArtifact,
+}
+
+impl std::fmt::Debug for MonomorphizedMonoCatProgram {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("MonomorphizedMonoCatProgram")
+            .finish_non_exhaustive()
+    }
+}
+
+readonly_accessors!(MonomorphizedMonoCatProgram);
 
 impl MonomorphizedMonoCatProgram {
     /// Packages the earliest raw artifact. This establishes no evidence,
     /// semantic-signature, target, or representation proof.
     pub fn from_parts(module: MonoCatModule, structures: StructureGraph) -> Self {
-        Self::from_artifact(MonoCatArtifact::new(module, structures))
+        Self {
+            artifact: MonoCatArtifact::new(module, structures),
+        }
+    }
+
+    pub(crate) fn open_for_evidence_pass(
+        self,
+        _access: crate::compiler::evidence::EvidencePassAccess,
+    ) -> (MonoCatModule, StructureGraph) {
+        (self.artifact.module, self.artifact.structures)
+    }
+}
+
+#[derive(Clone)]
+pub struct EvidenceErasedMonoCatProgram {
+    artifact: MonoCatArtifact,
+}
+
+impl std::fmt::Debug for EvidenceErasedMonoCatProgram {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EvidenceErasedMonoCatProgram")
+            .finish_non_exhaustive()
+    }
+}
+
+readonly_accessors!(EvidenceErasedMonoCatProgram);
+
+impl EvidenceErasedMonoCatProgram {
+    pub(crate) fn publish_validated(
+        module: MonoCatModule,
+        structures: StructureGraph,
+        _certificate: crate::compiler::evidence::EvidenceValidationCertificate,
+    ) -> Self {
+        Self {
+            artifact: MonoCatArtifact::new(module, structures),
+        }
+    }
+
+    pub(crate) fn publish_rewritten(
+        module: MonoCatModule,
+        structures: StructureGraph,
+        _certificate: crate::compiler::evidence::EvidenceRewriteCertificate,
+    ) -> Self {
+        Self {
+            artifact: MonoCatArtifact::new(module, structures),
+        }
+    }
+
+    pub(crate) fn open_for_semantic_pass(
+        self,
+        _access: crate::compiler::semantic_signature::SemanticPassAccess,
+    ) -> (MonoCatModule, StructureGraph) {
+        (self.artifact.module, self.artifact.structures)
+    }
+}
+
+#[derive(Clone)]
+pub struct SemanticallyTypedMonoCatProgram {
+    artifact: MonoCatArtifact,
+}
+
+impl std::fmt::Debug for SemanticallyTypedMonoCatProgram {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SemanticallyTypedMonoCatProgram")
+            .finish_non_exhaustive()
+    }
+}
+
+readonly_accessors!(SemanticallyTypedMonoCatProgram);
+
+impl SemanticallyTypedMonoCatProgram {
+    pub(crate) fn publish_derived(
+        module: MonoCatModule,
+        structures: StructureGraph,
+        _certificate: crate::compiler::semantic_signature::SemanticDerivationCertificate,
+    ) -> Self {
+        Self {
+            artifact: MonoCatArtifact::new(module, structures),
+        }
+    }
+
+    pub(crate) fn publish_validated(
+        module: MonoCatModule,
+        structures: StructureGraph,
+        _certificate: crate::compiler::semantic_signature::ExistingSemanticValidationCertificate,
+    ) -> Self {
+        Self {
+            artifact: MonoCatArtifact::new(module, structures),
+        }
+    }
+
+    pub(crate) fn open_for_optimization(
+        self,
+        _access: crate::compiler::categorical_egraph::OptimizationPassAccess,
+    ) -> (MonoCatModule, StructureGraph) {
+        (self.artifact.module, self.artifact.structures)
+    }
+}
+
+#[cfg(test)]
+mod authority_tests {
+    #[test]
+    fn production_phase_source_has_no_generic_proof_minting_or_mutation_api() {
+        let phase_source = include_str!("mono_cat_phase.rs");
+        for forbidden in [
+            concat!("fn from_", "artifact"),
+            concat!("fn into_", "artifact"),
+            concat!("fn module_", "mut"),
+            concat!("fn parts_", "mut"),
+            concat!("fn into_", "parts"),
+        ] {
+            assert!(
+                !phase_source.contains(forbidden),
+                "MonoCat phase authority reintroduced forbidden API {forbidden}"
+            );
+        }
+        assert_eq!(
+            phase_source
+                .matches(concat!("pub fn from_", "parts"))
+                .count(),
+            1
+        );
+
+        let optimizer_source = include_str!("categorical_egraph.rs");
+        assert!(!optimizer_source.contains(concat!("fn into_signing_", "parts")));
+        assert!(
+            !optimizer_source.contains(concat!("EGraphOptimizedMonoCatProgram::from_", "parts"))
+        );
+        assert!(optimizer_source.contains("CertifiedOptimizerCandidate"));
+
+        let classifier_source = include_str!("representation_classifier.rs");
+        assert!(!classifier_source.contains(concat!("fn into_", "parts")));
+        assert!(classifier_source.contains("classify_optimizer_candidate"));
     }
 }
