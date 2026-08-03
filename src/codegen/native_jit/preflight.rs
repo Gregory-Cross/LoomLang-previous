@@ -801,9 +801,19 @@ fn validate_instruction(
         BackendInstruction::BorrowProjection { value } => {
             let expected = value_types(source, function, *value)?;
             validate_single_result(source, function, instruction, &expected, &context)?;
-            if function.values[*value].representation
-                != function.values[instruction.results[0]].representation
-            {
+            let input = &function.values[*value];
+            let result = &function.values[instruction.results[0]];
+            let exact_environment_borrow = result.representation
+                == source.borrowed_environment_representation
+                && matches!(
+                    input.kind,
+                    crate::lir::backend_legal::BackendValueKind::PublishedEnvironment { .. }
+                )
+                && matches!(
+                    result.kind,
+                    crate::lir::backend_legal::BackendValueKind::PublishedEnvironment { .. }
+                );
+            if input.representation != result.representation && !exact_environment_borrow {
                 return Err(NativeJitError::UnsupportedValueShape(format!(
                     "{context} changes representation across a borrow projection"
                 )));

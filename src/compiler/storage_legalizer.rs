@@ -75,6 +75,7 @@ pub fn legalize_storage(
         target.clone(),
         source.representations.builtins.function_ref,
         source.representations.builtins.managed_environment,
+        source.representations.builtins.borrowed_environment,
     );
     output.entry_point = source.entry_point;
     for (expected, layout) in source.materialized_sum_layouts.iter() {
@@ -2186,14 +2187,24 @@ fn translate_instruction(
         }
         Instruction::BorrowProjection { value } => {
             let value = get(*value, maps)?;
+            let result_representation = source.values[data.results[0]].representation;
+            let (operation, result_kind) = match output.values[value].kind {
+                BackendValueKind::Callable { origin }
+                    if result_representation
+                        == module.representations.builtins.borrowed_environment =>
+                {
+                    (
+                        BackendInstruction::CallableEnvironment { callable: value },
+                        BackendValueKind::PublishedEnvironment { origin },
+                    )
+                }
+                kind => (BackendInstruction::BorrowProjection { value }, kind),
+            };
             let result = append_instruction(
                 output,
                 block,
-                BackendInstruction::BorrowProjection { value },
-                &[(
-                    source.values[data.results[0]].representation,
-                    output.values[value].kind,
-                )],
+                operation,
+                &[(result_representation, result_kind)],
                 p.clone(),
             )[0];
             output.values[result].ownership = source.values[data.results[0]].ownership;
@@ -2916,7 +2927,25 @@ fn stack_lifetime_ends(
             }
         }
     }
-    let mut last = construction.clone();
+    for (block_id, block) in function.blocks.iter() {
+        for (position, instruction_id) in block.instructions.iter().copied().enumerate() {
+            if let Instruction::BorrowProjection { value } =
+                function.instructions[instruction_id].operation
+                && let Some((owner_block, _, slot)) = construction.get(&value).copied()
+            {
+                if owner_block != block_id {
+                    return Err(LegalizationError::InvalidStackLifetime);
+                }
+                if let Some(&result) = function.instructions[instruction_id].results.first() {
+                    construction.insert(result, (block_id, position, slot));
+                }
+            }
+        }
+    }
+    let mut last_by_slot = construction
+        .values()
+        .map(|(block, position, slot)| (*slot, (*block, *position)))
+        .collect::<HashMap<_, _>>();
     for (block_id, block) in function.blocks.iter() {
         for (position, instruction_id) in block.instructions.iter().copied().enumerate() {
             for operand in old_operands(&function.instructions[instruction_id].operation) {
@@ -2924,7 +2953,7 @@ fn stack_lifetime_ends(
                     if owner_block != block_id {
                         return Err(LegalizationError::InvalidStackLifetime);
                     }
-                    last.insert(operand, (block_id, position, slot));
+                    last_by_slot.insert(slot, (block_id, position));
                 }
             }
         }
@@ -2937,7 +2966,7 @@ fn stack_lifetime_ends(
         }
     }
     let mut ends: HashMap<(BlockId, usize), Vec<StackEnvironmentSlot>> = HashMap::new();
-    for (_, (block, position, slot)) in last {
+    for (slot, (block, position)) in last_by_slot {
         ends.entry((block, position)).or_default().push(slot);
     }
     Ok(ends)

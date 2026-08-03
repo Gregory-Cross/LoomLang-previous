@@ -80,6 +80,11 @@ impl HiddenEnvironmentEffects {
                 for instruction_id in &block.instructions {
                     let instruction = &function.instructions[*instruction_id];
                     match &instruction.operation {
+                        Instruction::BorrowProjection { value } if depends_on_hidden[*value] => {
+                            for result in &instruction.results {
+                                depends_on_hidden[*result] = true;
+                            }
+                        }
                         Instruction::Retain { value } if depends_on_hidden[*value] => {
                             direct.may_retain = true;
                             for result in &instruction.results {

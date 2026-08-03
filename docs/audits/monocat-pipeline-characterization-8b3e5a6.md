@@ -110,6 +110,13 @@ Diamonds and loops cross values through block parameters instead of direct
 non-dominating references. See
 `docs/audits/lir-ssa-dominance-validator-p7b1.md`.
 
+P7B.2A adds a public malformed-return characterization without rewriting the
+historical P0 table. `LirValidator::validate` now rejects an ABI/result-count
+disagreement without panic and preserves `LirCallContractError` through the
+error source chain. Exact entry, static-call, indirect-call, function-reference,
+and return shape is documented in
+`docs/audits/lir-call-return-contracts-p7b2a.md`.
+
 ## Fixtures
 
 Integration fixtures live in `tests/characterization.rs`. Private behavior is

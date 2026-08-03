@@ -1,7 +1,9 @@
 use crate::compiler::lowering_plan::RepresentationId;
 use crate::lir::function::{LirFunction, ValueDefinition};
-use crate::lir::ids::{BlockId, InstId, ValueId};
+use crate::lir::ids::{AbiSignatureId, BlockId, InstId, LirFunctionId, ValueId};
 use crate::lir::module::LirModule;
+use crate::lir::types::LirType;
+use crate::pcg::ids::CallableEntrySignatureId;
 use anyhow::{Result, anyhow};
 use std::collections::{HashMap, HashSet};
 
@@ -120,6 +122,439 @@ pub enum LirStructuralError {
         use_block: BlockId,
         use_site: LirUseSite,
     },
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum LirCallContractError {
+    #[error(
+        "entry block {entry:?} has {actual} parameters, but the function ABI requires {expected}"
+    )]
+    EntryParameterCountMismatch {
+        entry: BlockId,
+        expected: usize,
+        actual: usize,
+    },
+    #[error("entry parameter {index} has type {actual:?}, expected {expected:?}")]
+    EntryParameterTypeMismatch {
+        index: usize,
+        expected: LirType,
+        actual: LirType,
+    },
+    #[error("entry parameter {index} has representation {actual:?}, expected {expected:?}")]
+    EntryParameterRepresentationMismatch {
+        index: usize,
+        expected: RepresentationId,
+        actual: RepresentationId,
+    },
+    #[error("closure entry ABI has no hidden-environment parameter")]
+    MissingHiddenEnvironmentParameter,
+    #[error("ABI contains {count} hidden-environment parameters")]
+    DuplicateHiddenEnvironmentParameter { count: usize },
+    #[error("hidden-environment parameter is at index {index}, expected index 0")]
+    HiddenEnvironmentPositionMismatch { index: usize },
+    #[error("hidden-environment parameter has type {actual:?}, expected EnvironmentRef")]
+    HiddenEnvironmentTypeMismatch { actual: LirType },
+    #[error("{calling_convention:?} ABI unexpectedly contains a hidden-environment parameter")]
+    UnexpectedHiddenEnvironmentParameter {
+        calling_convention: crate::lir::function::LirCallingConvention,
+    },
+    #[error("FunctionRef instruction {instruction:?} references missing function {target:?}")]
+    MissingFunctionReferenceTarget {
+        instruction: InstId,
+        target: LirFunctionId,
+    },
+    #[error("FunctionRef instruction {instruction:?} has {actual} results, expected 1")]
+    InvalidFunctionReferenceResultCount { instruction: InstId, actual: usize },
+    #[error(
+        "FunctionRef instruction {instruction:?} result has type {actual:?}, expected FunctionRef"
+    )]
+    InvalidFunctionReferenceType {
+        instruction: InstId,
+        actual: LirType,
+    },
+    #[error(
+        "FunctionRef instruction {instruction:?} result has representation {actual:?}, expected {expected:?}"
+    )]
+    InvalidFunctionReferenceRepresentation {
+        instruction: InstId,
+        expected: RepresentationId,
+        actual: RepresentationId,
+    },
+    #[error(
+        "FunctionRef instruction {instruction:?} target callable protocol {protocol:?} is not resolved to the target ABI"
+    )]
+    FunctionReferenceProtocolMismatch {
+        instruction: InstId,
+        protocol: CallableEntrySignatureId,
+    },
+    #[error("static call {instruction:?} references missing function {callee:?}")]
+    MissingStaticCallee {
+        instruction: InstId,
+        callee: LirFunctionId,
+    },
+    #[error(
+        "static call {instruction:?} to {callee:?} has {actual} arguments, expected {expected}"
+    )]
+    StaticCallArgumentCountMismatch {
+        instruction: InstId,
+        callee: LirFunctionId,
+        expected: usize,
+        actual: usize,
+    },
+    #[error(
+        "static call {instruction:?} argument {index} has type {actual:?}, expected {expected:?}"
+    )]
+    StaticCallArgumentTypeMismatch {
+        instruction: InstId,
+        callee: LirFunctionId,
+        index: usize,
+        expected: LirType,
+        actual: LirType,
+    },
+    #[error(
+        "static call {instruction:?} argument {index} has representation {actual:?}, expected {expected:?}"
+    )]
+    StaticCallArgumentRepresentationMismatch {
+        instruction: InstId,
+        callee: LirFunctionId,
+        index: usize,
+        expected: RepresentationId,
+        actual: RepresentationId,
+    },
+    #[error("static call {instruction:?} to {callee:?} has {actual} results, expected {expected}")]
+    StaticCallResultCountMismatch {
+        instruction: InstId,
+        callee: LirFunctionId,
+        expected: usize,
+        actual: usize,
+    },
+    #[error(
+        "static call {instruction:?} result {index} has type {actual:?}, expected {expected:?}"
+    )]
+    StaticCallResultTypeMismatch {
+        instruction: InstId,
+        callee: LirFunctionId,
+        index: usize,
+        expected: LirType,
+        actual: LirType,
+    },
+    #[error(
+        "static call {instruction:?} result {index} has representation {actual:?}, expected {expected:?}"
+    )]
+    StaticCallResultRepresentationMismatch {
+        instruction: InstId,
+        callee: LirFunctionId,
+        index: usize,
+        expected: RepresentationId,
+        actual: RepresentationId,
+    },
+    #[error("indirect call {instruction:?} references missing ABI {signature:?}")]
+    MissingIndirectAbi {
+        instruction: InstId,
+        signature: AbiSignatureId,
+    },
+    #[error("indirect ABI {signature:?} has no exact callable protocol")]
+    MissingCallableProtocol { signature: AbiSignatureId },
+    #[error(
+        "indirect ABI {signature:?} is authorized by multiple callable protocols {protocols:?}"
+    )]
+    AmbiguousCallableProtocol {
+        signature: AbiSignatureId,
+        protocols: Vec<CallableEntrySignatureId>,
+    },
+    #[error("callable protocol {protocol:?} resolves to ABI {actual:?}, expected {expected:?}")]
+    CallableProtocolAbiMismatch {
+        protocol: CallableEntrySignatureId,
+        expected: AbiSignatureId,
+        actual: AbiSignatureId,
+    },
+    #[error("callable protocol {protocol:?} references missing semantic object or effect identity")]
+    InvalidCallableProtocolReference { protocol: CallableEntrySignatureId },
+    #[error("indirect call {instruction:?} callee has type {actual:?}, expected FunctionRef")]
+    IndirectCalleeTypeMismatch {
+        instruction: InstId,
+        actual: LirType,
+    },
+    #[error(
+        "indirect call {instruction:?} callee has representation {actual:?}, expected {expected:?}"
+    )]
+    IndirectCalleeRepresentationMismatch {
+        instruction: InstId,
+        expected: RepresentationId,
+        actual: RepresentationId,
+    },
+    #[error("indirect call {instruction:?} has {actual} arguments, expected {expected}")]
+    IndirectCallArgumentCountMismatch {
+        instruction: InstId,
+        signature: AbiSignatureId,
+        expected: usize,
+        actual: usize,
+    },
+    #[error(
+        "indirect call {instruction:?} argument {index} has type {actual:?}, expected {expected:?}"
+    )]
+    IndirectCallArgumentTypeMismatch {
+        instruction: InstId,
+        signature: AbiSignatureId,
+        index: usize,
+        expected: LirType,
+        actual: LirType,
+    },
+    #[error(
+        "indirect call {instruction:?} argument {index} has representation {actual:?}, expected {expected:?}"
+    )]
+    IndirectCallArgumentRepresentationMismatch {
+        instruction: InstId,
+        signature: AbiSignatureId,
+        index: usize,
+        expected: RepresentationId,
+        actual: RepresentationId,
+    },
+    #[error("indirect call {instruction:?} has {actual} results, expected {expected}")]
+    IndirectCallResultCountMismatch {
+        instruction: InstId,
+        signature: AbiSignatureId,
+        expected: usize,
+        actual: usize,
+    },
+    #[error(
+        "indirect call {instruction:?} result {index} has type {actual:?}, expected {expected:?}"
+    )]
+    IndirectCallResultTypeMismatch {
+        instruction: InstId,
+        signature: AbiSignatureId,
+        index: usize,
+        expected: LirType,
+        actual: LirType,
+    },
+    #[error(
+        "indirect call {instruction:?} result {index} has representation {actual:?}, expected {expected:?}"
+    )]
+    IndirectCallResultRepresentationMismatch {
+        instruction: InstId,
+        signature: AbiSignatureId,
+        index: usize,
+        expected: RepresentationId,
+        actual: RepresentationId,
+    },
+    #[error("return in block {block:?} has {actual} values, expected {expected}")]
+    ReturnValueCountMismatch {
+        block: BlockId,
+        expected: usize,
+        actual: usize,
+    },
+    #[error("return in block {block:?} value {index} has type {actual:?}, expected {expected:?}")]
+    ReturnValueTypeMismatch {
+        block: BlockId,
+        index: usize,
+        expected: LirType,
+        actual: LirType,
+    },
+    #[error(
+        "return in block {block:?} value {index} has representation {actual:?}, expected {expected:?}"
+    )]
+    ReturnValueRepresentationMismatch {
+        block: BlockId,
+        index: usize,
+        expected: RepresentationId,
+        actual: RepresentationId,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+enum AbiSlotContext {
+    Entry {
+        block: BlockId,
+    },
+    StaticArguments {
+        instruction: InstId,
+        callee: LirFunctionId,
+    },
+    StaticResults {
+        instruction: InstId,
+        callee: LirFunctionId,
+    },
+    IndirectArguments {
+        instruction: InstId,
+        signature: AbiSignatureId,
+    },
+    IndirectResults {
+        instruction: InstId,
+        signature: AbiSignatureId,
+    },
+    Return {
+        block: BlockId,
+    },
+}
+
+impl AbiSlotContext {
+    fn count_error(self, expected: usize, actual: usize) -> LirCallContractError {
+        match self {
+            Self::Entry { block } => LirCallContractError::EntryParameterCountMismatch {
+                entry: block,
+                expected,
+                actual,
+            },
+            Self::StaticArguments {
+                instruction,
+                callee,
+            } => LirCallContractError::StaticCallArgumentCountMismatch {
+                instruction,
+                callee,
+                expected,
+                actual,
+            },
+            Self::StaticResults {
+                instruction,
+                callee,
+            } => LirCallContractError::StaticCallResultCountMismatch {
+                instruction,
+                callee,
+                expected,
+                actual,
+            },
+            Self::IndirectArguments {
+                instruction,
+                signature,
+            } => LirCallContractError::IndirectCallArgumentCountMismatch {
+                instruction,
+                signature,
+                expected,
+                actual,
+            },
+            Self::IndirectResults {
+                instruction,
+                signature,
+            } => LirCallContractError::IndirectCallResultCountMismatch {
+                instruction,
+                signature,
+                expected,
+                actual,
+            },
+            Self::Return { block } => LirCallContractError::ReturnValueCountMismatch {
+                block,
+                expected,
+                actual,
+            },
+        }
+    }
+
+    fn type_error(self, index: usize, expected: LirType, actual: LirType) -> LirCallContractError {
+        match self {
+            Self::Entry { .. } => LirCallContractError::EntryParameterTypeMismatch {
+                index,
+                expected,
+                actual,
+            },
+            Self::StaticArguments {
+                instruction,
+                callee,
+            } => LirCallContractError::StaticCallArgumentTypeMismatch {
+                instruction,
+                callee,
+                index,
+                expected,
+                actual,
+            },
+            Self::StaticResults {
+                instruction,
+                callee,
+            } => LirCallContractError::StaticCallResultTypeMismatch {
+                instruction,
+                callee,
+                index,
+                expected,
+                actual,
+            },
+            Self::IndirectArguments {
+                instruction,
+                signature,
+            } => LirCallContractError::IndirectCallArgumentTypeMismatch {
+                instruction,
+                signature,
+                index,
+                expected,
+                actual,
+            },
+            Self::IndirectResults {
+                instruction,
+                signature,
+            } => LirCallContractError::IndirectCallResultTypeMismatch {
+                instruction,
+                signature,
+                index,
+                expected,
+                actual,
+            },
+            Self::Return { block } => LirCallContractError::ReturnValueTypeMismatch {
+                block,
+                index,
+                expected,
+                actual,
+            },
+        }
+    }
+
+    fn representation_error(
+        self,
+        index: usize,
+        expected: RepresentationId,
+        actual: RepresentationId,
+    ) -> LirCallContractError {
+        match self {
+            Self::Entry { .. } => LirCallContractError::EntryParameterRepresentationMismatch {
+                index,
+                expected,
+                actual,
+            },
+            Self::StaticArguments {
+                instruction,
+                callee,
+            } => LirCallContractError::StaticCallArgumentRepresentationMismatch {
+                instruction,
+                callee,
+                index,
+                expected,
+                actual,
+            },
+            Self::StaticResults {
+                instruction,
+                callee,
+            } => LirCallContractError::StaticCallResultRepresentationMismatch {
+                instruction,
+                callee,
+                index,
+                expected,
+                actual,
+            },
+            Self::IndirectArguments {
+                instruction,
+                signature,
+            } => LirCallContractError::IndirectCallArgumentRepresentationMismatch {
+                instruction,
+                signature,
+                index,
+                expected,
+                actual,
+            },
+            Self::IndirectResults {
+                instruction,
+                signature,
+            } => LirCallContractError::IndirectCallResultRepresentationMismatch {
+                instruction,
+                signature,
+                index,
+                expected,
+                actual,
+            },
+            Self::Return { block } => LirCallContractError::ReturnValueRepresentationMismatch {
+                block,
+                index,
+                expected,
+                actual,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -444,6 +879,258 @@ struct FunctionValidationError {
 pub struct LirValidator;
 
 impl LirValidator {
+    fn validate_exact_slots(
+        func: &LirFunction,
+        actual_values: &[ValueId],
+        expected_slots: &[(LirType, RepresentationId)],
+        context: AbiSlotContext,
+    ) -> Result<()> {
+        if actual_values.len() != expected_slots.len() {
+            return Err(context
+                .count_error(expected_slots.len(), actual_values.len())
+                .into());
+        }
+        for (index, (&value, (expected_type, expected_representation))) in
+            actual_values.iter().zip(expected_slots.iter()).enumerate()
+        {
+            let actual = func
+                .values
+                .get(value)
+                .ok_or(LirStructuralError::MissingValue {
+                    context: "ABI slot",
+                    value,
+                })?;
+            if actual.lir_type != *expected_type {
+                return Err(context
+                    .type_error(index, expected_type.clone(), actual.lir_type.clone())
+                    .into());
+            }
+            if actual.representation != *expected_representation {
+                return Err(context
+                    .representation_error(index, *expected_representation, actual.representation)
+                    .into());
+            }
+        }
+        Ok(())
+    }
+
+    fn parameter_slots(abi: &crate::lir::types::AbiSignature) -> Vec<(LirType, RepresentationId)> {
+        abi.params
+            .iter()
+            .map(|slot| (slot.ty.clone(), slot.representation))
+            .collect()
+    }
+
+    fn result_slots(abi: &crate::lir::types::AbiSignature) -> Vec<(LirType, RepresentationId)> {
+        abi.returns
+            .iter()
+            .map(|slot| (slot.ty.clone(), slot.representation))
+            .collect()
+    }
+
+    fn validate_calling_convention(func: &LirFunction) -> Result<()> {
+        use crate::lir::function::LirCallingConvention;
+        use crate::lir::types::AbiParameterRole;
+
+        let hidden = func
+            .abi_signature
+            .params
+            .iter()
+            .enumerate()
+            .filter_map(|(index, parameter)| {
+                (parameter.role == AbiParameterRole::HiddenEnvironment).then_some(index)
+            })
+            .collect::<Vec<_>>();
+        match func.calling_convention {
+            LirCallingConvention::ClosureEntry => {
+                if hidden.is_empty() {
+                    return Err(LirCallContractError::MissingHiddenEnvironmentParameter.into());
+                }
+                if hidden.len() > 1 {
+                    return Err(LirCallContractError::DuplicateHiddenEnvironmentParameter {
+                        count: hidden.len(),
+                    }
+                    .into());
+                }
+                if hidden[0] != 0 {
+                    return Err(LirCallContractError::HiddenEnvironmentPositionMismatch {
+                        index: hidden[0],
+                    }
+                    .into());
+                }
+                if func.abi_signature.params[0].ty != LirType::EnvironmentRef {
+                    return Err(LirCallContractError::HiddenEnvironmentTypeMismatch {
+                        actual: func.abi_signature.params[0].ty.clone(),
+                    }
+                    .into());
+                }
+            }
+            LirCallingConvention::LoomInternal
+            | LirCallingConvention::RuntimeCallback
+            | LirCallingConvention::RuntimeImport => {
+                if !hidden.is_empty() {
+                    return Err(LirCallContractError::UnexpectedHiddenEnvironmentParameter {
+                        calling_convention: func.calling_convention,
+                    }
+                    .into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_entry_contract(func: &LirFunction, entry: BlockId) -> Result<()> {
+        Self::validate_calling_convention(func)?;
+        let entry_block = func
+            .blocks
+            .get(entry)
+            .ok_or(LirStructuralError::MissingEntryBlockTarget { block: entry })?;
+        let expected = Self::parameter_slots(&func.abi_signature);
+        Self::validate_exact_slots(
+            func,
+            &entry_block.params,
+            &expected,
+            AbiSlotContext::Entry { block: entry },
+        )
+    }
+
+    fn exact_callable_protocol(
+        module: &LirModule,
+        signature: AbiSignatureId,
+    ) -> Result<CallableEntrySignatureId> {
+        use crate::pcg::callable_signature::CallableSignatureState;
+
+        let protocols = module
+            .callable_signatures
+            .entries
+            .iter()
+            .filter_map(|(protocol, state)| match state {
+                CallableSignatureState::Resolved { abi, .. } if *abi == signature => Some(protocol),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let [protocol] = protocols.as_slice() else {
+            return if protocols.is_empty() {
+                Err(LirCallContractError::MissingCallableProtocol { signature }.into())
+            } else {
+                Err(LirCallContractError::AmbiguousCallableProtocol {
+                    signature,
+                    protocols,
+                }
+                .into())
+            };
+        };
+        let state = module
+            .callable_signatures
+            .entries
+            .get(*protocol)
+            .ok_or(LirCallContractError::MissingCallableProtocol { signature })?;
+        let CallableSignatureState::Resolved { semantic, abi } = state else {
+            return Err(LirCallContractError::MissingCallableProtocol { signature }.into());
+        };
+        if *abi != signature {
+            return Err(LirCallContractError::CallableProtocolAbiMismatch {
+                protocol: *protocol,
+                expected: signature,
+                actual: *abi,
+            }
+            .into());
+        }
+        if module
+            .callable_signatures
+            .objects
+            .get(semantic.domain)
+            .is_none()
+            || module
+                .callable_signatures
+                .objects
+                .get(semantic.codomain)
+                .is_none()
+            || module
+                .callable_signatures
+                .effects
+                .get(semantic.effects)
+                .is_none()
+        {
+            return Err(LirCallContractError::InvalidCallableProtocolReference {
+                protocol: *protocol,
+            }
+            .into());
+        }
+        Ok(*protocol)
+    }
+
+    fn validate_function_ref(
+        module: &LirModule,
+        func: &LirFunction,
+        instruction_id: InstId,
+        instruction: &crate::lir::inst::InstructionData,
+        target: LirFunctionId,
+    ) -> Result<()> {
+        let target_function = module.functions.get(target).ok_or(
+            LirCallContractError::MissingFunctionReferenceTarget {
+                instruction: instruction_id,
+                target,
+            },
+        )?;
+        if instruction.results.len() != 1 {
+            return Err(LirCallContractError::InvalidFunctionReferenceResultCount {
+                instruction: instruction_id,
+                actual: instruction.results.len(),
+            }
+            .into());
+        }
+        let result = instruction.results[0];
+        let result = func
+            .values
+            .get(result)
+            .ok_or(LirStructuralError::MissingValue {
+                context: "FunctionRef result",
+                value: result,
+            })?;
+        if result.lir_type != LirType::FunctionRef {
+            return Err(LirCallContractError::InvalidFunctionReferenceType {
+                instruction: instruction_id,
+                actual: result.lir_type.clone(),
+            }
+            .into());
+        }
+        if result.representation != module.representations.builtins.function_ref {
+            return Err(
+                LirCallContractError::InvalidFunctionReferenceRepresentation {
+                    instruction: instruction_id,
+                    expected: module.representations.builtins.function_ref,
+                    actual: result.representation,
+                }
+                .into(),
+            );
+        }
+        if let Some(definition) = target_function.source_def_id()
+            && let Some(protocol) = module.callable_signatures.by_definition[definition]
+        {
+            let abi = module.callable_signatures.abi(protocol).map_err(|_| {
+                LirCallContractError::FunctionReferenceProtocolMismatch {
+                    instruction: instruction_id,
+                    protocol,
+                }
+            })?;
+            let declared = module.abi_signatures.get(abi).ok_or(
+                LirCallContractError::FunctionReferenceProtocolMismatch {
+                    instruction: instruction_id,
+                    protocol,
+                },
+            )?;
+            if declared != &target_function.abi_signature {
+                return Err(LirCallContractError::FunctionReferenceProtocolMismatch {
+                    instruction: instruction_id,
+                    protocol,
+                }
+                .into());
+            }
+        }
+        Ok(())
+    }
+
     fn validate_edge(
         func: &LirFunction,
         target: BlockId,
@@ -1490,6 +2177,8 @@ impl LirValidator {
             }
         }
 
+        Self::validate_entry_contract(func, entry)?;
+
         for (inst_id, _) in func.instructions.iter() {
             if !instruction_owners.contains_key(&inst_id) {
                 return Err(LirStructuralError::OrphanInstruction {
@@ -1552,7 +2241,7 @@ impl LirValidator {
                     .into());
                 }
             }
-            Self::validate_instruction_representations(module, func, inst)?;
+            Self::validate_instruction_representations(module, func, inst_id, inst)?;
         }
 
         for (value_id, value) in func.values.iter() {
@@ -1609,66 +2298,12 @@ impl LirValidator {
                 Self::validate_terminator_operands(func, &term.operation)?;
                 match &term.operation {
                     crate::lir::inst::Terminator::Return { values } => {
-                        if values.len() != func.abi_signature.returns.len() {
-                            return Err(anyhow!(
-                                "Block {} return arity {} does not match function ABI {}",
-                                block_id.as_u32(),
-                                values.len(),
-                                func.abi_signature.returns.len()
-                            ));
-                        }
-                        for (index, (&value, expected)) in values
-                            .iter()
-                            .zip(func.abi_signature.returns.iter())
-                            .enumerate()
-                        {
-                            let value_data = func.values.get(value).ok_or_else(|| {
-                                LirStructuralError::MissingValue {
-                                    context: "Return operand",
-                                    value,
-                                }
-                            })?;
-                            let found = &value_data.lir_type;
-                            if found != &expected.ty {
-                                return Err(anyhow!(
-                                    "Block {} return component {} has type {:?}, expected {:?}",
-                                    block_id.as_u32(),
-                                    index,
-                                    found,
-                                    expected.ty
-                                ));
-                            }
-                            let found_representation = value_data.representation;
-                            let found_schema = module
-                                .representations
-                                .get(found_representation)
-                                .ok_or_else(|| LirStructuralError::MissingRepresentation {
-                                    context: "Return operand",
-                                    representation: found_representation,
-                                })?
-                                .kind
-                                .dictionary_schema();
-                            let expected_schema = module
-                                .representations
-                                .get(expected.representation)
-                                .ok_or_else(|| LirStructuralError::MissingRepresentation {
-                                    context: "Return ABI",
-                                    representation: expected.representation,
-                                })?
-                                .kind
-                                .dictionary_schema();
-                            if found_schema != expected_schema
-                                && (found_schema.is_some() || expected_schema.is_some())
-                            {
-                                return Err(anyhow!(
-                                    "Block {} return component {} has dictionary representation {:?}, expected {:?}",
-                                    block_id.as_u32(),
-                                    index,
-                                    found_representation,
-                                    expected.representation
-                                ));
-                            }
-                        }
+                        Self::validate_exact_slots(
+                            func,
+                            values,
+                            &Self::result_slots(&func.abi_signature),
+                            AbiSlotContext::Return { block: block_id },
+                        )?;
                     }
                     crate::lir::inst::Terminator::Jump { target, args } => {
                         Self::validate_edge(func, *target, args, LirCfgEdge::Jump)?;
@@ -1736,6 +2371,7 @@ impl LirValidator {
     fn validate_instruction_representations(
         module: &LirModule,
         func: &LirFunction,
+        instruction_id: InstId,
         instruction: &crate::lir::inst::InstructionData,
     ) -> Result<()> {
         use crate::lir::inst::Instruction;
@@ -1815,72 +2451,120 @@ impl LirValidator {
                     }
                 }
             }
+            Instruction::FunctionRef { function } => {
+                Self::validate_function_ref(module, func, instruction_id, instruction, *function)?;
+            }
             Instruction::CallStatic { function, args } => {
-                let callee = module
-                    .functions
-                    .get(*function)
-                    .ok_or_else(|| anyhow!("static call target is missing"))?;
-                Self::validate_call_representations(
-                    module,
+                let callee = module.functions.get(*function).ok_or(
+                    LirCallContractError::MissingStaticCallee {
+                        instruction: instruction_id,
+                        callee: *function,
+                    },
+                )?;
+                Self::validate_calling_convention(callee)?;
+                Self::validate_exact_slots(
                     func,
                     args,
+                    &Self::parameter_slots(&callee.abi_signature),
+                    AbiSlotContext::StaticArguments {
+                        instruction: instruction_id,
+                        callee: *function,
+                    },
+                )?;
+                Self::validate_exact_slots(
+                    func,
                     &instruction.results,
-                    &callee.abi_signature,
+                    &Self::result_slots(&callee.abi_signature),
+                    AbiSlotContext::StaticResults {
+                        instruction: instruction_id,
+                        callee: *function,
+                    },
                 )?;
             }
             Instruction::CallIndirect {
+                callee,
                 signature,
                 arguments,
-                ..
             } => {
-                let abi = module
-                    .abi_signatures
-                    .get(*signature)
-                    .ok_or_else(|| anyhow!("indirect call signature is missing"))?;
-                Self::validate_call_representations(
-                    module,
+                let callee_data =
+                    func.values
+                        .get(*callee)
+                        .ok_or(LirStructuralError::MissingValue {
+                            context: "indirect callee",
+                            value: *callee,
+                        })?;
+                if callee_data.lir_type != LirType::FunctionRef {
+                    return Err(LirCallContractError::IndirectCalleeTypeMismatch {
+                        instruction: instruction_id,
+                        actual: callee_data.lir_type.clone(),
+                    }
+                    .into());
+                }
+                if callee_data.representation != module.representations.builtins.function_ref {
+                    return Err(LirCallContractError::IndirectCalleeRepresentationMismatch {
+                        instruction: instruction_id,
+                        expected: module.representations.builtins.function_ref,
+                        actual: callee_data.representation,
+                    }
+                    .into());
+                }
+                let abi = module.abi_signatures.get(*signature).ok_or(
+                    LirCallContractError::MissingIndirectAbi {
+                        instruction: instruction_id,
+                        signature: *signature,
+                    },
+                )?;
+                Self::exact_callable_protocol(module, *signature)?;
+                let hidden = abi
+                    .params
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, parameter)| {
+                        (parameter.role == crate::lir::types::AbiParameterRole::HiddenEnvironment)
+                            .then_some(index)
+                    })
+                    .collect::<Vec<_>>();
+                if hidden.is_empty() {
+                    return Err(LirCallContractError::MissingHiddenEnvironmentParameter.into());
+                }
+                if hidden.len() > 1 {
+                    return Err(LirCallContractError::DuplicateHiddenEnvironmentParameter {
+                        count: hidden.len(),
+                    }
+                    .into());
+                }
+                if hidden[0] != 0 {
+                    return Err(LirCallContractError::HiddenEnvironmentPositionMismatch {
+                        index: hidden[0],
+                    }
+                    .into());
+                }
+                if abi.params[0].ty != LirType::EnvironmentRef {
+                    return Err(LirCallContractError::HiddenEnvironmentTypeMismatch {
+                        actual: abi.params[0].ty.clone(),
+                    }
+                    .into());
+                }
+                Self::validate_exact_slots(
                     func,
                     arguments,
+                    &Self::parameter_slots(abi),
+                    AbiSlotContext::IndirectArguments {
+                        instruction: instruction_id,
+                        signature: *signature,
+                    },
+                )?;
+                Self::validate_exact_slots(
+                    func,
                     &instruction.results,
-                    abi,
+                    &Self::result_slots(abi),
+                    AbiSlotContext::IndirectResults {
+                        instruction: instruction_id,
+                        signature: *signature,
+                    },
                 )?;
             }
             _ => {}
-        }
-        Ok(())
-    }
-
-    fn validate_call_representations(
-        module: &LirModule,
-        func: &LirFunction,
-        arguments: &[crate::lir::ids::ValueId],
-        results: &[crate::lir::ids::ValueId],
-        abi: &crate::lir::types::AbiSignature,
-    ) -> Result<()> {
-        if arguments.len() != abi.params.len() || results.len() != abi.returns.len() {
-            return Err(anyhow!("call arity disagrees with ABI"));
-        }
-        for (&value, parameter) in arguments.iter().zip(&abi.params) {
-            let actual = module.representations.entries[func.values[value].representation]
-                .kind
-                .dictionary_schema();
-            let expected = module.representations.entries[parameter.representation]
-                .kind
-                .dictionary_schema();
-            if actual != expected && (actual.is_some() || expected.is_some()) {
-                return Err(anyhow!("call argument representation disagrees with ABI"));
-            }
-        }
-        for (&value, result) in results.iter().zip(&abi.returns) {
-            let actual = module.representations.entries[func.values[value].representation]
-                .kind
-                .dictionary_schema();
-            let expected = module.representations.entries[result.representation]
-                .kind
-                .dictionary_schema();
-            if actual != expected && (actual.is_some() || expected.is_some()) {
-                return Err(anyhow!("call result representation disagrees with ABI"));
-            }
         }
         Ok(())
     }
@@ -1962,6 +2646,16 @@ mod tests {
 
     fn add_parameter(func: &mut LirFunction, block: BlockId, lir_type: LirType) -> ValueId {
         let index = func.blocks[block].params.len() as u16;
+        if func.entry_block == Some(block) {
+            func.abi_signature
+                .params
+                .push(crate::lir::types::AbiParameter {
+                    ty: lir_type.clone(),
+                    representation: RepresentationId::from_u32(1),
+                    role: crate::lir::types::AbiParameterRole::User,
+                    ownership: crate::lir::types::ParameterOwnership::Trivial,
+                });
+        }
         let value = func.values.push(ValueData {
             representation: RepresentationId::from_u32(1),
             lir_type,
@@ -2001,6 +2695,921 @@ mod tests {
         func.instructions[instruction].results.push(value);
         func.blocks[block].instructions.push(instruction);
         (instruction, value)
+    }
+
+    fn append_typed_instruction(
+        func: &mut LirFunction,
+        block: BlockId,
+        operation: Instruction,
+        results: &[(RepresentationId, LirType)],
+    ) -> (InstId, smallvec::SmallVec<[ValueId; 2]>) {
+        let mut builder = crate::lir::builder::LirFunctionBuilder::new(func);
+        let representations = results
+            .iter()
+            .map(|(representation, _)| *representation)
+            .collect::<Vec<_>>();
+        let types = results.iter().map(|(_, ty)| ty.clone()).collect::<Vec<_>>();
+        let values = builder.append_instruction(
+            block,
+            operation,
+            &representations,
+            &types,
+            SourceAnchor::default(),
+        );
+        let instruction = match builder.function().values[values[0]].definition {
+            ValueDefinition::InstructionResult { instruction, .. } => instruction,
+            _ => unreachable!("test helper emits ordinary instruction results"),
+        };
+        (instruction, values)
+    }
+
+    fn append_abi_parameter(
+        func: &mut LirFunction,
+        block: BlockId,
+        parameter: crate::lir::types::AbiParameter,
+    ) -> ValueId {
+        func.abi_signature.params.push(parameter.clone());
+        let mut builder = crate::lir::builder::LirFunctionBuilder::new(func);
+        builder.append_block_parameter(
+            block,
+            parameter.representation,
+            parameter.ty,
+            SourceAnchor::default(),
+        )
+    }
+
+    fn append_extra_result(
+        func: &mut LirFunction,
+        instruction: InstId,
+        representation: RepresentationId,
+        lir_type: LirType,
+    ) -> ValueId {
+        let index = func.instructions[instruction].results.len() as u16;
+        let value = func.values.push(ValueData {
+            representation,
+            lir_type,
+            ownership: ValueOwnership::Trivial,
+            ownership_atom: Default::default(),
+            environment_origin: None,
+            definition: ValueDefinition::InstructionResult { instruction, index },
+            provenance: SourceAnchor::default(),
+        });
+        func.instructions[instruction].results.push(value);
+        value
+    }
+
+    fn contract_error(module: &LirModule, function: LirFunctionId) -> anyhow::Error {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            LirValidator::validate_function_in_module(module, &module.functions[function])
+        }))
+        .expect("malformed call contract must not panic")
+        .expect_err("malformed call contract must fail closed")
+    }
+
+    struct IndirectFixture {
+        module: LirModule,
+        caller: LirFunctionId,
+        instruction: InstId,
+        callee_value: ValueId,
+        environment_value: ValueId,
+        user_value: ValueId,
+        result_value: ValueId,
+        signature: AbiSignatureId,
+        protocol: CallableEntrySignatureId,
+    }
+
+    fn indirect_fixture() -> IndirectFixture {
+        use crate::lir::types::{
+            AbiParameter, AbiParameterRole, AbiResult, ParameterOwnership, ResultOwnership,
+        };
+        use crate::pcg::callable_signature::{
+            CallableEntrySignature, OwnershipConvention, SemanticObject,
+        };
+
+        let mut module = LirModule::new();
+        let function_ref = module.representations.builtins.function_ref;
+        let environment = module.representations.builtins.borrowed_environment;
+        let i64_representation = module.representations.builtins.machine_i64;
+        let signature = module.abi_signatures.push(AbiSignature {
+            params: smallvec::smallvec![
+                AbiParameter {
+                    ty: LirType::EnvironmentRef,
+                    representation: environment,
+                    role: AbiParameterRole::HiddenEnvironment,
+                    ownership: ParameterOwnership::Borrowed,
+                },
+                AbiParameter {
+                    ty: LirType::I64,
+                    representation: i64_representation,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Trivial,
+                },
+            ],
+            returns: smallvec::smallvec![AbiResult {
+                ty: LirType::I64,
+                representation: i64_representation,
+                ownership: ResultOwnership::Trivial,
+            }],
+        });
+        let domain = module.callable_signatures.objects.push(SemanticObject::I64);
+        let codomain = module.callable_signatures.objects.push(SemanticObject::I64);
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain,
+            codomain,
+            parameter_ownership: OwnershipConvention::Trivial,
+            result_ownership: OwnershipConvention::Trivial,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module
+            .callable_signatures
+            .resolve(protocol, signature)
+            .unwrap();
+
+        let mut caller = create_empty_function();
+        caller.name = "indirect.contract".into();
+        caller.abi_signature.returns.push(AbiResult {
+            ty: LirType::I64,
+            representation: i64_representation,
+            ownership: ResultOwnership::Trivial,
+        });
+        let entry = caller.blocks.push(LirBlock::new());
+        caller.entry_block = Some(entry);
+        let callee_value = append_abi_parameter(
+            &mut caller,
+            entry,
+            AbiParameter {
+                ty: LirType::FunctionRef,
+                representation: function_ref,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Trivial,
+            },
+        );
+        let environment_value = append_abi_parameter(
+            &mut caller,
+            entry,
+            AbiParameter {
+                ty: LirType::EnvironmentRef,
+                representation: environment,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Borrowed,
+            },
+        );
+        let user_value = append_abi_parameter(
+            &mut caller,
+            entry,
+            AbiParameter {
+                ty: LirType::I64,
+                representation: i64_representation,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Trivial,
+            },
+        );
+        let (instruction, results) = append_typed_instruction(
+            &mut caller,
+            entry,
+            Instruction::CallIndirect {
+                callee: callee_value,
+                signature,
+                arguments: smallvec::smallvec![environment_value, user_value],
+            },
+            &[(i64_representation, LirType::I64)],
+        );
+        let result_value = results[0];
+        set_terminator(
+            &mut caller,
+            entry,
+            Terminator::Return {
+                values: smallvec::smallvec![result_value],
+            },
+        );
+        let caller = module.functions.push(caller);
+        IndirectFixture {
+            module,
+            caller,
+            instruction,
+            callee_value,
+            environment_value,
+            user_value,
+            result_value,
+            signature,
+            protocol,
+        }
+    }
+
+    struct StaticFixture {
+        module: LirModule,
+        caller: LirFunctionId,
+        callee: LirFunctionId,
+        instruction: InstId,
+        environment_value: ValueId,
+        user_value: ValueId,
+        result_value: ValueId,
+    }
+
+    fn static_fixture(include_function_ref: bool) -> StaticFixture {
+        use crate::lir::types::{
+            AbiParameter, AbiParameterRole, AbiResult, ParameterOwnership, ResultOwnership,
+        };
+        use crate::pcg::ids::{DefId, StructureId};
+
+        let mut module = LirModule::new();
+        let environment = module.representations.builtins.borrowed_environment;
+        let i64_representation = module.representations.builtins.machine_i64;
+        let callee_abi = AbiSignature {
+            params: smallvec::smallvec![
+                AbiParameter {
+                    ty: LirType::EnvironmentRef,
+                    representation: environment,
+                    role: AbiParameterRole::HiddenEnvironment,
+                    ownership: ParameterOwnership::Borrowed,
+                },
+                AbiParameter {
+                    ty: LirType::I64,
+                    representation: i64_representation,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Trivial,
+                },
+            ],
+            returns: smallvec::smallvec![AbiResult {
+                ty: LirType::I64,
+                representation: i64_representation,
+                ownership: ResultOwnership::Trivial,
+            }],
+        };
+        let mut callee = LirFunction::new_declared(
+            DefId::from_u32(0),
+            "static.contract.callee".into(),
+            ConcreteMorphismSignature {
+                source: StructureId::from_u32(0),
+                target: StructureId::from_u32(0),
+            },
+            callee_abi,
+            SourceAnchor::default(),
+        );
+        callee.mark_closure_helper(DefId::from_u32(0));
+        let callee_entry = callee.blocks.push(LirBlock::new());
+        callee.entry_block = Some(callee_entry);
+        let hidden = {
+            let parameter = callee.abi_signature.params[0].clone();
+            let mut builder = crate::lir::builder::LirFunctionBuilder::new(&mut callee);
+            builder.append_block_parameter(
+                callee_entry,
+                parameter.representation,
+                parameter.ty,
+                SourceAnchor::default(),
+            )
+        };
+        let returned = {
+            let parameter = callee.abi_signature.params[1].clone();
+            let mut builder = crate::lir::builder::LirFunctionBuilder::new(&mut callee);
+            builder.append_block_parameter(
+                callee_entry,
+                parameter.representation,
+                parameter.ty,
+                SourceAnchor::default(),
+            )
+        };
+        let _ = hidden;
+        set_terminator(
+            &mut callee,
+            callee_entry,
+            Terminator::Return {
+                values: smallvec::smallvec![returned],
+            },
+        );
+        let callee = module.functions.push(callee);
+
+        let mut caller = create_empty_function();
+        caller.name = "static.contract.caller".into();
+        caller.abi_signature.returns.push(AbiResult {
+            ty: LirType::I64,
+            representation: i64_representation,
+            ownership: ResultOwnership::Trivial,
+        });
+        let entry = caller.blocks.push(LirBlock::new());
+        caller.entry_block = Some(entry);
+        let environment_value = append_abi_parameter(
+            &mut caller,
+            entry,
+            AbiParameter {
+                ty: LirType::EnvironmentRef,
+                representation: environment,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Borrowed,
+            },
+        );
+        let user_value = append_abi_parameter(
+            &mut caller,
+            entry,
+            AbiParameter {
+                ty: LirType::I64,
+                representation: i64_representation,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Trivial,
+            },
+        );
+        if include_function_ref {
+            append_typed_instruction(
+                &mut caller,
+                entry,
+                Instruction::FunctionRef { function: callee },
+                &[(
+                    module.representations.builtins.function_ref,
+                    LirType::FunctionRef,
+                )],
+            );
+        }
+        let (instruction, results) = append_typed_instruction(
+            &mut caller,
+            entry,
+            Instruction::CallStatic {
+                function: callee,
+                args: smallvec::smallvec![environment_value, user_value],
+            },
+            &[(i64_representation, LirType::I64)],
+        );
+        let result_value = results[0];
+        set_terminator(
+            &mut caller,
+            entry,
+            Terminator::Return {
+                values: smallvec::smallvec![result_value],
+            },
+        );
+        let caller = module.functions.push(caller);
+        StaticFixture {
+            module,
+            caller,
+            callee,
+            instruction,
+            environment_value,
+            user_value,
+            result_value,
+        }
+    }
+
+    #[test]
+    fn exact_static_and_indirect_contract_fixtures_validate() {
+        let static_fixture = static_fixture(true);
+        LirValidator::validate_function_in_module(
+            &static_fixture.module,
+            &static_fixture.module.functions[static_fixture.caller],
+        )
+        .unwrap();
+        let indirect_fixture = indirect_fixture();
+        LirValidator::validate_function_in_module(
+            &indirect_fixture.module,
+            &indirect_fixture.module.functions[indirect_fixture.caller],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn entry_contract_rejects_count_type_and_representation_mismatches() {
+        let mut count = create_empty_function();
+        let entry = count.blocks.push(LirBlock::new());
+        count.entry_block = Some(entry);
+        let mut builder = crate::lir::builder::LirFunctionBuilder::new(&mut count);
+        builder.append_block_parameter(
+            entry,
+            RepresentationId::from_u32(1),
+            LirType::I64,
+            SourceAnchor::default(),
+        );
+        set_terminator(
+            &mut count,
+            entry,
+            Terminator::Return {
+                values: smallvec::smallvec![],
+            },
+        );
+        let error = structural_failure(&count);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::EntryParameterCountMismatch {
+                expected: 0,
+                actual: 1,
+                ..
+            })
+        ));
+
+        let mut ty = static_fixture(false);
+        ty.module.functions[ty.caller].values[ty.environment_value].lir_type = LirType::I64;
+        let error = contract_error(&ty.module, ty.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::EntryParameterTypeMismatch { index: 0, .. })
+        ));
+
+        let mut representation = static_fixture(false);
+        representation.module.functions[representation.caller].values
+            [representation.environment_value]
+            .representation = representation
+            .module
+            .representations
+            .builtins
+            .managed_environment;
+        let error = contract_error(&representation.module, representation.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::EntryParameterRepresentationMismatch { index: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn calling_convention_rejects_missing_misplaced_duplicate_and_unexpected_hidden_environment() {
+        use crate::lir::types::AbiParameterRole;
+
+        let mut missing = static_fixture(false);
+        missing.module.functions[missing.callee]
+            .abi_signature
+            .params[0]
+            .role = AbiParameterRole::User;
+        let error = contract_error(&missing.module, missing.callee);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::MissingHiddenEnvironmentParameter)
+        ));
+
+        let mut misplaced = static_fixture(false);
+        misplaced.module.functions[misplaced.callee]
+            .abi_signature
+            .params
+            .swap(0, 1);
+        let error = contract_error(&misplaced.module, misplaced.callee);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::HiddenEnvironmentPositionMismatch { index: 1 })
+        ));
+
+        let mut duplicate = static_fixture(false);
+        duplicate.module.functions[duplicate.callee]
+            .abi_signature
+            .params[1]
+            .role = AbiParameterRole::HiddenEnvironment;
+        let error = contract_error(&duplicate.module, duplicate.callee);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::DuplicateHiddenEnvironmentParameter { count: 2 })
+        ));
+
+        let mut unexpected = static_fixture(false);
+        unexpected.module.functions[unexpected.caller]
+            .abi_signature
+            .params[0]
+            .role = AbiParameterRole::HiddenEnvironment;
+        let error = contract_error(&unexpected.module, unexpected.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::UnexpectedHiddenEnvironmentParameter { .. })
+        ));
+    }
+
+    #[test]
+    fn function_ref_rejects_missing_target_result_count_type_and_representation() {
+        let function_ref_instruction = |fixture: &StaticFixture| {
+            fixture.module.functions[fixture.caller].blocks[fixture.module.functions
+                [fixture.caller]
+                .entry_block
+                .unwrap()]
+            .instructions[0]
+        };
+
+        let mut missing = static_fixture(true);
+        let instruction = function_ref_instruction(&missing);
+        missing.module.functions[missing.caller].instructions[instruction].operation =
+            Instruction::FunctionRef {
+                function: LirFunctionId::from_u32(99),
+            };
+        let error = contract_error(&missing.module, missing.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::MissingFunctionReferenceTarget { .. })
+        ));
+
+        let mut count = static_fixture(true);
+        let instruction = function_ref_instruction(&count);
+        count.module.functions[count.caller].instructions[instruction]
+            .results
+            .clear();
+        let error = contract_error(&count.module, count.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::InvalidFunctionReferenceResultCount { actual: 0, .. })
+        ));
+
+        let mut ty = static_fixture(true);
+        let instruction = function_ref_instruction(&ty);
+        let value = ty.module.functions[ty.caller].instructions[instruction].results[0];
+        ty.module.functions[ty.caller].values[value].lir_type = LirType::I64;
+        let error = contract_error(&ty.module, ty.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::InvalidFunctionReferenceType { .. })
+        ));
+
+        let mut representation = static_fixture(true);
+        let instruction = function_ref_instruction(&representation);
+        let value = representation.module.functions[representation.caller].instructions
+            [instruction]
+            .results[0];
+        representation.module.functions[representation.caller].values[value].representation =
+            representation.module.representations.builtins.machine_i64;
+        let error = contract_error(&representation.module, representation.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::InvalidFunctionReferenceRepresentation { .. })
+        ));
+    }
+
+    #[test]
+    fn static_call_rejects_missing_and_extra_arguments_and_results() {
+        let mut missing_callee = static_fixture(false);
+        missing_callee.module.functions[missing_callee.caller].instructions
+            [missing_callee.instruction]
+            .operation = Instruction::CallStatic {
+            function: LirFunctionId::from_u32(99),
+            args: smallvec::smallvec![missing_callee.environment_value, missing_callee.user_value],
+        };
+        let error = contract_error(&missing_callee.module, missing_callee.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::MissingStaticCallee { .. })
+        ));
+
+        let mut argument_count = static_fixture(false);
+        if let Instruction::CallStatic { args, .. } = &mut argument_count.module.functions
+            [argument_count.caller]
+            .instructions[argument_count.instruction]
+            .operation
+        {
+            args.pop();
+        }
+        let error = contract_error(&argument_count.module, argument_count.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::StaticCallArgumentCountMismatch { actual: 1, .. })
+        ));
+
+        let mut result_count = static_fixture(false);
+        let representation = result_count.module.representations.builtins.machine_i64;
+        append_extra_result(
+            &mut result_count.module.functions[result_count.caller],
+            result_count.instruction,
+            representation,
+            LirType::I64,
+        );
+        let error = contract_error(&result_count.module, result_count.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::StaticCallResultCountMismatch { actual: 2, .. })
+        ));
+    }
+
+    #[test]
+    fn static_call_rejects_exact_type_and_representation_mismatches() {
+        let mut argument_type = static_fixture(false);
+        argument_type.module.functions[argument_type.caller].values[argument_type.user_value]
+            .lir_type = LirType::Bool;
+        argument_type.module.functions[argument_type.caller]
+            .abi_signature
+            .params[1]
+            .ty = LirType::Bool;
+        let error = contract_error(&argument_type.module, argument_type.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::StaticCallArgumentTypeMismatch { index: 1, .. })
+        ));
+
+        let mut argument_representation = static_fixture(false);
+        argument_representation.module.functions[argument_representation.caller].values
+            [argument_representation.user_value]
+            .representation = argument_representation
+            .module
+            .representations
+            .builtins
+            .boolean;
+        argument_representation.module.functions[argument_representation.caller]
+            .abi_signature
+            .params[1]
+            .representation = argument_representation
+            .module
+            .representations
+            .builtins
+            .boolean;
+        let error = contract_error(
+            &argument_representation.module,
+            argument_representation.caller,
+        );
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::StaticCallArgumentRepresentationMismatch { index: 1, .. })
+        ));
+
+        let mut result_type = static_fixture(false);
+        result_type.module.functions[result_type.caller].values[result_type.result_value]
+            .lir_type = LirType::Bool;
+        result_type.module.functions[result_type.caller]
+            .abi_signature
+            .returns[0]
+            .ty = LirType::Bool;
+        let error = contract_error(&result_type.module, result_type.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::StaticCallResultTypeMismatch { index: 0, .. })
+        ));
+
+        let mut result_representation = static_fixture(false);
+        result_representation.module.functions[result_representation.caller].values
+            [result_representation.result_value]
+            .representation = result_representation
+            .module
+            .representations
+            .builtins
+            .boolean;
+        result_representation.module.functions[result_representation.caller]
+            .abi_signature
+            .returns[0]
+            .representation = result_representation
+            .module
+            .representations
+            .builtins
+            .boolean;
+        let error = contract_error(&result_representation.module, result_representation.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::StaticCallResultRepresentationMismatch { index: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn indirect_call_requires_exact_abi_and_unique_callable_protocol() {
+        let mut missing_abi = indirect_fixture();
+        if let Instruction::CallIndirect { signature, .. } = &mut missing_abi.module.functions
+            [missing_abi.caller]
+            .instructions[missing_abi.instruction]
+            .operation
+        {
+            *signature = AbiSignatureId::from_u32(99);
+        }
+        let error = contract_error(&missing_abi.module, missing_abi.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::MissingIndirectAbi { .. })
+        ));
+
+        let mut missing_protocol = indirect_fixture();
+        let state =
+            missing_protocol.module.callable_signatures.entries[missing_protocol.protocol].clone();
+        let crate::pcg::callable_signature::CallableSignatureState::Resolved { semantic, .. } =
+            state
+        else {
+            unreachable!()
+        };
+        missing_protocol.module.callable_signatures.entries[missing_protocol.protocol] =
+            crate::pcg::callable_signature::CallableSignatureState::Declared { semantic };
+        let error = contract_error(&missing_protocol.module, missing_protocol.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::MissingCallableProtocol { .. })
+        ));
+
+        let mut ambiguous = indirect_fixture();
+        let semantic = ambiguous
+            .module
+            .callable_signatures
+            .semantic(ambiguous.protocol)
+            .unwrap()
+            .clone();
+        let duplicate = ambiguous.module.callable_signatures.declare(semantic);
+        ambiguous
+            .module
+            .callable_signatures
+            .resolve(duplicate, ambiguous.signature)
+            .unwrap();
+        let error = contract_error(&ambiguous.module, ambiguous.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::AmbiguousCallableProtocol { protocols, .. })
+                if protocols.len() == 2
+        ));
+    }
+
+    #[test]
+    fn indirect_call_requires_one_first_exact_hidden_environment_slot() {
+        use crate::lir::types::AbiParameterRole;
+
+        let mut missing = indirect_fixture();
+        missing.module.abi_signatures[missing.signature].params[0].role = AbiParameterRole::User;
+        let error = contract_error(&missing.module, missing.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::MissingHiddenEnvironmentParameter)
+        ));
+
+        let mut misplaced = indirect_fixture();
+        misplaced.module.abi_signatures[misplaced.signature].params[0].role =
+            AbiParameterRole::User;
+        misplaced.module.abi_signatures[misplaced.signature].params[1].role =
+            AbiParameterRole::HiddenEnvironment;
+        let error = contract_error(&misplaced.module, misplaced.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::HiddenEnvironmentPositionMismatch { index: 1 })
+        ));
+
+        let mut duplicate = indirect_fixture();
+        duplicate.module.abi_signatures[duplicate.signature].params[1].role =
+            AbiParameterRole::HiddenEnvironment;
+        let error = contract_error(&duplicate.module, duplicate.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::DuplicateHiddenEnvironmentParameter { count: 2 })
+        ));
+
+        let exact = indirect_fixture();
+        assert_eq!(
+            exact.module.functions[exact.caller].values[exact.environment_value].representation,
+            exact.module.abi_signatures[exact.signature].params[0].representation
+        );
+    }
+
+    #[test]
+    fn indirect_call_rejects_callee_argument_and_result_shape_mismatches() {
+        let mut callee_type = indirect_fixture();
+        callee_type.module.functions[callee_type.caller].values[callee_type.callee_value]
+            .lir_type = LirType::I64;
+        callee_type.module.functions[callee_type.caller]
+            .abi_signature
+            .params[0]
+            .ty = LirType::I64;
+        let error = contract_error(&callee_type.module, callee_type.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::IndirectCalleeTypeMismatch { .. })
+        ));
+
+        let mut callee_representation = indirect_fixture();
+        callee_representation.module.functions[callee_representation.caller].values
+            [callee_representation.callee_value]
+            .representation = callee_representation
+            .module
+            .representations
+            .builtins
+            .machine_i64;
+        callee_representation.module.functions[callee_representation.caller]
+            .abi_signature
+            .params[0]
+            .representation = callee_representation
+            .module
+            .representations
+            .builtins
+            .machine_i64;
+        let error = contract_error(&callee_representation.module, callee_representation.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::IndirectCalleeRepresentationMismatch { .. })
+        ));
+
+        let mut argument_count = indirect_fixture();
+        if let Instruction::CallIndirect { arguments, .. } = &mut argument_count.module.functions
+            [argument_count.caller]
+            .instructions[argument_count.instruction]
+            .operation
+        {
+            arguments.pop();
+        }
+        let error = contract_error(&argument_count.module, argument_count.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::IndirectCallArgumentCountMismatch { actual: 1, .. })
+        ));
+
+        let mut result_count = indirect_fixture();
+        let representation = result_count.module.representations.builtins.machine_i64;
+        append_extra_result(
+            &mut result_count.module.functions[result_count.caller],
+            result_count.instruction,
+            representation,
+            LirType::I64,
+        );
+        let error = contract_error(&result_count.module, result_count.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::IndirectCallResultCountMismatch { actual: 2, .. })
+        ));
+    }
+
+    #[test]
+    fn indirect_call_rejects_exact_argument_and_result_mismatches() {
+        let mut argument_type = indirect_fixture();
+        argument_type.module.functions[argument_type.caller].values[argument_type.user_value]
+            .lir_type = LirType::Bool;
+        argument_type.module.functions[argument_type.caller]
+            .abi_signature
+            .params[2]
+            .ty = LirType::Bool;
+        let error = contract_error(&argument_type.module, argument_type.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::IndirectCallArgumentTypeMismatch { index: 1, .. })
+        ));
+
+        let mut argument_representation = indirect_fixture();
+        argument_representation.module.functions[argument_representation.caller].values
+            [argument_representation.user_value]
+            .representation = argument_representation
+            .module
+            .representations
+            .builtins
+            .boolean;
+        argument_representation.module.functions[argument_representation.caller]
+            .abi_signature
+            .params[2]
+            .representation = argument_representation
+            .module
+            .representations
+            .builtins
+            .boolean;
+        let error = contract_error(
+            &argument_representation.module,
+            argument_representation.caller,
+        );
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::IndirectCallArgumentRepresentationMismatch { index: 1, .. })
+        ));
+
+        let mut result_type = indirect_fixture();
+        result_type.module.functions[result_type.caller].values[result_type.result_value]
+            .lir_type = LirType::Bool;
+        result_type.module.functions[result_type.caller]
+            .abi_signature
+            .returns[0]
+            .ty = LirType::Bool;
+        let error = contract_error(&result_type.module, result_type.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::IndirectCallResultTypeMismatch { index: 0, .. })
+        ));
+
+        let mut result_representation = indirect_fixture();
+        result_representation.module.functions[result_representation.caller].values
+            [result_representation.result_value]
+            .representation = result_representation
+            .module
+            .representations
+            .builtins
+            .boolean;
+        result_representation.module.functions[result_representation.caller]
+            .abi_signature
+            .returns[0]
+            .representation = result_representation
+            .module
+            .representations
+            .builtins
+            .boolean;
+        let error = contract_error(&result_representation.module, result_representation.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::IndirectCallResultRepresentationMismatch { index: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn return_contract_rejects_count_type_and_representation_mismatches() {
+        let mut count = static_fixture(false);
+        let entry = count.module.functions[count.caller].entry_block.unwrap();
+        count.module.functions[count.caller].blocks[entry].terminator = Some(TerminatorData {
+            operation: Terminator::Return {
+                values: smallvec::smallvec![],
+            },
+            provenance: SourceAnchor::default(),
+        });
+        let error = contract_error(&count.module, count.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::ReturnValueCountMismatch { actual: 0, .. })
+        ));
+
+        let mut ty = static_fixture(false);
+        ty.module.functions[ty.caller].abi_signature.returns[0].ty = LirType::Bool;
+        let error = contract_error(&ty.module, ty.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::ReturnValueTypeMismatch { index: 0, .. })
+        ));
+
+        let mut representation = static_fixture(false);
+        representation.module.functions[representation.caller]
+            .abi_signature
+            .returns[0]
+            .representation = representation.module.representations.builtins.boolean;
+        let error = contract_error(&representation.module, representation.caller);
+        assert!(matches!(
+            error.downcast_ref::<LirCallContractError>(),
+            Some(LirCallContractError::ReturnValueRepresentationMismatch { index: 0, .. })
+        ));
     }
 
     fn append_retain(func: &mut LirFunction, block: BlockId, source: ValueId) -> (InstId, ValueId) {
@@ -2144,19 +3753,7 @@ mod tests {
         let mut func = create_empty_function();
         let entry = func.blocks.push(LirBlock::new());
         func.entry_block = Some(entry);
-        let discriminant = func.values.push(ValueData {
-            representation: RepresentationId::from_u32(1),
-            lir_type: LirType::I64,
-            ownership: ValueOwnership::Trivial,
-            ownership_atom: Default::default(),
-            environment_origin: None,
-            definition: ValueDefinition::BlockParameter {
-                block: entry,
-                index: 0,
-            },
-            provenance: SourceAnchor::default(),
-        });
-        func.blocks[entry].params.push(discriminant);
+        let discriminant = add_parameter(&mut func, entry, LirType::I64);
         func.blocks[entry].terminator = Some(TerminatorData {
             operation: Terminator::Switch {
                 discriminant,
@@ -2187,32 +3784,8 @@ mod tests {
         let entry = func.blocks.push(LirBlock::new());
         let target = add_return_block(&mut func);
         func.entry_block = Some(entry);
-        let discriminant = func.values.push(ValueData {
-            representation: RepresentationId::from_u32(1),
-            lir_type: LirType::I64,
-            ownership: ValueOwnership::Trivial,
-            ownership_atom: Default::default(),
-            environment_origin: None,
-            definition: ValueDefinition::BlockParameter {
-                block: entry,
-                index: 0,
-            },
-            provenance: SourceAnchor::default(),
-        });
-        let target_parameter = func.values.push(ValueData {
-            representation: RepresentationId::from_u32(1),
-            lir_type: LirType::I64,
-            ownership: ValueOwnership::Trivial,
-            ownership_atom: Default::default(),
-            environment_origin: None,
-            definition: ValueDefinition::BlockParameter {
-                block: target,
-                index: 0,
-            },
-            provenance: SourceAnchor::default(),
-        });
-        func.blocks[entry].params.push(discriminant);
-        func.blocks[target].params.push(target_parameter);
+        let discriminant = add_parameter(&mut func, entry, LirType::I64);
+        add_parameter(&mut func, target, LirType::I64);
         func.blocks[entry].terminator = Some(TerminatorData {
             operation: Terminator::Switch {
                 discriminant,
@@ -2244,19 +3817,7 @@ mod tests {
         let mut func = create_empty_function();
         let entry = func.blocks.push(LirBlock::new());
         func.entry_block = Some(entry);
-        let discriminant = func.values.push(ValueData {
-            representation: RepresentationId::from_u32(1),
-            lir_type: LirType::I64,
-            ownership: ValueOwnership::Trivial,
-            ownership_atom: Default::default(),
-            environment_origin: None,
-            definition: ValueDefinition::BlockParameter {
-                block: entry,
-                index: 0,
-            },
-            provenance: SourceAnchor::default(),
-        });
-        func.blocks[entry].params.push(discriminant);
+        let discriminant = add_parameter(&mut func, entry, LirType::I64);
         func.blocks[entry].terminator = Some(TerminatorData {
             operation: Terminator::Switch {
                 discriminant,

@@ -91,8 +91,9 @@ function %closure_21(AbiParameter { ty: EnvironmentRef, representation: repr5, r
 block0(%val0, %val1):
     %val2 = load_capture %val0, 2
     %val3 = load_capture %val2, 0
-    %val4 = call_indirect %val3 sig(4) args(%val2, %val1)
-    return %val4
+    %val4 = borrow_projection %val2
+    %val5 = call_indirect %val3 sig(4) args(%val4, %val1)
+    return %val5
 
 }
 
@@ -121,13 +122,16 @@ block0(%val0, %val1):
     %val3 = call %func2()
     %val4 = load_capture %val0, 2
     %val5 = load_capture %val3, 0
-    %val6 = call_indirect %val5 sig(3) args(%val3, %val4)
-    %val7 = load_capture %val2, 0
-    %val8 = call_indirect %val7 sig(5) args(%val2, %val6)
-    %val9 = load_capture %val8, 0
-    %val10 = call_indirect %val9 sig(4) args(%val8, %val1)
-    release %val8
-    return %val10
+    %val6 = borrow_projection %val3
+    %val7 = call_indirect %val5 sig(3) args(%val6, %val4)
+    %val8 = load_capture %val2, 0
+    %val9 = borrow_projection %val2
+    %val10 = call_indirect %val8 sig(5) args(%val9, %val7)
+    %val11 = load_capture %val10, 0
+    %val12 = borrow_projection %val10
+    %val13 = call_indirect %val11 sig(4) args(%val12, %val1)
+    release %val10
+    return %val13
 
 }
 

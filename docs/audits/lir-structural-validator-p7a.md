@@ -142,3 +142,11 @@ to be entry-reachable, every same-block operand to follow its definition, and
 every cross-block definition to dominate its use. Edge arguments are checked
 at predecessor terminators and loop-carried values use explicit block
 parameters. See `docs/audits/lir-ssa-dominance-validator-p7b1.md`.
+
+## Later history: P7B.2A
+
+P7B.2A extends checked call and return references beyond ID-domain safety.
+Function entries, function references, static calls, indirect calls, and
+returns now match authoritative ABI slots exactly by count, order, type, and
+representation. Indirect calls additionally require unique callable-protocol
+authority. See `docs/audits/lir-call-return-contracts-p7b2a.md`.

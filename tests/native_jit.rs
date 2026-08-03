@@ -4890,7 +4890,7 @@ fn runtime_equality_dictionary_module() -> (
     let i64_representation = module.representations.builtins.machine_i64;
     let bool_representation = module.representations.builtins.boolean;
     let function_representation = module.representations.builtins.function_ref;
-    let environment_representation = module.representations.builtins.static_environment;
+    let environment_representation = module.representations.builtins.borrowed_environment;
     let provenance = SourceAnchor::default();
 
     let equality_abi = AbiSignature {
@@ -5399,7 +5399,7 @@ fn dictionary_schema_authority_rejects_cross_schema_call_and_join() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("call argument representation disagrees with ABI"),
+        error.contains("static call") && error.contains("representation"),
         "{error}"
     );
 
@@ -5730,6 +5730,7 @@ fn stack_dictionary_is_published_dispatched_destroyed_and_ended_once() {
     let bool_representation = module.representations.builtins.boolean;
     let function_representation = module.representations.builtins.function_ref;
     let environment_representation = module.representations.builtins.managed_environment;
+    let borrowed_environment_representation = module.representations.builtins.borrowed_environment;
     let dictionary_representation = managed_dictionary_representation(&module, schema);
     let mut function = LirFunction::new_declared(
         definition,
@@ -5857,7 +5858,7 @@ fn stack_dictionary_is_published_dispatched_destroyed_and_ended_once() {
                 method: 0,
                 guarantee: DictionaryMemoryGuarantee::LocallyImmutable,
             },
-            &[function_representation, environment_representation],
+            &[function_representation, borrowed_environment_representation],
             &[LirType::FunctionRef, LirType::EnvironmentRef],
             provenance.clone(),
         );
@@ -6169,6 +6170,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
     let i64_representation = module.representations.builtins.machine_i64;
     let function_representation = module.representations.builtins.function_ref;
     let environment_representation = module.representations.builtins.managed_environment;
+    let borrowed_environment_representation = module.representations.builtins.borrowed_environment;
     let dictionary_representation = managed_dictionary_representation(&module, schema);
     let definition = DefId::from_u32(52);
     let slot = StackDictionarySlot::from_u32(0);
@@ -6469,7 +6471,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
                 method: 0,
                 guarantee: DictionaryMemoryGuarantee::LocallyImmutable,
             },
-            &[function_representation, environment_representation],
+            &[function_representation, borrowed_environment_representation],
             &[LirType::FunctionRef, LirType::EnvironmentRef],
             provenance.clone(),
         );
@@ -6580,7 +6582,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
 
 #[test]
 fn runtime_dictionary_method_cannot_escape_its_borrow_without_promotion() {
-    let (mut module, _, dynamic_caller) = runtime_equality_dictionary_module();
+    let (mut module, wrapper, dynamic_caller) = runtime_equality_dictionary_module();
     let method_environment = module.functions[dynamic_caller]
         .instructions
         .values()
@@ -6592,11 +6594,14 @@ fn runtime_dictionary_method_cannot_escape_its_borrow_without_promotion() {
             .then_some(instruction.results[1])
         })
         .unwrap();
-    module.functions[dynamic_caller].abi_signature.returns = smallvec::smallvec![AbiResult {
+    let borrowed_environment = module.representations.builtins.borrowed_environment;
+    let escaped_result = AbiResult {
         ty: LirType::EnvironmentRef,
-        representation: module.representations.builtins.static_environment,
+        representation: borrowed_environment,
         ownership: ResultOwnership::Produced,
-    }];
+    };
+    module.functions[dynamic_caller].abi_signature.returns =
+        smallvec::smallvec![escaped_result.clone()];
     let entry = module.functions[dynamic_caller].entry_block.unwrap();
     module.functions[dynamic_caller].blocks[entry]
         .terminator
@@ -6605,6 +6610,17 @@ fn runtime_dictionary_method_cannot_escape_its_borrow_without_promotion() {
         .operation = Loom::lir::inst::Terminator::Return {
         values: smallvec::smallvec![method_environment],
     };
+    module.functions[wrapper].abi_signature.returns = smallvec::smallvec![escaped_result];
+    let wrapper_result = module.functions[wrapper]
+        .instructions
+        .values()
+        .find_map(|instruction| {
+            matches!(instruction.operation, Instruction::CallStatic { .. })
+                .then_some(instruction.results[0])
+        })
+        .unwrap();
+    module.functions[wrapper].values[wrapper_result].lir_type = LirType::EnvironmentRef;
+    module.functions[wrapper].values[wrapper_result].representation = borrowed_environment;
     let error = OwnershipValidatedLirModule::validate(module)
         .err()
         .expect("a borrowed method environment cannot become a produced result");
@@ -6646,6 +6662,7 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
     let bool_representation = module.representations.builtins.boolean;
     let function_representation = module.representations.builtins.function_ref;
     let environment_representation = module.representations.builtins.managed_environment;
+    let borrowed_environment_representation = module.representations.builtins.borrowed_environment;
     let dictionary_representation = managed_dictionary_representation(&module, schema);
     let definition = DefId::from_u32(53);
     let mut wrapper = LirFunction::new_declared(
@@ -6681,6 +6698,7 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
     let inner;
     let outer;
     let promoted;
+    let promoted_borrow;
     let shared_alias;
     let second_outer;
     {
@@ -6840,6 +6858,20 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
             },
         );
         builder.set_environment_origin(promoted, Some(NativeEnvironmentOrigin::RcHeap));
+        promoted_borrow = builder.append_instruction(
+            entry,
+            Instruction::BorrowProjection { value: promoted },
+            &[borrowed_environment_representation],
+            &[LirType::EnvironmentRef],
+            provenance.clone(),
+        )[0];
+        builder.set_value_ownership(
+            promoted_borrow,
+            ValueOwnership::Borrowed {
+                source: Loom::lir::types::BorrowSource::Projection,
+            },
+        );
+        builder.set_environment_origin(promoted_borrow, Some(NativeEnvironmentOrigin::RcHeap));
         shared_alias = builder.append_instruction(
             entry,
             Instruction::Retain { value: method[1] },
@@ -6920,7 +6952,7 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
             Instruction::CallIndirect {
                 callee: method[0],
                 signature: method_signature,
-                arguments: smallvec::smallvec![promoted, left, right],
+                arguments: smallvec::smallvec![promoted_borrow, left, right],
             },
             &[bool_representation],
             &[LirType::Bool],
@@ -6980,6 +7012,20 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
             Some(atom),
         );
     }
+    let promoted_atom = wrapper.values[promoted]
+        .ownership_atom
+        .expand()
+        .expect("promoted method must own its environment");
+    let projection_atom = wrapper
+        .ownership_provenance
+        .create_projection_borrowed_atom(
+            borrowed_environment_representation,
+            Loom::lir::provenance::BorrowRoot::OwnedAtom(promoted_atom),
+            None,
+            Loom::lir::ids::ValueBundleId::from_u32(0),
+            0,
+        );
+    wrapper.values[promoted_borrow].ownership_atom = Some(projection_atom).into();
     let wrapper = module.functions.push(wrapper);
     module.entry_point = Some(wrapper);
     Loom::compiler::ssa_lowerer::materialize_drop_glue(&mut module).unwrap();

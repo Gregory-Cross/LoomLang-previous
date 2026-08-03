@@ -3946,6 +3946,73 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
 
         let mut marshalled = input.values;
         for (index, expected_param) in abi.params.iter().enumerate() {
+            if expected_param.role != AbiParameterRole::HiddenEnvironment {
+                continue;
+            }
+            let source = marshalled[index];
+            let source_data = &self.builder.function().values[source];
+            if source_data.representation == expected_param.representation {
+                continue;
+            }
+            let environment_origin = source_data.environment_origin;
+            let source_atom = source_data.ownership_atom.expand();
+            let projected_atom = source_atom.map(|atom| {
+                let origin = self.builder.function().ownership_provenance.atoms[atom].origin;
+                let provenance = &mut self.builder.function_mut().ownership_provenance;
+                match origin {
+                    OwnershipAtomOrigin::ImmortalStatic => {
+                        provenance.create_static_atom(expected_param.representation)
+                    }
+                    OwnershipAtomOrigin::Owned { .. } => provenance
+                        .create_projection_borrowed_atom(
+                            expected_param.representation,
+                            BorrowRoot::OwnedAtom(atom),
+                            None,
+                            input.id,
+                            index as u16,
+                        ),
+                    OwnershipAtomOrigin::Borrowed { region } => {
+                        let inherited = provenance.regions[region].root;
+                        provenance.create_projection_borrowed_atom(
+                            expected_param.representation,
+                            inherited,
+                            Some(region),
+                            input.id,
+                            index as u16,
+                        )
+                    }
+                }
+            });
+            let projected = self.builder.append_instruction(
+                block,
+                Instruction::BorrowProjection { value: source },
+                &[expected_param.representation],
+                &[expected_param.ty],
+                provenance.clone(),
+            )[0];
+            let projected_ownership = projected_atom
+                .map(
+                    |atom| match self.builder.function().ownership_provenance.atoms[atom].origin {
+                        OwnershipAtomOrigin::ImmortalStatic => ValueOwnership::Static,
+                        OwnershipAtomOrigin::Borrowed { .. } => ValueOwnership::Borrowed {
+                            source: BorrowSource::Projection,
+                        },
+                        OwnershipAtomOrigin::Owned { .. } => {
+                            unreachable!("hidden-environment projection cannot create an owner")
+                        }
+                    },
+                )
+                .unwrap_or(ValueOwnership::Borrowed {
+                    source: BorrowSource::Projection,
+                });
+            self.builder
+                .set_value_ownership(projected, projected_ownership);
+            self.builder
+                .set_environment_origin(projected, environment_origin);
+            self.builder.function_mut().values[projected].ownership_atom = projected_atom.into();
+            marshalled[index] = projected;
+        }
+        for (index, expected_param) in abi.params.iter().enumerate() {
             if expected_param.ownership != ParameterOwnership::Consumed {
                 continue;
             }

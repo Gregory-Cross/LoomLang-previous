@@ -324,3 +324,61 @@ fn same_block_use_before_definition_is_rejected_at_public_lir_boundary() {
         }) if *definition == definition_instruction && *instruction == use_instruction
     ));
 }
+
+#[test]
+fn malformed_return_contract_is_rejected_without_panicking_at_public_lir_boundary() {
+    use Loom::compiler::lowering_plan::RepresentationId;
+    use Loom::lir::function::{LirBlock, LirFunction};
+    use Loom::lir::inst::{Terminator, TerminatorData};
+    use Loom::lir::module::LirModule;
+    use Loom::lir::types::{
+        AbiResult, AbiSignature, ConcreteMorphismSignature, LirType, ResultOwnership,
+    };
+    use Loom::lir::validator::{LirCallContractError, LirValidator};
+    use Loom::pcg::ids::{DefId, StructureId};
+
+    let representation = RepresentationId::from_u32(1);
+    let mut function = LirFunction::new_declared(
+        DefId::from_u32(0),
+        "malformed_return_contract".into(),
+        ConcreteMorphismSignature {
+            source: StructureId::from_u32(0),
+            target: StructureId::from_u32(0),
+        },
+        AbiSignature {
+            params: smallvec::SmallVec::new(),
+            returns: smallvec::smallvec![AbiResult {
+                ty: LirType::I64,
+                representation,
+                ownership: ResultOwnership::Trivial,
+            }],
+        },
+        SourceAnchor::default(),
+    );
+    let mut entry = LirBlock::new();
+    entry.terminator = Some(TerminatorData {
+        operation: Terminator::Return {
+            values: smallvec::SmallVec::new(),
+        },
+        provenance: SourceAnchor::default(),
+    });
+    function.entry_block = Some(function.blocks.push(entry));
+
+    let mut module = LirModule::new();
+    module.functions.push(function);
+
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        LirValidator::validate(&module)
+    }));
+    let error = outcome
+        .expect("public LIR validation must not panic")
+        .expect_err("return ABI mismatch must fail closed");
+    assert!(error.chain().any(|cause| matches!(
+        cause.downcast_ref::<LirCallContractError>(),
+        Some(LirCallContractError::ReturnValueCountMismatch {
+            expected: 1,
+            actual: 0,
+            ..
+        })
+    )));
+}

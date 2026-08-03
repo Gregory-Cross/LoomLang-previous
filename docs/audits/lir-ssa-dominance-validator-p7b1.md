@@ -192,3 +192,11 @@ after both P7B checkpoints are complete.
 | `cargo xtask spec-check manifest` | Passed |
 | `cargo fmt --all -- --check` | Passed |
 | `git diff --check` | Passed (only Git's expected LF-to-CRLF working-copy notices) |
+
+## Later history: P7B.2A
+
+P7B.2A builds on the reachability and dominance proof by requiring exact
+function-entry, `FunctionRef`, static-call, indirect-call, and return shape.
+Arity, `LirType`, and `RepresentationId` must agree slot-for-slot with the
+authoritative ABI, and indirect calls require one exact resolved callable
+protocol. See `docs/audits/lir-call-return-contracts-p7b2a.md`.

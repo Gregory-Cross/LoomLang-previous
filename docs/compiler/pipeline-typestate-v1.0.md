@@ -114,8 +114,23 @@ validate their invariants.
 ownership and target-bearing CFG-edge checks exact. P7B.1 additionally requires
 entry-rooted block reachability, same-block definition-before-use ordering, and
 cross-block SSA dominance, including predecessor-site validation of edge
-arguments. Call/return ownership conventions, ownership joins, validated-LIR
-construction authority, storage legalization, JIT/AOT compilation, and
-executable linking remain separate operations. P2B.3 must wait until P7B/P7C
-complete those contracts, so the canonical pipeline does not bless an
-incomplete downstream boundary.
+arguments. P7B.2A requires exact function-entry, static-call, indirect-call,
+function-reference, and return contracts, including exact `LirType` and
+`RepresentationId` slots plus unique indirect callable-protocol authority.
+
+Raw `LirModule` still requires these distinct boundaries before executable
+authority:
+
+```text
+structural and checked-ID validation
+entry-rooted reachability, ordering, and SSA dominance validation
+exact call and return contract validation
+ownership validation, including call/return and CFG joins
+storage legalization and backend legality
+```
+
+P7B.2A proves shape, not ownership. Ownership joins, validated-LIR construction
+authority, storage legalization, JIT/AOT compilation, and executable linking
+remain separate operations. P2B.3 must wait until P7B/P7C complete those
+contracts, so the canonical pipeline does not bless an incomplete downstream
+boundary.

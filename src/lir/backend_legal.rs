@@ -49,6 +49,7 @@ pub struct BackendLegalLirModule {
     pub physical_abi_signatures: PrimaryMap<AbiSignatureId, BackendAbiSignature>,
     pub function_ref_representation: RepresentationId,
     pub managed_environment_representation: RepresentationId,
+    pub borrowed_environment_representation: RepresentationId,
     pub entry_point: Option<LirFunctionId>,
 }
 
@@ -57,6 +58,7 @@ impl BackendLegalLirModule {
         selected_target: SelectedTarget,
         function_ref_representation: RepresentationId,
         managed_environment_representation: RepresentationId,
+        borrowed_environment_representation: RepresentationId,
     ) -> Self {
         Self {
             selected_target,
@@ -77,6 +79,7 @@ impl BackendLegalLirModule {
             physical_abi_signatures: PrimaryMap::new(),
             function_ref_representation,
             managed_environment_representation,
+            borrowed_environment_representation,
             entry_point: None,
         }
     }
@@ -1032,9 +1035,11 @@ impl BackendLegalValidator {
                     {
                         anyhow::ensure!(
                             active_stack_slots.contains(&slot),
-                            "published stack environment is used outside its slot lifetime"
+                            "published stack environment is used outside its slot lifetime by {:?}",
+                            instruction.operation
                         );
                         let permitted = match &instruction.operation {
+                            BackendInstruction::BorrowProjection { value } => *value == operand,
                             BackendInstruction::AssembleCallable { environment, .. } => {
                                 *environment == operand
                             }
