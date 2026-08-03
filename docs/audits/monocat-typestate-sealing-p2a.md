@@ -107,6 +107,13 @@ certified capability instead of impersonating final optimized and signed
 programs. See
 `docs/audits/monocat-proof-construction-authority-p2a2.md`.
 
+P2B.1 completes the classified-state boundary: `LowerableMonoCatModule` now has
+only immutable public inspection, and `SSALowerer::lower` consumes it into a
+private transaction before hidden-environment feedback can refine closure and
+ownership plans. The classified plan records provisional classifier truth;
+`LirModule` records lowering-finalized physical truth. See
+`docs/audits/classified-monocat-immutability-p2b1.md`.
+
 ## Public driver sequence
 
 `Linker::link_for_target` now executes the complete implemented order directly:

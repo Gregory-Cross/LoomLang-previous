@@ -143,6 +143,12 @@ P2B remains responsible for driver consolidation and classified-artifact
 immutability. P2A.2 deliberately leaves `LowerableMonoCatModule` fields and the
 current source-to-LIR driver sequence unchanged.
 
+**Later history:** P2B.1 subsequently made every classified-artifact field
+private and moved SSA's hidden-environment feedback mutation into an opaque,
+consumed lowering transaction. See
+`docs/audits/classified-monocat-immutability-p2b1.md`. Driver consolidation
+remains deferred to P2B.2.
+
 ## Validation
 
 The final matrix used

@@ -56,9 +56,9 @@ fn raw_empty_module_must_cross_each_implemented_phase_boundary() {
     let lowerable =
         Loom::compiler::representation_classifier::RepresentationClassifier::classify(signed)
             .unwrap();
-    assert_eq!(lowerable.selected_target, selected_target);
+    assert_eq!(lowerable.selected_target(), &selected_target);
     assert_eq!(
-        lowerable.optimization_reports.disposition(),
+        lowerable.optimization_reports().disposition(),
         Loom::compiler::categorical_egraph::EGraphOptimizationDisposition::DisabledPassThrough
     );
 }

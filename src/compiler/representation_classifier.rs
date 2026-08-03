@@ -436,26 +436,108 @@ fn validate_signing_artifact(
 
 #[derive(Clone)]
 pub struct LowerableMonoCatModule {
-    pub module: MonoCatModule,
-    pub selected_target: SelectedTarget,
-    pub optimization_reports: EGraphOptimizationReports,
-    pub closure_planning: ClosurePlanning,
-    pub binder_representations: BinderRepresentationTable,
-    pub ownership_planning: OwnershipPlanning,
-    pub representations: ValidatedRepresentationTable,
-    pub function_abis: SecondaryMap<DefId, Option<AbiSignature>>,
-    pub structure_representations: SecondaryMap<StructureId, Option<RepresentationId>>,
-    pub sums: SecondaryMap<StructureId, Option<MaterializedSumLayout>>,
-    pub semantic_representations: SecondaryMap<SemanticObjectId, Option<RepresentationId>>,
-    pub semantic_sums: SecondaryMap<SemanticObjectId, Option<MaterializedSumLayout>>,
-    pub materialized_sum_layouts: cranelift_entity::PrimaryMap<
+    module: MonoCatModule,
+    selected_target: SelectedTarget,
+    optimization_reports: EGraphOptimizationReports,
+    closure_planning: ClosurePlanning,
+    binder_representations: BinderRepresentationTable,
+    ownership_planning: OwnershipPlanning,
+    representations: ValidatedRepresentationTable,
+    function_abis: SecondaryMap<DefId, Option<AbiSignature>>,
+    structure_representations: SecondaryMap<StructureId, Option<RepresentationId>>,
+    sums: SecondaryMap<StructureId, Option<MaterializedSumLayout>>,
+    semantic_representations: SecondaryMap<SemanticObjectId, Option<RepresentationId>>,
+    semantic_sums: SecondaryMap<SemanticObjectId, Option<MaterializedSumLayout>>,
+    materialized_sum_layouts: cranelift_entity::PrimaryMap<
         crate::lir::ids::MaterializedSumLayoutId,
         MaterializedSumLayout,
     >,
-    pub sum_layout_by_structure:
+    sum_layout_by_structure:
         SecondaryMap<StructureId, Option<crate::lir::ids::MaterializedSumLayoutId>>,
-    pub sum_layout_by_semantic:
+    sum_layout_by_semantic:
         SecondaryMap<SemanticObjectId, Option<crate::lir::ids::MaterializedSumLayoutId>>,
+}
+
+impl LowerableMonoCatModule {
+    pub fn module(&self) -> &MonoCatModule {
+        &self.module
+    }
+
+    pub fn selected_target(&self) -> &SelectedTarget {
+        &self.selected_target
+    }
+
+    pub fn optimization_reports(&self) -> &EGraphOptimizationReports {
+        &self.optimization_reports
+    }
+
+    pub fn closure_planning(&self) -> &ClosurePlanning {
+        &self.closure_planning
+    }
+
+    pub fn binder_representations(&self) -> &BinderRepresentationTable {
+        &self.binder_representations
+    }
+
+    pub fn ownership_planning(&self) -> &OwnershipPlanning {
+        &self.ownership_planning
+    }
+
+    pub fn representations(&self) -> &ValidatedRepresentationTable {
+        &self.representations
+    }
+
+    pub fn function_abis(&self) -> &SecondaryMap<DefId, Option<AbiSignature>> {
+        &self.function_abis
+    }
+
+    pub fn structure_representations(
+        &self,
+    ) -> &SecondaryMap<StructureId, Option<RepresentationId>> {
+        &self.structure_representations
+    }
+
+    pub fn sums(&self) -> &SecondaryMap<StructureId, Option<MaterializedSumLayout>> {
+        &self.sums
+    }
+
+    pub fn semantic_representations(
+        &self,
+    ) -> &SecondaryMap<SemanticObjectId, Option<RepresentationId>> {
+        &self.semantic_representations
+    }
+
+    pub fn semantic_sums(&self) -> &SecondaryMap<SemanticObjectId, Option<MaterializedSumLayout>> {
+        &self.semantic_sums
+    }
+
+    pub fn materialized_sum_layouts(
+        &self,
+    ) -> &cranelift_entity::PrimaryMap<
+        crate::lir::ids::MaterializedSumLayoutId,
+        MaterializedSumLayout,
+    > {
+        &self.materialized_sum_layouts
+    }
+
+    pub fn sum_layout_by_structure(
+        &self,
+    ) -> &SecondaryMap<StructureId, Option<crate::lir::ids::MaterializedSumLayoutId>> {
+        &self.sum_layout_by_structure
+    }
+
+    pub fn sum_layout_by_semantic(
+        &self,
+    ) -> &SecondaryMap<SemanticObjectId, Option<crate::lir::ids::MaterializedSumLayoutId>> {
+        &self.sum_layout_by_semantic
+    }
+
+    pub(crate) fn open_for_ssa_lowering(
+        self,
+        access: crate::compiler::ssa_lowerer::SsaLoweringAccess,
+    ) -> crate::compiler::ssa_lowerer::SsaLoweringInput {
+        crate::compiler::ssa_lowerer::SsaLoweringInput::accept(self, access)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1404,6 +1486,72 @@ mod sum_layout_tests {
     use crate::pcg::module::{DefinitionKind, MonoCatDefinition};
     use crate::pcg::mono_cat_node::MonoCatNode;
 
+    #[test]
+    fn classified_artifact_source_exposes_only_immutable_authority() {
+        let classifier_source = include_str!("representation_classifier.rs");
+        let declaration = classifier_source
+            .split_once("pub struct LowerableMonoCatModule {")
+            .expect("classified artifact declaration")
+            .1
+            .split_once("\n}")
+            .expect("classified artifact body")
+            .0;
+        assert!(
+            declaration
+                .lines()
+                .all(|line| !line.trim_start().starts_with("pub ")),
+            "classified artifact fields must remain private"
+        );
+        assert_eq!(
+            classifier_source
+                .matches(concat!("Ok(Lowerable", "MonoCatModule {"))
+                .count(),
+            1,
+            "only representation classification may publish the artifact"
+        );
+        assert!(!classifier_source.contains(concat!("pub fn new(", "LowerableMonoCatModule")));
+        for forbidden in [
+            concat!("fn module_", "mut"),
+            concat!("fn parts_", "mut"),
+            concat!("fn into_", "parts"),
+            concat!("fn ", "unpack"),
+            concat!("fn ", "split"),
+            concat!("fn ", "decompose"),
+        ] {
+            assert!(
+                !classifier_source.contains(forbidden),
+                "classified artifact reintroduced mutable or generic extraction API {forbidden}"
+            );
+        }
+
+        let lowerer_source = include_str!("ssa_lowerer.rs");
+        assert!(lowerer_source.contains(concat!("pub(crate) struct Ssa", "LoweringAccess")));
+        assert!(lowerer_source.contains(concat!("pub(crate) struct Ssa", "LoweringInput")));
+        assert!(
+            lowerer_source.contains(concat!("pub fn lower(source: ", "LowerableMonoCatModule)"))
+        );
+        assert!(
+            !lowerer_source.contains(concat!("pub fn new(source: ", "LowerableMonoCatModule)"))
+        );
+        assert!(!lowerer_source.contains(concat!("pub source: ", "LowerableMonoCatModule")));
+        let lower_transition = lowerer_source
+            .split_once("pub fn lower(source: LowerableMonoCatModule)")
+            .expect("public classified-to-LIR transition")
+            .1
+            .split_once("fn lower_once")
+            .expect("private lowering implementation")
+            .0;
+        assert!(lower_transition.contains("source.open_for_ssa_lowering"));
+        assert!(lower_transition.contains("if unsafe_stack_plans.is_empty()"));
+        assert_eq!(
+            lower_transition
+                .matches("OwnershipPlanning::analyze(")
+                .count(),
+            1,
+            "feedback promotion must have exactly one ownership reanalysis site"
+        );
+    }
+
     fn classify_fixture(
         mut module: MonoCatModule,
         structures: StructureGraph,
@@ -1468,7 +1616,7 @@ mod sum_layout_tests {
         });
 
         let classified = classify_fixture(module, structures);
-        let layout = classified.sums[sum].as_ref().unwrap();
+        let layout = classified.sums()[sum].as_ref().unwrap();
         assert_eq!(layout.alignment, 8);
         assert_eq!(layout.size, 16);
         assert_eq!(layout.variant_regions[0].base_offset, 1);
@@ -1485,8 +1633,8 @@ mod sum_layout_tests {
         assert!(
             missing_field
                 .validate(
-                    &classified.representations.entries,
-                    classified.selected_target.layout()
+                    &classified.representations().entries,
+                    classified.selected_target().layout()
                 )
                 .is_err()
         );
@@ -1497,8 +1645,8 @@ mod sum_layout_tests {
         assert!(
             dangling_field
                 .validate(
-                    &classified.representations.entries,
-                    classified.selected_target.layout()
+                    &classified.representations().entries,
+                    classified.selected_target().layout()
                 )
                 .is_err()
         );
@@ -1508,8 +1656,8 @@ mod sum_layout_tests {
         assert!(
             incorrect_ownership
                 .validate(
-                    &classified.representations.entries,
-                    classified.selected_target.layout()
+                    &classified.representations().entries,
+                    classified.selected_target().layout()
                 )
                 .is_err()
         );
@@ -1560,7 +1708,7 @@ mod sum_layout_tests {
         });
 
         let classified = classify_fixture(module, structures);
-        let layout = classified.semantic_sums[sum_object].as_ref().unwrap();
+        let layout = classified.semantic_sums()[sum_object].as_ref().unwrap();
         let left = &layout.variant_regions[SumVariant::Left.ordinal()];
         let right = &layout.variant_regions[SumVariant::Right.ordinal()];
         assert_eq!(layout.tag.offset, 0);

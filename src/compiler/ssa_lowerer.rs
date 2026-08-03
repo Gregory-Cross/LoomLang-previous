@@ -52,33 +52,85 @@ pub enum FlowResult {
     Terminated,
 }
 
-pub struct FunctionDeclarations {
-    pub by_def: SecondaryMap<DefId, Option<LirFunctionId>>,
-    pub abi_by_def: SecondaryMap<DefId, Option<AbiSignatureId>>,
-    pub abi_by_callable:
+struct FunctionDeclarations {
+    by_def: SecondaryMap<DefId, Option<LirFunctionId>>,
+    abi_by_def: SecondaryMap<DefId, Option<AbiSignatureId>>,
+    abi_by_callable:
         SecondaryMap<crate::pcg::ids::CallableEntrySignatureId, Option<AbiSignatureId>>,
 }
 
-pub struct SSALowerer {
-    pub source: LowerableMonoCatModule,
-    pub declarations: FunctionDeclarations,
+pub(crate) struct SsaLoweringAccess {
+    _private: (),
 }
 
-impl SSALowerer {
-    pub fn new(source: LowerableMonoCatModule) -> Self {
+impl SsaLoweringAccess {
+    fn new() -> Self {
+        Self { _private: () }
+    }
+}
+
+pub(crate) struct SsaLoweringInput {
+    module: crate::pcg::module::MonoCatModule,
+    selected_target: crate::compiler::target_layout::SelectedTarget,
+    _optimization_reports: crate::compiler::categorical_egraph::EGraphOptimizationReports,
+    closure_planning: crate::compiler::closure_plan::ClosurePlanning,
+    binder_representations: crate::compiler::closure_plan::BinderRepresentationTable,
+    ownership_planning: OwnershipPlanning,
+    representations: crate::lir::module::ValidatedRepresentationTable,
+    function_abis: SecondaryMap<DefId, Option<AbiSignature>>,
+    _structure_representations:
+        SecondaryMap<crate::pcg::ids::StructureId, Option<RepresentationId>>,
+    _sums: SecondaryMap<
+        crate::pcg::ids::StructureId,
+        Option<crate::compiler::representation_classifier::MaterializedSumLayout>,
+    >,
+    _semantic_representations:
+        SecondaryMap<crate::pcg::ids::SemanticObjectId, Option<RepresentationId>>,
+    _semantic_sums: SecondaryMap<
+        crate::pcg::ids::SemanticObjectId,
+        Option<crate::compiler::representation_classifier::MaterializedSumLayout>,
+    >,
+    materialized_sum_layouts: cranelift_entity::PrimaryMap<
+        MaterializedSumLayoutId,
+        crate::compiler::representation_classifier::MaterializedSumLayout,
+    >,
+    sum_layout_by_structure:
+        SecondaryMap<crate::pcg::ids::StructureId, Option<MaterializedSumLayoutId>>,
+    sum_layout_by_semantic:
+        SecondaryMap<crate::pcg::ids::SemanticObjectId, Option<MaterializedSumLayoutId>>,
+}
+
+impl SsaLoweringInput {
+    pub(crate) fn accept(source: LowerableMonoCatModule, _access: SsaLoweringAccess) -> Self {
         Self {
-            declarations: FunctionDeclarations {
-                by_def: SecondaryMap::new(),
-                abi_by_def: SecondaryMap::new(),
-                abi_by_callable: SecondaryMap::new(),
-            },
-            source,
+            module: source.module().clone(),
+            selected_target: source.selected_target().clone(),
+            _optimization_reports: source.optimization_reports().clone(),
+            closure_planning: source.closure_planning().clone(),
+            binder_representations: source.binder_representations().clone(),
+            ownership_planning: source.ownership_planning().clone(),
+            representations: source.representations().clone(),
+            function_abis: source.function_abis().clone(),
+            _structure_representations: source.structure_representations().clone(),
+            _sums: source.sums().clone(),
+            _semantic_representations: source.semantic_representations().clone(),
+            _semantic_sums: source.semantic_sums().clone(),
+            materialized_sum_layouts: source.materialized_sum_layouts().clone(),
+            sum_layout_by_structure: source.sum_layout_by_structure().clone(),
+            sum_layout_by_semantic: source.sum_layout_by_semantic().clone(),
         }
     }
+}
 
+pub struct SSALowerer<'a> {
+    source: &'a SsaLoweringInput,
+    declarations: FunctionDeclarations,
+}
+
+impl SSALowerer<'_> {
     pub fn lower(source: LowerableMonoCatModule) -> Result<LirModule, LoweringError> {
-        let mut source = source;
-        let mut provisional = Self::lower_once(source.clone())?;
+        let mut source = source.open_for_ssa_lowering(SsaLoweringAccess::new());
+        let mut provisional = Self::lower_once(&source)?;
         let provisional_effects = HiddenEnvironmentEffects::analyze(&provisional);
         let unsafe_stack_plans = source
             .closure_planning
@@ -119,13 +171,20 @@ impl SSALowerer {
             &source.module,
             &source.function_abis,
         );
-        let mut legalized = Self::lower_once(source)?;
+        let mut legalized = Self::lower_once(&source)?;
         legalized.hidden_environment_effects = HiddenEnvironmentEffects::analyze(&legalized);
         Ok(legalized)
     }
 
-    fn lower_once(source: LowerableMonoCatModule) -> Result<LirModule, LoweringError> {
-        let mut lowerer = Self::new(source);
+    fn lower_once(source: &SsaLoweringInput) -> Result<LirModule, LoweringError> {
+        let mut lowerer = SSALowerer {
+            source,
+            declarations: FunctionDeclarations {
+                by_def: SecondaryMap::new(),
+                abi_by_def: SecondaryMap::new(),
+                abi_by_callable: SecondaryMap::new(),
+            },
+        };
         let mut module = LirModule::with_selected_target(lowerer.source.selected_target.clone());
         module.representations = lowerer.source.representations.clone();
         module.closure_planning = lowerer.source.closure_planning.clone();
@@ -763,11 +822,11 @@ fn materialize_sum_drop_glue(
     Ok(())
 }
 
-pub struct FunctionLoweringContext<'a, 'm> {
-    pub mono: &'a LowerableMonoCatModule,
-    pub definition: DefId,
-    pub declarations: &'a FunctionDeclarations,
-    pub builder: LirFunctionBuilder<'m>,
+struct FunctionLoweringContext<'a, 'm> {
+    mono: &'a SsaLoweringInput,
+    definition: DefId,
+    declarations: &'a FunctionDeclarations,
+    builder: LirFunctionBuilder<'m>,
 }
 
 impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
@@ -3530,7 +3589,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         }
     }
 
-    pub fn lower_sum_to_continuations(
+    #[allow(dead_code)]
+    fn lower_sum_to_continuations(
         &mut self,
         morphism: MonoCatId,
         input: ValueBundle,
@@ -4061,7 +4121,8 @@ mod tests {
             .push(SemanticObject::Callable(callable_signature));
         module.callable_signatures.outputs_by_definition[caller] = Some(callable_output);
 
-        let mut mono = classify_fixture(module, structures);
+        let mut mono =
+            classify_fixture(module, structures).open_for_ssa_lowering(SsaLoweringAccess::new());
         let component_representations = [
             mono.representations.builtins.machine_i64,
             mono.representations.builtins.boolean,
@@ -4902,12 +4963,12 @@ mod tests {
                 target: sum_object,
             });
         let classified = classify_existing_fixture(module, structures);
-        let mut lir = LirModule::with_selected_target(classified.selected_target.clone());
-        lir.representations = classified.representations.clone();
-        lir.callable_signatures = classified.module.callable_signatures.clone();
-        lir.materialized_sum_layouts = classified.materialized_sum_layouts.clone();
-        lir.sum_layout_by_structure = classified.sum_layout_by_structure.clone();
-        lir.sum_layout_by_semantic = classified.sum_layout_by_semantic.clone();
+        let mut lir = LirModule::with_selected_target(classified.selected_target().clone());
+        lir.representations = classified.representations().clone();
+        lir.callable_signatures = classified.module().callable_signatures.clone();
+        lir.materialized_sum_layouts = classified.materialized_sum_layouts().clone();
+        lir.sum_layout_by_structure = classified.sum_layout_by_structure().clone();
+        lir.sum_layout_by_semantic = classified.sum_layout_by_semantic().clone();
         let callable_abi = lir.abi_signatures.push(AbiSignature {
             params: smallvec::smallvec![
                 AbiParameter {
@@ -5442,8 +5503,22 @@ mod tests {
         });
 
         let lowerable = classify_existing_fixture(module, structures);
+        let classified_snapshot = lowerable.clone();
+        let classified_plan = classified_snapshot.closure_planning();
+        assert_eq!(
+            classified_plan.plans[classified_plan.plan_by_node[closure_site].unwrap()].storage,
+            crate::compiler::closure_plan::EnvironmentStorageClass::StackCandidate
+        );
+        let classified_ownership = format!("{:?}", classified_snapshot.ownership_planning());
+        let classified_target = classified_snapshot.selected_target().clone();
         let lir = SSALowerer::lower(lowerable).unwrap();
         crate::lir::validator::LirValidator::validate(&lir).unwrap();
+
+        assert_eq!(lir.selected_target, classified_target);
+        assert_eq!(
+            format!("{:?}", lir.ownership_planning),
+            classified_ownership
+        );
 
         let plan = &lir.closure_planning.plans
             [lir.closure_planning.plan_by_node[closure_site].expect("closure site plan")];
@@ -5617,13 +5692,25 @@ mod tests {
         module.callable_signatures.outputs_by_definition[caller] = Some(returned_callable);
 
         let lowerable = classify_existing_fixture(module, structures);
+        let classified_snapshot = lowerable.clone();
+        let classified_plan = classified_snapshot.closure_planning();
         assert_eq!(
-            lowerable.closure_planning.plans
-                [lowerable.closure_planning.plan_by_node[direct_site].unwrap()]
-            .storage,
+            classified_plan.plans[classified_plan.plan_by_node[direct_site].unwrap()].storage,
             crate::compiler::closure_plan::EnvironmentStorageClass::StackCandidate
         );
+        let classified_target = classified_snapshot.selected_target().clone();
+        let classified_representations = classified_snapshot.representations().clone();
         let lir = SSALowerer::lower(lowerable).unwrap();
+        let untouched_plan = classified_snapshot.closure_planning();
+        assert_eq!(
+            untouched_plan.plans[untouched_plan.plan_by_node[direct_site].unwrap()].storage,
+            crate::compiler::closure_plan::EnvironmentStorageClass::StackCandidate
+        );
+        assert_eq!(lir.selected_target, classified_target);
+        assert_eq!(
+            lir.representations.target_identity(),
+            classified_representations.target_identity()
+        );
         let outer_function = lir
             .functions
             .iter()
