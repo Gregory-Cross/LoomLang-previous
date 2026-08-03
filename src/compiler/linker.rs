@@ -15,9 +15,7 @@
 
 use crate::compiler::ModuleResolver;
 use crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram;
-use crate::compiler::representation_classifier::{
-    RepresentationClassifier, TargetSignedMonoCatProgram,
-};
+use crate::compiler::pipeline::{CompilationSession, CompilerPipeline, LoweredCompilation};
 use crate::parser::lexer::Lexer;
 use crate::parser::parser::Parser;
 use crate::pcg::arena::{SourceAnchor, SurfaceGraph};
@@ -105,10 +103,9 @@ impl Linker {
     ///
     /// Returns: Unified PCG containing all modules
     pub fn link(self, entry_file: &str) -> Result<crate::lir::module::LirModule> {
-        self.link_for_target(
-            entry_file,
-            crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
-        )
+        let session = CompilationSession::host_default();
+        self.link_compilation(entry_file, &session)
+            .map(LoweredCompilation::into_lir)
     }
 
     pub fn link_for_target(
@@ -116,32 +113,20 @@ impl Linker {
         entry_file: &str,
         selected_target: crate::compiler::target_layout::SelectedTarget,
     ) -> Result<crate::lir::module::LirModule> {
+        let session = CompilationSession::for_target(selected_target);
+        self.link_compilation(entry_file, &session)
+            .map(LoweredCompilation::into_lir)
+    }
+
+    pub fn link_compilation(
+        self,
+        entry_file: &str,
+        session: &CompilationSession,
+    ) -> Result<LoweredCompilation> {
         let monomorphized = self.link_unclassified(entry_file)?;
-
-        let erased =
-            crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
-                .context("Static evidence erasure boundary failed")?;
-        let typed = crate::compiler::semantic_signature::derive(erased)
-            .context("Semantic signature derivation failed")?;
-        let optimized =
-            crate::compiler::categorical_egraph::optimize_categorical_module_for_target(
-                typed,
-                selected_target,
-                &crate::compiler::categorical_egraph::CategoricalEGraphConfig::default(),
-            )
-            .context("Categorical e-graph integration failed")?;
-        let signed = TargetSignedMonoCatProgram::validate(optimized)
-            .context("Semantic signature validation failed")?;
-
-        // Phase 8: ABI Representation Classification
-        let lowerable_module = RepresentationClassifier::classify(signed)
-            .context("Representation Classification failed")?;
-
-        // Phase 9: SSA Lowering (LowerableMonoCatModule -> LirModule)
-        let lir_module = crate::compiler::ssa_lowerer::SSALowerer::lower(lowerable_module)
-            .context("LIR Lowering failed")?;
-
-        Ok(lir_module)
+        CompilerPipeline::new(session)
+            .lower_to_lir(monomorphized)
+            .with_context(|| format!("MonoCat-to-LIR compilation failed for {entry_file}"))
     }
 
     pub fn link_unclassified(mut self, entry_file: &str) -> Result<MonomorphizedMonoCatProgram> {
@@ -800,6 +785,46 @@ mod tests {
         crate::lir::validator::LirValidator::validate(&lir)
             .expect("the public pipeline must produce valid LIR");
         assert!(!lir.functions.is_empty());
+    }
+
+    #[test]
+    fn canonical_session_matches_compatibility_link_and_preserves_exact_target() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "loom_test_canonical_pipeline_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        let source_path = temp_dir.join("main.loom");
+        fs::write(&source_path, "fn{main, {}, 42}").unwrap();
+        let source = source_path.to_str().unwrap();
+
+        let compatibility = Linker::new().link(source).unwrap();
+        let session = CompilationSession::host_default();
+        let canonical = Linker::new().link_compilation(source, &session).unwrap();
+        assert_eq!(canonical.selected_target(), session.selected_target());
+        assert_eq!(
+            crate::lir::printer::LirPrinter::print(&compatibility),
+            crate::lir::printer::LirPrinter::print(canonical.lir())
+        );
+
+        let host = session.selected_target();
+        let synthetic = crate::compiler::target_layout::SelectedTarget::new(
+            crate::compiler::target_layout::TargetTriple("synthetic-linker-equal-layout".into()),
+            host.layout().clone(),
+            host.default_calling_convention(),
+        )
+        .unwrap();
+        let exact = Linker::new()
+            .link_for_target(source, synthetic.clone())
+            .unwrap();
+        assert_eq!(exact.selected_target, synthetic);
+        assert_ne!(
+            exact.selected_target.native_identity(),
+            compatibility.selected_target.native_identity()
+        );
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 
     #[test]

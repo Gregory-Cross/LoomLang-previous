@@ -152,6 +152,12 @@ P2B.2 remains responsible for `CompilationSession`, `CompilerPipeline`, and
 canonical driver consolidation. P2B.1 does not change driver ordering, public
 compilation result/report packaging, LIR validation, or storage legalization.
 
+**Later history:** P2B.2 introduced the immutable session and canonical
+MonoCat-to-LIR driver. It also removed the redundant clone-on-consume by moving
+classified fields into the private SSA transaction and centralized optimizer
+report ownership in `LoweredCompilation`. See
+`docs/audits/canonical-monocat-lir-driver-p2b2.md`.
+
 ## Validation
 
 The final matrix uses

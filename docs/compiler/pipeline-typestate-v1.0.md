@@ -1,0 +1,117 @@
+# MonoCat pipeline typestate v1.0
+
+## Current implemented chain
+
+The canonical implemented compiler boundary is:
+
+```text
+MonomorphizedMonoCatProgram
+    -> EvidenceErasedMonoCatProgram
+    -> SemanticallyTypedMonoCatProgram
+    -> EGraphOptimizedMonoCatProgram
+    -> TargetSignedMonoCatProgram
+    -> LowerableMonoCatModule
+    -> LirModule
+```
+
+`CompilerPipeline::lower_to_lir` is the production orchestrator for that chain.
+Individual consuming transitions remain public or compiler-visible where
+focused pass tests and certified internal transactions need them.
+
+## Phase contracts
+
+| Input | Transition | Output | Established authority |
+|---|---|---|---|
+| `MonomorphizedMonoCatProgram` | evidence-free validation | `EvidenceErasedMonoCatProgram` | No `CatEvidenceOperation` survives |
+| `EvidenceErasedMonoCatProgram` | semantic signature derivation | `SemanticallyTypedMonoCatProgram` | Concrete semantic signatures derived without fallback |
+| `SemanticallyTypedMonoCatProgram` | target-bound categorical optimization | `EGraphOptimizedMonoCatProgram` | Exact target, optimizer policy, and optimization reports bound |
+| `EGraphOptimizedMonoCatProgram` | target signing | `TargetSignedMonoCatProgram` | Definitions and structures are complete enough for classification |
+| `TargetSignedMonoCatProgram` | representation classification | `LowerableMonoCatModule` | Immutable target-specific representations, ABI, closure, and ownership plans |
+| `LowerableMonoCatModule` | consuming SSA lowering transaction | `LirModule` | Physical instructions and lowering-finalized hidden-environment storage |
+
+Evidence-free validation proves absence; `EvidenceErasure::run` is the separate
+rewriting pass for artifacts that still contain resolvable static evidence.
+
+## Session and target authority
+
+`CompilationSession` stores only an exact `SelectedTarget` and one
+`CategoricalEGraphConfig`. `CompilerPipeline` borrows that immutable policy.
+Each compilation owns all graph and analysis state independently.
+
+Use:
+
+```text
+CompilationSession::host_default
+    compatibility entrypoint; selects the host once
+
+CompilationSession::for_target
+    exact target with default optimizer configuration
+
+CompilationSession::new
+    exact target and exact optimizer configuration
+```
+
+`CompilerPipeline::lower_to_lir` never selects the host implicitly. The target
+enters at optimization and is inherited by every later transition.
+
+## LoweredCompilation
+
+The canonical result owns generated `LirModule` and the exact categorical
+optimization reports from the same transaction. Its surface is immutable:
+
+```text
+lir()
+optimization_reports()
+selected_target()
+into_lir()
+```
+
+`into_lir` is a compatibility operation and discards the separately retained
+reports. A later result pipeline may consume the complete object through LIR
+validation and storage legalization.
+
+## Production entrypoints
+
+```text
+Linker::link_unclassified
+    source/import/binding/elaboration/monomorphization only
+
+Linker::link_compilation
+    link_unclassified + CompilerPipeline::lower_to_lir
+
+Linker::link
+    host-default compatibility returning LIR
+
+Linker::link_for_target
+    exact-target compatibility returning LIR
+
+layout_translator::translate
+    legacy host-default raw MonoCat compatibility wrapper
+```
+
+Phase-local fixtures may invoke individual transitions directly. Certified
+optimizer candidate costing uses its dedicated transaction and must not recurse
+through the ordinary pipeline.
+
+## Explicitly absent proof states
+
+The current chain does not claim completion of:
+
+```text
+callable materialization
+effect auditing
+usage or duplication auditing
+linearity auditing
+complete node-signature redesign
+```
+
+Those names must not become typestates until executable passes establish and
+validate their invariants.
+
+## Downstream boundaries
+
+`LirModule` is not yet a backend-legal proof state. LIR structural/CFG
+validation, ownership validation, storage legalization, JIT/AOT compilation,
+and executable linking remain separate operations. P2B.3 must wait until the
+known validator gaps are repaired, so the canonical pipeline does not bless an
+incomplete downstream boundary.

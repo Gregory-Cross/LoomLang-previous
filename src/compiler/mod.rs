@@ -43,6 +43,7 @@ pub mod optimizer_fingerprint;
 #[cfg(feature = "traversal-fusion-pilot")]
 pub mod option_fusion;
 pub mod ownership;
+pub mod pipeline;
 #[cfg(feature = "categorical-egraph-pilot")]
 pub mod planning_cache;
 pub mod primitive_semantics;

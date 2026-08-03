@@ -536,7 +536,40 @@ impl LowerableMonoCatModule {
         self,
         access: crate::compiler::ssa_lowerer::SsaLoweringAccess,
     ) -> crate::compiler::ssa_lowerer::SsaLoweringInput {
-        crate::compiler::ssa_lowerer::SsaLoweringInput::accept(self, access)
+        let Self {
+            module,
+            selected_target,
+            optimization_reports: _,
+            closure_planning,
+            binder_representations,
+            ownership_planning,
+            representations,
+            function_abis,
+            structure_representations,
+            sums,
+            semantic_representations,
+            semantic_sums,
+            materialized_sum_layouts,
+            sum_layout_by_structure,
+            sum_layout_by_semantic,
+        } = self;
+        crate::compiler::ssa_lowerer::SsaLoweringInput::accept_parts(
+            module,
+            selected_target,
+            closure_planning,
+            binder_representations,
+            ownership_planning,
+            representations,
+            function_abis,
+            structure_representations,
+            sums,
+            semantic_representations,
+            semantic_sums,
+            materialized_sum_layouts,
+            sum_layout_by_structure,
+            sum_layout_by_semantic,
+            access,
+        )
     }
 }
 
@@ -1550,6 +1583,19 @@ mod sum_layout_tests {
             1,
             "feedback promotion must have exactly one ownership reanalysis site"
         );
+
+        let input_source = include_str!("ssa_lowerer.rs");
+        assert!(input_source.contains("pub(crate) fn accept_parts("));
+        for forbidden_clone in [
+            concat!("source.module()", ".clone()"),
+            concat!("source.closure_planning()", ".clone()"),
+            concat!("source.representations()", ".clone()"),
+        ] {
+            assert!(
+                !input_source.contains(forbidden_clone),
+                "consuming SSA boundary reintroduced full classified clone {forbidden_clone}"
+            );
+        }
     }
 
     fn classify_fixture(

@@ -114,6 +114,13 @@ ownership plans. The classified plan records provisional classifier truth;
 `LirModule` records lowering-finalized physical truth. See
 `docs/audits/classified-monocat-immutability-p2b1.md`.
 
+P2B.2 completes current implemented-phase driver consolidation from
+`MonomorphizedMonoCatProgram` through `LirModule`. `CompilationSession` owns the
+exact target and optimizer policy, `CompilerPipeline` is the sole production
+MonoCat-to-LIR orchestrator, and `LoweredCompilation` retains the exact
+optimization reports. Downstream LIR validation and backend routing remain
+deferred. See `docs/audits/canonical-monocat-lir-driver-p2b2.md`.
+
 ## Public driver sequence
 
 `Linker::link_for_target` now executes the complete implemented order directly:

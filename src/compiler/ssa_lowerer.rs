@@ -72,7 +72,6 @@ impl SsaLoweringAccess {
 pub(crate) struct SsaLoweringInput {
     module: crate::pcg::module::MonoCatModule,
     selected_target: crate::compiler::target_layout::SelectedTarget,
-    _optimization_reports: crate::compiler::categorical_egraph::EGraphOptimizationReports,
     closure_planning: crate::compiler::closure_plan::ClosurePlanning,
     binder_representations: crate::compiler::closure_plan::BinderRepresentationTable,
     ownership_planning: OwnershipPlanning,
@@ -101,23 +100,60 @@ pub(crate) struct SsaLoweringInput {
 }
 
 impl SsaLoweringInput {
-    pub(crate) fn accept(source: LowerableMonoCatModule, _access: SsaLoweringAccess) -> Self {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn accept_parts(
+        module: crate::pcg::module::MonoCatModule,
+        selected_target: crate::compiler::target_layout::SelectedTarget,
+        closure_planning: crate::compiler::closure_plan::ClosurePlanning,
+        binder_representations: crate::compiler::closure_plan::BinderRepresentationTable,
+        ownership_planning: OwnershipPlanning,
+        representations: crate::lir::module::ValidatedRepresentationTable,
+        function_abis: SecondaryMap<DefId, Option<AbiSignature>>,
+        structure_representations: SecondaryMap<
+            crate::pcg::ids::StructureId,
+            Option<RepresentationId>,
+        >,
+        sums: SecondaryMap<
+            crate::pcg::ids::StructureId,
+            Option<crate::compiler::representation_classifier::MaterializedSumLayout>,
+        >,
+        semantic_representations: SecondaryMap<
+            crate::pcg::ids::SemanticObjectId,
+            Option<RepresentationId>,
+        >,
+        semantic_sums: SecondaryMap<
+            crate::pcg::ids::SemanticObjectId,
+            Option<crate::compiler::representation_classifier::MaterializedSumLayout>,
+        >,
+        materialized_sum_layouts: cranelift_entity::PrimaryMap<
+            MaterializedSumLayoutId,
+            crate::compiler::representation_classifier::MaterializedSumLayout,
+        >,
+        sum_layout_by_structure: SecondaryMap<
+            crate::pcg::ids::StructureId,
+            Option<MaterializedSumLayoutId>,
+        >,
+        sum_layout_by_semantic: SecondaryMap<
+            crate::pcg::ids::SemanticObjectId,
+            Option<MaterializedSumLayoutId>,
+        >,
+        _access: SsaLoweringAccess,
+    ) -> Self {
         Self {
-            module: source.module().clone(),
-            selected_target: source.selected_target().clone(),
-            _optimization_reports: source.optimization_reports().clone(),
-            closure_planning: source.closure_planning().clone(),
-            binder_representations: source.binder_representations().clone(),
-            ownership_planning: source.ownership_planning().clone(),
-            representations: source.representations().clone(),
-            function_abis: source.function_abis().clone(),
-            _structure_representations: source.structure_representations().clone(),
-            _sums: source.sums().clone(),
-            _semantic_representations: source.semantic_representations().clone(),
-            _semantic_sums: source.semantic_sums().clone(),
-            materialized_sum_layouts: source.materialized_sum_layouts().clone(),
-            sum_layout_by_structure: source.sum_layout_by_structure().clone(),
-            sum_layout_by_semantic: source.sum_layout_by_semantic().clone(),
+            module,
+            selected_target,
+            closure_planning,
+            binder_representations,
+            ownership_planning,
+            representations,
+            function_abis,
+            _structure_representations: structure_representations,
+            _sums: sums,
+            _semantic_representations: semantic_representations,
+            _semantic_sums: semantic_sums,
+            materialized_sum_layouts,
+            sum_layout_by_structure,
+            sum_layout_by_semantic,
         }
     }
 }
