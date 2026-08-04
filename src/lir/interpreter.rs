@@ -1476,6 +1476,11 @@ mod tests {
                 crate::lir::provenance::OwnershipAtomSource::HeapEnvironment(inner_plan),
             );
         builder.function_mut().values[inner].ownership_atom = Some(inner_atom).into();
+        builder.function_mut().ownership_provenance.record_bundle(
+            smallvec![inner],
+            managed,
+            Some(inner_atom),
+        );
         let alias = builder.append_instruction(
             entry,
             Instruction::Retain { value: inner },
@@ -1520,6 +1525,11 @@ mod tests {
                 crate::lir::provenance::OwnershipAtomSource::HeapEnvironment(outer_plan),
             );
         builder.function_mut().values[outer].ownership_atom = Some(outer_atom).into();
+        builder.function_mut().ownership_provenance.record_bundle(
+            smallvec![outer],
+            managed,
+            Some(outer_atom),
+        );
         builder
             .terminate(
                 entry,

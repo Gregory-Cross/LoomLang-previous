@@ -120,7 +120,10 @@ function-reference, and return contracts, including exact `LirType` and
 P7B.2B additionally requires exact entry/call/return ownership conventions,
 transactional consumed-argument transfer, ultimate-root alias checks, exact
 call-result atom publication, borrowed-result lineage/region preservation, and
-proven static-lifetime metadata.
+proven static-lifetime metadata. P7B.2B-R resolves parameter-selected actual
+authority as either immortal or lexical, requires exact call-result regions,
+requires returned lexical regions to be the entry region or a checked
+descendant, and enforces bundle-aware Produced-token uniqueness.
 
 Raw `LirModule` still requires these distinct boundaries before executable
 authority:
@@ -134,8 +137,9 @@ CFG ownership-join and cleanup convergence validation
 storage legalization and backend legality
 ```
 
-P7B.2A proves shape and P7B.2B proves interprocedural ownership meaning. CFG
-ownership joins, validated-LIR construction authority, storage legalization,
-JIT/AOT compilation, and executable linking remain separate operations.
+P7B.2A proves shape, while P7B.2B plus P7B.2B-R prove the currently supported
+interprocedural ownership meaning. CFG ownership joins, validated-LIR
+construction authority, storage legalization, JIT/AOT compilation, and
+executable linking remain separate operations.
 P2B.3 must wait until P7B/P7C complete those contracts, so the canonical
 pipeline does not bless an incomplete downstream boundary.

@@ -214,3 +214,21 @@ The required stable-MSVC matrix uses
 | `git diff --check` | Passed |
 
 Pre-existing warnings remain outside P7B.2B.
+
+## Later-history correction: P7B.2B-R
+
+P7B.2B established exact call-result region preservation and borrowed-return
+ultimate-root validation. The later P7B.2B-R checkpoint completes two omitted
+parts of that contract:
+
+- a static actual passed through a borrowed parameter now propagates immortal
+  authority through `BorrowedFrom(Parameter(i))` and
+  `BorrowedFrom(HiddenEnvironment)` without requiring a lexical region;
+- a lexical borrowed return must use the exact entry region or a proven
+  descendant, rather than merely presenting an unrelated region with the same
+  ultimate root.
+
+P7B.2B-R also adds bundle-aware Produced-result token uniqueness and defensive
+arity checks. This note preserves the original audit as historical evidence;
+the repair details live in
+`docs/audits/lir-interprocedural-lineage-repair-p7b2br.md`.

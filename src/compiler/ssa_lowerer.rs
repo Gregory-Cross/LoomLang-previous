@@ -2360,13 +2360,14 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             })?;
             let source_data = &self.builder.function().values[source_value];
             let source_origin = source_data.environment_origin;
+            let source_ownership = source_data.ownership;
             let source_atom = source_data.ownership_atom.expand().ok_or_else(|| {
                 LoweringError::Internal("borrowed result source has no ownership atom".into())
             })?;
             let atom_origin =
                 self.builder.function().ownership_provenance.atoms[source_atom].origin;
-            match atom_origin {
-                OwnershipAtomOrigin::ImmortalStatic => {
+            match (source_ownership, atom_origin) {
+                (ValueOwnership::Static, OwnershipAtomOrigin::ImmortalStatic) => {
                     let atom = self
                         .builder
                         .function_mut()
@@ -2374,11 +2375,13 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         .create_static_atom(result.representation);
                     self.builder
                         .set_value_ownership(value, ValueOwnership::Static);
-                    self.builder
-                        .set_environment_origin(value, Some(EnvironmentOrigin::ImmortalStatic));
+                    if result.ty == LirType::EnvironmentRef {
+                        self.builder
+                            .set_environment_origin(value, Some(EnvironmentOrigin::ImmortalStatic));
+                    }
                     self.builder.function_mut().values[value].ownership_atom = Some(atom).into();
                 }
-                OwnershipAtomOrigin::Borrowed { region } => {
+                (ValueOwnership::Borrowed { .. }, OwnershipAtomOrigin::Borrowed { region }) => {
                     let atom = self
                         .builder
                         .function_mut()
@@ -2393,10 +2396,15 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     self.builder.set_environment_origin(value, source_origin);
                     self.builder.function_mut().values[value].ownership_atom = Some(atom).into();
                 }
-                OwnershipAtomOrigin::Owned { .. } => {
+                (ValueOwnership::Owned { .. }, OwnershipAtomOrigin::Owned { .. }) => {
                     return Err(LoweringError::Internal(
                         "borrowed result source reached call without an explicit borrow projection"
                             .into(),
+                    ));
+                }
+                _ => {
+                    return Err(LoweringError::Internal(
+                        "borrowed result source ownership disagrees with its authority atom".into(),
                     ));
                 }
             }
