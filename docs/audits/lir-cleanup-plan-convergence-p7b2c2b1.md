@@ -110,10 +110,12 @@ golden, and native suites continue to exercise generated programs.
 
 ## Deferred authority
 
-P7B.2C2B2 remains responsible for exceptional-terminal and recoverable-failure
-cleanup snapshots, raw closure-allocation failure authority, and exact backend
-cleanup bindings. P7C remains the sole authority for constructing a sealed
-`OwnershipValidatedLirModule`.
+Later-history note: P7B.2C2B2 establishes exact logical recoverable-failure
+snapshots, call-transfer atomicity, allocation failure boundaries, and explicit
+`Trap`, `Unreachable`, and invalid-sum-abort policy through an immutable
+ownership validation report. Backend cleanup bindings remain deliberately
+deferred. P7C remains the sole authority for constructing a sealed
+`OwnershipValidatedLirModule` and preserving that report.
 
 ## Validation
 

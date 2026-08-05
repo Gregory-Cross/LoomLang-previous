@@ -21,6 +21,146 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 pub struct OwnershipValidator;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FailureAtomicity {
+    Infallible,
+    BeforeEffects,
+    AfterConsumedCallArguments,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum FailureSite {
+    Instruction { block: BlockId, instruction: InstId },
+    Terminator { block: BlockId },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExceptionalTerminalPolicy {
+    RecoverableStatus,
+    ProcessFatal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExceptionalTerminalKind {
+    Trap {
+        code: u32,
+    },
+    AbortInvalidSumTag {
+        layout: crate::lir::ids::MaterializedSumLayoutId,
+        observed_tag: ValueId,
+    },
+    Unreachable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NormalTerminalKind {
+    Return,
+    ControlFlow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ValidatedNormalTerminal {
+    block: BlockId,
+    kind: NormalTerminalKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ValidatedFailureCleanupSite {
+    site: FailureSite,
+    atomicity: FailureAtomicity,
+    cleanup_plan: Option<CleanupPlanId>,
+    actions: Vec<CleanupAction>,
+}
+
+#[allow(dead_code)] // consumed by the sealed validated-LIR artifact in P7C
+impl ValidatedFailureCleanupSite {
+    pub(crate) fn site(&self) -> FailureSite {
+        self.site
+    }
+
+    pub(crate) fn atomicity(&self) -> FailureAtomicity {
+        self.atomicity
+    }
+
+    pub(crate) fn cleanup_plan(&self) -> Option<CleanupPlanId> {
+        self.cleanup_plan
+    }
+
+    pub(crate) fn actions(&self) -> &[CleanupAction] {
+        &self.actions
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ValidatedExceptionalTerminal {
+    site: FailureSite,
+    terminal: ExceptionalTerminalKind,
+    policy: ExceptionalTerminalPolicy,
+    cleanup_plan: Option<CleanupPlanId>,
+    actions: Vec<CleanupAction>,
+}
+
+#[allow(dead_code)] // consumed by the sealed validated-LIR artifact in P7C
+impl ValidatedExceptionalTerminal {
+    pub(crate) fn site(&self) -> FailureSite {
+        self.site
+    }
+
+    pub(crate) fn terminal(&self) -> ExceptionalTerminalKind {
+        self.terminal
+    }
+
+    pub(crate) fn policy(&self) -> ExceptionalTerminalPolicy {
+        self.policy
+    }
+
+    pub(crate) fn cleanup_plan(&self) -> Option<CleanupPlanId> {
+        self.cleanup_plan
+    }
+
+    pub(crate) fn actions(&self) -> &[CleanupAction] {
+        &self.actions
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FunctionOwnershipValidationReport {
+    normal_terminals: Vec<ValidatedNormalTerminal>,
+    failure_sites: Vec<ValidatedFailureCleanupSite>,
+    exceptional_terminals: Vec<ValidatedExceptionalTerminal>,
+}
+
+#[allow(dead_code)] // consumed by the sealed validated-LIR artifact in P7C
+impl FunctionOwnershipValidationReport {
+    pub(crate) fn normal_terminals(&self) -> &[ValidatedNormalTerminal] {
+        &self.normal_terminals
+    }
+
+    pub(crate) fn failure_sites(&self) -> &[ValidatedFailureCleanupSite] {
+        &self.failure_sites
+    }
+
+    pub(crate) fn exceptional_terminals(&self) -> &[ValidatedExceptionalTerminal] {
+        &self.exceptional_terminals
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct OwnershipValidationReport {
+    functions:
+        cranelift_entity::SecondaryMap<LirFunctionId, Option<FunctionOwnershipValidationReport>>,
+}
+
+#[allow(dead_code)] // consumed by the sealed validated-LIR artifact in P7C
+impl OwnershipValidationReport {
+    pub(crate) fn function(
+        &self,
+        function: LirFunctionId,
+    ) -> Option<&FunctionOwnershipValidationReport> {
+        self.functions.get(function).and_then(Option::as_ref)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OwnershipAuthorityRoot {
     Owned(OwnershipAtomId),
@@ -533,6 +673,29 @@ pub enum LirOwnershipContractError {
         block: BlockId,
         actions: Vec<CleanupAction>,
     },
+    #[error(
+        "failure site in block {block:?} at instruction {instruction:?} was reported more than once"
+    )]
+    DuplicateFailureSite {
+        block: BlockId,
+        instruction: Option<InstId>,
+    },
+    #[error("infallible instruction {instruction:?} in block {block:?} has a failure site")]
+    InfallibleInstructionHasFailureSite { block: BlockId, instruction: InstId },
+    #[error("failable instruction {instruction:?} in block {block:?} is missing its failure site")]
+    MissingFailureSite { block: BlockId, instruction: InstId },
+    #[error("failure site for instruction {instruction:?} in block {block:?} has wrong atomicity")]
+    FailureAtomicityMismatch { block: BlockId, instruction: InstId },
+    #[error("exceptional terminal in block {block:?} is missing its terminal policy")]
+    MissingExceptionalTerminalPolicy { block: BlockId },
+    #[error("normal terminal in block {block:?} is missing its validated terminal fact")]
+    MissingNormalTerminalFact { block: BlockId },
+    #[error("terminal in block {block:?} has an inconsistent normal terminal fact")]
+    NormalTerminalFactMismatch { block: BlockId },
+    #[error("exceptional terminal in block {block:?} has the wrong terminal policy")]
+    ExceptionalTerminalPolicyMismatch { block: BlockId },
+    #[error("fatal terminal in block {block:?} has recoverable cleanup authority")]
+    FatalTerminalHasRecoverableCleanup { block: BlockId },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1562,18 +1725,24 @@ fn validate_referenced_cleanup_plans(function: &LirFunction) -> Result<()> {
 
 impl OwnershipValidator {
     pub fn validate(module: &LirModule) -> Result<()> {
+        Self::validate_with_report(module).map(|_| ())
+    }
+
+    pub(crate) fn validate_with_report(module: &LirModule) -> Result<OwnershipValidationReport> {
+        let mut report = OwnershipValidationReport::default();
         for (function_id, function) in module.functions.iter() {
-            Self::validate_function(module, function_id, function)
+            let function_report = Self::validate_function(module, function_id, function)
                 .with_context(|| format!("Function %{} ownership", function.name))?;
+            report.functions[function_id] = Some(function_report);
         }
-        Ok(())
+        Ok(report)
     }
 
     fn validate_function(
         module: &LirModule,
         function_id: LirFunctionId,
         function: &LirFunction,
-    ) -> Result<()> {
+    ) -> Result<FunctionOwnershipValidationReport> {
         function
             .ownership_provenance
             .validate_bundle_shapes(&module.representations, &function.values)?;
@@ -2069,8 +2238,7 @@ impl OwnershipValidator {
                 }
             }
         }
-        Self::validate_cfg_ownership(module, function_id, function)?;
-        Ok(())
+        Self::validate_cfg_ownership(module, function_id, function)
     }
 
     fn validate_interprocedural_contracts(
@@ -3355,7 +3523,7 @@ impl OwnershipValidator {
         module: &LirModule,
         function_id: LirFunctionId,
         function: &LirFunction,
-    ) -> Result<()> {
+    ) -> Result<FunctionOwnershipValidationReport> {
         validate_canonical_cfg_ownership(module, function_id, function)
     }
 
@@ -4404,6 +4572,434 @@ fn register_stack_environment_results(
     Ok(())
 }
 
+fn instruction_failure_atomicity(operation: &Instruction) -> FailureAtomicity {
+    match operation {
+        Instruction::IDiv { .. }
+        | Instruction::IMod { .. }
+        | Instruction::AllocateHeapDictionary { .. }
+        | Instruction::MakeEnvironment { .. } => FailureAtomicity::BeforeEffects,
+        Instruction::CallStatic { .. } | Instruction::CallIndirect { .. } => {
+            FailureAtomicity::AfterConsumedCallArguments
+        }
+        Instruction::Poison { .. }
+        | Instruction::ConstructSum { .. }
+        | Instruction::IConst { .. }
+        | Instruction::IAdd { .. }
+        | Instruction::ISub { .. }
+        | Instruction::IMul { .. }
+        | Instruction::ICmp { .. }
+        | Instruction::Load { .. }
+        | Instruction::Store { .. }
+        | Instruction::FunctionRef { .. }
+        | Instruction::StaticDictionaryRef { .. }
+        | Instruction::LoadDictionaryMethod { .. }
+        | Instruction::BeginStackDictionary { .. }
+        | Instruction::StoreDictionaryMethod { .. }
+        | Instruction::PublishStackDictionary { .. }
+        | Instruction::PublishHeapDictionary { .. }
+        | Instruction::DestroyStackDictionary { .. }
+        | Instruction::EndStackDictionaryLifetime { .. }
+        | Instruction::EndStackEnvironmentLifetime { .. }
+        | Instruction::LoadCapture { .. }
+        | Instruction::BorrowProjection { .. }
+        | Instruction::ConsumeAggregate { .. }
+        | Instruction::ConsumeSumVariant { .. }
+        | Instruction::TakeOwnedCaptureForDrop { .. }
+        | Instruction::TakeOwnedSumFieldForDrop { .. }
+        | Instruction::TakeOwnedDictionaryFieldForDrop { .. }
+        | Instruction::Retain { .. }
+        | Instruction::Release { .. } => FailureAtomicity::Infallible,
+    }
+}
+
+fn transfer_consumed_call_arguments(
+    module: &LirModule,
+    function: &LirFunction,
+    block: BlockId,
+    instruction: InstId,
+    operation: &Instruction,
+    frame: &mut CfgOwnershipFrame,
+) -> Result<()> {
+    let (arguments, parameters, helper): (&[ValueId], &[AbiParameter], &'static str) =
+        match operation {
+            Instruction::CallStatic {
+                function: callee,
+                args,
+            } => (
+                args,
+                &module
+                    .functions
+                    .get(*callee)
+                    .ok_or_else(|| anyhow!("call ownership references a missing callee"))?
+                    .abi_signature
+                    .params,
+                "canonical static call transfer",
+            ),
+            Instruction::CallIndirect {
+                signature,
+                arguments,
+                ..
+            } => (
+                arguments,
+                &module
+                    .abi_signatures
+                    .get(*signature)
+                    .ok_or_else(|| anyhow!("indirect call ownership references a missing ABI"))?
+                    .params,
+                "canonical indirect call transfer",
+            ),
+            _ => {
+                return Err(anyhow!(
+                    "consumed-call transfer requested for a non-call instruction"
+                ));
+            }
+        };
+    if arguments.len() != parameters.len() {
+        return Err(LirOwnershipContractError::OwnershipHelperArityInvariant {
+            helper,
+            values: arguments.len(),
+            contracts: parameters.len(),
+        }
+        .into());
+    }
+    for (&argument, parameter) in arguments.iter().zip(parameters) {
+        if parameter.ownership == ParameterOwnership::Consumed {
+            let atom = owned_value_atom(function, argument)?.ok_or(
+                LirOwnershipContractError::InstructionOwnershipTransitionMismatch {
+                    block,
+                    instruction,
+                },
+            )?;
+            frame.consume(instruction, atom)?;
+        }
+    }
+    Ok(())
+}
+
+fn derive_failure_cleanup_site(
+    module: &LirModule,
+    function: &LirFunction,
+    block: BlockId,
+    instruction: InstId,
+    input: &CfgOwnershipFrame,
+) -> Result<Option<ValidatedFailureCleanupSite>> {
+    let data = function
+        .instructions
+        .get(instruction)
+        .ok_or_else(|| anyhow!("failure-site derivation references a missing instruction"))?;
+    let mut failure = input.clone();
+    match instruction_failure_atomicity(&data.operation) {
+        FailureAtomicity::Infallible => return Ok(None),
+        FailureAtomicity::BeforeEffects => {}
+        FailureAtomicity::AfterConsumedCallArguments => {
+            transfer_consumed_call_arguments(
+                module,
+                function,
+                block,
+                instruction,
+                &data.operation,
+                &mut failure,
+            )?;
+        }
+    }
+    failure.validate_invariant()?;
+    Ok(Some(ValidatedFailureCleanupSite {
+        site: FailureSite::Instruction { block, instruction },
+        atomicity: instruction_failure_atomicity(&data.operation),
+        cleanup_plan: None,
+        actions: failure.cleanup_actions(),
+    }))
+}
+
+fn duplicate_failure_site(site: FailureSite) -> LirOwnershipContractError {
+    match site {
+        FailureSite::Instruction { block, instruction } => {
+            LirOwnershipContractError::DuplicateFailureSite {
+                block,
+                instruction: Some(instruction),
+            }
+        }
+        FailureSite::Terminator { block } => LirOwnershipContractError::DuplicateFailureSite {
+            block,
+            instruction: None,
+        },
+    }
+}
+
+fn push_failure_site(
+    function: &LirFunction,
+    report: &mut FunctionOwnershipValidationReport,
+    site: ValidatedFailureCleanupSite,
+) -> Result<()> {
+    let FailureSite::Instruction { block, instruction } = site.site else {
+        return Err(anyhow!(
+            "instruction failure report contains a terminator site"
+        ));
+    };
+    let operation = &function
+        .instructions
+        .get(instruction)
+        .ok_or_else(|| anyhow!("failure report references a missing instruction"))?
+        .operation;
+    if instruction_failure_atomicity(operation) == FailureAtomicity::Infallible {
+        return Err(
+            LirOwnershipContractError::InfallibleInstructionHasFailureSite { block, instruction }
+                .into(),
+        );
+    }
+    if report
+        .failure_sites
+        .iter()
+        .any(|entry| entry.site == site.site)
+    {
+        return Err(duplicate_failure_site(site.site).into());
+    }
+    report.failure_sites.push(site);
+    Ok(())
+}
+
+fn validate_report_shape(
+    function: &LirFunction,
+    report: &FunctionOwnershipValidationReport,
+    validated_blocks: &HashSet<BlockId>,
+) -> Result<()> {
+    for (block_id, block) in function.blocks.iter() {
+        if !validated_blocks.contains(&block_id) {
+            continue;
+        }
+        for &instruction in &block.instructions {
+            let expected = instruction_failure_atomicity(
+                &function
+                    .instructions
+                    .get(instruction)
+                    .ok_or_else(|| anyhow!("report validation references a missing instruction"))?
+                    .operation,
+            );
+            let count = report
+                .failure_sites
+                .iter()
+                .filter(|site| {
+                    site.site
+                        == FailureSite::Instruction {
+                            block: block_id,
+                            instruction,
+                        }
+                })
+                .count();
+            match (expected, count) {
+                (FailureAtomicity::Infallible, 0) => {}
+                (FailureAtomicity::Infallible, _) => {
+                    return Err(
+                        LirOwnershipContractError::InfallibleInstructionHasFailureSite {
+                            block: block_id,
+                            instruction,
+                        }
+                        .into(),
+                    );
+                }
+                (_, 0) => {
+                    return Err(LirOwnershipContractError::MissingFailureSite {
+                        block: block_id,
+                        instruction,
+                    }
+                    .into());
+                }
+                (expected, 1) => {
+                    let Some(actual) = report.failure_sites.iter().find(|site| {
+                        site.site
+                            == FailureSite::Instruction {
+                                block: block_id,
+                                instruction,
+                            }
+                    }) else {
+                        return Err(LirOwnershipContractError::MissingFailureSite {
+                            block: block_id,
+                            instruction,
+                        }
+                        .into());
+                    };
+                    if actual.atomicity != expected {
+                        return Err(LirOwnershipContractError::FailureAtomicityMismatch {
+                            block: block_id,
+                            instruction,
+                        }
+                        .into());
+                    }
+                }
+                (_, _) => {
+                    return Err(duplicate_failure_site(FailureSite::Instruction {
+                        block: block_id,
+                        instruction,
+                    })
+                    .into());
+                }
+            }
+        }
+
+        let Some(operation) = block.terminator.as_ref().map(|data| &data.operation) else {
+            continue;
+        };
+        let expected = match operation {
+            Terminator::Trap { .. } | Terminator::Unreachable => {
+                Some(ExceptionalTerminalPolicy::RecoverableStatus)
+            }
+            Terminator::AbortInvalidSumTag { .. } => Some(ExceptionalTerminalPolicy::ProcessFatal),
+            Terminator::Return { .. }
+            | Terminator::Jump { .. }
+            | Terminator::Branch { .. }
+            | Terminator::Switch { .. } => None,
+        };
+        let actual = report
+            .exceptional_terminals
+            .iter()
+            .filter(|terminal| terminal.site == FailureSite::Terminator { block: block_id })
+            .collect::<Vec<_>>();
+        match (expected, actual.as_slice()) {
+            (None, []) => {}
+            (None, _) => {
+                return Err(anyhow!(
+                    "normal terminator has exceptional cleanup authority"
+                ));
+            }
+            (Some(_), []) => {
+                return Err(
+                    LirOwnershipContractError::MissingExceptionalTerminalPolicy { block: block_id }
+                        .into(),
+                );
+            }
+            (Some(expected), [terminal]) if terminal.policy == expected => {}
+            (Some(expected), [terminal]) => {
+                return Err(
+                    LirOwnershipContractError::ExceptionalTerminalPolicyMismatch {
+                        block: block_id,
+                    }
+                    .into(),
+                );
+            }
+            (Some(_), _) => {
+                return Err(
+                    duplicate_failure_site(FailureSite::Terminator { block: block_id }).into(),
+                );
+            }
+        }
+        let expected_normal = match operation {
+            Terminator::Return { .. } => Some(NormalTerminalKind::Return),
+            Terminator::Jump { .. } | Terminator::Branch { .. } | Terminator::Switch { .. } => {
+                Some(NormalTerminalKind::ControlFlow)
+            }
+            Terminator::Trap { .. }
+            | Terminator::AbortInvalidSumTag { .. }
+            | Terminator::Unreachable => None,
+        };
+        let actual_normal = report
+            .normal_terminals
+            .iter()
+            .filter(|terminal| terminal.block == block_id)
+            .collect::<Vec<_>>();
+        match (expected_normal, actual_normal.as_slice()) {
+            (None, []) => {}
+            (Some(_), []) => {
+                return Err(LirOwnershipContractError::MissingNormalTerminalFact {
+                    block: block_id,
+                }
+                .into());
+            }
+            (Some(expected), [actual]) if actual.kind == expected => {}
+            _ => {
+                return Err(LirOwnershipContractError::NormalTerminalFactMismatch {
+                    block: block_id,
+                }
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn exceptional_terminal(
+    block: BlockId,
+    operation: &Terminator,
+    frame: &CfgOwnershipFrame,
+) -> Option<ValidatedExceptionalTerminal> {
+    let (terminal, policy, actions) = match operation {
+        Terminator::Trap { code } => (
+            ExceptionalTerminalKind::Trap { code: *code },
+            ExceptionalTerminalPolicy::RecoverableStatus,
+            frame.cleanup_actions(),
+        ),
+        Terminator::Unreachable => (
+            ExceptionalTerminalKind::Unreachable,
+            ExceptionalTerminalPolicy::RecoverableStatus,
+            frame.cleanup_actions(),
+        ),
+        Terminator::AbortInvalidSumTag {
+            layout,
+            observed_tag,
+        } => (
+            ExceptionalTerminalKind::AbortInvalidSumTag {
+                layout: *layout,
+                observed_tag: *observed_tag,
+            },
+            ExceptionalTerminalPolicy::ProcessFatal,
+            Vec::new(),
+        ),
+        Terminator::Return { .. }
+        | Terminator::Jump { .. }
+        | Terminator::Branch { .. }
+        | Terminator::Switch { .. } => return None,
+    };
+    Some(ValidatedExceptionalTerminal {
+        site: FailureSite::Terminator { block },
+        terminal,
+        policy,
+        cleanup_plan: None,
+        actions,
+    })
+}
+
+fn push_exceptional_terminal(
+    report: &mut FunctionOwnershipValidationReport,
+    terminal: ValidatedExceptionalTerminal,
+) -> Result<()> {
+    if terminal.policy == ExceptionalTerminalPolicy::ProcessFatal
+        && (terminal.cleanup_plan.is_some() || !terminal.actions.is_empty())
+    {
+        let FailureSite::Terminator { block } = terminal.site else {
+            return Err(anyhow!(
+                "exceptional terminal report contains an instruction site"
+            ));
+        };
+        return Err(LirOwnershipContractError::FatalTerminalHasRecoverableCleanup { block }.into());
+    }
+    if report
+        .exceptional_terminals
+        .iter()
+        .any(|entry| entry.site == terminal.site)
+    {
+        return Err(duplicate_failure_site(terminal.site).into());
+    }
+    report.exceptional_terminals.push(terminal);
+    Ok(())
+}
+
+fn push_normal_terminal(
+    report: &mut FunctionOwnershipValidationReport,
+    block: BlockId,
+    kind: NormalTerminalKind,
+) -> Result<()> {
+    if report
+        .normal_terminals
+        .iter()
+        .any(|terminal| terminal.block == block)
+    {
+        return Err(duplicate_failure_site(FailureSite::Terminator { block }).into());
+    }
+    report
+        .normal_terminals
+        .push(ValidatedNormalTerminal { block, kind });
+    Ok(())
+}
+
 fn apply_instruction_ownership(
     module: &LirModule,
     function: &LirFunction,
@@ -4684,66 +5280,26 @@ fn apply_instruction_ownership(
             )?;
             false
         }
-        Instruction::CallStatic {
-            function: callee,
-            args,
-        } => {
-            let parameters = &module
-                .functions
-                .get(*callee)
-                .ok_or_else(|| anyhow!("call ownership references a missing callee"))?
-                .abi_signature
-                .params;
-            if args.len() != parameters.len() {
-                return Err(LirOwnershipContractError::OwnershipHelperArityInvariant {
-                    helper: "canonical static call transfer",
-                    values: args.len(),
-                    contracts: parameters.len(),
-                }
-                .into());
-            }
-            for (&argument, parameter) in args.iter().zip(parameters) {
-                if parameter.ownership == ParameterOwnership::Consumed {
-                    let atom = owned_value_atom(function, argument)?.ok_or(
-                        LirOwnershipContractError::InstructionOwnershipTransitionMismatch {
-                            block,
-                            instruction,
-                        },
-                    )?;
-                    output.consume(instruction, atom)?;
-                }
-            }
+        Instruction::CallStatic { .. } => {
+            transfer_consumed_call_arguments(
+                module,
+                function,
+                block,
+                instruction,
+                &data.operation,
+                &mut output,
+            )?;
             true
         }
-        Instruction::CallIndirect {
-            signature,
-            arguments,
-            ..
-        } => {
-            let parameters = &module
-                .abi_signatures
-                .get(*signature)
-                .ok_or_else(|| anyhow!("indirect call ownership references a missing ABI"))?
-                .params;
-            if arguments.len() != parameters.len() {
-                return Err(LirOwnershipContractError::OwnershipHelperArityInvariant {
-                    helper: "canonical indirect call transfer",
-                    values: arguments.len(),
-                    contracts: parameters.len(),
-                }
-                .into());
-            }
-            for (&argument, parameter) in arguments.iter().zip(parameters) {
-                if parameter.ownership == ParameterOwnership::Consumed {
-                    let atom = owned_value_atom(function, argument)?.ok_or(
-                        LirOwnershipContractError::InstructionOwnershipTransitionMismatch {
-                            block,
-                            instruction,
-                        },
-                    )?;
-                    output.consume(instruction, atom)?;
-                }
-            }
+        Instruction::CallIndirect { .. } => {
+            transfer_consumed_call_arguments(
+                module,
+                function,
+                block,
+                instruction,
+                &data.operation,
+                &mut output,
+            )?;
             true
         }
     };
@@ -5340,7 +5896,7 @@ fn validate_canonical_cfg_ownership(
     module: &LirModule,
     _function_id: LirFunctionId,
     function: &LirFunction,
-) -> Result<()> {
+) -> Result<FunctionOwnershipValidationReport> {
     let entry = function
         .entry_block
         .ok_or_else(|| anyhow!("function has no entry block"))?;
@@ -5359,6 +5915,7 @@ fn validate_canonical_cfg_ownership(
     });
     let mut worklist = VecDeque::from([entry]);
     let mut processed = HashSet::new();
+    let mut report = FunctionOwnershipValidationReport::default();
 
     while let Some(block_id) = worklist.pop_front() {
         if !processed.insert(block_id) {
@@ -5399,6 +5956,11 @@ fn validate_canonical_cfg_ownership(
             }
         }
         for &instruction in &block.instructions {
+            if let Some(site) =
+                derive_failure_cleanup_site(module, function, block_id, instruction, &frame)?
+            {
+                push_failure_site(function, &mut report, site)?;
+            }
             frame = apply_instruction_ownership(module, function, block_id, instruction, &frame)?;
         }
         let terminator = block
@@ -5424,6 +5986,25 @@ fn validate_canonical_cfg_ownership(
                 validate_authority_at_terminator(module, function, *observed_tag, &frame)?;
             }
         }
+        if let Some(terminal) = exceptional_terminal(block_id, &terminator.operation, &frame) {
+            push_exceptional_terminal(&mut report, terminal)?;
+        } else {
+            match &terminator.operation {
+                Terminator::Return { .. } => {
+                    push_normal_terminal(&mut report, block_id, NormalTerminalKind::Return)?;
+                }
+                Terminator::Jump { .. } | Terminator::Branch { .. } | Terminator::Switch { .. } => {
+                    push_normal_terminal(&mut report, block_id, NormalTerminalKind::ControlFlow)?;
+                }
+                Terminator::Trap { .. }
+                | Terminator::AbortInvalidSumTag { .. }
+                | Terminator::Unreachable => {
+                    return Err(anyhow!(
+                        "exceptional terminator was not assigned an explicit policy"
+                    ));
+                }
+            }
+        }
         for edge in edges_by_source.get(&block_id).into_iter().flatten() {
             let outgoing = transfer_semantic_ownership_edge(module, function, edge, &frame)?;
             merge_canonical_entry(
@@ -5436,7 +6017,23 @@ fn validate_canonical_cfg_ownership(
             )?;
         }
     }
-    Ok(())
+    report.failure_sites.sort_by_key(|entry| match entry.site {
+        FailureSite::Instruction { block, instruction } => (block.as_u32(), instruction.as_u32()),
+        FailureSite::Terminator { block } => (block.as_u32(), u32::MAX),
+    });
+    report
+        .exceptional_terminals
+        .sort_by_key(|entry| match entry.site {
+            FailureSite::Instruction { block, instruction } => {
+                (block.as_u32(), instruction.as_u32())
+            }
+            FailureSite::Terminator { block } => (block.as_u32(), u32::MAX),
+        });
+    report
+        .normal_terminals
+        .sort_by_key(|terminal| terminal.block.as_u32());
+    validate_report_shape(function, &report, &processed)?;
+    Ok(report)
 }
 
 fn require_owned(function: &LirFunction, value: ValueId) -> Result<()> {
@@ -7831,6 +8428,359 @@ mod tests {
             Some(LirOwnershipContractError::OwnedAtomUnavailableAtUse { .. })
         ));
         assert_eq!(input, before);
+    }
+
+    #[test]
+    fn failure_atomicity_is_explicit_for_current_fallible_instructions() {
+        let value = ValueId::from_u32(0);
+        let cleanup = DictionaryCleanupPlanId::from_u32(0);
+        let plan = ClosurePlanId::from_u32(0);
+        let callee = LirFunctionId::from_u32(0);
+        let signature = crate::lir::ids::AbiSignatureId::from_u32(0);
+
+        assert_eq!(
+            instruction_failure_atomicity(&Instruction::IDiv {
+                lhs: value,
+                rhs: value,
+            }),
+            FailureAtomicity::BeforeEffects
+        );
+        assert_eq!(
+            instruction_failure_atomicity(&Instruction::IMod {
+                lhs: value,
+                rhs: value,
+            }),
+            FailureAtomicity::BeforeEffects
+        );
+        assert_eq!(
+            instruction_failure_atomicity(&Instruction::AllocateHeapDictionary {
+                schema: crate::pcg::ids::DictionarySchemaId::from_u32(0),
+                cleanup,
+            }),
+            FailureAtomicity::BeforeEffects
+        );
+        assert_eq!(
+            instruction_failure_atomicity(&Instruction::MakeEnvironment {
+                plan,
+                captures: smallvec::smallvec![],
+            }),
+            FailureAtomicity::BeforeEffects
+        );
+        assert_eq!(
+            instruction_failure_atomicity(&Instruction::CallStatic {
+                function: callee,
+                args: smallvec::smallvec![],
+            }),
+            FailureAtomicity::AfterConsumedCallArguments
+        );
+        assert_eq!(
+            instruction_failure_atomicity(&Instruction::CallIndirect {
+                callee: value,
+                signature,
+                arguments: smallvec::smallvec![],
+            }),
+            FailureAtomicity::AfterConsumedCallArguments
+        );
+        assert_eq!(
+            instruction_failure_atomicity(&Instruction::IAdd {
+                lhs: value,
+                rhs: value,
+            }),
+            FailureAtomicity::Infallible
+        );
+    }
+
+    #[test]
+    fn before_effects_failure_preserves_the_exact_pre_instruction_frame() {
+        let mut function = LirFunction::new_runtime_shim(
+            "before_effects".into(),
+            empty_signature(smallvec::smallvec![]),
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let block = builder.create_block();
+        let trivial = builder.append_instruction(
+            block,
+            Instruction::IConst { value: 1 },
+            &[crate::compiler::lowering_plan::RepresentationId::from_u32(
+                0,
+            )],
+            &[LirType::I64],
+            SourceAnchor::default(),
+        )[0];
+        builder.append_instruction(
+            block,
+            Instruction::IDiv {
+                lhs: trivial,
+                rhs: trivial,
+            },
+            &[crate::compiler::lowering_plan::RepresentationId::from_u32(
+                0,
+            )],
+            &[LirType::I64],
+            SourceAnchor::default(),
+        );
+        drop(builder);
+        let instruction = function.blocks[block].instructions[1];
+        let owner = OwnershipAtomId::from_u32(4);
+        let raw_allocation = InstId::from_u32(7);
+        let raw_cleanup = DictionaryCleanupPlanId::from_u32(8);
+        let mut frame = CfgOwnershipFrame::default();
+        frame.acquire(InstId::from_u32(3), owner).unwrap();
+        frame
+            .acquire_obligation(
+                InstId::from_u32(3),
+                CleanupObligation::RawHeapDictionary {
+                    allocation: raw_allocation,
+                    cleanup: raw_cleanup,
+                },
+            )
+            .unwrap();
+        let before = frame.clone();
+
+        let site =
+            derive_failure_cleanup_site(&LirModule::new(), &function, block, instruction, &frame)
+                .unwrap()
+                .unwrap();
+
+        assert_eq!(frame, before);
+        assert_eq!(
+            site.actions(),
+            &[
+                CleanupAction::DestroyRawDictionary {
+                    allocation: raw_allocation,
+                    cleanup: raw_cleanup,
+                },
+                CleanupAction::ReleaseAtom(owner),
+            ]
+        );
+        assert_eq!(site.cleanup_plan(), None);
+    }
+
+    #[test]
+    fn failed_call_snapshot_excludes_consumed_arguments_and_unproduced_results() {
+        let mut module = LirModule::new();
+        let managed = module.representations.builtins.managed_environment;
+        let callee = module.functions.push(LirFunction::new_runtime_shim(
+            "callee".into(),
+            empty_signature(smallvec::smallvec![AbiParameter {
+                ty: LirType::EnvironmentRef,
+                representation: managed,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Consumed,
+            }]),
+            SourceAnchor::default(),
+        ));
+        let mut function = LirFunction::new_runtime_shim(
+            "caller".into(),
+            empty_signature(smallvec::smallvec![AbiParameter {
+                ty: LirType::EnvironmentRef,
+                representation: managed,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Consumed,
+            }]),
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let block = builder.create_block();
+        builder.set_entry_block(block).unwrap();
+        let argument = owned_parameter(&mut builder, block, managed);
+        builder.append_instruction(
+            block,
+            Instruction::CallStatic {
+                function: callee,
+                args: smallvec::smallvec![argument],
+            },
+            &[],
+            &[],
+            SourceAnchor::default(),
+        );
+        drop(builder);
+        let instruction = function.blocks[block].instructions[0];
+        let frame = entry_ownership_frame(&function, block).unwrap();
+        let before = frame.clone();
+
+        let site = derive_failure_cleanup_site(&module, &function, block, instruction, &frame)
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(frame, before, "failure derivation must be transactional");
+        assert!(site.actions().is_empty());
+        assert_eq!(
+            site.atomicity(),
+            FailureAtomicity::AfterConsumedCallArguments
+        );
+        assert_eq!(site.site(), FailureSite::Instruction { block, instruction });
+    }
+
+    #[test]
+    fn exceptional_terminal_policies_distinguish_recoverable_and_process_fatal() {
+        let block = BlockId::from_u32(3);
+        let owner = OwnershipAtomId::from_u32(4);
+        let mut frame = CfgOwnershipFrame::default();
+        frame.acquire(InstId::from_u32(1), owner).unwrap();
+
+        for operation in [Terminator::Trap { code: 17 }, Terminator::Unreachable] {
+            let terminal = exceptional_terminal(block, &operation, &frame).unwrap();
+            assert_eq!(
+                terminal.policy(),
+                ExceptionalTerminalPolicy::RecoverableStatus
+            );
+            assert_eq!(terminal.actions(), &[CleanupAction::ReleaseAtom(owner)]);
+        }
+
+        let trap = exceptional_terminal(block, &Terminator::Trap { code: 17 }, &frame).unwrap();
+        assert_eq!(trap.terminal(), ExceptionalTerminalKind::Trap { code: 17 });
+
+        let fatal = exceptional_terminal(
+            block,
+            &Terminator::AbortInvalidSumTag {
+                layout: crate::lir::ids::MaterializedSumLayoutId::from_u32(0),
+                observed_tag: ValueId::from_u32(0),
+            },
+            &frame,
+        )
+        .unwrap();
+        assert_eq!(fatal.policy(), ExceptionalTerminalPolicy::ProcessFatal);
+        assert!(matches!(
+            fatal.terminal(),
+            ExceptionalTerminalKind::AbortInvalidSumTag { .. }
+        ));
+        assert!(fatal.actions().is_empty());
+        assert_eq!(fatal.cleanup_plan(), None);
+    }
+
+    #[test]
+    fn failure_report_rejects_duplicate_and_infallible_sites() {
+        let mut function = LirFunction::new_runtime_shim(
+            "report_shape".into(),
+            empty_signature(smallvec::smallvec![]),
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let block = builder.create_block();
+        builder.append_instruction(
+            block,
+            Instruction::IConst { value: 0 },
+            &[crate::compiler::lowering_plan::RepresentationId::from_u32(
+                0,
+            )],
+            &[LirType::I64],
+            SourceAnchor::default(),
+        );
+        drop(builder);
+        let instruction = function.blocks[block].instructions[0];
+        let site = ValidatedFailureCleanupSite {
+            site: FailureSite::Instruction { block, instruction },
+            atomicity: FailureAtomicity::BeforeEffects,
+            cleanup_plan: None,
+            actions: Vec::new(),
+        };
+        let error = push_failure_site(
+            &function,
+            &mut FunctionOwnershipValidationReport::default(),
+            site,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::InfallibleInstructionHasFailureSite { .. })
+        ));
+
+        function.instructions[instruction].operation = Instruction::IDiv {
+            lhs: ValueId::from_u32(0),
+            rhs: ValueId::from_u32(0),
+        };
+        let site = ValidatedFailureCleanupSite {
+            site: FailureSite::Instruction { block, instruction },
+            atomicity: FailureAtomicity::BeforeEffects,
+            cleanup_plan: None,
+            actions: Vec::new(),
+        };
+        let mut report = FunctionOwnershipValidationReport::default();
+        push_failure_site(&function, &mut report, site.clone()).unwrap();
+        let error = push_failure_site(&function, &mut report, site).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::DuplicateFailureSite { .. })
+        ));
+    }
+
+    #[test]
+    fn fatal_terminal_cannot_carry_recoverable_cleanup_authority() {
+        let block = BlockId::from_u32(2);
+        let error = push_exceptional_terminal(
+            &mut FunctionOwnershipValidationReport::default(),
+            ValidatedExceptionalTerminal {
+                site: FailureSite::Terminator { block },
+                terminal: ExceptionalTerminalKind::AbortInvalidSumTag {
+                    layout: crate::lir::ids::MaterializedSumLayoutId::from_u32(0),
+                    observed_tag: ValueId::from_u32(0),
+                },
+                policy: ExceptionalTerminalPolicy::ProcessFatal,
+                cleanup_plan: None,
+                actions: vec![CleanupAction::ReleaseAtom(OwnershipAtomId::from_u32(1))],
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::FatalTerminalHasRecoverableCleanup { .. })
+        ));
+    }
+
+    #[test]
+    fn validate_with_report_returns_exact_function_local_failure_authority() {
+        let mut module = LirModule::new();
+        let machine_i64 = module.representations.builtins.machine_i64;
+        let mut function = LirFunction::new_runtime_shim(
+            "reported_failure".into(),
+            empty_signature(smallvec::smallvec![]),
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let block = builder.create_block();
+        builder.set_entry_block(block).unwrap();
+        let value = builder.append_instruction(
+            block,
+            Instruction::IConst { value: 1 },
+            &[machine_i64],
+            &[LirType::I64],
+            SourceAnchor::default(),
+        )[0];
+        builder.append_instruction(
+            block,
+            Instruction::IDiv {
+                lhs: value,
+                rhs: value,
+            },
+            &[machine_i64],
+            &[LirType::I64],
+            SourceAnchor::default(),
+        );
+        builder
+            .terminate(block, Terminator::Trap { code: 9 }, SourceAnchor::default())
+            .unwrap();
+        drop(builder);
+        let division = function.blocks[block].instructions[1];
+        let function_id = module.functions.push(function);
+
+        let report = OwnershipValidator::validate_with_report(&module).unwrap();
+        let function_report = report.function(function_id).unwrap();
+
+        assert_eq!(function_report.failure_sites().len(), 1);
+        assert_eq!(
+            function_report.failure_sites()[0].site(),
+            FailureSite::Instruction {
+                block,
+                instruction: division,
+            }
+        );
+        assert_eq!(function_report.exceptional_terminals().len(), 1);
+        assert_eq!(
+            function_report.exceptional_terminals()[0].terminal(),
+            ExceptionalTerminalKind::Trap { code: 9 }
+        );
     }
 
     #[test]
