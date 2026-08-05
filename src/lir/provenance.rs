@@ -208,13 +208,22 @@ pub struct BorrowRegion {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnershipPhi {
     pub result: OwnershipAtomId,
-    pub incoming: SmallVec<[(BlockId, OwnershipAtomId); 2]>,
+    pub incoming: SmallVec<[OwnershipPhiIncoming; 2]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CfgEdgeId {
     pub source: BlockId,
     pub successor_ordinal: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct OwnershipPhiIncoming {
+    /// The original semantic edge. If physical lowering inserts an ownership
+    /// trampoline, this remains the source terminator's edge rather than the
+    /// trampoline-to-destination transport edge.
+    pub edge: CfgEdgeId,
+    pub atom: OwnershipAtomId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -967,8 +976,9 @@ impl OwnershipProvenance {
     pub fn create_owned_phi(
         &mut self,
         representation: RepresentationId,
-        incoming: SmallVec<[(BlockId, OwnershipAtomId); 2]>,
+        mut incoming: SmallVec<[OwnershipPhiIncoming; 2]>,
     ) -> OwnershipAtomId {
+        incoming.sort_by_key(|entry| entry.edge);
         let phi = OwnershipPhiId::from_u32(self.phis.len() as u32);
         let result = self.create_owned_atom(representation, OwnershipAtomSource::OwnershipPhi(phi));
         let actual = self.phis.push(OwnershipPhi { result, incoming });

@@ -1535,13 +1535,25 @@ fn lower_borrowed_callable_joins() -> (
         .ownership_provenance
         .create_owned_phi(
             callable_representation,
-            smallvec::smallvec![(loop_entry, entry_atom_a)],
+            smallvec::smallvec![Loom::lir::provenance::OwnershipPhiIncoming {
+                edge: Loom::lir::provenance::CfgEdgeId {
+                    source: loop_entry,
+                    successor_ordinal: 0,
+                },
+                atom: entry_atom_a,
+            }],
         );
     let phi_atom_b = lir.functions[loop_owner]
         .ownership_provenance
         .create_owned_phi(
             callable_representation,
-            smallvec::smallvec![(loop_entry, entry_atom_b)],
+            smallvec::smallvec![Loom::lir::provenance::OwnershipPhiIncoming {
+                edge: Loom::lir::provenance::CfgEdgeId {
+                    source: loop_entry,
+                    successor_ordinal: 0,
+                },
+                atom: entry_atom_b,
+            }],
         );
     let phi_a = match lir.functions[loop_owner].ownership_provenance.atoms[phi_atom_a].origin {
         Loom::lir::provenance::OwnershipAtomOrigin::Owned {
@@ -1559,10 +1571,22 @@ fn lower_borrowed_callable_joins() -> (
     };
     lir.functions[loop_owner].ownership_provenance.phis[phi_a]
         .incoming
-        .push((body, phi_atom_a));
+        .push(Loom::lir::provenance::OwnershipPhiIncoming {
+            edge: Loom::lir::provenance::CfgEdgeId {
+                source: body,
+                successor_ordinal: 0,
+            },
+            atom: phi_atom_a,
+        });
     lir.functions[loop_owner].ownership_provenance.phis[phi_b]
         .incoming
-        .push((body, phi_atom_b));
+        .push(Loom::lir::provenance::OwnershipPhiIncoming {
+            edge: Loom::lir::provenance::CfgEdgeId {
+                source: body,
+                successor_ordinal: 0,
+            },
+            atom: phi_atom_b,
+        });
     for (value, atom) in [
         (header_a, phi_atom_a),
         (body_a, phi_atom_a),
@@ -5368,12 +5392,9 @@ fn append_dictionary_join(
         Loom::lir::provenance::OwnershipAtomOrigin::Borrowed { region } => region,
         origin => panic!("dictionary parameter has unexpected atom origin: {origin:?}"),
     };
-    let joined_atom = function.ownership_provenance.create_borrowed_atom(
-        target_representation,
-        Loom::lir::provenance::BorrowRoot::ExternalParameter { parameter: 0 },
-        Some(source_region),
-        Loom::lir::provenance::BorrowOrigin::Parameter { parameter: 0 },
-    );
+    let joined_atom = function
+        .ownership_provenance
+        .create_borrowed_atom_for_region(target_representation, source_region);
     function.values[joined].ownership_atom = Some(joined_atom).into();
     module.functions.push(function);
 }

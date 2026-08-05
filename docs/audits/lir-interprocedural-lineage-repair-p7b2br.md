@@ -117,3 +117,12 @@ The stable MSVC matrix uses
 | `git diff --check` | Passed |
 
 Pre-existing compiler warnings remain outside this repair.
+
+## Later history: exact CFG ownership edges
+
+P7B.2C1 subsequently replaces block-only ownership-phi inputs with exact
+`CfgEdgeId` inputs and validates every derived edge action bidirectionally
+against its stored plan. Parallel branch and switch edges, loop backedges, and
+promoted ownership-trampoline paths therefore retain exact semantic identity.
+The checkpoint does not alter this audit's interprocedural lineage result; see
+`docs/audits/lir-ownership-edges-and-phis-p7b2c1.md` for the later CFG boundary.

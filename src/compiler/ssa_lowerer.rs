@@ -13,7 +13,7 @@ use crate::lir::inst::{Instruction, SumVariant};
 use crate::lir::module::{LirModule, OwnershipShape};
 use crate::lir::provenance::{
     BorrowOrigin, BorrowRoot, CfgEdgeId, EdgeOwnershipAction, OwnershipAtomOrigin,
-    OwnershipAtomSource,
+    OwnershipAtomSource, OwnershipPhiIncoming,
 };
 use crate::lir::types::{
     AbiParameter, AbiParameterRole, AbiResult, AbiSignature, BorrowSource, DropAction, LirType,
@@ -1646,14 +1646,54 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         values: SmallVec<[ValueId; 4]>,
         representation: RepresentationId,
     ) -> ValueBundle {
-        let atom = (!matches!(
+        let authority_sources = if values.len() == source.values.len() {
+            source.values.as_slice()
+        } else {
+            // Structural Fst/Snd transport reuses a strict subset of the
+            // source values. Those selected values already carry the exact
+            // component authority that must survive the projection.
+            values.as_slice()
+        };
+        let field_atoms = authority_sources
+            .iter()
+            .map(|source_value| {
+                self.builder.function().values[*source_value]
+                    .ownership_atom
+                    .clone()
+            })
+            .collect::<SmallVec<[_; 4]>>();
+        let ownership_atom = field_atoms
+            .iter()
+            .find_map(|atom| atom.expand())
+            .or_else(|| source.ownership_atom.expand());
+        if matches!(
             self.mono.representations.ownership_shape(representation),
             OwnershipShape::Trivial
-        ))
-        .then(|| source.ownership_atom.expand())
-        .flatten();
-        if atom.is_some() {
-            self.new_bundle_with_atom(values, representation, atom)
+        ) && field_atoms.iter().any(PackedOption::is_some)
+        {
+            debug_assert_eq!(values.len(), field_atoms.len());
+            for (&value, field_atom) in values.iter().zip(&field_atoms) {
+                self.builder.function_mut().values[value].ownership_atom = field_atom.clone();
+            }
+            let id = self
+                .builder
+                .function_mut()
+                .ownership_provenance
+                .record_bundle_with_field_atoms(
+                    values.clone(),
+                    representation,
+                    None,
+                    field_atoms.clone(),
+                );
+            ValueBundle {
+                id,
+                values,
+                representation,
+                ownership_atom: None.into(),
+                field_atoms,
+            }
+        } else if ownership_atom.is_some() {
+            self.new_bundle_with_atom(values, representation, ownership_atom)
         } else {
             self.new_bundle(values, representation)
         }
@@ -1979,7 +2019,22 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     .ownership_provenance
                     .create_owned_phi(
                         left.representation,
-                        smallvec::smallvec![(left_block, left_owner), (right_block, right_owner)],
+                        smallvec::smallvec![
+                            OwnershipPhiIncoming {
+                                edge: CfgEdgeId {
+                                    source: left_original,
+                                    successor_ordinal: 0,
+                                },
+                                atom: left_owner,
+                            },
+                            OwnershipPhiIncoming {
+                                edge: CfgEdgeId {
+                                    source: right_original,
+                                    successor_ordinal: 0,
+                                },
+                                atom: right_owner,
+                            },
+                        ],
                     );
                 for (source, owner, destination_parameter) in [
                     (left_original, left_owner, left_parameter),
@@ -2039,7 +2094,22 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     .ownership_provenance
                     .create_owned_phi(
                         left.representation,
-                        smallvec::smallvec![(left_block, left_atom), (right_block, right_atom)],
+                        smallvec::smallvec![
+                            OwnershipPhiIncoming {
+                                edge: CfgEdgeId {
+                                    source: left_block,
+                                    successor_ordinal: 0,
+                                },
+                                atom: left_atom,
+                            },
+                            OwnershipPhiIncoming {
+                                edge: CfgEdgeId {
+                                    source: right_block,
+                                    successor_ordinal: 0,
+                                },
+                                atom: right_atom,
+                            },
+                        ],
                     );
                 for (source, owner, destination_parameter) in [
                     (left_block, left_atom, left_parameter),

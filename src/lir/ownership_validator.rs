@@ -2,11 +2,11 @@ use crate::lir::function::{
     BlockOrigin, EnvironmentOrigin, FunctionOrigin, LirFunction, OwnedOrigin, ValueDefinition,
     ValueOwnership,
 };
-use crate::lir::ids::{BlockId, BorrowRegionId, InstId, OwnershipAtomId, ValueId};
+use crate::lir::ids::{BlockId, BorrowRegionId, InstId, OwnershipAtomId, OwnershipPhiId, ValueId};
 use crate::lir::inst::{Instruction, InstructionData, Terminator};
 use crate::lir::module::{LirModule, OwnershipClass, OwnershipShape};
 use crate::lir::provenance::{
-    BorrowRoot, EdgeOwnershipAction, OwnershipAtomOrigin, OwnershipAtomSource,
+    BorrowRoot, CfgEdgeId, EdgeOwnershipAction, OwnershipAtomOrigin, OwnershipAtomSource,
 };
 use crate::lir::types::{
     AbiParameter, AbiParameterRole, AbiResult, BorrowSource, FieldOwnership, ParameterOwnership,
@@ -292,6 +292,863 @@ pub enum LirOwnershipContractError {
         values: usize,
         contracts: usize,
     },
+    #[error("semantic CFG edge {edge:?} requires an ownership edge plan")]
+    MissingOwnershipEdgePlan { edge: CfgEdgeId },
+    #[error("semantic CFG edge {edge:?} has an unexpected ownership edge plan")]
+    UnexpectedOwnershipEdgePlan { edge: CfgEdgeId },
+    #[error("semantic CFG edge {edge:?} has duplicate ownership edge plans")]
+    DuplicateOwnershipEdgePlan { edge: CfgEdgeId },
+    #[error(
+        "ownership edge {edge:?} targets {actual:?}, expected semantic destination {expected:?}"
+    )]
+    OwnershipEdgeDestinationMismatch {
+        edge: CfgEdgeId,
+        expected: BlockId,
+        actual: BlockId,
+    },
+    #[error("ownership actions for semantic CFG edge {edge:?} do not match the derived actions")]
+    OwnershipEdgeActionMismatch { edge: CfgEdgeId },
+    #[error("ownership edge plan {edge:?} does not name a semantic CFG edge")]
+    OrphanOwnershipEdgePlan { edge: CfgEdgeId },
+    #[error("ownership phi {phi:?} has no owned result atom")]
+    MissingOwnershipPhi { phi: OwnershipPhiId },
+    #[error("ownership phi {phi:?} is not attached to a destination ownership bundle")]
+    OrphanOwnershipPhi { phi: OwnershipPhiId },
+    #[error("ownership phi {phi:?} result atom does not refer back to the same phi")]
+    OwnershipPhiResultMismatch { phi: OwnershipPhiId },
+    #[error("ownership phi {phi:?} has no unique semantic destination")]
+    OwnershipPhiDestinationAmbiguous { phi: OwnershipPhiId },
+    #[error("ownership phi {phi:?} is missing incoming edge {edge:?}")]
+    MissingOwnershipPhiIncoming {
+        phi: OwnershipPhiId,
+        edge: CfgEdgeId,
+    },
+    #[error("ownership phi {phi:?} has unexpected incoming edge {edge:?}")]
+    UnexpectedOwnershipPhiIncoming {
+        phi: OwnershipPhiId,
+        edge: CfgEdgeId,
+    },
+    #[error("ownership phi {phi:?} has duplicate incoming edge {edge:?}")]
+    DuplicateOwnershipPhiIncoming {
+        phi: OwnershipPhiId,
+        edge: CfgEdgeId,
+    },
+    #[error("ownership phi {phi:?} incoming atom disagrees on edge {edge:?}")]
+    OwnershipPhiIncomingAtomMismatch {
+        phi: OwnershipPhiId,
+        edge: CfgEdgeId,
+    },
+    #[error("ownership phi {phi:?} representation disagrees with its destination")]
+    OwnershipPhiRepresentationMismatch { phi: OwnershipPhiId },
+    #[error("ownership join on edge {edge:?} has unsupported authority: {reason}")]
+    UnsupportedOwnershipJoin {
+        edge: CfgEdgeId,
+        reason: &'static str,
+    },
+    #[error(
+        "ownership join on edge {edge:?} parameter {parameter} maps {source_ownership:?} to {destination_ownership:?}"
+    )]
+    OwnershipJoinDispositionMismatch {
+        edge: CfgEdgeId,
+        parameter: usize,
+        source_ownership: ValueOwnership,
+        destination_ownership: ValueOwnership,
+    },
+    #[error(
+        "ownership join on edge {edge:?} parameter {parameter} has incompatible physical representations"
+    )]
+    OwnershipJoinRepresentationMismatch { edge: CfgEdgeId, parameter: usize },
+    #[error(
+        "borrowed ownership join on edge {edge:?} parameter {parameter} changes region {source_region:?} to {destination_region:?}"
+    )]
+    BorrowedOwnershipJoinMismatch {
+        edge: CfgEdgeId,
+        parameter: usize,
+        source_region: BorrowRegionId,
+        destination_region: BorrowRegionId,
+    },
+    #[error(
+        "owned ownership join on edge {edge:?} parameter {parameter} changes atom {source_atom:?} to {destination_atom:?} without a phi"
+    )]
+    OwnedOwnershipJoinMismatch {
+        edge: CfgEdgeId,
+        parameter: usize,
+        source_atom: OwnershipAtomId,
+        destination_atom: OwnershipAtomId,
+    },
+}
+
+#[derive(Clone, Debug)]
+struct SemanticOwnershipEdge {
+    id: CfgEdgeId,
+    physical_target: BlockId,
+    source_arguments: Vec<ValueId>,
+    destination: BlockId,
+    destination_arguments: Vec<ValueId>,
+    trampoline: Option<BlockId>,
+}
+
+fn semantic_ownership_edges(function: &LirFunction) -> Result<Vec<SemanticOwnershipEdge>> {
+    let mut predecessor_counts = HashMap::<BlockId, usize>::new();
+    for (_, block) in function.blocks.iter() {
+        if let Some(terminator) = &block.terminator {
+            for (successor, _) in semantic_successor_edges(&terminator.operation) {
+                *predecessor_counts.entry(successor).or_default() += 1;
+            }
+        }
+    }
+
+    let mut edges = Vec::new();
+    let mut collapsed_trampolines = HashSet::new();
+    for (source, block) in function.blocks.iter() {
+        if matches!(block.origin, BlockOrigin::OwnershipTrampoline { .. }) {
+            continue;
+        }
+        let Some(terminator) = &block.terminator else {
+            continue;
+        };
+        for (successor_ordinal, (physical_target, source_arguments)) in
+            semantic_successor_edges(&terminator.operation)
+                .into_iter()
+                .enumerate()
+        {
+            let successor_ordinal = u16::try_from(successor_ordinal)
+                .map_err(|_| anyhow!("CFG successor ordinal exceeds u16"))?;
+            let id = CfgEdgeId {
+                source,
+                successor_ordinal,
+            };
+            let physical = function.blocks.get(physical_target).ok_or_else(|| {
+                anyhow!("semantic ownership edge targets a missing physical block")
+            })?;
+            let (destination, destination_arguments, trampoline) = match physical.origin {
+                BlockOrigin::OwnershipTrampoline {
+                    original_edge,
+                    destination,
+                } => {
+                    if original_edge != id
+                        || predecessor_counts
+                            .get(&physical_target)
+                            .copied()
+                            .unwrap_or(0)
+                            != 1
+                        || source_arguments.len() != physical.params.len()
+                    {
+                        return Err(LirOwnershipContractError::UnsupportedOwnershipJoin {
+                            edge: id,
+                            reason: "malformed ownership trampoline identity or input shape",
+                        }
+                        .into());
+                    }
+                    let trampoline_terminator = physical.terminator.as_ref().ok_or_else(|| {
+                        anyhow!("ownership trampoline is missing its forwarding terminator")
+                    })?;
+                    let trampoline_edges =
+                        semantic_successor_edges(&trampoline_terminator.operation);
+                    let [(forwarded_destination, forwarded_arguments)] =
+                        trampoline_edges.as_slice()
+                    else {
+                        return Err(LirOwnershipContractError::UnsupportedOwnershipJoin {
+                            edge: id,
+                            reason: "ownership trampoline is not single-successor",
+                        }
+                        .into());
+                    };
+                    if *forwarded_destination != destination
+                        || forwarded_arguments.len()
+                            != function
+                                .blocks
+                                .get(destination)
+                                .ok_or_else(|| {
+                                    anyhow!("ownership trampoline names a missing destination")
+                                })?
+                                .params
+                                .len()
+                    {
+                        return Err(LirOwnershipContractError::UnsupportedOwnershipJoin {
+                            edge: id,
+                            reason: "ownership trampoline destination or output shape differs",
+                        }
+                        .into());
+                    }
+                    collapsed_trampolines.insert(physical_target);
+                    (
+                        destination,
+                        forwarded_arguments.to_vec(),
+                        Some(physical_target),
+                    )
+                }
+                BlockOrigin::Semantic | BlockOrigin::CleanupPad { .. } => {
+                    (physical_target, source_arguments.to_vec(), None)
+                }
+            };
+            edges.push(SemanticOwnershipEdge {
+                id,
+                physical_target,
+                source_arguments: source_arguments.to_vec(),
+                destination,
+                destination_arguments,
+                trampoline,
+            });
+        }
+    }
+
+    for (block, data) in function.blocks.iter() {
+        if matches!(data.origin, BlockOrigin::OwnershipTrampoline { .. })
+            && !collapsed_trampolines.contains(&block)
+        {
+            return Err(anyhow!(
+                "ownership trampoline block {} is not the physical target of its semantic edge",
+                block.as_u32()
+            ));
+        }
+    }
+    edges.sort_by_key(|edge| edge.id);
+    Ok(edges)
+}
+
+fn owned_phi_for_atom(function: &LirFunction, atom: OwnershipAtomId) -> Option<OwnershipPhiId> {
+    match function.ownership_provenance.atoms.get(atom)?.origin {
+        OwnershipAtomOrigin::Owned {
+            source: OwnershipAtomSource::OwnershipPhi(phi),
+            ..
+        } => Some(phi),
+        _ => None,
+    }
+}
+
+fn exact_source_bundle(
+    function: &LirFunction,
+    edge: &SemanticOwnershipEdge,
+    parameter: usize,
+    atom: OwnershipAtomId,
+) -> Result<crate::lir::ids::ValueBundleId> {
+    let mut candidates =
+        function
+            .ownership_provenance
+            .bundles
+            .iter()
+            .filter_map(|(bundle_id, bundle)| {
+                (bundle.values.as_slice() == edge.source_arguments.as_slice()
+                    && bundle.ownership_atom.expand() == Some(atom)
+                    && bundle
+                        .field_atoms
+                        .get(parameter)
+                        .and_then(|field| field.expand())
+                        == Some(atom))
+                .then_some(bundle_id)
+            });
+    let Some(candidate) = candidates.next() else {
+        return Err(LirOwnershipContractError::UnsupportedOwnershipJoin {
+            edge: edge.id,
+            reason: "promotion source has no authoritative exact bundle",
+        }
+        .into());
+    };
+    if candidates.next().is_some() {
+        return Err(LirOwnershipContractError::UnsupportedOwnershipJoin {
+            edge: edge.id,
+            reason: "promotion source has ambiguous bundle authority",
+        }
+        .into());
+    }
+    Ok(candidate)
+}
+
+fn derive_ownership_edge_actions(
+    function: &LirFunction,
+    edge: &SemanticOwnershipEdge,
+) -> Result<Vec<EdgeOwnershipAction>> {
+    let destination = function
+        .blocks
+        .get(edge.destination)
+        .ok_or_else(|| anyhow!("semantic ownership edge has a missing destination"))?;
+    if edge.destination_arguments.len() != destination.params.len()
+        || edge.source_arguments.len()
+            != function
+                .blocks
+                .get(edge.physical_target)
+                .ok_or_else(|| anyhow!("semantic ownership edge has a missing physical target"))?
+                .params
+                .len()
+    {
+        return Err(LirOwnershipContractError::UnsupportedOwnershipJoin {
+            edge: edge.id,
+            reason: "semantic edge argument arity differs from its physical or logical target",
+        }
+        .into());
+    }
+
+    let mut required = Vec::new();
+    if let Some(trampoline) = edge.trampoline {
+        let forwarding_arguments = &function
+            .blocks
+            .get(trampoline)
+            .ok_or_else(|| anyhow!("semantic ownership edge names a missing trampoline"))?
+            .params;
+        for (parameter, (&forwarded, &after)) in forwarding_arguments
+            .iter()
+            .zip(&edge.destination_arguments)
+            .enumerate()
+        {
+            if forwarded == after {
+                continue;
+            }
+            let before = edge.source_arguments[parameter];
+            let before_data = function
+                .values
+                .get(before)
+                .ok_or_else(|| anyhow!("ownership edge names a missing source value"))?;
+            let after_data = function
+                .values
+                .get(after)
+                .ok_or_else(|| anyhow!("ownership edge names a missing promoted value"))?;
+            let source_atom = before_data.ownership_atom.expand().ok_or(
+                LirOwnershipContractError::UnsupportedOwnershipJoin {
+                    edge: edge.id,
+                    reason: "promotion source has no ownership atom",
+                },
+            )?;
+            let result_atom = after_data.ownership_atom.expand().ok_or(
+                LirOwnershipContractError::UnsupportedOwnershipJoin {
+                    edge: edge.id,
+                    reason: "promotion result has no ownership atom",
+                },
+            )?;
+            let source_metadata = function
+                .ownership_provenance
+                .atoms
+                .get(source_atom)
+                .ok_or_else(|| anyhow!("promotion source names a missing ownership atom"))?;
+            let result_metadata = function
+                .ownership_provenance
+                .atoms
+                .get(result_atom)
+                .ok_or_else(|| anyhow!("promotion result names a missing ownership atom"))?;
+            let OwnershipAtomOrigin::Borrowed {
+                region: source_region,
+            } = source_metadata.origin
+            else {
+                return Err(LirOwnershipContractError::UnsupportedOwnershipJoin {
+                    edge: edge.id,
+                    reason: "promotion source atom is not borrowed",
+                }
+                .into());
+            };
+            if !matches!(
+                result_metadata.origin,
+                OwnershipAtomOrigin::Owned {
+                    source: OwnershipAtomSource::Retain,
+                    ..
+                }
+            ) || before_data.representation != after_data.representation
+            {
+                return Err(LirOwnershipContractError::UnsupportedOwnershipJoin {
+                    edge: edge.id,
+                    reason: "promotion result is not an exact representation-matched Retain",
+                }
+                .into());
+            }
+            required.push(EdgeOwnershipAction::PromoteBorrowToOwned {
+                source_bundle: exact_source_bundle(function, edge, parameter, source_atom)?,
+                source_atom,
+                source_region,
+                result_atom,
+                destination_parameter: u16::try_from(parameter)
+                    .map_err(|_| anyhow!("destination parameter exceeds u16"))?,
+            });
+        }
+        if required.is_empty() {
+            return Err(LirOwnershipContractError::UnsupportedOwnershipJoin {
+                edge: edge.id,
+                reason: "ownership trampoline contains no derived promotion",
+            }
+            .into());
+        }
+    }
+
+    for (parameter, (&argument, &destination_parameter)) in edge
+        .destination_arguments
+        .iter()
+        .zip(&destination.params)
+        .enumerate()
+    {
+        let argument_data = function
+            .values
+            .get(argument)
+            .ok_or_else(|| anyhow!("semantic ownership edge names a missing argument value"))?;
+        let destination_data = function
+            .values
+            .get(destination_parameter)
+            .ok_or_else(|| anyhow!("semantic ownership edge names a missing parameter value"))?;
+        if argument_data.representation != destination_data.representation
+            || argument_data.lir_type != destination_data.lir_type
+        {
+            return Err(
+                LirOwnershipContractError::OwnershipJoinRepresentationMismatch {
+                    edge: edge.id,
+                    parameter,
+                }
+                .into(),
+            );
+        }
+        // Logical callable and aggregate bundles can carry ownership on one
+        // managed physical component while companion scalars (notably the
+        // FunctionRef) retain the bundle's ownership disposition without an
+        // independent atom. Inactive materialized-sum scalar fields may also
+        // be marked Consumed on the source path before joining a trivial
+        // destination slot. Those atom-free, non-environment companions are
+        // shape-checked by the bundle validator and must not create a second
+        // edge obligation.
+        if argument_data.ownership_atom.is_none()
+            && destination_data.ownership_atom.is_none()
+            && !matches!(
+                argument_data.lir_type,
+                crate::lir::types::LirType::EnvironmentRef
+                    | crate::lir::types::LirType::DroppingEnvironmentRef
+            )
+            && !matches!(argument_data.ownership, ValueOwnership::Owned { .. })
+            && !matches!(
+                destination_data.ownership,
+                ValueOwnership::Consumed | ValueOwnership::Owned { .. }
+            )
+        {
+            continue;
+        }
+        match (argument_data.ownership, destination_data.ownership) {
+            (ValueOwnership::Trivial, ValueOwnership::Trivial) => {
+                if argument_data.ownership_atom.is_some()
+                    || destination_data.ownership_atom.is_some()
+                {
+                    return Err(LirOwnershipContractError::UnsupportedOwnershipJoin {
+                        edge: edge.id,
+                        reason: "trivial edge component carries an ownership atom",
+                    }
+                    .into());
+                }
+            }
+            (ValueOwnership::Static, ValueOwnership::Static) => {
+                for atom in [
+                    argument_data.ownership_atom.expand(),
+                    destination_data.ownership_atom.expand(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    let metadata = function
+                        .ownership_provenance
+                        .atoms
+                        .get(atom)
+                        .ok_or_else(|| anyhow!("static edge names a missing ownership atom"))?;
+                    if !matches!(metadata.origin, OwnershipAtomOrigin::ImmortalStatic) {
+                        return Err(LirOwnershipContractError::UnsupportedOwnershipJoin {
+                            edge: edge.id,
+                            reason: "static edge component lacks immortal-static atom authority",
+                        }
+                        .into());
+                    }
+                }
+            }
+            (ValueOwnership::Borrowed { .. }, ValueOwnership::Borrowed { .. }) => {
+                let source_atom = argument_data.ownership_atom.expand().ok_or(
+                    LirOwnershipContractError::UnsupportedOwnershipJoin {
+                        edge: edge.id,
+                        reason: "borrowed source component has no atom",
+                    },
+                )?;
+                let destination_atom = destination_data.ownership_atom.expand().ok_or(
+                    LirOwnershipContractError::UnsupportedOwnershipJoin {
+                        edge: edge.id,
+                        reason: "borrowed destination component has no atom",
+                    },
+                )?;
+                let source_metadata = function
+                    .ownership_provenance
+                    .atoms
+                    .get(source_atom)
+                    .ok_or_else(|| anyhow!("borrowed edge names a missing source atom"))?;
+                let destination_metadata = function
+                    .ownership_provenance
+                    .atoms
+                    .get(destination_atom)
+                    .ok_or_else(|| anyhow!("borrowed edge names a missing destination atom"))?;
+                let (
+                    OwnershipAtomOrigin::Borrowed {
+                        region: source_region,
+                    },
+                    OwnershipAtomOrigin::Borrowed {
+                        region: destination_region,
+                    },
+                ) = (source_metadata.origin, destination_metadata.origin)
+                else {
+                    return Err(LirOwnershipContractError::UnsupportedOwnershipJoin {
+                        edge: edge.id,
+                        reason: "borrowed edge component atom is not backed by a region",
+                    }
+                    .into());
+                };
+                let source_root = function
+                    .ownership_provenance
+                    .regions
+                    .get(source_region)
+                    .ok_or_else(|| anyhow!("borrowed edge names a missing source region"))?
+                    .root;
+                let destination_root = function
+                    .ownership_provenance
+                    .regions
+                    .get(destination_region)
+                    .ok_or_else(|| anyhow!("borrowed edge names a missing destination region"))?
+                    .root;
+                if source_region != destination_region || source_root != destination_root {
+                    return Err(LirOwnershipContractError::BorrowedOwnershipJoinMismatch {
+                        edge: edge.id,
+                        parameter,
+                        source_region,
+                        destination_region,
+                    }
+                    .into());
+                }
+            }
+            (ValueOwnership::Owned { .. }, ValueOwnership::Owned { .. }) => {
+                let source_atom = argument_data.ownership_atom.expand().ok_or(
+                    LirOwnershipContractError::UnsupportedOwnershipJoin {
+                        edge: edge.id,
+                        reason: "owned source component has no atom",
+                    },
+                )?;
+                let destination_atom = destination_data.ownership_atom.expand().ok_or(
+                    LirOwnershipContractError::UnsupportedOwnershipJoin {
+                        edge: edge.id,
+                        reason: "owned destination component has no atom",
+                    },
+                )?;
+                let source_metadata = function
+                    .ownership_provenance
+                    .atoms
+                    .get(source_atom)
+                    .ok_or_else(|| anyhow!("owned edge names a missing source atom"))?;
+                if !matches!(source_metadata.origin, OwnershipAtomOrigin::Owned { .. }) {
+                    return Err(LirOwnershipContractError::UnsupportedOwnershipJoin {
+                        edge: edge.id,
+                        reason: "owned source component atom is not owned",
+                    }
+                    .into());
+                }
+                if owned_phi_for_atom(function, destination_atom).is_some() {
+                    if source_atom != destination_atom {
+                        required.push(EdgeOwnershipAction::MoveOwnedIntoPhi {
+                            source_atom,
+                            result_phi: destination_atom,
+                            destination_parameter: u16::try_from(parameter)
+                                .map_err(|_| anyhow!("destination parameter exceeds u16"))?,
+                        });
+                    }
+                } else if source_atom != destination_atom {
+                    return Err(LirOwnershipContractError::OwnedOwnershipJoinMismatch {
+                        edge: edge.id,
+                        parameter,
+                        source_atom,
+                        destination_atom,
+                    }
+                    .into());
+                }
+            }
+            _ => {
+                return Err(
+                    LirOwnershipContractError::OwnershipJoinDispositionMismatch {
+                        edge: edge.id,
+                        parameter,
+                        source_ownership: argument_data.ownership,
+                        destination_ownership: destination_data.ownership,
+                    }
+                    .into(),
+                );
+            }
+        }
+    }
+    required.sort_by_key(edge_action_key);
+    Ok(required)
+}
+
+fn validate_exact_ownership_edges_and_phis(function: &LirFunction) -> Result<()> {
+    let semantic_edges = semantic_ownership_edges(function)?;
+    let edge_by_id = semantic_edges
+        .iter()
+        .map(|edge| (edge.id, edge))
+        .collect::<HashMap<_, _>>();
+    let mut plans = HashMap::new();
+    for plan in &function.ownership_provenance.edge_plans {
+        if plans.insert(plan.edge, plan).is_some() {
+            return Err(
+                LirOwnershipContractError::DuplicateOwnershipEdgePlan { edge: plan.edge }.into(),
+            );
+        }
+        if !edge_by_id.contains_key(&plan.edge) {
+            return Err(
+                LirOwnershipContractError::OrphanOwnershipEdgePlan { edge: plan.edge }.into(),
+            );
+        }
+    }
+
+    for edge in &semantic_edges {
+        let required = derive_ownership_edge_actions(function, edge)?;
+        match (required.is_empty(), plans.get(&edge.id).copied()) {
+            (true, None) => {}
+            (true, Some(_)) => {
+                return Err(LirOwnershipContractError::UnexpectedOwnershipEdgePlan {
+                    edge: edge.id,
+                }
+                .into());
+            }
+            (false, None) => {
+                return Err(
+                    LirOwnershipContractError::MissingOwnershipEdgePlan { edge: edge.id }.into(),
+                );
+            }
+            (false, Some(plan)) => {
+                if plan.destination != edge.destination {
+                    return Err(
+                        LirOwnershipContractError::OwnershipEdgeDestinationMismatch {
+                            edge: edge.id,
+                            expected: edge.destination,
+                            actual: plan.destination,
+                        }
+                        .into(),
+                    );
+                }
+                if plan.actions != required {
+                    return Err(LirOwnershipContractError::OwnershipEdgeActionMismatch {
+                        edge: edge.id,
+                    }
+                    .into());
+                }
+            }
+        }
+    }
+
+    let mut phi_result_owners = HashMap::<OwnershipPhiId, Vec<OwnershipAtomId>>::new();
+    for (atom, metadata) in function.ownership_provenance.atoms.iter() {
+        if let OwnershipAtomOrigin::Owned {
+            source: OwnershipAtomSource::OwnershipPhi(phi),
+            ..
+        } = metadata.origin
+        {
+            phi_result_owners.entry(phi).or_default().push(atom);
+        }
+    }
+
+    for (phi_id, phi) in function.ownership_provenance.phis.iter() {
+        if phi_result_owners.get(&phi_id).map(Vec::as_slice) != Some([phi.result].as_slice()) {
+            return Err(
+                LirOwnershipContractError::OwnershipPhiResultMismatch { phi: phi_id }.into(),
+            );
+        }
+        let Some(result_metadata) = function.ownership_provenance.atoms.get(phi.result) else {
+            return Err(LirOwnershipContractError::MissingOwnershipPhi { phi: phi_id }.into());
+        };
+        let Some(result_representation) = result_metadata.representation else {
+            return Err(
+                LirOwnershipContractError::OwnershipPhiRepresentationMismatch { phi: phi_id }
+                    .into(),
+            );
+        };
+        if !matches!(
+            result_metadata.origin,
+            OwnershipAtomOrigin::Owned {
+                source: OwnershipAtomSource::OwnershipPhi(actual),
+                ..
+            } if actual == phi_id
+        ) {
+            return Err(
+                LirOwnershipContractError::OwnershipPhiResultMismatch { phi: phi_id }.into(),
+            );
+        }
+        if !phi
+            .incoming
+            .windows(2)
+            .all(|pair| pair[0].edge < pair[1].edge)
+        {
+            let duplicate = phi
+                .incoming
+                .windows(2)
+                .find(|pair| pair[0].edge == pair[1].edge)
+                .map(|pair| pair[0].edge);
+            if let Some(edge) = duplicate {
+                return Err(LirOwnershipContractError::DuplicateOwnershipPhiIncoming {
+                    phi: phi_id,
+                    edge,
+                }
+                .into());
+            }
+            return Err(anyhow!(
+                "ownership phi incoming edges are not canonically ordered"
+            ));
+        }
+
+        let mut destinations = HashSet::new();
+        let mut destination_parameters = HashSet::new();
+        for plan in &function.ownership_provenance.edge_plans {
+            for action in &plan.actions {
+                if let EdgeOwnershipAction::MoveOwnedIntoPhi {
+                    result_phi,
+                    destination_parameter,
+                    ..
+                } = *action
+                    && result_phi == phi.result
+                {
+                    destinations.insert(plan.destination);
+                    destination_parameters.insert(destination_parameter);
+                }
+            }
+        }
+        let destinations = destinations.iter().copied().collect::<Vec<_>>();
+        let [destination] = destinations.as_slice() else {
+            if destinations.is_empty() {
+                return Err(LirOwnershipContractError::OrphanOwnershipPhi { phi: phi_id }.into());
+            }
+            return Err(
+                LirOwnershipContractError::OwnershipPhiDestinationAmbiguous { phi: phi_id }.into(),
+            );
+        };
+        let destination_parameters = destination_parameters.iter().copied().collect::<Vec<_>>();
+        let [destination_parameter] = destination_parameters.as_slice() else {
+            return Err(
+                LirOwnershipContractError::OwnershipPhiDestinationAmbiguous { phi: phi_id }.into(),
+            );
+        };
+        let destination = *destination;
+        let destination_parameter = usize::from(*destination_parameter);
+        let destination_block = function
+            .blocks
+            .get(destination)
+            .ok_or(LirOwnershipContractError::OrphanOwnershipPhi { phi: phi_id })?;
+        let parameter_value = *destination_block
+            .params
+            .get(destination_parameter)
+            .ok_or(LirOwnershipContractError::OrphanOwnershipPhi { phi: phi_id })?;
+        let parameter_data = function
+            .values
+            .get(parameter_value)
+            .ok_or(LirOwnershipContractError::OrphanOwnershipPhi { phi: phi_id })?;
+        if parameter_data.ownership_atom.expand() != Some(phi.result) {
+            return Err(
+                LirOwnershipContractError::OwnershipPhiRepresentationMismatch { phi: phi_id }
+                    .into(),
+            );
+        }
+        let destination_params = &destination_block.params;
+        let mut destination_bundles =
+            function
+                .ownership_provenance
+                .bundles
+                .values()
+                .filter(|bundle| {
+                    bundle.ownership_atom.expand() == Some(phi.result)
+                        && bundle.representation == result_representation
+                        && bundle
+                            .values
+                            .iter()
+                            .all(|value| destination_params.contains(value))
+                        && bundle_authorizes_value(bundle, parameter_value, phi.result)
+                });
+        if destination_bundles.next().is_none() || destination_bundles.next().is_some() {
+            return Err(
+                LirOwnershipContractError::OwnershipPhiRepresentationMismatch { phi: phi_id }
+                    .into(),
+            );
+        }
+
+        let incoming_by_edge = phi
+            .incoming
+            .iter()
+            .map(|incoming| (incoming.edge, incoming.atom))
+            .collect::<HashMap<_, _>>();
+        for edge in semantic_edges
+            .iter()
+            .filter(|edge| edge.destination == destination)
+        {
+            let Some(source_value) = edge
+                .destination_arguments
+                .get(destination_parameter)
+                .copied()
+            else {
+                return Err(LirOwnershipContractError::MissingOwnershipPhiIncoming {
+                    phi: phi_id,
+                    edge: edge.id,
+                }
+                .into());
+            };
+            let source_atom = function
+                .values
+                .get(source_value)
+                .ok_or(LirOwnershipContractError::MissingOwnershipPhiIncoming {
+                    phi: phi_id,
+                    edge: edge.id,
+                })?
+                .ownership_atom
+                .expand()
+                .ok_or(LirOwnershipContractError::MissingOwnershipPhiIncoming {
+                    phi: phi_id,
+                    edge: edge.id,
+                })?;
+            match incoming_by_edge.get(&edge.id).copied() {
+                None => {
+                    return Err(LirOwnershipContractError::MissingOwnershipPhiIncoming {
+                        phi: phi_id,
+                        edge: edge.id,
+                    }
+                    .into());
+                }
+                Some(actual) if actual != source_atom => {
+                    return Err(
+                        LirOwnershipContractError::OwnershipPhiIncomingAtomMismatch {
+                            phi: phi_id,
+                            edge: edge.id,
+                        }
+                        .into(),
+                    );
+                }
+                Some(_) => {}
+            }
+            let source_metadata = function.ownership_provenance.atoms.get(source_atom).ok_or(
+                LirOwnershipContractError::OwnershipPhiIncomingAtomMismatch {
+                    phi: phi_id,
+                    edge: edge.id,
+                },
+            )?;
+            if !matches!(source_metadata.origin, OwnershipAtomOrigin::Owned { .. })
+                || source_metadata.representation != Some(result_representation)
+            {
+                return Err(
+                    LirOwnershipContractError::OwnershipPhiRepresentationMismatch { phi: phi_id }
+                        .into(),
+                );
+            }
+        }
+        for incoming in &phi.incoming {
+            let Some(edge) = edge_by_id.get(&incoming.edge) else {
+                return Err(LirOwnershipContractError::UnexpectedOwnershipPhiIncoming {
+                    phi: phi_id,
+                    edge: incoming.edge,
+                }
+                .into());
+            };
+            if edge.destination != destination {
+                return Err(LirOwnershipContractError::UnexpectedOwnershipPhiIncoming {
+                    phi: phi_id,
+                    edge: incoming.edge,
+                }
+                .into());
+            }
+        }
+    }
+
+    for phi in phi_result_owners.keys() {
+        if function.ownership_provenance.phis.get(*phi).is_none() {
+            return Err(LirOwnershipContractError::MissingOwnershipPhi { phi: *phi }.into());
+        }
+    }
+    Ok(())
 }
 
 impl OwnershipValidator {
@@ -1767,7 +2624,7 @@ impl OwnershipValidator {
                 ));
             }
         }
-        Ok(())
+        validate_exact_ownership_edges_and_phis(function)
     }
 
     fn validate_drop_glue(module: &LirModule, function: &LirFunction) -> Result<()> {
@@ -3265,6 +4122,254 @@ mod tests {
         value
     }
 
+    fn parallel_edge_phi_function() -> (
+        LirFunction,
+        OwnershipPhiId,
+        CfgEdgeId,
+        CfgEdgeId,
+        OwnershipAtomId,
+        OwnershipAtomId,
+    ) {
+        let module = LirModule::new();
+        let managed = module.representations.builtins.managed_environment;
+        let boolean = module.representations.builtins.boolean;
+        let mut function = LirFunction::new_declared(
+            DefId::from_u32(91),
+            "parallel_edge_phi".into(),
+            ConcreteMorphismSignature {
+                source: StructureId::from_u32(0),
+                target: StructureId::from_u32(0),
+            },
+            empty_signature(smallvec::smallvec![]),
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let source = builder.create_block();
+        let destination = builder.create_block();
+        builder.set_entry_block(source).unwrap();
+        let condition =
+            builder.append_block_parameter(source, boolean, LirType::Bool, SourceAnchor::default());
+        let first = owned_parameter(&mut builder, source, managed);
+        let second = owned_parameter(&mut builder, source, managed);
+        let first_atom = builder.function().values[first]
+            .ownership_atom
+            .expand()
+            .unwrap();
+        let second_atom = builder.function().values[second]
+            .ownership_atom
+            .expand()
+            .unwrap();
+        let edge0 = CfgEdgeId {
+            source,
+            successor_ordinal: 0,
+        };
+        let edge1 = CfgEdgeId {
+            source,
+            successor_ordinal: 1,
+        };
+        let result_atom = builder
+            .function_mut()
+            .ownership_provenance
+            .create_owned_phi(
+                managed,
+                smallvec::smallvec![
+                    crate::lir::provenance::OwnershipPhiIncoming {
+                        edge: edge0,
+                        atom: first_atom,
+                    },
+                    crate::lir::provenance::OwnershipPhiIncoming {
+                        edge: edge1,
+                        atom: second_atom,
+                    },
+                ],
+            );
+        let phi = owned_phi_for_atom(builder.function(), result_atom).unwrap();
+        let result = builder.append_block_parameter(
+            destination,
+            managed,
+            LirType::EnvironmentRef,
+            SourceAnchor::default(),
+        );
+        builder.set_value_ownership(
+            result,
+            ValueOwnership::Owned {
+                origin: OwnedOrigin::Retain,
+            },
+        );
+        builder.set_environment_origin(result, Some(EnvironmentOrigin::RcHeap));
+        builder.function_mut().values[result].ownership_atom = Some(result_atom).into();
+        for (value, atom) in [
+            (first, first_atom),
+            (second, second_atom),
+            (result, result_atom),
+        ] {
+            builder.function_mut().ownership_provenance.record_bundle(
+                smallvec::smallvec![value],
+                managed,
+                Some(atom),
+            );
+        }
+        builder
+            .terminate(
+                source,
+                Terminator::Branch {
+                    condition,
+                    then_target: destination,
+                    then_args: smallvec::smallvec![first],
+                    else_target: destination,
+                    else_args: smallvec::smallvec![second],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        for (edge, atom) in [(edge0, first_atom), (edge1, second_atom)] {
+            builder
+                .function_mut()
+                .ownership_provenance
+                .record_edge_action(
+                    edge,
+                    destination,
+                    EdgeOwnershipAction::MoveOwnedIntoPhi {
+                        source_atom: atom,
+                        result_phi: result_atom,
+                        destination_parameter: 0,
+                    },
+                )
+                .unwrap();
+        }
+        (function, phi, edge0, edge1, first_atom, second_atom)
+    }
+
+    #[test]
+    fn ownership_phi_preserves_parallel_semantic_edges() {
+        let (function, phi, edge0, edge1, first_atom, second_atom) = parallel_edge_phi_function();
+        validate_exact_ownership_edges_and_phis(&function).unwrap();
+        assert_eq!(
+            function.ownership_provenance.phis[phi].incoming.as_slice(),
+            &[
+                crate::lir::provenance::OwnershipPhiIncoming {
+                    edge: edge0,
+                    atom: first_atom,
+                },
+                crate::lir::provenance::OwnershipPhiIncoming {
+                    edge: edge1,
+                    atom: second_atom,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn ownership_phi_rejects_missing_duplicate_and_mismatched_parallel_inputs() {
+        let (mut missing, phi, _, edge1, _, _) = parallel_edge_phi_function();
+        missing.ownership_provenance.phis[phi]
+            .incoming
+            .retain(|incoming| incoming.edge != edge1);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            validate_exact_ownership_edges_and_phis(&missing)
+        }));
+        let error = outcome.unwrap().unwrap_err();
+        assert!(
+            matches!(
+                error.downcast_ref::<LirOwnershipContractError>(),
+                Some(LirOwnershipContractError::MissingOwnershipPhiIncoming { edge, .. })
+                    if *edge == edge1
+            ),
+            "unexpected structured error: {error:#}"
+        );
+
+        let (mut duplicate, phi, _, edge1, _, second_atom) = parallel_edge_phi_function();
+        duplicate.ownership_provenance.phis[phi].incoming.push(
+            crate::lir::provenance::OwnershipPhiIncoming {
+                edge: edge1,
+                atom: second_atom,
+            },
+        );
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            validate_exact_ownership_edges_and_phis(&duplicate)
+        }));
+        let error = outcome.unwrap().unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::DuplicateOwnershipPhiIncoming { edge, .. })
+                if *edge == edge1
+        ));
+
+        let (mut mismatched, phi, edge0, edge1, first_atom, _) = parallel_edge_phi_function();
+        mismatched.ownership_provenance.phis[phi].incoming = smallvec::smallvec![
+            crate::lir::provenance::OwnershipPhiIncoming {
+                edge: edge0,
+                atom: first_atom,
+            },
+            crate::lir::provenance::OwnershipPhiIncoming {
+                edge: edge1,
+                atom: first_atom,
+            },
+        ];
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            validate_exact_ownership_edges_and_phis(&mismatched)
+        }));
+        let error = outcome.unwrap().unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::OwnershipPhiIncomingAtomMismatch { edge, .. })
+                if *edge == edge1
+        ));
+    }
+
+    #[test]
+    fn ownership_edge_plans_are_complete_exact_and_non_orphaned() {
+        let (mut missing, _, _, edge1, _, _) = parallel_edge_phi_function();
+        missing
+            .ownership_provenance
+            .edge_plans
+            .retain(|plan| plan.edge != edge1);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            validate_exact_ownership_edges_and_phis(&missing)
+        }));
+        let error = outcome.unwrap().unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::MissingOwnershipEdgePlan { edge })
+                if *edge == edge1
+        ));
+
+        let (mut mismatched, _, edge0, _, _, second_atom) = parallel_edge_phi_function();
+        let plan = mismatched
+            .ownership_provenance
+            .edge_plans
+            .iter_mut()
+            .find(|plan| plan.edge == edge0)
+            .unwrap();
+        let EdgeOwnershipAction::MoveOwnedIntoPhi { source_atom, .. } = &mut plan.actions[0] else {
+            unreachable!()
+        };
+        *source_atom = second_atom;
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            validate_exact_ownership_edges_and_phis(&mismatched)
+        }));
+        let error = outcome.unwrap().unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::OwnershipEdgeActionMismatch { edge })
+                if *edge == edge0
+        ));
+
+        let (mut orphan, _, _, _, _, _) = parallel_edge_phi_function();
+        let mut plan = orphan.ownership_provenance.edge_plans[0].clone();
+        plan.edge.successor_ordinal = 9;
+        orphan.ownership_provenance.edge_plans.push(plan);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            validate_exact_ownership_edges_and_phis(&orphan)
+        }));
+        let error = outcome.unwrap().unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::OrphanOwnershipEdgePlan { edge })
+                if edge.successor_ordinal == 9
+        ));
+    }
+
     fn branch_module(release_else: bool) -> LirModule {
         let mut module = LirModule::new();
         let managed = module.representations.builtins.managed_environment;
@@ -3307,6 +4412,14 @@ mod tests {
             builder.append_block_parameter(entry, boolean, LirType::Bool, SourceAnchor::default());
         let then_environment = owned_parameter(&mut builder, then_block, managed);
         let else_environment = owned_parameter(&mut builder, else_block, managed);
+        let environment_atom = builder.function().values[environment]
+            .ownership_atom
+            .expand()
+            .unwrap();
+        builder.function_mut().values[then_environment].ownership_atom =
+            Some(environment_atom).into();
+        builder.function_mut().values[else_environment].ownership_atom =
+            Some(environment_atom).into();
         builder
             .terminate(
                 entry,
@@ -3685,6 +4798,13 @@ mod tests {
         let body_condition =
             builder.append_block_parameter(body, boolean, LirType::Bool, SourceAnchor::default());
         let exit_environment = owned_parameter(&mut builder, exit, managed);
+        let loop_atom = builder.function().values[entry_environment]
+            .ownership_atom
+            .expand()
+            .unwrap();
+        for value in [header_environment, body_environment, exit_environment] {
+            builder.function_mut().values[value].ownership_atom = Some(loop_atom).into();
+        }
         builder
             .terminate(
                 entry,

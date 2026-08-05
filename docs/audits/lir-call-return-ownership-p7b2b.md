@@ -232,3 +232,11 @@ P7B.2B-R also adds bundle-aware Produced-result token uniqueness and defensive
 arity checks. This note preserves the original audit as historical evidence;
 the repair details live in
 `docs/audits/lir-interprocedural-lineage-repair-p7b2br.md`.
+
+## Later-history reference: P7B.2C1
+
+P7B.2C1 later establishes exact source-and-successor identity for CFG ownership
+edge plans and ownership-phi inputs, including parallel edges and authorized
+ownership trampolines. It preserves the call/return contract recorded here;
+the later edge/phi audit is
+`docs/audits/lir-ownership-edges-and-phis-p7b2c1.md`.

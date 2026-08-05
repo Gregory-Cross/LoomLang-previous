@@ -124,6 +124,10 @@ proven static-lifetime metadata. P7B.2B-R resolves parameter-selected actual
 authority as either immortal or lexical, requires exact call-result regions,
 requires returned lexical regions to be the entry region or a checked
 descendant, and enforces bundle-aware Produced-token uniqueness.
+P7B.2C1 additionally reconstructs exact semantic CFG edges, keeps parallel
+successors distinct, keys ownership-phi inputs by `CfgEdgeId`, and requires the
+stored ownership-edge plans to match the derived action lists exactly. This is
+an exact local edge/phi contract, not a global ownership-frame proof.
 
 Raw `LirModule` still requires these distinct boundaries before executable
 authority:
@@ -133,7 +137,9 @@ structural and checked-ID validation
 entry-rooted reachability, ordering, and SSA dominance validation
 exact call and return shape validation
 exact entry, call, and return ownership validation
-CFG ownership-join and cleanup convergence validation
+exact CFG ownership-edge and ownership-phi validation
+complete ownership-frame and cleanup convergence validation
+sealed validated-LIR construction authority
 storage legalization and backend legality
 ```
 
