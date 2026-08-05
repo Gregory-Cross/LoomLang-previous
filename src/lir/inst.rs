@@ -158,6 +158,12 @@ pub enum Instruction {
     EndStackDictionaryLifetime {
         slot: crate::lir::ids::StackDictionarySlot,
     },
+    /// Ends one semantic stack-environment lifetime after its final use. The
+    /// SSA lowerer inserts this explicitly; storage legalization may not infer
+    /// or silently shorten the ownership boundary.
+    EndStackEnvironmentLifetime {
+        slot: crate::lir::ids::StackEnvironmentSlot,
+    },
     MakeEnvironment {
         plan: crate::lir::ids::ClosurePlanId,
         captures: SmallVec<[ValueId; 4]>,

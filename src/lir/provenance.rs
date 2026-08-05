@@ -254,6 +254,15 @@ pub enum CleanupAction {
     ReleaseAtom(OwnershipAtomId),
     DestroyRawEnvironment(RawEnvironmentId),
     EndStackLifetime(StackEnvironmentSlot),
+    DestroyRawDictionary {
+        allocation: InstId,
+        cleanup: crate::lir::ids::DictionaryCleanupPlanId,
+    },
+    DestroyStackDictionary {
+        slot: crate::lir::ids::StackDictionarySlot,
+        cleanup: crate::lir::ids::DictionaryCleanupPlanId,
+    },
+    EndStackDictionaryLifetime(crate::lir::ids::StackDictionarySlot),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

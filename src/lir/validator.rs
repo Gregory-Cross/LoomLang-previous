@@ -1679,7 +1679,8 @@ impl LirValidator {
             | Instruction::StaticDictionaryRef { .. }
             | Instruction::BeginStackDictionary { .. }
             | Instruction::AllocateHeapDictionary { .. }
-            | Instruction::EndStackDictionaryLifetime { .. } => {}
+            | Instruction::EndStackDictionaryLifetime { .. }
+            | Instruction::EndStackEnvironmentLifetime { .. } => {}
             Instruction::ConstructSum { payload, .. } => {
                 for &value in payload {
                     emit(value, "ConstructSum payload");

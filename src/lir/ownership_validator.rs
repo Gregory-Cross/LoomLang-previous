@@ -3,12 +3,14 @@ use crate::lir::function::{
     ValueOwnership,
 };
 use crate::lir::ids::{
-    BlockId, BorrowRegionId, InstId, LirFunctionId, OwnershipAtomId, OwnershipPhiId, ValueId,
+    BlockId, BorrowRegionId, CleanupPlanId, DictionaryCleanupPlanId, InstId, LirFunctionId,
+    OwnershipAtomId, OwnershipPhiId, StackDictionarySlot, StackEnvironmentSlot, ValueId,
 };
 use crate::lir::inst::{Instruction, InstructionData, Terminator};
 use crate::lir::module::{LirModule, OwnershipClass, OwnershipShape};
 use crate::lir::provenance::{
-    BorrowRoot, CfgEdgeId, EdgeOwnershipAction, OwnershipAtomOrigin, OwnershipAtomSource,
+    BorrowRoot, CfgEdgeId, CleanupAction, EdgeOwnershipAction, OwnershipAtomOrigin,
+    OwnershipAtomSource,
 };
 use crate::lir::types::{
     AbiParameter, AbiParameterRole, AbiResult, BorrowSource, FieldOwnership, ParameterOwnership,
@@ -472,23 +474,145 @@ pub enum LirOwnershipContractError {
         "consumed value {value:?} is not an authorized inactive atom-free sum companion on edge {edge:?}"
     )]
     InvalidConsumedPoisonCompanion { edge: CfgEdgeId, value: ValueId },
+    #[error("cleanup plan {plan:?} is missing")]
+    MissingCleanupPlan { plan: CleanupPlanId },
+    #[error("cleanup plan {plan:?} contains duplicate action {action:?}")]
+    DuplicateCleanupAction {
+        plan: CleanupPlanId,
+        action: CleanupAction,
+    },
+    #[error("cleanup plans {first:?} and {second:?} contain identical action sequences")]
+    DuplicateCleanupPlan {
+        first: CleanupPlanId,
+        second: CleanupPlanId,
+    },
+    #[error("cleanup plan {plan:?} is not referenced by a validated program point")]
+    OrphanCleanupPlan { plan: CleanupPlanId },
+    #[error("cleanup plan {plan:?} uses a non-owned or missing atom {atom:?}")]
+    CleanupPlanContainsNonOwnedAtom {
+        plan: CleanupPlanId,
+        atom: OwnershipAtomId,
+    },
+    #[error("cleanup plan {plan:?} references a missing or mismatched resource")]
+    CleanupActionReferencesMissingResource { plan: CleanupPlanId },
+    #[error(
+        "cleanup plan {plan:?} is an interned empty plan; empty cleanup is represented by None"
+    )]
+    NonCanonicalEmptyCleanup { plan: CleanupPlanId },
+    #[error("cleanup plan {plan:?} does not match the canonical frame at block {block:?}")]
+    StoredCleanupPlanMismatch {
+        block: BlockId,
+        plan: CleanupPlanId,
+        expected: Vec<CleanupAction>,
+        actual: Vec<CleanupAction>,
+    },
+    #[error(
+        "cleanup frames disagree at block {block:?} between edges {first_edge:?} and {second_edge:?}"
+    )]
+    CleanupFrameMismatchAtBlock {
+        block: BlockId,
+        first_edge: CfgEdgeId,
+        second_edge: CfgEdgeId,
+        first: Vec<CleanupAction>,
+        second: Vec<CleanupAction>,
+    },
+    #[error("cleanup loop does not converge at block {block:?} on edge {edge:?}")]
+    LoopCleanupDoesNotConverge { block: BlockId, edge: CfgEdgeId },
+    #[error("cleanup action {action:?} is acquired twice at instruction {instruction:?}")]
+    CleanupObligationAcquiredTwice {
+        instruction: InstId,
+        action: CleanupAction,
+    },
+    #[error("cleanup action {action:?} is unavailable at instruction {instruction:?}")]
+    CleanupObligationUnavailable {
+        instruction: InstId,
+        action: CleanupAction,
+    },
+    #[error("return in block {block:?} leaves cleanup actions {actions:?}")]
+    ReturnLeavesCleanupObligations {
+        block: BlockId,
+        actions: Vec<CleanupAction>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum CleanupObligation {
+    OwnedAtom(OwnershipAtomId),
+    StackEnvironmentLifetime(StackEnvironmentSlot),
+    RawHeapDictionary {
+        allocation: InstId,
+        cleanup: DictionaryCleanupPlanId,
+    },
+    StackDictionaryContents {
+        slot: StackDictionarySlot,
+        cleanup: DictionaryCleanupPlanId,
+    },
+    StackDictionaryLifetime(StackDictionarySlot),
+}
+
+impl CleanupObligation {
+    fn action(self) -> CleanupAction {
+        match self {
+            Self::OwnedAtom(atom) => CleanupAction::ReleaseAtom(atom),
+            Self::StackEnvironmentLifetime(slot) => CleanupAction::EndStackLifetime(slot),
+            Self::RawHeapDictionary {
+                allocation,
+                cleanup,
+            } => CleanupAction::DestroyRawDictionary {
+                allocation,
+                cleanup,
+            },
+            Self::StackDictionaryContents { slot, cleanup } => {
+                CleanupAction::DestroyStackDictionary { slot, cleanup }
+            }
+            Self::StackDictionaryLifetime(slot) => CleanupAction::EndStackDictionaryLifetime(slot),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct CfgOwnershipFrame {
     live_owned: HashSet<OwnershipAtomId>,
-    acquisition_order: Vec<OwnershipAtomId>,
+    acquisition_order: Vec<CleanupObligation>,
     active_stack_roots: HashSet<BorrowRoot>,
 }
 
 impl CfgOwnershipFrame {
+    fn owned_acquisition_order(&self) -> Vec<OwnershipAtomId> {
+        self.acquisition_order
+            .iter()
+            .filter_map(|obligation| match obligation {
+                CleanupObligation::OwnedAtom(atom) => Some(*atom),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn cleanup_actions(&self) -> Vec<CleanupAction> {
+        self.acquisition_order
+            .iter()
+            .rev()
+            .copied()
+            .map(CleanupObligation::action)
+            .collect()
+    }
+
     fn validate_invariant(&self) -> Result<()> {
-        let ordered = self
+        let obligations = self
             .acquisition_order
             .iter()
             .copied()
             .collect::<HashSet<_>>();
-        if ordered.len() != self.acquisition_order.len() || ordered != self.live_owned {
+        if obligations.len() != self.acquisition_order.len() {
+            return Err(anyhow!(
+                "canonical cleanup frame contains a duplicate obligation"
+            ));
+        }
+        let ordered = self
+            .owned_acquisition_order()
+            .into_iter()
+            .collect::<HashSet<_>>();
+        if ordered != self.live_owned {
             return Err(anyhow!(
                 "canonical ownership frame set/order invariant failed"
             ));
@@ -502,7 +626,8 @@ impl CfgOwnershipFrame {
                 LirOwnershipContractError::OwnedAtomAcquiredTwice { instruction, atom }.into(),
             );
         }
-        self.acquisition_order.push(atom);
+        self.acquisition_order
+            .push(CleanupObligation::OwnedAtom(atom));
         self.validate_invariant()
     }
 
@@ -515,7 +640,7 @@ impl CfgOwnershipFrame {
         let position = self
             .acquisition_order
             .iter()
-            .position(|candidate| *candidate == atom)
+            .position(|candidate| *candidate == CleanupObligation::OwnedAtom(atom))
             .ok_or_else(|| anyhow!("live ownership atom is absent from acquisition order"))?;
         self.acquisition_order.remove(position);
         self.validate_invariant()?;
@@ -555,10 +680,47 @@ impl CfgOwnershipFrame {
         let position = self
             .acquisition_order
             .iter()
-            .position(|candidate| *candidate == source)
+            .position(|candidate| *candidate == CleanupObligation::OwnedAtom(source))
             .ok_or_else(|| anyhow!("renamed ownership atom is absent from acquisition order"))?;
-        self.acquisition_order[position] = destination;
+        self.acquisition_order[position] = CleanupObligation::OwnedAtom(destination);
         self.validate_invariant()
+    }
+
+    fn acquire_obligation(
+        &mut self,
+        instruction: InstId,
+        obligation: CleanupObligation,
+    ) -> Result<()> {
+        if self.acquisition_order.contains(&obligation) {
+            return Err(LirOwnershipContractError::CleanupObligationAcquiredTwice {
+                instruction,
+                action: obligation.action(),
+            }
+            .into());
+        }
+        self.acquisition_order.push(obligation);
+        self.validate_invariant()
+    }
+
+    fn consume_obligation(
+        &mut self,
+        instruction: InstId,
+        obligation: CleanupObligation,
+    ) -> Result<usize> {
+        let Some(position) = self
+            .acquisition_order
+            .iter()
+            .position(|candidate| *candidate == obligation)
+        else {
+            return Err(LirOwnershipContractError::CleanupObligationUnavailable {
+                instruction,
+                action: obligation.action(),
+            }
+            .into());
+        };
+        self.acquisition_order.remove(position);
+        self.validate_invariant()?;
+        Ok(position)
     }
 }
 
@@ -1335,6 +1497,69 @@ fn validate_exact_ownership_edges_and_phis(function: &LirFunction) -> Result<()>
     Ok(())
 }
 
+fn validate_referenced_cleanup_plans(function: &LirFunction) -> Result<()> {
+    // Semantic LIR currently persists CleanupPlanId only on cleanup-pad block
+    // origins. Backend instruction/terminator bindings are a separate table.
+    // Validate every reference exhaustively without claiming that the generic
+    // provenance interner's unreferenced history is semantic LIR authority.
+    let referenced = function
+        .blocks
+        .values()
+        .filter_map(|block| match block.origin {
+            BlockOrigin::CleanupPad { plan } => Some(plan),
+            _ => None,
+        })
+        .collect::<HashSet<_>>();
+    let mut canonical = HashMap::<Vec<CleanupAction>, CleanupPlanId>::new();
+    for plan_id in referenced {
+        let plan = function
+            .ownership_provenance
+            .cleanup_plans
+            .entries
+            .get(plan_id)
+            .ok_or(LirOwnershipContractError::MissingCleanupPlan { plan: plan_id })?;
+        if plan.actions.is_empty() {
+            return Err(
+                LirOwnershipContractError::NonCanonicalEmptyCleanup { plan: plan_id }.into(),
+            );
+        }
+        let mut actions = HashSet::new();
+        for action in plan.actions.iter().copied() {
+            if !actions.insert(action) {
+                return Err(LirOwnershipContractError::DuplicateCleanupAction {
+                    plan: plan_id,
+                    action,
+                }
+                .into());
+            }
+            if let CleanupAction::ReleaseAtom(atom) = action
+                && !function
+                    .ownership_provenance
+                    .atoms
+                    .get(atom)
+                    .is_some_and(|metadata| {
+                        matches!(metadata.origin, OwnershipAtomOrigin::Owned { .. })
+                    })
+            {
+                return Err(LirOwnershipContractError::CleanupPlanContainsNonOwnedAtom {
+                    plan: plan_id,
+                    atom,
+                }
+                .into());
+            }
+        }
+        let vector = plan.actions.iter().copied().collect::<Vec<_>>();
+        if let Some(first) = canonical.insert(vector, plan_id) {
+            return Err(LirOwnershipContractError::DuplicateCleanupPlan {
+                first,
+                second: plan_id,
+            }
+            .into());
+        }
+    }
+    Ok(())
+}
+
 impl OwnershipValidator {
     pub fn validate(module: &LirModule) -> Result<()> {
         for (function_id, function) in module.functions.iter() {
@@ -1352,6 +1577,7 @@ impl OwnershipValidator {
         function
             .ownership_provenance
             .validate_bundle_shapes(&module.representations, &function.values)?;
+        validate_referenced_cleanup_plans(function)?;
         Self::validate_interprocedural_contracts(module, function)?;
         Self::validate_edge_plans(function)?;
         if matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
@@ -3771,7 +3997,7 @@ fn entry_ownership_frame(function: &LirFunction, entry: BlockId) -> Result<CfgOw
         }
         let atom = owned_value_atom(function, value)?.ok_or(
             LirOwnershipContractError::EntryParameterAtomMismatch {
-                index: frame.acquisition_order.len(),
+                index: frame.owned_acquisition_order().len(),
                 value,
                 atom: None,
             },
@@ -3779,7 +4005,9 @@ fn entry_ownership_frame(function: &LirFunction, entry: BlockId) -> Result<CfgOw
         if !frame.live_owned.insert(atom) {
             return Err(anyhow!("consumed entry atom is duplicated"));
         }
-        frame.acquisition_order.push(atom);
+        frame
+            .acquisition_order
+            .push(CleanupObligation::OwnedAtom(atom));
     }
     frame.validate_invariant()?;
     Ok(frame)
@@ -3985,25 +4213,133 @@ fn replace_transferred_atoms(
     }
     let mut next_order = Vec::new();
     let mut next_live = HashSet::new();
-    for atom in &frame.acquisition_order {
-        if let Some(results) = replacement_map.get(atom) {
-            for result in results {
-                if !next_live.insert(*result) {
-                    return Err(LirOwnershipContractError::OwnedAtomAcquiredTwice {
-                        instruction,
-                        atom: *result,
+    for obligation in &frame.acquisition_order {
+        match obligation {
+            CleanupObligation::OwnedAtom(atom) => {
+                if let Some(results) = replacement_map.get(atom) {
+                    for result in results {
+                        if !next_live.insert(*result) {
+                            return Err(LirOwnershipContractError::OwnedAtomAcquiredTwice {
+                                instruction,
+                                atom: *result,
+                            }
+                            .into());
+                        }
+                        next_order.push(CleanupObligation::OwnedAtom(*result));
                     }
-                    .into());
+                } else {
+                    next_live.insert(*atom);
+                    next_order.push(*obligation);
                 }
-                next_order.push(*result);
             }
-        } else {
-            next_live.insert(*atom);
-            next_order.push(*atom);
+            _ => next_order.push(*obligation),
         }
     }
     frame.live_owned = next_live;
     frame.acquisition_order = next_order;
+    frame.validate_invariant()
+}
+
+fn replace_cleanup_obligations(
+    instruction: InstId,
+    frame: &mut CfgOwnershipFrame,
+    removed: &[CleanupObligation],
+    replacements: &[CleanupObligation],
+) -> Result<()> {
+    let mut next = frame.clone();
+    replace_cleanup_obligations_in_place(instruction, &mut next, removed, replacements)?;
+    *frame = next;
+    Ok(())
+}
+
+fn replace_cleanup_obligations_in_place(
+    instruction: InstId,
+    frame: &mut CfgOwnershipFrame,
+    removed: &[CleanupObligation],
+    replacements: &[CleanupObligation],
+) -> Result<()> {
+    let removed = removed.iter().copied().collect::<HashSet<_>>();
+    if removed.len() == 0 {
+        for replacement in replacements {
+            if frame.acquisition_order.contains(replacement) {
+                return Err(LirOwnershipContractError::CleanupObligationAcquiredTwice {
+                    instruction,
+                    action: replacement.action(),
+                }
+                .into());
+            }
+            if let CleanupObligation::OwnedAtom(atom) = replacement
+                && !frame.live_owned.insert(*atom)
+            {
+                return Err(LirOwnershipContractError::OwnedAtomAcquiredTwice {
+                    instruction,
+                    atom: *atom,
+                }
+                .into());
+            }
+            frame.acquisition_order.push(*replacement);
+        }
+        return frame.validate_invariant();
+    }
+    let mut first_position = None;
+    for removed_obligation in &removed {
+        let Some(position) = frame
+            .acquisition_order
+            .iter()
+            .position(|candidate| candidate == removed_obligation)
+        else {
+            return Err(LirOwnershipContractError::CleanupObligationUnavailable {
+                instruction,
+                action: removed_obligation.action(),
+            }
+            .into());
+        };
+        first_position =
+            Some(first_position.map_or(position, |current: usize| current.min(position)));
+    }
+    let replacement_set = replacements.iter().copied().collect::<HashSet<_>>();
+    if replacement_set.len() != replacements.len() {
+        return Err(anyhow!(
+            "cleanup replacement contains duplicate obligations"
+        ));
+    }
+    for replacement in replacements {
+        if frame.acquisition_order.contains(replacement) && !removed.contains(replacement) {
+            return Err(LirOwnershipContractError::CleanupObligationAcquiredTwice {
+                instruction,
+                action: replacement.action(),
+            }
+            .into());
+        }
+    }
+
+    let position = first_position.expect("nonempty removal set has a first position");
+    frame
+        .acquisition_order
+        .retain(|obligation| !removed.contains(obligation));
+    for removed_obligation in &removed {
+        if let CleanupObligation::OwnedAtom(atom) = removed_obligation {
+            if !frame.live_owned.remove(atom) {
+                return Err(LirOwnershipContractError::OwnedAtomConsumedTwice {
+                    instruction,
+                    atom: *atom,
+                }
+                .into());
+            }
+        }
+    }
+    for replacement in replacements.iter().rev() {
+        if let CleanupObligation::OwnedAtom(atom) = replacement
+            && !frame.live_owned.insert(*atom)
+        {
+            return Err(LirOwnershipContractError::OwnedAtomAcquiredTwice {
+                instruction,
+                atom: *atom,
+            }
+            .into());
+        }
+        frame.acquisition_order.insert(position, *replacement);
+    }
     frame.validate_invariant()
 }
 
@@ -4024,19 +4360,24 @@ fn stack_roots_for_dictionary_slot(
 
 fn register_stack_environment_results(
     function: &LirFunction,
+    instruction: InstId,
     results: &[ValueId],
     frame: &mut CfgOwnershipFrame,
 ) -> Result<()> {
+    let mut registered_slots = HashSet::new();
     for &result in results {
         let data = function
             .values
             .get(result)
             .ok_or_else(|| anyhow!("stack environment result is missing"))?;
-        if !matches!(
-            data.environment_origin,
-            Some(EnvironmentOrigin::Stack { .. })
-        ) {
+        let Some(EnvironmentOrigin::Stack { slot, .. }) = data.environment_origin else {
             continue;
+        };
+        if registered_slots.insert(slot) {
+            frame.acquire_obligation(
+                instruction,
+                CleanupObligation::StackEnvironmentLifetime(slot),
+            )?;
         }
         let Some(atom) = data.ownership_atom.expand() else {
             continue;
@@ -4099,26 +4440,123 @@ fn apply_instruction_ownership(
         | Instruction::FunctionRef { .. }
         | Instruction::StaticDictionaryRef { .. }
         | Instruction::LoadDictionaryMethod { .. }
-        | Instruction::AllocateHeapDictionary { .. }
         | Instruction::PublishStackDictionary { .. }
-        | Instruction::PublishHeapDictionary { .. }
-        | Instruction::DestroyStackDictionary { .. }
         | Instruction::LoadCapture { .. }
         | Instruction::BorrowProjection { .. }
         | Instruction::TakeOwnedCaptureForDrop { .. }
         | Instruction::TakeOwnedSumFieldForDrop { .. }
         | Instruction::TakeOwnedDictionaryFieldForDrop { .. } => true,
-        Instruction::BeginStackDictionary { slot, .. } => {
+        Instruction::BeginStackDictionary { slot, cleanup, .. } => {
+            output.acquire_obligation(
+                instruction,
+                CleanupObligation::StackDictionaryLifetime(*slot),
+            )?;
+            output.acquire_obligation(
+                instruction,
+                CleanupObligation::StackDictionaryContents {
+                    slot: *slot,
+                    cleanup: *cleanup,
+                },
+            )?;
             output
                 .active_stack_roots
                 .extend(stack_roots_for_dictionary_slot(function, *slot));
             true
         }
         Instruction::EndStackDictionaryLifetime { slot } => {
+            if output.acquisition_order.iter().any(|obligation| {
+                matches!(
+                    obligation,
+                    CleanupObligation::StackDictionaryContents { slot: actual, .. }
+                        if actual == slot
+                )
+            }) {
+                return Err(anyhow!(
+                    "stack dictionary lifetime ended before content destruction"
+                ));
+            }
+            output.consume_obligation(
+                instruction,
+                CleanupObligation::StackDictionaryLifetime(*slot),
+            )?;
             output.active_stack_roots.retain(|root| {
                 !matches!(root, BorrowRoot::StackDictionary { slot: actual, .. } if actual == slot)
             });
             false
+        }
+        Instruction::EndStackEnvironmentLifetime { slot } => {
+            output.consume_obligation(
+                instruction,
+                CleanupObligation::StackEnvironmentLifetime(*slot),
+            )?;
+            output.active_stack_roots.retain(|root| {
+                !matches!(root, BorrowRoot::StackEnvironment { slot: actual, .. } if actual == slot)
+            });
+            false
+        }
+        Instruction::AllocateHeapDictionary { cleanup, .. } => {
+            output.acquire_obligation(
+                instruction,
+                CleanupObligation::RawHeapDictionary {
+                    allocation: instruction,
+                    cleanup: *cleanup,
+                },
+            )?;
+            true
+        }
+        Instruction::PublishHeapDictionary { raw } => {
+            let raw_data = function.values.get(*raw).ok_or_else(|| {
+                anyhow!("heap dictionary publication references a missing raw value")
+            })?;
+            let ValueDefinition::InstructionResult {
+                instruction: allocation,
+                ..
+            } = raw_data.definition
+            else {
+                return Err(anyhow!(
+                    "heap dictionary raw value has no allocation identity"
+                ));
+            };
+            let Instruction::AllocateHeapDictionary { cleanup, .. } = function
+                .instructions
+                .get(allocation)
+                .ok_or_else(|| anyhow!("heap dictionary allocation instruction is missing"))?
+                .operation
+            else {
+                return Err(anyhow!("heap dictionary raw value was not allocated"));
+            };
+            let replacements = distinct_owned_atoms(function, &data.results)?
+                .into_iter()
+                .map(CleanupObligation::OwnedAtom)
+                .collect::<Vec<_>>();
+            replace_cleanup_obligations(
+                instruction,
+                &mut output,
+                &[CleanupObligation::RawHeapDictionary {
+                    allocation,
+                    cleanup,
+                }],
+                &replacements,
+            )?;
+            false
+        }
+        Instruction::DestroyStackDictionary {
+            dictionary,
+            cleanup,
+        } => {
+            let OwnershipAuthorityRoot::StackDictionary { slot, .. } =
+                ultimate_value_root(module, function, *dictionary)?
+            else {
+                return Err(anyhow!("stack dictionary destruction has no stack root"));
+            };
+            output.consume_obligation(
+                instruction,
+                CleanupObligation::StackDictionaryContents {
+                    slot,
+                    cleanup: *cleanup,
+                },
+            )?;
+            true
         }
         Instruction::StoreDictionaryMethod {
             environment,
@@ -4134,10 +4572,16 @@ fn apply_instruction_ownership(
             false
         }
         Instruction::ConstructSum { payload, .. } => {
-            for atom in distinct_owned_atoms(function, payload)? {
-                output.consume(instruction, atom)?;
-            }
-            true
+            let removed = distinct_owned_atoms(function, payload)?
+                .into_iter()
+                .map(CleanupObligation::OwnedAtom)
+                .collect::<Vec<_>>();
+            let replacements = distinct_owned_atoms(function, &data.results)?
+                .into_iter()
+                .map(CleanupObligation::OwnedAtom)
+                .collect::<Vec<_>>();
+            replace_cleanup_obligations(instruction, &mut output, &removed, &replacements)?;
+            false
         }
         Instruction::ConsumeAggregate { consume, .. } => {
             let record = function
@@ -4207,6 +4651,7 @@ fn apply_instruction_ownership(
                 module.closure_planning.plans.get(*plan).ok_or_else(|| {
                     anyhow!("environment ownership transition has no closure plan")
                 })?;
+            let mut moved = Vec::new();
             for (index, capture) in closure
                 .captures
                 .iter()
@@ -4219,10 +4664,25 @@ fn apply_instruction_ownership(
                     .any(|component| component.ownership == FieldOwnership::Owned)
                     && let Some(atom) = owned_value_atom(function, captures[index + 1])?
                 {
-                    output.consume(instruction, atom)?;
+                    if !moved.contains(&atom) {
+                        moved.push(atom);
+                    }
                 }
             }
-            true
+            let replacements = distinct_owned_atoms(function, &data.results)?
+                .into_iter()
+                .map(CleanupObligation::OwnedAtom)
+                .collect::<Vec<_>>();
+            replace_cleanup_obligations(
+                instruction,
+                &mut output,
+                &moved
+                    .into_iter()
+                    .map(CleanupObligation::OwnedAtom)
+                    .collect::<Vec<_>>(),
+                &replacements,
+            )?;
+            false
         }
         Instruction::CallStatic {
             function: callee,
@@ -4292,7 +4752,7 @@ fn apply_instruction_ownership(
         acquire_owned_results(function, instruction, &data.results, &mut output)?;
     }
     if matches!(data.operation, Instruction::MakeEnvironment { .. }) {
-        register_stack_environment_results(function, &data.results, &mut output)?;
+        register_stack_environment_results(function, instruction, &data.results, &mut output)?;
     }
     output.validate_invariant()?;
     Ok(output)
@@ -4573,7 +5033,9 @@ fn transfer_semantic_ownership_edge(
                     }
                     .into());
                 }
-                output.acquisition_order.push(result_atom);
+                output
+                    .acquisition_order
+                    .push(CleanupObligation::OwnedAtom(result_atom));
             }
             EdgeOwnershipAction::MoveOwnedIntoPhi {
                 source_atom,
@@ -4746,12 +5208,14 @@ fn merge_canonical_entry(
                 block,
                 first_edge,
                 second_edge: edge,
-                first_atoms: existing.frame.acquisition_order.clone(),
-                second_atoms: incoming.acquisition_order.clone(),
+                first_atoms: existing.frame.owned_acquisition_order(),
+                second_atoms: incoming.owned_acquisition_order(),
             }
             .into())
         }
-        Some(existing) if existing.frame.acquisition_order != incoming.acquisition_order => {
+        Some(existing)
+            if existing.frame.owned_acquisition_order() != incoming.owned_acquisition_order() =>
+        {
             let Some(first_edge) = existing.first_edge else {
                 return Err(LirOwnershipContractError::LoopOwnershipDoesNotConverge {
                     block: entry_block,
@@ -4764,11 +5228,28 @@ fn merge_canonical_entry(
                     block,
                     first_edge,
                     second_edge: edge,
-                    first_order: existing.frame.acquisition_order.clone(),
-                    second_order: incoming.acquisition_order,
+                    first_order: existing.frame.owned_acquisition_order(),
+                    second_order: incoming.owned_acquisition_order(),
                 }
                 .into(),
             )
+        }
+        Some(existing) if existing.frame.acquisition_order != incoming.acquisition_order => {
+            let Some(first_edge) = existing.first_edge else {
+                return Err(LirOwnershipContractError::LoopCleanupDoesNotConverge {
+                    block: entry_block,
+                    edge,
+                }
+                .into());
+            };
+            Err(LirOwnershipContractError::CleanupFrameMismatchAtBlock {
+                block,
+                first_edge,
+                second_edge: edge,
+                first: existing.frame.cleanup_actions(),
+                second: incoming.cleanup_actions(),
+            }
+            .into())
         }
         Some(existing) if existing.frame.active_stack_roots != incoming.active_stack_roots => {
             let Some(first_edge) = existing.first_edge else {
@@ -4782,8 +5263,8 @@ fn merge_canonical_entry(
                 block,
                 first_edge,
                 second_edge: edge,
-                first_atoms: existing.frame.acquisition_order.clone(),
-                second_atoms: incoming.acquisition_order,
+                first_atoms: existing.frame.owned_acquisition_order(),
+                second_atoms: incoming.owned_acquisition_order(),
             }
             .into())
         }
@@ -4825,14 +5306,14 @@ fn discharge_returned_ownership(
         if !terminal.live_owned.remove(&atom) {
             return Err(LirOwnershipContractError::ReturnLeavesLiveOwnership {
                 block,
-                atoms: terminal.acquisition_order,
+                atoms: terminal.owned_acquisition_order(),
             }
             .into());
         }
         let Some(position) = terminal
             .acquisition_order
             .iter()
-            .position(|candidate| *candidate == atom)
+            .position(|candidate| *candidate == CleanupObligation::OwnedAtom(atom))
         else {
             return Err(anyhow!("returned atom is absent from acquisition order"));
         };
@@ -4842,9 +5323,15 @@ fn discharge_returned_ownership(
     if !terminal.live_owned.is_empty() {
         return Err(LirOwnershipContractError::ReturnLeavesLiveOwnership {
             block,
-            atoms: terminal.acquisition_order,
+            atoms: terminal.owned_acquisition_order(),
         }
         .into());
+    }
+    let actions = terminal.cleanup_actions();
+    if !actions.is_empty() || !terminal.active_stack_roots.is_empty() {
+        return Err(
+            LirOwnershipContractError::ReturnLeavesCleanupObligations { block, actions }.into(),
+        );
     }
     Ok(())
 }
@@ -4892,6 +5379,25 @@ fn validate_canonical_cfg_ownership(
             .ok_or_else(|| anyhow!("ownership fixed point reached an unavailable block"))?
             .frame
             .clone();
+        if let BlockOrigin::CleanupPad { plan } = block.origin {
+            let stored = function
+                .ownership_provenance
+                .cleanup_plans
+                .entries
+                .get(plan)
+                .ok_or(LirOwnershipContractError::MissingCleanupPlan { plan })?;
+            let expected = frame.cleanup_actions();
+            let actual = stored.actions.iter().copied().collect::<Vec<_>>();
+            if expected != actual {
+                return Err(LirOwnershipContractError::StoredCleanupPlanMismatch {
+                    block: block_id,
+                    plan,
+                    expected,
+                    actual,
+                }
+                .into());
+            }
+        }
         for &instruction in &block.instructions {
             frame = apply_instruction_ownership(module, function, block_id, instruction, &frame)?;
         }
@@ -4986,7 +5492,7 @@ fn consume_call_arguments(
     Ok(())
 }
 
-fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
+pub(crate) fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
     match instruction {
         Instruction::Poison { .. }
         | Instruction::IConst { .. }
@@ -4994,7 +5500,8 @@ fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
         | Instruction::StaticDictionaryRef { .. }
         | Instruction::BeginStackDictionary { .. }
         | Instruction::AllocateHeapDictionary { .. }
-        | Instruction::EndStackDictionaryLifetime { .. } => Vec::new(),
+        | Instruction::EndStackDictionaryLifetime { .. }
+        | Instruction::EndStackEnvironmentLifetime { .. } => Vec::new(),
         Instruction::ConstructSum { payload, .. } => payload.to_vec(),
         Instruction::IAdd { lhs, rhs }
         | Instruction::ISub { lhs, rhs }
@@ -5032,6 +5539,32 @@ fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
         Instruction::TakeOwnedSumFieldForDrop { environment, .. } => vec![*environment],
         Instruction::TakeOwnedDictionaryFieldForDrop { dictionary, .. } => vec![*dictionary],
         Instruction::Retain { value } | Instruction::Release { value } => vec![*value],
+    }
+}
+
+pub(crate) fn terminator_operands(terminator: &Terminator) -> Vec<ValueId> {
+    match terminator {
+        Terminator::Return { values } | Terminator::Jump { args: values, .. } => values.to_vec(),
+        Terminator::Branch {
+            condition,
+            then_args,
+            else_args,
+            ..
+        } => std::iter::once(*condition)
+            .chain(then_args.iter().copied())
+            .chain(else_args.iter().copied())
+            .collect(),
+        Terminator::Switch {
+            discriminant,
+            arms,
+            default_args,
+            ..
+        } => std::iter::once(*discriminant)
+            .chain(arms.iter().flat_map(|arm| arm.args.iter().copied()))
+            .chain(default_args.iter().copied())
+            .collect(),
+        Terminator::AbortInvalidSumTag { observed_tag, .. } => vec![*observed_tag],
+        Terminator::Trap { .. } | Terminator::Unreachable => Vec::new(),
     }
 }
 
@@ -6918,7 +7451,7 @@ mod tests {
 
         frame.rename(edge, first, renamed).unwrap();
 
-        assert_eq!(frame.acquisition_order, vec![renamed, second]);
+        assert_eq!(frame.owned_acquisition_order(), vec![renamed, second]);
         assert_eq!(frame.live_owned, HashSet::from([renamed, second]));
     }
 
@@ -6942,6 +7475,268 @@ mod tests {
     }
 
     #[test]
+    fn heterogeneous_cleanup_actions_follow_exact_reverse_acquisition_order() {
+        let instruction = InstId::from_u32(0);
+        let owner = OwnershipAtomId::from_u32(1);
+        let stack_environment = StackEnvironmentSlot::from_u32(2);
+        let stack_dictionary = StackDictionarySlot::from_u32(3);
+        let dictionary_cleanup = DictionaryCleanupPlanId::from_u32(4);
+        let mut frame = CfgOwnershipFrame::default();
+
+        frame.acquire(instruction, owner).unwrap();
+        frame
+            .acquire_obligation(
+                instruction,
+                CleanupObligation::StackEnvironmentLifetime(stack_environment),
+            )
+            .unwrap();
+        frame
+            .acquire_obligation(
+                instruction,
+                CleanupObligation::StackDictionaryLifetime(stack_dictionary),
+            )
+            .unwrap();
+        frame
+            .acquire_obligation(
+                instruction,
+                CleanupObligation::StackDictionaryContents {
+                    slot: stack_dictionary,
+                    cleanup: dictionary_cleanup,
+                },
+            )
+            .unwrap();
+
+        assert_eq!(
+            frame.cleanup_actions(),
+            vec![
+                CleanupAction::DestroyStackDictionary {
+                    slot: stack_dictionary,
+                    cleanup: dictionary_cleanup,
+                },
+                CleanupAction::EndStackDictionaryLifetime(stack_dictionary),
+                CleanupAction::EndStackLifetime(stack_environment),
+                CleanupAction::ReleaseAtom(owner),
+            ]
+        );
+    }
+
+    #[test]
+    fn cleanup_replacement_is_atomic_and_preserves_position() {
+        let instruction = InstId::from_u32(0);
+        let first = OwnershipAtomId::from_u32(1);
+        let parent = OwnershipAtomId::from_u32(2);
+        let last = OwnershipAtomId::from_u32(3);
+        let left_child = OwnershipAtomId::from_u32(4);
+        let right_child = OwnershipAtomId::from_u32(5);
+        let mut frame = CfgOwnershipFrame::default();
+        frame.acquire(instruction, first).unwrap();
+        frame.acquire(instruction, parent).unwrap();
+        frame.acquire(instruction, last).unwrap();
+
+        replace_cleanup_obligations(
+            instruction,
+            &mut frame,
+            &[CleanupObligation::OwnedAtom(parent)],
+            &[
+                CleanupObligation::OwnedAtom(left_child),
+                CleanupObligation::OwnedAtom(right_child),
+            ],
+        )
+        .unwrap();
+
+        assert_eq!(
+            frame.owned_acquisition_order(),
+            vec![first, left_child, right_child, last]
+        );
+        assert_eq!(
+            frame.cleanup_actions(),
+            vec![
+                CleanupAction::ReleaseAtom(last),
+                CleanupAction::ReleaseAtom(right_child),
+                CleanupAction::ReleaseAtom(left_child),
+                CleanupAction::ReleaseAtom(first),
+            ]
+        );
+        assert!(!frame.live_owned.contains(&parent));
+    }
+
+    #[test]
+    fn failed_cleanup_replacement_leaves_the_input_frame_unchanged() {
+        let instruction = InstId::from_u32(0);
+        let owner = OwnershipAtomId::from_u32(1);
+        let missing = OwnershipAtomId::from_u32(2);
+        let replacement = OwnershipAtomId::from_u32(3);
+        let mut frame = CfgOwnershipFrame::default();
+        frame.acquire(instruction, owner).unwrap();
+        let before = frame.clone();
+
+        let error = replace_cleanup_obligations(
+            instruction,
+            &mut frame,
+            &[CleanupObligation::OwnedAtom(missing)],
+            &[CleanupObligation::OwnedAtom(replacement)],
+        )
+        .unwrap_err();
+
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::CleanupObligationUnavailable { .. })
+        ));
+        assert_eq!(frame, before);
+    }
+
+    #[test]
+    fn equal_owned_frames_with_different_resource_order_fail_the_join() {
+        let block = BlockId::from_u32(1);
+        let first_edge = CfgEdgeId {
+            source: BlockId::from_u32(2),
+            successor_ordinal: 0,
+        };
+        let second_edge = CfgEdgeId {
+            source: BlockId::from_u32(3),
+            successor_ordinal: 0,
+        };
+        let atom = OwnershipAtomId::from_u32(1);
+        let first_slot = StackEnvironmentSlot::from_u32(2);
+        let second_slot = StackEnvironmentSlot::from_u32(3);
+        let mut entries = cranelift_entity::SecondaryMap::new();
+        entries[block] = Some(BlockOwnershipEntry {
+            frame: CfgOwnershipFrame {
+                live_owned: HashSet::from([atom]),
+                acquisition_order: vec![
+                    CleanupObligation::OwnedAtom(atom),
+                    CleanupObligation::StackEnvironmentLifetime(first_slot),
+                    CleanupObligation::StackEnvironmentLifetime(second_slot),
+                ],
+                active_stack_roots: HashSet::new(),
+            },
+            first_edge: Some(first_edge),
+        });
+        let incoming = CfgOwnershipFrame {
+            live_owned: HashSet::from([atom]),
+            acquisition_order: vec![
+                CleanupObligation::OwnedAtom(atom),
+                CleanupObligation::StackEnvironmentLifetime(second_slot),
+                CleanupObligation::StackEnvironmentLifetime(first_slot),
+            ],
+            active_stack_roots: HashSet::new(),
+        };
+
+        let error = merge_canonical_entry(
+            BlockId::from_u32(0),
+            block,
+            second_edge,
+            incoming,
+            &mut entries,
+            &mut VecDeque::new(),
+        )
+        .unwrap_err();
+
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::CleanupFrameMismatchAtBlock { .. })
+        ));
+    }
+
+    #[test]
+    fn return_rejects_a_live_raw_dictionary_cleanup() {
+        let function = LirFunction::new_runtime_shim(
+            "raw_dictionary_return".into(),
+            AbiSignature {
+                params: smallvec::smallvec![],
+                returns: smallvec::smallvec![],
+            },
+            SourceAnchor::default(),
+        );
+        let block = BlockId::from_u32(0);
+        let allocation = InstId::from_u32(1);
+        let cleanup = DictionaryCleanupPlanId::from_u32(2);
+        let frame = CfgOwnershipFrame {
+            live_owned: HashSet::new(),
+            acquisition_order: vec![CleanupObligation::RawHeapDictionary {
+                allocation,
+                cleanup,
+            }],
+            active_stack_roots: HashSet::new(),
+        };
+
+        let error = discharge_returned_ownership(&function, block, &[], &frame).unwrap_err();
+
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::ReturnLeavesCleanupObligations { actions, .. })
+                if actions == &vec![CleanupAction::DestroyRawDictionary {
+                    allocation,
+                    cleanup,
+                }]
+        ));
+    }
+
+    #[test]
+    fn cleanup_plan_references_fail_closed_without_panicking() {
+        let mut function = LirFunction::new_runtime_shim(
+            "missing_cleanup_plan".into(),
+            AbiSignature {
+                params: smallvec::smallvec![],
+                returns: smallvec::smallvec![],
+            },
+            SourceAnchor::default(),
+        );
+        let block = function.blocks.push(crate::lir::function::LirBlock::new());
+        let missing = CleanupPlanId::from_u32(17);
+        function.blocks[block].origin = BlockOrigin::CleanupPad { plan: missing };
+
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            validate_referenced_cleanup_plans(&function)
+        }));
+        let error = outcome
+            .expect("missing cleanup-plan reference must not panic")
+            .expect_err("missing cleanup-plan reference must fail closed");
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::MissingCleanupPlan { plan }) if *plan == missing
+        ));
+    }
+
+    #[test]
+    fn referenced_duplicate_cleanup_vectors_fail_closed() {
+        let mut function = LirFunction::new_runtime_shim(
+            "duplicate_cleanup_plans".into(),
+            AbiSignature {
+                params: smallvec::smallvec![],
+                returns: smallvec::smallvec![],
+            },
+            SourceAnchor::default(),
+        );
+        let atom = function.ownership_provenance.create_owned_atom(
+            crate::compiler::lowering_plan::RepresentationId::from_u32(0),
+            OwnershipAtomSource::Retain,
+        );
+        let actions = smallvec::smallvec![CleanupAction::ReleaseAtom(atom)];
+        let first = function.ownership_provenance.cleanup_plans.entries.push(
+            crate::lir::provenance::CleanupPlan {
+                actions: actions.clone(),
+            },
+        );
+        let second = function
+            .ownership_provenance
+            .cleanup_plans
+            .entries
+            .push(crate::lir::provenance::CleanupPlan { actions });
+        let first_block = function.blocks.push(crate::lir::function::LirBlock::new());
+        let second_block = function.blocks.push(crate::lir::function::LirBlock::new());
+        function.blocks[first_block].origin = BlockOrigin::CleanupPad { plan: first };
+        function.blocks[second_block].origin = BlockOrigin::CleanupPad { plan: second };
+
+        let error = validate_referenced_cleanup_plans(&function).unwrap_err();
+
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::DuplicateCleanupPlan { .. })
+        ));
+    }
+
+    #[test]
     fn equal_atom_sets_in_different_orders_fail_the_join() {
         let block = BlockId::from_u32(1);
         let first_edge = CfgEdgeId {
@@ -6958,14 +7753,20 @@ mod tests {
         entries[block] = Some(BlockOwnershipEntry {
             frame: CfgOwnershipFrame {
                 live_owned: HashSet::from([first, second]),
-                acquisition_order: vec![first, second],
+                acquisition_order: vec![
+                    CleanupObligation::OwnedAtom(first),
+                    CleanupObligation::OwnedAtom(second),
+                ],
                 active_stack_roots: HashSet::new(),
             },
             first_edge: Some(first_edge),
         });
         let incoming = CfgOwnershipFrame {
             live_owned: HashSet::from([first, second]),
-            acquisition_order: vec![second, first],
+            acquisition_order: vec![
+                CleanupObligation::OwnedAtom(second),
+                CleanupObligation::OwnedAtom(first),
+            ],
             active_stack_roots: HashSet::new(),
         };
 

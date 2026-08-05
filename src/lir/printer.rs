@@ -232,6 +232,9 @@ impl LirPrinter {
                             Instruction::EndStackDictionaryLifetime { slot } => {
                                 format!("end_stack_dictionary_lifetime slot{}", slot.as_u32())
                             }
+                            Instruction::EndStackEnvironmentLifetime { slot } => {
+                                format!("end_stack_environment_lifetime slot{}", slot.as_u32())
+                            }
                             Instruction::MakeEnvironment { plan, captures } => {
                                 let mut cap_strs = Vec::new();
                                 for cap in captures {

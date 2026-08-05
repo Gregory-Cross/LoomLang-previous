@@ -133,12 +133,14 @@ lineage, static authority, aggregate/environment transfer, and parallel edges.
 The golden, native-JIT, storage, sum, option-fusion, dictionary, closure,
 iterate, and vector matrices exercise generated programs.
 
-## Deferred authority
+## Later history
 
-P7B.2C2B still owns exact cleanup-plan equality, reverse acquisition-order
-cleanup, raw resource destruction, stack-lifetime convergence, recoverable
-trap cleanup, and orphan/duplicate cleanup-action rejection. P7C remains the
-sole future authority for constructing a sealed `OwnershipValidatedLirModule`.
+P7B.2C2B1 establishes normal-path cleanup-plan convergence over a private
+heterogeneous acquisition frame, reverse-order cleanup derivation, explicit
+stack-environment lifetime ends, exact join/loop equality, referenced-plan
+integrity, and empty successful returns. P7B.2C2B2 still owns exceptional and
+recoverable-failure cleanup plus backend bindings. P7C remains the sole future
+authority for constructing a sealed `OwnershipValidatedLirModule`.
 
 ## Validation
 

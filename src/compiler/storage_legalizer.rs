@@ -12,7 +12,7 @@ use crate::lir::function::{
 };
 use crate::lir::ids::{
     AbiSignatureId, BackendBlockId, BackendInstId, BackendValueId, BlockId, InstId, LirFunctionId,
-    OwnershipAtomId, OwnershipFrameId, StackEnvironmentSlot, StaticEnvironmentId, ValueId,
+    OwnershipAtomId, OwnershipFrameId, StaticEnvironmentId, ValueId,
 };
 use crate::lir::inst::{Instruction, Terminator};
 use crate::lir::module::LirModule;
@@ -754,10 +754,9 @@ fn lower_function(
         }
     }
 
-    let stack_ends = stack_lifetime_ends(module, source)?;
     for (old_block, block) in source.blocks.iter() {
         let new_block = maps.blocks[old_block].expect("all blocks are declared");
-        for (position, old_instruction) in block.instructions.iter().copied().enumerate() {
+        for old_instruction in block.instructions.iter().copied() {
             translate_instruction(
                 module,
                 function_id,
@@ -769,17 +768,6 @@ fn lower_function(
                 declarations,
                 static_environment,
             )?;
-            if let Some(slots) = stack_ends.get(&(old_block, position)) {
-                for slot in slots {
-                    append_instruction(
-                        &mut output,
-                        new_block,
-                        BackendInstruction::EndStackEnvironment { slot: *slot },
-                        &[],
-                        source.instructions[old_instruction].provenance.clone(),
-                    );
-                }
-            }
         }
         output.blocks[new_block].terminator = block
             .terminator
@@ -1874,6 +1862,11 @@ fn translate_instruction(
             output,
             maps,
         )?,
+        Instruction::EndStackEnvironmentLifetime { slot } => direct(
+            BackendInstruction::EndStackEnvironment { slot: *slot },
+            output,
+            maps,
+        )?,
         Instruction::CallStatic { function, args } => {
             let abi = &module.functions[*function].abi_signature;
             let args = lower_call_arguments(
@@ -2901,149 +2894,4 @@ fn translate_terminator(
         },
         Terminator::Unreachable => BackendTerminator::Unreachable,
     })
-}
-
-fn stack_lifetime_ends(
-    module: &LirModule,
-    function: &crate::lir::function::LirFunction,
-) -> Result<HashMap<(BlockId, usize), Vec<StackEnvironmentSlot>>, LegalizationError> {
-    let mut construction = HashMap::new();
-    for (block_id, block) in function.blocks.iter() {
-        for (position, instruction_id) in block.instructions.iter().copied().enumerate() {
-            if let Instruction::MakeEnvironment { plan, .. } =
-                function.instructions[instruction_id].operation
-            {
-                let plan_data = &module.closure_planning.plans[plan];
-                if plan_data.storage == EnvironmentStorageClass::StackCandidate {
-                    let value = function.instructions[instruction_id].results[0];
-                    let slot = module
-                        .closure_planning
-                        .stack_slot(plan_data.owner, plan_data.site)
-                        .ok_or_else(|| {
-                            LegalizationError::Internal("stack plan has no slot".into())
-                        })?;
-                    construction.insert(value, (block_id, position, slot));
-                }
-            }
-        }
-    }
-    for (block_id, block) in function.blocks.iter() {
-        for (position, instruction_id) in block.instructions.iter().copied().enumerate() {
-            if let Instruction::BorrowProjection { value } =
-                function.instructions[instruction_id].operation
-                && let Some((owner_block, _, slot)) = construction.get(&value).copied()
-            {
-                if owner_block != block_id {
-                    return Err(LegalizationError::InvalidStackLifetime);
-                }
-                if let Some(&result) = function.instructions[instruction_id].results.first() {
-                    construction.insert(result, (block_id, position, slot));
-                }
-            }
-        }
-    }
-    let mut last_by_slot = construction
-        .values()
-        .map(|(block, position, slot)| (*slot, (*block, *position)))
-        .collect::<HashMap<_, _>>();
-    for (block_id, block) in function.blocks.iter() {
-        for (position, instruction_id) in block.instructions.iter().copied().enumerate() {
-            for operand in old_operands(&function.instructions[instruction_id].operation) {
-                if let Some((owner_block, _, slot)) = construction.get(&operand).copied() {
-                    if owner_block != block_id {
-                        return Err(LegalizationError::InvalidStackLifetime);
-                    }
-                    last_by_slot.insert(slot, (block_id, position));
-                }
-            }
-        }
-        if let Some(terminator) = &block.terminator {
-            for operand in old_terminator_operands(&terminator.operation) {
-                if construction.contains_key(&operand) {
-                    return Err(LegalizationError::InvalidStackLifetime);
-                }
-            }
-        }
-    }
-    let mut ends: HashMap<(BlockId, usize), Vec<StackEnvironmentSlot>> = HashMap::new();
-    for (slot, (block, position)) in last_by_slot {
-        ends.entry((block, position)).or_default().push(slot);
-    }
-    Ok(ends)
-}
-
-fn old_operands(instruction: &Instruction) -> Vec<ValueId> {
-    match instruction {
-        Instruction::Poison { .. }
-        | Instruction::IConst { .. }
-        | Instruction::FunctionRef { .. }
-        | Instruction::StaticDictionaryRef { .. }
-        | Instruction::BeginStackDictionary { .. }
-        | Instruction::AllocateHeapDictionary { .. }
-        | Instruction::EndStackDictionaryLifetime { .. } => Vec::new(),
-        Instruction::ConstructSum { payload, .. } => payload.to_vec(),
-        Instruction::IAdd { lhs, rhs }
-        | Instruction::ISub { lhs, rhs }
-        | Instruction::IMul { lhs, rhs }
-        | Instruction::IDiv { lhs, rhs }
-        | Instruction::IMod { lhs, rhs }
-        | Instruction::ICmp { lhs, rhs, .. } => vec![*lhs, *rhs],
-        Instruction::Load { address, .. } => vec![*address],
-        Instruction::Store { address, value, .. } => vec![*address, *value],
-        Instruction::CallStatic { args, .. } => args.to_vec(),
-        Instruction::CallIndirect {
-            callee, arguments, ..
-        } => std::iter::once(*callee)
-            .chain(arguments.iter().copied())
-            .collect(),
-        Instruction::MakeEnvironment { captures, .. } => captures.to_vec(),
-        Instruction::LoadCapture { environment, .. }
-        | Instruction::LoadDictionaryMethod {
-            dictionary: environment,
-            ..
-        }
-        | Instruction::BorrowProjection { value: environment }
-        | Instruction::TakeOwnedCaptureForDrop { environment, .. }
-        | Instruction::TakeOwnedSumFieldForDrop { environment, .. } => vec![*environment],
-        Instruction::TakeOwnedDictionaryFieldForDrop { dictionary, .. } => vec![*dictionary],
-        Instruction::StoreDictionaryMethod {
-            raw,
-            function,
-            environment,
-            ..
-        } => vec![*raw, *function, *environment],
-        Instruction::PublishStackDictionary { raw, .. }
-        | Instruction::PublishHeapDictionary { raw } => vec![*raw],
-        Instruction::DestroyStackDictionary { dictionary, .. } => vec![*dictionary],
-        Instruction::ConsumeAggregate { values, .. } => values.to_vec(),
-        Instruction::ConsumeSumVariant { values, .. } => values.to_vec(),
-        Instruction::Retain { value } | Instruction::Release { value } => vec![*value],
-    }
-}
-
-fn old_terminator_operands(terminator: &Terminator) -> Vec<ValueId> {
-    match terminator {
-        Terminator::Return { values } => values.to_vec(),
-        Terminator::Jump { args, .. } => args.to_vec(),
-        Terminator::Branch {
-            condition,
-            then_args,
-            else_args,
-            ..
-        } => std::iter::once(*condition)
-            .chain(then_args.iter().copied())
-            .chain(else_args.iter().copied())
-            .collect(),
-        Terminator::Switch {
-            discriminant,
-            arms,
-            default_args,
-            ..
-        } => std::iter::once(*discriminant)
-            .chain(arms.iter().flat_map(|arm| arm.args.iter().copied()))
-            .chain(default_args.iter().copied())
-            .collect(),
-        Terminator::AbortInvalidSumTag { observed_tag, .. } => vec![*observed_tag],
-        Terminator::Trap { .. } | Terminator::Unreachable => Vec::new(),
-    }
 }

@@ -1118,7 +1118,7 @@ impl<'a> Interpreter<'a> {
             }
             Instruction::CallIndirect {
                 callee,
-                signature,
+                signature: _,
                 arguments,
             } => {
                 let callee_val = frame.values[*callee]
@@ -1142,24 +1142,7 @@ impl<'a> Interpreter<'a> {
                     );
                 }
 
-                let borrowed_stack_environment = self
-                    .module
-                    .abi_signatures
-                    .get(*signature)
-                    .and_then(|abi| abi.params.first())
-                    .filter(|parameter| {
-                        parameter.role == crate::lir::types::AbiParameterRole::HiddenEnvironment
-                    })
-                    .and_then(|_| resolved_args.first())
-                    .and_then(|value| match value {
-                        RuntimeValue::Environment(handle) => Some(*handle),
-                        _ => None,
-                    });
-
                 let rets = self.call(function_id, &resolved_args)?;
-                if let Some(handle) = borrowed_stack_environment {
-                    self.expire_stack_environment(handle);
-                }
 
                 if rets.len() != inst_data.results.len() {
                     return Err("Call return count mismatch".to_string());
@@ -1214,6 +1197,25 @@ impl<'a> Interpreter<'a> {
                 };
                 self.release_handle(handle)?;
                 frame.values[*value] = None;
+            }
+            Instruction::EndStackEnvironmentLifetime { slot } => {
+                let handle = frame
+                    .stack_environments
+                    .get(*slot)
+                    .and_then(|handle| *handle)
+                    .ok_or_else(|| {
+                        format!(
+                            "stack environment slot {} is not initialized",
+                            slot.as_u32()
+                        )
+                    })?;
+                if !self.heap.environments[handle].alive {
+                    return Err(format!(
+                        "stack environment slot {} ended more than once",
+                        slot.as_u32()
+                    ));
+                }
+                self.expire_stack_environment(handle);
             }
             _ => return Err(format!("Unsupported instruction {:?}", inst_data.operation)),
         }

@@ -7,9 +7,9 @@ use crate::lir::builder::LirFunctionBuilder;
 use crate::lir::function::{EnvironmentOrigin, LirFunction, OwnedOrigin, ValueOwnership};
 use crate::lir::ids::{
     AbiSignatureId, BlockId, LirFunctionId, MaterializedSumLayoutId, OwnershipAtomId,
-    ValueBundleId, ValueId,
+    StackEnvironmentSlot, ValueBundleId, ValueId,
 };
-use crate::lir::inst::{Instruction, SumVariant};
+use crate::lir::inst::{Instruction, InstructionData, SumVariant};
 use crate::lir::module::{LirModule, OwnershipShape};
 use crate::lir::provenance::{
     BorrowOrigin, BorrowRoot, CfgEdgeId, EdgeOwnershipAction, OwnershipAtomOrigin,
@@ -27,6 +27,7 @@ use anyhow::{Result, anyhow};
 use cranelift_entity::SecondaryMap;
 use cranelift_entity::packed_option::PackedOption;
 use smallvec::SmallVec;
+use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
 pub struct ValueBundle {
@@ -193,6 +194,7 @@ impl SSALowerer<'_> {
 
         if unsafe_stack_plans.is_empty() {
             provisional.hidden_environment_effects = provisional_effects;
+            materialize_stack_environment_lifetimes(&mut provisional)?;
             return Ok(provisional);
         }
 
@@ -209,6 +211,7 @@ impl SSALowerer<'_> {
         );
         let mut legalized = Self::lower_once(&source)?;
         legalized.hidden_environment_effects = HiddenEnvironmentEffects::analyze(&legalized);
+        materialize_stack_environment_lifetimes(&mut legalized)?;
         Ok(legalized)
     }
 
@@ -451,6 +454,151 @@ impl SSALowerer<'_> {
             .map_err(|_| LoweringError::Internal("Failed to finish builder".to_string()))?;
         Ok(())
     }
+}
+
+fn stack_environment_lifetime_ends(
+    module: &LirModule,
+    function: &LirFunction,
+) -> Result<HashMap<(BlockId, usize), Vec<StackEnvironmentSlot>>, LoweringError> {
+    let mut construction = HashMap::new();
+    for (block_id, block) in function.blocks.iter() {
+        for (position, instruction_id) in block.instructions.iter().copied().enumerate() {
+            let instruction = function.instructions.get(instruction_id).ok_or_else(|| {
+                LoweringError::Internal("block references a missing instruction".into())
+            })?;
+            if let Instruction::MakeEnvironment { plan, .. } = instruction.operation {
+                let plan_data = module.closure_planning.plans.get(plan).ok_or_else(|| {
+                    LoweringError::Internal("stack environment has no closure plan".into())
+                })?;
+                if plan_data.storage
+                    == crate::compiler::closure_plan::EnvironmentStorageClass::StackCandidate
+                {
+                    let value = *instruction.results.first().ok_or_else(|| {
+                        LoweringError::Internal(
+                            "stack environment construction has no result".into(),
+                        )
+                    })?;
+                    let slot = module
+                        .closure_planning
+                        .stack_slot(plan_data.owner, plan_data.site)
+                        .ok_or_else(|| {
+                            LoweringError::Internal("stack plan has no frame slot".into())
+                        })?;
+                    construction.insert(value, (block_id, position, slot));
+                }
+            }
+        }
+    }
+    for (block_id, block) in function.blocks.iter() {
+        for (position, instruction_id) in block.instructions.iter().copied().enumerate() {
+            let instruction = function.instructions.get(instruction_id).ok_or_else(|| {
+                LoweringError::Internal("block references a missing instruction".into())
+            })?;
+            if let Instruction::BorrowProjection { value } = instruction.operation
+                && let Some((owner_block, _, slot)) = construction.get(&value).copied()
+            {
+                if owner_block != block_id {
+                    return Err(LoweringError::Internal(
+                        "stack environment projection crosses a block".into(),
+                    ));
+                }
+                if let Some(&result) = instruction.results.first() {
+                    construction.insert(result, (block_id, position, slot));
+                }
+            }
+        }
+    }
+    let mut last_by_slot = HashMap::new();
+    for &(block, position, slot) in construction.values() {
+        match last_by_slot.entry(slot) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert((block, position));
+            }
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                if entry.get().0 != block {
+                    return Err(LoweringError::Internal(
+                        "stack environment aliases cross a block".into(),
+                    ));
+                }
+                entry.get_mut().1 = entry.get().1.max(position);
+            }
+        }
+    }
+    for (block_id, block) in function.blocks.iter() {
+        for (position, instruction_id) in block.instructions.iter().copied().enumerate() {
+            let instruction = function.instructions.get(instruction_id).ok_or_else(|| {
+                LoweringError::Internal("block references a missing instruction".into())
+            })?;
+            for operand in
+                crate::lir::ownership_validator::instruction_operands(&instruction.operation)
+            {
+                if let Some((owner_block, _, slot)) = construction.get(&operand).copied() {
+                    if owner_block != block_id {
+                        return Err(LoweringError::Internal(
+                            "stack environment use crosses a block".into(),
+                        ));
+                    }
+                    last_by_slot.insert(slot, (block_id, position));
+                }
+            }
+        }
+        if let Some(terminator) = &block.terminator {
+            for operand in
+                crate::lir::ownership_validator::terminator_operands(&terminator.operation)
+            {
+                if construction.contains_key(&operand) {
+                    return Err(LoweringError::Internal(
+                        "stack environment reaches a terminator".into(),
+                    ));
+                }
+            }
+        }
+    }
+    let mut ends = HashMap::<(BlockId, usize), Vec<StackEnvironmentSlot>>::new();
+    for (slot, (block, position)) in last_by_slot {
+        ends.entry((block, position)).or_default().push(slot);
+    }
+    for slots in ends.values_mut() {
+        slots.sort_by_key(|slot| slot.as_u32());
+    }
+    Ok(ends)
+}
+
+fn materialize_stack_environment_lifetimes(module: &mut LirModule) -> Result<(), LoweringError> {
+    let plans = module
+        .functions
+        .iter()
+        .map(|(function_id, function)| {
+            stack_environment_lifetime_ends(module, function).map(|ends| (function_id, ends))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for (function_id, ends) in plans {
+        let function = &mut module.functions[function_id];
+        let blocks = function
+            .blocks
+            .iter()
+            .map(|(block, data)| (block, data.instructions.clone()))
+            .collect::<Vec<_>>();
+        for (block, instructions) in blocks {
+            let mut expanded = Vec::with_capacity(instructions.len());
+            for (position, instruction) in instructions.into_iter().enumerate() {
+                expanded.push(instruction);
+                if let Some(slots) = ends.get(&(block, position)) {
+                    let provenance = function.instructions[instruction].provenance.clone();
+                    for slot in slots {
+                        let end = function.instructions.push(InstructionData {
+                            operation: Instruction::EndStackEnvironmentLifetime { slot: *slot },
+                            results: SmallVec::new(),
+                            provenance: provenance.clone(),
+                        });
+                        expanded.push(end);
+                    }
+                }
+            }
+            function.blocks[block].instructions = expanded;
+        }
+    }
+    Ok(())
 }
 
 fn attach_external_borrowed_parameter_atom(

@@ -132,8 +132,12 @@ atom-liveness fixed point: entry authority comes only from consumed ABI
 parameters, instruction transitions are transactional, borrowed uses require
 live roots, edges normalize exact atom identities and acquisition order, loops
 converge without widening, and successful returns leave no owned obligation.
-It deliberately does not establish cleanup-plan or exceptional-terminal
-cleanup convergence.
+P7B.2C2B1 extends that fixed point with a private heterogeneous cleanup frame,
+reverse acquisition-order action derivation, atomic ownership/resource
+replacement, explicit stack-environment lifetime ends, exact normal-path
+join/loop cleanup equality, referenced cleanup-plan comparison, and empty
+successful returns. It deliberately does not establish recoverable-failure,
+exceptional-terminal, raw closure-allocation, or backend cleanup bindings.
 
 Raw `LirModule` still requires these distinct boundaries before executable
 authority:
@@ -145,15 +149,17 @@ exact call and return shape validation
 exact entry, call, and return ownership validation
 exact CFG ownership-edge and ownership-phi validation
 canonical atom-liveness frame and loop convergence validation
-exact cleanup-plan and exceptional-terminal convergence validation
+exact normal-path cleanup-plan convergence validation
+exact recoverable-failure, exceptional-terminal, and backend cleanup validation
 sealed validated-LIR construction authority
 storage legalization and backend legality
 ```
 
 P7B.2A proves shape, while P7B.2B plus P7B.2B-R prove the currently supported
-interprocedural ownership meaning. P7B.2C1 and P7B.2C2A prove exact semantic
-edge authority and canonical atom-liveness convergence. Cleanup convergence,
-validated-LIR construction authority, storage legalization, JIT/AOT
-compilation, and executable linking remain separate operations.
+interprocedural ownership meaning. P7B.2C1, P7B.2C2A, and P7B.2C2B1 prove
+exact semantic edge authority, canonical atom-liveness, and normal-path cleanup
+convergence. Exceptional and backend cleanup, validated-LIR construction
+authority, storage legalization, JIT/AOT compilation, and executable linking
+remain separate operations.
 P2B.3 must wait until P7B/P7C complete those contracts, so the canonical
 pipeline does not bless an incomplete downstream boundary.
