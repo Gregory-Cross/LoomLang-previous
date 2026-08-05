@@ -11,12 +11,10 @@ use cranelift_module::Module;
 use smallvec::SmallVec;
 use std::ops::Range;
 
-pub(crate) const STATUS_OK: i32 = 0;
-pub(crate) const STATUS_INTEGER_DIVISION_BY_ZERO: i32 = 1;
-pub(crate) const STATUS_SIGNED_DIVISION_OVERFLOW: i32 = 2;
-pub(crate) const STATUS_OUT_OF_MEMORY: i32 = 3;
-pub(crate) const STATUS_RECURSION_LIMIT: i32 = 4;
-pub(crate) const STATUS_USER_BASE: i32 = 0x100;
+pub(crate) use crate::lir::status::{
+    STATUS_INTEGER_DIVISION_BY_ZERO, STATUS_OK, STATUS_OUT_OF_MEMORY, STATUS_RECURSION_LIMIT,
+    STATUS_SIGNED_DIVISION_OVERFLOW,
+};
 
 /// The native-only adaptation of one backend-legal function ABI.
 ///

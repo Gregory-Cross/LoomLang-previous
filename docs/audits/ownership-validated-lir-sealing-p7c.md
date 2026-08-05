@@ -106,6 +106,15 @@ authority. It does not establish:
 P8A will map this retained logical report to exact backend cleanup sites.
 P2B.3 remains deferred until that backend authority exists.
 
+### Later history: P8A.1
+
+P8A.1 consumes this retained report during storage legalization, records exact
+logical-to-backend instruction expansions and terminal origins, validates
+ordered cleanup dispositions and backend-neutral status identities, and
+publishes the logical report together with an immutable
+`BackendCleanupValidationReport`. Native cleanup/status realization remains
+deferred to P8A.2.
+
 ## Validation
 
 The stable MSVC matrix used

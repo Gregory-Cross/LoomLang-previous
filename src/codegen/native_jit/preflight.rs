@@ -11,7 +11,6 @@ use crate::lir::function::{FunctionOrigin, LirCallingConvention};
 use crate::lir::ids::{BackendBlockId, BackendInstId, BackendValueId, LirFunctionId};
 use crate::lir::module::OwnershipClass;
 use crate::lir::types::LirType;
-use cranelift_codegen::ir::TrapCode;
 use std::collections::HashSet;
 
 /// Validate the complete native scalar/closure/RC contract before a `JITModule` is allocated.
@@ -1678,8 +1677,10 @@ fn validate_terminator(
             )?;
         }
         BackendTerminator::Trap { code } => {
-            let valid = u8::try_from(*code).ok().and_then(TrapCode::user).is_some();
-            if !valid {
+            if crate::lir::status::BackendStatusIdentity::UserTrap(*code)
+                .encode()
+                .is_err()
+            {
                 return Err(NativeJitError::InvalidControlFlow(format!(
                     "{context} contains invalid user trap code {code}"
                 )));

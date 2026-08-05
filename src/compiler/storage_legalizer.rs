@@ -1,9 +1,13 @@
 use crate::compiler::closure_plan::EnvironmentStorageClass;
 use crate::compiler::target_layout::SelectedTarget;
 use crate::lir::backend_legal::{
-    BackendBlock, BackendCleanupAction, BackendCleanupPlan, BackendFramePlan, BackendInstruction,
-    BackendInstructionData, BackendLegalFunction, BackendLegalLirModule, BackendOwnershipBinding,
-    BackendOwnershipFrame, BackendSwitchArm, BackendTerminator, BackendValueData,
+    BackendBlock, BackendCleanupAction, BackendCleanupActionBinding, BackendCleanupBinding,
+    BackendCleanupDisposition, BackendCleanupPlan, BackendCleanupValidationReport,
+    BackendExceptionalBinding, BackendFailureBinding, BackendFailureSite, BackendFramePlan,
+    BackendFunctionCleanupValidationReport, BackendFunctionOriginMap, BackendInstruction,
+    BackendInstructionData, BackendInstructionExpansion, BackendLegalFunction,
+    BackendLegalLirModule, BackendOriginMap, BackendOwnershipBinding, BackendOwnershipFrame,
+    BackendSwitchArm, BackendTerminalOrigin, BackendTerminator, BackendValueData,
     BackendValueDefinition, BackendValueKind, CleanupBinding, RcAllocationDescriptor,
     StackEnvironmentSlotLayout, StaticEnvironment,
 };
@@ -16,7 +20,11 @@ use crate::lir::ids::{
 };
 use crate::lir::inst::{Instruction, Terminator};
 use crate::lir::module::LirModule;
-use crate::lir::ownership_validator::OwnershipValidationReport;
+use crate::lir::ownership_validator::{
+    ExceptionalTerminalKind, ExceptionalTerminalPolicy, FailureSite, OwnershipValidationReport,
+};
+use crate::lir::provenance::CleanupAction;
+use crate::lir::status::BackendStatusIdentity;
 use crate::lir::types::{AbiParameterRole, FieldOwnership, LirType};
 use crate::lir::validated::OwnershipValidatedLirModule;
 use cranelift_entity::{PrimaryMap, SecondaryMap};
@@ -103,6 +111,7 @@ pub fn legalize_storage(
         source.representations.builtins.function_ref,
         source.representations.builtins.managed_environment,
         source.representations.builtins.borrowed_environment,
+        ownership_report,
     );
     output.entry_point = source.entry_point;
     for (expected, layout) in source.materialized_sum_layouts.iter() {
@@ -157,18 +166,23 @@ pub fn legalize_storage(
         )?);
         debug_assert_eq!(actual, expected);
     }
+    let mut origin_map = BackendOriginMap {
+        functions: SecondaryMap::new(),
+    };
     for (function_id, function) in source.functions.iter() {
-        let lowered = lower_function(&source, function_id, function, &output, static_environment)
-            .map_err(|error| {
-            LegalizationError::Internal(format!("function %{}: {error}", function.name))
-        })?;
+        let (lowered, function_origin) =
+            lower_function(&source, function_id, function, &output, static_environment).map_err(
+                |error| {
+                    LegalizationError::Internal(format!("function %{}: {error}", function.name))
+                },
+            )?;
         output.functions[function_id] = lowered;
+        origin_map.functions[function_id] = Some(function_origin);
     }
     legalize_backend_ownership_cfg(&mut output)?;
+    let cleanup_report = validate_backend_cleanup_bindings(&source, &output, origin_map)?;
+    output.publish_cleanup_validation_report(cleanup_report);
     output.validate_for_target(target)?;
-    // Keep the exact logical proof report alive through semantic-to-backend
-    // mapping. P8A will consume it to validate physical cleanup bindings.
-    drop(ownership_report);
     Ok(output)
 }
 
@@ -177,6 +191,403 @@ pub fn legalize_backend_ownership_cfg(
 ) -> Result<(), LegalizationError> {
     refresh_backend_provenance(module)?;
     validate_backend_ownership_cfg(module)
+}
+
+fn validate_backend_cleanup_bindings(
+    source: &LirModule,
+    backend: &BackendLegalLirModule,
+    origin_map: BackendOriginMap,
+) -> Result<BackendCleanupValidationReport, LegalizationError> {
+    backend
+        .logical_ownership_report()
+        .validate_module_consistency(source)
+        .map_err(LegalizationError::Validation)?;
+    let mut functions = SecondaryMap::new();
+
+    for (function_id, logical_function) in source.functions.iter() {
+        let logical_report = backend
+            .logical_ownership_report()
+            .function(function_id)
+            .ok_or_else(|| cleanup_error(function_id, "missing logical ownership report"))?;
+        let backend_function = backend
+            .functions
+            .get(function_id)
+            .ok_or_else(|| cleanup_error(function_id, "missing backend function"))?;
+        let origin = origin_map
+            .functions
+            .get(function_id)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| cleanup_error(function_id, "missing backend function origin map"))?
+            .clone();
+
+        let mut recoverable_instructions = Vec::new();
+        let mut authorized_backend_sites = HashSet::new();
+        for site in logical_report.failure_sites() {
+            let FailureSite::Instruction { block, instruction } = site.site() else {
+                return Err(cleanup_error(
+                    function_id,
+                    "instruction failure report names a terminator",
+                ));
+            };
+            let backend_block = origin.blocks[block]
+                .ok_or_else(|| cleanup_error(function_id, "failure block has no backend origin"))?;
+            let expansion = origin.instructions[instruction].as_ref().ok_or_else(|| {
+                cleanup_error(function_id, "failure instruction has no backend expansion")
+            })?;
+            let backend_instruction = expansion.recoverable_instruction.ok_or_else(|| {
+                cleanup_error(
+                    function_id,
+                    "failure expansion has no recoverable backend site",
+                )
+            })?;
+            if !expansion.emitted.contains(&backend_instruction) {
+                return Err(cleanup_error(
+                    function_id,
+                    "recoverable backend site is outside its recorded expansion",
+                ));
+            }
+            if !authorized_backend_sites.insert(backend_instruction) {
+                return Err(cleanup_error(
+                    function_id,
+                    "duplicate backend recoverable instruction binding",
+                ));
+            }
+            let logical_instruction = logical_function
+                .instructions
+                .get(instruction)
+                .ok_or_else(|| cleanup_error(function_id, "failure instruction is missing"))?;
+            let statuses =
+                instruction_statuses(&logical_instruction.operation).ok_or_else(|| {
+                    cleanup_error(function_id, "infallible instruction has a failure binding")
+                })?;
+            let physical_cleanup = backend_function
+                .provenance_dataflow
+                .instruction_cleanup
+                .get(backend_instruction)
+                .and_then(Option::as_ref);
+            let cleanup = bind_cleanup_actions(
+                backend,
+                function_id,
+                backend_function,
+                &origin,
+                site.actions(),
+                physical_cleanup,
+            )
+            .map_err(|error| {
+                cleanup_error(
+                    function_id,
+                    format!(
+                        "logical site {block:?}/{instruction:?} ({:?}): {error}",
+                        logical_instruction.operation
+                    ),
+                )
+            })?;
+            recoverable_instructions.push(BackendFailureBinding {
+                logical_site: site.site(),
+                backend_site: BackendFailureSite::Instruction {
+                    block: backend_block,
+                    instruction: backend_instruction,
+                },
+                atomicity: site.atomicity(),
+                statuses,
+                cleanup,
+            });
+        }
+
+        for (instruction, cleanup) in backend_function
+            .provenance_dataflow
+            .instruction_cleanup
+            .iter()
+        {
+            if cleanup.is_some() && !authorized_backend_sites.contains(&instruction) {
+                return Err(cleanup_error(
+                    function_id,
+                    "backend cleanup binding has no logical failure authority",
+                ));
+            }
+        }
+
+        let mut exceptional_terminals = Vec::new();
+        for terminal in logical_report.exceptional_terminals() {
+            let FailureSite::Terminator { block } = terminal.site() else {
+                return Err(cleanup_error(
+                    function_id,
+                    "exceptional terminal report names an instruction",
+                ));
+            };
+            let terminal_origin = origin.terminals[block].ok_or_else(|| {
+                cleanup_error(function_id, "exceptional terminal has no backend origin")
+            })?;
+            let backend_terminal = backend_function.blocks[terminal_origin.backend_block]
+                .terminator
+                .as_ref()
+                .ok_or_else(|| cleanup_error(function_id, "backend terminal is missing"))?;
+            let (status, process_fatal) = match (terminal.terminal(), backend_terminal) {
+                (
+                    ExceptionalTerminalKind::Trap { code },
+                    BackendTerminator::Trap { code: actual },
+                ) if code == *actual => {
+                    let identity = BackendStatusIdentity::UserTrap(code);
+                    identity
+                        .encode()
+                        .map_err(|error| cleanup_error(function_id, error.to_string()))?;
+                    (Some(identity), false)
+                }
+                (ExceptionalTerminalKind::Unreachable, BackendTerminator::Unreachable) => {
+                    (Some(BackendStatusIdentity::Unreachable), false)
+                }
+                (
+                    ExceptionalTerminalKind::AbortInvalidSumTag {
+                        layout,
+                        observed_tag,
+                    },
+                    BackendTerminator::AbortInvalidSumTag {
+                        layout: actual_layout,
+                        observed_tag: actual_tag,
+                    },
+                ) if layout == *actual_layout
+                    && origin_value_matches(&origin, observed_tag, *actual_tag) =>
+                {
+                    (None, true)
+                }
+                _ => {
+                    return Err(cleanup_error(
+                        function_id,
+                        "exceptional terminal kind or identity changed during legalization",
+                    ));
+                }
+            };
+            let expected_fatal = terminal.policy() == ExceptionalTerminalPolicy::ProcessFatal;
+            if expected_fatal != process_fatal {
+                return Err(cleanup_error(
+                    function_id,
+                    "recoverable/fatal terminal policy changed during legalization",
+                ));
+            }
+            let physical_cleanup = backend_function
+                .provenance_dataflow
+                .terminator_cleanup
+                .get(terminal_origin.backend_block)
+                .and_then(Option::as_ref);
+            if process_fatal && physical_cleanup.is_some() {
+                return Err(cleanup_error(
+                    function_id,
+                    "fatal terminal carries a recoverable cleanup binding",
+                ));
+            }
+            let cleanup = bind_cleanup_actions(
+                backend,
+                function_id,
+                backend_function,
+                &origin,
+                terminal.actions(),
+                physical_cleanup,
+            )?;
+            exceptional_terminals.push(BackendExceptionalBinding {
+                logical_site: terminal.site(),
+                backend_site: BackendFailureSite::Terminal {
+                    block: terminal_origin.backend_block,
+                },
+                terminal: terminal.terminal(),
+                status,
+                cleanup,
+                process_fatal,
+            });
+        }
+
+        functions[function_id] = Some(BackendFunctionCleanupValidationReport {
+            logical_function: function_id,
+            backend_function: function_id,
+            origin,
+            recoverable_instructions: recoverable_instructions.into_boxed_slice(),
+            exceptional_terminals: exceptional_terminals.into_boxed_slice(),
+        });
+    }
+
+    Ok(BackendCleanupValidationReport {
+        origin_map,
+        functions,
+    })
+}
+
+fn cleanup_error(function: LirFunctionId, detail: impl Into<String>) -> LegalizationError {
+    LegalizationError::Internal(format!(
+        "backend cleanup validation for function {} failed: {}",
+        function.as_u32(),
+        detail.into()
+    ))
+}
+
+fn instruction_statuses(operation: &Instruction) -> Option<Box<[BackendStatusIdentity]>> {
+    let statuses: &[BackendStatusIdentity] = match operation {
+        Instruction::IDiv { .. } | Instruction::IMod { .. } => &[
+            BackendStatusIdentity::IntegerDivisionByZero,
+            BackendStatusIdentity::SignedDivisionOverflow,
+        ],
+        Instruction::CallStatic { .. } | Instruction::CallIndirect { .. } => {
+            &[BackendStatusIdentity::CallReturnedStatus]
+        }
+        Instruction::MakeEnvironment { .. } | Instruction::AllocateHeapDictionary { .. } => {
+            &[BackendStatusIdentity::OutOfMemory]
+        }
+        _ => return None,
+    };
+    Some(statuses.to_vec().into_boxed_slice())
+}
+
+fn origin_value_matches(
+    origin: &BackendFunctionOriginMap,
+    logical_value: ValueId,
+    backend_value: BackendValueId,
+) -> bool {
+    origin.values[logical_value] == Some(backend_value)
+}
+
+fn bind_cleanup_actions(
+    backend: &BackendLegalLirModule,
+    function_id: LirFunctionId,
+    function: &BackendLegalFunction,
+    origin: &BackendFunctionOriginMap,
+    actions: &[CleanupAction],
+    physical: Option<&CleanupBinding>,
+) -> Result<Option<BackendCleanupBinding>, LegalizationError> {
+    if actions.is_empty() {
+        if physical.is_some() {
+            return Err(cleanup_error(
+                function_id,
+                "empty logical cleanup has a physical cleanup binding",
+            ));
+        }
+        return Ok(None);
+    }
+    let physical_operands = physical.map_or(&[][..], |binding| binding.operands.as_ref());
+    let mut release_operands = physical_operands.iter().copied();
+    let mut dynamic_operands = Vec::new();
+    let mut bound = Vec::with_capacity(actions.len());
+    for action in actions.iter().copied() {
+        let disposition = match action {
+            CleanupAction::ReleaseAtom(atom) => {
+                let operand = release_operands.next().ok_or_else(|| {
+                    cleanup_error(
+                        function_id,
+                        format!(
+                            "release action for atom {} has no exact backend operand ({} physical operands; entry ownership {:?})",
+                            atom.as_u32(),
+                            physical_operands.len(),
+                            function.entry_ownership.parameters
+                        ),
+                    )
+                })?;
+                let value = function.values.get(operand).ok_or_else(|| {
+                    cleanup_error(function_id, "cleanup operand references a missing value")
+                })?;
+                if value.ownership_atom.expand() != Some(atom) {
+                    return Err(cleanup_error(
+                        function_id,
+                        "release action is bound to the wrong ownership atom",
+                    ));
+                }
+                dynamic_operands.push(operand);
+                BackendCleanupDisposition::EmittedRuntimeRelease {
+                    atom,
+                    operand,
+                    representation: value.representation,
+                }
+            }
+            CleanupAction::DestroyRawEnvironment(resource) => {
+                BackendCleanupDisposition::EmittedRawEnvironmentDestruction { resource }
+            }
+            CleanupAction::EndStackLifetime(slot) => {
+                let planned = backend.frame_plans[function_id]
+                    .as_ref()
+                    .and_then(|frame| frame.slots.get(slot))
+                    .and_then(|slot| slot.as_ref());
+                if planned.is_none() {
+                    return Err(cleanup_error(
+                        function_id,
+                        "stack lifetime cleanup references an unplanned slot",
+                    ));
+                }
+                BackendCleanupDisposition::ValidatedStackEnvironmentLifetimeEnd { slot }
+            }
+            CleanupAction::DestroyRawDictionary {
+                allocation,
+                cleanup,
+            } => {
+                if backend
+                    .dictionary_cleanup_plans
+                    .entries
+                    .get(cleanup)
+                    .is_none()
+                {
+                    return Err(cleanup_error(
+                        function_id,
+                        "raw dictionary cleanup references an unknown descriptor",
+                    ));
+                }
+                let backend_allocation = origin.instructions[allocation]
+                    .as_ref()
+                    .and_then(|expansion| expansion.recoverable_instruction)
+                    .ok_or_else(|| {
+                        cleanup_error(
+                            function_id,
+                            "raw dictionary cleanup has no allocation origin",
+                        )
+                    })?;
+                BackendCleanupDisposition::EmittedRawDictionaryDestruction {
+                    allocation,
+                    backend_allocation,
+                    cleanup,
+                }
+            }
+            CleanupAction::DestroyStackDictionary { slot, cleanup } => {
+                let planned = backend.frame_plans[function_id]
+                    .as_ref()
+                    .and_then(|frame| frame.dictionary_slots.get(slot))
+                    .and_then(|slot| slot.as_ref());
+                if planned.is_none()
+                    || backend
+                        .dictionary_cleanup_plans
+                        .entries
+                        .get(cleanup)
+                        .is_none()
+                {
+                    return Err(cleanup_error(
+                        function_id,
+                        "stack dictionary cleanup references an unplanned resource",
+                    ));
+                }
+                BackendCleanupDisposition::EmittedStackDictionaryDestruction { slot, cleanup }
+            }
+            CleanupAction::EndStackDictionaryLifetime(slot) => {
+                let planned = backend.frame_plans[function_id]
+                    .as_ref()
+                    .and_then(|frame| frame.dictionary_slots.get(slot))
+                    .and_then(|slot| slot.as_ref());
+                if planned.is_none() {
+                    return Err(cleanup_error(
+                        function_id,
+                        "stack dictionary lifetime references an unplanned slot",
+                    ));
+                }
+                BackendCleanupDisposition::ValidatedStackDictionaryLifetimeEnd { slot }
+            }
+        };
+        bound.push(BackendCleanupActionBinding {
+            logical_action: action,
+            physical: disposition,
+        });
+    }
+    if release_operands.next().is_some() {
+        return Err(cleanup_error(
+            function_id,
+            "physical cleanup binding contains an extra operand",
+        ));
+    }
+    Ok(Some(BackendCleanupBinding {
+        actions: bound.into_boxed_slice(),
+        dynamic_operands: dynamic_operands.into_boxed_slice(),
+    }))
 }
 
 pub fn validate_backend_ownership_cfg(
@@ -720,7 +1131,6 @@ struct FunctionMaps {
     blocks: SecondaryMap<BlockId, Option<BackendBlockId>>,
     instructions: SecondaryMap<InstId, Option<BackendInstId>>,
     values: SecondaryMap<ValueId, Option<BackendValueId>>,
-    deferred_heap_retains: HashSet<ValueId>,
 }
 
 fn lower_function(
@@ -729,7 +1139,7 @@ fn lower_function(
     source: &crate::lir::function::LirFunction,
     declarations: &BackendLegalLirModule,
     static_environment: StaticEnvironmentId,
-) -> Result<BackendLegalFunction, LegalizationError> {
+) -> Result<(BackendLegalFunction, BackendFunctionOriginMap), LegalizationError> {
     let mut output = BackendLegalFunction::new_from(
         source,
         module.representations.builtins.function_ref,
@@ -741,10 +1151,19 @@ fn lower_function(
         blocks: SecondaryMap::new(),
         instructions: SecondaryMap::new(),
         values: SecondaryMap::new(),
-        deferred_heap_retains: deferred_heap_retain_results(module, source),
+    };
+    let mut origin = BackendFunctionOriginMap {
+        logical_function: function_id,
+        backend_function: function_id,
+        blocks: SecondaryMap::new(),
+        instructions: SecondaryMap::new(),
+        values: SecondaryMap::new(),
+        terminals: SecondaryMap::new(),
     };
     for (old_block, _) in source.blocks.iter() {
-        maps.blocks[old_block] = Some(output.blocks.push(BackendBlock::new()));
+        let backend_block = output.blocks.push(BackendBlock::new());
+        maps.blocks[old_block] = Some(backend_block);
+        origin.blocks[old_block] = Some(backend_block);
     }
     for (old_block, block) in source.blocks.iter() {
         let new_block = maps.blocks[old_block].expect("all blocks are declared");
@@ -787,6 +1206,7 @@ fn lower_function(
     for (old_block, block) in source.blocks.iter() {
         let new_block = maps.blocks[old_block].expect("all blocks are declared");
         for old_instruction in block.instructions.iter().copied() {
+            let emitted_start = output.blocks[new_block].instructions.len();
             translate_instruction(
                 module,
                 function_id,
@@ -798,15 +1218,37 @@ fn lower_function(
                 declarations,
                 static_environment,
             )?;
+            let emitted = output.blocks[new_block].instructions[emitted_start..]
+                .to_vec()
+                .into_boxed_slice();
+            let recoverable_instruction = match &source.instructions[old_instruction].operation {
+                // Environment construction expands to raw storage, stores,
+                // publication, and callable assembly. Any recoverable storage
+                // failure is at the first emitted storage operation, never at
+                // the final assembly instruction retained by the legacy map.
+                Instruction::MakeEnvironment { .. } => emitted.first().copied(),
+                _ => maps.instructions[old_instruction],
+            };
+            origin.instructions[old_instruction] = Some(BackendInstructionExpansion {
+                emitted,
+                recoverable_instruction,
+            });
         }
         output.blocks[new_block].terminator = block
             .terminator
             .as_ref()
             .map(|terminator| translate_terminator(&terminator.operation, &maps))
             .transpose()?;
+        if block.terminator.is_some() {
+            origin.terminals[old_block] = Some(BackendTerminalOrigin {
+                logical_block: old_block,
+                backend_block: new_block,
+            });
+        }
     }
     materialize_declared_edge_plans(source, &maps, &mut output)?;
-    Ok(output)
+    origin.values = maps.values.clone();
+    Ok((output, origin))
 }
 
 fn materialize_declared_edge_plans(
@@ -2054,7 +2496,7 @@ fn translate_instruction(
                         );
                         for component in &capture_plan.components {
                             let field = &layout.fields[component.field.as_u32() as usize];
-                            let mut value = match (callable, component.source_component) {
+                            let value = match (callable, component.source_component) {
                                 (true, 0) => code_operand(
                                     module,
                                     source,
@@ -2085,35 +2527,6 @@ fn translate_instruction(
                                     )));
                                 }
                             };
-                            if component.source_component == 1
-                                && plan_data.storage == EnvironmentStorageClass::RcHeap
-                                && maps.deferred_heap_retains.contains(&old_capture)
-                            {
-                                let retained_origin = match output.values[value].kind {
-                                    BackendValueKind::PublishedEnvironment { origin } => origin,
-                                    _ => {
-                                        return Err(LegalizationError::Internal(
-                                            "deferred heap retain is not an environment".into(),
-                                        ));
-                                    }
-                                };
-                                value = append_instruction(
-                                    output,
-                                    block,
-                                    BackendInstruction::Retain { value },
-                                    &[(
-                                        module.representations.builtins.managed_environment,
-                                        BackendValueKind::PublishedEnvironment {
-                                            origin: retained_origin,
-                                        },
-                                    )],
-                                    p.clone(),
-                                )[0];
-                                output.values[value].ownership =
-                                    source.values[old_capture].ownership;
-                                output.values[value].ownership_atom =
-                                    source.values[old_capture].ownership_atom;
-                            }
                             let operation = match field.ownership {
                                 FieldOwnership::Owned => BackendInstruction::StoreOwnedCapture {
                                     raw,
@@ -2416,11 +2829,6 @@ fn translate_instruction(
                 .transpose()?;
             let environment =
                 environment_operand(module, source, output, block, *value, maps, p.clone())?;
-            if maps.deferred_heap_retains.contains(&data.results[0]) {
-                maps.values[data.results[0]] =
-                    Some(if was_callable { mapped } else { environment });
-                return Ok(());
-            }
             let retained_origin = match output.values[environment].kind {
                 BackendValueKind::PublishedEnvironment { origin } => origin,
                 _ => unreachable!("environment_operand returns a published environment"),
@@ -2617,35 +3025,6 @@ fn last_capture_layout_field_index(
             capture: logical_capture,
         })?;
     Ok(field.field.as_u32() as usize)
-}
-
-fn deferred_heap_retain_results(
-    module: &LirModule,
-    function: &crate::lir::function::LirFunction,
-) -> HashSet<ValueId> {
-    let mut deferred = HashSet::new();
-    for (_, instruction) in function.instructions.iter() {
-        let Instruction::MakeEnvironment { plan, captures } = &instruction.operation else {
-            continue;
-        };
-        if module.closure_planning.plans[*plan].storage != EnvironmentStorageClass::RcHeap {
-            continue;
-        }
-        for capture in captures.iter().skip(1) {
-            let ValueDefinition::OwnershipAlias { retain, .. } =
-                function.values[*capture].definition
-            else {
-                continue;
-            };
-            if matches!(
-                function.instructions[retain].operation,
-                Instruction::Retain { .. }
-            ) {
-                deferred.insert(*capture);
-            }
-        }
-    }
-    deferred
 }
 
 fn map_results(

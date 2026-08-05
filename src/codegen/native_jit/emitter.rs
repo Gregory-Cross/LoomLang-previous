@@ -2772,10 +2772,9 @@ fn emit_terminator(
             audit.branch_edges += 2;
         }
         BackendTerminator::Trap { code } => {
-            let status = i32::try_from(*code)
-                .ok()
-                .and_then(|code| abi::STATUS_USER_BASE.checked_add(code))
-                .ok_or_else(|| NativeJitError::InvalidControlFlow("invalid trap code".into()))?;
+            let status = crate::lir::status::BackendStatusIdentity::UserTrap(*code)
+                .encode()
+                .map_err(|error| NativeJitError::InvalidControlFlow(error.to_string()))?;
             let status = builder.ins().iconst(types::I32, i64::from(status));
             let (failure, failure_arguments) = cleanup_landing_pads
                 .target(builder, function, values, cleanup, trap_exit, status)?;
@@ -2803,9 +2802,10 @@ fn emit_terminator(
             builder.ins().trap(TrapCode::unwrap_user(2));
         }
         BackendTerminator::Unreachable => {
-            let status = builder
-                .ins()
-                .iconst(types::I32, i64::from(abi::STATUS_USER_BASE + 1));
+            let status = builder.ins().iconst(
+                types::I32,
+                i64::from(crate::lir::status::STATUS_UNREACHABLE),
+            );
             let (failure, failure_arguments) = cleanup_landing_pads
                 .target(builder, function, values, cleanup, trap_exit, status)?;
             builder.ins().jump(failure, &failure_arguments);

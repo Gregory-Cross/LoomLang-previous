@@ -13,6 +13,7 @@ MonomorphizedMonoCatProgram
     -> LowerableMonoCatModule
     -> LirModule
     -> OwnershipValidatedLirModule
+    -> BackendLegalLirModule
 ```
 
 `CompilerPipeline::lower_to_lir` is the production orchestrator for that chain.
@@ -30,6 +31,7 @@ focused pass tests and certified internal transactions need them.
 | `TargetSignedMonoCatProgram` | representation classification | `LowerableMonoCatModule` | Immutable target-specific representations, ABI, closure, and ownership plans |
 | `LowerableMonoCatModule` | consuming SSA lowering transaction | `LirModule` | Physical instructions and lowering-finalized hidden-environment storage |
 | `LirModule` | complete consuming logical validation | `OwnershipValidatedLirModule` | Structural, SSA, ABI, ownership, CFG, normal cleanup, and exceptional cleanup authority plus the exact immutable ownership report |
+| `OwnershipValidatedLirModule` | consuming storage legalization and cleanup validation | `BackendLegalLirModule` | Backend-neutral storage legality, explicit origins, ordered cleanup dispositions, collision-free status identities, and preserved terminal policy |
 
 Evidence-free validation proves absence; `EvidenceErasure::run` is the separate
 rewriting pass for artifacts that still contain resolvable static evidence.
@@ -123,7 +125,7 @@ validate their invariants.
 
 ## Downstream boundaries
 
-`LirModule` is not yet a backend-legal proof state. P7A makes instruction
+`LirModule` is not a backend-legal proof state. P7A makes instruction
 ownership and target-bearing CFG-edge checks exact. P7B.1 additionally requires
 entry-rooted block reachability, same-block definition-before-use ordering, and
 cross-block SSA dominance, including predecessor-site validation of edge
@@ -169,7 +171,6 @@ exact CFG ownership-edge and ownership-phi validation
 canonical atom-liveness frame and loop convergence validation
 exact normal-path cleanup-plan convergence validation
 exact recoverable-failure and exceptional-terminal cleanup validation
-storage legalization, backend cleanup-binding validation, and backend legality
 ```
 
 P7B.2A proves shape, while P7B.2B plus P7B.2B-R prove the currently supported
@@ -177,7 +178,14 @@ interprocedural ownership meaning. P7B.2C1, P7B.2C2A, P7B.2C2B1, and
 P7B.2C2B2 prove exact semantic edge authority, canonical atom-liveness,
 normal-path cleanup convergence, and exact logical exceptional cleanup
 authority. P7C seals the unchanged logical module together with that exact
-report. Storage legalization, backend cleanup binding and legality, JIT/AOT
-compilation, and executable linking remain separate operations.
+report. P8A.1 records logical-to-backend expansions and terminal origins,
+binds ordered cleanup actions to exact backend-neutral resources, centralizes
+collision-free status identities, and seals both reports inside
+`BackendLegalLirModule`.
+
+`BackendLegalLirModule` does not yet prove Cranelift cleanup-pad realization,
+machine-call ABI realization, native callback safety, JIT executable
+correctness, or AOT object correctness. P8A.2 must prove native realization;
+P2B.3 remains deferred until that boundary is complete.
 P2B.3 must wait until P8A completes the backend contracts, so the canonical
 pipeline does not bless an incomplete downstream boundary.

@@ -6,12 +6,17 @@ use crate::lir::function::{
     FunctionOrigin, LirCallingConvention, NativeEnvironmentOrigin, ValueOwnership,
 };
 use crate::lir::ids::{
-    AbiSignatureId, BackendBlockId, BackendInstId, BackendValueId, BorrowRegionId, CaptureFieldId,
-    CleanupPlanId, ClosureLayoutId, DictionaryCleanupPlanId, LirFunctionId,
+    AbiSignatureId, BackendBlockId, BackendInstId, BackendValueId, BlockId, BorrowRegionId,
+    CaptureFieldId, CleanupPlanId, ClosureLayoutId, DictionaryCleanupPlanId, InstId, LirFunctionId,
     MaterializedSumLayoutId, OwnershipAtomId, OwnershipFrameId, RcAllocationDescriptorId,
-    StackDictionarySlot, StackEnvironmentSlot, StaticDictionaryId, StaticEnvironmentId,
+    StackDictionarySlot, StackEnvironmentSlot, StaticDictionaryId, StaticEnvironmentId, ValueId,
 };
 use crate::lir::inst::{IntCondition, PoisonReason, SumVariant};
+use crate::lir::ownership_validator::{
+    ExceptionalTerminalKind, FailureAtomicity, FailureSite, OwnershipValidationReport,
+};
+use crate::lir::provenance::CleanupAction;
+use crate::lir::status::BackendStatusIdentity;
 use crate::lir::types::{
     AbiParameterRole, AbiSignature, LirType, ParameterOwnership, ResultOwnership,
 };
@@ -51,6 +56,8 @@ pub struct BackendLegalLirModule {
     pub managed_environment_representation: RepresentationId,
     pub borrowed_environment_representation: RepresentationId,
     pub entry_point: Option<LirFunctionId>,
+    logical_ownership_report: OwnershipValidationReport,
+    cleanup_validation_report: Option<BackendCleanupValidationReport>,
 }
 
 impl BackendLegalLirModule {
@@ -59,6 +66,7 @@ impl BackendLegalLirModule {
         function_ref_representation: RepresentationId,
         managed_environment_representation: RepresentationId,
         borrowed_environment_representation: RepresentationId,
+        logical_ownership_report: OwnershipValidationReport,
     ) -> Self {
         Self {
             selected_target,
@@ -81,7 +89,29 @@ impl BackendLegalLirModule {
             managed_environment_representation,
             borrowed_environment_representation,
             entry_point: None,
+            logical_ownership_report,
+            cleanup_validation_report: None,
         }
+    }
+
+    pub(crate) fn logical_ownership_report(&self) -> &OwnershipValidationReport {
+        &self.logical_ownership_report
+    }
+
+    pub(crate) fn cleanup_validation_report(&self) -> &BackendCleanupValidationReport {
+        self.cleanup_validation_report
+            .as_ref()
+            .expect("published backend-legal modules have cleanup authority")
+    }
+
+    pub(crate) fn publish_cleanup_validation_report(
+        &mut self,
+        report: BackendCleanupValidationReport,
+    ) {
+        assert!(
+            self.cleanup_validation_report.replace(report).is_none(),
+            "backend cleanup authority may be published only once"
+        );
     }
 
     pub fn target_fingerprint(&self) -> TargetLayoutFingerprint {
@@ -89,7 +119,9 @@ impl BackendLegalLirModule {
     }
 
     pub fn validate_for_target(&self, target: &SelectedTarget) -> anyhow::Result<()> {
-        BackendLegalValidator::validate(self, target)
+        BackendLegalValidator::validate(self, target)?;
+        self.cleanup_validation_report()
+            .validate_module_consistency(self)
     }
 }
 
@@ -245,6 +277,303 @@ pub struct BackendCleanupPlan {
 pub struct CleanupBinding {
     pub plan: CleanupPlanId,
     pub operands: Box<[BackendValueId]>,
+}
+
+/// Exact immutable semantic-to-storage origin authority. IDs remain in the
+/// logical/backend-neutral namespaces and are usable by either JIT or AOT.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BackendOriginMap {
+    pub(crate) functions: SecondaryMap<LirFunctionId, Option<BackendFunctionOriginMap>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BackendFunctionOriginMap {
+    pub(crate) logical_function: LirFunctionId,
+    pub(crate) backend_function: LirFunctionId,
+    pub(crate) blocks: SecondaryMap<BlockId, Option<BackendBlockId>>,
+    pub(crate) instructions: SecondaryMap<InstId, Option<BackendInstructionExpansion>>,
+    pub(crate) values: SecondaryMap<ValueId, Option<BackendValueId>>,
+    pub(crate) terminals: SecondaryMap<BlockId, Option<BackendTerminalOrigin>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BackendInstructionExpansion {
+    pub(crate) emitted: Box<[BackendInstId]>,
+    /// Exact backend operation carrying the recoverable status contract, when
+    /// the logical instruction is fallible. This is recorded while lowering,
+    /// never rediscovered by scanning opcode shape.
+    pub(crate) recoverable_instruction: Option<BackendInstId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BackendTerminalOrigin {
+    pub(crate) logical_block: BlockId,
+    pub(crate) backend_block: BackendBlockId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BackendCleanupDisposition {
+    EmittedRuntimeRelease {
+        atom: OwnershipAtomId,
+        operand: BackendValueId,
+        representation: RepresentationId,
+    },
+    EmittedRawEnvironmentDestruction {
+        resource: crate::lir::ids::RawEnvironmentId,
+    },
+    ValidatedStackEnvironmentLifetimeEnd {
+        slot: StackEnvironmentSlot,
+    },
+    EmittedRawDictionaryDestruction {
+        allocation: InstId,
+        backend_allocation: BackendInstId,
+        cleanup: DictionaryCleanupPlanId,
+    },
+    EmittedStackDictionaryDestruction {
+        slot: StackDictionarySlot,
+        cleanup: DictionaryCleanupPlanId,
+    },
+    ValidatedStackDictionaryLifetimeEnd {
+        slot: StackDictionarySlot,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BackendCleanupActionBinding {
+    pub(crate) logical_action: CleanupAction,
+    pub(crate) physical: BackendCleanupDisposition,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BackendCleanupBinding {
+    pub(crate) actions: Box<[BackendCleanupActionBinding]>,
+    /// Runtime operands in exact logical action order. Proof-only actions do
+    /// not contribute an operand.
+    pub(crate) dynamic_operands: Box<[BackendValueId]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BackendFailureSite {
+    Instruction {
+        block: BackendBlockId,
+        instruction: BackendInstId,
+    },
+    Terminal {
+        block: BackendBlockId,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BackendFailureBinding {
+    pub(crate) logical_site: FailureSite,
+    pub(crate) backend_site: BackendFailureSite,
+    pub(crate) atomicity: FailureAtomicity,
+    /// One logical operation can have multiple exact physical status exits.
+    pub(crate) statuses: Box<[BackendStatusIdentity]>,
+    pub(crate) cleanup: Option<BackendCleanupBinding>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BackendExceptionalBinding {
+    pub(crate) logical_site: FailureSite,
+    pub(crate) backend_site: BackendFailureSite,
+    pub(crate) terminal: ExceptionalTerminalKind,
+    pub(crate) status: Option<BackendStatusIdentity>,
+    pub(crate) cleanup: Option<BackendCleanupBinding>,
+    pub(crate) process_fatal: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BackendFunctionCleanupValidationReport {
+    pub(crate) logical_function: LirFunctionId,
+    pub(crate) backend_function: LirFunctionId,
+    pub(crate) origin: BackendFunctionOriginMap,
+    pub(crate) recoverable_instructions: Box<[BackendFailureBinding]>,
+    pub(crate) exceptional_terminals: Box<[BackendExceptionalBinding]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BackendCleanupValidationReport {
+    pub(crate) origin_map: BackendOriginMap,
+    pub(crate) functions:
+        SecondaryMap<LirFunctionId, Option<BackendFunctionCleanupValidationReport>>,
+}
+
+impl BackendCleanupValidationReport {
+    fn validate_module_consistency(&self, module: &BackendLegalLirModule) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            module.logical_ownership_report.function_count() == module.functions.len(),
+            "logical ownership report does not cover every backend function"
+        );
+        let report_count = self
+            .functions
+            .values()
+            .filter(|report| report.is_some())
+            .count();
+        anyhow::ensure!(
+            report_count == module.functions.len(),
+            "backend cleanup report does not cover every backend function"
+        );
+        let mut constant_statuses = HashMap::new();
+        for (function_id, function) in module.functions.iter() {
+            let report = self
+                .functions
+                .get(function_id)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| anyhow::anyhow!("backend cleanup function report is missing"))?;
+            anyhow::ensure!(
+                report.logical_function == function_id
+                    && report.backend_function == function_id
+                    && report.origin.logical_function == function_id
+                    && report.origin.backend_function == function_id,
+                "backend cleanup report has the wrong function identity"
+            );
+            let global_origin = self
+                .origin_map
+                .functions
+                .get(function_id)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| anyhow::anyhow!("global backend origin map is incomplete"))?;
+            anyhow::ensure!(
+                global_origin == &report.origin,
+                "function cleanup report disagrees with the global origin map"
+            );
+            for (_, expansion) in report.origin.instructions.iter() {
+                let Some(expansion) = expansion else { continue };
+                for instruction in expansion.emitted.iter().copied() {
+                    anyhow::ensure!(
+                        function.instructions.get(instruction).is_some(),
+                        "origin expansion references a missing backend instruction"
+                    );
+                }
+                if let Some(recoverable) = expansion.recoverable_instruction {
+                    anyhow::ensure!(
+                        expansion.emitted.contains(&recoverable),
+                        "recoverable site is outside its logical expansion"
+                    );
+                }
+            }
+            for binding in &report.recoverable_instructions {
+                validate_backend_failure_site(function, binding.backend_site)?;
+                anyhow::ensure!(
+                    binding.atomicity != FailureAtomicity::Infallible,
+                    "infallible logical instruction has backend failure authority"
+                );
+                for status in binding.statuses.iter().copied() {
+                    validate_status_injectivity(&mut constant_statuses, status)?;
+                }
+                validate_exact_cleanup_binding(function, binding.cleanup.as_ref())?;
+            }
+            for binding in &report.exceptional_terminals {
+                validate_backend_failure_site(function, binding.backend_site)?;
+                match (binding.process_fatal, binding.status, &binding.cleanup) {
+                    (true, None, None) => {}
+                    (false, Some(status), _) => {
+                        validate_status_injectivity(&mut constant_statuses, status)?;
+                    }
+                    _ => anyhow::bail!("exceptional cleanup binding has inconsistent fatality"),
+                }
+                validate_exact_cleanup_binding(function, binding.cleanup.as_ref())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn validate_status_injectivity(
+    encoded: &mut HashMap<i32, BackendStatusIdentity>,
+    identity: BackendStatusIdentity,
+) -> anyhow::Result<()> {
+    if identity == BackendStatusIdentity::CallReturnedStatus {
+        return Ok(());
+    }
+    let status = identity.encode()?;
+    if let Some(previous) = encoded.insert(status, identity) {
+        if previous != identity {
+            return Err(
+                crate::lir::status::BackendStatusEncodingError::DuplicateBackendStatusEncoding {
+                    status,
+                }
+                .into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn validate_backend_failure_site(
+    function: &BackendLegalFunction,
+    site: BackendFailureSite,
+) -> anyhow::Result<()> {
+    match site {
+        BackendFailureSite::Instruction { block, instruction } => {
+            anyhow::ensure!(
+                function
+                    .blocks
+                    .get(block)
+                    .is_some_and(|block| block.instructions.contains(&instruction))
+                    && function.instructions.get(instruction).is_some(),
+                "backend failure binding references an instruction outside its block"
+            );
+        }
+        BackendFailureSite::Terminal { block } => anyhow::ensure!(
+            function
+                .blocks
+                .get(block)
+                .is_some_and(|block| block.terminator.is_some()),
+            "backend failure binding references a missing terminal"
+        ),
+    }
+    Ok(())
+}
+
+fn validate_exact_cleanup_binding(
+    function: &BackendLegalFunction,
+    binding: Option<&BackendCleanupBinding>,
+) -> anyhow::Result<()> {
+    let Some(binding) = binding else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        !binding.actions.is_empty(),
+        "explicit cleanup binding is empty"
+    );
+    let expected_operands = binding
+        .actions
+        .iter()
+        .filter_map(|action| match action.physical {
+            BackendCleanupDisposition::EmittedRuntimeRelease { operand, .. } => Some(operand),
+            BackendCleanupDisposition::EmittedRawEnvironmentDestruction { .. }
+            | BackendCleanupDisposition::ValidatedStackEnvironmentLifetimeEnd { .. }
+            | BackendCleanupDisposition::EmittedRawDictionaryDestruction { .. }
+            | BackendCleanupDisposition::EmittedStackDictionaryDestruction { .. }
+            | BackendCleanupDisposition::ValidatedStackDictionaryLifetimeEnd { .. } => None,
+        })
+        .collect::<Vec<_>>();
+    anyhow::ensure!(
+        expected_operands.as_slice() == binding.dynamic_operands.as_ref(),
+        "cleanup dynamic operands do not preserve logical action order"
+    );
+    for action in &binding.actions {
+        if let BackendCleanupDisposition::EmittedRuntimeRelease {
+            atom,
+            operand,
+            representation,
+        } = action.physical
+        {
+            let value = function
+                .values
+                .get(operand)
+                .ok_or_else(|| anyhow::anyhow!("cleanup release operand is missing"))?;
+            anyhow::ensure!(
+                action.logical_action == CleanupAction::ReleaseAtom(atom)
+                    && value.ownership_atom.expand() == Some(atom)
+                    && value.representation == representation,
+                "cleanup release disposition changed semantic ownership identity"
+            );
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1812,6 +2141,53 @@ impl BackendLegalPrinter {
             out.pop();
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod cleanup_authority_tests {
+    use crate::compiler::storage_legalizer::legalize_storage;
+    use crate::lir::module::LirModule;
+    use crate::lir::validated::OwnershipValidatedLirModule;
+
+    #[test]
+    fn storage_legalization_retains_both_cleanup_reports() {
+        let logical = LirModule::new();
+        let target = logical.selected_target.clone();
+        let validated = OwnershipValidatedLirModule::validate(logical).unwrap();
+        let backend = legalize_storage(validated, &target).unwrap();
+        assert_eq!(backend.logical_ownership_report().function_count(), 0);
+        assert_eq!(
+            backend
+                .cleanup_validation_report()
+                .functions
+                .values()
+                .filter(|report| report.is_some())
+                .count(),
+            0
+        );
+        backend.validate_for_target(&target).unwrap();
+    }
+
+    #[test]
+    fn cleanup_authority_has_no_public_fabrication_or_mutation_surface() {
+        let source = include_str!("backend_legal.rs");
+        let module_impl = source
+            .split_once("impl BackendLegalLirModule {")
+            .unwrap()
+            .1
+            .split_once("\n}")
+            .unwrap()
+            .0;
+        assert!(!module_impl.contains("pub fn publish_cleanup_validation_report"));
+        assert!(!module_impl.contains("pub fn cleanup_validation_report_mut"));
+        assert!(!module_impl.contains("pub fn from_reports"));
+
+        let legalizer = include_str!("../compiler/storage_legalizer.rs");
+        assert!(legalizer.contains("validate_backend_cleanup_bindings"));
+        assert!(!legalizer.contains("drop(ownership_report)"));
+        assert!(!legalizer.contains("cranelift_codegen::ir::"));
+        assert!(!legalizer.contains("cranelift_jit::"));
     }
 }
 

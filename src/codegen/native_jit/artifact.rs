@@ -36,6 +36,7 @@ pub enum NativeTrapCode {
     SignedDivisionOverflow,
     OutOfMemory,
     RecursionLimit,
+    Unreachable,
     User(u32),
 }
 
@@ -1010,8 +1011,9 @@ fn decode_status(status: i32) -> NativeTrapCode {
         super::abi::STATUS_SIGNED_DIVISION_OVERFLOW => NativeTrapCode::SignedDivisionOverflow,
         super::abi::STATUS_OUT_OF_MEMORY => NativeTrapCode::OutOfMemory,
         super::abi::STATUS_RECURSION_LIMIT => NativeTrapCode::RecursionLimit,
-        status if status >= super::abi::STATUS_USER_BASE => {
-            NativeTrapCode::User((status - super::abi::STATUS_USER_BASE) as u32)
+        crate::lir::status::STATUS_UNREACHABLE => NativeTrapCode::Unreachable,
+        status if status >= crate::lir::status::STATUS_USER_BASE => {
+            NativeTrapCode::User((status - crate::lir::status::STATUS_USER_BASE) as u32)
         }
         status => NativeTrapCode::User(status as u32),
     }
@@ -1275,6 +1277,18 @@ mod tests {
                 "test result"
             )
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn unreachable_and_user_trap_one_decode_to_distinct_identities() {
+        assert_eq!(
+            decode_status(crate::lir::status::STATUS_UNREACHABLE),
+            NativeTrapCode::Unreachable
+        );
+        assert_eq!(
+            decode_status(crate::lir::status::STATUS_USER_BASE + 1),
+            NativeTrapCode::User(1)
         );
     }
 }
