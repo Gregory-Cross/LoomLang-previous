@@ -123,8 +123,9 @@ impl ValidatedExceptionalTerminal {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FunctionOwnershipValidationReport {
+    function: LirFunctionId,
     normal_terminals: Vec<ValidatedNormalTerminal>,
     failure_sites: Vec<ValidatedFailureCleanupSite>,
     exceptional_terminals: Vec<ValidatedExceptionalTerminal>,
@@ -132,6 +133,19 @@ pub(crate) struct FunctionOwnershipValidationReport {
 
 #[allow(dead_code)] // consumed by the sealed validated-LIR artifact in P7C
 impl FunctionOwnershipValidationReport {
+    fn new(function: LirFunctionId) -> Self {
+        Self {
+            function,
+            normal_terminals: Vec::new(),
+            failure_sites: Vec::new(),
+            exceptional_terminals: Vec::new(),
+        }
+    }
+
+    pub(crate) fn function_id(&self) -> LirFunctionId {
+        self.function
+    }
+
     pub(crate) fn normal_terminals(&self) -> &[ValidatedNormalTerminal] {
         &self.normal_terminals
     }
@@ -145,7 +159,7 @@ impl FunctionOwnershipValidationReport {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct OwnershipValidationReport {
     functions:
         cranelift_entity::SecondaryMap<LirFunctionId, Option<FunctionOwnershipValidationReport>>,
@@ -159,6 +173,62 @@ impl OwnershipValidationReport {
     ) -> Option<&FunctionOwnershipValidationReport> {
         self.functions.get(function).and_then(Option::as_ref)
     }
+
+    pub(crate) fn function_count(&self) -> usize {
+        self.functions
+            .values()
+            .filter(|report| report.is_some())
+            .count()
+    }
+
+    pub(crate) fn validate_module_consistency(&self, module: &LirModule) -> Result<()> {
+        for (function, _) in module.functions.iter() {
+            let report = self
+                .function(function)
+                .ok_or(OwnershipReportConsistencyError::MissingFunctionReport { function })?;
+            if report.function_id() != function {
+                return Err(
+                    OwnershipReportConsistencyError::FunctionReportIdentityMismatch {
+                        key: function,
+                        actual: report.function_id(),
+                    }
+                    .into(),
+                );
+            }
+        }
+        for (function, report) in self.functions.iter() {
+            if report.is_some() && module.functions.get(function).is_none() {
+                return Err(
+                    OwnershipReportConsistencyError::UnexpectedFunctionReport { function }.into(),
+                );
+            }
+        }
+        let actual = self.function_count();
+        let expected = module.functions.len();
+        if actual != expected {
+            return Err(OwnershipReportConsistencyError::FunctionCountMismatch {
+                expected,
+                actual,
+            }
+            .into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub(crate) enum OwnershipReportConsistencyError {
+    #[error("ownership report contains {actual} function reports, expected {expected}")]
+    FunctionCountMismatch { expected: usize, actual: usize },
+    #[error("ownership report is missing function {function:?}")]
+    MissingFunctionReport { function: LirFunctionId },
+    #[error("ownership report unexpectedly contains function {function:?}")]
+    UnexpectedFunctionReport { function: LirFunctionId },
+    #[error("ownership report key {key:?} contains report for {actual:?}")]
+    FunctionReportIdentityMismatch {
+        key: LirFunctionId,
+        actual: LirFunctionId,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1729,13 +1799,13 @@ impl OwnershipValidator {
     }
 
     pub(crate) fn validate_with_report(module: &LirModule) -> Result<OwnershipValidationReport> {
-        let mut report = OwnershipValidationReport::default();
+        let mut functions = cranelift_entity::SecondaryMap::new();
         for (function_id, function) in module.functions.iter() {
             let function_report = Self::validate_function(module, function_id, function)
                 .with_context(|| format!("Function %{} ownership", function.name))?;
-            report.functions[function_id] = Some(function_report);
+            functions[function_id] = Some(function_report);
         }
-        Ok(report)
+        Ok(OwnershipValidationReport { functions })
     }
 
     fn validate_function(
@@ -5894,7 +5964,7 @@ fn discharge_returned_ownership(
 
 fn validate_canonical_cfg_ownership(
     module: &LirModule,
-    _function_id: LirFunctionId,
+    function_id: LirFunctionId,
     function: &LirFunction,
 ) -> Result<FunctionOwnershipValidationReport> {
     let entry = function
@@ -5915,7 +5985,7 @@ fn validate_canonical_cfg_ownership(
     });
     let mut worklist = VecDeque::from([entry]);
     let mut processed = HashSet::new();
-    let mut report = FunctionOwnershipValidationReport::default();
+    let mut report = FunctionOwnershipValidationReport::new(function_id);
 
     while let Some(block_id) = worklist.pop_front() {
         if !processed.insert(block_id) {
@@ -8678,7 +8748,7 @@ mod tests {
         };
         let error = push_failure_site(
             &function,
-            &mut FunctionOwnershipValidationReport::default(),
+            &mut FunctionOwnershipValidationReport::new(LirFunctionId::from_u32(0)),
             site,
         )
         .unwrap_err();
@@ -8697,7 +8767,7 @@ mod tests {
             cleanup_plan: None,
             actions: Vec::new(),
         };
-        let mut report = FunctionOwnershipValidationReport::default();
+        let mut report = FunctionOwnershipValidationReport::new(LirFunctionId::from_u32(0));
         push_failure_site(&function, &mut report, site.clone()).unwrap();
         let error = push_failure_site(&function, &mut report, site).unwrap_err();
         assert!(matches!(
@@ -8710,7 +8780,7 @@ mod tests {
     fn fatal_terminal_cannot_carry_recoverable_cleanup_authority() {
         let block = BlockId::from_u32(2);
         let error = push_exceptional_terminal(
-            &mut FunctionOwnershipValidationReport::default(),
+            &mut FunctionOwnershipValidationReport::new(LirFunctionId::from_u32(0)),
             ValidatedExceptionalTerminal {
                 site: FailureSite::Terminator { block },
                 terminal: ExceptionalTerminalKind::AbortInvalidSumTag {
@@ -8781,6 +8851,55 @@ mod tests {
             function_report.exceptional_terminals()[0].terminal(),
             ExceptionalTerminalKind::Trap { code: 9 }
         );
+    }
+
+    #[test]
+    fn report_consistency_rejects_missing_extra_and_mismatched_function_identity() {
+        let mut module = LirModule::new();
+        let function = LirFunction::new_runtime_shim(
+            "report_consistency".into(),
+            empty_signature(smallvec::smallvec![]),
+            SourceAnchor::default(),
+        );
+        let function_id = module.functions.push(function);
+
+        let missing = OwnershipValidationReport {
+            functions: cranelift_entity::SecondaryMap::new(),
+        };
+        let error = missing.validate_module_consistency(&module).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<OwnershipReportConsistencyError>(),
+            Some(OwnershipReportConsistencyError::MissingFunctionReport { function })
+                if *function == function_id
+        ));
+
+        let extra_id = LirFunctionId::from_u32(function_id.as_u32() + 1);
+        let mut extra_functions = cranelift_entity::SecondaryMap::new();
+        extra_functions[function_id] = Some(FunctionOwnershipValidationReport::new(function_id));
+        extra_functions[extra_id] = Some(FunctionOwnershipValidationReport::new(extra_id));
+        let extra = OwnershipValidationReport {
+            functions: extra_functions,
+        };
+        let error = extra.validate_module_consistency(&module).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<OwnershipReportConsistencyError>(),
+            Some(OwnershipReportConsistencyError::UnexpectedFunctionReport { function })
+                if *function == extra_id
+        ));
+
+        let mut mismatched_functions = cranelift_entity::SecondaryMap::new();
+        mismatched_functions[function_id] = Some(FunctionOwnershipValidationReport::new(extra_id));
+        let mismatched = OwnershipValidationReport {
+            functions: mismatched_functions,
+        };
+        let error = mismatched.validate_module_consistency(&module).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<OwnershipReportConsistencyError>(),
+            Some(OwnershipReportConsistencyError::FunctionReportIdentityMismatch {
+                key,
+                actual
+            }) if *key == function_id && *actual == extra_id
+        ));
     }
 
     #[test]

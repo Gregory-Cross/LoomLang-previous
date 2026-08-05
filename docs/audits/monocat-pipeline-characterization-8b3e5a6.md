@@ -117,6 +117,13 @@ error source chain. Exact entry, static-call, indirect-call, function-reference,
 and return shape is documented in
 `docs/audits/lir-call-return-contracts-p7b2a.md`.
 
+P7C seals the repaired logical validation boundary without rewriting the
+historical P0 observations. `LirValidator::validate` remains diagnostic-only;
+the consuming `OwnershipValidatedLirModule::validate` transition is the sole
+public constructor of a proof state containing both the unchanged `LirModule`
+and its exact complete ownership report. Backend cleanup binding and physical
+legality remain explicitly deferred to P8A.
+
 ## Fixtures
 
 Integration fixtures live in `tests/characterization.rs`. Private behavior is

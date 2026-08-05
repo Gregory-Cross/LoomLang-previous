@@ -11,6 +11,7 @@ use crate::compiler::representation_classifier::{
 use crate::compiler::ssa_lowerer::SSALowerer;
 use crate::compiler::target_layout::SelectedTarget;
 use crate::lir::module::LirModule;
+use crate::lir::validated::OwnershipValidatedLirModule;
 
 /// Immutable policy authority for one or more independent MonoCat compilations.
 #[derive(Clone, Debug)]
@@ -125,6 +126,51 @@ impl LoweredCompilation {
     /// retained categorical optimization reports.
     pub fn into_lir(self) -> LirModule {
         self.lir
+    }
+
+    pub fn validate_lir(self) -> Result<ValidatedCompilation, LirValidationTransitionError> {
+        let validated_lir = OwnershipValidatedLirModule::validate(self.lir)
+            .map_err(LirValidationTransitionError::Validation)?;
+        Ok(ValidatedCompilation {
+            validated_lir,
+            optimization_reports: self.optimization_reports,
+        })
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum LirValidationTransitionError {
+    #[error("LIR validation failed")]
+    Validation(#[source] anyhow::Error),
+}
+
+#[must_use]
+pub struct ValidatedCompilation {
+    validated_lir: OwnershipValidatedLirModule,
+    optimization_reports: EGraphOptimizationReports,
+}
+
+impl ValidatedCompilation {
+    pub fn validated_lir(&self) -> &OwnershipValidatedLirModule {
+        &self.validated_lir
+    }
+
+    pub fn lir(&self) -> &LirModule {
+        self.validated_lir.module()
+    }
+
+    pub fn optimization_reports(&self) -> &EGraphOptimizationReports {
+        &self.optimization_reports
+    }
+
+    pub fn selected_target(&self) -> &SelectedTarget {
+        self.validated_lir.selected_target()
+    }
+
+    /// Returns the sealed LIR proof and intentionally discards the separately
+    /// retained categorical optimization reports.
+    pub fn into_validated_lir(self) -> OwnershipValidatedLirModule {
+        self.validated_lir
     }
 }
 
@@ -247,6 +293,32 @@ mod tests {
         assert_eq!(second.lir().functions.len(), 0);
         assert!(first.optimization_reports().functions().is_empty());
         assert!(second.optimization_reports().functions().is_empty());
+    }
+
+    #[test]
+    fn validation_transition_preserves_target_and_optimizer_reports() {
+        let target = SelectedTarget::bootstrap_host();
+        let lowered = CompilerPipeline::new(&disabled_session(target.clone()))
+            .lower_to_lir(empty_program())
+            .unwrap();
+        let validated = lowered.validate_lir().unwrap();
+
+        assert_eq!(validated.selected_target(), &target);
+        assert_eq!(validated.lir().functions.len(), 0);
+        assert_eq!(
+            validated.optimization_reports().disposition(),
+            EGraphOptimizationDisposition::DisabledPassThrough
+        );
+        assert_eq!(
+            validated
+                .validated_lir()
+                .ownership_report()
+                .function_count(),
+            0
+        );
+        let sealed = validated.into_validated_lir();
+        assert_eq!(sealed.selected_target(), &target);
+        assert_eq!(sealed.ownership_report().function_count(), 0);
     }
 
     #[test]
@@ -392,7 +464,20 @@ mod tests {
             .unwrap()
             .0;
         assert!(result.lines().all(|line| !line.trim().starts_with("pub ")));
+        let validated_result = source
+            .split_once("pub struct ValidatedCompilation {")
+            .unwrap()
+            .1
+            .split_once("\n}")
+            .unwrap()
+            .0;
+        assert!(
+            validated_result
+                .lines()
+                .all(|line| !line.trim().starts_with("pub "))
+        );
         assert!(!source.contains(concat!("fn lir_", "mut")));
+        assert!(!source.contains(concat!("fn validated_lir_", "mut")));
         assert!(!source.contains(concat!("fn into_", "parts")));
 
         let lower = source

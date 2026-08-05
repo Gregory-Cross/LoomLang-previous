@@ -12,6 +12,7 @@ MonomorphizedMonoCatProgram
     -> TargetSignedMonoCatProgram
     -> LowerableMonoCatModule
     -> LirModule
+    -> OwnershipValidatedLirModule
 ```
 
 `CompilerPipeline::lower_to_lir` is the production orchestrator for that chain.
@@ -28,6 +29,7 @@ focused pass tests and certified internal transactions need them.
 | `EGraphOptimizedMonoCatProgram` | target signing | `TargetSignedMonoCatProgram` | Definitions and structures are complete enough for classification |
 | `TargetSignedMonoCatProgram` | representation classification | `LowerableMonoCatModule` | Immutable target-specific representations, ABI, closure, and ownership plans |
 | `LowerableMonoCatModule` | consuming SSA lowering transaction | `LirModule` | Physical instructions and lowering-finalized hidden-environment storage |
+| `LirModule` | complete consuming logical validation | `OwnershipValidatedLirModule` | Structural, SSA, ABI, ownership, CFG, normal cleanup, and exceptional cleanup authority plus the exact immutable ownership report |
 
 Evidence-free validation proves absence; `EvidenceErasure::run` is the separate
 rewriting pass for artifacts that still contain resolvable static evidence.
@@ -54,7 +56,7 @@ CompilationSession::new
 `CompilerPipeline::lower_to_lir` never selects the host implicitly. The target
 enters at optimization and is inherited by every later transition.
 
-## LoweredCompilation
+## LoweredCompilation and ValidatedCompilation
 
 The canonical result owns generated `LirModule` and the exact categorical
 optimization reports from the same transaction. Its surface is immutable:
@@ -67,8 +69,19 @@ into_lir()
 ```
 
 `into_lir` is a compatibility operation and discards the separately retained
-reports. A later result pipeline may consume the complete object through LIR
-validation and storage legalization.
+reports. The explicit proof transition is:
+
+```text
+LoweredCompilation
+    -- validate_lir -->
+ValidatedCompilation
+```
+
+`ValidatedCompilation` retains the exact optimization reports and selected
+target from the same lowering transaction. It exposes only shared LIR/proof
+inspection and one `into_validated_lir` compatibility operation, which
+intentionally discards the separately retained optimization reports without
+stripping the LIR proof back to raw state.
 
 ## Production entrypoints
 
@@ -143,8 +156,9 @@ every exceptional terminal, and returns an immutable compiler-private
 ownership validation report. Logical ownership validation does not depend on
 backend cleanup bindings.
 
-Raw `LirModule` still requires these distinct boundaries before executable
-authority:
+`OwnershipValidatedLirModule` is now the consuming, sealed result of all
+logical validation listed below. Its `LirModule` and
+`OwnershipValidationReport` cannot be separated or mutated:
 
 ```text
 structural and checked-ID validation
@@ -155,7 +169,6 @@ exact CFG ownership-edge and ownership-phi validation
 canonical atom-liveness frame and loop convergence validation
 exact normal-path cleanup-plan convergence validation
 exact recoverable-failure and exceptional-terminal cleanup validation
-sealed validated-LIR construction authority
 storage legalization, backend cleanup-binding validation, and backend legality
 ```
 
@@ -163,8 +176,8 @@ P7B.2A proves shape, while P7B.2B plus P7B.2B-R prove the currently supported
 interprocedural ownership meaning. P7B.2C1, P7B.2C2A, P7B.2C2B1, and
 P7B.2C2B2 prove exact semantic edge authority, canonical atom-liveness,
 normal-path cleanup convergence, and exact logical exceptional cleanup
-authority. Sealed validated-LIR construction, storage legalization, backend
-cleanup binding and legality, JIT/AOT compilation, and executable linking
-remain separate operations.
-P2B.3 must wait until P7B/P7C complete those contracts, so the canonical
+authority. P7C seals the unchanged logical module together with that exact
+report. Storage legalization, backend cleanup binding and legality, JIT/AOT
+compilation, and executable linking remain separate operations.
+P2B.3 must wait until P8A completes the backend contracts, so the canonical
 pipeline does not bless an incomplete downstream boundary.

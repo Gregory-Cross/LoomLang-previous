@@ -16,6 +16,7 @@ use crate::lir::ids::{
 };
 use crate::lir::inst::{Instruction, Terminator};
 use crate::lir::module::LirModule;
+use crate::lir::ownership_validator::OwnershipValidationReport;
 use crate::lir::types::{AbiParameterRole, FieldOwnership, LirType};
 use crate::lir::validated::OwnershipValidatedLirModule;
 use cranelift_entity::{PrimaryMap, SecondaryMap};
@@ -56,6 +57,28 @@ pub enum LegalizationError {
     Validation(#[from] anyhow::Error),
 }
 
+pub(crate) struct StorageLegalizationAccess {
+    _private: (),
+}
+
+pub(crate) struct StorageLegalizationInput {
+    module: LirModule,
+    ownership_report: OwnershipValidationReport,
+}
+
+impl StorageLegalizationInput {
+    pub(crate) fn from_validated_parts(
+        _access: StorageLegalizationAccess,
+        module: LirModule,
+        ownership_report: OwnershipValidationReport,
+    ) -> Self {
+        Self {
+            module,
+            ownership_report,
+        }
+    }
+}
+
 pub fn legalize_storage(
     validated: OwnershipValidatedLirModule,
     target: &SelectedTarget,
@@ -70,7 +93,11 @@ pub fn legalize_storage(
     {
         return Err(LegalizationError::TargetMismatch);
     }
-    let source = validated.into_inner();
+    let input = validated.open_for_storage_legalization(StorageLegalizationAccess { _private: () });
+    let StorageLegalizationInput {
+        module: source,
+        ownership_report,
+    } = input;
     let mut output = BackendLegalLirModule::new(
         target.clone(),
         source.representations.builtins.function_ref,
@@ -139,6 +166,9 @@ pub fn legalize_storage(
     }
     legalize_backend_ownership_cfg(&mut output)?;
     output.validate_for_target(target)?;
+    // Keep the exact logical proof report alive through semantic-to-backend
+    // mapping. P8A will consume it to validate physical cleanup bindings.
+    drop(ownership_report);
     Ok(output)
 }
 

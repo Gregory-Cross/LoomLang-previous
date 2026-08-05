@@ -161,6 +161,14 @@ terminator cleanup, cleanup-pad bindings, status branches, native callbacks,
 JIT/AOT driver integration, and backend legality remain separate later
 boundaries.
 
+### Later history: P7C
+
+P7C completed that deferred logical proof boundary. Complete validation now
+returns one exact function-indexed report, checks it independently against the
+unchanged module, and seals both values inside `OwnershipValidatedLirModule`.
+Storage legalization consumes the inseparable pair through a private capability
+and retains the report for P8A's future logical-to-backend cleanup-site mapping.
+
 ## Validation
 
 The stable MSVC matrix uses

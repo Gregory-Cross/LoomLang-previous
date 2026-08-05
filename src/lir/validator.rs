@@ -1196,7 +1196,15 @@ impl LirValidator {
         Ok(())
     }
 
+    /// Performs diagnostic validation without minting a proof-state artifact.
     pub fn validate(module: &LirModule) -> Result<()> {
+        Self::validate_with_report(module).map(|_| ())
+    }
+
+    pub(crate) fn validate_with_report(
+        module: &LirModule,
+    ) -> Result<crate::lir::ownership_validator::OwnershipValidationReport> {
+        module.selected_target.validate_integrity()?;
         Self::validate_aggregate_representations(module)?;
         Self::validate_callable_representations(module)?;
         Self::validate_dictionary_representations(module)?;
@@ -1316,8 +1324,10 @@ impl LirValidator {
                 }
             }
         }
-        crate::lir::ownership_validator::OwnershipValidator::validate(module)?;
-        Ok(())
+        let report =
+            crate::lir::ownership_validator::OwnershipValidator::validate_with_report(module)?;
+        report.validate_module_consistency(module)?;
+        Ok(report)
     }
 
     fn validate_aggregate_representations(module: &LirModule) -> Result<()> {

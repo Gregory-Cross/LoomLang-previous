@@ -1476,7 +1476,7 @@ mod tests {
         let fixture = fixture(true);
         let original_module = fixture.module.clone();
         let original_lir = lower(original_module.clone(), &fixture.structures);
-        OwnershipValidatedLirModule::validate(original_lir).unwrap();
+        let _validated = OwnershipValidatedLirModule::validate(original_lir).unwrap();
         let config = CategoricalEGraphConfig {
             option_traversal_applications: fixture.applications,
             traversal_fusion_evidence: fixture.fusion_evidence,
