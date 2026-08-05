@@ -2,7 +2,9 @@ use crate::lir::function::{
     BlockOrigin, EnvironmentOrigin, FunctionOrigin, LirFunction, OwnedOrigin, ValueDefinition,
     ValueOwnership,
 };
-use crate::lir::ids::{BlockId, BorrowRegionId, InstId, OwnershipAtomId, OwnershipPhiId, ValueId};
+use crate::lir::ids::{
+    BlockId, BorrowRegionId, InstId, LirFunctionId, OwnershipAtomId, OwnershipPhiId, ValueId,
+};
 use crate::lir::inst::{Instruction, InstructionData, Terminator};
 use crate::lir::module::{LirModule, OwnershipClass, OwnershipShape};
 use crate::lir::provenance::{
@@ -376,6 +378,188 @@ pub enum LirOwnershipContractError {
         source_atom: OwnershipAtomId,
         destination_atom: OwnershipAtomId,
     },
+    #[error("owned atom {atom:?} is unavailable at instruction {instruction:?} in block {block:?}")]
+    OwnedAtomUnavailableAtUse {
+        block: BlockId,
+        instruction: InstId,
+        atom: OwnershipAtomId,
+    },
+    #[error("owned atom {atom:?} is acquired twice at instruction {instruction:?}")]
+    OwnedAtomAcquiredTwice {
+        instruction: InstId,
+        atom: OwnershipAtomId,
+    },
+    #[error("owned atom {atom:?} is consumed while unavailable at instruction {instruction:?}")]
+    OwnedAtomConsumedTwice {
+        instruction: InstId,
+        atom: OwnershipAtomId,
+    },
+    #[error(
+        "borrowed value {value:?} used at instruction {instruction:?} has unavailable owned root {root:?}"
+    )]
+    OwnedBorrowRootUnavailable {
+        instruction: InstId,
+        value: ValueId,
+        root: OwnershipAtomId,
+    },
+    #[error(
+        "borrowed value {value:?} used at instruction {instruction:?} has unavailable stack root {root:?}"
+    )]
+    StackBorrowRootUnavailable {
+        instruction: InstId,
+        value: ValueId,
+        root: BorrowRoot,
+    },
+    #[error("borrow region {region:?} contains a parent cycle at instruction {instruction:?}")]
+    BorrowRegionCycle {
+        instruction: InstId,
+        region: BorrowRegionId,
+    },
+    #[error(
+        "borrow region {region:?} changes root from {expected:?} to {actual:?} at instruction {instruction:?}"
+    )]
+    BorrowRegionRootMismatch {
+        instruction: InstId,
+        region: BorrowRegionId,
+        expected: BorrowRoot,
+        actual: BorrowRoot,
+    },
+    #[error("instruction {instruction:?} in block {block:?} has an invalid ownership transition")]
+    InstructionOwnershipTransitionMismatch { block: BlockId, instruction: InstId },
+    #[error("semantic edge {edge:?} does not transfer live owned atom {atom:?}")]
+    LiveOwnershipNotTransferred {
+        edge: CfgEdgeId,
+        atom: OwnershipAtomId,
+    },
+    #[error("semantic edge {edge:?} does not provide destination owned atom {atom:?}")]
+    DestinationOwnershipNotProvided {
+        edge: CfgEdgeId,
+        atom: OwnershipAtomId,
+    },
+    #[error("semantic edge {edge:?} transfers source owned atom {atom:?} more than once")]
+    OwnershipTransferredTwice {
+        edge: CfgEdgeId,
+        atom: OwnershipAtomId,
+    },
+    #[error(
+        "ownership frames disagree at block {block:?} between edges {first_edge:?} and {second_edge:?}"
+    )]
+    OwnershipFrameMismatchAtBlock {
+        block: BlockId,
+        first_edge: CfgEdgeId,
+        second_edge: CfgEdgeId,
+        first_atoms: Vec<OwnershipAtomId>,
+        second_atoms: Vec<OwnershipAtomId>,
+    },
+    #[error(
+        "ownership acquisition order disagrees at block {block:?} between edges {first_edge:?} and {second_edge:?}"
+    )]
+    OwnershipAcquisitionOrderMismatch {
+        block: BlockId,
+        first_edge: CfgEdgeId,
+        second_edge: CfgEdgeId,
+        first_order: Vec<OwnershipAtomId>,
+        second_order: Vec<OwnershipAtomId>,
+    },
+    #[error("ownership loop does not converge at block {block:?} on edge {edge:?}")]
+    LoopOwnershipDoesNotConverge { block: BlockId, edge: CfgEdgeId },
+    #[error("return in block {block:?} leaves live ownership atoms {atoms:?}")]
+    ReturnLeavesLiveOwnership {
+        block: BlockId,
+        atoms: Vec<OwnershipAtomId>,
+    },
+    #[error(
+        "consumed value {value:?} is not an authorized inactive atom-free sum companion on edge {edge:?}"
+    )]
+    InvalidConsumedPoisonCompanion { edge: CfgEdgeId, value: ValueId },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct CfgOwnershipFrame {
+    live_owned: HashSet<OwnershipAtomId>,
+    acquisition_order: Vec<OwnershipAtomId>,
+    active_stack_roots: HashSet<BorrowRoot>,
+}
+
+impl CfgOwnershipFrame {
+    fn validate_invariant(&self) -> Result<()> {
+        let ordered = self
+            .acquisition_order
+            .iter()
+            .copied()
+            .collect::<HashSet<_>>();
+        if ordered.len() != self.acquisition_order.len() || ordered != self.live_owned {
+            return Err(anyhow!(
+                "canonical ownership frame set/order invariant failed"
+            ));
+        }
+        Ok(())
+    }
+
+    fn acquire(&mut self, instruction: InstId, atom: OwnershipAtomId) -> Result<()> {
+        if !self.live_owned.insert(atom) {
+            return Err(
+                LirOwnershipContractError::OwnedAtomAcquiredTwice { instruction, atom }.into(),
+            );
+        }
+        self.acquisition_order.push(atom);
+        self.validate_invariant()
+    }
+
+    fn consume(&mut self, instruction: InstId, atom: OwnershipAtomId) -> Result<usize> {
+        if !self.live_owned.remove(&atom) {
+            return Err(
+                LirOwnershipContractError::OwnedAtomConsumedTwice { instruction, atom }.into(),
+            );
+        }
+        let position = self
+            .acquisition_order
+            .iter()
+            .position(|candidate| *candidate == atom)
+            .ok_or_else(|| anyhow!("live ownership atom is absent from acquisition order"))?;
+        self.acquisition_order.remove(position);
+        self.validate_invariant()?;
+        Ok(position)
+    }
+
+    fn rename(
+        &mut self,
+        edge: CfgEdgeId,
+        source: OwnershipAtomId,
+        destination: OwnershipAtomId,
+    ) -> Result<()> {
+        if source == destination {
+            if !self.live_owned.contains(&source) {
+                return Err(LirOwnershipContractError::LiveOwnershipNotTransferred {
+                    edge,
+                    atom: source,
+                }
+                .into());
+            }
+            return Ok(());
+        }
+        if !self.live_owned.remove(&source) {
+            return Err(LirOwnershipContractError::LiveOwnershipNotTransferred {
+                edge,
+                atom: source,
+            }
+            .into());
+        }
+        if !self.live_owned.insert(destination) {
+            return Err(LirOwnershipContractError::OwnershipTransferredTwice {
+                edge,
+                atom: destination,
+            }
+            .into());
+        }
+        let position = self
+            .acquisition_order
+            .iter()
+            .position(|candidate| *candidate == source)
+            .ok_or_else(|| anyhow!("renamed ownership atom is absent from acquisition order"))?;
+        self.acquisition_order[position] = destination;
+        self.validate_invariant()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1153,14 +1337,18 @@ fn validate_exact_ownership_edges_and_phis(function: &LirFunction) -> Result<()>
 
 impl OwnershipValidator {
     pub fn validate(module: &LirModule) -> Result<()> {
-        for (_, function) in module.functions.iter() {
-            Self::validate_function(module, function)
+        for (function_id, function) in module.functions.iter() {
+            Self::validate_function(module, function_id, function)
                 .with_context(|| format!("Function %{} ownership", function.name))?;
         }
         Ok(())
     }
 
-    fn validate_function(module: &LirModule, function: &LirFunction) -> Result<()> {
+    fn validate_function(
+        module: &LirModule,
+        function_id: LirFunctionId,
+        function: &LirFunction,
+    ) -> Result<()> {
         function
             .ownership_provenance
             .validate_bundle_shapes(&module.representations, &function.values)?;
@@ -1655,7 +1843,7 @@ impl OwnershipValidator {
                 }
             }
         }
-        Self::validate_cfg_ownership(module, function)?;
+        Self::validate_cfg_ownership(module, function_id, function)?;
         Ok(())
     }
 
@@ -2937,188 +3125,12 @@ impl OwnershipValidator {
         Ok(())
     }
 
-    fn validate_cfg_ownership(module: &LirModule, function: &LirFunction) -> Result<()> {
-        let entry = function
-            .entry_block
-            .ok_or_else(|| anyhow!("function has no entry block"))?;
-        let mut entries = cranelift_entity::SecondaryMap::new();
-        let entry_owned = function.blocks[entry]
-            .params
-            .iter()
-            .copied()
-            .filter(|value| {
-                matches!(
-                    function.values[*value].ownership,
-                    ValueOwnership::Owned { .. }
-                )
-            })
-            .collect::<HashSet<_>>();
-        entries[entry] = Some(entry_owned);
-        let mut worklist = VecDeque::from([entry]);
-
-        while let Some(block_id) = worklist.pop_front() {
-            let mut live = entries[block_id]
-                .clone()
-                .ok_or_else(|| anyhow!("ownership dataflow reached an unavailable block"))?;
-            let block = &function.blocks[block_id];
-            for instruction_id in &block.instructions {
-                let instruction = &function.instructions[*instruction_id];
-                for operand in instruction_operands(&instruction.operation) {
-                    if matches!(
-                        function.values[operand].ownership,
-                        ValueOwnership::Owned { .. }
-                    ) && !live.contains(&operand)
-                    {
-                        return Err(anyhow!(
-                            "owned token {} is unavailable at instruction {}",
-                            operand.as_u32(),
-                            instruction_id.as_u32()
-                        ));
-                    }
-                }
-                match &instruction.operation {
-                    Instruction::StoreDictionaryMethod {
-                        environment,
-                        ownership:
-                            crate::compiler::dictionary::DictionaryMethodEnvironmentOwnership::Owned,
-                        ..
-                    } => remove_live(&mut live, *environment)?,
-                    Instruction::ConstructSum { payload, .. } => {
-                        for value in payload {
-                            if matches!(
-                                function.values[*value].ownership,
-                                ValueOwnership::Owned { .. }
-                            ) {
-                                remove_live(&mut live, *value)?;
-                            }
-                        }
-                    }
-                    Instruction::ConsumeAggregate { consume, values } => {
-                        let record = &function.ownership_provenance.aggregate_consumes[*consume];
-                        if !matches!(
-                            record.plan,
-                            crate::compiler::aggregate_consume::AggregateConsumePlan::ImmortalCopy
-                        ) {
-                            for value in values {
-                                if matches!(
-                                    function.values[*value].ownership,
-                                    ValueOwnership::Owned { .. }
-                                ) {
-                                    remove_live(&mut live, *value)?;
-                                }
-                            }
-                        }
-                    }
-                    Instruction::ConsumeSumVariant { consume, .. } => {
-                        let record = &function.ownership_provenance.sum_consumes[*consume];
-                        let source = &function.ownership_provenance.bundles[record.source_bundle];
-                        let carrier = source.values[0];
-                        remove_live(&mut live, carrier)?;
-                    }
-                    Instruction::Release { value } => remove_live(&mut live, *value)?,
-                    Instruction::MakeEnvironment { plan, captures } => {
-                        let closure_plan = &module.closure_planning.plans[*plan];
-                        for (index, capture) in closure_plan
-                            .captures
-                            .iter()
-                            .filter(|capture| !capture.components.is_empty())
-                            .enumerate()
-                        {
-                            if capture
-                                .components
-                                .iter()
-                                .any(|component| component.ownership == FieldOwnership::Owned)
-                            {
-                                remove_live(&mut live, captures[index + 1])?;
-                            }
-                        }
-                    }
-                    Instruction::CallStatic {
-                        function: callee,
-                        args,
-                    } => {
-                        remove_consumed_call_arguments(
-                            &mut live,
-                            args,
-                            &module.functions[*callee].abi_signature.params,
-                        )?;
-                    }
-                    Instruction::CallIndirect {
-                        signature,
-                        arguments,
-                        ..
-                    } => {
-                        remove_consumed_call_arguments(
-                            &mut live,
-                            arguments,
-                            &module.abi_signatures[*signature].params,
-                        )?;
-                    }
-                    _ => {}
-                }
-                for result in &instruction.results {
-                    if matches!(
-                        function.values[*result].ownership,
-                        ValueOwnership::Owned { .. }
-                    ) {
-                        live.insert(*result);
-                    }
-                }
-            }
-
-            let terminator = block
-                .terminator
-                .as_ref()
-                .ok_or_else(|| anyhow!("block has no terminator"))?;
-            match &terminator.operation {
-                Terminator::Return { values } => {
-                    for (&value, result) in values.iter().zip(&function.abi_signature.returns) {
-                        if result.ownership == ResultOwnership::Produced {
-                            remove_live(&mut live, value)?;
-                        }
-                    }
-                    if !live.is_empty() {
-                        return Err(anyhow!(
-                            "return leaves owned tokens live: {:?}",
-                            sorted_values(&live)
-                        ));
-                    }
-                }
-                Terminator::Jump { target, args } => {
-                    let outgoing = transfer_edge(function, &live, *target, args)?;
-                    merge_entry(*target, outgoing, &mut entries, &mut worklist)?;
-                }
-                Terminator::Branch {
-                    then_target,
-                    then_args,
-                    else_target,
-                    else_args,
-                    ..
-                } => {
-                    let then_state = transfer_edge(function, &live, *then_target, then_args)?;
-                    let else_state = transfer_edge(function, &live, *else_target, else_args)?;
-                    merge_entry(*then_target, then_state, &mut entries, &mut worklist)?;
-                    merge_entry(*else_target, else_state, &mut entries, &mut worklist)?;
-                }
-                Terminator::Switch {
-                    arms,
-                    default_target,
-                    default_args,
-                    ..
-                } => {
-                    for arm in arms {
-                        let state = transfer_edge(function, &live, arm.target, &arm.args)?;
-                        merge_entry(arm.target, state, &mut entries, &mut worklist)?;
-                    }
-                    let state = transfer_edge(function, &live, *default_target, default_args)?;
-                    merge_entry(*default_target, state, &mut entries, &mut worklist)?;
-                }
-                Terminator::AbortInvalidSumTag { .. }
-                | Terminator::Trap { .. }
-                | Terminator::Unreachable => {}
-            }
-        }
-        Ok(())
+    fn validate_cfg_ownership(
+        module: &LirModule,
+        function_id: LirFunctionId,
+        function: &LirFunction,
+    ) -> Result<()> {
+        validate_canonical_cfg_ownership(module, function_id, function)
     }
 
     fn validate_stack_use(
@@ -3184,6 +3196,11 @@ fn representation_permits_static(
     representation: crate::compiler::lowering_plan::RepresentationId,
 ) -> bool {
     representation == module.representations.builtins.static_environment
+        // A method loaded from an immortal dictionary may retain the ordinary
+        // managed environment carrier while carrying no release authority.
+        // Static ownership is still accepted only with an ImmortalStatic
+        // environment origin and atom below.
+        || representation == module.representations.builtins.managed_environment
         // A borrowed environment projection may denote an immortal root. The
         // representation carries no release authority; the complete static
         // conjunction below still requires Static ownership, an immortal
@@ -3193,12 +3210,14 @@ fn representation_permits_static(
             .kind
             .callable_signature()
             .is_some()
-        || (module.representations.entries[representation]
+        // Static dictionary references may use either the managed published
+        // representation or its borrowable projection. Static authority is
+        // still granted only by the complete ownership/origin/atom
+        // conjunction checked by the caller.
+        || module.representations.entries[representation]
             .kind
             .dictionary_schema()
             .is_some()
-            && module.representations.entries[representation].ownership
-                == OwnershipClass::BorrowableReference)
         || matches!(
             module.representations.ownership_shape(representation),
             OwnershipShape::ImmortalOnly
@@ -3700,15 +3719,583 @@ fn region_is_same_or_descendant(
     Ok(false)
 }
 
-fn remove_live(live: &mut HashSet<ValueId>, value: ValueId) -> Result<()> {
-    if live.remove(&value) {
-        Ok(())
-    } else {
-        Err(anyhow!(
-            "owned token {} is consumed while unavailable",
-            value.as_u32()
-        ))
+#[derive(Clone, Debug)]
+struct BlockOwnershipEntry {
+    frame: CfgOwnershipFrame,
+    first_edge: Option<CfgEdgeId>,
+}
+
+fn owned_value_atom(function: &LirFunction, value: ValueId) -> Result<Option<OwnershipAtomId>> {
+    let data = function
+        .values
+        .get(value)
+        .ok_or_else(|| anyhow!("ownership frame references a missing value"))?;
+    if !matches!(data.ownership, ValueOwnership::Owned { .. }) {
+        return Ok(None);
     }
+    let Some(atom) = data.ownership_atom.expand() else {
+        // A trivial physical companion of an owned logical bundle carries no
+        // independent obligation. Bundle validation proves that the managed
+        // component carries the authoritative atom.
+        return Ok(None);
+    };
+    let metadata = function
+        .ownership_provenance
+        .atoms
+        .get(atom)
+        .ok_or(LirOwnershipContractError::MissingOwnershipAtom { value, atom })?;
+    if metadata.representation != Some(data.representation)
+        || !matches!(metadata.origin, OwnershipAtomOrigin::Owned { .. })
+    {
+        return Err(anyhow!("owned value has inconsistent atom metadata"));
+    }
+    Ok(Some(atom))
+}
+
+fn entry_ownership_frame(function: &LirFunction, entry: BlockId) -> Result<CfgOwnershipFrame> {
+    let block = function
+        .blocks
+        .get(entry)
+        .ok_or_else(|| anyhow!("ownership entry block is missing"))?;
+    if block.params.len() != function.abi_signature.params.len() {
+        return Err(LirOwnershipContractError::EntryOwnershipArityInvariant {
+            values: block.params.len(),
+            contracts: function.abi_signature.params.len(),
+        }
+        .into());
+    }
+    let mut frame = CfgOwnershipFrame::default();
+    for (&value, parameter) in block.params.iter().zip(&function.abi_signature.params) {
+        if parameter.ownership != ParameterOwnership::Consumed {
+            continue;
+        }
+        let atom = owned_value_atom(function, value)?.ok_or(
+            LirOwnershipContractError::EntryParameterAtomMismatch {
+                index: frame.acquisition_order.len(),
+                value,
+                atom: None,
+            },
+        )?;
+        if !frame.live_owned.insert(atom) {
+            return Err(anyhow!("consumed entry atom is duplicated"));
+        }
+        frame.acquisition_order.push(atom);
+    }
+    frame.validate_invariant()?;
+    Ok(frame)
+}
+
+fn borrow_region_root_at_use(
+    function: &LirFunction,
+    instruction: InstId,
+    region: BorrowRegionId,
+) -> Result<BorrowRoot> {
+    let first = function.ownership_provenance.regions.get(region).ok_or(
+        LirOwnershipContractError::MissingBorrowRegion {
+            atom: function.ownership_provenance.immortal_static(),
+        },
+    )?;
+    let expected = first.root;
+    let mut current = Some(region);
+    let mut seen = HashSet::new();
+    while let Some(candidate) = current {
+        if !seen.insert(candidate) {
+            return Err(LirOwnershipContractError::BorrowRegionCycle {
+                instruction,
+                region: candidate,
+            }
+            .into());
+        }
+        let data = function.ownership_provenance.regions.get(candidate).ok_or(
+            LirOwnershipContractError::BorrowRegionCycle {
+                instruction,
+                region: candidate,
+            },
+        )?;
+        if data.root != expected {
+            return Err(LirOwnershipContractError::BorrowRegionRootMismatch {
+                instruction,
+                region: candidate,
+                expected,
+                actual: data.root,
+            }
+            .into());
+        }
+        current = data.parent.expand();
+    }
+    Ok(expected)
+}
+
+fn validate_borrow_root_live(
+    function: &LirFunction,
+    instruction: InstId,
+    value: ValueId,
+    frame: &CfgOwnershipFrame,
+) -> Result<()> {
+    let data = function
+        .values
+        .get(value)
+        .ok_or_else(|| anyhow!("borrowed operand references a missing value"))?;
+    let atom =
+        data.ownership_atom
+            .expand()
+            .ok_or(LirOwnershipContractError::MissingOwnershipAtom {
+                value,
+                atom: function.ownership_provenance.immortal_static(),
+            })?;
+    let metadata = function
+        .ownership_provenance
+        .atoms
+        .get(atom)
+        .ok_or(LirOwnershipContractError::MissingOwnershipAtom { value, atom })?;
+    let OwnershipAtomOrigin::Borrowed { region } = metadata.origin else {
+        return Err(anyhow!("borrowed value is not backed by a borrow region"));
+    };
+    match borrow_region_root_at_use(function, instruction, region)? {
+        BorrowRoot::OwnedAtom(root) => {
+            if !frame.live_owned.contains(&root) {
+                return Err(LirOwnershipContractError::OwnedBorrowRootUnavailable {
+                    instruction,
+                    value,
+                    root,
+                }
+                .into());
+            }
+        }
+        BorrowRoot::ImmortalStatic => {}
+        BorrowRoot::ExternalParameter { parameter } => {
+            let parameter = usize::from(parameter);
+            if !function
+                .abi_signature
+                .params
+                .get(parameter)
+                .is_some_and(|contract| contract.ownership == ParameterOwnership::Borrowed)
+            {
+                return Err(anyhow!(
+                    "borrow references an unavailable external parameter"
+                ));
+            }
+        }
+        root @ (BorrowRoot::StackEnvironment { .. } | BorrowRoot::StackDictionary { .. }) => {
+            if !frame.active_stack_roots.contains(&root) {
+                return Err(LirOwnershipContractError::StackBorrowRootUnavailable {
+                    instruction,
+                    value,
+                    root,
+                }
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_operand_in_frame(
+    module: &LirModule,
+    function: &LirFunction,
+    block: BlockId,
+    instruction: InstId,
+    value: ValueId,
+    frame: &CfgOwnershipFrame,
+) -> Result<()> {
+    let data = function
+        .values
+        .get(value)
+        .ok_or_else(|| anyhow!("instruction ownership references a missing operand"))?;
+    match data.ownership {
+        ValueOwnership::Owned { .. } => {
+            if let Some(atom) = owned_value_atom(function, value)?
+                && !frame.live_owned.contains(&atom)
+            {
+                return Err(LirOwnershipContractError::OwnedAtomUnavailableAtUse {
+                    block,
+                    instruction,
+                    atom,
+                }
+                .into());
+            }
+        }
+        ValueOwnership::Borrowed { .. } => {
+            validate_borrow_root_live(function, instruction, value, frame)?;
+        }
+        ValueOwnership::Static => require_static_value(module, function, value)?,
+        ValueOwnership::Trivial => {}
+        ValueOwnership::Consumed => {
+            return Err(
+                LirOwnershipContractError::InstructionOwnershipTransitionMismatch {
+                    block,
+                    instruction,
+                }
+                .into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn acquire_owned_results(
+    function: &LirFunction,
+    instruction: InstId,
+    results: &[ValueId],
+    frame: &mut CfgOwnershipFrame,
+) -> Result<()> {
+    let mut acquired_here = HashSet::new();
+    for &result in results {
+        let Some(atom) = owned_value_atom(function, result)? else {
+            continue;
+        };
+        if !acquired_here.insert(atom) {
+            continue;
+        }
+        frame.acquire(instruction, atom)?;
+    }
+    Ok(())
+}
+
+fn distinct_owned_atoms(
+    function: &LirFunction,
+    values: &[ValueId],
+) -> Result<Vec<OwnershipAtomId>> {
+    let mut seen = HashSet::new();
+    let mut atoms = Vec::new();
+    for &value in values {
+        if let Some(atom) = owned_value_atom(function, value)?
+            && seen.insert(atom)
+        {
+            atoms.push(atom);
+        }
+    }
+    Ok(atoms)
+}
+
+fn replace_transferred_atoms(
+    instruction: InstId,
+    frame: &mut CfgOwnershipFrame,
+    replacements: &[(OwnershipAtomId, Vec<OwnershipAtomId>)],
+) -> Result<()> {
+    let replacement_map = replacements.iter().cloned().collect::<HashMap<_, _>>();
+    for source in replacement_map.keys() {
+        if !frame.live_owned.contains(source) {
+            return Err(LirOwnershipContractError::OwnedAtomConsumedTwice {
+                instruction,
+                atom: *source,
+            }
+            .into());
+        }
+    }
+    let mut next_order = Vec::new();
+    let mut next_live = HashSet::new();
+    for atom in &frame.acquisition_order {
+        if let Some(results) = replacement_map.get(atom) {
+            for result in results {
+                if !next_live.insert(*result) {
+                    return Err(LirOwnershipContractError::OwnedAtomAcquiredTwice {
+                        instruction,
+                        atom: *result,
+                    }
+                    .into());
+                }
+                next_order.push(*result);
+            }
+        } else {
+            next_live.insert(*atom);
+            next_order.push(*atom);
+        }
+    }
+    frame.live_owned = next_live;
+    frame.acquisition_order = next_order;
+    frame.validate_invariant()
+}
+
+fn stack_roots_for_dictionary_slot(
+    function: &LirFunction,
+    slot: crate::lir::ids::StackDictionarySlot,
+) -> HashSet<BorrowRoot> {
+    function
+        .ownership_provenance
+        .regions
+        .values()
+        .filter_map(|region| match region.root {
+            root @ BorrowRoot::StackDictionary { slot: actual, .. } if actual == slot => Some(root),
+            _ => None,
+        })
+        .collect()
+}
+
+fn register_stack_environment_results(
+    function: &LirFunction,
+    results: &[ValueId],
+    frame: &mut CfgOwnershipFrame,
+) -> Result<()> {
+    for &result in results {
+        let data = function
+            .values
+            .get(result)
+            .ok_or_else(|| anyhow!("stack environment result is missing"))?;
+        if !matches!(
+            data.environment_origin,
+            Some(EnvironmentOrigin::Stack { .. })
+        ) {
+            continue;
+        }
+        let Some(atom) = data.ownership_atom.expand() else {
+            continue;
+        };
+        let Some(metadata) = function.ownership_provenance.atoms.get(atom) else {
+            return Err(LirOwnershipContractError::MissingOwnershipAtom {
+                value: result,
+                atom,
+            }
+            .into());
+        };
+        if let OwnershipAtomOrigin::Borrowed { region } = metadata.origin {
+            let root = function
+                .ownership_provenance
+                .regions
+                .get(region)
+                .ok_or(LirOwnershipContractError::MissingBorrowRegion { atom })?
+                .root;
+            if matches!(root, BorrowRoot::StackEnvironment { .. }) {
+                frame.active_stack_roots.insert(root);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn apply_instruction_ownership(
+    module: &LirModule,
+    function: &LirFunction,
+    block: BlockId,
+    instruction: InstId,
+    input: &CfgOwnershipFrame,
+) -> Result<CfgOwnershipFrame> {
+    let data = function
+        .instructions
+        .get(instruction)
+        .ok_or_else(|| anyhow!("ownership transition references a missing instruction"))?;
+    let mut output = input.clone();
+    for operand in instruction_operands(&data.operation) {
+        // Raw dictionary-construction handles are capabilities tracked by the
+        // dictionary construction protocol, not ordinary lexical borrows.
+        // Their exact cleanup convergence remains bounded to P7B.2C2B.
+        if is_raw_dictionary_resource_operand(&data.operation, operand) {
+            continue;
+        }
+        validate_operand_in_frame(module, function, block, instruction, operand, &output)?;
+    }
+
+    let publish_results = match &data.operation {
+        Instruction::Poison { .. }
+        | Instruction::IConst { .. }
+        | Instruction::IAdd { .. }
+        | Instruction::ISub { .. }
+        | Instruction::IMul { .. }
+        | Instruction::IDiv { .. }
+        | Instruction::IMod { .. }
+        | Instruction::ICmp { .. }
+        | Instruction::Load { .. }
+        | Instruction::Store { .. }
+        | Instruction::FunctionRef { .. }
+        | Instruction::StaticDictionaryRef { .. }
+        | Instruction::LoadDictionaryMethod { .. }
+        | Instruction::AllocateHeapDictionary { .. }
+        | Instruction::PublishStackDictionary { .. }
+        | Instruction::PublishHeapDictionary { .. }
+        | Instruction::DestroyStackDictionary { .. }
+        | Instruction::LoadCapture { .. }
+        | Instruction::BorrowProjection { .. }
+        | Instruction::TakeOwnedCaptureForDrop { .. }
+        | Instruction::TakeOwnedSumFieldForDrop { .. }
+        | Instruction::TakeOwnedDictionaryFieldForDrop { .. } => true,
+        Instruction::BeginStackDictionary { slot, .. } => {
+            output
+                .active_stack_roots
+                .extend(stack_roots_for_dictionary_slot(function, *slot));
+            true
+        }
+        Instruction::EndStackDictionaryLifetime { slot } => {
+            output.active_stack_roots.retain(|root| {
+                !matches!(root, BorrowRoot::StackDictionary { slot: actual, .. } if actual == slot)
+            });
+            false
+        }
+        Instruction::StoreDictionaryMethod {
+            environment,
+            ownership,
+            ..
+        } => {
+            if *ownership
+                == crate::compiler::dictionary::DictionaryMethodEnvironmentOwnership::Owned
+                && let Some(atom) = owned_value_atom(function, *environment)?
+            {
+                output.consume(instruction, atom)?;
+            }
+            false
+        }
+        Instruction::ConstructSum { payload, .. } => {
+            for atom in distinct_owned_atoms(function, payload)? {
+                output.consume(instruction, atom)?;
+            }
+            true
+        }
+        Instruction::ConsumeAggregate { consume, .. } => {
+            let record = function
+                .ownership_provenance
+                .aggregate_consumes
+                .get(*consume)
+                .ok_or_else(|| anyhow!("aggregate ownership transition is missing"))?;
+            if !matches!(
+                record.plan,
+                crate::compiler::aggregate_consume::AggregateConsumePlan::ImmortalCopy
+            ) {
+                let mut groups = Vec::<(OwnershipAtomId, Vec<OwnershipAtomId>)>::new();
+                for result in &record.results {
+                    if let crate::lir::provenance::AggregateResultOwnership::Transferred {
+                        source_atom,
+                        result_atom,
+                    } = result.ownership
+                    {
+                        if let Some((_, results)) =
+                            groups.iter_mut().find(|(source, _)| *source == source_atom)
+                        {
+                            if !results.contains(&result_atom) {
+                                results.push(result_atom);
+                            }
+                        } else {
+                            groups.push((source_atom, vec![result_atom]));
+                        }
+                    }
+                }
+                replace_transferred_atoms(instruction, &mut output, &groups)?;
+            }
+            false
+        }
+        Instruction::ConsumeSumVariant { consume, .. } => {
+            let record = function
+                .ownership_provenance
+                .sum_consumes
+                .get(*consume)
+                .ok_or_else(|| anyhow!("sum ownership transition is missing"))?;
+            let results = record
+                .results
+                .iter()
+                .filter_map(|result| match result.ownership {
+                    crate::lir::provenance::AggregateResultOwnership::Transferred {
+                        result_atom,
+                        ..
+                    } => Some(result_atom),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            replace_transferred_atoms(instruction, &mut output, &[(record.parent_atom, results)])?;
+            false
+        }
+        Instruction::Retain { .. } => true,
+        Instruction::Release { value } => {
+            let atom = owned_value_atom(function, *value)?.ok_or(
+                LirOwnershipContractError::InstructionOwnershipTransitionMismatch {
+                    block,
+                    instruction,
+                },
+            )?;
+            output.consume(instruction, atom)?;
+            false
+        }
+        Instruction::MakeEnvironment { plan, captures } => {
+            let closure =
+                module.closure_planning.plans.get(*plan).ok_or_else(|| {
+                    anyhow!("environment ownership transition has no closure plan")
+                })?;
+            for (index, capture) in closure
+                .captures
+                .iter()
+                .filter(|capture| !capture.components.is_empty())
+                .enumerate()
+            {
+                if capture
+                    .components
+                    .iter()
+                    .any(|component| component.ownership == FieldOwnership::Owned)
+                    && let Some(atom) = owned_value_atom(function, captures[index + 1])?
+                {
+                    output.consume(instruction, atom)?;
+                }
+            }
+            true
+        }
+        Instruction::CallStatic {
+            function: callee,
+            args,
+        } => {
+            let parameters = &module
+                .functions
+                .get(*callee)
+                .ok_or_else(|| anyhow!("call ownership references a missing callee"))?
+                .abi_signature
+                .params;
+            if args.len() != parameters.len() {
+                return Err(LirOwnershipContractError::OwnershipHelperArityInvariant {
+                    helper: "canonical static call transfer",
+                    values: args.len(),
+                    contracts: parameters.len(),
+                }
+                .into());
+            }
+            for (&argument, parameter) in args.iter().zip(parameters) {
+                if parameter.ownership == ParameterOwnership::Consumed {
+                    let atom = owned_value_atom(function, argument)?.ok_or(
+                        LirOwnershipContractError::InstructionOwnershipTransitionMismatch {
+                            block,
+                            instruction,
+                        },
+                    )?;
+                    output.consume(instruction, atom)?;
+                }
+            }
+            true
+        }
+        Instruction::CallIndirect {
+            signature,
+            arguments,
+            ..
+        } => {
+            let parameters = &module
+                .abi_signatures
+                .get(*signature)
+                .ok_or_else(|| anyhow!("indirect call ownership references a missing ABI"))?
+                .params;
+            if arguments.len() != parameters.len() {
+                return Err(LirOwnershipContractError::OwnershipHelperArityInvariant {
+                    helper: "canonical indirect call transfer",
+                    values: arguments.len(),
+                    contracts: parameters.len(),
+                }
+                .into());
+            }
+            for (&argument, parameter) in arguments.iter().zip(parameters) {
+                if parameter.ownership == ParameterOwnership::Consumed {
+                    let atom = owned_value_atom(function, argument)?.ok_or(
+                        LirOwnershipContractError::InstructionOwnershipTransitionMismatch {
+                            block,
+                            instruction,
+                        },
+                    )?;
+                    output.consume(instruction, atom)?;
+                }
+            }
+            true
+        }
+    };
+
+    if publish_results {
+        acquire_owned_results(function, instruction, &data.results, &mut output)?;
+    }
+    if matches!(data.operation, Instruction::MakeEnvironment { .. }) {
+        register_stack_environment_results(function, &data.results, &mut output)?;
+    }
+    output.validate_invariant()?;
+    Ok(output)
 }
 
 fn edge_action_key(action: &EdgeOwnershipAction) -> (u16, u8, u32) {
@@ -3754,114 +4341,596 @@ fn semantic_successor_edges(terminator: &Terminator) -> Vec<(BlockId, &[ValueId]
     }
 }
 
-fn remove_consumed_call_arguments(
-    live: &mut HashSet<ValueId>,
-    arguments: &[ValueId],
-    parameters: &[crate::lir::types::AbiParameter],
+fn validate_authority_at_terminator(
+    module: &LirModule,
+    function: &LirFunction,
+    value: ValueId,
+    frame: &CfgOwnershipFrame,
 ) -> Result<()> {
-    if arguments.len() != parameters.len() {
-        return Err(LirOwnershipContractError::OwnershipHelperArityInvariant {
-            helper: "remove_consumed_call_arguments",
-            values: arguments.len(),
-            contracts: parameters.len(),
+    let data = function
+        .values
+        .get(value)
+        .ok_or_else(|| anyhow!("terminator ownership references a missing value"))?;
+    match data.ownership {
+        ValueOwnership::Owned { .. } => {
+            if let Some(atom) = owned_value_atom(function, value)?
+                && !frame.live_owned.contains(&atom)
+            {
+                return Err(anyhow!("terminator uses unavailable owned atom {atom:?}"));
+            }
         }
-        .into());
-    }
-    let mut next_live = live.clone();
-    for (&argument, parameter) in arguments.iter().zip(parameters) {
-        if parameter.ownership == crate::lir::types::ParameterOwnership::Consumed {
-            remove_live(&mut next_live, argument)?;
+        ValueOwnership::Borrowed { .. } => match ultimate_value_root(module, function, value)? {
+            OwnershipAuthorityRoot::Owned(root) => {
+                if !frame.live_owned.contains(&root) {
+                    return Err(anyhow!("terminator borrow root is unavailable"));
+                }
+            }
+            OwnershipAuthorityRoot::StackEnvironment { owner, slot } => {
+                if !frame
+                    .active_stack_roots
+                    .contains(&BorrowRoot::StackEnvironment { owner, slot })
+                {
+                    return Err(anyhow!("terminator stack-environment root is unavailable"));
+                }
+            }
+            OwnershipAuthorityRoot::StackDictionary { owner, slot } => {
+                if !frame
+                    .active_stack_roots
+                    .contains(&BorrowRoot::StackDictionary { owner, slot })
+                {
+                    return Err(anyhow!("terminator stack-dictionary root is unavailable"));
+                }
+            }
+            OwnershipAuthorityRoot::ExternalParameter(_)
+            | OwnershipAuthorityRoot::ImmortalStatic => {}
+        },
+        ValueOwnership::Static => require_static_value(module, function, value)?,
+        ValueOwnership::Trivial => {}
+        ValueOwnership::Consumed => {
+            return Err(anyhow!("terminator uses consumed semantic poison as data"));
         }
     }
-    *live = next_live;
     Ok(())
 }
 
-fn transfer_edge(
+fn is_authorized_consumed_poison_companion(
+    module: &LirModule,
     function: &LirFunction,
-    live: &HashSet<ValueId>,
-    target: crate::lir::ids::BlockId,
-    arguments: &[ValueId],
-) -> Result<HashSet<ValueId>> {
-    let target_parameters = function
-        .blocks
-        .get(target)
-        .ok_or_else(|| anyhow!("ownership transfer targets a missing block"))?
-        .params
-        .as_slice();
-    if arguments.len() != target_parameters.len() {
-        return Err(LirOwnershipContractError::OwnershipHelperArityInvariant {
-            helper: "transfer_edge",
-            values: arguments.len(),
-            contracts: target_parameters.len(),
+    edge: CfgEdgeId,
+    source: ValueId,
+    destination: ValueId,
+) -> Result<()> {
+    let source_data = function.values.get(source).ok_or(
+        LirOwnershipContractError::InvalidConsumedPoisonCompanion {
+            edge,
+            value: source,
+        },
+    )?;
+    let destination_data = function.values.get(destination).ok_or(
+        LirOwnershipContractError::InvalidConsumedPoisonCompanion {
+            edge,
+            value: source,
+        },
+    )?;
+    let valid_shape = source_data.ownership == ValueOwnership::Consumed
+        && source_data.ownership_atom.is_none()
+        && destination_data.ownership == ValueOwnership::Trivial
+        && destination_data.ownership_atom.is_none()
+        && !matches!(
+            source_data.lir_type,
+            crate::lir::types::LirType::EnvironmentRef
+                | crate::lir::types::LirType::DroppingEnvironmentRef
+        )
+        && source_data.representation == destination_data.representation;
+    let ValueDefinition::InstructionResult { instruction, index } = source_data.definition else {
+        return Err(LirOwnershipContractError::InvalidConsumedPoisonCompanion {
+            edge,
+            value: source,
+        }
+        .into());
+    };
+    let Some(instruction) = function.instructions.get(instruction) else {
+        return Err(LirOwnershipContractError::InvalidConsumedPoisonCompanion {
+            edge,
+            value: source,
+        }
+        .into());
+    };
+    let Instruction::ConstructSum {
+        layout, variant, ..
+    } = instruction.operation
+    else {
+        return Err(LirOwnershipContractError::InvalidConsumedPoisonCompanion {
+            edge,
+            value: source,
+        }
+        .into());
+    };
+    let Some(layout) = module.materialized_sum_layouts.get(layout) else {
+        return Err(LirOwnershipContractError::InvalidConsumedPoisonCompanion {
+            edge,
+            value: source,
+        }
+        .into());
+    };
+    let result_index = usize::from(index);
+    let inactive = result_index != 0
+        && !layout.variant_regions[variant.ordinal()]
+            .component_range
+            .contains(&result_index);
+    if !valid_shape || !inactive {
+        return Err(LirOwnershipContractError::InvalidConsumedPoisonCompanion {
+            edge,
+            value: source,
         }
         .into());
     }
-    let mut remaining = live.clone();
-    let mut outgoing = HashSet::new();
-    for (&argument, &parameter) in arguments.iter().zip(target_parameters) {
-        let argument_owned = matches!(
-            function.values[argument].ownership,
-            ValueOwnership::Owned { .. }
-        );
-        let parameter_owned = matches!(
-            function.values[parameter].ownership,
-            ValueOwnership::Owned { .. }
-        );
-        if argument_owned != parameter_owned {
-            return Err(anyhow!(
-                "ownership convention mismatch on edge to block {} parameter {}",
-                target.as_u32(),
-                parameter.as_u32()
-            ));
-        }
-        if argument_owned {
-            remove_live(&mut remaining, argument)?;
-            outgoing.insert(parameter);
-        }
-    }
-    if !remaining.is_empty() {
-        return Err(anyhow!(
-            "edge to block {} fails to transfer live owned tokens {:?}",
-            target.as_u32(),
-            sorted_values(&remaining)
-        ));
-    }
-    Ok(outgoing)
+    Ok(())
 }
 
-fn merge_entry(
-    block: crate::lir::ids::BlockId,
-    incoming: HashSet<ValueId>,
-    entries: &mut cranelift_entity::SecondaryMap<
-        crate::lir::ids::BlockId,
-        Option<HashSet<ValueId>>,
-    >,
-    worklist: &mut VecDeque<crate::lir::ids::BlockId>,
+fn validate_edge_borrow_root(
+    module: &LirModule,
+    function: &LirFunction,
+    edge: CfgEdgeId,
+    value: ValueId,
+    frame: &CfgOwnershipFrame,
 ) -> Result<()> {
-    match entries.get(block).and_then(|state| state.as_ref()) {
-        Some(existing) if existing != &incoming => Err(anyhow!(
-            "ownership state conflict at block {}: {:?} versus {:?}",
-            block.as_u32(),
-            sorted_values(existing),
-            sorted_values(&incoming)
-        )),
+    match ultimate_value_root(module, function, value)? {
+        OwnershipAuthorityRoot::Owned(root) => {
+            if !frame.live_owned.contains(&root) {
+                return Err(LirOwnershipContractError::LiveOwnershipNotTransferred {
+                    edge,
+                    atom: root,
+                }
+                .into());
+            }
+        }
+        OwnershipAuthorityRoot::StackEnvironment { owner, slot } => {
+            if !frame
+                .active_stack_roots
+                .contains(&BorrowRoot::StackEnvironment { owner, slot })
+            {
+                return Err(anyhow!("semantic edge uses an inactive stack environment"));
+            }
+        }
+        OwnershipAuthorityRoot::StackDictionary { owner, slot } => {
+            if !frame
+                .active_stack_roots
+                .contains(&BorrowRoot::StackDictionary { owner, slot })
+            {
+                return Err(anyhow!("semantic edge uses an inactive stack dictionary"));
+            }
+        }
+        OwnershipAuthorityRoot::ExternalParameter(_) | OwnershipAuthorityRoot::ImmortalStatic => {}
+    }
+    Ok(())
+}
+
+fn transfer_semantic_ownership_edge(
+    module: &LirModule,
+    function: &LirFunction,
+    edge: &SemanticOwnershipEdge,
+    input: &CfgOwnershipFrame,
+) -> Result<CfgOwnershipFrame> {
+    let destination = function
+        .blocks
+        .get(edge.destination)
+        .ok_or_else(|| anyhow!("semantic ownership edge destination is missing"))?;
+    if edge.destination_arguments.len() != destination.params.len() {
+        return Err(LirOwnershipContractError::OwnershipHelperArityInvariant {
+            helper: "canonical semantic edge transfer",
+            values: edge.destination_arguments.len(),
+            contracts: destination.params.len(),
+        }
+        .into());
+    }
+    let mut output = input.clone();
+    let plan = function
+        .ownership_provenance
+        .edge_plans
+        .iter()
+        .find(|plan| plan.edge == edge.id);
+    let actions = plan.map_or(&[][..], |plan| plan.actions.as_slice());
+    let mut transferred = HashSet::new();
+
+    for action in actions {
+        match *action {
+            EdgeOwnershipAction::PromoteBorrowToOwned {
+                source_atom,
+                source_region,
+                result_atom,
+                destination_parameter,
+                ..
+            } => {
+                let parameter = usize::from(destination_parameter);
+                let source_value = *edge.source_arguments.get(parameter).ok_or(
+                    LirOwnershipContractError::OwnershipHelperArityInvariant {
+                        helper: "ownership promotion source",
+                        values: edge.source_arguments.len(),
+                        contracts: parameter + 1,
+                    },
+                )?;
+                let source_metadata = function.ownership_provenance.atoms.get(source_atom).ok_or(
+                    LirOwnershipContractError::MissingOwnershipAtom {
+                        value: source_value,
+                        atom: source_atom,
+                    },
+                )?;
+                if !matches!(
+                    source_metadata.origin,
+                    OwnershipAtomOrigin::Borrowed { region } if region == source_region
+                ) {
+                    return Err(LirOwnershipContractError::OwnershipEdgeActionMismatch {
+                        edge: edge.id,
+                    }
+                    .into());
+                }
+                validate_edge_borrow_root(module, function, edge.id, source_value, &output)?;
+                if !output.live_owned.insert(result_atom) {
+                    return Err(LirOwnershipContractError::OwnershipTransferredTwice {
+                        edge: edge.id,
+                        atom: result_atom,
+                    }
+                    .into());
+                }
+                output.acquisition_order.push(result_atom);
+            }
+            EdgeOwnershipAction::MoveOwnedIntoPhi {
+                source_atom,
+                result_phi,
+                ..
+            } => {
+                if !transferred.insert(source_atom) {
+                    return Err(LirOwnershipContractError::OwnershipTransferredTwice {
+                        edge: edge.id,
+                        atom: source_atom,
+                    }
+                    .into());
+                }
+                output.rename(edge.id, source_atom, result_phi)?;
+            }
+        }
+    }
+
+    for (&argument, &parameter) in edge.destination_arguments.iter().zip(&destination.params) {
+        let argument_data = function
+            .values
+            .get(argument)
+            .ok_or_else(|| anyhow!("semantic edge argument is missing"))?;
+        let parameter_data = function
+            .values
+            .get(parameter)
+            .ok_or_else(|| anyhow!("semantic edge parameter is missing"))?;
+        match (argument_data.ownership, parameter_data.ownership) {
+            (ValueOwnership::Owned { .. }, ValueOwnership::Owned { .. }) => {
+                match (
+                    owned_value_atom(function, argument)?,
+                    owned_value_atom(function, parameter)?,
+                ) {
+                    (Some(source), Some(destination)) if source == destination => {
+                        if !transferred.insert(source) {
+                            return Err(LirOwnershipContractError::OwnershipTransferredTwice {
+                                edge: edge.id,
+                                atom: source,
+                            }
+                            .into());
+                        }
+                        if !output.live_owned.contains(&source) {
+                            return Err(LirOwnershipContractError::LiveOwnershipNotTransferred {
+                                edge: edge.id,
+                                atom: source,
+                            }
+                            .into());
+                        }
+                    }
+                    (Some(source), Some(destination)) => {
+                        let moved = actions.iter().any(|action| {
+                            matches!(
+                                action,
+                                EdgeOwnershipAction::MoveOwnedIntoPhi {
+                                    source_atom,
+                                    result_phi,
+                                    ..
+                                } if *source_atom == source && *result_phi == destination
+                            )
+                        });
+                        if !moved {
+                            return Err(
+                                LirOwnershipContractError::DestinationOwnershipNotProvided {
+                                    edge: edge.id,
+                                    atom: destination,
+                                }
+                                .into(),
+                            );
+                        }
+                    }
+                    (None, None) => {}
+                    (_, Some(destination)) => {
+                        return Err(LirOwnershipContractError::DestinationOwnershipNotProvided {
+                            edge: edge.id,
+                            atom: destination,
+                        }
+                        .into());
+                    }
+                    (Some(source), None) => {
+                        return Err(LirOwnershipContractError::LiveOwnershipNotTransferred {
+                            edge: edge.id,
+                            atom: source,
+                        }
+                        .into());
+                    }
+                }
+            }
+            (ValueOwnership::Borrowed { .. }, ValueOwnership::Borrowed { .. }) => {
+                validate_edge_borrow_root(module, function, edge.id, argument, &output)?;
+            }
+            (ValueOwnership::Static, ValueOwnership::Static) => {
+                require_static_value(module, function, argument)?;
+            }
+            (ValueOwnership::Trivial, ValueOwnership::Trivial) => {}
+            (ValueOwnership::Consumed, ValueOwnership::Trivial) => {
+                is_authorized_consumed_poison_companion(
+                    module, function, edge.id, argument, parameter,
+                )?;
+            }
+            _ => {
+                return Err(
+                    LirOwnershipContractError::OwnershipJoinDispositionMismatch {
+                        edge: edge.id,
+                        parameter: destination
+                            .params
+                            .iter()
+                            .position(|candidate| *candidate == parameter)
+                            .unwrap_or_default(),
+                        source_ownership: argument_data.ownership,
+                        destination_ownership: parameter_data.ownership,
+                    }
+                    .into(),
+                );
+            }
+        }
+    }
+
+    for atom in &input.live_owned {
+        if !transferred.contains(atom) {
+            return Err(LirOwnershipContractError::LiveOwnershipNotTransferred {
+                edge: edge.id,
+                atom: *atom,
+            }
+            .into());
+        }
+    }
+    let expected = destination
+        .params
+        .iter()
+        .filter_map(|value| owned_value_atom(function, *value).transpose())
+        .collect::<Result<HashSet<_>>>()?;
+    if output.live_owned != expected {
+        if let Some(atom) = expected.difference(&output.live_owned).next().copied() {
+            return Err(LirOwnershipContractError::DestinationOwnershipNotProvided {
+                edge: edge.id,
+                atom,
+            }
+            .into());
+        }
+        if let Some(atom) = output.live_owned.difference(&expected).next().copied() {
+            return Err(LirOwnershipContractError::LiveOwnershipNotTransferred {
+                edge: edge.id,
+                atom,
+            }
+            .into());
+        }
+    }
+    output.validate_invariant()?;
+    Ok(output)
+}
+
+fn merge_canonical_entry(
+    entry_block: BlockId,
+    block: BlockId,
+    edge: CfgEdgeId,
+    incoming: CfgOwnershipFrame,
+    entries: &mut cranelift_entity::SecondaryMap<BlockId, Option<BlockOwnershipEntry>>,
+    worklist: &mut VecDeque<BlockId>,
+) -> Result<()> {
+    match entries.get(block).and_then(|entry| entry.as_ref()) {
+        Some(existing) if existing.frame.live_owned != incoming.live_owned => {
+            let Some(first_edge) = existing.first_edge else {
+                return Err(LirOwnershipContractError::LoopOwnershipDoesNotConverge {
+                    block: entry_block,
+                    edge,
+                }
+                .into());
+            };
+            Err(LirOwnershipContractError::OwnershipFrameMismatchAtBlock {
+                block,
+                first_edge,
+                second_edge: edge,
+                first_atoms: existing.frame.acquisition_order.clone(),
+                second_atoms: incoming.acquisition_order.clone(),
+            }
+            .into())
+        }
+        Some(existing) if existing.frame.acquisition_order != incoming.acquisition_order => {
+            let Some(first_edge) = existing.first_edge else {
+                return Err(LirOwnershipContractError::LoopOwnershipDoesNotConverge {
+                    block: entry_block,
+                    edge,
+                }
+                .into());
+            };
+            Err(
+                LirOwnershipContractError::OwnershipAcquisitionOrderMismatch {
+                    block,
+                    first_edge,
+                    second_edge: edge,
+                    first_order: existing.frame.acquisition_order.clone(),
+                    second_order: incoming.acquisition_order,
+                }
+                .into(),
+            )
+        }
+        Some(existing) if existing.frame.active_stack_roots != incoming.active_stack_roots => {
+            let Some(first_edge) = existing.first_edge else {
+                return Err(LirOwnershipContractError::LoopOwnershipDoesNotConverge {
+                    block: entry_block,
+                    edge,
+                }
+                .into());
+            };
+            Err(LirOwnershipContractError::OwnershipFrameMismatchAtBlock {
+                block,
+                first_edge,
+                second_edge: edge,
+                first_atoms: existing.frame.acquisition_order.clone(),
+                second_atoms: incoming.acquisition_order,
+            }
+            .into())
+        }
         Some(_) => Ok(()),
         None => {
-            entries[block] = Some(incoming);
+            entries[block] = Some(BlockOwnershipEntry {
+                frame: incoming,
+                first_edge: Some(edge),
+            });
             worklist.push_back(block);
             Ok(())
         }
     }
 }
 
-fn sorted_values(values: &HashSet<ValueId>) -> Vec<u32> {
-    let mut values = values
-        .iter()
-        .map(|value| value.as_u32())
-        .collect::<Vec<_>>();
-    values.sort_unstable();
-    values
+fn discharge_returned_ownership(
+    function: &LirFunction,
+    block: BlockId,
+    values: &[ValueId],
+    frame: &CfgOwnershipFrame,
+) -> Result<()> {
+    let mut terminal = frame.clone();
+    let mut discharged = HashSet::new();
+    for (&value, result) in values.iter().zip(&function.abi_signature.returns) {
+        if result.ownership != ResultOwnership::Produced {
+            continue;
+        }
+        let atom = owned_value_atom(function, value)?.ok_or(
+            LirOwnershipContractError::ReturnAtomMismatch {
+                block,
+                index: discharged.len(),
+                value,
+                atom: None,
+            },
+        )?;
+        if !discharged.insert(atom) {
+            continue;
+        }
+        if !terminal.live_owned.remove(&atom) {
+            return Err(LirOwnershipContractError::ReturnLeavesLiveOwnership {
+                block,
+                atoms: terminal.acquisition_order,
+            }
+            .into());
+        }
+        let Some(position) = terminal
+            .acquisition_order
+            .iter()
+            .position(|candidate| *candidate == atom)
+        else {
+            return Err(anyhow!("returned atom is absent from acquisition order"));
+        };
+        terminal.acquisition_order.remove(position);
+    }
+    terminal.validate_invariant()?;
+    if !terminal.live_owned.is_empty() {
+        return Err(LirOwnershipContractError::ReturnLeavesLiveOwnership {
+            block,
+            atoms: terminal.acquisition_order,
+        }
+        .into());
+    }
+    Ok(())
+}
+
+fn validate_canonical_cfg_ownership(
+    module: &LirModule,
+    _function_id: LirFunctionId,
+    function: &LirFunction,
+) -> Result<()> {
+    let entry = function
+        .entry_block
+        .ok_or_else(|| anyhow!("function has no entry block"))?;
+    let semantic_edges = semantic_ownership_edges(function)?;
+    let mut edges_by_source = HashMap::<BlockId, Vec<&SemanticOwnershipEdge>>::new();
+    for edge in &semantic_edges {
+        edges_by_source
+            .entry(edge.id.source)
+            .or_default()
+            .push(edge);
+    }
+    let mut entries = cranelift_entity::SecondaryMap::new();
+    entries[entry] = Some(BlockOwnershipEntry {
+        frame: entry_ownership_frame(function, entry)?,
+        first_edge: None,
+    });
+    let mut worklist = VecDeque::from([entry]);
+    let mut processed = HashSet::new();
+
+    while let Some(block_id) = worklist.pop_front() {
+        if !processed.insert(block_id) {
+            continue;
+        }
+        let block = function
+            .blocks
+            .get(block_id)
+            .ok_or_else(|| anyhow!("ownership fixed point reached a missing block"))?;
+        if matches!(block.origin, BlockOrigin::OwnershipTrampoline { .. }) {
+            return Err(anyhow!(
+                "physical ownership trampoline entered the semantic fixed point"
+            ));
+        }
+        let mut frame = entries
+            .get(block_id)
+            .and_then(|entry| entry.as_ref())
+            .ok_or_else(|| anyhow!("ownership fixed point reached an unavailable block"))?
+            .frame
+            .clone();
+        for &instruction in &block.instructions {
+            frame = apply_instruction_ownership(module, function, block_id, instruction, &frame)?;
+        }
+        let terminator = block
+            .terminator
+            .as_ref()
+            .ok_or_else(|| anyhow!("ownership block has no terminator"))?;
+        match &terminator.operation {
+            Terminator::Return { values } => {
+                for &value in values {
+                    validate_authority_at_terminator(module, function, value, &frame)?;
+                }
+                discharge_returned_ownership(function, block_id, values, &frame)?;
+            }
+            Terminator::Jump { .. } => {}
+            Terminator::Branch { condition, .. } => {
+                validate_authority_at_terminator(module, function, *condition, &frame)?;
+            }
+            Terminator::Switch { discriminant, .. } => {
+                validate_authority_at_terminator(module, function, *discriminant, &frame)?;
+            }
+            Terminator::Trap { .. } | Terminator::Unreachable => {}
+            Terminator::AbortInvalidSumTag { observed_tag, .. } => {
+                validate_authority_at_terminator(module, function, *observed_tag, &frame)?;
+            }
+        }
+        for edge in edges_by_source.get(&block_id).into_iter().flatten() {
+            let outgoing = transfer_semantic_ownership_edge(module, function, edge, &frame)?;
+            merge_canonical_entry(
+                entry,
+                edge.destination,
+                edge.id,
+                outgoing,
+                &mut entries,
+                &mut worklist,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn require_owned(function: &LirFunction, value: ValueId) -> Result<()> {
@@ -3963,6 +5032,15 @@ fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
         Instruction::TakeOwnedSumFieldForDrop { environment, .. } => vec![*environment],
         Instruction::TakeOwnedDictionaryFieldForDrop { dictionary, .. } => vec![*dictionary],
         Instruction::Retain { value } | Instruction::Release { value } => vec![*value],
+    }
+}
+
+fn is_raw_dictionary_resource_operand(instruction: &Instruction, value: ValueId) -> bool {
+    match instruction {
+        Instruction::StoreDictionaryMethod { raw, .. }
+        | Instruction::PublishStackDictionary { raw, .. }
+        | Instruction::PublishHeapDictionary { raw } => *raw == value,
+        _ => false,
     }
 }
 
@@ -4491,11 +5569,10 @@ mod tests {
     fn branch_paths_must_agree_on_consumption() {
         OwnershipValidator::validate(&branch_module(true)).unwrap();
         let error = OwnershipValidator::validate(&branch_module(false)).unwrap_err();
-        let diagnostic = format!("{error:#}");
-        assert!(
-            diagnostic.contains("fails to transfer live owned tokens"),
-            "{error:#}"
-        );
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::LiveOwnershipNotTransferred { .. })
+        ));
     }
 
     #[test]
@@ -5638,10 +6715,18 @@ mod tests {
         );
         drop(builder);
 
+        let edge = SemanticOwnershipEdge {
+            id: CfgEdgeId {
+                source: block,
+                successor_ordinal: 0,
+            },
+            physical_target: block,
+            source_arguments: Vec::new(),
+            destination: block,
+            destination_arguments: Vec::new(),
+            trampoline: None,
+        };
         for outcome in [
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                remove_consumed_call_arguments(&mut HashSet::new(), &[], &[parameter.clone()])
-            })),
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 consume_call_arguments(
                     &function,
@@ -5652,7 +6737,16 @@ mod tests {
                 )
             })),
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                transfer_edge(&function, &HashSet::new(), block, &[]).map(|_| ())
+                transfer_semantic_ownership_edge(
+                    &module,
+                    &function,
+                    &edge,
+                    &CfgOwnershipFrame::default(),
+                )
+                .map(|_| ())
+            })),
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                entry_ownership_frame(&function, block).map(|_| ())
             })),
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 OwnershipValidator::validate_return_ownership(&module, &function, block, &[], &[])
@@ -5665,6 +6759,7 @@ mod tests {
                 error.downcast_ref::<LirOwnershipContractError>(),
                 Some(
                     LirOwnershipContractError::OwnershipHelperArityInvariant { .. }
+                        | LirOwnershipContractError::EntryOwnershipArityInvariant { .. }
                         | LirOwnershipContractError::ReturnOwnershipArityInvariant { .. }
                 )
             ));
@@ -5782,5 +6877,169 @@ mod tests {
             error.downcast_ref::<LirOwnershipContractError>(),
             Some(LirOwnershipContractError::StaticMetadataMismatch { .. })
         ));
+    }
+
+    #[test]
+    fn cfg_entry_does_not_make_declared_local_atoms_live() {
+        let mut function = LirFunction::new_runtime_shim(
+            "local_atom_entry".into(),
+            AbiSignature {
+                params: smallvec::smallvec![],
+                returns: smallvec::smallvec![],
+            },
+            SourceAnchor::default(),
+        );
+        let entry = function.blocks.push(crate::lir::function::LirBlock::new());
+        function.entry_block = Some(entry);
+        let declared = function.ownership_provenance.create_owned_atom(
+            crate::compiler::lowering_plan::RepresentationId::from_u32(0),
+            OwnershipAtomSource::Retain,
+        );
+
+        let frame = entry_ownership_frame(&function, entry).unwrap();
+
+        assert!(!frame.live_owned.contains(&declared));
+        assert!(frame.acquisition_order.is_empty());
+    }
+
+    #[test]
+    fn canonical_frame_renames_in_place_and_preserves_acquisition_order() {
+        let instruction = InstId::from_u32(0);
+        let edge = CfgEdgeId {
+            source: BlockId::from_u32(0),
+            successor_ordinal: 0,
+        };
+        let first = OwnershipAtomId::from_u32(1);
+        let second = OwnershipAtomId::from_u32(2);
+        let renamed = OwnershipAtomId::from_u32(3);
+        let mut frame = CfgOwnershipFrame::default();
+        frame.acquire(instruction, first).unwrap();
+        frame.acquire(instruction, second).unwrap();
+
+        frame.rename(edge, first, renamed).unwrap();
+
+        assert_eq!(frame.acquisition_order, vec![renamed, second]);
+        assert_eq!(frame.live_owned, HashSet::from([renamed, second]));
+    }
+
+    #[test]
+    fn canonical_frame_rejects_double_acquisition_and_consumption() {
+        let instruction = InstId::from_u32(0);
+        let atom = OwnershipAtomId::from_u32(1);
+        let mut frame = CfgOwnershipFrame::default();
+        frame.acquire(instruction, atom).unwrap();
+        let acquired = frame.acquire(instruction, atom).unwrap_err();
+        assert!(matches!(
+            acquired.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::OwnedAtomAcquiredTwice { .. })
+        ));
+        frame.consume(instruction, atom).unwrap();
+        let consumed = frame.consume(instruction, atom).unwrap_err();
+        assert!(matches!(
+            consumed.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::OwnedAtomConsumedTwice { .. })
+        ));
+    }
+
+    #[test]
+    fn equal_atom_sets_in_different_orders_fail_the_join() {
+        let block = BlockId::from_u32(1);
+        let first_edge = CfgEdgeId {
+            source: BlockId::from_u32(2),
+            successor_ordinal: 0,
+        };
+        let second_edge = CfgEdgeId {
+            source: BlockId::from_u32(3),
+            successor_ordinal: 0,
+        };
+        let first = OwnershipAtomId::from_u32(1);
+        let second = OwnershipAtomId::from_u32(2);
+        let mut entries = cranelift_entity::SecondaryMap::new();
+        entries[block] = Some(BlockOwnershipEntry {
+            frame: CfgOwnershipFrame {
+                live_owned: HashSet::from([first, second]),
+                acquisition_order: vec![first, second],
+                active_stack_roots: HashSet::new(),
+            },
+            first_edge: Some(first_edge),
+        });
+        let incoming = CfgOwnershipFrame {
+            live_owned: HashSet::from([first, second]),
+            acquisition_order: vec![second, first],
+            active_stack_roots: HashSet::new(),
+        };
+
+        let error = merge_canonical_entry(
+            BlockId::from_u32(0),
+            block,
+            second_edge,
+            incoming,
+            &mut entries,
+            &mut VecDeque::new(),
+        )
+        .unwrap_err();
+
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::OwnershipAcquisitionOrderMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn failed_instruction_transition_does_not_mutate_its_input_frame() {
+        let module = LirModule::new();
+        let managed = module.representations.builtins.managed_environment;
+        let mut function = LirFunction::new_runtime_shim(
+            "transactional_transition".into(),
+            AbiSignature {
+                params: smallvec::smallvec![AbiParameter {
+                    ty: LirType::EnvironmentRef,
+                    representation: managed,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Consumed,
+                }],
+                returns: smallvec::smallvec![],
+            },
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let block = builder.create_block();
+        builder.set_entry_block(block).unwrap();
+        let value = owned_parameter(&mut builder, block, managed);
+        builder.append_instruction(
+            block,
+            Instruction::Release { value },
+            &[],
+            &[],
+            SourceAnchor::default(),
+        );
+        drop(builder);
+        let instruction = function.blocks[block].instructions[0];
+        let input = CfgOwnershipFrame::default();
+        let before = input.clone();
+
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            apply_instruction_ownership(&module, &function, block, instruction, &input)
+        }));
+
+        let error = outcome
+            .expect("malformed ownership transition must not panic")
+            .expect_err("release without entry authority must fail closed");
+        assert!(matches!(
+            error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::OwnedAtomUnavailableAtUse { .. })
+        ));
+        assert_eq!(input, before);
+    }
+
+    #[test]
+    fn canonical_cfg_does_not_initialize_from_the_global_provenance_frame() {
+        let source = include_str!("ownership_validator.rs");
+        let implementation = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("ownership validator must contain its test boundary");
+        let forbidden = ["OwnershipFrame", "::", "from_provenance"].concat();
+        assert!(!implementation.contains(&forbidden));
     }
 }

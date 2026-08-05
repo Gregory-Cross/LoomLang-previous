@@ -127,7 +127,13 @@ descendant, and enforces bundle-aware Produced-token uniqueness.
 P7B.2C1 additionally reconstructs exact semantic CFG edges, keeps parallel
 successors distinct, keys ownership-phi inputs by `CfgEdgeId`, and requires the
 stored ownership-edge plans to match the derived action lists exactly. This is
-an exact local edge/phi contract, not a global ownership-frame proof.
+an exact local edge/phi contract. P7B.2C2A then establishes the global
+atom-liveness fixed point: entry authority comes only from consumed ABI
+parameters, instruction transitions are transactional, borrowed uses require
+live roots, edges normalize exact atom identities and acquisition order, loops
+converge without widening, and successful returns leave no owned obligation.
+It deliberately does not establish cleanup-plan or exceptional-terminal
+cleanup convergence.
 
 Raw `LirModule` still requires these distinct boundaries before executable
 authority:
@@ -138,14 +144,16 @@ entry-rooted reachability, ordering, and SSA dominance validation
 exact call and return shape validation
 exact entry, call, and return ownership validation
 exact CFG ownership-edge and ownership-phi validation
-complete ownership-frame and cleanup convergence validation
+canonical atom-liveness frame and loop convergence validation
+exact cleanup-plan and exceptional-terminal convergence validation
 sealed validated-LIR construction authority
 storage legalization and backend legality
 ```
 
 P7B.2A proves shape, while P7B.2B plus P7B.2B-R prove the currently supported
-interprocedural ownership meaning. CFG ownership joins, validated-LIR
-construction authority, storage legalization, JIT/AOT compilation, and
-executable linking remain separate operations.
+interprocedural ownership meaning. P7B.2C1 and P7B.2C2A prove exact semantic
+edge authority and canonical atom-liveness convergence. Cleanup convergence,
+validated-LIR construction authority, storage legalization, JIT/AOT
+compilation, and executable linking remain separate operations.
 P2B.3 must wait until P7B/P7C complete those contracts, so the canonical
 pipeline does not bless an incomplete downstream boundary.

@@ -159,3 +159,11 @@ The stable MSVC matrix uses
 | `git diff --check` | Passed |
 
 Pre-existing compiler warnings remain outside P7B.2C1.
+
+## Later history
+
+P7B.2C2A replaces the coarse `ValueId` path dataflow with private canonical
+`OwnershipAtomId` frames. It uses this checkpoint's exact semantic edges,
+edge-keyed phis, and action plans to require exact live-set, acquisition-order,
+and active-stack-root convergence at every block and loop. Cleanup-plan and
+terminal cleanup convergence remain deferred to P7B.2C2B.

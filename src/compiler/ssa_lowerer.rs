@@ -572,6 +572,22 @@ pub fn materialize_drop_glue(module: &mut LirModule) -> Result<(), LoweringError
             if *field_type == LirType::EnvironmentRef {
                 builder.set_environment_origin(result, Some(EnvironmentOrigin::RcHeap));
             }
+            let atom = builder
+                .function_mut()
+                .ownership_provenance
+                .create_owned_atom(
+                    field_data.representation,
+                    OwnershipAtomSource::DropField {
+                        layout: drop_plan.layout,
+                        field: *field,
+                    },
+                );
+            builder.function_mut().values[result].ownership_atom = Some(atom).into();
+            builder.function_mut().ownership_provenance.record_bundle(
+                smallvec::smallvec![result],
+                field_data.representation,
+                Some(atom),
+            );
             builder.append_instruction(
                 entry,
                 Instruction::Release { value: result },
@@ -866,6 +882,23 @@ fn materialize_sum_drop_glue(
                 },
             );
             builder.set_environment_origin(result, Some(EnvironmentOrigin::RcHeap));
+            let atom = builder
+                .function_mut()
+                .ownership_provenance
+                .create_owned_atom(
+                    module.representations.builtins.managed_environment,
+                    OwnershipAtomSource::SumDropField {
+                        layout: layout_id,
+                        variant,
+                        field,
+                    },
+                );
+            builder.function_mut().values[result].ownership_atom = Some(atom).into();
+            builder.function_mut().ownership_provenance.record_bundle(
+                smallvec::smallvec![result],
+                module.representations.builtins.managed_environment,
+                Some(atom),
+            );
             builder.append_instruction(
                 block,
                 Instruction::Release { value: result },
@@ -3410,6 +3443,54 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 let corrupted_block = self.builder.create_block();
                 let merge_block = self.builder.create_block();
 
+                // An inactive atom-free sum component is semantic poison, not
+                // a usable value. Route that physical companion through an
+                // explicit trivial arm parameter so the impossible arm never
+                // reads the Consumed source directly. The exact Switch edge is
+                // the sole bounded Consumed-to-trivial transport authority.
+                let mut left_input = input.clone();
+                let mut left_args = SmallVec::new();
+                for index in layout.variant_regions[SumVariant::Left.ordinal()]
+                    .component_range
+                    .clone()
+                {
+                    let source = input.values[index];
+                    if self.builder.function().values[source].ownership == ValueOwnership::Consumed
+                    {
+                        let source_data = &self.builder.function().values[source];
+                        let parameter = self.builder.append_block_parameter(
+                            left_block,
+                            source_data.representation,
+                            source_data.lir_type,
+                            provenance.clone(),
+                        );
+                        left_input.values[index] = parameter;
+                        left_input.field_atoms[index] = None.into();
+                        left_args.push(source);
+                    }
+                }
+                let mut right_input = input.clone();
+                let mut right_args = SmallVec::new();
+                for index in layout.variant_regions[SumVariant::Right.ordinal()]
+                    .component_range
+                    .clone()
+                {
+                    let source = input.values[index];
+                    if self.builder.function().values[source].ownership == ValueOwnership::Consumed
+                    {
+                        let source_data = &self.builder.function().values[source];
+                        let parameter = self.builder.append_block_parameter(
+                            right_block,
+                            source_data.representation,
+                            source_data.lir_type,
+                            provenance.clone(),
+                        );
+                        right_input.values[index] = parameter;
+                        right_input.field_atoms[index] = None.into();
+                        right_args.push(source);
+                    }
+                }
+
                 self.builder
                     .terminate(
                         block,
@@ -3419,12 +3500,12 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                                 crate::lir::inst::SwitchArm {
                                     value: u64::from(layout.tag.left),
                                     target: left_block,
-                                    args: SmallVec::new(),
+                                    args: left_args,
                                 },
                                 crate::lir::inst::SwitchArm {
                                     value: u64::from(layout.tag.right),
                                     target: right_block,
-                                    args: SmallVec::new(),
+                                    args: right_args,
                                 },
                             ],
                             default_target: corrupted_block,
@@ -3450,7 +3531,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
 
                 let left_payload = self.case_payload_bundle(
                     left_block,
-                    &input,
+                    &left_input,
                     layout_id,
                     SumVariant::Left,
                     consume_parent,
@@ -3458,7 +3539,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 )?;
                 let right_payload = self.case_payload_bundle(
                     right_block,
-                    &input,
+                    &right_input,
                     layout_id,
                     SumVariant::Right,
                     consume_parent,

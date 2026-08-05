@@ -5653,6 +5653,7 @@ fn dictionary_borrow_retain_fixture(mismatch_borrow: bool, mismatch_retain: bool
     );
     let parameter;
     let projected;
+    let retained;
     {
         let mut builder = LirFunctionBuilder::new(&mut function);
         let entry = builder.create_block();
@@ -5683,7 +5684,7 @@ fn dictionary_borrow_retain_fixture(mismatch_borrow: bool, mismatch_retain: bool
                 source: Loom::lir::types::BorrowSource::Projection,
             },
         );
-        let retained = builder.append_instruction(
+        retained = builder.append_instruction(
             entry,
             Instruction::Retain { value: projected },
             &[if mismatch_retain {
@@ -5725,6 +5726,16 @@ fn dictionary_borrow_retain_fixture(mismatch_borrow: bool, mismatch_retain: bool
         Loom::lir::provenance::BorrowOrigin::Parameter { parameter: 0 },
     );
     function.values[projected].ownership_atom = Some(projected_atom).into();
+    let retained_atom = function.ownership_provenance.create_owned_atom(
+        function.values[retained].representation,
+        Loom::lir::provenance::OwnershipAtomSource::Retain,
+    );
+    function.values[retained].ownership_atom = Some(retained_atom).into();
+    function.ownership_provenance.record_bundle(
+        smallvec::smallvec![retained],
+        function.values[retained].representation,
+        Some(retained_atom),
+    );
     module.functions.push(function);
     module
 }
@@ -6405,6 +6416,8 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
     let second_raw_stack;
     let second_dictionary;
     let second_method_environment;
+    let static_dictionary;
+    let static_method_environment;
     {
         let mut builder = LirFunctionBuilder::new(&mut wrapper);
         let entry = builder.create_block();
@@ -6415,7 +6428,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
             LirType::I64,
             provenance.clone(),
         );
-        let static_dictionary = builder.append_instruction(
+        static_dictionary = builder.append_instruction(
             entry,
             Instruction::StaticDictionaryRef {
                 dictionary: Loom::lir::ids::StaticDictionaryId::from_u32(0),
@@ -6425,6 +6438,10 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
             provenance.clone(),
         )[0];
         builder.set_value_ownership(static_dictionary, ValueOwnership::Static);
+        builder.set_environment_origin(
+            static_dictionary,
+            Some(NativeEnvironmentOrigin::ImmortalStatic),
+        );
         let static_method = builder.append_instruction(
             entry,
             Instruction::LoadDictionaryMethod {
@@ -6438,6 +6455,11 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
             provenance.clone(),
         );
         builder.set_value_ownership(static_method[1], ValueOwnership::Static);
+        builder.set_environment_origin(
+            static_method[1],
+            Some(NativeEnvironmentOrigin::ImmortalStatic),
+        );
+        static_method_environment = static_method[1];
 
         let raw_heap = builder.append_instruction(
             entry,
@@ -6727,6 +6749,9 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
             )
             .unwrap();
     }
+    let immortal = wrapper.ownership_provenance.immortal_static();
+    wrapper.values[static_dictionary].ownership_atom = Some(immortal).into();
+    wrapper.values[static_method_environment].ownership_atom = Some(immortal).into();
     let first_raw_bundle = wrapper.ownership_provenance.record_bundle(
         smallvec::smallvec![raw_stack],
         dictionary_representation,
@@ -6991,6 +7016,9 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
     let promoted_borrow;
     let shared_alias;
     let second_outer;
+    let static_dictionary;
+    let static_method_environment;
+    let method_environment;
     {
         let mut builder = LirFunctionBuilder::new(&mut wrapper);
         let entry = builder.create_block();
@@ -7007,7 +7035,7 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
             LirType::I64,
             provenance.clone(),
         );
-        let static_dictionary = builder.append_instruction(
+        static_dictionary = builder.append_instruction(
             entry,
             Instruction::StaticDictionaryRef {
                 dictionary: Loom::lir::ids::StaticDictionaryId::from_u32(0),
@@ -7017,6 +7045,10 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
             provenance.clone(),
         )[0];
         builder.set_value_ownership(static_dictionary, ValueOwnership::Static);
+        builder.set_environment_origin(
+            static_dictionary,
+            Some(NativeEnvironmentOrigin::ImmortalStatic),
+        );
         let static_method = builder.append_instruction(
             entry,
             Instruction::LoadDictionaryMethod {
@@ -7030,6 +7062,11 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
             provenance.clone(),
         );
         builder.set_value_ownership(static_method[1], ValueOwnership::Static);
+        builder.set_environment_origin(
+            static_method[1],
+            Some(NativeEnvironmentOrigin::ImmortalStatic),
+        );
+        static_method_environment = static_method[1];
         let raw_inner = builder.append_instruction(
             entry,
             Instruction::AllocateHeapDictionary {
@@ -7134,6 +7171,7 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
                 source: Loom::lir::types::BorrowSource::Projection,
             },
         );
+        method_environment = method[1];
         promoted = builder.append_instruction(
             entry,
             Instruction::Retain { value: method[1] },
@@ -7265,14 +7303,32 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
             )
             .unwrap();
     }
+    let immortal = wrapper.ownership_provenance.immortal_static();
+    wrapper.values[static_dictionary].ownership_atom = Some(immortal).into();
+    wrapper.values[static_method_environment].ownership_atom = Some(immortal).into();
+    let outer_atom = wrapper.ownership_provenance.create_owned_atom(
+        dictionary_representation,
+        Loom::lir::provenance::OwnershipAtomSource::CallResult,
+    );
+    wrapper.values[outer].ownership_atom = Some(outer_atom).into();
+    let outer_bundle = wrapper.ownership_provenance.record_bundle(
+        smallvec::smallvec![outer],
+        dictionary_representation,
+        Some(outer_atom),
+    );
+    let method_atom = wrapper
+        .ownership_provenance
+        .create_projection_borrowed_atom(
+            environment_representation,
+            Loom::lir::provenance::BorrowRoot::OwnedAtom(outer_atom),
+            None,
+            outer_bundle,
+            0,
+        );
+    wrapper.values[method_environment].ownership_atom = Some(method_atom).into();
     for (value, representation, source) in [
         (
             inner,
-            dictionary_representation,
-            Loom::lir::provenance::OwnershipAtomSource::CallResult,
-        ),
-        (
-            outer,
             dictionary_representation,
             Loom::lir::provenance::OwnershipAtomSource::CallResult,
         ),
