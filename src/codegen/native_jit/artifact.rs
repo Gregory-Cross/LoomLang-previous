@@ -1,5 +1,10 @@
 use super::declarations::NativeDeclarations;
 use super::emission_validation::NativeCleanupEmissionReport;
+use super::observation::{
+    EVENT_CLEANUP_ACTION_STARTED, EVENT_CLEANUP_CALL_COMPLETED, EVENT_CLEANUP_CALL_ENTERED,
+    EVENT_PROOF_ONLY_BOUNDARY, NativeCleanupObserverContext, NativeCleanupTrace,
+    NativeObservationMode, validate_trace_shape,
+};
 use super::runtime::{NativeRuntimeContext, NativeRuntimeState};
 use super::{NativeJitError, NativeJitResult};
 use crate::compiler::target_layout::SelectedTarget;
@@ -45,6 +50,164 @@ pub enum NativeTrapCode {
 pub enum ExecutionOutcome {
     Returned(Vec<NativeScalar>),
     Trapped(NativeTrapCode),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NativeObservedInvocationReport {
+    pub(crate) outcome: ExecutionOutcome,
+    pub(crate) trace: NativeCleanupTrace,
+    pub(crate) before: NativeRuntimeState,
+    pub(crate) after: NativeRuntimeState,
+}
+
+impl NativeObservedInvocationReport {
+    pub(crate) fn canonical_trace_bytes(&self) -> Box<[u8]> {
+        self.trace.canonical_bytes()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NativeObservedInvocationState {
+    Prepared,
+    Executed,
+    Finalized,
+}
+
+/// One synchronous observed invocation. The runtime owns the stable boxed
+/// observer only while native frames can call it; finalization reclaims and
+/// independently replays the immutable trace.
+pub(crate) struct NativeObservedInvocationSession<'artifact> {
+    artifact: &'artifact JitArtifact,
+    function: LirFunctionId,
+    arguments: Box<[NativeScalar]>,
+    observer: Option<Box<NativeCleanupObserverContext>>,
+    before: Option<NativeRuntimeState>,
+    outcome: Option<ExecutionOutcome>,
+    state: NativeObservedInvocationState,
+}
+
+impl<'artifact> NativeObservedInvocationSession<'artifact> {
+    pub(crate) fn prepare(
+        artifact: &'artifact JitArtifact,
+        function: LirFunctionId,
+        arguments: &[NativeScalar],
+        invocation_ordinal: u64,
+        trace_capacity: usize,
+    ) -> NativeJitResult<Self> {
+        if artifact.inner.observation_mode != NativeObservationMode::CleanupTrace {
+            return Err(NativeJitError::CleanupObservation(
+                "observed session requires an observed artifact".into(),
+            ));
+        }
+        if artifact
+            .inner
+            .exports
+            .get(function)
+            .and_then(Option::as_ref)
+            .is_none()
+        {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "function {function:?} has no host export wrapper"
+            )));
+        }
+        Ok(Self {
+            artifact,
+            function,
+            arguments: arguments.into(),
+            observer: Some(NativeCleanupObserverContext::new(
+                invocation_ordinal,
+                trace_capacity,
+            )?),
+            before: None,
+            outcome: None,
+            state: NativeObservedInvocationState::Prepared,
+        })
+    }
+
+    pub(crate) fn execute(&mut self) -> NativeJitResult<&ExecutionOutcome> {
+        if self.state != NativeObservedInvocationState::Prepared {
+            return Err(NativeJitError::CleanupObservation(
+                "observed invocation may execute exactly once".into(),
+            ));
+        }
+        let observer = self.observer.take().ok_or_else(|| {
+            NativeJitError::CleanupObservation("observed invocation has no context".into())
+        })?;
+        self.artifact
+            .inner
+            .runtime
+            .begin_observation(observer)
+            .map_err(|observer| {
+                self.observer = Some(observer);
+                NativeJitError::CleanupObservation(
+                    "runtime already has an active invocation observer".into(),
+                )
+            })?;
+        self.before = Some(self.artifact.runtime_state());
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.artifact.invoke(self.function, &self.arguments)
+        }));
+        self.observer = self.artifact.inner.runtime.finish_observation();
+        let outcome = outcome.map_err(|_| {
+            NativeJitError::CleanupObservation(
+                "host invocation panicked after the non-unwinding native boundary".into(),
+            )
+        })??;
+        self.outcome = Some(outcome);
+        self.state = NativeObservedInvocationState::Executed;
+        self.outcome.as_ref().ok_or_else(|| {
+            NativeJitError::CleanupObservation("executed invocation lost its outcome".into())
+        })
+    }
+
+    pub(crate) fn finalize(&mut self) -> NativeJitResult<NativeObservedInvocationReport> {
+        if self.state != NativeObservedInvocationState::Executed {
+            return Err(NativeJitError::CleanupObservation(
+                "observed invocation must execute once before finalization".into(),
+            ));
+        }
+        let outcome = self.outcome.take().ok_or_else(|| {
+            NativeJitError::CleanupObservation("executed invocation has no outcome".into())
+        })?;
+        let observer = self.observer.take().ok_or_else(|| {
+            NativeJitError::CleanupObservation("executed invocation has no observer".into())
+        })?;
+        let trace = observer.finish()?;
+        let status = encode_outcome_status(&outcome)?;
+        validate_trace_shape(&trace, status)?;
+        replay_cleanup_trace(
+            &self.artifact.inner.cleanup_emission_report,
+            self.function,
+            &trace,
+            status,
+        )?;
+        let before = self.before.take().ok_or_else(|| {
+            NativeJitError::CleanupObservation("executed invocation has no initial ledger".into())
+        })?;
+        let after = self.artifact.runtime_state();
+        if after.current_recursion_depth != 0 {
+            return Err(NativeJitError::CleanupObservation(
+                "native recursion ledger did not return to zero".into(),
+            ));
+        }
+        self.state = NativeObservedInvocationState::Finalized;
+        Ok(NativeObservedInvocationReport {
+            outcome,
+            trace,
+            before,
+            after,
+        })
+    }
+}
+
+impl Drop for NativeObservedInvocationSession<'_> {
+    fn drop(&mut self) {
+        if self.state == NativeObservedInvocationState::Executed {
+            self.observer.take();
+        } else if self.state == NativeObservedInvocationState::Prepared {
+            self.observer.take();
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,6 +354,7 @@ pub(crate) struct JitArtifactInner {
     // Kept inseparable from the artifact for P8A.2B runtime-trace comparison.
     #[allow(dead_code)]
     cleanup_emission_report: NativeCleanupEmissionReport,
+    observation_mode: NativeObservationMode,
     runtime: Box<NativeRuntimeContext>,
     target: SelectedTarget,
     _not_send_sync: PhantomData<Rc<()>>,
@@ -304,6 +468,7 @@ impl JitArtifact {
         clif: SecondaryMap<LirFunctionId, Option<String>>,
         audits: SecondaryMap<LirFunctionId, Option<NativeFunctionAudit>>,
         cleanup_emission_report: NativeCleanupEmissionReport,
+        observation_mode: NativeObservationMode,
         target: SelectedTarget,
     ) -> Self {
         Self {
@@ -316,6 +481,7 @@ impl JitArtifact {
                 clif,
                 audits,
                 cleanup_emission_report,
+                observation_mode,
                 runtime,
                 target,
                 _not_send_sync: PhantomData,
@@ -1025,6 +1191,165 @@ fn decode_status(status: i32) -> NativeTrapCode {
     }
 }
 
+fn encode_outcome_status(outcome: &ExecutionOutcome) -> NativeJitResult<i32> {
+    match outcome {
+        ExecutionOutcome::Returned(_) => Ok(super::abi::STATUS_OK),
+        ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero) => {
+            Ok(super::abi::STATUS_INTEGER_DIVISION_BY_ZERO)
+        }
+        ExecutionOutcome::Trapped(NativeTrapCode::SignedDivisionOverflow) => {
+            Ok(super::abi::STATUS_SIGNED_DIVISION_OVERFLOW)
+        }
+        ExecutionOutcome::Trapped(NativeTrapCode::OutOfMemory) => {
+            Ok(super::abi::STATUS_OUT_OF_MEMORY)
+        }
+        ExecutionOutcome::Trapped(NativeTrapCode::RecursionLimit) => {
+            Ok(super::abi::STATUS_RECURSION_LIMIT)
+        }
+        ExecutionOutcome::Trapped(NativeTrapCode::Unreachable) => {
+            Ok(crate::lir::status::STATUS_UNREACHABLE)
+        }
+        ExecutionOutcome::Trapped(NativeTrapCode::User(code)) => {
+            let code = i32::try_from(*code).map_err(|_| {
+                NativeJitError::CleanupObservation("user trap code exceeds i32".into())
+            })?;
+            crate::lir::status::STATUS_USER_BASE
+                .checked_add(code)
+                .ok_or_else(|| {
+                    NativeJitError::CleanupObservation("user trap status overflow".into())
+                })
+        }
+    }
+}
+
+fn replay_cleanup_trace(
+    report: &NativeCleanupEmissionReport,
+    root_function: LirFunctionId,
+    trace: &NativeCleanupTrace,
+    status: i32,
+) -> NativeJitResult<()> {
+    use crate::lir::backend_legal::BackendCleanupDisposition;
+    use crate::lir::status::BackendStatusIdentity;
+    use cranelift_entity::EntityRef;
+
+    let root = report
+        .functions
+        .get(root_function)
+        .and_then(Option::as_ref)
+        .ok_or_else(|| {
+            NativeJitError::CleanupObservation("root function has no sealed emission report".into())
+        })?;
+    if status != 0
+        && !root.failure_exits.iter().any(|exit| {
+            exit.status == BackendStatusIdentity::CallReturnedStatus
+                || exit.status.encode().ok() == Some(status)
+        })
+    {
+        return Err(NativeJitError::CleanupObservation(
+            "runtime failure status has no sealed native failure exit".into(),
+        ));
+    }
+
+    let mut index = 0usize;
+    let mut observed_cleanup = 0usize;
+    while index < trace.events.len() {
+        let event = trace.events[index];
+        if event.tag != EVENT_CLEANUP_ACTION_STARTED {
+            index += 1;
+            continue;
+        }
+        if status == 0 {
+            return Err(NativeJitError::CleanupObservation(format!(
+                "success trace executes cleanup at event {index}"
+            )));
+        }
+        let function = LirFunctionId::new(event.function as usize);
+        let function_report = report
+            .functions
+            .get(function)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| {
+                NativeJitError::CleanupObservation(format!(
+                    "cleanup event {index} names missing function {}",
+                    event.function
+                ))
+            })?;
+        let pad = function_report
+            .cleanup_pads
+            .get(event.first as usize)
+            .ok_or_else(|| {
+                NativeJitError::CleanupObservation(format!(
+                    "cleanup event {index} names missing pad {}",
+                    event.first
+                ))
+            })?;
+        let action = pad.actions.get(event.second as usize).ok_or_else(|| {
+            NativeJitError::CleanupObservation(format!(
+                "cleanup event {index} names missing action {}",
+                event.second
+            ))
+        })?;
+        let runtime_kind = match action.physical {
+            BackendCleanupDisposition::EmittedRuntimeRelease { .. } => Some(1),
+            BackendCleanupDisposition::EmittedRawEnvironmentDestruction { .. } => Some(2),
+            BackendCleanupDisposition::EmittedRawDictionaryDestruction { .. } => Some(3),
+            BackendCleanupDisposition::EmittedStackDictionaryDestruction { .. } => Some(4),
+            BackendCleanupDisposition::ValidatedStackEnvironmentLifetimeEnd { .. }
+            | BackendCleanupDisposition::ValidatedStackDictionaryLifetimeEnd { .. } => None,
+        };
+        if let Some(runtime_kind) = runtime_kind {
+            let entered = trace.events.get(index + 1);
+            let completed = trace.events.get(index + 2);
+            if entered.is_none_or(|next| {
+                next.tag != EVENT_CLEANUP_CALL_ENTERED
+                    || next.function != event.function
+                    || next.first != event.first
+                    || next.second != event.second
+                    || next.third != runtime_kind
+            }) || completed.is_none_or(|next| {
+                next.tag != EVENT_CLEANUP_CALL_COMPLETED
+                    || next.function != event.function
+                    || next.first != event.first
+                    || next.second != event.second
+                    || next.third != runtime_kind
+            }) {
+                return Err(NativeJitError::CleanupObservation(format!(
+                    "runtime cleanup action at event {index} lacks exact enter/completion events"
+                )));
+            }
+            index += 3;
+        } else {
+            let boundary = trace.events.get(index + 1);
+            if boundary.is_none_or(|next| {
+                next.tag != EVENT_PROOF_ONLY_BOUNDARY
+                    || next.function != event.function
+                    || next.first != event.first
+                    || next.second != event.second
+                    || next.third != 0
+            }) {
+                return Err(NativeJitError::CleanupObservation(format!(
+                    "proof-only cleanup action at event {index} lacks its boundary"
+                )));
+            }
+            index += 2;
+        }
+        observed_cleanup += 1;
+    }
+    if status != 0
+        && root
+            .failure_exits
+            .iter()
+            .all(|exit| exit.cleanup_actions == 0)
+    {
+        if observed_cleanup != 0 {
+            return Err(NativeJitError::CleanupObservation(
+                "empty-cleanup failure emitted cleanup actions".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Clone for JitArtifact {
     fn clone(&self) -> Self {
         Self {
@@ -1221,9 +1546,13 @@ impl AlignedBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compiler::lowering_plan::RepresentationId;
     use crate::lir::backend_legal::{
+        BackendCleanupActionBinding, BackendCleanupDisposition, BackendFailureSite,
         FlatMemoryComponent, FlatMemoryPlan, MemoryComponentOwnership,
     };
+    use crate::lir::ids::{BackendBlockId, BackendValueId, OwnershipAtomId};
+    use crate::lir::provenance::CleanupAction;
 
     #[test]
     fn host_layout_rejects_components_that_cross_the_logical_buffer() {
@@ -1241,6 +1570,103 @@ mod tests {
             payload_alignment: 1,
         };
         assert!(validate_scalar_components(&layout).is_err());
+    }
+
+    #[test]
+    fn cleanup_replay_requires_exact_runtime_action_kind_and_order() {
+        use super::super::emission_validation::{
+            NativeCleanupPadReport, NativeFailureExitReport, NativeFunctionCleanupEmissionReport,
+        };
+        use super::super::observation::{
+            EVENT_CLEANUP_ACTION_STARTED, EVENT_CLEANUP_CALL_COMPLETED, EVENT_CLEANUP_CALL_ENTERED,
+            EVENT_FAILURE_PROPAGATED, EVENT_FAILURE_SELECTED, EVENT_FUNCTION_ENTERED,
+            EVENT_RECURSION_ENTERED, EVENT_RECURSION_LEFT, NativeCleanupRuntimeEvent,
+        };
+        use crate::lir::status::BackendStatusIdentity;
+
+        let function = LirFunctionId::from_u32(0);
+        let mut report = NativeCleanupEmissionReport::new();
+        report
+            .insert(
+                function,
+                NativeFunctionCleanupEmissionReport {
+                    function,
+                    failure_exits: Box::new([NativeFailureExitReport {
+                        backend_site: BackendFailureSite::Terminal {
+                            block: BackendBlockId::from_u32(0),
+                        },
+                        status: BackendStatusIdentity::IntegerDivisionByZero,
+                        cleanup_actions: 1,
+                    }]),
+                    cleanup_pads: Box::new([NativeCleanupPadReport {
+                        actions: Box::new([BackendCleanupActionBinding {
+                            logical_action: CleanupAction::ReleaseAtom(OwnershipAtomId::from_u32(
+                                0,
+                            )),
+                            physical: BackendCleanupDisposition::EmittedRuntimeRelease {
+                                atom: OwnershipAtomId::from_u32(0),
+                                operand: BackendValueId::from_u32(0),
+                                representation: RepresentationId::from_u32(0),
+                            },
+                        }]),
+                        dynamic_parameter_types: Box::new(["i64".into()]),
+                        runtime_action_count: 1,
+                        proof_only_action_count: 0,
+                    }]),
+                    recursion_guarded: true,
+                    fatal_exit_count: 0,
+                    success_status_writes: 1,
+                    failure_status_writes: 1,
+                },
+            )
+            .unwrap();
+        let event = |tag, first, second, third| NativeCleanupRuntimeEvent {
+            tag,
+            function: function.as_u32(),
+            first,
+            second,
+            third,
+        };
+        let mut trace = NativeCleanupTrace {
+            invocation_ordinal: 0,
+            events: Box::new([
+                event(EVENT_FUNCTION_ENTERED, 0, 0, 0),
+                event(EVENT_RECURSION_ENTERED, 0, 0, 0),
+                event(
+                    EVENT_FAILURE_SELECTED,
+                    super::super::abi::STATUS_INTEGER_DIVISION_BY_ZERO as u32,
+                    0,
+                    0,
+                ),
+                event(EVENT_CLEANUP_ACTION_STARTED, 0, 0, 0),
+                event(EVENT_CLEANUP_CALL_ENTERED, 0, 0, 1),
+                event(EVENT_CLEANUP_CALL_COMPLETED, 0, 0, 1),
+                event(EVENT_RECURSION_LEFT, 0, 0, 0),
+                event(
+                    EVENT_FAILURE_PROPAGATED,
+                    super::super::abi::STATUS_INTEGER_DIVISION_BY_ZERO as u32,
+                    0,
+                    0,
+                ),
+            ]),
+        };
+        replay_cleanup_trace(
+            &report,
+            function,
+            &trace,
+            super::super::abi::STATUS_INTEGER_DIVISION_BY_ZERO,
+        )
+        .unwrap();
+        trace.events[4].third = 2;
+        assert!(
+            replay_cleanup_trace(
+                &report,
+                function,
+                &trace,
+                super::super::abi::STATUS_INTEGER_DIVISION_BY_ZERO,
+            )
+            .is_err()
+        );
     }
 
     #[test]

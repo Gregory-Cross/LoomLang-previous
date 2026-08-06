@@ -25,6 +25,7 @@ pub(crate) struct NativeDeclarations {
     pub(crate) rc_record_transfer_field: FuncId,
     pub(crate) rc_record_release_field: FuncId,
     pub(crate) rc_record_invoke: FuncId,
+    pub(crate) cleanup_observe: FuncId,
     pub(crate) abort_invalid_sum_tag: FuncId,
 }
 
@@ -76,6 +77,13 @@ impl NativeDeclarations {
             Linkage::Import,
             &environment_signature,
         )?;
+        let mut observe_signature = module.make_signature();
+        observe_signature.params.push(AbiParam::new(pointer));
+        for _ in 0..5 {
+            observe_signature.params.push(AbiParam::new(types::I32));
+        }
+        let cleanup_observe =
+            module.declare_function("loom_cleanup_observe", Linkage::Import, &observe_signature)?;
         let mut invalid_sum_signature = module.make_signature();
         invalid_sum_signature.params.push(AbiParam::new(pointer));
         invalid_sum_signature.params.push(AbiParam::new(types::I32));
@@ -100,6 +108,7 @@ impl NativeDeclarations {
             rc_record_transfer_field,
             rc_record_release_field,
             rc_record_invoke,
+            cleanup_observe,
             abort_invalid_sum_tag,
         };
 
@@ -192,6 +201,11 @@ impl NativeDeclarations {
         let mut abort = module.make_signature();
         abort.params.push(AbiParam::new(pointer));
         abort.params.push(AbiParam::new(types::I32));
+        let mut observe = module.make_signature();
+        observe.params.push(AbiParam::new(pointer));
+        for _ in 0..5 {
+            observe.params.push(AbiParam::new(types::I32));
+        }
         abort.params.push(AbiParam::new(types::I32));
 
         let expected = [
@@ -215,6 +229,7 @@ impl NativeDeclarations {
                 &field,
             ),
             (self.rc_record_invoke, "loom_rc_record_invoke", &environment),
+            (self.cleanup_observe, "loom_cleanup_observe", &observe),
             (
                 self.abort_invalid_sum_tag,
                 "loom_abort_invalid_sum_tag",

@@ -7,6 +7,12 @@ use super::emission_validation::{
     NativeFunctionCleanupEmissionReport, NativeRecursionWitness, NativeRuntimeCleanupCall,
     NativeStatusWriteKind, NativeStatusWriteWitness, NativeSyntheticBlockOrigin,
 };
+use super::observation::{
+    EVENT_CLEANUP_ACTION_STARTED, EVENT_CLEANUP_CALL_COMPLETED, EVENT_CLEANUP_CALL_ENTERED,
+    EVENT_FAILURE_PROPAGATED, EVENT_FAILURE_SELECTED, EVENT_FUNCTION_ENTERED,
+    EVENT_PROOF_ONLY_BOUNDARY, EVENT_RECURSION_ENTERED, EVENT_RECURSION_LEFT,
+    EVENT_SUCCESS_RETURNED, NativeObservationMode,
+};
 use super::runtime::{self, NativeRuntimeContext};
 use super::target;
 use super::{NativeJitError, NativeJitResult};
@@ -89,6 +95,66 @@ struct NativeCleanupPad {
     actions: Box<[NativeCleanupActionPlan]>,
 }
 
+#[allow(clippy::too_many_arguments)]
+fn emit_observer_event(
+    builder: &mut FunctionBuilder<'_>,
+    module: &mut JITModule,
+    declarations: &NativeDeclarations,
+    mode: NativeObservationMode,
+    runtime_context: Value,
+    tag: u32,
+    function: LirFunctionId,
+    first: Value,
+    second: u32,
+    third: u32,
+) -> Option<Inst> {
+    if mode == NativeObservationMode::Disabled {
+        return None;
+    }
+    let observer = module.declare_func_in_func(declarations.cleanup_observe, builder.func);
+    let tag = builder.ins().iconst(types::I32, i64::from(tag));
+    let function = builder
+        .ins()
+        .iconst(types::I32, i64::from(function.as_u32()));
+    let second = builder.ins().iconst(types::I32, i64::from(second));
+    let third = builder.ins().iconst(types::I32, i64::from(third));
+    Some(builder.ins().call(
+        observer,
+        &[runtime_context, tag, function, first, second, third],
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_observer_event_const(
+    builder: &mut FunctionBuilder<'_>,
+    module: &mut JITModule,
+    declarations: &NativeDeclarations,
+    mode: NativeObservationMode,
+    runtime_context: Value,
+    tag: u32,
+    function: LirFunctionId,
+    first: u32,
+    second: u32,
+    third: u32,
+) -> Option<Inst> {
+    if mode == NativeObservationMode::Disabled {
+        return None;
+    }
+    let first = builder.ins().iconst(types::I32, i64::from(first));
+    emit_observer_event(
+        builder,
+        module,
+        declarations,
+        mode,
+        runtime_context,
+        tag,
+        function,
+        first,
+        second,
+        third,
+    )
+}
+
 #[derive(Default)]
 struct CleanupLandingPads {
     ordered: Vec<NativeCleanupPad>,
@@ -151,6 +217,8 @@ impl CleanupLandingPads {
         frame: &NativeFrameState,
         audit: &mut NativeFunctionAudit,
         witness: &mut NativeEmissionWitness,
+        observation_mode: NativeObservationMode,
+        function_id: LirFunctionId,
     ) -> NativeJitResult<()> {
         if self.ordered.is_empty() {
             return Ok(());
@@ -159,7 +227,7 @@ impl CleanupLandingPads {
         let destroy_unpublished =
             module.declare_func_in_func(declarations.rc_destroy_unpublished, builder.func);
         let pointer = module.target_config().pointer_type();
-        for pad in &self.ordered {
+        for (pad_index, pad) in self.ordered.iter().enumerate() {
             witness.synthetic(pad.block, NativeSyntheticBlockOrigin::CleanupPad);
             builder.switch_to_block(pad.block);
             let parameters = builder.block_params(pad.block).to_vec();
@@ -171,29 +239,125 @@ impl CleanupLandingPads {
             let mut realizations = Vec::with_capacity(pad.actions.len());
             for (index, action) in pad.actions.iter().enumerate() {
                 let before = builder.func.dfg.num_insts();
+                emit_observer_event_const(
+                    builder,
+                    module,
+                    declarations,
+                    observation_mode,
+                    runtime_context,
+                    EVENT_CLEANUP_ACTION_STARTED,
+                    function_id,
+                    pad_index as u32,
+                    index as u32,
+                    0,
+                );
                 let realization = match action {
                     NativeCleanupActionPlan::ReleaseOwnedEnvironment { parameter } => {
+                        emit_observer_event_const(
+                            builder,
+                            module,
+                            declarations,
+                            observation_mode,
+                            runtime_context,
+                            EVENT_CLEANUP_CALL_ENTERED,
+                            function_id,
+                            pad_index as u32,
+                            index as u32,
+                            1,
+                        );
                         builder
                             .ins()
                             .call(release, &[runtime_context, parameters[*parameter + 1]]);
+                        emit_observer_event_const(
+                            builder,
+                            module,
+                            declarations,
+                            observation_mode,
+                            runtime_context,
+                            EVENT_CLEANUP_CALL_COMPLETED,
+                            function_id,
+                            pad_index as u32,
+                            index as u32,
+                            1,
+                        );
                         audit.cleanup_releases += 1;
                         NativeRuntimeCleanupCall::ReleaseOwnedEnvironment
                     }
                     NativeCleanupActionPlan::DestroyRawEnvironment { parameter } => {
+                        emit_observer_event_const(
+                            builder,
+                            module,
+                            declarations,
+                            observation_mode,
+                            runtime_context,
+                            EVENT_CLEANUP_CALL_ENTERED,
+                            function_id,
+                            pad_index as u32,
+                            index as u32,
+                            2,
+                        );
                         builder.ins().call(
                             destroy_unpublished,
                             &[runtime_context, parameters[*parameter + 1]],
+                        );
+                        emit_observer_event_const(
+                            builder,
+                            module,
+                            declarations,
+                            observation_mode,
+                            runtime_context,
+                            EVENT_CLEANUP_CALL_COMPLETED,
+                            function_id,
+                            pad_index as u32,
+                            index as u32,
+                            2,
                         );
                         NativeRuntimeCleanupCall::DestroyRawEnvironment
                     }
                     NativeCleanupActionPlan::DestroyRawDictionary { parameter } => {
+                        emit_observer_event_const(
+                            builder,
+                            module,
+                            declarations,
+                            observation_mode,
+                            runtime_context,
+                            EVENT_CLEANUP_CALL_ENTERED,
+                            function_id,
+                            pad_index as u32,
+                            index as u32,
+                            3,
+                        );
                         builder.ins().call(
                             destroy_unpublished,
                             &[runtime_context, parameters[*parameter + 1]],
                         );
+                        emit_observer_event_const(
+                            builder,
+                            module,
+                            declarations,
+                            observation_mode,
+                            runtime_context,
+                            EVENT_CLEANUP_CALL_COMPLETED,
+                            function_id,
+                            pad_index as u32,
+                            index as u32,
+                            3,
+                        );
                         NativeRuntimeCleanupCall::DestroyRawDictionary
                     }
                     NativeCleanupActionPlan::DestroyStackDictionary { slot, cleanup } => {
+                        emit_observer_event_const(
+                            builder,
+                            module,
+                            declarations,
+                            observation_mode,
+                            runtime_context,
+                            EVENT_CLEANUP_CALL_ENTERED,
+                            function_id,
+                            pad_index as u32,
+                            index as u32,
+                            4,
+                        );
                         let stack_slot = frame.dictionary_slots[*slot].ok_or_else(|| {
                             NativeJitError::MissingDeclaration(format!(
                                 "fixed stack dictionary slot {}",
@@ -210,13 +374,39 @@ impl CleanupLandingPads {
                             *cleanup,
                             audit,
                         )?;
+                        emit_observer_event_const(
+                            builder,
+                            module,
+                            declarations,
+                            observation_mode,
+                            runtime_context,
+                            EVENT_CLEANUP_CALL_COMPLETED,
+                            function_id,
+                            pad_index as u32,
+                            index as u32,
+                            4,
+                        );
                         audit.stack_dictionary_failure_cleanups += 1;
                         NativeRuntimeCleanupCall::DestroyStackDictionaryField
                     }
                     NativeCleanupActionPlan::EndStackEnvironmentLifetime
                     | NativeCleanupActionPlan::EndStackDictionaryLifetime => {
+                        emit_observer_event_const(
+                            builder,
+                            module,
+                            declarations,
+                            observation_mode,
+                            runtime_context,
+                            EVENT_PROOF_ONLY_BOUNDARY,
+                            function_id,
+                            pad_index as u32,
+                            index as u32,
+                            0,
+                        );
+                        let end = builder.func.dfg.num_insts();
                         realizations.push(NativeCleanupActionRealization::ProofOnly {
                             action_index: index as u16,
+                            instructions: (before..end).map(Inst::new).collect(),
                         });
                         continue;
                     }
@@ -460,6 +650,7 @@ impl Drop for PendingJitModule {
 
 pub(crate) fn compile(
     validated: super::ValidatedBackendLegalLirModule,
+    observation_mode: NativeObservationMode,
 ) -> NativeJitResult<JitArtifact> {
     let source = validated.into_inner();
     let isa = target::host_isa(&source.selected_target)?.into_isa();
@@ -481,6 +672,10 @@ pub(crate) fn compile(
         runtime::record_release_field as *const u8,
     );
     jit_builder.symbol("loom_rc_record_invoke", runtime::record_invoke as *const u8);
+    jit_builder.symbol(
+        "loom_cleanup_observe",
+        runtime::observe_cleanup_event as *const u8,
+    );
     jit_builder.symbol(
         "loom_abort_invalid_sum_tag",
         runtime::abort_invalid_sum_tag as *const u8,
@@ -545,6 +740,7 @@ pub(crate) fn compile(
                 function,
                 &declarations,
                 pending.get_mut(),
+                observation_mode,
             )?,
         };
         clif[function_id] = Some(text);
@@ -668,6 +864,7 @@ pub(crate) fn compile(
         clif,
         audits,
         cleanup_emission_report,
+        observation_mode,
         source.selected_target,
     ))
 }
@@ -690,6 +887,7 @@ fn emit_function(
     function: &BackendLegalFunction,
     declarations: &NativeDeclarations,
     module: &mut JITModule,
+    observation_mode: NativeObservationMode,
 ) -> NativeJitResult<(
     String,
     NativeFunctionAudit,
@@ -845,6 +1043,30 @@ fn emit_function(
                     runtime_context,
                     runtime::recursion_maximum_depth_offset(),
                 );
+                emit_observer_event_const(
+                    &mut builder,
+                    module,
+                    declarations,
+                    observation_mode,
+                    runtime_context,
+                    EVENT_FUNCTION_ENTERED,
+                    function_id,
+                    0,
+                    0,
+                    0,
+                );
+                emit_observer_event_const(
+                    &mut builder,
+                    module,
+                    declarations,
+                    observation_mode,
+                    runtime_context,
+                    EVENT_RECURSION_ENTERED,
+                    function_id,
+                    0,
+                    0,
+                    0,
+                );
                 let is_new_maximum =
                     builder
                         .ins()
@@ -908,6 +1130,8 @@ fn emit_function(
                 cleanup_authority,
                 &mut cleanup_landing_pads,
                 &mut witness,
+                observation_mode,
+                function_id,
             )?;
         }
         if !frame.active_stack_environments.is_empty() {
@@ -928,10 +1152,36 @@ fn emit_function(
             &frame,
             &mut audit,
             &mut witness,
+            observation_mode,
+            function_id,
         )?;
         builder.switch_to_block(trap_exit);
         let status = builder.block_params(trap_exit)[0];
+        emit_observer_event(
+            &mut builder,
+            module,
+            declarations,
+            observation_mode,
+            runtime_context,
+            EVENT_FAILURE_SELECTED,
+            function_id,
+            status,
+            0,
+            0,
+        );
         let shared_failure_leave = emit_recursion_leave(&mut builder, runtime_context, module);
+        emit_observer_event_const(
+            &mut builder,
+            module,
+            declarations,
+            observation_mode,
+            runtime_context,
+            EVENT_RECURSION_LEFT,
+            function_id,
+            0,
+            0,
+            0,
+        );
         let trusted = MemFlagsData::trusted();
         let failure_status_store = builder.ins().store(
             trusted,
@@ -951,10 +1201,34 @@ fn emit_function(
                 .ins()
                 .store(trusted, zero, result_pointer, slot.offset);
         }
+        emit_observer_event(
+            &mut builder,
+            module,
+            declarations,
+            observation_mode,
+            runtime_context,
+            EVENT_FAILURE_PROPAGATED,
+            function_id,
+            status,
+            0,
+            0,
+        );
         builder.ins().return_(&[]);
         builder.switch_to_block(recursion_limit_exit);
         let parameters = builder.block_params(recursion_limit_exit).to_vec();
         let status = parameters[0];
+        emit_observer_event(
+            &mut builder,
+            module,
+            declarations,
+            observation_mode,
+            runtime_context,
+            EVENT_FAILURE_SELECTED,
+            function_id,
+            status,
+            0,
+            0,
+        );
         let mut recursion_failure_cleanup_calls = Vec::new();
         if let Some(binding) = entry_cleanup {
             let plan = &function.provenance_dataflow.cleanup_plans[binding.plan];
@@ -1000,6 +1274,18 @@ fn emit_function(
                 .ins()
                 .store(trusted, zero, result_pointer, slot.offset);
         }
+        emit_observer_event(
+            &mut builder,
+            module,
+            declarations,
+            observation_mode,
+            runtime_context,
+            EVENT_FAILURE_PROPAGATED,
+            function_id,
+            status,
+            0,
+            0,
+        );
         builder.ins().return_(&[]);
         witness.recursion = Some(NativeRecursionWitness {
             guard_block: block_for(&blocks, entry)?,
@@ -3003,6 +3289,8 @@ fn emit_terminator(
     cleanup_authority: &crate::lir::backend_legal::BackendFunctionCleanupValidationReport,
     cleanup_landing_pads: &mut CleanupLandingPads,
     witness: &mut NativeEmissionWitness,
+    observation_mode: NativeObservationMode,
+    function_id: LirFunctionId,
 ) -> NativeJitResult<()> {
     match terminator {
         BackendTerminator::Return { values: returned } => {
@@ -3038,6 +3326,30 @@ fn emit_terminator(
                 runtime_context,
                 module,
             ));
+            emit_observer_event_const(
+                builder,
+                module,
+                declarations,
+                observation_mode,
+                runtime_context,
+                EVENT_RECURSION_LEFT,
+                function_id,
+                0,
+                0,
+                0,
+            );
+            emit_observer_event_const(
+                builder,
+                module,
+                declarations,
+                observation_mode,
+                runtime_context,
+                EVENT_SUCCESS_RETURNED,
+                function_id,
+                0,
+                0,
+                0,
+            );
             builder.ins().return_(&[]);
         }
         BackendTerminator::Jump { target, args } => {
@@ -3599,10 +3911,13 @@ fn block_for(
 
 #[cfg(test)]
 mod tests {
+    use crate::codegen::native_jit::artifact::NativeObservedInvocationSession;
     use crate::codegen::native_jit::runtime::NormalizedOwnershipEvent;
+    use crate::codegen::native_jit::{ExecutionOutcome, NativeScalar, NativeTrapCode};
     use crate::compiler::linker::Linker;
     use crate::compiler::storage_legalizer::legalize_storage;
     use crate::lir::ids::{CaptureFieldId, RcAllocationDescriptorId};
+    use crate::lir::interpreter::{Interpreter, RuntimeValue};
     use crate::lir::validated::OwnershipValidatedLirModule;
 
     fn heap_make_adder() -> crate::lir::backend_legal::BackendLegalLirModule {
@@ -3611,6 +3926,117 @@ mod tests {
             .unwrap();
         let target = lir.selected_target.clone();
         legalize_storage(OwnershipValidatedLirModule::validate(lir).unwrap(), &target).unwrap()
+    }
+
+    fn observed_fixture(
+        case: &str,
+    ) -> (
+        crate::lir::backend_legal::BackendLegalLirModule,
+        crate::lir::ids::LirFunctionId,
+    ) {
+        let lir = Linker::new()
+            .link(&format!("tests/fixtures/lir/{case}.loom"))
+            .unwrap();
+        let initializer = lir
+            .functions
+            .iter()
+            .find(|(_, function)| {
+                matches!(
+                    function.origin,
+                    crate::lir::function::FunctionOrigin::Source(_)
+                ) && function.abi_signature.params.is_empty()
+            })
+            .map(|(function, _)| function)
+            .unwrap();
+        let mut interpreter = Interpreter::new(&lir);
+        let initialized = interpreter.call(initializer, &[]).unwrap();
+        let RuntimeValue::Environment(environment) = initialized[0] else {
+            panic!("fixture initializer did not return a callable")
+        };
+        let RuntimeValue::Function(entry) = interpreter.heap.environments[environment].captures[0]
+        else {
+            panic!("fixture callable has no function reference")
+        };
+        let target = lir.selected_target.clone();
+        let legal =
+            legalize_storage(OwnershipValidatedLirModule::validate(lir).unwrap(), &target).unwrap();
+        (legal, entry)
+    }
+
+    #[test]
+    fn observed_and_unobserved_success_are_semantically_identical() {
+        let (ordinary_module, entry) = observed_fixture("native_division");
+        let (observed_module, observed_entry) = observed_fixture("native_division");
+        let (second_observed_module, second_observed_entry) = observed_fixture("native_division");
+        assert_eq!(entry, observed_entry);
+        assert_eq!(entry, second_observed_entry);
+        let ordinary = crate::codegen::native_jit::compile(ordinary_module).unwrap();
+        let observed = crate::codegen::native_jit::compile_observed(observed_module).unwrap();
+        let second_observed =
+            crate::codegen::native_jit::compile_observed(second_observed_module).unwrap();
+        let arguments = [NativeScalar::I64(20)];
+        let ordinary_outcome = ordinary.invoke(entry, &arguments).unwrap();
+        let mut session =
+            NativeObservedInvocationSession::prepare(&observed, entry, &arguments, 7, 32).unwrap();
+        assert_eq!(session.execute().unwrap(), &ordinary_outcome);
+        let report = session.finalize().unwrap();
+        assert_eq!(report.outcome, ordinary_outcome);
+        assert_eq!(report.after, ordinary.runtime_state());
+        assert!(!report.canonical_trace_bytes().is_empty());
+        let mut second_session =
+            NativeObservedInvocationSession::prepare(&second_observed, entry, &arguments, 99, 32)
+                .unwrap();
+        second_session.execute().unwrap();
+        let second_report = second_session.finalize().unwrap();
+        assert_eq!(
+            report.canonical_trace_bytes(),
+            second_report.canonical_trace_bytes()
+        );
+    }
+
+    #[test]
+    fn observed_and_unobserved_recoverable_failure_preserve_status_and_state() {
+        let (ordinary_module, entry) = observed_fixture("native_division_by_zero");
+        let (observed_module, observed_entry) = observed_fixture("native_division_by_zero");
+        assert_eq!(entry, observed_entry);
+        let ordinary = crate::codegen::native_jit::compile(ordinary_module).unwrap();
+        let observed = crate::codegen::native_jit::compile_observed(observed_module).unwrap();
+        let arguments = [NativeScalar::I64(7)];
+        let ordinary_outcome = ordinary.invoke(entry, &arguments).unwrap();
+        assert_eq!(
+            ordinary_outcome,
+            ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero)
+        );
+        let mut session =
+            NativeObservedInvocationSession::prepare(&observed, entry, &arguments, 11, 32).unwrap();
+        assert_eq!(session.execute().unwrap(), &ordinary_outcome);
+        let report = session.finalize().unwrap();
+        assert_eq!(report.outcome, ordinary_outcome);
+        assert_eq!(report.after, ordinary.runtime_state());
+        assert_eq!(report.after.current_recursion_depth, 0);
+    }
+
+    #[test]
+    fn observed_trace_overflow_fails_after_native_return() {
+        let (module, entry) = observed_fixture("native_division");
+        let artifact = crate::codegen::native_jit::compile_observed(module).unwrap();
+        let mut session = NativeObservedInvocationSession::prepare(
+            &artifact,
+            entry,
+            &[NativeScalar::I64(20)],
+            13,
+            1,
+        )
+        .unwrap();
+        assert!(matches!(
+            session.execute(),
+            Ok(ExecutionOutcome::Returned(_))
+        ));
+        assert!(matches!(
+            session.finalize(),
+            Err(crate::codegen::native_jit::NativeJitError::CleanupObservation(_))
+        ));
+        assert_eq!(artifact.runtime_state().current_recursion_depth, 0);
     }
 
     #[test]

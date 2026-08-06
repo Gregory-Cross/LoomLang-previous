@@ -15,6 +15,7 @@ mod emitter;
 mod managed_vector_map_kernel;
 #[cfg(feature = "heap-vector-pilot")]
 mod managed_vector_trace_kernel;
+mod observation;
 mod preflight;
 mod runtime;
 mod target;
@@ -108,6 +109,8 @@ pub enum NativeJitError {
     InvalidControlFlow(String),
     #[error("generated Cranelift cleanup/status validation failed: {0}")]
     NativeEmissionValidation(String),
+    #[error("native recoverable-cleanup observation failed: {0}")]
+    CleanupObservation(String),
     #[error("invalid native invocation: {0}")]
     InvalidInvocation(String),
     #[error("produced managed environment could not be adopted safely: {0}")]
@@ -126,5 +129,16 @@ pub type NativeJitResult<T> = Result<T, NativeJitError>;
 /// host. The selected target embedded in the artifact is checked against the
 /// actual Cranelift ISA before any declaration is emitted.
 pub fn compile(module: BackendLegalLirModule) -> NativeJitResult<JitArtifact> {
-    emitter::compile(ValidatedBackendLegalLirModule::validate(module)?)
+    emitter::compile(
+        ValidatedBackendLegalLirModule::validate(module)?,
+        observation::NativeObservationMode::Disabled,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn compile_observed(module: BackendLegalLirModule) -> NativeJitResult<JitArtifact> {
+    emitter::compile(
+        ValidatedBackendLegalLirModule::validate(module)?,
+        observation::NativeObservationMode::CleanupTrace,
+    )
 }

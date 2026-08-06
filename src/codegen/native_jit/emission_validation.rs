@@ -61,6 +61,7 @@ pub(super) enum NativeCleanupActionRealization {
     },
     ProofOnly {
         action_index: u16,
+        instructions: Box<[Inst]>,
     },
 }
 
@@ -447,9 +448,12 @@ pub(super) fn validate_function(
                     runtime += 1;
                     (*action_index, Some(*kind), Some(instructions.as_ref()))
                 }
-                NativeCleanupActionRealization::ProofOnly { action_index } => {
+                NativeCleanupActionRealization::ProofOnly {
+                    action_index,
+                    instructions,
+                } => {
                     proof += 1;
-                    (*action_index, None, None)
+                    (*action_index, None, Some(instructions.as_ref()))
                 }
             };
             if usize::from(index) != expected_index {
@@ -478,7 +482,7 @@ pub(super) fn validate_function(
             match runtime_instructions {
                 None => {}
                 Some(instructions) => {
-                    if instructions.is_empty() {
+                    if runtime_kind.is_some() && instructions.is_empty() {
                         return invalid("runtime cleanup action emitted no Cranelift instruction");
                     }
                     for instruction in instructions {

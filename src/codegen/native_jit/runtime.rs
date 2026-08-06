@@ -1,3 +1,4 @@
+use super::observation::NativeCleanupObserverContext;
 use crate::lir::backend_legal::{BackendLegalLirModule, RcPayloadLayout};
 #[cfg(test)]
 use crate::lir::ids::ClosureLayoutId;
@@ -135,6 +136,7 @@ pub(crate) struct NativeRuntimeContext {
     /// this first and expose offsets through the accessors below rather than
     /// duplicating Rust-layout assumptions in the emitter.
     recursion: UnsafeCell<NativeRecursionState>,
+    observer: UnsafeCell<Option<Box<NativeCleanupObserverContext>>>,
     descriptors: Box<[NativeRcDescriptor]>,
     state: UnsafeCell<NativeRuntimeState>,
     objects: UnsafeCell<HashMap<usize, ObjectRecord>>,
@@ -158,6 +160,7 @@ impl NativeRuntimeContext {
             .into_boxed_slice();
         Self {
             recursion: UnsafeCell::new(NativeRecursionState::default()),
+            observer: UnsafeCell::new(None),
             descriptors,
             state: UnsafeCell::new(NativeRuntimeState::default()),
             objects: UnsafeCell::new(HashMap::new()),
@@ -210,6 +213,22 @@ impl NativeRuntimeContext {
         unsafe {
             (*self.recursion.get()).limit = limit.unwrap_or(DEFAULT_NATIVE_RECURSION_LIMIT);
         };
+    }
+
+    pub(crate) fn begin_observation(
+        &self,
+        observer: Box<NativeCleanupObserverContext>,
+    ) -> Result<(), Box<NativeCleanupObserverContext>> {
+        let slot = unsafe { &mut *self.observer.get() };
+        if slot.is_some() {
+            return Err(observer);
+        }
+        *slot = Some(observer);
+        Ok(())
+    }
+
+    pub(crate) fn finish_observation(&self) -> Option<Box<NativeCleanupObserverContext>> {
+        unsafe { &mut *self.observer.get() }.take()
     }
 
     #[cfg(test)]
@@ -404,6 +423,29 @@ pub(crate) unsafe extern "C" fn allocate(
         invariant_failure();
     }
     unsafe { (&mut *runtime).allocate(descriptor) }
+}
+
+pub(crate) unsafe extern "C" fn observe_cleanup_event(
+    runtime: *mut NativeRuntimeContext,
+    tag: u32,
+    function: u32,
+    first: u32,
+    second: u32,
+    third: u32,
+) {
+    if runtime.is_null() {
+        return;
+    }
+    let observer = unsafe { &mut *(*runtime).observer.get() };
+    let Some(observer) = observer.as_deref_mut() else {
+        return;
+    };
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        observer.record_raw(tag, function, first, second, third);
+    }));
+    if outcome.is_err() {
+        observer.record_callback_panic();
+    }
 }
 
 /// Destroy an allocation that has not crossed the publication boundary.
@@ -680,6 +722,7 @@ mod tests {
     fn context(descriptors: Vec<NativeRcDescriptor>) -> Box<NativeRuntimeContext> {
         Box::new(NativeRuntimeContext {
             recursion: UnsafeCell::new(NativeRecursionState::default()),
+            observer: UnsafeCell::new(None),
             descriptors: descriptors.into_boxed_slice(),
             state: UnsafeCell::new(NativeRuntimeState::default()),
             objects: UnsafeCell::new(HashMap::new()),

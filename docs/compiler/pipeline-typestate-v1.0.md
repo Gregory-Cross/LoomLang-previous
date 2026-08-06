@@ -190,10 +190,17 @@ fatal invalid-sum structure before a general JIT function is defined. Its
 entity-based witness and immutable compiler-private report remain downstream of
 the AOT-neutral `BackendLegalLirModule`.
 
-This boundary does not prove that callbacks cannot unwind, cleanup callbacks
-execute successfully, runtime event order, native reference-count balance,
-concurrent invocation isolation, actual subprocess fatal behavior, or AOT
-object emission. P8A.2B owns the runtime-execution claims; P2B.3 remains
+P8A.2B1 additionally provides an optional compiler-private, invocation-local
+recoverable-execution proof. Observed Cranelift functions use a preallocated
+non-unwinding trace sink; a safe `Prepared -> Executed -> Finalized` session
+replays status, recursion, cleanup action ordering, runtime/proof-only
+dispositions, and the final runtime ledger against the sealed native-emission
+report. Ordinary JIT compilation remains unobserved and uses the same ABI and
+semantic artifact.
+
+This boundary still does not prove concurrent observed invocation isolation,
+actual subprocess fatal behavior, AOT object emission, or canonical pipeline
+integration. P8A.2B2 owns concurrency and fatal execution; P2B.3 remains
 deferred until that boundary is complete.
 P2B.3 must wait until P8A completes the backend contracts, so the canonical
 pipeline does not bless an incomplete downstream boundary.

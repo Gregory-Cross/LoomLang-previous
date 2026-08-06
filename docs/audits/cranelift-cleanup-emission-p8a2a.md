@@ -178,3 +178,12 @@ callback execution, runtime event order, native reference-count balance,
 concurrent invocation isolation, actual subprocess abort behavior, integration
 into `CompilerPipeline`, or AOT object emission. Those claims remain deferred
 to P8A.2B or their separately named milestones.
+
+## Later history: P8A.2B1
+
+P8A.2B1 adds an optional invocation-local observed JIT mode. Its fixed-capacity,
+non-unwinding callback trace is independently replayed against this checkpoint's
+sealed `NativeCleanupEmissionReport`, and observed/unobserved executions are
+required to preserve outcome, status, ordinary results, resource state, and
+recursion balance. Concurrent observation and actual fatal subprocess behavior
+remain deferred to P8A.2B2.
