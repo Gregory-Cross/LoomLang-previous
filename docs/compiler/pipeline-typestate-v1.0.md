@@ -32,6 +32,7 @@ focused pass tests and certified internal transactions need them.
 | `LowerableMonoCatModule` | consuming SSA lowering transaction | `LirModule` | Physical instructions and lowering-finalized hidden-environment storage |
 | `LirModule` | complete consuming logical validation | `OwnershipValidatedLirModule` | Structural, SSA, ABI, ownership, CFG, normal cleanup, and exceptional cleanup authority plus the exact immutable ownership report |
 | `OwnershipValidatedLirModule` | consuming storage legalization and cleanup validation | `BackendLegalLirModule` | Backend-neutral storage legality, explicit origins, ordered cleanup dispositions, collision-free status identities, and preserved terminal policy |
+| `BackendLegalLirModule` | Cranelift emission plus independent structural native validation | private `JitArtifact` payload with `NativeCleanupEmissionReport` | Exact generated native CFG, cleanup-pad/action, status, recursion, import-ABI, and fatal-terminal structure |
 
 Evidence-free validation proves absence; `EvidenceErasure::run` is the separate
 rewriting pass for artifacts that still contain resolvable static evidence.
@@ -183,9 +184,16 @@ binds ordered cleanup actions to exact backend-neutral resources, centralizes
 collision-free status identities, and seals both reports inside
 `BackendLegalLirModule`.
 
-`BackendLegalLirModule` does not yet prove Cranelift cleanup-pad realization,
-machine-call ABI realization, native callback safety, JIT executable
-correctness, or AOT object correctness. P8A.2 must prove native realization;
-P2B.3 remains deferred until that boundary is complete.
+P8A.2A now proves Cranelift cleanup-pad realization, status propagation,
+runtime-import ABI declaration structure, recursion balance structure, and
+fatal invalid-sum structure before a general JIT function is defined. Its
+entity-based witness and immutable compiler-private report remain downstream of
+the AOT-neutral `BackendLegalLirModule`.
+
+This boundary does not prove that callbacks cannot unwind, cleanup callbacks
+execute successfully, runtime event order, native reference-count balance,
+concurrent invocation isolation, actual subprocess fatal behavior, or AOT
+object emission. P8A.2B owns the runtime-execution claims; P2B.3 remains
+deferred until that boundary is complete.
 P2B.3 must wait until P8A completes the backend contracts, so the canonical
 pipeline does not bless an incomplete downstream boundary.

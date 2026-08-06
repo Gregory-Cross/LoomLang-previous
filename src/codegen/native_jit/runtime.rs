@@ -406,6 +406,25 @@ pub(crate) unsafe extern "C" fn allocate(
     unsafe { (&mut *runtime).allocate(descriptor) }
 }
 
+/// Destroy an allocation that has not crossed the publication boundary.
+/// This callback is intentionally infallible and has no status/result ABI.
+pub(crate) unsafe extern "C" fn destroy_unpublished(
+    runtime: *mut NativeRuntimeContext,
+    environment: *mut u8,
+) {
+    if runtime.is_null() || environment.is_null() {
+        invariant_failure();
+    }
+    let runtime = unsafe { &mut *runtime };
+    let record = unsafe { &mut *runtime.objects.get() }
+        .remove(&(environment as usize))
+        .unwrap_or_else(|| invariant_failure());
+    if record.state != ObjectState::AllocatedUnpublished {
+        invariant_failure();
+    }
+    unsafe { dealloc(record.base.as_ptr(), record.allocation) };
+}
+
 pub(crate) unsafe extern "C" fn publish(runtime: *mut NativeRuntimeContext, environment: *mut u8) {
     if runtime.is_null() || environment.is_null() {
         invariant_failure();

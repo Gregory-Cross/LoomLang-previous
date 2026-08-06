@@ -1,5 +1,5 @@
-use super::NativeJitResult;
 use super::abi;
+use super::{NativeJitError, NativeJitResult};
 use crate::lir::backend_legal::BackendLegalLirModule;
 use crate::lir::function::FunctionOrigin;
 use crate::lir::ids::{LirFunctionId, StaticDictionaryId, StaticEnvironmentId};
@@ -18,6 +18,7 @@ pub(crate) struct NativeDeclarations {
     pub(crate) exports: SecondaryMap<LirFunctionId, Option<FuncId>>,
     pub(crate) closure_invokers: SecondaryMap<LirFunctionId, Option<FuncId>>,
     pub(crate) rc_allocate: FuncId,
+    pub(crate) rc_destroy_unpublished: FuncId,
     pub(crate) rc_publish: FuncId,
     pub(crate) rc_retain: FuncId,
     pub(crate) rc_release: FuncId,
@@ -42,6 +43,11 @@ impl NativeDeclarations {
         let mut environment_signature = module.make_signature();
         environment_signature.params.push(AbiParam::new(pointer));
         environment_signature.params.push(AbiParam::new(pointer));
+        let rc_destroy_unpublished = module.declare_function(
+            "loom_rc_destroy_unpublished",
+            Linkage::Import,
+            &environment_signature,
+        )?;
         let rc_publish =
             module.declare_function("loom_rc_publish", Linkage::Import, &environment_signature)?;
         let rc_retain =
@@ -87,6 +93,7 @@ impl NativeDeclarations {
             exports: SecondaryMap::new(),
             closure_invokers: SecondaryMap::new(),
             rc_allocate,
+            rc_destroy_unpublished,
             rc_publish,
             rc_retain,
             rc_release,
@@ -164,7 +171,68 @@ impl NativeDeclarations {
             declarations.static_dictionaries[dictionary] =
                 Some(module.declare_data(&name, Linkage::Local, false, false)?);
         }
+        declarations.validate_runtime_abis(module)?;
         Ok(declarations)
+    }
+
+    fn validate_runtime_abis(&self, module: &impl Module) -> NativeJitResult<()> {
+        let pointer = module.target_config().pointer_type();
+        let mut allocate = module.make_signature();
+        allocate.params.push(AbiParam::new(pointer));
+        allocate.params.push(AbiParam::new(types::I32));
+        allocate.returns.push(AbiParam::new(pointer));
+        let mut environment = module.make_signature();
+        environment.params.push(AbiParam::new(pointer));
+        environment.params.push(AbiParam::new(pointer));
+        let mut field = module.make_signature();
+        field.params.push(AbiParam::new(pointer));
+        field.params.push(AbiParam::new(pointer));
+        field.params.push(AbiParam::new(types::I32));
+        field.params.push(AbiParam::new(pointer));
+        let mut abort = module.make_signature();
+        abort.params.push(AbiParam::new(pointer));
+        abort.params.push(AbiParam::new(types::I32));
+        abort.params.push(AbiParam::new(types::I32));
+
+        let expected = [
+            (self.rc_allocate, "loom_rc_allocate", &allocate),
+            (
+                self.rc_destroy_unpublished,
+                "loom_rc_destroy_unpublished",
+                &environment,
+            ),
+            (self.rc_publish, "loom_rc_publish", &environment),
+            (self.rc_retain, "loom_rc_retain", &environment),
+            (self.rc_release, "loom_rc_release", &environment),
+            (
+                self.rc_record_transfer_field,
+                "loom_rc_record_transfer_field",
+                &field,
+            ),
+            (
+                self.rc_record_release_field,
+                "loom_rc_record_release_field",
+                &field,
+            ),
+            (self.rc_record_invoke, "loom_rc_record_invoke", &environment),
+            (
+                self.abort_invalid_sum_tag,
+                "loom_abort_invalid_sum_tag",
+                &abort,
+            ),
+        ];
+        for (function, name, signature) in expected {
+            let declaration = module.declarations().get_function_decl(function);
+            if declaration.linkage != Linkage::Import
+                || declaration.name.as_deref() != Some(name)
+                || &declaration.signature != signature
+            {
+                return Err(NativeJitError::NativeEmissionValidation(format!(
+                    "runtime import {name} has the wrong linkage or selected-target ABI"
+                )));
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn define_static_data(

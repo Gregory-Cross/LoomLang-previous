@@ -79,6 +79,19 @@ fn lower(case: &str) -> Loom::lir::LirModule {
     Linker::new().link(&path).unwrap()
 }
 
+fn assert_stale_native_cleanup_authority_rejected(
+    module: Loom::lir::backend_legal::BackendLegalLirModule,
+) {
+    let error = match native_jit::compile(module) {
+        Ok(_) => panic!("post-sealing backend mutation must not compile"),
+        Err(error) => error,
+    };
+    assert!(
+        matches!(error, native_jit::NativeJitError::TargetMismatch(ref detail) if detail.contains("lacks exact cleanup/status authority")),
+        "unexpected stale-authority diagnostic: {error}"
+    );
+}
+
 fn lower_fixture(mut module: MonoCatModule, structures: StructureGraph) -> Loom::lir::LirModule {
     for definition in module.definitions.values() {
         if module
@@ -2693,12 +2706,7 @@ fn jit_call_static_uses_the_declaration_signature() {
     assert_eq!(actual_instruction, instruction);
     function.blocks[block].instructions.insert(0, instruction);
 
-    let artifact = native_jit::compile(legal).unwrap();
-    assert_eq!(artifact.audit(entry).unwrap().static_calls, 1);
-    assert_eq!(
-        artifact.invoke(entry, &[NativeScalar::I64(4)]).unwrap(),
-        ExecutionOutcome::Returned(vec![NativeScalar::I64(9)])
-    );
+    assert_stale_native_cleanup_authority_rejected(legal);
 }
 
 #[test]
@@ -4579,12 +4587,7 @@ fn jit_propagates_trap_status_through_call_static() {
     assert_eq!(instruction, actual);
     function.blocks[block].instructions.insert(0, instruction);
 
-    let artifact = native_jit::compile(legal).unwrap();
-    assert_eq!(artifact.audit(entry).unwrap().static_calls, 1);
-    assert_eq!(
-        artifact.invoke(entry, &[NativeScalar::I64(9)]).unwrap(),
-        ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero)
-    );
+    assert_stale_native_cleanup_authority_rejected(legal);
 }
 
 #[test]
@@ -4679,12 +4682,7 @@ fn jit_propagates_trap_status_through_recursive_call_static() {
         else_args: smallvec::smallvec![],
     });
     refresh_backend_provenance(&mut legal).unwrap();
-    let artifact = native_jit::compile(legal).unwrap();
-    assert_eq!(artifact.audit(entry).unwrap().static_calls, 1);
-    assert_eq!(
-        artifact.invoke(entry, &[NativeScalar::I64(4)]).unwrap(),
-        ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero)
-    );
+    assert_stale_native_cleanup_authority_rejected(legal);
 }
 
 #[test]
@@ -6888,8 +6886,8 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
     assert_eq!(audit.stack_dictionary_begins, 2);
     assert_eq!(audit.stack_dictionary_destructions, 2);
     assert_eq!(audit.stack_dictionary_ends, 2);
-    assert_eq!(audit.stack_dictionary_failure_cleanups, 3);
-    assert_eq!(audit.dictionary_field_releases, 5);
+    assert_eq!(audit.stack_dictionary_failure_cleanups, 1);
+    assert_eq!(audit.dictionary_field_releases, 3);
 }
 
 #[test]

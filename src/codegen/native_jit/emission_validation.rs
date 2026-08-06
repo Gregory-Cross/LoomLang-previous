@@ -1,0 +1,757 @@
+use super::{NativeJitError, NativeJitResult};
+use crate::lir::backend_legal::{
+    BackendCleanupActionBinding, BackendCleanupBinding, BackendCleanupDisposition,
+    BackendCleanupValidationReport, BackendFailureSite, BackendFunctionCleanupValidationReport,
+    BackendLegalFunction,
+};
+use crate::lir::ids::{BackendBlockId, BackendInstId, LirFunctionId};
+use crate::lir::status::BackendStatusIdentity;
+use cranelift_codegen::ir::{
+    Block, Function, Inst, InstructionData, Opcode, Type, Value, ValueDef, types,
+};
+use cranelift_entity::{EntityRef, SecondaryMap};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NativeSyntheticBlockOrigin {
+    EntryBody,
+    SuccessContinuation { instruction: BackendInstId },
+    CleanupPad,
+    SharedStatusExit,
+    RecursionLimit,
+    SwitchContinuation { block: BackendBlockId, arm: u16 },
+    FatalInvalidSumAbort { block: BackendBlockId },
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct NativeInstructionExpansion {
+    pub(super) native_instructions: Box<[Inst]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NativeFailureStatus {
+    Constant(BackendStatusIdentity),
+    DynamicCallStatus,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct NativeFailureExitWitness {
+    pub(super) backend_site: BackendFailureSite,
+    pub(super) status: NativeFailureStatus,
+    pub(super) status_value: Value,
+    pub(super) branch: Inst,
+    pub(super) failure_block: Block,
+    pub(super) cleanup_block: Option<Block>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NativeRuntimeCleanupCall {
+    ReleaseOwnedEnvironment,
+    DestroyRawEnvironment,
+    DestroyRawDictionary,
+    DestroyStackDictionaryField,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum NativeCleanupActionRealization {
+    Runtime {
+        action_index: u16,
+        kind: NativeRuntimeCleanupCall,
+        instructions: Box<[Inst]>,
+    },
+    ProofOnly {
+        action_index: u16,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct NativeCleanupPadWitness {
+    pub(super) block: Block,
+    pub(super) binding: BackendCleanupBinding,
+    pub(super) status_parameter: Value,
+    pub(super) dynamic_parameter_types: Box<[Type]>,
+    pub(super) actions: Box<[NativeCleanupActionRealization]>,
+    pub(super) final_jump: Inst,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NativeStatusWriteKind {
+    Success,
+    RecoverableFailure,
+    RecursionLimit,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct NativeStatusWriteWitness {
+    pub(super) kind: NativeStatusWriteKind,
+    pub(super) status: Value,
+    pub(super) store: Inst,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct NativeFatalExitWitness {
+    pub(super) backend_block: BackendBlockId,
+    pub(super) block: Block,
+    pub(super) abort_call: Inst,
+    pub(super) defensive_trap: Inst,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct NativeRecursionWitness {
+    pub(super) guard_block: Block,
+    pub(super) failure_block: Block,
+    pub(super) branch: Inst,
+    pub(super) status: Value,
+    pub(super) entry_cleanup_actions: u16,
+    pub(super) failure_cleanup_calls: Box<[Inst]>,
+    pub(super) committed_entry: bool,
+    pub(super) ordinary_leave_sites: Box<[Inst]>,
+    pub(super) shared_failure_leave: Option<Inst>,
+}
+
+pub(super) struct NativeEmissionWitness {
+    pub(super) function: LirFunctionId,
+    pub(super) backend_blocks: SecondaryMap<BackendBlockId, Option<Block>>,
+    pub(super) backend_instructions:
+        SecondaryMap<BackendInstId, Option<NativeInstructionExpansion>>,
+    pub(super) synthetic_blocks: Vec<(Block, NativeSyntheticBlockOrigin)>,
+    pub(super) failure_exits: Vec<NativeFailureExitWitness>,
+    pub(super) cleanup_pads: Vec<NativeCleanupPadWitness>,
+    pub(super) fatal_exits: Vec<NativeFatalExitWitness>,
+    pub(super) result_status_writes: Vec<NativeStatusWriteWitness>,
+    pub(super) ordinary_recursion_leaves: Vec<Inst>,
+    pub(super) recursion: Option<NativeRecursionWitness>,
+}
+
+impl NativeEmissionWitness {
+    pub(super) fn new(
+        function: LirFunctionId,
+        backend_blocks: SecondaryMap<BackendBlockId, Option<Block>>,
+    ) -> Self {
+        Self {
+            function,
+            backend_blocks,
+            backend_instructions: SecondaryMap::new(),
+            synthetic_blocks: Vec::new(),
+            failure_exits: Vec::new(),
+            cleanup_pads: Vec::new(),
+            fatal_exits: Vec::new(),
+            result_status_writes: Vec::new(),
+            ordinary_recursion_leaves: Vec::new(),
+            recursion: None,
+        }
+    }
+
+    pub(super) fn record_instruction_expansion(
+        &mut self,
+        instruction: BackendInstId,
+        first: usize,
+        end: usize,
+    ) {
+        self.backend_instructions[instruction] = Some(NativeInstructionExpansion {
+            native_instructions: (first..end).map(Inst::new).collect(),
+        });
+    }
+
+    pub(super) fn synthetic(&mut self, block: Block, origin: NativeSyntheticBlockOrigin) {
+        self.synthetic_blocks.push((block, origin));
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NativeFailureExitReport {
+    pub(crate) backend_site: BackendFailureSite,
+    pub(crate) status: BackendStatusIdentity,
+    pub(crate) cleanup_actions: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NativeCleanupPadReport {
+    pub(crate) actions: Box<[BackendCleanupActionBinding]>,
+    pub(crate) dynamic_parameter_types: Box<[String]>,
+    pub(crate) runtime_action_count: u16,
+    pub(crate) proof_only_action_count: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NativeFunctionCleanupEmissionReport {
+    pub(crate) function: LirFunctionId,
+    pub(crate) failure_exits: Box<[NativeFailureExitReport]>,
+    pub(crate) cleanup_pads: Box<[NativeCleanupPadReport]>,
+    pub(crate) recursion_guarded: bool,
+    pub(crate) fatal_exit_count: u16,
+    pub(crate) success_status_writes: u16,
+    pub(crate) failure_status_writes: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NativeCleanupEmissionReport {
+    pub(crate) functions: SecondaryMap<LirFunctionId, Option<NativeFunctionCleanupEmissionReport>>,
+}
+
+impl NativeCleanupEmissionReport {
+    pub(super) fn new() -> Self {
+        Self {
+            functions: SecondaryMap::new(),
+        }
+    }
+
+    pub(super) fn insert(
+        &mut self,
+        function: LirFunctionId,
+        report: NativeFunctionCleanupEmissionReport,
+    ) -> NativeJitResult<()> {
+        if self.functions[function].is_some() {
+            return Err(NativeJitError::NativeEmissionValidation(format!(
+                "duplicate native cleanup report for function {}",
+                function.as_u32()
+            )));
+        }
+        self.functions[function] = Some(report);
+        Ok(())
+    }
+
+    pub(super) fn validate_complete(
+        &self,
+        source: &crate::lir::backend_legal::BackendLegalLirModule,
+    ) -> NativeJitResult<()> {
+        for (function, _) in source.functions.iter() {
+            if self.functions[function].is_none() {
+                return Err(NativeJitError::NativeEmissionValidation(format!(
+                    "missing native cleanup report for function {}",
+                    function.as_u32()
+                )));
+            }
+        }
+        if self
+            .functions
+            .iter()
+            .any(|(function, report)| report.is_some() && source.functions.get(function).is_none())
+        {
+            return Err(NativeJitError::NativeEmissionValidation(
+                "native cleanup report names a nonexistent function".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn empty_function_report(
+    function: LirFunctionId,
+) -> NativeFunctionCleanupEmissionReport {
+    NativeFunctionCleanupEmissionReport {
+        function,
+        failure_exits: Box::new([]),
+        cleanup_pads: Box::new([]),
+        recursion_guarded: false,
+        fatal_exit_count: 0,
+        success_status_writes: 0,
+        failure_status_writes: 0,
+    }
+}
+
+pub(super) fn function_authority<'a>(
+    report: &'a BackendCleanupValidationReport,
+    function: LirFunctionId,
+) -> NativeJitResult<&'a BackendFunctionCleanupValidationReport> {
+    report
+        .functions
+        .get(function)
+        .and_then(Option::as_ref)
+        .ok_or_else(|| {
+            NativeJitError::NativeEmissionValidation(format!(
+                "missing backend cleanup authority for function {}",
+                function.as_u32()
+            ))
+        })
+}
+
+pub(super) fn validate_function(
+    native: &Function,
+    backend: &BackendLegalFunction,
+    authority: &BackendFunctionCleanupValidationReport,
+    witness: &NativeEmissionWitness,
+) -> NativeJitResult<NativeFunctionCleanupEmissionReport> {
+    if witness.function != authority.backend_function
+        || witness.function != authority.logical_function
+    {
+        return invalid("native witness has the wrong function identity");
+    }
+
+    let blocks: HashSet<_> = native.layout.blocks().collect();
+    let instruction_count = native.dfg.num_insts();
+    for (_, block) in witness.backend_blocks.iter() {
+        if block.is_some_and(|block| !blocks.contains(&block)) {
+            return invalid("backend block witness names a missing Cranelift block");
+        }
+    }
+    let mut synthetic = HashMap::new();
+    for (block, origin) in &witness.synthetic_blocks {
+        if !blocks.contains(block) {
+            return invalid("synthetic witness names a missing Cranelift block");
+        }
+        if synthetic.insert(*block, *origin).is_some() {
+            return invalid("Cranelift synthetic block has more than one origin");
+        }
+    }
+    for (_, expansion) in witness.backend_instructions.iter() {
+        let Some(expansion) = expansion else { continue };
+        if expansion.native_instructions.iter().any(|instruction| {
+            instruction.index() >= instruction_count
+                || native.layout.inst_block(*instruction).is_none()
+        }) {
+            return invalid("backend instruction expansion names a missing Cranelift instruction");
+        }
+    }
+
+    let mut expected = Vec::new();
+    for binding in &authority.recoverable_instructions {
+        for status in &binding.statuses {
+            expected.push((binding.backend_site, *status, binding.cleanup.as_ref()));
+        }
+    }
+    for binding in &authority.exceptional_terminals {
+        if let Some(status) = binding.status {
+            expected.push((binding.backend_site, status, binding.cleanup.as_ref()));
+        }
+    }
+    if witness.failure_exits.len() != expected.len() {
+        return invalid(format!(
+            "function {} native failure-exit count {} does not match backend authority {}: {:?}; backend instructions: {:?}",
+            witness.function.as_u32(),
+            witness.failure_exits.len(),
+            expected.len(),
+            expected
+                .iter()
+                .map(|(site, status, _)| (*site, *status))
+                .collect::<Vec<_>>(),
+            backend
+                .instructions
+                .iter()
+                .map(|(instruction, data)| (instruction, &data.operation))
+                .collect::<Vec<_>>()
+        ));
+    }
+    let mut reports = Vec::new();
+    let mut matched = vec![false; expected.len()];
+    for exit in &witness.failure_exits {
+        require_inst(native, exit.branch, "failure branch")?;
+        if !matches!(
+            native.dfg.insts[exit.branch].opcode(),
+            Opcode::Brif | Opcode::Jump
+        ) {
+            return invalid("native failure exit is not a branch or jump");
+        }
+        let destinations = native.dfg.insts[exit.branch]
+            .branch_destination(&native.dfg.jump_tables, &native.dfg.exception_tables);
+        let Some(destination) = destinations
+            .iter()
+            .find(|destination| destination.block(&native.dfg.value_lists) == exit.failure_block)
+        else {
+            return invalid("native failure branch does not reach its witnessed failure block");
+        };
+        if destination
+            .args(&native.dfg.value_lists)
+            .next()
+            .and_then(|argument| argument.as_value())
+            != Some(exit.status_value)
+        {
+            return invalid("native failure branch does not pass its exact status value first");
+        }
+        if !blocks.contains(&exit.failure_block)
+            || exit
+                .cleanup_block
+                .is_some_and(|block| !blocks.contains(&block))
+        {
+            return invalid("native failure exit names a missing block");
+        }
+        if native.dfg.value_type(exit.status_value) != types::I32 {
+            return invalid("native failure status is not I32");
+        }
+        let status = match exit.status {
+            NativeFailureStatus::Constant(identity) => {
+                validate_constant_status(native, exit.status_value, identity)?;
+                identity
+            }
+            NativeFailureStatus::DynamicCallStatus => {
+                let ValueDef::Result(instruction, _) = native.dfg.value_def(exit.status_value)
+                else {
+                    return invalid("dynamic call status is not produced by an instruction");
+                };
+                if native.dfg.insts[instruction].opcode() != Opcode::Load {
+                    return invalid("dynamic call status is not loaded from the result area");
+                }
+                BackendStatusIdentity::CallReturnedStatus
+            }
+        };
+        let Some((index, (_, _, cleanup))) =
+            expected
+                .iter()
+                .enumerate()
+                .find(|(index, (site, expected_status, _))| {
+                    !matched[*index] && *site == exit.backend_site && *expected_status == status
+                })
+        else {
+            return invalid("native failure exit has no exact backend authority");
+        };
+        matched[index] = true;
+        let expected_cleanup_block = cleanup.is_some();
+        if exit.cleanup_block.is_some() != expected_cleanup_block {
+            return invalid("native failure exit cleanup route disagrees with backend authority");
+        }
+        reports.push(NativeFailureExitReport {
+            backend_site: exit.backend_site,
+            status,
+            cleanup_actions: cleanup.map_or(0, |binding| binding.actions.len() as u16),
+        });
+    }
+    if matched.iter().any(|matched| !matched) {
+        return invalid("backend failure authority lacks a native realization");
+    }
+
+    let mut cleanup_reports = Vec::new();
+    let mut witnessed_bindings = Vec::new();
+    for pad in &witness.cleanup_pads {
+        if !blocks.contains(&pad.block) {
+            return invalid("cleanup pad names a missing block");
+        }
+        let params = native.dfg.block_params(pad.block);
+        if params.first().copied() != Some(pad.status_parameter)
+            || native.dfg.value_type(pad.status_parameter) != types::I32
+            || params.len() != pad.dynamic_parameter_types.len() + 1
+        {
+            return invalid("cleanup pad has a malformed status/operand schema");
+        }
+        for (parameter, expected_type) in params
+            .iter()
+            .skip(1)
+            .zip(pad.dynamic_parameter_types.iter())
+        {
+            if native.dfg.value_type(*parameter) != *expected_type {
+                return invalid("cleanup pad dynamic operand type mismatch");
+            }
+        }
+        if pad.actions.len() != pad.binding.actions.len() {
+            return invalid("cleanup pad action count does not match its exact binding");
+        }
+        let mut emitted_instructions = Vec::new();
+        let mut runtime = 0u16;
+        let mut proof = 0u16;
+        for (expected_index, realization) in pad.actions.iter().enumerate() {
+            let (index, runtime_kind, runtime_instructions) = match realization {
+                NativeCleanupActionRealization::Runtime {
+                    action_index,
+                    kind,
+                    instructions,
+                } => {
+                    runtime += 1;
+                    (*action_index, Some(*kind), Some(instructions.as_ref()))
+                }
+                NativeCleanupActionRealization::ProofOnly { action_index } => {
+                    proof += 1;
+                    (*action_index, None, None)
+                }
+            };
+            if usize::from(index) != expected_index {
+                return invalid("cleanup action witness order differs from backend authority");
+            }
+            let disposition = &pad.binding.actions[usize::from(index)].physical;
+            let expected_kind = match disposition {
+                BackendCleanupDisposition::EmittedRuntimeRelease { .. } => {
+                    Some(NativeRuntimeCleanupCall::ReleaseOwnedEnvironment)
+                }
+                BackendCleanupDisposition::EmittedRawEnvironmentDestruction { .. } => {
+                    Some(NativeRuntimeCleanupCall::DestroyRawEnvironment)
+                }
+                BackendCleanupDisposition::EmittedRawDictionaryDestruction { .. } => {
+                    Some(NativeRuntimeCleanupCall::DestroyRawDictionary)
+                }
+                BackendCleanupDisposition::EmittedStackDictionaryDestruction { .. } => {
+                    Some(NativeRuntimeCleanupCall::DestroyStackDictionaryField)
+                }
+                BackendCleanupDisposition::ValidatedStackEnvironmentLifetimeEnd { .. }
+                | BackendCleanupDisposition::ValidatedStackDictionaryLifetimeEnd { .. } => None,
+            };
+            if runtime_kind != expected_kind {
+                return invalid("cleanup action runtime kind disagrees with backend disposition");
+            }
+            match runtime_instructions {
+                None => {}
+                Some(instructions) => {
+                    if instructions.is_empty() {
+                        return invalid("runtime cleanup action emitted no Cranelift instruction");
+                    }
+                    for instruction in instructions {
+                        require_inst(native, *instruction, "cleanup action")?;
+                    }
+                    emitted_instructions.extend_from_slice(instructions);
+                }
+            }
+        }
+        require_inst(native, pad.final_jump, "cleanup propagation jump")?;
+        if native.dfg.insts[pad.final_jump].opcode() != Opcode::Jump {
+            return invalid("cleanup pad does not finish with an unconditional status jump");
+        }
+        emitted_instructions.push(pad.final_jump);
+        if native.layout.block_insts(pad.block).collect::<Vec<_>>() != emitted_instructions {
+            return invalid("cleanup pad contains an unwitnessed or interleaved instruction");
+        }
+        let InstructionData::Jump { destination, .. } = &native.dfg.insts[pad.final_jump] else {
+            return invalid("cleanup propagation is not structurally a jump");
+        };
+        let propagated = destination
+            .args(&native.dfg.value_lists)
+            .next()
+            .and_then(|argument| argument.as_value());
+        if propagated != Some(pad.status_parameter) {
+            return invalid("cleanup pad does not propagate its original status unchanged");
+        }
+        witnessed_bindings.push(pad.binding.clone());
+        cleanup_reports.push(NativeCleanupPadReport {
+            actions: pad.binding.actions.clone(),
+            dynamic_parameter_types: pad
+                .dynamic_parameter_types
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+            runtime_action_count: runtime,
+            proof_only_action_count: proof,
+        });
+    }
+    for (_, _, cleanup) in expected {
+        if let Some(cleanup) = cleanup
+            && !witnessed_bindings.iter().any(|binding| binding == cleanup)
+        {
+            return invalid("nonempty backend cleanup binding has no native cleanup pad");
+        }
+    }
+
+    for status_write in &witness.result_status_writes {
+        require_inst(native, status_write.store, "result status store")?;
+        if native.dfg.insts[status_write.store].opcode() != Opcode::Store
+            || native.dfg.value_type(status_write.status) != types::I32
+        {
+            return invalid("result status write is not one exact I32 store");
+        }
+        if status_write.kind == NativeStatusWriteKind::Success {
+            validate_constant_status(native, status_write.status, BackendStatusIdentity::Success)?;
+        }
+    }
+
+    for fatal in &witness.fatal_exits {
+        if !authority.exceptional_terminals.iter().any(|binding| {
+            binding.process_fatal
+                && binding.status.is_none()
+                && binding.cleanup.is_none()
+                && matches!(
+                    binding.backend_site,
+                    BackendFailureSite::Terminal { block }
+                        if block == fatal.backend_block
+                )
+        }) {
+            return invalid("fatal invalid-sum exit lacks exact backend authority");
+        }
+        require_inst(native, fatal.abort_call, "fatal abort call")?;
+        require_inst(native, fatal.defensive_trap, "fatal defensive trap")?;
+        if native.dfg.insts[fatal.abort_call].opcode() != Opcode::Call
+            || native.dfg.insts[fatal.defensive_trap].opcode() != Opcode::Trap
+            || native.layout.inst_block(fatal.abort_call) != Some(fatal.block)
+            || native.layout.inst_block(fatal.defensive_trap) != Some(fatal.block)
+            || native.layout.next_inst(fatal.abort_call) != Some(fatal.defensive_trap)
+        {
+            return invalid("fatal invalid-sum exit is not call followed by defensive trap");
+        }
+    }
+    if witness.fatal_exits.len()
+        != authority
+            .exceptional_terminals
+            .iter()
+            .filter(|binding| binding.process_fatal)
+            .count()
+    {
+        return invalid("native fatal-exit count disagrees with backend authority");
+    }
+
+    if let Some(recursion) = &witness.recursion {
+        if !blocks.contains(&recursion.guard_block) || !blocks.contains(&recursion.failure_block) {
+            return invalid("recursion witness names a missing guard or failure block");
+        }
+        require_inst(native, recursion.branch, "recursion guard branch")?;
+        if native.layout.inst_block(recursion.branch) != Some(recursion.guard_block)
+            || native.dfg.insts[recursion.branch].opcode() != Opcode::Brif
+        {
+            return invalid("recursion guard is not one branch in its witnessed block");
+        }
+        validate_constant_status(
+            native,
+            recursion.status,
+            BackendStatusIdentity::RecursionLimit,
+        )?;
+        if recursion.failure_cleanup_calls.len() != usize::from(recursion.entry_cleanup_actions) {
+            return invalid("recursion failure cleanup does not match entry authority");
+        }
+        if !recursion.committed_entry && !recursion.ordinary_leave_sites.is_empty() {
+            return invalid("recursion leave exists without a committed guard entry");
+        }
+        for instruction in recursion
+            .failure_cleanup_calls
+            .iter()
+            .chain(recursion.ordinary_leave_sites.iter())
+            .chain(recursion.shared_failure_leave.iter())
+        {
+            require_inst(native, *instruction, "recursion balance instruction")?;
+        }
+    }
+
+    let success_status_writes = witness
+        .result_status_writes
+        .iter()
+        .filter(|write| write.kind == NativeStatusWriteKind::Success)
+        .count() as u16;
+    let failure_status_writes = witness
+        .result_status_writes
+        .iter()
+        .filter(|write| write.kind != NativeStatusWriteKind::Success)
+        .count() as u16;
+    Ok(NativeFunctionCleanupEmissionReport {
+        function: witness.function,
+        failure_exits: reports.into_boxed_slice(),
+        cleanup_pads: cleanup_reports.into_boxed_slice(),
+        recursion_guarded: witness.recursion.is_some(),
+        fatal_exit_count: witness.fatal_exits.len() as u16,
+        success_status_writes,
+        failure_status_writes,
+    })
+}
+
+fn validate_constant_status(
+    function: &Function,
+    value: Value,
+    identity: BackendStatusIdentity,
+) -> NativeJitResult<()> {
+    let expected = identity
+        .encode()
+        .map_err(|error| NativeJitError::NativeEmissionValidation(error.to_string()))?;
+    validate_constant_status_value(function, value, expected, &mut HashSet::new())
+}
+
+fn validate_constant_status_value(
+    function: &Function,
+    value: Value,
+    expected: i32,
+    visited: &mut HashSet<Value>,
+) -> NativeJitResult<()> {
+    if !visited.insert(value) {
+        return invalid("constant status value has a cyclic Cranelift union");
+    }
+    let instruction = match function.dfg.value_def(value) {
+        ValueDef::Result(instruction, 0) => instruction,
+        ValueDef::Union(left, right) => {
+            let mut left_path = visited.clone();
+            let mut right_path = visited.clone();
+            validate_constant_status_value(function, left, expected, &mut left_path)?;
+            return validate_constant_status_value(function, right, expected, &mut right_path);
+        }
+        _ => return invalid("constant status is not an instruction result or exact union"),
+    };
+    let InstructionData::UnaryImm {
+        opcode: Opcode::Iconst,
+        imm,
+    } = function.dfg.insts[instruction]
+    else {
+        return invalid("constant status is not produced by iconst");
+    };
+    if imm.bits() != i64::from(expected) {
+        return invalid("constant status encoding disagrees with centralized identity");
+    }
+    Ok(())
+}
+
+fn require_inst(function: &Function, instruction: Inst, role: &str) -> NativeJitResult<()> {
+    if instruction.index() >= function.dfg.num_insts()
+        || function.layout.inst_block(instruction).is_none()
+    {
+        return invalid(format!("{role} names a missing Cranelift instruction"));
+    }
+    Ok(())
+}
+
+fn invalid<T>(message: impl Into<String>) -> NativeJitResult<T> {
+    Err(NativeJitError::NativeEmissionValidation(message.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn production_source() -> &'static str {
+        include_str!("emission_validation.rs")
+            .split_once("#[cfg(test)]")
+            .expect("test module must remain separated from production validation")
+            .0
+    }
+
+    #[test]
+    fn report_has_no_default_or_deserialize_construction_surface() {
+        let source = production_source();
+        assert!(!source.contains("impl Default for NativeCleanupEmissionReport"));
+        assert!(!source.contains("Deserialize"));
+        assert!(!source.contains("pub fn from_parts"));
+    }
+
+    #[test]
+    fn validation_is_entity_based_and_never_parses_cranelift_text() {
+        let source = production_source();
+        assert!(!source.contains("display().to_string"));
+        assert!(!source.contains("parse::<"));
+        assert!(source.contains("native.layout.blocks()"));
+        assert!(source.contains("native.dfg.insts"));
+    }
+
+    #[test]
+    fn native_architecture_consumes_exact_authority_before_definition() {
+        let emitter = include_str!("emitter.rs");
+        let validation = include_str!("emission_validation.rs");
+        let artifact = include_str!("artifact.rs");
+        assert!(emitter.contains("source.cleanup_validation_report()"));
+        assert!(!emitter.contains("dictionary_cleanup_failure_target"));
+        assert!(emitter.contains("validate_function("));
+        assert!(
+            emitter.find("validate_function(").unwrap()
+                < emitter.find("module.define_function(declared").unwrap()
+        );
+        assert!(validation.contains("BackendCleanupValidationReport"));
+        assert!(artifact.contains("cleanup_emission_report: NativeCleanupEmissionReport"));
+        assert!(artifact.contains("cleanup_emission_report,"));
+    }
+
+    #[test]
+    fn native_status_authority_is_centralized_and_backend_neutral() {
+        let emitter = include_str!("emitter.rs");
+        let abi = include_str!("abi.rs");
+        let runtime = include_str!("runtime.rs");
+        let backend = include_str!("../../lir/backend_legal.rs")
+            .split_once("#[cfg(test)]")
+            .expect("backend architecture tests must remain separated from production")
+            .0;
+        assert!(emitter.contains("BackendStatusIdentity"));
+        assert!(abi.contains("pub(crate) use crate::lir::status::"));
+        assert!(!emitter.contains("const STATUS_"));
+        assert!(!runtime.contains("const STATUS_"));
+        assert!(!backend.contains("cranelift_codegen::"));
+        assert!(!backend.contains("cranelift_jit::"));
+    }
+
+    #[test]
+    fn native_report_rejects_duplicate_function_publication() {
+        let function = LirFunctionId::new(0);
+        let mut report = NativeCleanupEmissionReport::new();
+        report
+            .insert(function, empty_function_report(function))
+            .unwrap();
+        let error = report
+            .insert(function, empty_function_report(function))
+            .unwrap_err();
+        assert!(matches!(error, NativeJitError::NativeEmissionValidation(_)));
+    }
+}

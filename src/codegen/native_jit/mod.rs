@@ -9,6 +9,7 @@ mod abi;
 mod aligned_buffer;
 mod artifact;
 mod declarations;
+mod emission_validation;
 mod emitter;
 #[cfg(feature = "heap-vector-pilot")]
 mod managed_vector_map_kernel;
@@ -105,6 +106,8 @@ pub enum NativeJitError {
     MissingValue(String),
     #[error("invalid backend-legal control flow: {0}")]
     InvalidControlFlow(String),
+    #[error("generated Cranelift cleanup/status validation failed: {0}")]
+    NativeEmissionValidation(String),
     #[error("invalid native invocation: {0}")]
     InvalidInvocation(String),
     #[error("produced managed environment could not be adopted safely: {0}")]

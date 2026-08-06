@@ -116,6 +116,23 @@ P8A.1 does not prove Cranelift cleanup CFG realization, machine-call ABI
 realization, native callback safety, JIT executable correctness, or AOT object
 correctness.
 
+## Later history: P8A.2A
+
+P8A.2A consumes this backend-neutral authority during Cranelift emission. It
+builds an exact entity-based witness, independently validates the completed
+Cranelift `Function` before definition, and seals an immutable native
+cleanup-emission report into the JIT artifact. That later validation checks the
+actual cleanup-pad schema, runtime action ordering, status propagation,
+recursion balance, and fatal-terminal structure without adding Cranelift types
+or machine addresses to `BackendLegalLirModule`.
+
+Executable validation also corrected two P8A.1 report-production details:
+failure classification now follows the emitted backend operation, so immortal
+static environments have no OOM exit, and signed remainder publishes only its
+zero-divisor exit under Loom's exact `MIN % -1 == 0` contract. These are narrow
+authority corrections rather than changes to cleanup ordering or failure
+atomicity.
+
 ## Crucibles and validation
 
 Focused coverage includes status injectivity/overflow, retained logical and

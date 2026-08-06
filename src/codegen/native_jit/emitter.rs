@@ -1,26 +1,33 @@
 use super::abi::{self, NativeValueBundle};
 use super::artifact::{JitArtifact, NativeExport, NativeFunctionAudit};
 use super::declarations::NativeDeclarations;
+use super::emission_validation::{
+    NativeCleanupActionRealization, NativeCleanupEmissionReport, NativeCleanupPadWitness,
+    NativeEmissionWitness, NativeFailureExitWitness, NativeFailureStatus, NativeFatalExitWitness,
+    NativeFunctionCleanupEmissionReport, NativeRecursionWitness, NativeRuntimeCleanupCall,
+    NativeStatusWriteKind, NativeStatusWriteWitness, NativeSyntheticBlockOrigin,
+};
 use super::runtime::{self, NativeRuntimeContext};
 use super::target;
 use super::{NativeJitError, NativeJitResult};
 use crate::lir::backend_legal::{
-    BackendCleanupAction, BackendInstruction, BackendLegalFunction, BackendLegalLirModule,
-    BackendTerminator, BackendValueKind, CleanupBinding, FlatMemoryPlan,
+    BackendCleanupAction, BackendCleanupBinding, BackendCleanupDisposition,
+    BackendExceptionalBinding, BackendFailureBinding, BackendFailureSite, BackendInstruction,
+    BackendLegalFunction, BackendLegalLirModule, BackendTerminator, BackendValueKind,
+    FlatMemoryPlan,
 };
 use crate::lir::function::{FunctionOrigin, NativeEnvironmentOrigin};
 use crate::lir::ids::{
-    BackendBlockId, BackendValueId, CleanupPlanId, LirFunctionId, StackDictionarySlot,
-    StackEnvironmentSlot,
+    BackendBlockId, BackendValueId, LirFunctionId, StackDictionarySlot, StackEnvironmentSlot,
 };
 use crate::lir::inst::IntCondition;
 use crate::lir::types::{AbiParameterRole, LirType};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
-    Block, BlockArg, FuncRef, Function, InstBuilder, MemFlagsData, SigRef, StackSlot,
+    Block, BlockArg, FuncRef, Function, Inst, InstBuilder, MemFlagsData, SigRef, StackSlot,
     StackSlotData, StackSlotKind, TrapCode, UserFuncName, Value, types,
 };
-use cranelift_entity::SecondaryMap;
+use cranelift_entity::{EntityRef, SecondaryMap};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Module, default_libcall_names};
@@ -52,24 +59,39 @@ struct NativeFrameState {
     environment_slots: SecondaryMap<StackEnvironmentSlot, Option<StackSlot>>,
     active_stack_environments: SmallVec<[StackEnvironmentSlot; 4]>,
     dictionary_slots: SecondaryMap<StackDictionarySlot, Option<StackSlot>>,
-    dictionary_cleanup:
-        SecondaryMap<StackDictionarySlot, Option<crate::lir::ids::DictionaryCleanupPlanId>>,
     active_stack_dictionaries: SmallVec<[StackDictionarySlot; 4]>,
     destroyed_stack_dictionaries: SmallVec<[StackDictionarySlot; 4]>,
 }
 
-struct DictionaryFailurePad {
+#[derive(Clone)]
+enum NativeCleanupActionPlan {
+    ReleaseOwnedEnvironment {
+        parameter: usize,
+    },
+    DestroyRawEnvironment {
+        parameter: usize,
+    },
+    DestroyRawDictionary {
+        parameter: usize,
+    },
+    DestroyStackDictionary {
+        slot: StackDictionarySlot,
+        cleanup: crate::lir::ids::DictionaryCleanupPlanId,
+    },
+    EndStackEnvironmentLifetime,
+    EndStackDictionaryLifetime,
+}
+
+struct NativeCleanupPad {
     block: Block,
-    dictionaries: Vec<(Value, crate::lir::ids::DictionaryCleanupPlanId)>,
-    downstream: Block,
-    downstream_arguments: SmallVec<[BlockArg; 6]>,
+    binding: BackendCleanupBinding,
+    dynamic_parameter_types: Box<[cranelift_codegen::ir::Type]>,
+    actions: Box<[NativeCleanupActionPlan]>,
 }
 
 #[derive(Default)]
 struct CleanupLandingPads {
-    by_plan: HashMap<CleanupPlanId, Block>,
-    ordered: Vec<(CleanupPlanId, Block)>,
-    dictionary: Vec<DictionaryFailurePad>,
+    ordered: Vec<NativeCleanupPad>,
 }
 
 impl CleanupLandingPads {
@@ -78,49 +100,42 @@ impl CleanupLandingPads {
         builder: &mut FunctionBuilder<'_>,
         function: &BackendLegalFunction,
         values: &NativeValueState,
-        binding: Option<&CleanupBinding>,
+        binding: Option<&BackendCleanupBinding>,
         trap_exit: Block,
         status: Value,
     ) -> NativeJitResult<(Block, SmallVec<[BlockArg; 6]>)> {
         let Some(binding) = binding else {
             return Ok((trap_exit, smallvec::smallvec![BlockArg::Value(status)]));
         };
-        let plan = &function.provenance_dataflow.cleanup_plans[binding.plan];
-        if plan.actions.len() != binding.operands.len() {
-            return Err(NativeJitError::InvalidControlFlow(format!(
-                "cleanup plan {} has {} actions for {} operands",
-                binding.plan.as_u32(),
-                plan.actions.len(),
-                binding.operands.len()
-            )));
-        }
-        let environments = binding
-            .operands
+        let (dynamic_arguments, actions) = resolve_cleanup_actions(function, values, binding)?;
+        let parameter_types: Box<[_]> = dynamic_arguments
             .iter()
-            .map(|operand| {
-                native_environment_component(function, values, *operand)?.ok_or_else(|| {
-                    NativeJitError::InvalidControlFlow(format!(
-                        "cleanup operand {} has no native environment component",
-                        operand.as_u32()
-                    ))
-                })
-            })
-            .collect::<NativeJitResult<Vec<_>>>()?;
-        let block = if let Some(block) = self.by_plan.get(&binding.plan).copied() {
-            block
+            .map(|value| builder.func.dfg.value_type(*value))
+            .collect();
+        let block = if let Some(pad) = self.ordered.iter().find(|pad| pad.binding == *binding) {
+            if pad.dynamic_parameter_types != parameter_types {
+                return Err(NativeJitError::NativeEmissionValidation(
+                    "shared cleanup binding changed its native operand schema".into(),
+                ));
+            }
+            pad.block
         } else {
             let block = builder.create_block();
             builder.set_cold_block(block);
             builder.append_block_param(block, types::I32);
-            for environment in &environments {
-                builder.append_block_param(block, builder.func.dfg.value_type(*environment));
+            for ty in parameter_types.iter().copied() {
+                builder.append_block_param(block, ty);
             }
-            self.by_plan.insert(binding.plan, block);
-            self.ordered.push((binding.plan, block));
+            self.ordered.push(NativeCleanupPad {
+                block,
+                binding: binding.clone(),
+                dynamic_parameter_types: parameter_types,
+                actions: actions.into_boxed_slice(),
+            });
             block
         };
         let mut arguments = smallvec::smallvec![BlockArg::Value(status)];
-        arguments.extend(environments.into_iter().map(BlockArg::Value));
+        arguments.extend(dynamic_arguments.into_iter().map(BlockArg::Value));
         Ok((block, arguments))
     }
 
@@ -132,69 +147,212 @@ impl CleanupLandingPads {
         declarations: &NativeDeclarations,
         runtime_context: Value,
         trap_exit: Block,
-        function: &BackendLegalFunction,
+        _function: &BackendLegalFunction,
+        frame: &NativeFrameState,
         audit: &mut NativeFunctionAudit,
+        witness: &mut NativeEmissionWitness,
     ) -> NativeJitResult<()> {
-        if self.ordered.is_empty() && self.dictionary.is_empty() {
+        if self.ordered.is_empty() {
             return Ok(());
         }
         let release = module.declare_func_in_func(declarations.rc_release, builder.func);
+        let destroy_unpublished =
+            module.declare_func_in_func(declarations.rc_destroy_unpublished, builder.func);
         let pointer = module.target_config().pointer_type();
-        for pad in &self.dictionary {
+        for pad in &self.ordered {
+            witness.synthetic(pad.block, NativeSyntheticBlockOrigin::CleanupPad);
             builder.switch_to_block(pad.block);
-            for (dictionary, cleanup) in &pad.dictionaries {
-                let plan = source
-                    .dictionary_cleanup_plans
-                    .entries
-                    .get(*cleanup)
-                    .ok_or_else(|| {
-                        NativeJitError::MissingDeclaration("stack dictionary cleanup plan".into())
-                    })?;
-                for action in plan.actions.iter() {
-                    let offset = match action {
-                        crate::compiler::dictionary::DictionaryCleanupAction::ReleaseOwnedMethodEnvironment { offset, .. }
-                        | crate::compiler::dictionary::DictionaryCleanupAction::ReleaseOwnedValueField { offset, .. } => *offset,
-                    };
-                    let child = builder.ins().load(
-                        pointer,
-                        MemFlagsData::trusted(),
-                        *dictionary,
-                        offset as i32,
-                    );
-                    builder.ins().call(release, &[runtime_context, child]);
-                    audit.dictionary_field_releases += 1;
-                }
-                audit.stack_dictionary_failure_cleanups += 1;
-            }
-            builder
-                .ins()
-                .jump(pad.downstream, &pad.downstream_arguments);
-            audit.cold_cleanup_blocks += 1;
-        }
-        for (plan_id, block) in &self.ordered {
-            builder.switch_to_block(*block);
-            let parameters = builder.block_params(*block).to_vec();
+            let parameters = builder.block_params(pad.block).to_vec();
             let status = parameters[0];
-            let plan = &function.provenance_dataflow.cleanup_plans[*plan_id];
             audit.max_cleanup_operands = audit
                 .max_cleanup_operands
                 .max(parameters.len().saturating_sub(1));
             audit.cold_cleanup_blocks += 1;
-            for (action, environment) in plan.actions.iter().zip(parameters.iter().skip(1)) {
-                match action {
-                    BackendCleanupAction::ReleaseOwnedEnvironment => {
+            let mut realizations = Vec::with_capacity(pad.actions.len());
+            for (index, action) in pad.actions.iter().enumerate() {
+                let before = builder.func.dfg.num_insts();
+                let realization = match action {
+                    NativeCleanupActionPlan::ReleaseOwnedEnvironment { parameter } => {
                         builder
                             .ins()
-                            .call(release, &[runtime_context, *environment]);
+                            .call(release, &[runtime_context, parameters[*parameter + 1]]);
                         audit.cleanup_releases += 1;
+                        NativeRuntimeCleanupCall::ReleaseOwnedEnvironment
                     }
-                }
+                    NativeCleanupActionPlan::DestroyRawEnvironment { parameter } => {
+                        builder.ins().call(
+                            destroy_unpublished,
+                            &[runtime_context, parameters[*parameter + 1]],
+                        );
+                        NativeRuntimeCleanupCall::DestroyRawEnvironment
+                    }
+                    NativeCleanupActionPlan::DestroyRawDictionary { parameter } => {
+                        builder.ins().call(
+                            destroy_unpublished,
+                            &[runtime_context, parameters[*parameter + 1]],
+                        );
+                        NativeRuntimeCleanupCall::DestroyRawDictionary
+                    }
+                    NativeCleanupActionPlan::DestroyStackDictionary { slot, cleanup } => {
+                        let stack_slot = frame.dictionary_slots[*slot].ok_or_else(|| {
+                            NativeJitError::MissingDeclaration(format!(
+                                "fixed stack dictionary slot {}",
+                                slot.as_u32()
+                            ))
+                        })?;
+                        let dictionary = builder.ins().stack_addr(pointer, stack_slot, 0);
+                        emit_dictionary_contents_cleanup(
+                            source,
+                            builder,
+                            release,
+                            runtime_context,
+                            dictionary,
+                            *cleanup,
+                            audit,
+                        )?;
+                        audit.stack_dictionary_failure_cleanups += 1;
+                        NativeRuntimeCleanupCall::DestroyStackDictionaryField
+                    }
+                    NativeCleanupActionPlan::EndStackEnvironmentLifetime
+                    | NativeCleanupActionPlan::EndStackDictionaryLifetime => {
+                        realizations.push(NativeCleanupActionRealization::ProofOnly {
+                            action_index: index as u16,
+                        });
+                        continue;
+                    }
+                };
+                let end = builder.func.dfg.num_insts();
+                realizations.push(NativeCleanupActionRealization::Runtime {
+                    action_index: index as u16,
+                    kind: realization,
+                    instructions: (before..end).map(Inst::new).collect(),
+                });
             }
-            builder.ins().jump(trap_exit, &[BlockArg::Value(status)]);
+            let final_jump = builder.ins().jump(trap_exit, &[BlockArg::Value(status)]);
             audit.cleanup_landing_pads += 1;
+            witness.cleanup_pads.push(NativeCleanupPadWitness {
+                block: pad.block,
+                binding: pad.binding.clone(),
+                status_parameter: status,
+                dynamic_parameter_types: pad.dynamic_parameter_types.clone(),
+                actions: realizations.into_boxed_slice(),
+                final_jump,
+            });
         }
         Ok(())
     }
+}
+
+fn resolve_cleanup_actions(
+    function: &BackendLegalFunction,
+    values: &NativeValueState,
+    binding: &BackendCleanupBinding,
+) -> NativeJitResult<(Vec<Value>, Vec<NativeCleanupActionPlan>)> {
+    let mut arguments = Vec::new();
+    let mut actions = Vec::with_capacity(binding.actions.len());
+    for action in binding.actions.iter() {
+        let plan = match &action.physical {
+            BackendCleanupDisposition::EmittedRuntimeRelease { operand, .. } => {
+                let environment = native_environment_component(function, values, *operand)?
+                    .ok_or_else(|| {
+                        NativeJitError::NativeEmissionValidation(format!(
+                            "release operand {} has no native environment component",
+                            operand.as_u32()
+                        ))
+                    })?;
+                let parameter = arguments.len();
+                arguments.push(environment);
+                NativeCleanupActionPlan::ReleaseOwnedEnvironment { parameter }
+            }
+            BackendCleanupDisposition::EmittedRawEnvironmentDestruction { .. } => {
+                let mut candidates = Vec::new();
+                for (value, state) in values.environment_states.iter() {
+                    if matches!(state, Some(NativeEnvironmentState::RawHeap))
+                        && let Some(environment) =
+                            native_environment_component(function, values, value)?
+                    {
+                        candidates.push(environment);
+                    }
+                }
+                let [environment] = candidates.as_slice() else {
+                    return Err(NativeJitError::NativeEmissionValidation(
+                        "raw-environment cleanup does not resolve to exactly one live raw value"
+                            .into(),
+                    ));
+                };
+                let parameter = arguments.len();
+                arguments.push(*environment);
+                NativeCleanupActionPlan::DestroyRawEnvironment { parameter }
+            }
+            BackendCleanupDisposition::EmittedRawDictionaryDestruction {
+                backend_allocation,
+                ..
+            } => {
+                let raw = function
+                    .instructions
+                    .get(*backend_allocation)
+                    .and_then(|instruction| instruction.results.first())
+                    .copied()
+                    .ok_or_else(|| {
+                        NativeJitError::NativeEmissionValidation(
+                            "raw-dictionary cleanup allocation has no backend result".into(),
+                        )
+                    })?;
+                let parameter = arguments.len();
+                arguments.push(scalar(values, raw)?);
+                NativeCleanupActionPlan::DestroyRawDictionary { parameter }
+            }
+            BackendCleanupDisposition::EmittedStackDictionaryDestruction { slot, cleanup } => {
+                NativeCleanupActionPlan::DestroyStackDictionary {
+                    slot: *slot,
+                    cleanup: *cleanup,
+                }
+            }
+            BackendCleanupDisposition::ValidatedStackEnvironmentLifetimeEnd { .. } => {
+                NativeCleanupActionPlan::EndStackEnvironmentLifetime
+            }
+            BackendCleanupDisposition::ValidatedStackDictionaryLifetimeEnd { .. } => {
+                NativeCleanupActionPlan::EndStackDictionaryLifetime
+            }
+        };
+        actions.push(plan);
+    }
+    Ok((arguments, actions))
+}
+
+fn emit_dictionary_contents_cleanup(
+    source: &BackendLegalLirModule,
+    builder: &mut FunctionBuilder<'_>,
+    release: FuncRef,
+    runtime_context: Value,
+    dictionary: Value,
+    cleanup: crate::lir::ids::DictionaryCleanupPlanId,
+    audit: &mut NativeFunctionAudit,
+) -> NativeJitResult<()> {
+    let plan = source
+        .dictionary_cleanup_plans
+        .entries
+        .get(cleanup)
+        .ok_or_else(|| NativeJitError::MissingDeclaration("dictionary cleanup plan".into()))?;
+    let pointer = builder.func.dfg.value_type(dictionary);
+    for action in plan.actions.iter() {
+        let offset = match action {
+            crate::compiler::dictionary::DictionaryCleanupAction::ReleaseOwnedMethodEnvironment {
+                offset,
+                ..
+            }
+            | crate::compiler::dictionary::DictionaryCleanupAction::ReleaseOwnedValueField {
+                offset,
+                ..
+            } => *offset,
+        };
+        let child = builder
+            .ins()
+            .load(pointer, MemFlagsData::trusted(), dictionary, offset as i32);
+        builder.ins().call(release, &[runtime_context, child]);
+        audit.dictionary_field_releases += 1;
+    }
+    Ok(())
 }
 
 impl NativeValueState {
@@ -307,6 +465,10 @@ pub(crate) fn compile(
     let isa = target::host_isa(&source.selected_target)?.into_isa();
     let mut jit_builder = JITBuilder::with_isa(isa, default_libcall_names());
     jit_builder.symbol("loom_rc_allocate", runtime::allocate as *const u8);
+    jit_builder.symbol(
+        "loom_rc_destroy_unpublished",
+        runtime::destroy_unpublished as *const u8,
+    );
     jit_builder.symbol("loom_rc_publish", runtime::publish as *const u8);
     jit_builder.symbol("loom_rc_retain", runtime::retain as *const u8);
     jit_builder.symbol("loom_rc_release", runtime::release as *const u8);
@@ -329,32 +491,54 @@ pub(crate) fn compile(
 
     let mut clif = SecondaryMap::new();
     let mut audits = SecondaryMap::new();
+    let mut cleanup_emission_report = NativeCleanupEmissionReport::new();
     for (function_id, function) in source.functions.iter() {
         if declarations.functions[function_id].is_none() {
             continue;
         }
-        let (text, audit) = match function.origin {
-            FunctionOrigin::DropGlue { .. } => emit_drop_glue(
-                &source,
-                function_id,
-                function,
-                &declarations,
-                pending.get_mut(),
-            )?,
-            FunctionOrigin::SumDropGlue { .. } => emit_sum_drop_glue(
-                &source,
-                function_id,
-                function,
-                &declarations,
-                pending.get_mut(),
-            )?,
-            FunctionOrigin::DictionaryDropGlue { .. } => emit_drop_glue(
-                &source,
-                function_id,
-                function,
-                &declarations,
-                pending.get_mut(),
-            )?,
+        let (text, audit, emission_report) = match function.origin {
+            FunctionOrigin::DropGlue { .. } => {
+                let (text, audit) = emit_drop_glue(
+                    &source,
+                    function_id,
+                    function,
+                    &declarations,
+                    pending.get_mut(),
+                )?;
+                (
+                    text,
+                    audit,
+                    super::emission_validation::empty_function_report(function_id),
+                )
+            }
+            FunctionOrigin::SumDropGlue { .. } => {
+                let (text, audit) = emit_sum_drop_glue(
+                    &source,
+                    function_id,
+                    function,
+                    &declarations,
+                    pending.get_mut(),
+                )?;
+                (
+                    text,
+                    audit,
+                    super::emission_validation::empty_function_report(function_id),
+                )
+            }
+            FunctionOrigin::DictionaryDropGlue { .. } => {
+                let (text, audit) = emit_drop_glue(
+                    &source,
+                    function_id,
+                    function,
+                    &declarations,
+                    pending.get_mut(),
+                )?;
+                (
+                    text,
+                    audit,
+                    super::emission_validation::empty_function_report(function_id),
+                )
+            }
             _ => emit_function(
                 &source,
                 function_id,
@@ -365,7 +549,9 @@ pub(crate) fn compile(
         };
         clif[function_id] = Some(text);
         audits[function_id] = Some(audit);
+        cleanup_emission_report.insert(function_id, emission_report)?;
     }
+    cleanup_emission_report.validate_complete(&source)?;
 
     let mut export_layouts = SecondaryMap::new();
     let mut closure_invocation_layouts = SecondaryMap::new();
@@ -481,6 +667,7 @@ pub(crate) fn compile(
         runtime,
         clif,
         audits,
+        cleanup_emission_report,
         source.selected_target,
     ))
 }
@@ -503,7 +690,11 @@ fn emit_function(
     function: &BackendLegalFunction,
     declarations: &NativeDeclarations,
     module: &mut JITModule,
-) -> NativeJitResult<(String, NativeFunctionAudit)> {
+) -> NativeJitResult<(
+    String,
+    NativeFunctionAudit,
+    NativeFunctionCleanupEmissionReport,
+)> {
     let declared = declarations.functions[function_id].ok_or_else(|| {
         NativeJitError::MissingDeclaration(format!("function {}", function_id.as_u32()))
     })?;
@@ -511,6 +702,10 @@ fn emit_function(
         NativeJitError::MissingDeclaration(format!("ABI for function {}", function_id.as_u32()))
     })?;
     debug_assert_eq!(native_abi.function, function_id);
+    let cleanup_authority = super::emission_validation::function_authority(
+        source.cleanup_validation_report(),
+        function_id,
+    )?;
     let mut context = module.make_context();
     context.func = Function::with_name_signature(
         UserFuncName::user(0, declared.as_u32()),
@@ -538,6 +733,7 @@ fn emit_function(
         let mut frame = declare_native_frame(source, function_id, &mut builder, &mut audit)?;
         let (blocks, mut values) =
             declare_blocks(source, function_id, function, &mut builder, module)?;
+        let mut witness = NativeEmissionWitness::new(function_id, blocks.clone());
         let entry = function.entry_block.ok_or_else(|| {
             NativeJitError::InvalidControlFlow(format!(
                 "function {} has no entry block",
@@ -548,7 +744,9 @@ fn emit_function(
         let runtime_context = builder.block_params(block_for(&blocks, entry)?)[1];
         let trap_exit = builder.create_block();
         builder.append_block_param(trap_exit, types::I32);
+        witness.synthetic(trap_exit, NativeSyntheticBlockOrigin::SharedStatusExit);
         let entry_body = builder.create_block();
+        witness.synthetic(entry_body, NativeSyntheticBlockOrigin::EntryBody);
         let entry_cleanup = function.entry_ownership.initial_cleanup.as_ref();
         let entry_cleanup_environments = entry_cleanup
             .map(|binding| {
@@ -578,6 +776,10 @@ fn emit_function(
             }
             block
         };
+        witness.synthetic(
+            recursion_limit_exit,
+            NativeSyntheticBlockOrigin::RecursionLimit,
+        );
         builder.switch_to_block(block_for(&blocks, entry)?);
         let trusted = MemFlagsData::trusted();
         let pointer = module.target_config().pointer_type();
@@ -599,6 +801,7 @@ fn emit_function(
         let status = builder
             .ins()
             .iconst(types::I32, i64::from(abi::STATUS_RECURSION_LIMIT));
+        let recursion_limit_status = status;
         let mut failure_arguments: SmallVec<[BlockArg; 6]> =
             smallvec::smallvec![BlockArg::Value(status)];
         failure_arguments.extend(
@@ -607,7 +810,7 @@ fn emit_function(
                 .copied()
                 .map(BlockArg::Value),
         );
-        builder.ins().brif(
+        let recursion_branch = builder.ins().brif(
             exhausted,
             recursion_limit_exit,
             &failure_arguments,
@@ -656,9 +859,11 @@ fn emit_function(
             }
             for instruction_id in &block.instructions {
                 let instruction = &function.instructions[*instruction_id];
+                let first_native_instruction = builder.func.dfg.num_insts();
                 emit_instruction(
                     source,
                     function,
+                    *instruction_id,
                     instruction,
                     declarations,
                     module,
@@ -668,9 +873,15 @@ fn emit_function(
                     trap_exit,
                     &mut frame,
                     runtime_context,
-                    function.provenance_dataflow.instruction_cleanup[*instruction_id].as_ref(),
+                    cleanup_authority,
                     &mut cleanup_landing_pads,
+                    &mut witness,
                 )?;
+                witness.record_instruction_expansion(
+                    *instruction_id,
+                    first_native_instruction,
+                    builder.func.dfg.num_insts(),
+                );
             }
             let terminator = block.terminator.as_ref().ok_or_else(|| {
                 NativeJitError::InvalidControlFlow(format!(
@@ -686,14 +897,17 @@ fn emit_function(
                 module,
                 &blocks,
                 &values,
+                &frame,
                 &mut builder,
                 &mut audit,
                 trap_exit,
                 result_pointer,
                 native_abi,
                 runtime_context,
-                function.provenance_dataflow.terminator_cleanup[old_block].as_ref(),
+                old_block,
+                cleanup_authority,
                 &mut cleanup_landing_pads,
+                &mut witness,
             )?;
         }
         if !frame.active_stack_environments.is_empty() {
@@ -711,18 +925,25 @@ fn emit_function(
             runtime_context,
             trap_exit,
             function,
+            &frame,
             &mut audit,
+            &mut witness,
         )?;
         builder.switch_to_block(trap_exit);
         let status = builder.block_params(trap_exit)[0];
-        emit_recursion_leave(&mut builder, runtime_context, module);
+        let shared_failure_leave = emit_recursion_leave(&mut builder, runtime_context, module);
         let trusted = MemFlagsData::trusted();
-        builder.ins().store(
+        let failure_status_store = builder.ins().store(
             trusted,
             status,
             result_pointer,
             native_abi.result_slots[native_abi.status_result].offset,
         );
+        witness.result_status_writes.push(NativeStatusWriteWitness {
+            kind: NativeStatusWriteKind::RecoverableFailure,
+            status,
+            store: failure_status_store,
+        });
         debug_assert_eq!(native_abi.status_result, 0);
         for slot in &native_abi.result_slots[native_abi.logical_results.clone()] {
             let zero = zero_value(&mut builder, slot.ty)?;
@@ -734,6 +955,7 @@ fn emit_function(
         builder.switch_to_block(recursion_limit_exit);
         let parameters = builder.block_params(recursion_limit_exit).to_vec();
         let status = parameters[0];
+        let mut recursion_failure_cleanup_calls = Vec::new();
         if let Some(binding) = entry_cleanup {
             let plan = &function.provenance_dataflow.cleanup_plans[binding.plan];
             if plan.actions.len()
@@ -751,20 +973,27 @@ fn emit_function(
             for (action, environment) in plan.actions.iter().zip(parameters.iter().skip(1)) {
                 match action {
                     BackendCleanupAction::ReleaseOwnedEnvironment => {
-                        builder
-                            .ins()
-                            .call(release, &[runtime_context, *environment]);
+                        recursion_failure_cleanup_calls.push(
+                            builder
+                                .ins()
+                                .call(release, &[runtime_context, *environment]),
+                        );
                         audit.cleanup_releases += 1;
                     }
                 }
             }
         }
-        builder.ins().store(
+        let recursion_status_store = builder.ins().store(
             trusted,
             status,
             result_pointer,
             native_abi.result_slots[native_abi.status_result].offset,
         );
+        witness.result_status_writes.push(NativeStatusWriteWitness {
+            kind: NativeStatusWriteKind::RecursionLimit,
+            status,
+            store: recursion_status_store,
+        });
         for slot in &native_abi.result_slots[native_abi.logical_results.clone()] {
             let zero = zero_value(&mut builder, slot.ty)?;
             builder
@@ -772,20 +1001,41 @@ fn emit_function(
                 .store(trusted, zero, result_pointer, slot.offset);
         }
         builder.ins().return_(&[]);
+        witness.recursion = Some(NativeRecursionWitness {
+            guard_block: block_for(&blocks, entry)?,
+            failure_block: recursion_limit_exit,
+            branch: recursion_branch,
+            status: recursion_limit_status,
+            entry_cleanup_actions: entry_cleanup.map_or(0, |binding| {
+                function.provenance_dataflow.cleanup_plans[binding.plan]
+                    .actions
+                    .len() as u16
+            }),
+            failure_cleanup_calls: recursion_failure_cleanup_calls.into_boxed_slice(),
+            committed_entry: true,
+            ordinary_leave_sites: witness.ordinary_recursion_leaves.clone().into_boxed_slice(),
+            shared_failure_leave: Some(shared_failure_leave),
+        });
         builder.seal_all_blocks();
         builder.finalize();
+        context
+            .verify(module.isa())
+            .map_err(|error| NativeJitError::Cranelift(error.to_string()))?;
+        let report = super::emission_validation::validate_function(
+            &context.func,
+            function,
+            cleanup_authority,
+            &witness,
+        )?;
+        audit.verified = true;
+        let text = context.func.display().to_string();
+        module.define_function(declared, &mut context)?;
+        audit.native_code_bytes = context
+            .compiled_code()
+            .map(|code| code.code_buffer().len())
+            .unwrap_or_default();
+        Ok((text, audit, report))
     }
-    context
-        .verify(module.isa())
-        .map_err(|error| NativeJitError::Cranelift(error.to_string()))?;
-    audit.verified = true;
-    let text = context.func.display().to_string();
-    module.define_function(declared, &mut context)?;
-    audit.native_code_bytes = context
-        .compiled_code()
-        .map(|code| code.code_buffer().len())
-        .unwrap_or_default();
-    Ok((text, audit))
 }
 
 fn emit_drop_glue(
@@ -1174,7 +1424,6 @@ fn declare_native_frame(
 ) -> NativeJitResult<NativeFrameState> {
     let mut environment_slots = SecondaryMap::new();
     let mut dictionary_slots = SecondaryMap::new();
-    let mut dictionary_cleanup = SecondaryMap::new();
     if let Some(plan) = source.frame_plans[function].as_ref() {
         for (slot, layout) in plan.slots.iter() {
             let Some(layout) = layout else { continue };
@@ -1214,7 +1463,6 @@ fn declare_native_frame(
                 layout.size.max(1),
                 align_shift,
             )));
-            dictionary_cleanup[slot] = Some(layout.cleanup);
             audit.fixed_dictionary_slots += 1;
         }
     }
@@ -1222,7 +1470,6 @@ fn declare_native_frame(
         environment_slots,
         active_stack_environments: SmallVec::new(),
         dictionary_slots,
-        dictionary_cleanup,
         active_stack_dictionaries: SmallVec::new(),
         destroyed_stack_dictionaries: SmallVec::new(),
     })
@@ -1336,10 +1583,69 @@ fn native_environment_component(
     })
 }
 
+fn instruction_failure_authority(
+    authority: &crate::lir::backend_legal::BackendFunctionCleanupValidationReport,
+    instruction: crate::lir::ids::BackendInstId,
+) -> NativeJitResult<&BackendFailureBinding> {
+    let mut matches = authority.recoverable_instructions.iter().filter(|binding| {
+        matches!(
+            binding.backend_site,
+            BackendFailureSite::Instruction {
+                instruction: candidate,
+                ..
+            } if candidate == instruction
+        )
+    });
+    let binding = matches.next().ok_or_else(|| {
+        NativeJitError::NativeEmissionValidation(format!(
+            "backend instruction {} has no recoverable emission authority; available sites: {:?}",
+            instruction.as_u32(),
+            authority
+                .recoverable_instructions
+                .iter()
+                .map(|binding| binding.backend_site)
+                .collect::<Vec<_>>()
+        ))
+    })?;
+    if matches.next().is_some() {
+        return Err(NativeJitError::NativeEmissionValidation(format!(
+            "backend instruction {} has duplicate recoverable emission authority",
+            instruction.as_u32()
+        )));
+    }
+    Ok(binding)
+}
+
+fn exceptional_authority(
+    authority: &crate::lir::backend_legal::BackendFunctionCleanupValidationReport,
+    block: BackendBlockId,
+) -> NativeJitResult<&BackendExceptionalBinding> {
+    let mut matches = authority.exceptional_terminals.iter().filter(|binding| {
+        matches!(
+            binding.backend_site,
+            BackendFailureSite::Terminal { block: candidate } if candidate == block
+        )
+    });
+    let binding = matches.next().ok_or_else(|| {
+        NativeJitError::NativeEmissionValidation(format!(
+            "backend block {} has no exceptional-terminal emission authority",
+            block.as_u32()
+        ))
+    })?;
+    if matches.next().is_some() {
+        return Err(NativeJitError::NativeEmissionValidation(format!(
+            "backend block {} has duplicate exceptional-terminal emission authority",
+            block.as_u32()
+        )));
+    }
+    Ok(binding)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_instruction(
     source: &BackendLegalLirModule,
     function: &BackendLegalFunction,
+    instruction_id: crate::lir::ids::BackendInstId,
     instruction: &crate::lir::backend_legal::BackendInstructionData,
     declarations: &NativeDeclarations,
     module: &mut JITModule,
@@ -1349,8 +1655,9 @@ fn emit_instruction(
     trap_exit: Block,
     frame: &mut NativeFrameState,
     runtime_context: Value,
-    cleanup: Option<&CleanupBinding>,
+    cleanup_authority: &crate::lir::backend_legal::BackendFunctionCleanupValidationReport,
     cleanup_landing_pads: &mut CleanupLandingPads,
+    witness: &mut NativeEmissionWitness,
 ) -> NativeJitResult<()> {
     let produced: SmallVec<[Value; 4]> = match &instruction.operation {
         BackendInstruction::BorrowProjection { value } => direct(values, *value)?.into(),
@@ -1445,6 +1752,7 @@ fn emit_instruction(
         BackendInstruction::IDiv { lhs, rhs } => {
             let lhs = scalar(values, *lhs)?;
             let rhs = scalar(values, *rhs)?;
+            let failure = instruction_failure_authority(cleanup_authority, instruction_id)?;
             emit_zero_guard(
                 source,
                 builder,
@@ -1457,8 +1765,9 @@ fn emit_instruction(
                 audit,
                 rhs,
                 trap_exit,
-                cleanup,
+                failure,
                 cleanup_landing_pads,
+                witness,
             )?;
             emit_overflow_guard(
                 source,
@@ -1473,8 +1782,9 @@ fn emit_instruction(
                 lhs,
                 rhs,
                 trap_exit,
-                cleanup,
+                failure,
                 cleanup_landing_pads,
+                witness,
             )?;
             audit.guarded_divisions += 1;
             smallvec::smallvec![builder.ins().sdiv(lhs, rhs)]
@@ -1482,6 +1792,7 @@ fn emit_instruction(
         BackendInstruction::IMod { lhs, rhs } => {
             let lhs = scalar(values, *lhs)?;
             let rhs = scalar(values, *rhs)?;
+            let failure = instruction_failure_authority(cleanup_authority, instruction_id)?;
             emit_zero_guard(
                 source,
                 builder,
@@ -1494,8 +1805,9 @@ fn emit_instruction(
                 audit,
                 rhs,
                 trap_exit,
-                cleanup,
+                failure,
                 cleanup_landing_pads,
+                witness,
             )?;
             audit.guarded_remainders += 1;
             smallvec::smallvec![emit_remainder(builder, lhs, rhs)]
@@ -1519,6 +1831,7 @@ fn emit_instruction(
             function: callee_function,
             args,
         } => {
+            let failure = instruction_failure_authority(cleanup_authority, instruction_id)?;
             let callee = declarations.functions[*callee_function].ok_or_else(|| {
                 NativeJitError::MissingDeclaration(format!(
                     "static callee {}",
@@ -1550,8 +1863,9 @@ fn emit_instruction(
                 declarations,
                 audit,
                 trap_exit,
-                cleanup,
+                failure,
                 cleanup_landing_pads,
+                witness,
             )?
         }
         BackendInstruction::CallIndirect {
@@ -1559,6 +1873,7 @@ fn emit_instruction(
             signature,
             arguments,
         } => {
+            let failure = instruction_failure_authority(cleanup_authority, instruction_id)?;
             let hidden_environment = arguments.first().ok_or_else(|| {
                 NativeJitError::UnsupportedValueShape(
                     "indirect closure call has no hidden environment argument".into(),
@@ -1623,8 +1938,9 @@ fn emit_instruction(
                 trap_exit,
                 &frame.active_stack_environments,
                 audit,
-                cleanup,
+                failure,
                 cleanup_landing_pads,
+                witness,
             )?
         }
         BackendInstruction::FunctionRef { function } => {
@@ -1712,6 +2028,7 @@ fn emit_instruction(
             )]
         }
         BackendInstruction::AllocateHeapDictionary { descriptor, .. } => {
+            let failure = instruction_failure_authority(cleanup_authority, instruction_id)?;
             let allocate = module.declare_func_in_func(declarations.rc_allocate, builder.func);
             let descriptor_value = builder
                 .ins()
@@ -1722,20 +2039,16 @@ fn emit_instruction(
             let raw = builder.inst_results(call)[0];
             let is_null = builder.ins().icmp_imm(IntCC::Equal, raw, 0);
             branch_to_cleanup_status(
-                source,
                 builder,
                 function,
                 values,
                 frame,
-                runtime_context,
-                module,
-                declarations,
-                audit,
                 is_null,
-                abi::STATUS_OUT_OF_MEMORY,
+                crate::lir::status::BackendStatusIdentity::OutOfMemory,
                 trap_exit,
-                cleanup,
+                failure,
                 cleanup_landing_pads,
+                witness,
             )?;
             audit.heap_dictionary_allocations += 1;
             smallvec::smallvec![raw]
@@ -1915,6 +2228,7 @@ fn emit_instruction(
             )]
         }
         BackendInstruction::AllocateEnvironment { descriptor } => {
+            let failure = instruction_failure_authority(cleanup_authority, instruction_id)?;
             let allocate = module.declare_func_in_func(declarations.rc_allocate, builder.func);
             let descriptor = builder
                 .ins()
@@ -1923,20 +2237,16 @@ fn emit_instruction(
             let raw = builder.inst_results(call)[0];
             let is_null = builder.ins().icmp_imm(IntCC::Equal, raw, 0);
             branch_to_cleanup_status(
-                source,
                 builder,
                 function,
                 values,
                 frame,
-                runtime_context,
-                module,
-                declarations,
-                audit,
                 is_null,
-                abi::STATUS_OUT_OF_MEMORY,
+                crate::lir::status::BackendStatusIdentity::OutOfMemory,
                 trap_exit,
-                cleanup,
+                failure,
                 cleanup_landing_pads,
+                witness,
             )?;
             audit.heap_allocations += 1;
             smallvec::smallvec![raw]
@@ -2291,112 +2601,124 @@ fn update_environment_results(
 }
 
 fn emit_zero_guard(
-    source: &BackendLegalLirModule,
+    _source: &BackendLegalLirModule,
     builder: &mut FunctionBuilder<'_>,
     function: &BackendLegalFunction,
     values: &NativeValueState,
     frame: &NativeFrameState,
-    runtime_context: Value,
-    module: &mut JITModule,
-    declarations: &NativeDeclarations,
-    audit: &mut NativeFunctionAudit,
+    _runtime_context: Value,
+    _module: &mut JITModule,
+    _declarations: &NativeDeclarations,
+    _audit: &mut NativeFunctionAudit,
     rhs: Value,
     trap_exit: Block,
-    cleanup: Option<&CleanupBinding>,
+    authority: &BackendFailureBinding,
     cleanup_landing_pads: &mut CleanupLandingPads,
+    witness: &mut NativeEmissionWitness,
 ) -> NativeJitResult<()> {
     let zero = builder.ins().icmp_imm(IntCC::Equal, rhs, 0);
     branch_to_cleanup_status(
-        source,
         builder,
         function,
         values,
         frame,
-        runtime_context,
-        module,
-        declarations,
-        audit,
         zero,
-        abi::STATUS_INTEGER_DIVISION_BY_ZERO,
+        crate::lir::status::BackendStatusIdentity::IntegerDivisionByZero,
         trap_exit,
-        cleanup,
+        authority,
         cleanup_landing_pads,
+        witness,
     )
 }
 
 fn emit_overflow_guard(
-    source: &BackendLegalLirModule,
+    _source: &BackendLegalLirModule,
     builder: &mut FunctionBuilder<'_>,
     function: &BackendLegalFunction,
     values: &NativeValueState,
     frame: &NativeFrameState,
-    runtime_context: Value,
-    module: &mut JITModule,
-    declarations: &NativeDeclarations,
-    audit: &mut NativeFunctionAudit,
+    _runtime_context: Value,
+    _module: &mut JITModule,
+    _declarations: &NativeDeclarations,
+    _audit: &mut NativeFunctionAudit,
     lhs: Value,
     rhs: Value,
     trap_exit: Block,
-    cleanup: Option<&CleanupBinding>,
+    authority: &BackendFailureBinding,
     cleanup_landing_pads: &mut CleanupLandingPads,
+    witness: &mut NativeEmissionWitness,
 ) -> NativeJitResult<()> {
     let minimum = builder.ins().icmp_imm(IntCC::Equal, lhs, i64::MIN);
     let negative_one = builder.ins().icmp_imm(IntCC::Equal, rhs, -1);
     let overflow = builder.ins().band(minimum, negative_one);
     branch_to_cleanup_status(
-        source,
         builder,
         function,
         values,
         frame,
-        runtime_context,
-        module,
-        declarations,
-        audit,
         overflow,
-        abi::STATUS_SIGNED_DIVISION_OVERFLOW,
+        crate::lir::status::BackendStatusIdentity::SignedDivisionOverflow,
         trap_exit,
-        cleanup,
+        authority,
         cleanup_landing_pads,
+        witness,
     )
 }
 
 fn branch_to_cleanup_status(
-    source: &BackendLegalLirModule,
     builder: &mut FunctionBuilder<'_>,
     function: &BackendLegalFunction,
     values: &NativeValueState,
-    frame: &NativeFrameState,
-    runtime_context: Value,
-    module: &mut JITModule,
-    declarations: &NativeDeclarations,
-    audit: &mut NativeFunctionAudit,
+    _frame: &NativeFrameState,
     condition: Value,
-    status: i32,
+    status: crate::lir::status::BackendStatusIdentity,
     trap_exit: Block,
-    cleanup: Option<&CleanupBinding>,
+    authority: &BackendFailureBinding,
     cleanup_landing_pads: &mut CleanupLandingPads,
+    witness: &mut NativeEmissionWitness,
 ) -> NativeJitResult<()> {
     let continuation = builder.create_block();
-    let status = builder.ins().iconst(types::I32, i64::from(status));
-    let (failure, failure_arguments) = dictionary_cleanup_failure_target(
-        source,
+    witness.synthetic(
+        continuation,
+        NativeSyntheticBlockOrigin::SuccessContinuation {
+            instruction: match authority.backend_site {
+                BackendFailureSite::Instruction { instruction, .. } => instruction,
+                BackendFailureSite::Terminal { .. } => {
+                    return Err(NativeJitError::NativeEmissionValidation(
+                        "instruction guard received terminal failure authority".into(),
+                    ));
+                }
+            },
+        },
+    );
+    if !authority.statuses.contains(&status) {
+        return Err(NativeJitError::NativeEmissionValidation(
+            "native constant failure status lacks exact backend authority".into(),
+        ));
+    }
+    let encoded = status
+        .encode()
+        .map_err(|error| NativeJitError::NativeEmissionValidation(error.to_string()))?;
+    let status_value = builder.ins().iconst(types::I32, i64::from(encoded));
+    let (failure, failure_arguments) = cleanup_landing_pads.target(
         builder,
         function,
         values,
-        frame,
-        runtime_context,
-        module,
-        declarations,
-        audit,
-        cleanup,
-        cleanup_landing_pads,
+        authority.cleanup.as_ref(),
         trap_exit,
-        status,
+        status_value,
     )?;
-    builder
+    let branch = builder
         .ins()
         .brif(condition, failure, &failure_arguments, continuation, &[]);
+    witness.failure_exits.push(NativeFailureExitWitness {
+        backend_site: authority.backend_site,
+        status: NativeFailureStatus::Constant(status),
+        status_value,
+        branch,
+        failure_block: failure,
+        cleanup_block: authority.cleanup.as_ref().map(|_| failure),
+    });
     builder.switch_to_block(continuation);
     Ok(())
 }
@@ -2420,90 +2742,22 @@ fn emit_remainder(builder: &mut FunctionBuilder<'_>, lhs: Value, rhs: Value) -> 
     builder.block_params(merge)[0]
 }
 
-#[allow(clippy::too_many_arguments)]
-fn dictionary_cleanup_failure_target(
+fn emit_status_call(
     _source: &BackendLegalLirModule,
     builder: &mut FunctionBuilder<'_>,
     function: &BackendLegalFunction,
     values: &NativeValueState,
-    frame: &NativeFrameState,
-    _runtime_context: Value,
-    _module: &mut JITModule,
-    _declarations: &NativeDeclarations,
-    _audit: &mut NativeFunctionAudit,
-    cleanup: Option<&CleanupBinding>,
-    cleanup_landing_pads: &mut CleanupLandingPads,
-    trap_exit: Block,
-    status: Value,
-) -> NativeJitResult<(Block, SmallVec<[BlockArg; 6]>)> {
-    let (downstream, downstream_arguments) =
-        cleanup_landing_pads.target(builder, function, values, cleanup, trap_exit, status)?;
-
-    let mut live_dictionaries = Vec::new();
-    for slot in frame.active_stack_dictionaries.iter().copied() {
-        if frame.destroyed_stack_dictionaries.contains(&slot) {
-            continue;
-        }
-        let cleanup = frame.dictionary_cleanup[slot].ok_or_else(|| {
-            NativeJitError::MissingDeclaration(format!(
-                "cleanup plan for stack dictionary slot {}",
-                slot.as_u32()
-            ))
-        })?;
-        let dictionary = function
-            .values
-            .iter()
-            .filter_map(|(value, data)| {
-                matches!(
-                    data.kind,
-                    BackendValueKind::PublishedDictionary {
-                        storage: crate::compiler::dictionary::DictionaryStorage::StackCandidate,
-                        slot: Some(value_slot),
-                        ..
-                    } if value_slot == slot
-                )
-                .then_some(value)
-            })
-            .filter(|value| values.native_values[*value].is_some())
-            .next_back()
-            .ok_or_else(|| {
-                NativeJitError::InvalidControlFlow(format!(
-                    "active stack dictionary slot {} has no published value",
-                    slot.as_u32()
-                ))
-            })?;
-        live_dictionaries.push((scalar(values, dictionary)?, cleanup));
-    }
-    if live_dictionaries.is_empty() {
-        return Ok((downstream, downstream_arguments));
-    }
-
-    let failure = builder.create_block();
-    builder.set_cold_block(failure);
-    cleanup_landing_pads.dictionary.push(DictionaryFailurePad {
-        block: failure,
-        dictionaries: live_dictionaries,
-        downstream,
-        downstream_arguments,
-    });
-    Ok((failure, SmallVec::new()))
-}
-
-fn emit_status_call(
-    source: &BackendLegalLirModule,
-    builder: &mut FunctionBuilder<'_>,
-    function: &BackendLegalFunction,
-    values: &NativeValueState,
-    frame: &NativeFrameState,
+    _frame: &NativeFrameState,
     callee: FuncRef,
     callee_abi: &abi::NativeFunctionAbi,
     arguments: &[Value],
-    module: &mut JITModule,
-    declarations: &NativeDeclarations,
-    audit: &mut NativeFunctionAudit,
+    _module: &mut JITModule,
+    _declarations: &NativeDeclarations,
+    _audit: &mut NativeFunctionAudit,
     trap_exit: Block,
-    cleanup: Option<&CleanupBinding>,
+    authority: &BackendFailureBinding,
     cleanup_landing_pads: &mut CleanupLandingPads,
+    witness: &mut NativeEmissionWitness,
 ) -> NativeJitResult<SmallVec<[Value; 4]>> {
     let result_area = builder.create_sized_stack_slot(StackSlotData::new(
         StackSlotKind::ExplicitSlot,
@@ -2525,24 +2779,41 @@ fn emit_status_call(
         .load(status_slot.ty, trusted, result_pointer, status_slot.offset);
     let failed = builder.ins().icmp_imm(IntCC::NotEqual, status, 0);
     let success = builder.create_block();
-    let (failure, failure_arguments) = dictionary_cleanup_failure_target(
-        source,
+    let BackendFailureSite::Instruction { instruction, .. } = authority.backend_site else {
+        return Err(NativeJitError::NativeEmissionValidation(
+            "static call received terminal failure authority".into(),
+        ));
+    };
+    if authority.statuses.as_ref()
+        != [crate::lir::status::BackendStatusIdentity::CallReturnedStatus]
+    {
+        return Err(NativeJitError::NativeEmissionValidation(
+            "static call has the wrong backend status authority".into(),
+        ));
+    }
+    witness.synthetic(
+        success,
+        NativeSyntheticBlockOrigin::SuccessContinuation { instruction },
+    );
+    let (failure, failure_arguments) = cleanup_landing_pads.target(
         builder,
         function,
         values,
-        frame,
-        arguments[0],
-        module,
-        declarations,
-        audit,
-        cleanup,
-        cleanup_landing_pads,
+        authority.cleanup.as_ref(),
         trap_exit,
         status,
     )?;
-    builder
+    let branch = builder
         .ins()
         .brif(failed, failure, &failure_arguments, success, &[]);
+    witness.failure_exits.push(NativeFailureExitWitness {
+        backend_site: authority.backend_site,
+        status: NativeFailureStatus::DynamicCallStatus,
+        status_value: status,
+        branch,
+        failure_block: failure,
+        cleanup_block: authority.cleanup.as_ref().map(|_| failure),
+    });
     builder.switch_to_block(success);
     Ok(callee_abi.result_slots[callee_abi.logical_results.clone()]
         .iter()
@@ -2556,22 +2827,23 @@ fn emit_status_call(
 
 #[allow(clippy::too_many_arguments)]
 fn emit_indirect_status_call(
-    source: &BackendLegalLirModule,
+    _source: &BackendLegalLirModule,
     builder: &mut FunctionBuilder<'_>,
     function: &BackendLegalFunction,
     values: &NativeValueState,
-    frame: &NativeFrameState,
+    _frame: &NativeFrameState,
     signature: SigRef,
     code: Value,
     callee_abi: &abi::NativeFunctionAbi,
     arguments: &[Value],
-    module: &mut JITModule,
-    declarations: &NativeDeclarations,
+    _module: &mut JITModule,
+    _declarations: &NativeDeclarations,
     trap_exit: Block,
     active_cleanup: &[StackEnvironmentSlot],
     audit: &mut NativeFunctionAudit,
-    cleanup: Option<&CleanupBinding>,
+    authority: &BackendFailureBinding,
     cleanup_landing_pads: &mut CleanupLandingPads,
+    witness: &mut NativeEmissionWitness,
 ) -> NativeJitResult<SmallVec<[Value; 4]>> {
     let result_area = builder.create_sized_stack_slot(StackSlotData::new(
         StackSlotKind::ExplicitSlot,
@@ -2596,24 +2868,41 @@ fn emit_indirect_status_call(
         .load(status_slot.ty, trusted, result_pointer, status_slot.offset);
     let failed = builder.ins().icmp_imm(IntCC::NotEqual, status, 0);
     let success = builder.create_block();
-    let (failure, failure_arguments) = dictionary_cleanup_failure_target(
-        source,
+    let BackendFailureSite::Instruction { instruction, .. } = authority.backend_site else {
+        return Err(NativeJitError::NativeEmissionValidation(
+            "indirect call received terminal failure authority".into(),
+        ));
+    };
+    if authority.statuses.as_ref()
+        != [crate::lir::status::BackendStatusIdentity::CallReturnedStatus]
+    {
+        return Err(NativeJitError::NativeEmissionValidation(
+            "indirect call has the wrong backend status authority".into(),
+        ));
+    }
+    witness.synthetic(
+        success,
+        NativeSyntheticBlockOrigin::SuccessContinuation { instruction },
+    );
+    let (failure, failure_arguments) = cleanup_landing_pads.target(
         builder,
         function,
         values,
-        frame,
-        arguments[0],
-        module,
-        declarations,
-        audit,
-        cleanup,
-        cleanup_landing_pads,
+        authority.cleanup.as_ref(),
         trap_exit,
         status,
     )?;
-    builder
+    let branch = builder
         .ins()
         .brif(failed, failure, &failure_arguments, success, &[]);
+    witness.failure_exits.push(NativeFailureExitWitness {
+        backend_site: authority.backend_site,
+        status: NativeFailureStatus::DynamicCallStatus,
+        status_value: status,
+        branch,
+        failure_block: failure,
+        cleanup_block: authority.cleanup.as_ref().map(|_| failure),
+    });
 
     // Invalidating a fixed stack capability emits no machine instruction, but
     // the failure edge is still reflected in the audit.
@@ -2703,14 +2992,17 @@ fn emit_terminator(
     module: &mut JITModule,
     blocks: &SecondaryMap<BackendBlockId, Option<Block>>,
     values: &NativeValueState,
+    _frame: &NativeFrameState,
     builder: &mut FunctionBuilder<'_>,
     audit: &mut NativeFunctionAudit,
     trap_exit: Block,
     result_pointer: Value,
     native_abi: &abi::NativeFunctionAbi,
     runtime_context: Value,
-    cleanup: Option<&CleanupBinding>,
+    backend_block: BackendBlockId,
+    cleanup_authority: &crate::lir::backend_legal::BackendFunctionCleanupValidationReport,
     cleanup_landing_pads: &mut CleanupLandingPads,
+    witness: &mut NativeEmissionWitness,
 ) -> NativeJitResult<()> {
     match terminator {
         BackendTerminator::Return { values: returned } => {
@@ -2722,12 +3014,17 @@ fn emit_terminator(
             }
             let trusted = MemFlagsData::trusted();
             let status = builder.ins().iconst(types::I32, i64::from(abi::STATUS_OK));
-            builder.ins().store(
+            let status_store = builder.ins().store(
                 trusted,
                 status,
                 result_pointer,
                 native_abi.result_slots[native_abi.status_result].offset,
             );
+            witness.result_status_writes.push(NativeStatusWriteWitness {
+                kind: NativeStatusWriteKind::Success,
+                status,
+                store: status_store,
+            });
             for (value, slot) in logical_results
                 .iter()
                 .zip(&native_abi.result_slots[native_abi.logical_results.clone()])
@@ -2736,7 +3033,11 @@ fn emit_terminator(
                     .ins()
                     .store(trusted, *value, result_pointer, slot.offset);
             }
-            emit_recursion_leave(builder, runtime_context, module);
+            witness.ordinary_recursion_leaves.push(emit_recursion_leave(
+                builder,
+                runtime_context,
+                module,
+            ));
             builder.ins().return_(&[]);
         }
         BackendTerminator::Jump { target, args } => {
@@ -2772,18 +3073,46 @@ fn emit_terminator(
             audit.branch_edges += 2;
         }
         BackendTerminator::Trap { code } => {
-            let status = crate::lir::status::BackendStatusIdentity::UserTrap(*code)
+            let authority = exceptional_authority(cleanup_authority, backend_block)?;
+            let identity = crate::lir::status::BackendStatusIdentity::UserTrap(*code);
+            if authority.status != Some(identity) || authority.process_fatal {
+                return Err(NativeJitError::NativeEmissionValidation(
+                    "trap terminal has the wrong backend authority".into(),
+                ));
+            }
+            let status = identity
                 .encode()
                 .map_err(|error| NativeJitError::InvalidControlFlow(error.to_string()))?;
-            let status = builder.ins().iconst(types::I32, i64::from(status));
-            let (failure, failure_arguments) = cleanup_landing_pads
-                .target(builder, function, values, cleanup, trap_exit, status)?;
-            builder.ins().jump(failure, &failure_arguments);
+            let status_value = builder.ins().iconst(types::I32, i64::from(status));
+            let (failure, failure_arguments) = cleanup_landing_pads.target(
+                builder,
+                function,
+                values,
+                authority.cleanup.as_ref(),
+                trap_exit,
+                status_value,
+            )?;
+            let branch = builder.ins().jump(failure, &failure_arguments);
+            witness.failure_exits.push(NativeFailureExitWitness {
+                backend_site: authority.backend_site,
+                status: NativeFailureStatus::Constant(identity),
+                status_value,
+                branch,
+                failure_block: failure,
+                cleanup_block: authority.cleanup.as_ref().map(|_| failure),
+            });
         }
         BackendTerminator::AbortInvalidSumTag {
             layout,
             observed_tag,
         } => {
+            let authority = exceptional_authority(cleanup_authority, backend_block)?;
+            if !authority.process_fatal || authority.status.is_some() || authority.cleanup.is_some()
+            {
+                return Err(NativeJitError::NativeEmissionValidation(
+                    "invalid-sum abort has recoverable backend authority".into(),
+                ));
+            }
             let tag = scalar(values, *observed_tag)?;
             let tag_type = builder.func.dfg.value_type(tag);
             let tag = if tag_type == types::I32 {
@@ -2796,19 +3125,57 @@ fn emit_terminator(
             let descriptor = builder.ins().iconst(types::I32, i64::from(layout.as_u32()));
             let abort =
                 module.declare_func_in_func(declarations.abort_invalid_sum_tag, builder.func);
-            builder
+            let abort_call = builder
                 .ins()
                 .call(abort, &[runtime_context, descriptor, tag]);
-            builder.ins().trap(TrapCode::unwrap_user(2));
+            let defensive_trap = builder.ins().trap(TrapCode::unwrap_user(2));
+            let block = builder.func.layout.inst_block(abort_call).ok_or_else(|| {
+                NativeJitError::NativeEmissionValidation(
+                    "fatal abort call has no Cranelift block".into(),
+                )
+            })?;
+            witness.synthetic(
+                block,
+                NativeSyntheticBlockOrigin::FatalInvalidSumAbort {
+                    block: backend_block,
+                },
+            );
+            witness.fatal_exits.push(NativeFatalExitWitness {
+                backend_block,
+                block,
+                abort_call,
+                defensive_trap,
+            });
         }
         BackendTerminator::Unreachable => {
-            let status = builder.ins().iconst(
+            let authority = exceptional_authority(cleanup_authority, backend_block)?;
+            let identity = crate::lir::status::BackendStatusIdentity::Unreachable;
+            if authority.status != Some(identity) || authority.process_fatal {
+                return Err(NativeJitError::NativeEmissionValidation(
+                    "unreachable terminal has the wrong backend authority".into(),
+                ));
+            }
+            let status_value = builder.ins().iconst(
                 types::I32,
                 i64::from(crate::lir::status::STATUS_UNREACHABLE),
             );
-            let (failure, failure_arguments) = cleanup_landing_pads
-                .target(builder, function, values, cleanup, trap_exit, status)?;
-            builder.ins().jump(failure, &failure_arguments);
+            let (failure, failure_arguments) = cleanup_landing_pads.target(
+                builder,
+                function,
+                values,
+                authority.cleanup.as_ref(),
+                trap_exit,
+                status_value,
+            )?;
+            let branch = builder.ins().jump(failure, &failure_arguments);
+            witness.failure_exits.push(NativeFailureExitWitness {
+                backend_site: authority.backend_site,
+                status: NativeFailureStatus::Constant(identity),
+                status_value,
+                branch,
+                failure_block: failure,
+                cleanup_block: authority.cleanup.as_ref().map(|_| failure),
+            });
         }
         BackendTerminator::Switch {
             discriminant,
@@ -2817,8 +3184,15 @@ fn emit_terminator(
             default_args,
         } => {
             let discriminant = scalar(values, *discriminant)?;
-            for arm in arms {
+            for (arm_index, arm) in arms.iter().enumerate() {
                 let next = builder.create_block();
+                witness.synthetic(
+                    next,
+                    NativeSyntheticBlockOrigin::SwitchContinuation {
+                        block: backend_block,
+                        arm: arm_index as u16,
+                    },
+                );
                 let condition = builder.ins().icmp_imm(
                     IntCC::Equal,
                     discriminant,
@@ -2853,7 +3227,7 @@ fn emit_recursion_leave(
     builder: &mut FunctionBuilder<'_>,
     runtime_context: Value,
     module: &JITModule,
-) {
+) -> Inst {
     let trusted = MemFlagsData::trusted();
     let depth = builder.ins().load(
         module.target_config().pointer_type(),
@@ -2867,7 +3241,7 @@ fn emit_recursion_leave(
         next_depth,
         runtime_context,
         runtime::recursion_current_depth_offset(),
-    );
+    )
 }
 
 fn zero_value(

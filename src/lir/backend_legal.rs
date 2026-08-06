@@ -464,6 +464,32 @@ impl BackendCleanupValidationReport {
                 }
                 validate_exact_cleanup_binding(function, binding.cleanup.as_ref())?;
             }
+            for (instruction, data) in function.instructions.iter() {
+                if crate::compiler::storage_legalizer::backend_instruction_can_fail_for_report(
+                    &data.operation,
+                ) {
+                    anyhow::ensure!(
+                        report.recoverable_instructions.iter().any(|binding| {
+                            matches!(
+                                binding.backend_site,
+                                BackendFailureSite::Instruction {
+                                    instruction: candidate,
+                                    ..
+                                } if candidate == instruction
+                            )
+                        }),
+                        "function {} fallible backend instruction {} ({:?}) lacks exact cleanup/status authority; report sites: {:?}",
+                        function_id.as_u32(),
+                        instruction.as_u32(),
+                        data.operation,
+                        report
+                            .recoverable_instructions
+                            .iter()
+                            .map(|binding| binding.backend_site)
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
             for binding in &report.exceptional_terminals {
                 validate_backend_failure_site(function, binding.backend_site)?;
                 match (binding.process_fatal, binding.status, &binding.cleanup) {

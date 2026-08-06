@@ -1,4 +1,5 @@
 use super::declarations::NativeDeclarations;
+use super::emission_validation::NativeCleanupEmissionReport;
 use super::runtime::{NativeRuntimeContext, NativeRuntimeState};
 use super::{NativeJitError, NativeJitResult};
 use crate::compiler::target_layout::SelectedTarget;
@@ -187,6 +188,9 @@ pub(crate) struct JitArtifactInner {
     functions_by_address: HashMap<usize, LirFunctionId>,
     clif: SecondaryMap<LirFunctionId, Option<String>>,
     audits: SecondaryMap<LirFunctionId, Option<NativeFunctionAudit>>,
+    // Kept inseparable from the artifact for P8A.2B runtime-trace comparison.
+    #[allow(dead_code)]
+    cleanup_emission_report: NativeCleanupEmissionReport,
     runtime: Box<NativeRuntimeContext>,
     target: SelectedTarget,
     _not_send_sync: PhantomData<Rc<()>>,
@@ -299,6 +303,7 @@ impl JitArtifact {
         runtime: Box<NativeRuntimeContext>,
         clif: SecondaryMap<LirFunctionId, Option<String>>,
         audits: SecondaryMap<LirFunctionId, Option<NativeFunctionAudit>>,
+        cleanup_emission_report: NativeCleanupEmissionReport,
         target: SelectedTarget,
     ) -> Self {
         Self {
@@ -310,6 +315,7 @@ impl JitArtifact {
                 functions_by_address,
                 clif,
                 audits,
+                cleanup_emission_report,
                 runtime,
                 target,
                 _not_send_sync: PhantomData,

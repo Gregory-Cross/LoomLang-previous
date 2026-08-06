@@ -256,15 +256,32 @@ fn validate_backend_cleanup_bindings(
                 .instructions
                 .get(instruction)
                 .ok_or_else(|| cleanup_error(function_id, "failure instruction is missing"))?;
-            let statuses =
-                instruction_statuses(&logical_instruction.operation).ok_or_else(|| {
-                    cleanup_error(function_id, "infallible instruction has a failure binding")
-                })?;
             let physical_cleanup = backend_function
                 .provenance_dataflow
                 .instruction_cleanup
                 .get(backend_instruction)
                 .and_then(Option::as_ref);
+            let backend_operation = &backend_function.instructions[backend_instruction].operation;
+            let Some(statuses) = backend_instruction_statuses(backend_operation) else {
+                if matches!(
+                    logical_instruction.operation,
+                    Instruction::CallStatic { .. } | Instruction::CallIndirect { .. }
+                ) {
+                    return Err(cleanup_error(
+                        function_id,
+                        format!(
+                            "logical call maps recoverable authority to infallible backend operation {backend_operation:?}"
+                        ),
+                    ));
+                }
+                if physical_cleanup.is_some() {
+                    return Err(cleanup_error(
+                        function_id,
+                        "infallible backend instruction retains a cleanup binding",
+                    ));
+                }
+                continue;
+            };
             let cleanup = bind_cleanup_actions(
                 backend,
                 function_id,
@@ -418,16 +435,23 @@ fn cleanup_error(function: LirFunctionId, detail: impl Into<String>) -> Legaliza
     ))
 }
 
-fn instruction_statuses(operation: &Instruction) -> Option<Box<[BackendStatusIdentity]>> {
+fn backend_instruction_statuses(
+    operation: &BackendInstruction,
+) -> Option<Box<[BackendStatusIdentity]>> {
     let statuses: &[BackendStatusIdentity] = match operation {
-        Instruction::IDiv { .. } | Instruction::IMod { .. } => &[
+        BackendInstruction::IDiv { .. } => &[
             BackendStatusIdentity::IntegerDivisionByZero,
             BackendStatusIdentity::SignedDivisionOverflow,
         ],
-        Instruction::CallStatic { .. } | Instruction::CallIndirect { .. } => {
+        // Loom's exact signed remainder contract defines MIN % -1 as zero.
+        // Native lowering guards the hardware operation and materializes that
+        // value without publishing a recoverable overflow exit.
+        BackendInstruction::IMod { .. } => &[BackendStatusIdentity::IntegerDivisionByZero],
+        BackendInstruction::CallStatic { .. } | BackendInstruction::CallIndirect { .. } => {
             &[BackendStatusIdentity::CallReturnedStatus]
         }
-        Instruction::MakeEnvironment { .. } | Instruction::AllocateHeapDictionary { .. } => {
+        BackendInstruction::AllocateEnvironment { .. }
+        | BackendInstruction::AllocateHeapDictionary { .. } => {
             &[BackendStatusIdentity::OutOfMemory]
         }
         _ => return None,
@@ -1472,7 +1496,7 @@ fn finalize_backend_provenance(
                 &mut frame,
             )?;
 
-            if backend_instruction_can_fail(&operation) {
+            if backend_instruction_can_fail_for_report(&operation) {
                 function.provenance_dataflow.instruction_cleanup[instruction_id] =
                     cleanup_binding_for_frame(function, &frame);
             }
@@ -1693,7 +1717,7 @@ fn transfer_consumed_backend_call_arguments(
     Ok(())
 }
 
-fn backend_instruction_can_fail(operation: &BackendInstruction) -> bool {
+pub(crate) fn backend_instruction_can_fail_for_report(operation: &BackendInstruction) -> bool {
     matches!(
         operation,
         BackendInstruction::IDiv { .. }
@@ -3303,4 +3327,53 @@ fn translate_terminator(
         },
         Terminator::Unreachable => BackendTerminator::Unreachable,
     })
+}
+
+#[cfg(test)]
+mod p8a2a_status_tests {
+    use super::*;
+    use cranelift_entity::EntityRef;
+
+    fn value(index: usize) -> BackendValueId {
+        BackendValueId::new(index)
+    }
+
+    #[test]
+    fn remainder_reports_only_division_by_zero() {
+        let statuses = backend_instruction_statuses(&BackendInstruction::IMod {
+            lhs: value(0),
+            rhs: value(1),
+        })
+        .expect("signed remainder is fallible on a zero divisor");
+
+        assert_eq!(
+            statuses.as_ref(),
+            [BackendStatusIdentity::IntegerDivisionByZero]
+        );
+    }
+
+    #[test]
+    fn static_environment_construction_has_no_oom_exit() {
+        let operation = BackendInstruction::ImmortalStaticEnvironment {
+            static_environment: StaticEnvironmentId::new(0),
+        };
+
+        assert!(backend_instruction_statuses(&operation).is_none());
+        assert!(!backend_instruction_can_fail_for_report(&operation));
+    }
+
+    #[test]
+    fn heap_environment_allocation_reports_oom() {
+        let operation = BackendInstruction::AllocateEnvironment {
+            descriptor: crate::lir::ids::RcAllocationDescriptorId::new(0),
+        };
+
+        assert_eq!(
+            backend_instruction_statuses(&operation)
+                .expect("heap environment allocation must report OOM")
+                .as_ref(),
+            [BackendStatusIdentity::OutOfMemory]
+        );
+        assert!(backend_instruction_can_fail_for_report(&operation));
+    }
 }
