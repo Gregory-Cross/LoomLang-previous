@@ -73,6 +73,8 @@ pub(crate) struct NativeCleanupObserverContext {
     sequence_ordinal: u64,
     events: FixedCapacityTraceBuffer,
     failure: Option<NativeObserverFailure>,
+    #[cfg(test)]
+    panic_at_sequence: Option<u64>,
 }
 
 impl NativeCleanupObserverContext {
@@ -82,6 +84,8 @@ impl NativeCleanupObserverContext {
             sequence_ordinal: 0,
             events: FixedCapacityTraceBuffer::new(capacity)?,
             failure: None,
+            #[cfg(test)]
+            panic_at_sequence: None,
         }))
     }
 
@@ -95,6 +99,10 @@ impl NativeCleanupObserverContext {
     ) {
         if self.failure.is_some() {
             return;
+        }
+        #[cfg(test)]
+        if self.panic_at_sequence == Some(self.sequence_ordinal) {
+            panic!("injected invocation-local cleanup observer panic");
         }
         if !(EVENT_FUNCTION_ENTERED..=EVENT_SUCCESS_RETURNED).contains(&tag) {
             self.failure = Some(NativeObserverFailure::InvalidEvent);
@@ -124,6 +132,11 @@ impl NativeCleanupObserverContext {
     pub(crate) fn record_callback_panic(&mut self) {
         self.failure
             .get_or_insert(NativeObserverFailure::CallbackPanicked);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inject_callback_panic_at(&mut self, sequence: u64) {
+        self.panic_at_sequence = Some(sequence);
     }
 
     pub(crate) fn finish(self: Box<Self>) -> NativeJitResult<NativeCleanupTrace> {
@@ -228,6 +241,13 @@ pub(crate) fn validate_trace_shape(trace: &NativeCleanupTrace, status: i32) -> N
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn assert_send_sync<T: Send + Sync>() {}
+
+    #[test]
+    fn inactive_observer_storage_uses_only_safe_send_sync_composition() {
+        assert_send_sync::<NativeCleanupObserverContext>();
+    }
 
     #[test]
     fn fixed_trace_overflow_fails_closed_without_overwrite() {

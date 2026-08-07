@@ -4,7 +4,7 @@ use crate::lir::backend_legal::{BackendLegalLirModule, RcPayloadLayout};
 use crate::lir::ids::ClosureLayoutId;
 use crate::lir::ids::{CaptureFieldId, RcAllocationDescriptorId};
 use std::alloc::{Layout, alloc_zeroed, dealloc};
-use std::cell::UnsafeCell;
+use std::cell::{Cell, UnsafeCell};
 use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 use std::ptr::NonNull;
@@ -18,11 +18,11 @@ pub struct NativeRcDescriptor {
     pub(crate) drop_glue: Option<NativeDropGlue>,
 }
 
-pub(crate) type NativeDropGlue = unsafe extern "C" fn(*mut NativeRuntimeContext, *mut u8);
+pub(crate) type NativeDropGlue = unsafe extern "C" fn(*mut NativeInvocationContext, *mut u8);
 
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn abort_invalid_sum_tag(
-    _runtime: *mut NativeRuntimeContext,
+    _invocation: *mut NativeInvocationContext,
     descriptor: u32,
     observed_tag: u32,
 ) -> ! {
@@ -132,17 +132,76 @@ struct ObjectRecord {
 /// All mutation occurs on the artifact's single host thread.
 #[repr(C)]
 pub(crate) struct NativeRuntimeContext {
-    /// Fixed-layout fields accessed directly by debug native prologues. Keep
-    /// this first and expose offsets through the accessors below rather than
-    /// duplicating Rust-layout assumptions in the emitter.
-    recursion: UnsafeCell<NativeRecursionState>,
-    observer: UnsafeCell<Option<Box<NativeCleanupObserverContext>>>,
     descriptors: Box<[NativeRcDescriptor]>,
+    recursion_limit: Cell<usize>,
     state: UnsafeCell<NativeRuntimeState>,
     objects: UnsafeCell<HashMap<usize, ObjectRecord>>,
     immortal_environments: UnsafeCell<HashSet<usize>>,
     freed_environments: UnsafeCell<HashSet<usize>>,
     _not_send_sync: PhantomData<Rc<()>>,
+}
+
+/// Stable, invocation-local authority passed through every generated native
+/// frame and runtime callback. The persistent runtime domain remains owned by
+/// the artifact; recursion and observation state belong to exactly one
+/// synchronous invocation.
+#[repr(C)]
+pub(crate) struct NativeInvocationContext {
+    /// Fixed-layout fields accessed directly by generated prologues. Keep this
+    /// first and expose offsets through the accessors below.
+    recursion: NativeRecursionState,
+    runtime: NonNull<NativeRuntimeContext>,
+    observer: Option<NonNull<NativeCleanupObserverContext>>,
+    _not_send_sync: PhantomData<Rc<()>>,
+}
+
+impl NativeInvocationContext {
+    pub(crate) fn unobserved(runtime: &NativeRuntimeContext) -> Box<Self> {
+        Self::new(runtime, None)
+    }
+
+    pub(crate) fn observed(
+        runtime: &NativeRuntimeContext,
+        observer: &mut NativeCleanupObserverContext,
+    ) -> Box<Self> {
+        Self::new(runtime, Some(NonNull::from(observer)))
+    }
+
+    fn new(
+        runtime: &NativeRuntimeContext,
+        observer: Option<NonNull<NativeCleanupObserverContext>>,
+    ) -> Box<Self> {
+        Box::new(Self {
+            recursion: NativeRecursionState {
+                limit: runtime.recursion_limit.get(),
+                ..NativeRecursionState::default()
+            },
+            runtime: NonNull::from(runtime),
+            observer,
+            _not_send_sync: PhantomData,
+        })
+    }
+
+    pub(crate) fn finish(&self) -> Result<(), &'static str> {
+        if self.recursion.current_depth != 0 {
+            return Err("native recursion ledger did not return to zero");
+        }
+        let runtime = unsafe { self.runtime.as_ref() };
+        let state = unsafe { &mut *runtime.state.get() };
+        state.maximum_observed_recursion_depth = state
+            .maximum_observed_recursion_depth
+            .max(self.recursion.maximum_observed_depth);
+        Ok(())
+    }
+
+    fn runtime_mut(&mut self) -> &mut NativeRuntimeContext {
+        unsafe { self.runtime.as_mut() }
+    }
+
+    fn observer_mut(&mut self) -> Option<&mut NativeCleanupObserverContext> {
+        self.observer
+            .map(|mut observer| unsafe { observer.as_mut() })
+    }
 }
 
 impl NativeRuntimeContext {
@@ -159,9 +218,8 @@ impl NativeRuntimeContext {
             .collect::<Vec<_>>()
             .into_boxed_slice();
         Self {
-            recursion: UnsafeCell::new(NativeRecursionState::default()),
-            observer: UnsafeCell::new(None),
             descriptors,
+            recursion_limit: Cell::new(DEFAULT_NATIVE_RECURSION_LIMIT),
             state: UnsafeCell::new(NativeRuntimeState::default()),
             objects: UnsafeCell::new(HashMap::new()),
             immortal_environments: UnsafeCell::new(HashSet::new()),
@@ -171,11 +229,7 @@ impl NativeRuntimeContext {
     }
 
     pub(crate) fn snapshot(&self) -> NativeRuntimeState {
-        let mut snapshot = unsafe { (&*self.state.get()).clone() };
-        let recursion = unsafe { *self.recursion.get() };
-        snapshot.current_recursion_depth = recursion.current_depth;
-        snapshot.maximum_observed_recursion_depth = recursion.maximum_observed_depth;
-        snapshot
+        unsafe { (&*self.state.get()).clone() }
     }
 
     pub(crate) fn fail_next_allocation(&self) {
@@ -210,25 +264,8 @@ impl NativeRuntimeContext {
     }
 
     pub(crate) fn set_debug_recursion_limit(&self, limit: Option<usize>) {
-        unsafe {
-            (*self.recursion.get()).limit = limit.unwrap_or(DEFAULT_NATIVE_RECURSION_LIMIT);
-        };
-    }
-
-    pub(crate) fn begin_observation(
-        &self,
-        observer: Box<NativeCleanupObserverContext>,
-    ) -> Result<(), Box<NativeCleanupObserverContext>> {
-        let slot = unsafe { &mut *self.observer.get() };
-        if slot.is_some() {
-            return Err(observer);
-        }
-        *slot = Some(observer);
-        Ok(())
-    }
-
-    pub(crate) fn finish_observation(&self) -> Option<Box<NativeCleanupObserverContext>> {
-        unsafe { &mut *self.observer.get() }.take()
+        self.recursion_limit
+            .set(limit.unwrap_or(DEFAULT_NATIVE_RECURSION_LIMIT));
     }
 
     #[cfg(test)]
@@ -237,8 +274,9 @@ impl NativeRuntimeContext {
         descriptor: RcAllocationDescriptorId,
         managed_capture: Option<usize>,
     ) -> usize {
-        let runtime = self as *const Self as *mut Self;
-        let environment = unsafe { allocate(runtime, descriptor.as_u32()) };
+        let mut invocation = NativeInvocationContext::unobserved(self);
+        let invocation = &mut *invocation as *mut NativeInvocationContext;
+        let environment = unsafe { allocate(invocation, descriptor.as_u32()) };
         assert!(!environment.is_null());
         let capture = managed_capture.unwrap_or_else(|| {
             unsafe { &*self.immortal_environments.get() }
@@ -248,17 +286,23 @@ impl NativeRuntimeContext {
                 .expect("test artifact has no immortal environment")
         });
         if managed_capture.is_some() {
-            unsafe { retain(runtime, capture as *mut u8) };
+            unsafe { retain(invocation, capture as *mut u8) };
         }
         unsafe { environment.cast::<usize>().write(capture) };
-        unsafe { publish(runtime, environment) };
+        unsafe { publish(invocation, environment) };
         assert_eq!(self.register_root(environment as usize), Some(true));
         environment as usize
     }
 
     #[cfg(test)]
     pub(crate) fn record_test_invoke(&self, environment: usize) {
-        unsafe { record_invoke(self as *const Self as *mut Self, environment as *mut u8) };
+        let mut invocation = NativeInvocationContext::unobserved(self);
+        unsafe {
+            record_invoke(
+                &mut *invocation as *mut NativeInvocationContext,
+                environment as *mut u8,
+            )
+        };
     }
 
     pub(crate) fn register_root(&self, environment: usize) -> Option<bool> {
@@ -282,7 +326,13 @@ impl NativeRuntimeContext {
             }
             state.live_roots -= 1;
         }
-        unsafe { release(self as *const Self as *mut Self, environment as *mut u8) };
+        let mut invocation = NativeInvocationContext::unobserved(self);
+        unsafe {
+            release(
+                &mut *invocation as *mut NativeInvocationContext,
+                environment as *mut u8,
+            )
+        };
     }
 
     /// Transfer a host root into a consumed native parameter without changing
@@ -374,7 +424,7 @@ impl NativeRuntimeContext {
 
 pub(crate) fn recursion_current_depth_offset() -> i32 {
     i32::try_from(
-        std::mem::offset_of!(NativeRuntimeContext, recursion)
+        std::mem::offset_of!(NativeInvocationContext, recursion)
             + std::mem::offset_of!(NativeRecursionState, current_depth),
     )
     .expect("native recursion depth offset exceeds i32")
@@ -382,7 +432,7 @@ pub(crate) fn recursion_current_depth_offset() -> i32 {
 
 pub(crate) fn recursion_limit_offset() -> i32 {
     i32::try_from(
-        std::mem::offset_of!(NativeRuntimeContext, recursion)
+        std::mem::offset_of!(NativeInvocationContext, recursion)
             + std::mem::offset_of!(NativeRecursionState, limit),
     )
     .expect("native recursion limit offset exceeds i32")
@@ -390,7 +440,7 @@ pub(crate) fn recursion_limit_offset() -> i32 {
 
 pub(crate) fn recursion_maximum_depth_offset() -> i32 {
     i32::try_from(
-        std::mem::offset_of!(NativeRuntimeContext, recursion)
+        std::mem::offset_of!(NativeInvocationContext, recursion)
             + std::mem::offset_of!(NativeRecursionState, maximum_observed_depth),
     )
     .expect("native recursion maximum offset exceeds i32")
@@ -416,28 +466,27 @@ fn invariant_failure() -> ! {
 }
 
 pub(crate) unsafe extern "C" fn allocate(
-    runtime: *mut NativeRuntimeContext,
+    invocation: *mut NativeInvocationContext,
     descriptor: u32,
 ) -> *mut u8 {
-    if runtime.is_null() {
+    if invocation.is_null() {
         invariant_failure();
     }
-    unsafe { (&mut *runtime).allocate(descriptor) }
+    unsafe { (&mut *invocation).runtime_mut().allocate(descriptor) }
 }
 
 pub(crate) unsafe extern "C" fn observe_cleanup_event(
-    runtime: *mut NativeRuntimeContext,
+    invocation: *mut NativeInvocationContext,
     tag: u32,
     function: u32,
     first: u32,
     second: u32,
     third: u32,
 ) {
-    if runtime.is_null() {
+    if invocation.is_null() {
         return;
     }
-    let observer = unsafe { &mut *(*runtime).observer.get() };
-    let Some(observer) = observer.as_deref_mut() else {
+    let Some(observer) = (unsafe { &mut *invocation }).observer_mut() else {
         return;
     };
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -451,13 +500,13 @@ pub(crate) unsafe extern "C" fn observe_cleanup_event(
 /// Destroy an allocation that has not crossed the publication boundary.
 /// This callback is intentionally infallible and has no status/result ABI.
 pub(crate) unsafe extern "C" fn destroy_unpublished(
-    runtime: *mut NativeRuntimeContext,
+    invocation: *mut NativeInvocationContext,
     environment: *mut u8,
 ) {
-    if runtime.is_null() || environment.is_null() {
+    if invocation.is_null() || environment.is_null() {
         invariant_failure();
     }
-    let runtime = unsafe { &mut *runtime };
+    let runtime = unsafe { (&mut *invocation).runtime_mut() };
     let record = unsafe { &mut *runtime.objects.get() }
         .remove(&(environment as usize))
         .unwrap_or_else(|| invariant_failure());
@@ -467,11 +516,14 @@ pub(crate) unsafe extern "C" fn destroy_unpublished(
     unsafe { dealloc(record.base.as_ptr(), record.allocation) };
 }
 
-pub(crate) unsafe extern "C" fn publish(runtime: *mut NativeRuntimeContext, environment: *mut u8) {
-    if runtime.is_null() || environment.is_null() {
+pub(crate) unsafe extern "C" fn publish(
+    invocation: *mut NativeInvocationContext,
+    environment: *mut u8,
+) {
+    if invocation.is_null() || environment.is_null() {
         invariant_failure();
     }
-    let runtime = unsafe { &mut *runtime };
+    let runtime = unsafe { (&mut *invocation).runtime_mut() };
     let record = unsafe { &mut *runtime.objects.get() }
         .get_mut(&(environment as usize))
         .unwrap_or_else(|| invariant_failure());
@@ -486,11 +538,14 @@ pub(crate) unsafe extern "C" fn publish(runtime: *mut NativeRuntimeContext, envi
         });
 }
 
-pub(crate) unsafe extern "C" fn retain(runtime: *mut NativeRuntimeContext, environment: *mut u8) {
-    if runtime.is_null() || environment.is_null() {
+pub(crate) unsafe extern "C" fn retain(
+    invocation: *mut NativeInvocationContext,
+    environment: *mut u8,
+) {
+    if invocation.is_null() || environment.is_null() {
         invariant_failure();
     }
-    let runtime = unsafe { &mut *runtime };
+    let runtime = unsafe { (&mut *invocation).runtime_mut() };
     if unsafe { &*runtime.immortal_environments.get() }.contains(&(environment as usize)) {
         return;
     }
@@ -512,11 +567,14 @@ pub(crate) unsafe extern "C" fn retain(runtime: *mut NativeRuntimeContext, envir
         });
 }
 
-pub(crate) unsafe extern "C" fn release(runtime: *mut NativeRuntimeContext, environment: *mut u8) {
-    if runtime.is_null() || environment.is_null() {
+pub(crate) unsafe extern "C" fn release(
+    invocation: *mut NativeInvocationContext,
+    environment: *mut u8,
+) {
+    if invocation.is_null() || environment.is_null() {
         invariant_failure();
     }
-    let runtime = unsafe { &mut *runtime };
+    let runtime = unsafe { (&mut *invocation).runtime_mut() };
     if unsafe { &*runtime.immortal_environments.get() }.contains(&(environment as usize)) {
         return;
     }
@@ -576,7 +634,7 @@ pub(crate) unsafe extern "C" fn release(runtime: *mut NativeRuntimeContext, envi
     // Phase 8C.2 performs cascading destruction synchronously. Native stack
     // usage is therefore proportional to the longest destroyed ownership
     // chain; production stabilization will replace this with a worklist.
-    unsafe { drop_glue(runtime, environment) };
+    unsafe { drop_glue(invocation, environment) };
     {
         let state = unsafe { &mut *runtime.state.get() };
         state.current_drop_depth = state
@@ -601,15 +659,15 @@ pub(crate) unsafe extern "C" fn release(runtime: *mut NativeRuntimeContext, envi
 }
 
 pub(crate) unsafe extern "C" fn record_release_field(
-    runtime: *mut NativeRuntimeContext,
+    invocation: *mut NativeInvocationContext,
     parent: *mut u8,
     field: u32,
     child: *mut u8,
 ) {
-    if runtime.is_null() || parent.is_null() || child.is_null() {
+    if invocation.is_null() || parent.is_null() || child.is_null() {
         invariant_failure();
     }
-    let runtime = unsafe { &mut *runtime };
+    let runtime = unsafe { (&mut *invocation).runtime_mut() };
     let objects = unsafe { &*runtime.objects.get() };
     let parent = objects
         .get(&(parent as usize))
@@ -632,15 +690,15 @@ pub(crate) unsafe extern "C" fn record_release_field(
 }
 
 pub(crate) unsafe extern "C" fn record_transfer_field(
-    runtime: *mut NativeRuntimeContext,
+    invocation: *mut NativeInvocationContext,
     parent: *mut u8,
     field: u32,
     child: *mut u8,
 ) {
-    if runtime.is_null() || parent.is_null() || child.is_null() {
+    if invocation.is_null() || parent.is_null() || child.is_null() {
         invariant_failure();
     }
-    let runtime = unsafe { &mut *runtime };
+    let runtime = unsafe { (&mut *invocation).runtime_mut() };
     if unsafe { &*runtime.immortal_environments.get() }.contains(&(child as usize)) {
         return;
     }
@@ -663,13 +721,13 @@ pub(crate) unsafe extern "C" fn record_transfer_field(
 }
 
 pub(crate) unsafe extern "C" fn record_invoke(
-    runtime: *mut NativeRuntimeContext,
+    invocation: *mut NativeInvocationContext,
     environment: *mut u8,
 ) {
-    if runtime.is_null() || environment.is_null() {
+    if invocation.is_null() || environment.is_null() {
         invariant_failure();
     }
-    let runtime = unsafe { &mut *runtime };
+    let runtime = unsafe { (&mut *invocation).runtime_mut() };
     if unsafe { &*runtime.immortal_environments.get() }.contains(&(environment as usize)) {
         return;
     }
@@ -691,39 +749,38 @@ mod tests {
     use super::*;
 
     unsafe extern "C" fn empty_drop_glue(
-        _runtime: *mut NativeRuntimeContext,
+        _invocation: *mut NativeInvocationContext,
         _environment: *mut u8,
     ) {
     }
 
     unsafe extern "C" fn one_child_drop_glue(
-        runtime: *mut NativeRuntimeContext,
+        invocation: *mut NativeInvocationContext,
         environment: *mut u8,
     ) {
         let child = unsafe { environment.cast::<*mut u8>().read() };
-        unsafe { record_release_field(runtime, environment, 0, child) };
-        unsafe { release(runtime, child) };
+        unsafe { record_release_field(invocation, environment, 0, child) };
+        unsafe { release(invocation, child) };
     }
 
     unsafe extern "C" fn two_child_drop_glue(
-        runtime: *mut NativeRuntimeContext,
+        invocation: *mut NativeInvocationContext,
         environment: *mut u8,
     ) {
         // Preload every owned field while the parent is intact. Releases may
         // recursively destroy either child and must not invalidate later loads.
         let first = unsafe { environment.cast::<*mut u8>().read() };
         let second = unsafe { environment.cast::<*mut u8>().add(1).read() };
-        unsafe { record_release_field(runtime, environment, 0, first) };
-        unsafe { release(runtime, first) };
-        unsafe { record_release_field(runtime, environment, 1, second) };
-        unsafe { release(runtime, second) };
+        unsafe { record_release_field(invocation, environment, 0, first) };
+        unsafe { release(invocation, first) };
+        unsafe { record_release_field(invocation, environment, 1, second) };
+        unsafe { release(invocation, second) };
     }
 
     fn context(descriptors: Vec<NativeRcDescriptor>) -> Box<NativeRuntimeContext> {
         Box::new(NativeRuntimeContext {
-            recursion: UnsafeCell::new(NativeRecursionState::default()),
-            observer: UnsafeCell::new(None),
             descriptors: descriptors.into_boxed_slice(),
+            recursion_limit: Cell::new(DEFAULT_NATIVE_RECURSION_LIMIT),
             state: UnsafeCell::new(NativeRuntimeState::default()),
             objects: UnsafeCell::new(HashMap::new()),
             immortal_environments: UnsafeCell::new(HashSet::new()),
@@ -750,7 +807,8 @@ mod tests {
                 drop_glue: Some(one_child_drop_glue),
             },
         ]);
-        let runtime_ptr = &mut *runtime as *mut NativeRuntimeContext;
+        let mut invocation = NativeInvocationContext::unobserved(&runtime);
+        let runtime_ptr = &mut *invocation as *mut NativeInvocationContext;
         let inner = unsafe { allocate(runtime_ptr, 0) };
         unsafe { publish(runtime_ptr, inner) };
         assert_eq!(runtime.register_root(inner as usize), Some(true));
@@ -819,7 +877,8 @@ mod tests {
             },
         ]);
         runtime.set_debug_drop_depth_limit(Some(DEPTH));
-        let runtime_ptr = &mut *runtime as *mut NativeRuntimeContext;
+        let mut invocation = NativeInvocationContext::unobserved(&runtime);
+        let runtime_ptr = &mut *invocation as *mut NativeInvocationContext;
         let mut child = unsafe { allocate(runtime_ptr, 0) };
         unsafe { publish(runtime_ptr, child) };
         for _ in 1..DEPTH {
@@ -854,7 +913,8 @@ mod tests {
                 drop_glue: Some(two_child_drop_glue),
             },
         ]);
-        let runtime_ptr = &mut *runtime as *mut NativeRuntimeContext;
+        let mut invocation = NativeInvocationContext::unobserved(&runtime);
+        let runtime_ptr = &mut *invocation as *mut NativeInvocationContext;
         let first = unsafe { allocate(runtime_ptr, 0) };
         let second = unsafe { allocate(runtime_ptr, 0) };
         unsafe { publish(runtime_ptr, first) };

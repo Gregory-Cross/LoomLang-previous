@@ -3919,6 +3919,26 @@ mod tests {
     use crate::lir::ids::{CaptureFieldId, RcAllocationDescriptorId};
     use crate::lir::interpreter::{Interpreter, RuntimeValue};
     use crate::lir::validated::OwnershipValidatedLirModule;
+    use std::sync::{Arc, Barrier};
+
+    #[derive(Clone, Copy)]
+    enum ConcurrentObservation {
+        Disabled,
+        Observed {
+            capacity: usize,
+            panic_at: Option<u64>,
+        },
+    }
+
+    #[derive(Debug)]
+    struct ConcurrentInvocationResult {
+        worker: u16,
+        round: u16,
+        outcome: ExecutionOutcome,
+        canonical_trace: Option<Box<[u8]>>,
+        final_runtime_snapshot: crate::codegen::native_jit::NativeRuntimeState,
+        observer_failure: Option<String>,
+    }
 
     fn heap_make_adder() -> crate::lir::backend_legal::BackendLegalLirModule {
         let lir = Linker::new()
@@ -3963,6 +3983,104 @@ mod tests {
         (legal, entry)
     }
 
+    fn run_concurrent_worker(
+        worker: u16,
+        rounds: u16,
+        case: &'static str,
+        arguments: Box<[NativeScalar]>,
+        observation: ConcurrentObservation,
+        barrier: Arc<Barrier>,
+    ) -> Vec<ConcurrentInvocationResult> {
+        let (module, entry) = observed_fixture(case);
+        let artifact = match observation {
+            ConcurrentObservation::Disabled => crate::codegen::native_jit::compile(module).unwrap(),
+            ConcurrentObservation::Observed { .. } => {
+                crate::codegen::native_jit::compile_observed(module).unwrap()
+            }
+        };
+        let mut results = Vec::with_capacity(rounds as usize);
+        for round in 0..rounds {
+            barrier.wait();
+            let result = match observation {
+                ConcurrentObservation::Disabled => ConcurrentInvocationResult {
+                    worker,
+                    round,
+                    outcome: artifact.invoke(entry, &arguments).unwrap(),
+                    canonical_trace: None,
+                    final_runtime_snapshot: artifact.runtime_state(),
+                    observer_failure: None,
+                },
+                ConcurrentObservation::Observed { capacity, panic_at } => {
+                    let mut session = NativeObservedInvocationSession::prepare(
+                        &artifact,
+                        entry,
+                        &arguments,
+                        (u64::from(worker) << 32) | u64::from(round),
+                        capacity,
+                    )
+                    .unwrap();
+                    if let Some(sequence) = panic_at {
+                        session.inject_callback_panic_at(sequence).unwrap();
+                    }
+                    let outcome = session.execute().unwrap().clone();
+                    match session.finalize() {
+                        Ok(report) => ConcurrentInvocationResult {
+                            worker,
+                            round,
+                            outcome,
+                            canonical_trace: Some(report.canonical_trace_bytes()),
+                            final_runtime_snapshot: report.after,
+                            observer_failure: None,
+                        },
+                        Err(error) => ConcurrentInvocationResult {
+                            worker,
+                            round,
+                            outcome,
+                            canonical_trace: None,
+                            final_runtime_snapshot: artifact.runtime_state(),
+                            observer_failure: Some(error.to_string()),
+                        },
+                    }
+                }
+            };
+            results.push(result);
+        }
+        results
+    }
+
+    fn run_concurrent_workers(
+        rounds: u16,
+        workers: &[(&'static str, Box<[NativeScalar]>, ConcurrentObservation)],
+    ) -> Vec<ConcurrentInvocationResult> {
+        let barrier = Arc::new(Barrier::new(workers.len()));
+        std::thread::scope(|scope| {
+            let handles = workers
+                .iter()
+                .enumerate()
+                .map(|(worker, (case, arguments, observation))| {
+                    let barrier = Arc::clone(&barrier);
+                    let arguments = arguments.clone();
+                    scope.spawn(move || {
+                        run_concurrent_worker(
+                            worker as u16,
+                            rounds,
+                            case,
+                            arguments,
+                            *observation,
+                            barrier,
+                        )
+                    })
+                })
+                .collect::<Vec<_>>();
+            let mut results = handles
+                .into_iter()
+                .flat_map(|handle| handle.join().expect("concurrent native worker panicked"))
+                .collect::<Vec<_>>();
+            results.sort_by_key(|result| (result.worker, result.round));
+            results
+        })
+    }
+
     #[test]
     fn observed_and_unobserved_success_are_semantically_identical() {
         let (ordinary_module, entry) = observed_fixture("native_division");
@@ -3983,6 +4101,7 @@ mod tests {
         assert_eq!(report.outcome, ordinary_outcome);
         assert_eq!(report.after, ordinary.runtime_state());
         assert!(!report.canonical_trace_bytes().is_empty());
+        assert!(session.finalize().is_err());
         let mut second_session =
             NativeObservedInvocationSession::prepare(&second_observed, entry, &arguments, 99, 32)
                 .unwrap();
@@ -4037,6 +4156,162 @@ mod tests {
             Err(crate::codegen::native_jit::NativeJitError::CleanupObservation(_))
         ));
         assert_eq!(artifact.runtime_state().current_recursion_depth, 0);
+    }
+
+    #[test]
+    fn independent_observed_artifacts_are_concurrently_deterministic() {
+        let workers = (0..4)
+            .map(|_| {
+                (
+                    "native_division",
+                    Box::new([NativeScalar::I64(20)]) as Box<[NativeScalar]>,
+                    ConcurrentObservation::Observed {
+                        capacity: 32,
+                        panic_at: None,
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        let results = run_concurrent_workers(32, &workers);
+        assert_eq!(results.len(), 128);
+        let expected_outcome = results[0].outcome.clone();
+        let expected_trace = results[0].canonical_trace.clone().unwrap();
+        for result in results {
+            assert_eq!(result.outcome, expected_outcome);
+            assert_eq!(
+                result.canonical_trace.as_deref(),
+                Some(expected_trace.as_ref())
+            );
+            assert!(result.observer_failure.is_none());
+            assert_eq!(result.final_runtime_snapshot.current_recursion_depth, 0);
+        }
+    }
+
+    #[test]
+    fn observed_and_unobserved_concurrent_execution_remain_equivalent() {
+        let results = run_concurrent_workers(
+            32,
+            &[
+                (
+                    "native_division",
+                    Box::new([NativeScalar::I64(20)]),
+                    ConcurrentObservation::Observed {
+                        capacity: 32,
+                        panic_at: None,
+                    },
+                ),
+                (
+                    "native_division",
+                    Box::new([NativeScalar::I64(20)]),
+                    ConcurrentObservation::Disabled,
+                ),
+            ],
+        );
+        for round in 0..32 {
+            let observed = &results[round];
+            let ordinary = &results[32 + round];
+            assert_eq!(observed.outcome, ordinary.outcome);
+            assert!(observed.canonical_trace.is_some());
+            assert!(ordinary.canonical_trace.is_none());
+            assert_eq!(
+                observed.final_runtime_snapshot,
+                ordinary.final_runtime_snapshot
+            );
+        }
+    }
+
+    #[test]
+    fn concurrent_observer_failures_remain_invocation_local() {
+        let results = run_concurrent_workers(
+            1,
+            &[
+                (
+                    "native_division",
+                    Box::new([NativeScalar::I64(20)]),
+                    ConcurrentObservation::Observed {
+                        capacity: 1,
+                        panic_at: None,
+                    },
+                ),
+                (
+                    "native_division",
+                    Box::new([NativeScalar::I64(20)]),
+                    ConcurrentObservation::Observed {
+                        capacity: 32,
+                        panic_at: Some(0),
+                    },
+                ),
+                (
+                    "native_division",
+                    Box::new([NativeScalar::I64(20)]),
+                    ConcurrentObservation::Observed {
+                        capacity: 32,
+                        panic_at: None,
+                    },
+                ),
+            ],
+        );
+        for result in &results[..1] {
+            assert!(
+                result
+                    .observer_failure
+                    .as_deref()
+                    .is_some_and(|message| message.contains("BufferOverflow"))
+            );
+        }
+        for result in &results[1..2] {
+            assert!(
+                result
+                    .observer_failure
+                    .as_deref()
+                    .is_some_and(|message| message.contains("CallbackPanicked"))
+            );
+        }
+        for result in &results[2..] {
+            assert!(result.observer_failure.is_none());
+            assert!(result.canonical_trace.is_some());
+            assert_eq!(
+                result.outcome,
+                ExecutionOutcome::Returned(vec![NativeScalar::I64(5)])
+            );
+        }
+    }
+
+    #[test]
+    fn concurrent_recoverable_failures_keep_trace_sequences_isolated() {
+        let results = run_concurrent_workers(
+            32,
+            &[
+                (
+                    "native_division_by_zero",
+                    Box::new([NativeScalar::I64(7)]),
+                    ConcurrentObservation::Observed {
+                        capacity: 32,
+                        panic_at: None,
+                    },
+                ),
+                (
+                    "native_division_by_zero",
+                    Box::new([NativeScalar::I64(99)]),
+                    ConcurrentObservation::Observed {
+                        capacity: 32,
+                        panic_at: None,
+                    },
+                ),
+            ],
+        );
+        let expected_trace = results[0].canonical_trace.clone().unwrap();
+        for result in results {
+            assert_eq!(
+                result.outcome,
+                ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero)
+            );
+            assert_eq!(
+                result.canonical_trace.as_deref(),
+                Some(expected_trace.as_ref())
+            );
+            assert!(result.observer_failure.is_none());
+        }
     }
 
     #[test]

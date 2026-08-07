@@ -86,6 +86,16 @@ P8A.2B2 owns concurrent invocation isolation and subprocess execution of the
 fatal invalid-sum path. This checkpoint also does not introduce AOT object
 emission or integrate native compilation into `CompilerPipeline`.
 
+## Later history — P8A.2B2A
+
+P8A.2B2A replaces the temporary artifact-runtime observer installation with an
+explicit stable `NativeInvocationContext`. Observation authority, recursion
+state, trace position, sequence ordinals, and observer failure are now owned by
+one invocation; callbacks resolve them only through the exact context pointer
+passed by generated code. Concurrent isolation is proved for independently
+compiled artifacts with independent runtime domains. Same-artifact reentrancy
+remains deliberately unsupported because the JIT artifact is `!Send + !Sync`.
+
 ## Validation
 
 The final MSVC matrix used `C:\Users\gregg\Loom-target-compiler-msvc`

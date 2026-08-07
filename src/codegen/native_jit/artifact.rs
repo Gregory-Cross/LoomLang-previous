@@ -5,7 +5,7 @@ use super::observation::{
     EVENT_PROOF_ONLY_BOUNDARY, NativeCleanupObserverContext, NativeCleanupTrace,
     NativeObservationMode, validate_trace_shape,
 };
-use super::runtime::{NativeRuntimeContext, NativeRuntimeState};
+use super::runtime::{NativeInvocationContext, NativeRuntimeContext, NativeRuntimeState};
 use super::{NativeJitError, NativeJitResult};
 use crate::compiler::target_layout::SelectedTarget;
 use crate::lir::backend_legal::FlatMemoryPlan;
@@ -81,6 +81,7 @@ pub(crate) struct NativeObservedInvocationSession<'artifact> {
     function: LirFunctionId,
     arguments: Box<[NativeScalar]>,
     observer: Option<Box<NativeCleanupObserverContext>>,
+    invocation: Option<Box<NativeInvocationContext>>,
     before: Option<NativeRuntimeState>,
     outcome: Option<ExecutionOutcome>,
     state: NativeObservedInvocationState,
@@ -110,14 +111,14 @@ impl<'artifact> NativeObservedInvocationSession<'artifact> {
                 "function {function:?} has no host export wrapper"
             )));
         }
+        let mut observer = NativeCleanupObserverContext::new(invocation_ordinal, trace_capacity)?;
+        let invocation = NativeInvocationContext::observed(&artifact.inner.runtime, &mut observer);
         Ok(Self {
             artifact,
             function,
             arguments: arguments.into(),
-            observer: Some(NativeCleanupObserverContext::new(
-                invocation_ordinal,
-                trace_capacity,
-            )?),
+            observer: Some(observer),
+            invocation: Some(invocation),
             before: None,
             outcome: None,
             state: NativeObservedInvocationState::Prepared,
@@ -130,24 +131,19 @@ impl<'artifact> NativeObservedInvocationSession<'artifact> {
                 "observed invocation may execute exactly once".into(),
             ));
         }
-        let observer = self.observer.take().ok_or_else(|| {
+        if self.observer.is_none() {
+            return Err(NativeJitError::CleanupObservation(
+                "observed invocation has no observer backing".into(),
+            ));
+        }
+        let invocation = self.invocation.as_mut().ok_or_else(|| {
             NativeJitError::CleanupObservation("observed invocation has no context".into())
         })?;
-        self.artifact
-            .inner
-            .runtime
-            .begin_observation(observer)
-            .map_err(|observer| {
-                self.observer = Some(observer);
-                NativeJitError::CleanupObservation(
-                    "runtime already has an active invocation observer".into(),
-                )
-            })?;
         self.before = Some(self.artifact.runtime_state());
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.artifact.invoke(self.function, &self.arguments)
+            self.artifact
+                .invoke_with_context(self.function, &self.arguments, invocation)
         }));
-        self.observer = self.artifact.inner.runtime.finish_observation();
         let outcome = outcome.map_err(|_| {
             NativeJitError::CleanupObservation(
                 "host invocation panicked after the non-unwinding native boundary".into(),
@@ -158,6 +154,24 @@ impl<'artifact> NativeObservedInvocationSession<'artifact> {
         self.outcome.as_ref().ok_or_else(|| {
             NativeJitError::CleanupObservation("executed invocation lost its outcome".into())
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inject_callback_panic_at(&mut self, sequence: u64) -> NativeJitResult<()> {
+        if self.state != NativeObservedInvocationState::Prepared {
+            return Err(NativeJitError::CleanupObservation(
+                "observer faults may be injected only before native entry".into(),
+            ));
+        }
+        self.observer
+            .as_mut()
+            .ok_or_else(|| {
+                NativeJitError::CleanupObservation(
+                    "observed invocation has no observer backing".into(),
+                )
+            })?
+            .inject_callback_panic_at(sequence);
+        Ok(())
     }
 
     pub(crate) fn finalize(&mut self) -> NativeJitResult<NativeObservedInvocationReport> {
@@ -171,6 +185,9 @@ impl<'artifact> NativeObservedInvocationSession<'artifact> {
         })?;
         let observer = self.observer.take().ok_or_else(|| {
             NativeJitError::CleanupObservation("executed invocation has no observer".into())
+        })?;
+        self.invocation.take().ok_or_else(|| {
+            NativeJitError::CleanupObservation("executed invocation lost its context".into())
         })?;
         let trace = observer.finish()?;
         let status = encode_outcome_status(&outcome)?;
@@ -203,8 +220,10 @@ impl<'artifact> NativeObservedInvocationSession<'artifact> {
 impl Drop for NativeObservedInvocationSession<'_> {
     fn drop(&mut self) {
         if self.state == NativeObservedInvocationState::Executed {
+            self.invocation.take();
             self.observer.take();
         } else if self.state == NativeObservedInvocationState::Prepared {
+            self.invocation.take();
             self.observer.take();
         }
     }
@@ -567,6 +586,52 @@ impl JitArtifact {
             .map(|component| zero_scalar(component.ty))
             .collect::<NativeJitResult<Vec<_>>>()?;
         self.invoke_into(function, arguments, &mut output)
+    }
+
+    fn invoke_with_context(
+        &self,
+        function: LirFunctionId,
+        arguments: &[NativeScalar],
+        invocation: &mut NativeInvocationContext,
+    ) -> NativeJitResult<ExecutionOutcome> {
+        let export = self
+            .inner
+            .exports
+            .get(function)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| {
+                NativeJitError::InvalidInvocation(format!(
+                    "function {function:?} has no host export wrapper"
+                ))
+            })?;
+        validate_scalar_components(&export.parameters)?;
+        validate_scalar_components(&export.results)?;
+        if arguments.len() != export.parameters.components.len() {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "function {function:?} expects {} scalar components, received {}",
+                export.parameters.components.len(),
+                arguments.len()
+            )));
+        }
+        let mut input = AlignedBuffer::new(&export.parameters)?;
+        for (argument, component) in arguments.iter().zip(&export.parameters.components) {
+            input.write(component.ty, component.offset, *argument)?;
+        }
+        let mut output = AlignedBuffer::new(&export.results)?;
+        let status = call_export_with_context(invocation, export, &mut output, &input);
+        invocation
+            .finish()
+            .map_err(|message| NativeJitError::CleanupObservation(message.into()))?;
+        if status != 0 {
+            return Ok(ExecutionOutcome::Trapped(decode_status(status)));
+        }
+        let values = export
+            .results
+            .components
+            .iter()
+            .map(|component| output.read(component.ty, component.offset))
+            .collect::<NativeJitResult<Vec<_>>>()?;
+        Ok(ExecutionOutcome::Returned(values))
     }
 
     /// Invoke a host wrapper whose logical parameters may contain callable
@@ -1155,12 +1220,26 @@ fn call_export(
     output: &mut AlignedBuffer,
     input: &AlignedBuffer,
 ) -> i32 {
+    let mut invocation = NativeInvocationContext::unobserved(runtime);
+    let status = call_export_with_context(&mut invocation, export, output, input);
+    invocation
+        .finish()
+        .unwrap_or_else(|_| std::process::abort());
+    status
+}
+
+fn call_export_with_context(
+    invocation: &mut NativeInvocationContext,
+    export: &NativeExport,
+    output: &mut AlignedBuffer,
+    input: &AlignedBuffer,
+) -> i32 {
     type ExportFunction =
-        unsafe extern "C" fn(*mut NativeRuntimeContext, *mut u8, *const u8) -> i32;
+        unsafe extern "C" fn(*mut NativeInvocationContext, *mut u8, *const u8) -> i32;
     let callable: ExportFunction = unsafe { std::mem::transmute(export.address) };
     unsafe {
         callable(
-            runtime as *const NativeRuntimeContext as *mut NativeRuntimeContext,
+            invocation as *mut NativeInvocationContext,
             output.as_mut_ptr(),
             input.as_ptr(),
         )
@@ -1553,6 +1632,34 @@ mod tests {
     };
     use crate::lir::ids::{BackendBlockId, BackendValueId, OwnershipAtomId};
     use crate::lir::provenance::CleanupAction;
+
+    #[test]
+    fn native_observation_has_no_global_or_fabricated_thread_authority() {
+        let runtime = include_str!("runtime.rs");
+        let artifact = include_str!("artifact.rs");
+        for forbidden in [
+            concat!("thread_", "local!"),
+            concat!("static ", "mut"),
+            concat!("unsafe impl ", "Send"),
+            concat!("unsafe impl ", "Sync"),
+            concat!("Atomic", "U64"),
+            concat!("Atomic", "Usize"),
+            concat!("Mutex<", "NativeCleanupObserverContext"),
+        ] {
+            assert!(!runtime.contains(forbidden), "runtime contains {forbidden}");
+            assert!(
+                !artifact.contains(forbidden),
+                "artifact contains {forbidden}"
+            );
+        }
+        assert!(!runtime.contains(concat!("observer: UnsafeCell", "<Option<Box<")));
+        assert!(runtime.contains(concat!("struct Native", "InvocationContext")));
+        assert!(runtime.contains(concat!(
+            "observer: Option<NonNull<",
+            "NativeCleanupObserverContext>>"
+        )));
+        assert!(artifact.contains(concat!("_not_send_sync: PhantomData<", "Rc<()>>")));
+    }
 
     #[test]
     fn host_layout_rejects_components_that_cross_the_logical_buffer() {

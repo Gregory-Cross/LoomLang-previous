@@ -198,9 +198,17 @@ dispositions, and the final runtime ledger against the sealed native-emission
 report. Ordinary JIT compilation remains unobserved and uses the same ABI and
 semantic artifact.
 
-This boundary still does not prove concurrent observed invocation isolation,
-actual subprocess fatal behavior, AOT object emission, or canonical pipeline
-integration. P8A.2B2 owns concurrency and fatal execution; P2B.3 remains
-deferred until that boundary is complete.
+P8A.2B2A removes the temporary artifact/runtime active-observer slot. Every
+native call now owns an explicit `NativeInvocationContext`; recursion and
+optional observer authority are resolved only through that stable pointer.
+Barrier-synchronized stress tests prove observed/observed and
+observed/unobserved isolation for independently compiled artifacts and
+independent runtime ownership domains. `JitArtifact` remains deliberately
+`!Send + !Sync`, so same-artifact reentrancy and shared mutable runtime domains
+are not claimed.
+
+This boundary still does not prove actual subprocess fatal behavior, AOT
+object emission, or canonical pipeline integration. P8A.2B2B owns fatal
+execution; P2B.3 remains deferred until that boundary is complete.
 P2B.3 must wait until P8A completes the backend contracts, so the canonical
 pipeline does not bless an incomplete downstream boundary.
