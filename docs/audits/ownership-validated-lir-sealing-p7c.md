@@ -115,6 +115,16 @@ publishes the logical report together with an immutable
 `BackendCleanupValidationReport`. Native cleanup/status realization remains
 deferred to P8A.2.
 
+### Later history: P2B.3A
+
+P2B.3A preserves this exact validated authority through the canonical result
+chain. `ValidatedCompilation::legalize(self)` moves the sealed
+`OwnershipValidatedLirModule` directly into storage legalization, inherits its
+exact target, and returns `LegalizedCompilation`. The resulting wrapper keeps
+the original optimizer reports beside `BackendLegalLirModule`; the logical
+ownership report and backend cleanup report remain sealed inside that backend
+artifact and cannot be independently replaced or extracted.
+
 ## Validation
 
 The stable MSVC matrix used

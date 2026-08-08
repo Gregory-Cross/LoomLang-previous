@@ -9,9 +9,13 @@ use crate::compiler::representation_classifier::{
     RepresentationClassifier, TargetSignedMonoCatProgram,
 };
 use crate::compiler::ssa_lowerer::SSALowerer;
-use crate::compiler::target_layout::SelectedTarget;
+use crate::compiler::storage_legalizer::{LegalizationError, legalize_storage};
+use crate::compiler::target_layout::{NativeTargetIdentity, SelectedTarget};
+use crate::lir::backend_legal::{BackendCleanupValidationReport, BackendLegalLirModule};
 use crate::lir::module::LirModule;
+use crate::lir::ownership_validator::OwnershipValidationReport;
 use crate::lir::validated::OwnershipValidatedLirModule;
+use std::fmt;
 
 /// Immutable policy authority for one or more independent MonoCat compilations.
 #[derive(Clone, Debug)]
@@ -56,6 +60,14 @@ pub enum CompilerPipelineStage {
     TargetSigning,
     RepresentationClassification,
     SsaLowering,
+    FinalTargetVerification,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackendPipelineStage {
+    MonoCatToLir,
+    LirValidation,
+    StorageLegalization,
     FinalTargetVerification,
 }
 
@@ -172,6 +184,128 @@ impl ValidatedCompilation {
     pub fn into_validated_lir(self) -> OwnershipValidatedLirModule {
         self.validated_lir
     }
+
+    /// Consumes the exact validated LIR proof and publishes one backend-neutral
+    /// storage-legal compilation result. Target authority is inherited from
+    /// the validated artifact rather than supplied by the caller.
+    pub fn legalize(self) -> Result<LegalizedCompilation, LegalizationTransitionError> {
+        let expected_target = self.validated_lir.selected_target().clone();
+        let backend_legal_lir = legalize_storage(self.validated_lir, &expected_target)
+            .map_err(|source| LegalizationTransitionError::StorageLegalization { source })?;
+        verify_legalized_target(&expected_target, &backend_legal_lir.selected_target)?;
+
+        Ok(LegalizedCompilation {
+            backend_legal_lir,
+            optimization_reports: self.optimization_reports,
+        })
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum LegalizationTransitionError {
+    #[error("storage legalization failed")]
+    StorageLegalization {
+        #[source]
+        source: LegalizationError,
+    },
+
+    #[error("storage legalization changed target identity: expected {expected:?}, found {found:?}")]
+    TargetMismatch {
+        expected: NativeTargetIdentity,
+        found: NativeTargetIdentity,
+    },
+}
+
+impl LegalizationTransitionError {
+    pub fn stage(&self) -> BackendPipelineStage {
+        match self {
+            Self::StorageLegalization { .. } => BackendPipelineStage::StorageLegalization,
+            Self::TargetMismatch { .. } => BackendPipelineStage::FinalTargetVerification,
+        }
+    }
+}
+
+fn verify_legalized_target(
+    expected: &SelectedTarget,
+    found: &SelectedTarget,
+) -> Result<(), LegalizationTransitionError> {
+    if expected == found {
+        Ok(())
+    } else {
+        Err(LegalizationTransitionError::TargetMismatch {
+            expected: expected.native_identity().clone(),
+            found: found.native_identity().clone(),
+        })
+    }
+}
+
+/// Backend-neutral result of the canonical validation and storage-legalization
+/// proof chain. Native and AOT backends may consume this authority in later
+/// transitions, but this result itself contains no backend execution state.
+#[must_use]
+pub struct LegalizedCompilation {
+    backend_legal_lir: BackendLegalLirModule,
+    optimization_reports: EGraphOptimizationReports,
+}
+
+impl LegalizedCompilation {
+    pub fn backend_legal_lir(&self) -> &BackendLegalLirModule {
+        &self.backend_legal_lir
+    }
+
+    pub fn optimization_reports(&self) -> &EGraphOptimizationReports {
+        &self.optimization_reports
+    }
+
+    pub fn selected_target(&self) -> &SelectedTarget {
+        &self.backend_legal_lir.selected_target
+    }
+
+    #[allow(dead_code)] // retained for P2B.3B's canonical native result transition
+    pub(crate) fn ownership_report(&self) -> &OwnershipValidationReport {
+        self.backend_legal_lir.logical_ownership_report()
+    }
+
+    #[allow(dead_code)] // retained for P2B.3B's canonical native result transition
+    pub(crate) fn backend_cleanup_report(&self) -> &BackendCleanupValidationReport {
+        self.backend_legal_lir.cleanup_validation_report()
+    }
+}
+
+impl fmt::Debug for LegalizedCompilation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("LegalizedCompilation")
+            .field("selected_target", self.selected_target())
+            .field("function_count", &self.backend_legal_lir.functions.len())
+            .field(
+                "optimization_disposition",
+                &self.optimization_reports.disposition(),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum BackendCompilationPipelineError {
+    #[error("MonoCat-to-LIR compilation failed")]
+    MonoCatToLir(#[source] CompilerPipelineError),
+
+    #[error("LIR validation failed")]
+    LirValidation(#[source] LirValidationTransitionError),
+
+    #[error("storage legalization failed")]
+    Legalization(#[source] LegalizationTransitionError),
+}
+
+impl BackendCompilationPipelineError {
+    pub fn stage(&self) -> BackendPipelineStage {
+        match self {
+            Self::MonoCatToLir(_) => BackendPipelineStage::MonoCatToLir,
+            Self::LirValidation(_) => BackendPipelineStage::LirValidation,
+            Self::Legalization(error) => error.stage(),
+        }
+    }
 }
 
 pub struct CompilerPipeline<'session> {
@@ -216,6 +350,20 @@ impl<'session> CompilerPipeline<'session> {
             lir,
             optimization_reports,
         })
+    }
+
+    /// Executes each currently implemented transition exactly once and stops
+    /// at the backend-neutral, storage-legal authority boundary.
+    pub fn compile_to_backend_legal(
+        &self,
+        program: MonomorphizedMonoCatProgram,
+    ) -> Result<LegalizedCompilation, BackendCompilationPipelineError> {
+        self.lower_to_lir(program)
+            .map_err(BackendCompilationPipelineError::MonoCatToLir)?
+            .validate_lir()
+            .map_err(BackendCompilationPipelineError::LirValidation)?
+            .legalize()
+            .map_err(BackendCompilationPipelineError::Legalization)
     }
 }
 
@@ -271,14 +419,14 @@ mod tests {
         let config = CategoricalEGraphConfig::default();
         assert!(config.enabled);
         let session = CompilationSession::new(SelectedTarget::bootstrap_host(), config);
-        let lowered = CompilerPipeline::new(&session)
-            .lower_to_lir(empty_program())
+        let legalized = CompilerPipeline::new(&session)
+            .compile_to_backend_legal(empty_program())
             .unwrap();
         assert_eq!(
-            lowered.optimization_reports().disposition(),
+            legalized.optimization_reports().disposition(),
             EGraphOptimizationDisposition::Executed
         );
-        assert_eq!(lowered.selected_target(), session.selected_target());
+        assert_eq!(legalized.selected_target(), session.selected_target());
     }
 
     #[test]
@@ -319,6 +467,121 @@ mod tests {
         let sealed = validated.into_validated_lir();
         assert_eq!(sealed.selected_target(), &target);
         assert_eq!(sealed.ownership_report().function_count(), 0);
+    }
+
+    #[test]
+    fn legalization_transition_retains_target_reports_and_backend_authority() {
+        let target = SelectedTarget::bootstrap_host();
+        let legalized = CompilerPipeline::new(&disabled_session(target.clone()))
+            .lower_to_lir(empty_program())
+            .unwrap()
+            .validate_lir()
+            .unwrap()
+            .legalize()
+            .unwrap();
+
+        assert_eq!(legalized.selected_target(), &target);
+        assert_eq!(
+            legalized.optimization_reports().disposition(),
+            EGraphOptimizationDisposition::DisabledPassThrough
+        );
+        assert!(legalized.optimization_reports().functions().is_empty());
+        assert_eq!(legalized.ownership_report().function_count(), 0);
+        assert_eq!(
+            legalized
+                .backend_cleanup_report()
+                .functions
+                .values()
+                .filter(|report| report.is_some())
+                .count(),
+            0
+        );
+        legalized
+            .backend_legal_lir()
+            .validate_for_target(&target)
+            .unwrap();
+
+        let debug = format!("{legalized:?}");
+        assert!(debug.contains("LegalizedCompilation"));
+        assert!(debug.contains("function_count"));
+        assert!(!debug.contains("logical_ownership_report"));
+        assert!(!debug.contains("cleanup_validation_report"));
+    }
+
+    #[test]
+    fn canonical_backend_composition_runs_each_transition_once() {
+        let target = SelectedTarget::bootstrap_host();
+        let session = disabled_session(target.clone());
+        let legalized = CompilerPipeline::new(&session)
+            .compile_to_backend_legal(empty_program())
+            .unwrap();
+
+        assert_eq!(legalized.selected_target(), &target);
+        assert_eq!(legalized.ownership_report().function_count(), 0);
+        assert_eq!(
+            legalized
+                .backend_cleanup_report()
+                .functions
+                .values()
+                .filter(|report| report.is_some())
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn one_session_legalizes_independent_programs_without_report_leakage() {
+        let session = disabled_session(SelectedTarget::bootstrap_host());
+        let pipeline = CompilerPipeline::new(&session);
+        let first = pipeline.compile_to_backend_legal(empty_program()).unwrap();
+        let second = pipeline.compile_to_backend_legal(empty_program()).unwrap();
+
+        assert_eq!(first.selected_target(), second.selected_target());
+        assert_eq!(first.backend_legal_lir().functions.len(), 0);
+        assert_eq!(second.backend_legal_lir().functions.len(), 0);
+        assert!(first.optimization_reports().functions().is_empty());
+        assert!(second.optimization_reports().functions().is_empty());
+        assert_eq!(first.ownership_report().function_count(), 0);
+        assert_eq!(second.ownership_report().function_count(), 0);
+    }
+
+    #[test]
+    fn legalize_rejects_equal_layout_with_different_target_identity() {
+        let host = SelectedTarget::bootstrap_host();
+        let synthetic = SelectedTarget::new(
+            TargetTriple("synthetic-legalization-target".into()),
+            host.layout().clone(),
+            host.default_calling_convention(),
+        )
+        .unwrap();
+        assert_eq!(host.layout(), synthetic.layout());
+
+        let error = verify_legalized_target(&host, &synthetic).unwrap_err();
+        assert_eq!(error.stage(), BackendPipelineStage::FinalTargetVerification);
+        match error {
+            LegalizationTransitionError::TargetMismatch { expected, found } => {
+                assert_eq!(&expected, host.native_identity());
+                assert_eq!(&found, synthetic.native_identity());
+                assert_ne!(expected, found);
+            }
+            other => panic!("expected exact target mismatch, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn backend_pipeline_errors_retain_exact_stage_and_source() {
+        let validation = BackendCompilationPipelineError::LirValidation(
+            LirValidationTransitionError::Validation(anyhow::anyhow!("fixture")),
+        );
+        assert_eq!(validation.stage(), BackendPipelineStage::LirValidation);
+
+        let storage = LegalizationTransitionError::StorageLegalization {
+            source: LegalizationError::TargetMismatch,
+        };
+        assert_eq!(storage.stage(), BackendPipelineStage::StorageLegalization);
+        let pipeline = BackendCompilationPipelineError::Legalization(storage);
+        assert_eq!(pipeline.stage(), BackendPipelineStage::StorageLegalization);
+        assert!(std::error::Error::source(&pipeline).is_some());
     }
 
     #[test]
@@ -370,7 +633,7 @@ mod tests {
         assert_eq!(error.stage(), CompilerPipelineStage::EvidenceValidation);
 
         let success = CompilerPipeline::new(&session)
-            .lower_to_lir(empty_program())
+            .compile_to_backend_legal(empty_program())
             .unwrap();
         assert_eq!(success.selected_target(), session.selected_target());
     }
@@ -476,9 +739,55 @@ mod tests {
                 .lines()
                 .all(|line| !line.trim().starts_with("pub "))
         );
+        let legalized_result = source
+            .split_once("pub struct LegalizedCompilation {")
+            .unwrap()
+            .1
+            .split_once("\n}")
+            .unwrap()
+            .0;
+        assert!(
+            legalized_result
+                .lines()
+                .all(|line| !line.trim().starts_with("pub "))
+        );
+        assert!(legalized_result.contains("backend_legal_lir: BackendLegalLirModule"));
+        assert!(legalized_result.contains("optimization_reports: EGraphOptimizationReports"));
+        assert!(!legalized_result.contains("OwnershipValidationReport"));
+        assert!(!legalized_result.contains("BackendCleanupValidationReport"));
+        assert!(!legalized_result.contains("JitArtifact"));
+        assert!(!legalized_result.contains("cranelift"));
         assert!(!source.contains(concat!("fn lir_", "mut")));
         assert!(!source.contains(concat!("fn validated_lir_", "mut")));
+        assert!(!source.contains(concat!("fn backend_legal_lir_", "mut")));
+        assert!(!source.contains(concat!("fn optimization_reports_", "mut")));
         assert!(!source.contains(concat!("fn into_", "parts")));
+        assert!(!source.contains(concat!("fn from_", "parts")));
+
+        let legalize = source
+            .split_once("pub fn legalize(self)")
+            .unwrap()
+            .1
+            .split_once("\n    }")
+            .unwrap()
+            .0;
+        assert_eq!(legalize.matches("legalize_storage(").count(), 1);
+        assert!(!legalize.contains("bootstrap_host"));
+        assert!(!legalize.contains("target: "));
+
+        let backend_driver = source
+            .split_once("pub fn compile_to_backend_legal(")
+            .unwrap()
+            .1
+            .split_once("\n    }")
+            .unwrap()
+            .0;
+        assert_eq!(backend_driver.matches("self.lower_to_lir(").count(), 1);
+        assert_eq!(backend_driver.matches(".validate_lir()").count(), 1);
+        assert_eq!(backend_driver.matches(".legalize()").count(), 1);
+        assert!(!backend_driver.contains("bootstrap_host"));
+        assert!(!backend_driver.contains("native_jit"));
+        assert!(!backend_driver.contains("AotBackend"));
 
         let lower = source
             .split_once("pub fn lower_to_lir(")

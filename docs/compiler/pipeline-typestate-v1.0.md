@@ -14,6 +14,7 @@ MonomorphizedMonoCatProgram
     -> LirModule
     -> OwnershipValidatedLirModule
     -> BackendLegalLirModule
+    -> LegalizedCompilation
 ```
 
 `CompilerPipeline::lower_to_lir` is the production orchestrator for that chain.
@@ -32,6 +33,7 @@ focused pass tests and certified internal transactions need them.
 | `LowerableMonoCatModule` | consuming SSA lowering transaction | `LirModule` | Physical instructions and lowering-finalized hidden-environment storage |
 | `LirModule` | complete consuming logical validation | `OwnershipValidatedLirModule` | Structural, SSA, ABI, ownership, CFG, normal cleanup, and exceptional cleanup authority plus the exact immutable ownership report |
 | `OwnershipValidatedLirModule` | consuming storage legalization and cleanup validation | `BackendLegalLirModule` | Backend-neutral storage legality, explicit origins, ordered cleanup dispositions, collision-free status identities, and preserved terminal policy |
+| `ValidatedCompilation` | consuming canonical legalization | `LegalizedCompilation` | Exact backend-legal artifact, optimizer reports, target, logical ownership report, and backend cleanup report remain one transaction |
 | `BackendLegalLirModule` | Cranelift emission plus independent structural native validation | private `JitArtifact` payload with `NativeCleanupEmissionReport` | Exact generated native CFG, cleanup-pad/action, status, recursion, import-ABI, and fatal-terminal structure |
 
 Evidence-free validation proves absence; `EvidenceErasure::run` is the separate
@@ -59,7 +61,7 @@ CompilationSession::new
 `CompilerPipeline::lower_to_lir` never selects the host implicitly. The target
 enters at optimization and is inherited by every later transition.
 
-## LoweredCompilation and ValidatedCompilation
+## LoweredCompilation, ValidatedCompilation, and LegalizedCompilation
 
 The canonical result owns generated `LirModule` and the exact categorical
 optimization reports from the same transaction. Its surface is immutable:
@@ -86,6 +88,46 @@ inspection and one `into_validated_lir` compatibility operation, which
 intentionally discards the separately retained optimization reports without
 stripping the LIR proof back to raw state.
 
+The next canonical consuming transition is:
+
+```text
+ValidatedCompilation
+    -- legalize -->
+LegalizedCompilation
+```
+
+`legalize` accepts no target argument. It inherits the exact `SelectedTarget`
+from `OwnershipValidatedLirModule`, moves that sealed module into
+`legalize_storage`, and performs an exact final target-identity check before
+publishing the result. It neither clones the validated LIR nor reconstructs
+optimizer reports.
+
+`LegalizedCompilation` privately owns:
+
+```text
+BackendLegalLirModule
+exact EGraphOptimizationReports
+```
+
+The sealed backend artifact itself retains the exact selected target, logical
+`OwnershipValidationReport`, and `BackendCleanupValidationReport`; the wrapper
+does not duplicate or detach either report. Its public surface is immutable and
+backend-neutral. It proves no JIT execution. AOT remains an intended but
+currently unsupported backend.
+
+`CompilerPipeline::compile_to_backend_legal` is the canonical convenience
+composition:
+
+```text
+lower_to_lir
+    -> validate_lir
+    -> legalize
+```
+
+Each transition remains independently usable and structured errors preserve
+the exact `MonoCatToLir`, `LirValidation`, `StorageLegalization`, or
+`FinalTargetVerification` stage.
+
 ## Production entrypoints
 
 ```text
@@ -94,6 +136,9 @@ Linker::link_unclassified
 
 Linker::link_compilation
     link_unclassified + CompilerPipeline::lower_to_lir
+
+CompilerPipeline::compile_to_backend_legal
+    canonical backend-neutral lower + validate + legalize composition
 
 Linker::link
     host-default compatibility returning LIR
@@ -214,8 +259,8 @@ stub is stopped by the immediately following defensive machine trap. The proof
 uses invocation-local fixed evidence and remains separate from recoverable
 `LOOMNCTR` observation.
 
-Canonical pipeline integration remains P2B.3. Its result boundaries must retain
-authority rather than collapse it:
+P2B.3A now provides the canonical backend-neutral result without collapsing
+authority:
 
 ```text
 LegalizedCompilation:
@@ -232,6 +277,10 @@ NativeCompilation:
     exact selected target
     optimization reports
 ```
+
+`NativeCompilation` remains deferred to P2B.3B. P2B.3A performs no JIT
+compilation and deliberately exposes no raw decomposition or independently
+replaceable proof reports.
 
 AOT object emission remains explicitly unsupported unless recovered as a
 separate backend and proof chain. It must not be silently omitted. Same-artifact

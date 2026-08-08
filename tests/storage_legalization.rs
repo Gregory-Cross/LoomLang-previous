@@ -1,5 +1,6 @@
 use Loom::compiler::closure_plan::EnvironmentStorageClass;
 use Loom::compiler::linker::Linker;
+use Loom::compiler::pipeline::{CompilationSession, CompilerPipeline};
 use Loom::compiler::storage_legalizer::legalize_storage;
 use Loom::compiler::target_layout::{NativeCallingConvention, SelectedTarget, TargetTriple};
 use Loom::lir::backend_legal::{BackendInstruction, BackendLegalPrinter};
@@ -30,6 +31,37 @@ fn operations(
         .flat_map(|(_, block)| block.instructions.iter())
         .map(|instruction| &function.instructions[*instruction].operation)
         .collect()
+}
+
+#[test]
+fn canonical_pipeline_legalizes_representative_source_programs() {
+    let cases = [
+        "double_plus_one",
+        "make_adder",
+        "captured_tail_recursion",
+        "native_division",
+        "recursive_failure",
+        "native_sum_case",
+        "heap_make_adder",
+    ];
+
+    for case in cases {
+        let path = format!("tests/fixtures/lir/{case}.loom");
+        let program = Linker::new()
+            .link_unclassified(&path)
+            .unwrap_or_else(|error| panic!("failed to link {case}: {error:#}"));
+        let session = CompilationSession::host_default();
+        let legalized = CompilerPipeline::new(&session)
+            .compile_to_backend_legal(program)
+            .unwrap_or_else(|error| panic!("failed to legalize {case}: {error:?}"));
+
+        assert_eq!(legalized.selected_target(), session.selected_target());
+        assert!(!legalized.backend_legal_lir().functions.is_empty());
+        legalized
+            .backend_legal_lir()
+            .validate_for_target(session.selected_target())
+            .unwrap_or_else(|error| panic!("invalid retained authority for {case}: {error:#}"));
+    }
 }
 
 #[test]
