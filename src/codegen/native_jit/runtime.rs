@@ -1,3 +1,4 @@
+use super::fatal_evidence::{FatalEvidenceEventKind, NativeFatalEvidenceSink};
 use super::observation::NativeCleanupObserverContext;
 use crate::lir::backend_legal::{BackendLegalLirModule, RcPayloadLayout};
 #[cfg(test)]
@@ -19,18 +20,50 @@ pub struct NativeRcDescriptor {
 }
 
 pub(crate) type NativeDropGlue = unsafe extern "C" fn(*mut NativeInvocationContext, *mut u8);
+pub(crate) type NativeAbortInvalidSumTag =
+    unsafe extern "C" fn(*mut NativeInvocationContext, u32, u32);
 
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn abort_invalid_sum_tag(
-    _invocation: *mut NativeInvocationContext,
+    invocation: *mut NativeInvocationContext,
     descriptor: u32,
     observed_tag: u32,
-) -> ! {
-    eprintln!(
-        "fatal Loom runtime invariant: materialized sum descriptor {descriptor} has invalid tag {observed_tag}"
-    );
+) {
+    if !invocation.is_null() {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            unsafe { &mut *invocation }.record_fatal_evidence(
+                FatalEvidenceEventKind::FatalAbortInvoked,
+                descriptor,
+                observed_tag,
+            );
+        }));
+        let _ = outcome;
+    }
     std::process::abort()
 }
+
+#[cfg(test)]
+pub(crate) unsafe extern "C" fn returning_abort_invalid_sum_tag(
+    invocation: *mut NativeInvocationContext,
+    descriptor: u32,
+    observed_tag: u32,
+) {
+    if invocation.is_null() {
+        return;
+    }
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        unsafe { &mut *invocation }.record_fatal_evidence(
+            FatalEvidenceEventKind::FatalAbortInvoked,
+            descriptor,
+            observed_tag,
+        );
+    }));
+    let _ = outcome;
+}
+
+const _: NativeAbortInvalidSumTag = abort_invalid_sum_tag;
+#[cfg(test)]
+const _: NativeAbortInvalidSumTag = returning_abort_invalid_sum_tag;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NormalizedOwnershipEvent {
@@ -152,24 +185,34 @@ pub(crate) struct NativeInvocationContext {
     recursion: NativeRecursionState,
     runtime: NonNull<NativeRuntimeContext>,
     observer: Option<NonNull<NativeCleanupObserverContext>>,
+    fatal_evidence: Option<NonNull<NativeFatalEvidenceSink>>,
     _not_send_sync: PhantomData<Rc<()>>,
 }
 
 impl NativeInvocationContext {
     pub(crate) fn unobserved(runtime: &NativeRuntimeContext) -> Box<Self> {
-        Self::new(runtime, None)
+        Self::new(runtime, None, None)
     }
 
     pub(crate) fn observed(
         runtime: &NativeRuntimeContext,
         observer: &mut NativeCleanupObserverContext,
     ) -> Box<Self> {
-        Self::new(runtime, Some(NonNull::from(observer)))
+        Self::new(runtime, Some(NonNull::from(observer)), None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fatal(
+        runtime: &NativeRuntimeContext,
+        sink: &mut NativeFatalEvidenceSink,
+    ) -> Box<Self> {
+        Self::new(runtime, None, Some(NonNull::from(sink)))
     }
 
     fn new(
         runtime: &NativeRuntimeContext,
         observer: Option<NonNull<NativeCleanupObserverContext>>,
+        fatal_evidence: Option<NonNull<NativeFatalEvidenceSink>>,
     ) -> Box<Self> {
         Box::new(Self {
             recursion: NativeRecursionState {
@@ -178,8 +221,19 @@ impl NativeInvocationContext {
             },
             runtime: NonNull::from(runtime),
             observer,
+            fatal_evidence,
             _not_send_sync: PhantomData,
         })
+    }
+
+    fn record_fatal_evidence(&mut self, event: FatalEvidenceEventKind, layout: u32, tag: u32) {
+        if let Some(mut sink) = self.fatal_evidence {
+            unsafe { sink.as_mut() }.record(event, layout, tag);
+        }
+    }
+
+    fn record_unexpected_cleanup(&mut self) {
+        self.record_fatal_evidence(FatalEvidenceEventKind::UnexpectedCleanupInvoked, 0, 0);
     }
 
     pub(crate) fn finish(&self) -> Result<(), &'static str> {
@@ -506,6 +560,7 @@ pub(crate) unsafe extern "C" fn destroy_unpublished(
     if invocation.is_null() || environment.is_null() {
         invariant_failure();
     }
+    unsafe { &mut *invocation }.record_unexpected_cleanup();
     let runtime = unsafe { (&mut *invocation).runtime_mut() };
     let record = unsafe { &mut *runtime.objects.get() }
         .remove(&(environment as usize))
@@ -574,6 +629,7 @@ pub(crate) unsafe extern "C" fn release(
     if invocation.is_null() || environment.is_null() {
         invariant_failure();
     }
+    unsafe { &mut *invocation }.record_unexpected_cleanup();
     let runtime = unsafe { (&mut *invocation).runtime_mut() };
     if unsafe { &*runtime.immortal_environments.get() }.contains(&(environment as usize)) {
         return;

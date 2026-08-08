@@ -652,6 +652,35 @@ pub(crate) fn compile(
     validated: super::ValidatedBackendLegalLirModule,
     observation_mode: NativeObservationMode,
 ) -> NativeJitResult<JitArtifact> {
+    compile_with_fatal_callback(
+        validated,
+        observation_mode,
+        FatalCallbackBinding::Production,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum FatalCallbackBinding {
+    Production,
+    #[cfg(test)]
+    ReturningTestStub,
+}
+
+impl FatalCallbackBinding {
+    fn address(self) -> *const u8 {
+        match self {
+            Self::Production => runtime::abort_invalid_sum_tag as *const u8,
+            #[cfg(test)]
+            Self::ReturningTestStub => runtime::returning_abort_invalid_sum_tag as *const u8,
+        }
+    }
+}
+
+fn compile_with_fatal_callback(
+    validated: super::ValidatedBackendLegalLirModule,
+    observation_mode: NativeObservationMode,
+    fatal_callback: FatalCallbackBinding,
+) -> NativeJitResult<JitArtifact> {
     let source = validated.into_inner();
     let isa = target::host_isa(&source.selected_target)?.into_isa();
     let mut jit_builder = JITBuilder::with_isa(isa, default_libcall_names());
@@ -676,10 +705,7 @@ pub(crate) fn compile(
         "loom_cleanup_observe",
         runtime::observe_cleanup_event as *const u8,
     );
-    jit_builder.symbol(
-        "loom_abort_invalid_sum_tag",
-        runtime::abort_invalid_sum_tag as *const u8,
-    );
+    jit_builder.symbol("loom_abort_invalid_sum_tag", fatal_callback.address());
     let mut pending = PendingJitModule::new(JITModule::new(jit_builder));
     let declarations = NativeDeclarations::declare(&source, pending.get_mut())?;
     declarations.define_static_data(&source, pending.get_mut())?;
@@ -3446,12 +3472,6 @@ fn emit_terminator(
                     "fatal abort call has no Cranelift block".into(),
                 )
             })?;
-            witness.synthetic(
-                block,
-                NativeSyntheticBlockOrigin::FatalInvalidSumAbort {
-                    block: backend_block,
-                },
-            );
             witness.fatal_exits.push(NativeFatalExitWitness {
                 backend_block,
                 block,
@@ -3911,7 +3931,12 @@ fn block_for(
 
 #[cfg(test)]
 mod tests {
+    use super::{FatalCallbackBinding, compile_with_fatal_callback};
     use crate::codegen::native_jit::artifact::NativeObservedInvocationSession;
+    use crate::codegen::native_jit::fatal_evidence::{
+        DecodedFatalEvidence, ExpectedFatalEvidence, FatalCallbackMode, NativeFatalEvidenceSink,
+        canonical_layout_fingerprint, validate_fatal_proof,
+    };
     use crate::codegen::native_jit::runtime::NormalizedOwnershipEvent;
     use crate::codegen::native_jit::{ExecutionOutcome, NativeScalar, NativeTrapCode};
     use crate::compiler::linker::Linker;
@@ -3919,6 +3944,8 @@ mod tests {
     use crate::lir::ids::{CaptureFieldId, RcAllocationDescriptorId};
     use crate::lir::interpreter::{Interpreter, RuntimeValue};
     use crate::lir::validated::OwnershipValidatedLirModule;
+    use std::fs::OpenOptions;
+    use std::process::{Command, Output};
     use std::sync::{Arc, Barrier};
 
     #[derive(Clone, Copy)]
@@ -3981,6 +4008,317 @@ mod tests {
         let legal =
             legalize_storage(OwnershipValidatedLirModule::validate(lir).unwrap(), &target).unwrap();
         (legal, entry)
+    }
+
+    fn fatal_invalid_sum_fixture(
+        _observed_tag: u8,
+    ) -> (
+        crate::lir::backend_legal::BackendLegalLirModule,
+        crate::lir::ids::LirFunctionId,
+        crate::lir::ids::MaterializedSumLayoutId,
+        u64,
+    ) {
+        use crate::compiler::lowering_plan::PassingMode;
+        use crate::compiler::representation_classifier::{
+            MaterializedSumLayout, SumOwnershipProfile, SumTagLayout, VariantOwnershipProfile,
+            VariantRegionLayout,
+        };
+        use crate::compiler::target_layout::fingerprint_layout;
+        use crate::lir::builder::LirFunctionBuilder;
+        use crate::lir::function::LirFunction;
+        use crate::lir::inst::Terminator;
+        use crate::lir::module::{OwnershipClass, Representation, RepresentationKind};
+        use crate::lir::types::{
+            AbiParameter, AbiParameterRole, AbiSignature, ConcreteMorphismSignature, LirType,
+            ParameterOwnership,
+        };
+        use crate::pcg::arena::SourceAnchor;
+        use crate::pcg::ids::{DefId, StructureId};
+
+        let mut module = crate::lir::LirModule::new();
+        let target = module.selected_target.clone();
+        let mut representations = module.representations.to_builder();
+        let carrier = representations.entries.push(Representation {
+            kind: RepresentationKind::PLAIN,
+            components: smallvec::smallvec![LirType::I8],
+            aggregate: None,
+            size: 1,
+            alignment: 1,
+            passing: PassingMode::Direct,
+            ownership: OwnershipClass::Trivial,
+        });
+        representations.builtins.sum_tag = carrier;
+        let tag_representation = carrier;
+        let zero_sized = representations.builtins.zero_sized;
+        module.representations = representations.freeze().unwrap();
+        let empty_region = |_variant: usize| VariantRegionLayout {
+            representation: zero_sized,
+            base_offset: 1,
+            size: 0,
+            alignment: 1,
+            memory: Vec::new(),
+            component_range: 1..1,
+            owned_components: Box::new([]),
+        };
+        let layout = MaterializedSumLayout {
+            representation: carrier,
+            tag: SumTagLayout {
+                ty: LirType::I8,
+                representation: tag_representation,
+                offset: 0,
+                left: 0,
+                right: 1,
+            },
+            variant_regions: smallvec::smallvec![empty_region(0), empty_region(1)],
+            ownership: SumOwnershipProfile {
+                left: VariantOwnershipProfile {
+                    managed_components: Box::new([]),
+                },
+                right: VariantOwnershipProfile {
+                    managed_components: Box::new([]),
+                },
+            },
+            size: 1,
+            alignment: 1,
+            target: fingerprint_layout(target.layout()),
+        };
+        layout
+            .validate(&module.representations.entries, target.layout())
+            .unwrap();
+        let fingerprint = canonical_layout_fingerprint(&layout);
+        let layout_id = module.materialized_sum_layouts.push(layout);
+
+        let provenance = SourceAnchor::Synthetic;
+        let mut function = LirFunction::new_declared(
+            DefId::from_u32(0),
+            "fatal_invalid_sum".into(),
+            ConcreteMorphismSignature {
+                source: StructureId::from_u32(0),
+                target: StructureId::from_u32(1),
+            },
+            AbiSignature {
+                params: smallvec::smallvec![AbiParameter {
+                    ty: LirType::I8,
+                    representation: tag_representation,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Trivial,
+                }],
+                returns: smallvec::smallvec![],
+            },
+            provenance.clone(),
+        );
+        {
+            let mut builder = LirFunctionBuilder::new(&mut function);
+            let entry = builder.create_block();
+            builder.set_entry_block(entry).unwrap();
+            let tag = builder.append_block_parameter(
+                entry,
+                tag_representation,
+                LirType::I8,
+                provenance.clone(),
+            );
+            builder
+                .terminate(
+                    entry,
+                    Terminator::AbortInvalidSumTag {
+                        layout: layout_id,
+                        observed_tag: tag,
+                    },
+                    provenance,
+                )
+                .unwrap();
+        }
+        let function_id = module.functions.push(function);
+        module.entry_point = Some(function_id);
+        let legal = legalize_storage(
+            OwnershipValidatedLirModule::validate(module).unwrap(),
+            &target,
+        )
+        .unwrap();
+        (legal, function_id, layout_id, fingerprint)
+    }
+
+    const FATAL_CHILD_MODE: &str = "LOOM_FATAL_CHILD_MODE";
+    const FATAL_CHILD_EVIDENCE: &str = "LOOM_FATAL_CHILD_EVIDENCE";
+    const FATAL_CHILD_TAG: &str = "LOOM_FATAL_CHILD_TAG";
+
+    #[test]
+    fn fatal_invalid_sum_child_helper() {
+        let Ok(mode) = std::env::var(FATAL_CHILD_MODE) else {
+            return;
+        };
+        let evidence_path =
+            std::env::var_os(FATAL_CHILD_EVIDENCE).expect("fatal child evidence path is missing");
+        let observed_tag = std::env::var(FATAL_CHILD_TAG)
+            .expect("fatal child tag is missing")
+            .parse::<u8>()
+            .expect("fatal child tag is invalid");
+        let callback_mode = match mode.as_str() {
+            "production" => FatalCallbackMode::ProductionAbort,
+            "returning" => FatalCallbackMode::ReturningAbortStub,
+            _ => panic!("unknown fatal child mode"),
+        };
+        let binding = match callback_mode {
+            FatalCallbackMode::ProductionAbort => FatalCallbackBinding::Production,
+            FatalCallbackMode::ReturningAbortStub => FatalCallbackBinding::ReturningTestStub,
+        };
+        let file = OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(evidence_path)
+            .expect("fatal child evidence file cannot be opened");
+        let (module, function, layout, fingerprint) = fatal_invalid_sum_fixture(observed_tag);
+        let artifact = compile_with_fatal_callback(
+            crate::codegen::native_jit::ValidatedBackendLegalLirModule::validate(module).unwrap(),
+            crate::codegen::native_jit::observation::NativeObservationMode::Disabled,
+            binding,
+        )
+        .unwrap();
+        let mut sink =
+            NativeFatalEvidenceSink::new(file, callback_mode, function.as_u32(), fingerprint);
+        let returned =
+            artifact.invoke_with_fatal_evidence(function, observed_tag, &mut sink, layout.as_u32());
+        panic!("fatal native invocation returned to Rust: {returned:?}");
+    }
+
+    struct FatalChildResult {
+        output: Output,
+        evidence: Box<[u8]>,
+        record: DecodedFatalEvidence,
+    }
+
+    fn unique_fatal_evidence_path(mode: FatalCallbackMode, tag: u8) -> std::path::PathBuf {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "loom-fatal-{}-{mode:?}-{tag}-{nonce}.bin",
+            std::process::id()
+        ))
+    }
+
+    fn run_fatal_child(mode: FatalCallbackMode, observed_tag: u8) -> FatalChildResult {
+        let path = unique_fatal_evidence_path(mode, observed_tag);
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        let mode_text = match mode {
+            FatalCallbackMode::ProductionAbort => "production",
+            FatalCallbackMode::ReturningAbortStub => "returning",
+        };
+        let output = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("codegen::native_jit::emitter::tests::fatal_invalid_sum_child_helper")
+            .arg("--nocapture")
+            .env(FATAL_CHILD_MODE, mode_text)
+            .env(FATAL_CHILD_EVIDENCE, &path)
+            .env(FATAL_CHILD_TAG, observed_tag.to_string())
+            .output()
+            .unwrap();
+        let evidence = std::fs::read(&path).unwrap_or_default().into_boxed_slice();
+        let _ = std::fs::remove_file(&path);
+        let (expected_module, function, layout, fingerprint) =
+            fatal_invalid_sum_fixture(observed_tag);
+        drop(expected_module);
+        let expected = ExpectedFatalEvidence {
+            callback_mode: mode,
+            backend_function_identity: function.as_u32(),
+            layout: layout.as_u32(),
+            canonical_layout_fingerprint: fingerprint,
+            observed_tag: u32::from(observed_tag),
+        };
+        let record = validate_fatal_proof(&evidence, expected).unwrap_or_else(|error| {
+            panic!(
+                "fatal child evidence failed: mode={mode:?} status={} error={error} stdout={} stderr={}",
+                output.status,
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            )
+        });
+        assert!(
+            !output.status.success(),
+            "fatal child unexpectedly succeeded"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !stderr.contains("panicked at"),
+            "child panicked before fatal boundary: {stderr}"
+        );
+        FatalChildResult {
+            output,
+            evidence,
+            record,
+        }
+    }
+
+    fn prove_parent_native_runtime_survives() {
+        let (success_module, success_entry) = observed_fixture("native_division");
+        let success = crate::codegen::native_jit::compile(success_module).unwrap();
+        assert_eq!(
+            success
+                .invoke(success_entry, &[NativeScalar::I64(20)])
+                .unwrap(),
+            ExecutionOutcome::Returned(vec![NativeScalar::I64(5)])
+        );
+        let (failure_module, failure_entry) = observed_fixture("native_division_by_zero");
+        let failure = crate::codegen::native_jit::compile(failure_module).unwrap();
+        assert_eq!(
+            failure
+                .invoke(failure_entry, &[NativeScalar::I64(7)])
+                .unwrap(),
+            ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero)
+        );
+    }
+
+    #[test]
+    fn fatal_invalid_sum_subprocesses_prove_abort_and_defensive_trap() {
+        let tags = [7u8, 0xf1u8];
+        for mode in [
+            FatalCallbackMode::ProductionAbort,
+            FatalCallbackMode::ReturningAbortStub,
+        ] {
+            for tag in tags {
+                let first = run_fatal_child(mode, tag);
+                let second = run_fatal_child(mode, tag);
+                assert_eq!(first.evidence, second.evidence);
+                assert_eq!(first.record, second.record);
+                assert!(!first.output.status.success());
+                prove_parent_native_runtime_survives();
+            }
+        }
+        let production = run_fatal_child(FatalCallbackMode::ProductionAbort, 7).evidence;
+        let returning = run_fatal_child(FatalCallbackMode::ReturningAbortStub, 7).evidence;
+        let mut normalized_production = production.to_vec();
+        let mut normalized_returning = returning.to_vec();
+        normalized_production[20..24].fill(0);
+        normalized_returning[20..24].fill(0);
+        assert_eq!(normalized_production, normalized_returning);
+    }
+
+    #[test]
+    fn fatal_invalid_sum_structural_authority_has_no_recoverable_route() {
+        let (module, function, _, _) = fatal_invalid_sum_fixture(7);
+        let backend = module.cleanup_validation_report().functions[function]
+            .as_ref()
+            .unwrap();
+        assert!(backend.recoverable_instructions.is_empty());
+        assert_eq!(backend.exceptional_terminals.len(), 1);
+        assert!(backend.exceptional_terminals[0].process_fatal);
+        assert!(backend.exceptional_terminals[0].status.is_none());
+        assert!(backend.exceptional_terminals[0].cleanup.is_none());
+        let artifact = crate::codegen::native_jit::compile(module).unwrap();
+        let native = artifact.cleanup_emission_report().functions[function]
+            .as_ref()
+            .unwrap();
+        assert_eq!(native.fatal_exit_count, 1);
+        assert!(native.failure_exits.is_empty());
+        assert!(native.cleanup_pads.is_empty());
+        let clif = artifact.clif(function).unwrap();
+        assert!(clif.contains("call"));
+        assert!(clif.contains("trap"));
     }
 
     fn run_concurrent_worker(

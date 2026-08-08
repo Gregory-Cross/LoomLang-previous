@@ -187,3 +187,12 @@ sealed `NativeCleanupEmissionReport`, and observed/unobserved executions are
 required to preserve outcome, status, ordinary results, resource state, and
 recursion balance. Concurrent observation and actual fatal subprocess behavior
 remain deferred to P8A.2B2.
+
+## Later history: P8A.2B2B
+
+P8A.2B2B connects this checkpoint's structural fatal-exit witness to actual
+subprocess execution. The production callback terminates after writing one
+fixed invocation-local evidence record. An ABI-identical private returning stub
+proves that the witnessed adjacent defensive trap terminates independently.
+Runtime evidence is accepted only together with the sealed backend and native
+reports; absence of cleanup events alone is not treated as proof.

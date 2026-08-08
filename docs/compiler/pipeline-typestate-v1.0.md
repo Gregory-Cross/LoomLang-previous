@@ -207,8 +207,32 @@ independent runtime ownership domains. `JitArtifact` remains deliberately
 `!Send + !Sync`, so same-artifact reentrancy and shared mutable runtime domains
 are not claimed.
 
-This boundary still does not prove actual subprocess fatal behavior, AOT
-object emission, or canonical pipeline integration. P8A.2B2B owns fatal
-execution; P2B.3 remains deferred until that boundary is complete.
-P2B.3 must wait until P8A completes the backend contracts, so the canonical
-pipeline does not bless an incomplete downstream boundary.
+P8A.2B2B now proves actual process-fatal invalid-sum execution in child
+processes. The production callback receives exact layout/tag authority once and
+aborts without status or result publication. An ABI-identical private returning
+stub is stopped by the immediately following defensive machine trap. The proof
+uses invocation-local fixed evidence and remains separate from recoverable
+`LOOMNCTR` observation.
+
+Canonical pipeline integration remains P2B.3. Its result boundaries must retain
+authority rather than collapse it:
+
+```text
+LegalizedCompilation:
+    BackendLegalLirModule
+    optimization reports
+    exact selected target
+    logical ownership report
+    backend cleanup report
+
+NativeCompilation:
+    JitArtifact
+    native cleanup-emission report
+    optional recoverable-execution proof
+    exact selected target
+    optimization reports
+```
+
+AOT object emission remains explicitly unsupported unless recovered as a
+separate backend and proof chain. It must not be silently omitted. Same-artifact
+JIT reentrancy and shared mutable runtime-domain concurrency remain unclaimed.

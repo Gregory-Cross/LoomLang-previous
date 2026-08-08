@@ -11,6 +11,7 @@ mod artifact;
 mod declarations;
 mod emission_validation;
 mod emitter;
+mod fatal_evidence;
 #[cfg(feature = "heap-vector-pilot")]
 mod managed_vector_map_kernel;
 #[cfg(feature = "heap-vector-pilot")]

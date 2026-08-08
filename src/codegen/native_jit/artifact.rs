@@ -1,5 +1,7 @@
 use super::declarations::NativeDeclarations;
 use super::emission_validation::NativeCleanupEmissionReport;
+#[cfg(test)]
+use super::fatal_evidence::{FatalEvidenceEventKind, NativeFatalEvidenceSink};
 use super::observation::{
     EVENT_CLEANUP_ACTION_STARTED, EVENT_CLEANUP_CALL_COMPLETED, EVENT_CLEANUP_CALL_ENTERED,
     EVENT_PROOF_ONLY_BOUNDARY, NativeCleanupObserverContext, NativeCleanupTrace,
@@ -561,6 +563,11 @@ impl JitArtifact {
         self.inner.audits.get(function).and_then(Option::as_ref)
     }
 
+    #[cfg(test)]
+    pub(crate) fn cleanup_emission_report(&self) -> &NativeCleanupEmissionReport {
+        &self.inner.cleanup_emission_report
+    }
+
     /// Invoke a generated host wrapper. The wrapper has one stable C ABI for
     /// every Loom signature: `(out_ptr, args_ptr) -> status`.
     ///
@@ -632,6 +639,57 @@ impl JitArtifact {
             .map(|component| output.read(component.ty, component.offset))
             .collect::<NativeJitResult<Vec<_>>>()?;
         Ok(ExecutionOutcome::Returned(values))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn invoke_with_fatal_evidence(
+        &self,
+        function: LirFunctionId,
+        observed_tag: u8,
+        sink: &mut NativeFatalEvidenceSink,
+        expected_layout: u32,
+    ) -> NativeJitResult<ExecutionOutcome> {
+        let export = self
+            .inner
+            .exports
+            .get(function)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| {
+                NativeJitError::InvalidInvocation("fatal fixture has no export".into())
+            })?;
+        if export.parameters.components.len() != 1
+            || export.parameters.components[0].ty != LirType::I8
+            || !export.results.components.is_empty()
+        {
+            return Err(NativeJitError::InvalidInvocation(
+                "fatal fixture does not have the exact I8 -> Unit ABI".into(),
+            ));
+        }
+        let mut input = AlignedBuffer::new(&export.parameters)?;
+        let component = &export.parameters.components[0];
+        input.check_access(LirType::I8, component.offset)?;
+        unsafe {
+            input
+                .as_mut_ptr()
+                .add(component.offset as usize)
+                .write(observed_tag)
+        };
+        let mut output = AlignedBuffer::new(&export.results)?;
+        let mut invocation = NativeInvocationContext::fatal(&self.inner.runtime, sink);
+        let status = call_export_with_context(&mut invocation, export, &mut output, &input);
+        sink.record(
+            FatalEvidenceEventKind::NativeCallReturned,
+            expected_layout,
+            u32::from(observed_tag),
+        );
+        invocation
+            .finish()
+            .map_err(|message| NativeJitError::CleanupObservation(message.into()))?;
+        if status == 0 {
+            Ok(ExecutionOutcome::Returned(Vec::new()))
+        } else {
+            Ok(ExecutionOutcome::Trapped(decode_status(status)))
+        }
     }
 
     /// Invoke a host wrapper whose logical parameters may contain callable
@@ -1494,7 +1552,7 @@ fn validate_scalar_components(layout: &FlatMemoryPlan) -> NativeJitResult<()> {
 fn host_scalar_width(ty: LirType) -> NativeJitResult<u32> {
     match ty {
         LirType::I64 => Ok(std::mem::size_of::<i64>() as u32),
-        LirType::Bool => Ok(std::mem::size_of::<u8>() as u32),
+        LirType::I8 | LirType::Bool => Ok(std::mem::size_of::<u8>() as u32),
         LirType::Ptr
         | LirType::FunctionRef
         | LirType::EnvironmentRef

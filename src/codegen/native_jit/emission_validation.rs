@@ -20,7 +20,6 @@ pub(super) enum NativeSyntheticBlockOrigin {
     SharedStatusExit,
     RecursionLimit,
     SwitchContinuation { block: BackendBlockId, arm: u16 },
-    FatalInvalidSumAbort { block: BackendBlockId },
 }
 
 #[derive(Clone, Debug)]

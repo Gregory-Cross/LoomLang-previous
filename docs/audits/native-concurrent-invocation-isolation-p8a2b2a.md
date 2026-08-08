@@ -139,3 +139,11 @@ The final MSVC matrix uses
 
 No golden update, ignored test, unsafe thread-safety implementation, or
 unrelated warning repair was used. Existing repository warnings remain.
+
+## Later history: P8A.2B2B
+
+P8A.2B2B proves the separately deferred process-fatal boundary in child
+processes. The production invalid-sum callback records exact invocation-local
+evidence and aborts; a private returning callback proves that the immediately
+following defensive machine trap independently prevents continuation. This does
+not expand P8A.2B2A's concurrency claim to same-artifact or shared-runtime use.
