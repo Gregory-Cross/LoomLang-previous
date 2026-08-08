@@ -1,3 +1,6 @@
+use crate::codegen::native_jit::{
+    self, JitArtifact, NativeArtifactAuthorityError, NativeCleanupEmissionReport, NativeJitError,
+};
 use crate::compiler::categorical_egraph::{
     CategoricalEGraphConfig, EGraphIntegrationError, EGraphOptimizationReports,
     optimize_categorical_module_for_target,
@@ -270,6 +273,24 @@ impl LegalizedCompilation {
     pub(crate) fn backend_cleanup_report(&self) -> &BackendCleanupValidationReport {
         self.backend_legal_lir.cleanup_validation_report()
     }
+
+    /// Consumes the backend-neutral authority and invokes the ordinary,
+    /// unobserved production JIT compiler exactly once.
+    pub fn compile_jit(self) -> Result<NativeCompilation, NativeCompilationTransitionError> {
+        let expected_target = self.backend_legal_lir.selected_target.clone();
+        let jit_artifact = native_jit::compile(self.backend_legal_lir)
+            .map_err(|source| NativeCompilationTransitionError::NativeJit { source })?;
+        verify_native_target(&expected_target, jit_artifact.target())?;
+        jit_artifact
+            .validate_retained_authority()
+            .map_err(
+                |source| NativeCompilationTransitionError::FinalAuthorityVerification { source },
+            )?;
+        Ok(NativeCompilation {
+            jit_artifact,
+            optimization_reports: self.optimization_reports,
+        })
+    }
 }
 
 impl fmt::Debug for LegalizedCompilation {
@@ -278,6 +299,109 @@ impl fmt::Debug for LegalizedCompilation {
             .debug_struct("LegalizedCompilation")
             .field("selected_target", self.selected_target())
             .field("function_count", &self.backend_legal_lir.functions.len())
+            .field(
+                "optimization_disposition",
+                &self.optimization_reports.disposition(),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeCompilationStage {
+    NativeJitCompilation,
+    FinalTargetVerification,
+    FinalAuthorityVerification,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum NativeCompilationTransitionError {
+    #[error("native JIT compilation failed")]
+    NativeJit {
+        #[source]
+        source: NativeJitError,
+    },
+    #[error("native JIT changed target identity: expected {expected:?}, found {found:?}")]
+    FinalTargetVerification {
+        expected: NativeTargetIdentity,
+        found: NativeTargetIdentity,
+    },
+    #[error("native artifact proof reports are inconsistent")]
+    FinalAuthorityVerification {
+        #[source]
+        source: NativeArtifactAuthorityError,
+    },
+}
+
+impl NativeCompilationTransitionError {
+    pub fn stage(&self) -> NativeCompilationStage {
+        match self {
+            Self::NativeJit { .. } => NativeCompilationStage::NativeJitCompilation,
+            Self::FinalTargetVerification { .. } => NativeCompilationStage::FinalTargetVerification,
+            Self::FinalAuthorityVerification { .. } => {
+                NativeCompilationStage::FinalAuthorityVerification
+            }
+        }
+    }
+}
+
+fn verify_native_target(
+    expected: &SelectedTarget,
+    found: &SelectedTarget,
+) -> Result<(), NativeCompilationTransitionError> {
+    if expected == found {
+        Ok(())
+    } else {
+        Err(NativeCompilationTransitionError::FinalTargetVerification {
+            expected: expected.native_identity().clone(),
+            found: found.native_identity().clone(),
+        })
+    }
+}
+
+/// Canonical result of one unobserved native compilation transaction.
+/// Per-invocation recoverable traces and fatal subprocess evidence remain
+/// separate results and are never stored here.
+#[must_use]
+pub struct NativeCompilation {
+    jit_artifact: JitArtifact,
+    optimization_reports: EGraphOptimizationReports,
+}
+
+impl NativeCompilation {
+    pub fn jit_artifact(&self) -> &JitArtifact {
+        &self.jit_artifact
+    }
+
+    pub fn optimization_reports(&self) -> &EGraphOptimizationReports {
+        &self.optimization_reports
+    }
+
+    pub fn selected_target(&self) -> &SelectedTarget {
+        self.jit_artifact.target()
+    }
+
+    #[allow(dead_code)] // canonical compiler report inspection
+    pub(crate) fn ownership_report(&self) -> &OwnershipValidationReport {
+        self.jit_artifact.logical_ownership_report()
+    }
+
+    #[allow(dead_code)] // canonical compiler report inspection
+    pub(crate) fn backend_cleanup_report(&self) -> &BackendCleanupValidationReport {
+        self.jit_artifact.backend_cleanup_report()
+    }
+
+    #[allow(dead_code)] // canonical compiler report inspection
+    pub(crate) fn native_cleanup_emission_report(&self) -> &NativeCleanupEmissionReport {
+        self.jit_artifact.cleanup_emission_report()
+    }
+}
+
+impl fmt::Debug for NativeCompilation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("NativeCompilation")
+            .field("selected_target", self.selected_target())
             .field(
                 "optimization_disposition",
                 &self.optimization_reports.disposition(),
@@ -296,6 +420,52 @@ pub enum BackendCompilationPipelineError {
 
     #[error("storage legalization failed")]
     Legalization(#[source] LegalizationTransitionError),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeCompilerPipelineStage {
+    MonoCatToLir,
+    LirValidation,
+    StorageLegalization,
+    NativeJitCompilation,
+    FinalTargetVerification,
+    FinalAuthorityVerification,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum NativeCompilerPipelineError {
+    #[error("backend-neutral compilation failed")]
+    BackendLegal(#[source] BackendCompilationPipelineError),
+    #[error("native compilation failed")]
+    Native(#[source] NativeCompilationTransitionError),
+}
+
+impl NativeCompilerPipelineError {
+    pub fn stage(&self) -> NativeCompilerPipelineStage {
+        match self {
+            Self::BackendLegal(error) => match error.stage() {
+                BackendPipelineStage::MonoCatToLir => NativeCompilerPipelineStage::MonoCatToLir,
+                BackendPipelineStage::LirValidation => NativeCompilerPipelineStage::LirValidation,
+                BackendPipelineStage::StorageLegalization => {
+                    NativeCompilerPipelineStage::StorageLegalization
+                }
+                BackendPipelineStage::FinalTargetVerification => {
+                    NativeCompilerPipelineStage::FinalTargetVerification
+                }
+            },
+            Self::Native(error) => match error.stage() {
+                NativeCompilationStage::NativeJitCompilation => {
+                    NativeCompilerPipelineStage::NativeJitCompilation
+                }
+                NativeCompilationStage::FinalTargetVerification => {
+                    NativeCompilerPipelineStage::FinalTargetVerification
+                }
+                NativeCompilationStage::FinalAuthorityVerification => {
+                    NativeCompilerPipelineStage::FinalAuthorityVerification
+                }
+            },
+        }
+    }
 }
 
 impl BackendCompilationPipelineError {
@@ -365,6 +535,18 @@ impl<'session> CompilerPipeline<'session> {
             .legalize()
             .map_err(BackendCompilationPipelineError::Legalization)
     }
+
+    /// Runs the canonical lower/validate/legalize chain and then consumes its
+    /// result through ordinary unobserved native compilation.
+    pub fn compile_jit(
+        &self,
+        program: MonomorphizedMonoCatProgram,
+    ) -> Result<NativeCompilation, NativeCompilerPipelineError> {
+        self.compile_to_backend_legal(program)
+            .map_err(NativeCompilerPipelineError::BackendLegal)?
+            .compile_jit()
+            .map_err(NativeCompilerPipelineError::Native)
+    }
 }
 
 #[cfg(test)]
@@ -419,14 +601,120 @@ mod tests {
         let config = CategoricalEGraphConfig::default();
         assert!(config.enabled);
         let session = CompilationSession::new(SelectedTarget::bootstrap_host(), config);
-        let legalized = CompilerPipeline::new(&session)
-            .compile_to_backend_legal(empty_program())
+        let native = CompilerPipeline::new(&session)
+            .compile_jit(empty_program())
             .unwrap();
         assert_eq!(
-            legalized.optimization_reports().disposition(),
+            native.optimization_reports().disposition(),
             EGraphOptimizationDisposition::Executed
         );
-        assert_eq!(legalized.selected_target(), session.selected_target());
+        assert_eq!(native.selected_target(), session.selected_target());
+    }
+
+    #[test]
+    fn canonical_native_compilation_retains_exact_authority_and_reports() {
+        let target = SelectedTarget::bootstrap_host();
+        let session = disabled_session(target.clone());
+        let native = CompilerPipeline::new(&session)
+            .compile_jit(empty_program())
+            .unwrap();
+
+        assert_eq!(native.selected_target(), &target);
+        assert_eq!(
+            native.optimization_reports().disposition(),
+            EGraphOptimizationDisposition::DisabledPassThrough
+        );
+        assert!(native.optimization_reports().functions().is_empty());
+        assert_eq!(native.ownership_report().function_count(), 0);
+        assert_eq!(
+            native
+                .backend_cleanup_report()
+                .functions
+                .values()
+                .filter(|report| report.is_some())
+                .count(),
+            0
+        );
+        assert_eq!(
+            native
+                .native_cleanup_emission_report()
+                .functions
+                .values()
+                .filter(|report| report.is_some())
+                .count(),
+            0
+        );
+        native.jit_artifact().validate_retained_authority().unwrap();
+
+        let debug = format!("{native:?}");
+        assert!(debug.contains("NativeCompilation"));
+        assert!(!debug.contains("logical_ownership_report"));
+        assert!(!debug.contains("cleanup_emission_report"));
+    }
+
+    #[test]
+    fn one_session_compiles_independent_native_results_without_report_leakage() {
+        let session = disabled_session(SelectedTarget::bootstrap_host());
+        let pipeline = CompilerPipeline::new(&session);
+        let first = pipeline.compile_jit(empty_program()).unwrap();
+        let second = pipeline.compile_jit(empty_program()).unwrap();
+
+        assert_eq!(first.selected_target(), second.selected_target());
+        assert_eq!(first.ownership_report().function_count(), 0);
+        assert_eq!(second.ownership_report().function_count(), 0);
+        assert!(first.optimization_reports().functions().is_empty());
+        assert!(second.optimization_reports().functions().is_empty());
+    }
+
+    #[test]
+    fn native_target_verification_uses_exact_identity_not_equal_layout() {
+        let host = SelectedTarget::bootstrap_host();
+        let synthetic = SelectedTarget::new(
+            TargetTriple("synthetic-native-result-target".into()),
+            host.layout().clone(),
+            host.default_calling_convention(),
+        )
+        .unwrap();
+        assert_eq!(host.layout(), synthetic.layout());
+
+        let error = verify_native_target(&host, &synthetic).unwrap_err();
+        assert_eq!(
+            error.stage(),
+            NativeCompilationStage::FinalTargetVerification
+        );
+        match error {
+            NativeCompilationTransitionError::FinalTargetVerification { expected, found } => {
+                assert_eq!(&expected, host.native_identity());
+                assert_eq!(&found, synthetic.native_identity());
+                assert_ne!(expected, found);
+            }
+            other => panic!("expected exact native target mismatch, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn non_host_native_failure_is_structured_and_does_not_poison_host_session() {
+        let host = SelectedTarget::bootstrap_host();
+        let synthetic = SelectedTarget::new(
+            TargetTriple("synthetic-native-compile-target".into()),
+            host.layout().clone(),
+            host.default_calling_convention(),
+        )
+        .unwrap();
+        let synthetic_session = disabled_session(synthetic);
+        let error = CompilerPipeline::new(&synthetic_session)
+            .compile_jit(empty_program())
+            .unwrap_err();
+        assert_eq!(
+            error.stage(),
+            NativeCompilerPipelineStage::NativeJitCompilation
+        );
+        assert!(std::error::Error::source(&error).is_some());
+
+        let host_session = disabled_session(host);
+        let _ = CompilerPipeline::new(&host_session)
+            .compile_jit(empty_program())
+            .unwrap();
     }
 
     #[test]
@@ -757,6 +1045,23 @@ mod tests {
         assert!(!legalized_result.contains("BackendCleanupValidationReport"));
         assert!(!legalized_result.contains("JitArtifact"));
         assert!(!legalized_result.contains("cranelift"));
+        let native_result = source
+            .split_once("pub struct NativeCompilation {")
+            .unwrap()
+            .1
+            .split_once("\n}")
+            .unwrap()
+            .0;
+        assert!(
+            native_result
+                .lines()
+                .all(|line| !line.trim().starts_with("pub "))
+        );
+        assert!(native_result.contains("jit_artifact: JitArtifact"));
+        assert!(native_result.contains("optimization_reports: EGraphOptimizationReports"));
+        assert!(!native_result.contains("execution"));
+        assert!(!native_result.contains("observation"));
+        assert!(!native_result.contains("proof"));
         assert!(!source.contains(concat!("fn lir_", "mut")));
         assert!(!source.contains(concat!("fn validated_lir_", "mut")));
         assert!(!source.contains(concat!("fn backend_legal_lir_", "mut")));
@@ -788,6 +1093,36 @@ mod tests {
         assert!(!backend_driver.contains("bootstrap_host"));
         assert!(!backend_driver.contains("native_jit"));
         assert!(!backend_driver.contains("AotBackend"));
+
+        let native_transition = source
+            .split_once("pub fn compile_jit(self)")
+            .unwrap()
+            .1
+            .split_once("\n    }")
+            .unwrap()
+            .0;
+        assert_eq!(native_transition.matches("native_jit::compile(").count(), 1);
+        assert!(!native_transition.contains("compile_observed"));
+        assert!(!native_transition.contains("invoke"));
+        assert!(!native_transition.contains("bootstrap_host"));
+
+        let production = source.split_once("#[cfg(test)]").unwrap().0;
+        let native_driver = production
+            .rsplit_once("pub fn compile_jit(")
+            .unwrap()
+            .1
+            .split_once("\n    }")
+            .unwrap()
+            .0;
+        assert_eq!(
+            native_driver
+                .matches("self.compile_to_backend_legal(")
+                .count(),
+            1
+        );
+        assert_eq!(native_driver.matches(".compile_jit()").count(), 1);
+        assert!(!native_driver.contains("native_jit::compile"));
+        assert!(!native_driver.contains("bootstrap_host"));
 
         let lower = source
             .split_once("pub fn lower_to_lir(")

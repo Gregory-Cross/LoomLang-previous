@@ -880,7 +880,12 @@ fn compile_with_fatal_callback(
         }
     }
 
-    Ok(JitArtifact::from_parts(
+    let backend_authority = source.into_retained_authority().map_err(|error| {
+        NativeJitError::NativeEmissionValidation(format!(
+            "backend proof authority could not be retained: {error:#}"
+        ))
+    })?;
+    JitArtifact::from_parts(
         pending.take(),
         declarations,
         exports,
@@ -889,10 +894,11 @@ fn compile_with_fatal_callback(
         runtime,
         clif,
         audits,
+        backend_authority,
         cleanup_emission_report,
         observation_mode,
-        source.selected_target,
-    ))
+    )
+    .map_err(|error| NativeJitError::NativeEmissionValidation(error.to_string()))
 }
 
 fn callable_result_signature(

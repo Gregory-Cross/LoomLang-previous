@@ -2,12 +2,14 @@ use Loom::codegen::native_jit::{
     self, ExecutionOutcome, NativeArgument, NativeClosureOutcome, NativeRootDisposition,
     NativeScalar, NativeTrapCode, NormalizedOwnershipEvent,
 };
+use Loom::compiler::categorical_egraph::CategoricalEGraphConfig;
 use Loom::compiler::dictionary::{
     DictionaryCleanupAction, DictionaryLayout, DictionaryMemoryGuarantee,
     DictionaryMethodEnvironmentOwnership, DictionaryMethodMapping, MaterializedStaticDictionary,
     MaterializedStaticDictionaryMethod, StackDictionaryCleanupPlan,
 };
 use Loom::compiler::linker::Linker;
+use Loom::compiler::pipeline::{CompilationSession, CompilerPipeline};
 use Loom::compiler::representation_classifier::RepresentationClassifier;
 use Loom::compiler::ssa_lowerer::SSALowerer;
 use Loom::compiler::storage_legalizer::{
@@ -617,6 +619,64 @@ fn compile_case(case: &str) -> (native_jit::JitArtifact, Loom::lir::ids::LirFunc
     )
     .unwrap();
     (native_jit::compile(legal).unwrap(), entry)
+}
+
+#[test]
+fn canonical_native_compilation_accepts_representative_source_fixtures() {
+    let target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host();
+    let session = CompilationSession::new(
+        target.clone(),
+        CategoricalEGraphConfig {
+            enabled: false,
+            ..Default::default()
+        },
+    );
+    let pipeline = CompilerPipeline::new(&session);
+
+    for (case, arguments, expected) in [
+        ("double_plus_one", vec![4], 9),
+        ("iterate_countdown", vec![5], 0),
+        ("native_sum_case", vec![0], 10),
+    ] {
+        let discovery = lower(case);
+        let (entry, _) = callable_entry(&discovery);
+        let path = format!("tests/fixtures/lir/{case}.loom");
+        let program = Linker::new().link_unclassified(&path).unwrap();
+        let native = pipeline.compile_jit(program).unwrap();
+        assert_eq!(native.selected_target(), &target, "fixture {case}");
+        assert_eq!(
+            native.optimization_reports().disposition(),
+            Loom::compiler::categorical_egraph::EGraphOptimizationDisposition::DisabledPassThrough,
+            "fixture {case}"
+        );
+        let arguments = arguments
+            .into_iter()
+            .map(NativeScalar::I64)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            native.jit_artifact().invoke(entry, &arguments).unwrap(),
+            ExecutionOutcome::Returned(vec![NativeScalar::I64(expected)]),
+            "fixture {case}"
+        );
+    }
+
+    for case in ["heap_make_adder", "native_division_by_zero"] {
+        let path = format!("tests/fixtures/lir/{case}.loom");
+        let program = Linker::new().link_unclassified(&path).unwrap();
+        let native = pipeline.compile_jit(program).unwrap();
+        assert_eq!(native.selected_target(), &target, "fixture {case}");
+        if case == "native_division_by_zero" {
+            let discovery = lower(case);
+            let (entry, _) = callable_entry(&discovery);
+            assert_eq!(
+                native
+                    .jit_artifact()
+                    .invoke(entry, &[NativeScalar::I64(7)])
+                    .unwrap(),
+                ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero)
+            );
+        }
+    }
 }
 
 fn append_backend_instruction(

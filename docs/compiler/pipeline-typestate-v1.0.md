@@ -15,6 +15,7 @@ MonomorphizedMonoCatProgram
     -> OwnershipValidatedLirModule
     -> BackendLegalLirModule
     -> LegalizedCompilation
+    -> NativeCompilation
 ```
 
 `CompilerPipeline::lower_to_lir` is the production orchestrator for that chain.
@@ -35,6 +36,7 @@ focused pass tests and certified internal transactions need them.
 | `OwnershipValidatedLirModule` | consuming storage legalization and cleanup validation | `BackendLegalLirModule` | Backend-neutral storage legality, explicit origins, ordered cleanup dispositions, collision-free status identities, and preserved terminal policy |
 | `ValidatedCompilation` | consuming canonical legalization | `LegalizedCompilation` | Exact backend-legal artifact, optimizer reports, target, logical ownership report, and backend cleanup report remain one transaction |
 | `BackendLegalLirModule` | Cranelift emission plus independent structural native validation | private `JitArtifact` payload with `NativeCleanupEmissionReport` | Exact generated native CFG, cleanup-pad/action, status, recursion, import-ABI, and fatal-terminal structure |
+| `LegalizedCompilation` | ordinary unobserved JIT compilation plus final authority validation | `NativeCompilation` | Exact JIT artifact, selected target, all three proof reports, and optimizer reports remain one transaction |
 
 Evidence-free validation proves absence; `EvidenceErasure::run` is the separate
 rewriting pass for artifacts that still contain resolvable static evidence.
@@ -128,6 +130,24 @@ Each transition remains independently usable and structured errors preserve
 the exact `MonoCatToLir`, `LirValidation`, `StorageLegalization`, or
 `FinalTargetVerification` stage.
 
+The final currently implemented production transition is:
+
+```text
+LegalizedCompilation
+    -- compile_jit(self) -->
+NativeCompilation
+```
+
+`NativeCompilation` privately owns the `JitArtifact` and exact optimizer
+reports. The artifact itself retains the exact selected target, logical
+ownership report, backend cleanup report, and native cleanup-emission report.
+The transition performs ordinary unobserved compilation and final exact target
+and authority checks. Recoverable observed-execution proofs remain
+invocation-local; fatal proofs remain child-process evidence.
+
+`CompilerPipeline::compile_jit` composes `compile_to_backend_legal` and this
+consuming transition exactly once.
+
 ## Production entrypoints
 
 ```text
@@ -139,6 +159,9 @@ Linker::link_compilation
 
 CompilerPipeline::compile_to_backend_legal
     canonical backend-neutral lower + validate + legalize composition
+
+CompilerPipeline::compile_jit
+    canonical backend-neutral composition + ordinary unobserved native JIT
 
 Linker::link
     host-default compatibility returning LIR
@@ -272,16 +295,19 @@ LegalizedCompilation:
 
 NativeCompilation:
     JitArtifact
-    native cleanup-emission report
-    optional recoverable-execution proof
     exact selected target
     optimization reports
+    logical ownership report (artifact-retained)
+    backend cleanup report (artifact-retained)
+    native cleanup-emission report (artifact-retained)
 ```
 
-`NativeCompilation` remains deferred to P2B.3B. P2B.3A performs no JIT
-compilation and deliberately exposes no raw decomposition or independently
-replaceable proof reports.
+P2B.3B implements `NativeCompilation` without raw decomposition or
+independently replaceable proof reports. It stores no invocation outcome,
+recoverable-execution proof, fatal evidence, or observer state.
 
-AOT object emission remains explicitly unsupported unless recovered as a
-separate backend and proof chain. It must not be silently omitted. Same-artifact
-JIT reentrancy and shared mutable runtime-domain concurrency remain unclaimed.
+AOT object emission is an explicit `HistoricalRecoveryRequired` operation that
+accepts backend-legal authority, emits no output, and performs no JIT fallback.
+A future implementation requires a separate recovered backend and proof chain.
+Same-artifact JIT reentrancy and shared mutable runtime-domain concurrency
+remain unclaimed.

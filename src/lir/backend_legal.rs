@@ -60,6 +60,29 @@ pub struct BackendLegalLirModule {
     cleanup_validation_report: Option<BackendCleanupValidationReport>,
 }
 
+/// Exact backend-neutral proof authority retained after native code emission.
+/// The reports remain inseparable from their selected target and cannot be
+/// independently replaced by native consumers.
+pub(crate) struct BackendLegalRetainedAuthority {
+    selected_target: SelectedTarget,
+    logical_ownership_report: OwnershipValidationReport,
+    cleanup_validation_report: BackendCleanupValidationReport,
+}
+
+impl BackendLegalRetainedAuthority {
+    pub(crate) fn selected_target(&self) -> &SelectedTarget {
+        &self.selected_target
+    }
+
+    pub(crate) fn logical_ownership_report(&self) -> &OwnershipValidationReport {
+        &self.logical_ownership_report
+    }
+
+    pub(crate) fn cleanup_validation_report(&self) -> &BackendCleanupValidationReport {
+        &self.cleanup_validation_report
+    }
+}
+
 impl BackendLegalLirModule {
     pub(crate) fn new(
         selected_target: SelectedTarget,
@@ -122,6 +145,17 @@ impl BackendLegalLirModule {
         BackendLegalValidator::validate(self, target)?;
         self.cleanup_validation_report()
             .validate_module_consistency(self)
+    }
+
+    pub(crate) fn into_retained_authority(self) -> anyhow::Result<BackendLegalRetainedAuthority> {
+        let cleanup_validation_report = self
+            .cleanup_validation_report
+            .ok_or_else(|| anyhow::anyhow!("backend cleanup authority is not published"))?;
+        Ok(BackendLegalRetainedAuthority {
+            selected_target: self.selected_target,
+            logical_ownership_report: self.logical_ownership_report,
+            cleanup_validation_report,
+        })
     }
 }
 

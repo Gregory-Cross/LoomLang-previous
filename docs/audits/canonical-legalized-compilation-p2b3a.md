@@ -125,23 +125,27 @@ fixtures continue to cover stack/heap dictionaries, recoverable cleanup,
 fatal invalid-sum execution, and backend-specific malformed artifacts without
 being forced through source compilation.
 
-## AOT neutrality and deferred P2B.3B
+## AOT neutrality and later P2B.3B history
 
 `LegalizedCompilation` is consumable by a future native or AOT transition but
 contains no execution state. AOT remains explicitly intended and unsupported;
 it is not silently treated as implemented or removed from the architecture.
 
-P2B.3B remains responsible for a canonical `NativeCompilation` retaining:
+P2B.3B subsequently added a canonical `NativeCompilation` retaining:
 
 ```text
 JitArtifact
-native cleanup-emission report
-optional recoverable-execution proof
 exact selected target
 exact optimization reports
+logical ownership report (inside JitArtifact authority)
+backend cleanup report (inside JitArtifact authority)
+native cleanup-emission report (inside JitArtifact authority)
 ```
 
-P2B.3A makes no JIT execution claim.
+The native result is produced by ordinary unobserved compilation. Optional
+recoverable-execution proofs remain per invocation, and process-fatal proofs
+remain child-process evidence; neither is stored in the compilation result.
+P2B.3A itself made no JIT execution claim.
 
 ## Validation
 

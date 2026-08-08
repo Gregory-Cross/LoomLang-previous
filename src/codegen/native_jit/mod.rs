@@ -28,9 +28,11 @@ mod vector_map_consumed_kernel;
 mod vector_pair_kernel;
 
 pub use artifact::{
-    ExecutionOutcome, JitArtifact, NativeArgument, NativeClosureHandle, NativeClosureOutcome,
-    NativeFunctionAudit, NativeRootDisposition, NativeScalar, NativeTrapCode,
+    ExecutionOutcome, JitArtifact, NativeArgument, NativeArtifactAuthorityError,
+    NativeClosureHandle, NativeClosureOutcome, NativeFunctionAudit, NativeRootDisposition,
+    NativeScalar, NativeTrapCode,
 };
+pub(crate) use emission_validation::NativeCleanupEmissionReport;
 #[cfg(feature = "heap-vector-pilot")]
 pub use managed_vector_map_kernel::{
     FactoryEnvironmentLowering, LogicalFunctionIdentity, NativeManagedMapCallable,

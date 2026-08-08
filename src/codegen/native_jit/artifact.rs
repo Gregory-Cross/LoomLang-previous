@@ -11,7 +11,9 @@ use super::runtime::{NativeInvocationContext, NativeRuntimeContext, NativeRuntim
 use super::{NativeJitError, NativeJitResult};
 use crate::compiler::target_layout::SelectedTarget;
 use crate::lir::backend_legal::FlatMemoryPlan;
+use crate::lir::backend_legal::{BackendCleanupValidationReport, BackendLegalRetainedAuthority};
 use crate::lir::ids::LirFunctionId;
+use crate::lir::ownership_validator::OwnershipValidationReport;
 use crate::lir::types::{LirType, ParameterOwnership};
 use crate::pcg::ids::CallableEntrySignatureId;
 use cranelift_entity::SecondaryMap;
@@ -364,6 +366,33 @@ pub struct JitArtifact {
     inner: Arc<JitArtifactInner>,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum NativeArtifactAuthorityError {
+    #[error("retained native target authority is invalid: {0}")]
+    InvalidTarget(String),
+    #[error(
+        "native artifact proof-report function counts disagree: logical {logical}, backend {backend}, native {native}, emitted {emitted}"
+    )]
+    FunctionCountMismatch {
+        logical: usize,
+        backend: usize,
+        native: usize,
+        emitted: usize,
+    },
+    #[error("native artifact is missing logical ownership authority for function {function:?}")]
+    MissingLogicalAuthority { function: LirFunctionId },
+    #[error("native artifact is missing backend cleanup authority for function {function:?}")]
+    MissingBackendAuthority { function: LirFunctionId },
+    #[error("native artifact is missing native emission authority for function {function:?}")]
+    MissingNativeAuthority { function: LirFunctionId },
+    #[error("native artifact proof reports disagree on function {function:?}")]
+    FunctionIdentityMismatch { function: LirFunctionId },
+    #[error("native artifact is missing emitted function state for function {function:?}")]
+    MissingEmittedFunction { function: LirFunctionId },
+    #[error("native export references function {function:?} without complete proof authority")]
+    ExportWithoutAuthority { function: LirFunctionId },
+}
+
 pub(crate) struct JitArtifactInner {
     module: Option<JITModule>,
     _declarations: NativeDeclarations,
@@ -372,12 +401,12 @@ pub(crate) struct JitArtifactInner {
     functions_by_address: HashMap<usize, LirFunctionId>,
     clif: SecondaryMap<LirFunctionId, Option<String>>,
     audits: SecondaryMap<LirFunctionId, Option<NativeFunctionAudit>>,
-    // Kept inseparable from the artifact for P8A.2B runtime-trace comparison.
-    #[allow(dead_code)]
+    backend_authority: BackendLegalRetainedAuthority,
+    // Kept inseparable from the artifact for P8A.2B runtime-trace comparison
+    // and the canonical native compilation result.
     cleanup_emission_report: NativeCleanupEmissionReport,
     observation_mode: NativeObservationMode,
     runtime: Box<NativeRuntimeContext>,
-    target: SelectedTarget,
     _not_send_sync: PhantomData<Rc<()>>,
 }
 
@@ -488,11 +517,11 @@ impl JitArtifact {
         runtime: Box<NativeRuntimeContext>,
         clif: SecondaryMap<LirFunctionId, Option<String>>,
         audits: SecondaryMap<LirFunctionId, Option<NativeFunctionAudit>>,
+        backend_authority: BackendLegalRetainedAuthority,
         cleanup_emission_report: NativeCleanupEmissionReport,
         observation_mode: NativeObservationMode,
-        target: SelectedTarget,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, NativeArtifactAuthorityError> {
+        let artifact = Self {
             inner: Arc::new(JitArtifactInner {
                 module: Some(module),
                 _declarations: declarations,
@@ -501,17 +530,19 @@ impl JitArtifact {
                 functions_by_address,
                 clif,
                 audits,
+                backend_authority,
                 cleanup_emission_report,
                 observation_mode,
                 runtime,
-                target,
                 _not_send_sync: PhantomData,
             }),
-        }
+        };
+        artifact.validate_retained_authority()?;
+        Ok(artifact)
     }
 
     pub fn target(&self) -> &SelectedTarget {
-        &self.inner.target
+        self.inner.backend_authority.selected_target()
     }
 
     pub fn runtime_state(&self) -> NativeRuntimeState {
@@ -563,9 +594,97 @@ impl JitArtifact {
         self.inner.audits.get(function).and_then(Option::as_ref)
     }
 
-    #[cfg(test)]
     pub(crate) fn cleanup_emission_report(&self) -> &NativeCleanupEmissionReport {
         &self.inner.cleanup_emission_report
+    }
+
+    pub(crate) fn logical_ownership_report(&self) -> &OwnershipValidationReport {
+        self.inner.backend_authority.logical_ownership_report()
+    }
+
+    pub(crate) fn backend_cleanup_report(&self) -> &BackendCleanupValidationReport {
+        self.inner.backend_authority.cleanup_validation_report()
+    }
+
+    pub(crate) fn validate_retained_authority(&self) -> Result<(), NativeArtifactAuthorityError> {
+        self.target()
+            .validate_integrity()
+            .map_err(|error| NativeArtifactAuthorityError::InvalidTarget(error.to_string()))?;
+
+        let logical = self.logical_ownership_report();
+        let backend = self.backend_cleanup_report();
+        let native = self.cleanup_emission_report();
+        let logical_count = logical.function_count();
+        let backend_count = backend
+            .functions
+            .values()
+            .filter(|report| report.is_some())
+            .count();
+        let native_count = native
+            .functions
+            .values()
+            .filter(|report| report.is_some())
+            .count();
+        let emitted_count = self
+            .inner
+            .audits
+            .values()
+            .filter(|audit| audit.is_some())
+            .count();
+        if logical_count != backend_count
+            || logical_count != native_count
+            || logical_count != emitted_count
+        {
+            return Err(NativeArtifactAuthorityError::FunctionCountMismatch {
+                logical: logical_count,
+                backend: backend_count,
+                native: native_count,
+                emitted: emitted_count,
+            });
+        }
+
+        for (function, native_report) in native.functions.iter() {
+            let Some(native_report) = native_report.as_ref() else {
+                continue;
+            };
+            let logical_report = logical
+                .function(function)
+                .ok_or(NativeArtifactAuthorityError::MissingLogicalAuthority { function })?;
+            let backend_report = backend
+                .functions
+                .get(function)
+                .and_then(Option::as_ref)
+                .ok_or(NativeArtifactAuthorityError::MissingBackendAuthority { function })?;
+            if logical_report.function_id() != function
+                || backend_report.logical_function != function
+                || backend_report.backend_function != function
+                || native_report.function != function
+            {
+                return Err(NativeArtifactAuthorityError::FunctionIdentityMismatch { function });
+            }
+            if self.inner.audits[function].is_none() || self.inner.clif[function].is_none() {
+                return Err(NativeArtifactAuthorityError::MissingEmittedFunction { function });
+            }
+        }
+
+        for (function, export) in self.inner.exports.iter() {
+            if export.is_some()
+                && (logical.function(function).is_none()
+                    || backend.functions[function].is_none()
+                    || native.functions[function].is_none())
+            {
+                return Err(NativeArtifactAuthorityError::ExportWithoutAuthority { function });
+            }
+        }
+        for function in self.inner.functions_by_address.values().copied() {
+            if logical.function(function).is_none()
+                || backend.functions[function].is_none()
+                || native.functions[function].is_none()
+            {
+                return Err(NativeArtifactAuthorityError::ExportWithoutAuthority { function });
+            }
+        }
+        Ok(())
     }
 
     /// Invoke a generated host wrapper. The wrapper has one stable C ABI for
