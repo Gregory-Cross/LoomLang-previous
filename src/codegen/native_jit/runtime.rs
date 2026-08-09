@@ -372,6 +372,10 @@ impl NativeRuntimeContext {
         Some(true)
     }
 
+    pub(crate) fn is_immortal_environment(&self, environment: usize) -> bool {
+        unsafe { &*self.immortal_environments.get() }.contains(&environment)
+    }
+
     pub(crate) fn release_root(&self, environment: usize) {
         {
             let state = unsafe { &mut *self.state.get() };

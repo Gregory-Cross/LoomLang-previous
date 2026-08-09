@@ -27,7 +27,7 @@ use crate::lir::ids::{
     BackendBlockId, BackendValueId, LirFunctionId, StackDictionarySlot, StackEnvironmentSlot,
 };
 use crate::lir::inst::IntCondition;
-use crate::lir::types::{AbiParameterRole, LirType};
+use crate::lir::types::{AbiParameterRole, LirType, ResultOwnership};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
     Block, BlockArg, FuncRef, Function, Inst, InstBuilder, MemFlagsData, SigRef, StackSlot,
@@ -821,6 +821,7 @@ fn compile_with_fatal_callback(
                 .map(|parameter| parameter.ownership)
                 .collect(),
             results,
+            result_ownership: flattened_result_ownership(&source.functions[function_id]),
             callable_result: callable_result_signature(&source, &source.functions[function_id]),
         });
     }
@@ -846,6 +847,7 @@ fn compile_with_fatal_callback(
                 .map(|parameter| parameter.ownership)
                 .collect(),
             results,
+            result_ownership: flattened_result_ownership(&source.functions[function_id]),
             callable_result: callable_result_signature(&source, &source.functions[function_id]),
         });
     }
@@ -899,6 +901,15 @@ fn compile_with_fatal_callback(
         observation_mode,
     )
     .map_err(|error| NativeJitError::NativeEmissionValidation(error.to_string()))
+}
+
+fn flattened_result_ownership(function: &BackendLegalFunction) -> Box<[ResultOwnership]> {
+    function
+        .physical_abi
+        .returns
+        .iter()
+        .flat_map(|result| std::iter::repeat(result.ownership).take(result.components.len()))
+        .collect()
 }
 
 fn callable_result_signature(

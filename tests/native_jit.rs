@@ -2587,6 +2587,15 @@ fn jit_entry_guard_cleans_an_explicitly_consumed_callable_parameter() {
         NativeClosureOutcome::Returned(closure) => closure,
         NativeClosureOutcome::Trapped(trap) => panic!("consumer initializer trapped: {trap:?}"),
     };
+    let before_alias_rejection = artifact.runtime_state();
+    assert!(matches!(
+        consumer.invoke_closure_with_arguments(&[NativeArgument::ConsumedClosure(&consumer)]),
+        Err(native_jit::NativeJitError::ConsumedBorrowedClosureAlias {
+            consumed_argument: 0,
+            borrowed_position: native_jit::NativeClosureBorrowPosition::CallablePrefix,
+        })
+    ));
+    assert_eq!(artifact.runtime_state(), before_alias_rejection);
     assert!(
         consumer
             .invoke_closure_with_arguments(&[NativeArgument::Closure(&inner)])
@@ -2893,8 +2902,18 @@ fn jit_make_adder_uses_owned_heap_root_and_reclaims_it_exactly_once() {
         NativeClosureOutcome::Trapped(trap) => panic!("make_adder trapped: {trap:?}"),
     };
     assert_eq!(adder.disposition(), NativeRootDisposition::OwnedRcHeap);
-    assert_eq!(artifact.runtime_state().live_objects, 1);
-    assert_eq!(artifact.runtime_state().live_roots, 1);
+    let after_adoption = artifact.runtime_state();
+    assert_eq!(after_adoption.live_objects, 1);
+    assert_eq!(after_adoption.live_roots, 1);
+    assert_eq!(
+        after_adoption
+            .events
+            .iter()
+            .filter(|event| matches!(event, NormalizedOwnershipEvent::Retain { .. }))
+            .count(),
+        0,
+        "produced callable adoption must not add a retain"
+    );
     assert_eq!(
         adder.invoke(&[NativeScalar::I64(3)]).unwrap(),
         ExecutionOutcome::Returned(vec![NativeScalar::I64(8)])
@@ -2909,6 +2928,15 @@ fn jit_make_adder_uses_owned_heap_root_and_reclaims_it_exactly_once() {
     assert_eq!(state.live_objects, 0);
     assert_eq!(state.live_roots, 0);
     assert_eq!(state.events, interpreter_trace);
+    assert_eq!(
+        state
+            .events
+            .iter()
+            .filter(|event| matches!(event, NormalizedOwnershipEvent::Release { .. }))
+            .count(),
+        1,
+        "the adopted host root must release exactly once"
+    );
 }
 
 #[test]

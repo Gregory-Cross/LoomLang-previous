@@ -8,13 +8,13 @@ use super::observation::{
     NativeObservationMode, validate_trace_shape,
 };
 use super::runtime::{NativeInvocationContext, NativeRuntimeContext, NativeRuntimeState};
-use super::{NativeJitError, NativeJitResult};
+use super::{NativeClosureBorrowPosition, NativeJitError, NativeJitResult};
 use crate::compiler::target_layout::SelectedTarget;
 use crate::lir::backend_legal::FlatMemoryPlan;
 use crate::lir::backend_legal::{BackendCleanupValidationReport, BackendLegalRetainedAuthority};
 use crate::lir::ids::LirFunctionId;
 use crate::lir::ownership_validator::OwnershipValidationReport;
-use crate::lir::types::{LirType, ParameterOwnership};
+use crate::lir::types::{LirType, ParameterOwnership, ResultOwnership};
 use crate::pcg::ids::CallableEntrySignatureId;
 use cranelift_entity::SecondaryMap;
 use cranelift_jit::JITModule;
@@ -22,6 +22,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
 use std::marker::PhantomData;
+use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -391,6 +392,20 @@ pub enum NativeArtifactAuthorityError {
     MissingEmittedFunction { function: LirFunctionId },
     #[error("native export references function {function:?} without complete proof authority")]
     ExportWithoutAuthority { function: LirFunctionId },
+    #[error(
+        "native {kind} result ownership arity for function {function:?} is {actual}, expected {expected}"
+    )]
+    ResultOwnershipArityMismatch {
+        function: LirFunctionId,
+        kind: &'static str,
+        expected: usize,
+        actual: usize,
+    },
+    #[error("native {kind} result ownership disagrees with backend ABI for function {function:?}")]
+    ResultOwnershipMismatch {
+        function: LirFunctionId,
+        kind: &'static str,
+    },
 }
 
 pub(crate) struct JitArtifactInner {
@@ -416,6 +431,7 @@ pub(crate) struct NativeExport {
     pub parameters: FlatMemoryPlan,
     pub parameter_ownership: Box<[ParameterOwnership]>,
     pub results: FlatMemoryPlan,
+    pub result_ownership: Box<[ResultOwnership]>,
     /// Present only when the sole logical result was explicitly classified as
     /// a callable. A physical pointer pair alone never grants callability.
     pub callable_result: Option<CallableEntrySignatureId>,
@@ -472,7 +488,11 @@ impl<'a> UnadoptedProducedEnvironment<'a> {
     fn classify(runtime: &'a NativeRuntimeContext, environment: usize) -> NativeJitResult<Self> {
         let disposition = match runtime.register_root(environment) {
             Some(true) => NativeRootDisposition::OwnedRcHeap,
-            Some(false) => NativeRootDisposition::ImmortalStatic,
+            Some(false) => {
+                return Err(NativeJitError::UnadoptedProducedEnvironment(
+                    "produced callable result resolved to an immortal static environment".into(),
+                ));
+            }
             None => {
                 return Err(NativeJitError::UnadoptedProducedEnvironment(
                     "environment is neither a published RC object nor an immortal static".into(),
@@ -668,12 +688,20 @@ impl JitArtifact {
         }
 
         for (function, export) in self.inner.exports.iter() {
+            if let Some(export) = export {
+                self.validate_export_result_ownership(function, "export", export)?;
+            }
             if export.is_some()
                 && (logical.function(function).is_none()
                     || backend.functions[function].is_none()
                     || native.functions[function].is_none())
             {
                 return Err(NativeArtifactAuthorityError::ExportWithoutAuthority { function });
+            }
+        }
+        for (function, export) in self.inner.closure_invokers.iter() {
+            if let Some(export) = export {
+                self.validate_export_result_ownership(function, "closure invoker", export)?;
             }
         }
         for function in self.inner.functions_by_address.values().copied() {
@@ -685,6 +713,20 @@ impl JitArtifact {
             }
         }
         Ok(())
+    }
+
+    fn validate_export_result_ownership(
+        &self,
+        function: LirFunctionId,
+        kind: &'static str,
+        export: &NativeExport,
+    ) -> Result<(), NativeArtifactAuthorityError> {
+        let expected = self
+            .inner
+            .backend_authority
+            .result_ownership(function)
+            .ok_or(NativeArtifactAuthorityError::MissingBackendAuthority { function })?;
+        validate_export_result_ownership_against(function, kind, export, expected)
     }
 
     /// Invoke a generated host wrapper. The wrapper has one stable C ABI for
@@ -978,7 +1020,7 @@ impl JitArtifact {
             })?
             .clone();
         validate_memory_layout(&export.parameters)?;
-        validate_callable_result(&export.results, export.callable_result, "closure factory")?;
+        validate_callable_result(&export, "closure factory")?;
         let completed = prepare_host_invocation(&self.inner, export, arguments, None)?
             .call(&self.inner.runtime);
         if completed.status != 0 {
@@ -1018,12 +1060,25 @@ impl JitArtifact {
         closure: &NativeClosureHandle,
         arguments: &[NativeScalar],
     ) -> NativeJitResult<NativeClosureOutcome> {
+        closure.ensure_usable()?;
+        if !Arc::ptr_eq(&self.inner, &closure.artifact) {
+            return Err(NativeJitError::InvalidInvocation(
+                "closure belongs to a different JIT artifact".into(),
+            ));
+        }
+        let export = self
+            .inner
+            .closure_invokers
+            .get(closure.entry)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| {
+                NativeJitError::InvalidInvocation(format!(
+                    "closure entry {:?} has no invocation wrapper",
+                    closure.entry
+                ))
+            })?;
+        validate_callable_result(export, "closure invocation")?;
         let (export, output, status) = self.call_closure_wrapper(closure, arguments)?;
-        validate_callable_result(
-            &export.results,
-            export.callable_result,
-            "closure invocation",
-        )?;
         if status != 0 {
             return Ok(NativeClosureOutcome::Trapped(decode_status(status)));
         }
@@ -1037,13 +1092,26 @@ impl JitArtifact {
         closure: &NativeClosureHandle,
         arguments: &[NativeArgument<'_>],
     ) -> NativeJitResult<NativeClosureOutcome> {
+        closure.ensure_usable()?;
+        if !Arc::ptr_eq(&self.inner, &closure.artifact) {
+            return Err(NativeJitError::InvalidInvocation(
+                "closure belongs to a different JIT artifact".into(),
+            ));
+        }
+        let export = self
+            .inner
+            .closure_invokers
+            .get(closure.entry)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| {
+                NativeJitError::InvalidInvocation(format!(
+                    "closure entry {:?} has no invocation wrapper",
+                    closure.entry
+                ))
+            })?;
+        validate_callable_result(export, "closure invocation")?;
         let (export, output, status) =
             self.call_closure_wrapper_with_arguments(closure, arguments)?;
-        validate_callable_result(
-            &export.results,
-            export.callable_result,
-            "closure invocation",
-        )?;
         if status != 0 {
             return Ok(NativeClosureOutcome::Trapped(decode_status(status)));
         }
@@ -1160,12 +1228,28 @@ impl JitArtifact {
         export: &NativeExport,
         output: &AlignedBuffer,
     ) -> NativeJitResult<NativeClosureHandle> {
-        validate_callable_result(&export.results, export.callable_result, "closure result")?;
+        let ownership = validate_callable_result(export, "closure result")?;
         let function_pointer =
             output.read_pointer(LirType::FunctionRef, export.results.components[0].offset)?;
         let environment =
             output.read_pointer(LirType::EnvironmentRef, export.results.components[1].offset)?;
-        let adoption = UnadoptedProducedEnvironment::classify(&self.inner.runtime, environment)?;
+        let adoption = match ownership {
+            ResultOwnership::Produced => Some(UnadoptedProducedEnvironment::classify(
+                &self.inner.runtime,
+                environment,
+            )?),
+            ResultOwnership::Trivial => {
+                if !self.inner.runtime.is_immortal_environment(environment) {
+                    return Err(NativeJitError::TrivialCallableResultRequiresImmortalStatic);
+                }
+                None
+            }
+            ResultOwnership::BorrowedFrom(source) => {
+                return Err(NativeJitError::UnsupportedBorrowedCallableResult {
+                    borrow_source: source,
+                });
+            }
+        };
         let entry = self
             .inner
             .functions_by_address
@@ -1181,7 +1265,10 @@ impl JitArtifact {
                 "returned function {entry:?} has no closure invocation wrapper"
             )));
         }
-        let disposition = adoption.disposition();
+        let disposition = adoption
+            .as_ref()
+            .map(UnadoptedProducedEnvironment::disposition)
+            .unwrap_or(NativeRootDisposition::ImmortalStatic);
         let handle = NativeClosureHandle {
             artifact: Arc::clone(&self.inner),
             representation: NativeClosureRepr {
@@ -1193,9 +1280,31 @@ impl JitArtifact {
             owns_root: Cell::new(disposition == NativeRootDisposition::OwnedRcHeap),
             _not_send_sync: PhantomData,
         };
-        adoption.adopt();
+        if let Some(adoption) = adoption {
+            adoption.adopt();
+        }
         Ok(handle)
     }
+}
+
+fn validate_export_result_ownership_against(
+    function: LirFunctionId,
+    kind: &'static str,
+    export: &NativeExport,
+    expected: &[ResultOwnership],
+) -> Result<(), NativeArtifactAuthorityError> {
+    if export.result_ownership.len() != export.results.components.len() {
+        return Err(NativeArtifactAuthorityError::ResultOwnershipArityMismatch {
+            function,
+            kind,
+            expected: export.results.components.len(),
+            actual: export.result_ownership.len(),
+        });
+    }
+    if export.result_ownership.as_ref() != expected {
+        return Err(NativeArtifactAuthorityError::ResultOwnershipMismatch { function, kind });
+    }
+    Ok(())
 }
 
 fn validate_closure_argument_ownership(
@@ -1235,11 +1344,59 @@ fn validate_closure_argument_ownership(
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HostClosureIdentity(NonNull<NativeClosureHandle>);
+
+impl HostClosureIdentity {
+    fn of(closure: &NativeClosureHandle) -> Self {
+        Self(NonNull::from(closure))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ConsumedHostClosure<K> {
+    argument: usize,
+    identity: K,
+}
+
+#[derive(Clone, Copy)]
+struct BorrowedHostClosure<K> {
+    position: NativeClosureBorrowPosition,
+    identity: K,
+}
+
+fn validate_host_closure_aliases<K: Copy + Eq>(
+    consumed: &[ConsumedHostClosure<K>],
+    borrowed: &[BorrowedHostClosure<K>],
+) -> NativeJitResult<()> {
+    for (index, current) in consumed.iter().enumerate() {
+        if let Some(previous) = consumed[..index]
+            .iter()
+            .find(|previous| previous.identity == current.identity)
+        {
+            return Err(NativeJitError::RepeatedConsumedClosureAlias {
+                first_argument: previous.argument,
+                second_argument: current.argument,
+            });
+        }
+        if let Some(conflict) = borrowed
+            .iter()
+            .find(|borrowed| borrowed.identity == current.identity)
+        {
+            return Err(NativeJitError::ConsumedBorrowedClosureAlias {
+                consumed_argument: current.argument,
+                borrowed_position: conflict.position,
+            });
+        }
+    }
+    Ok(())
+}
+
 fn prepare_host_invocation<'a>(
     artifact: &Arc<JitArtifactInner>,
     export: NativeExport,
     arguments: &[NativeArgument<'a>],
-    callable_prefix: Option<&NativeClosureHandle>,
+    callable_prefix: Option<&'a NativeClosureHandle>,
 ) -> NativeJitResult<PreparedHostInvocation<'a>> {
     validate_memory_layout(&export.parameters)?;
     if arguments.len() != export.parameter_ownership.len() {
@@ -1250,8 +1407,9 @@ fn prepare_host_invocation<'a>(
         )));
     }
 
-    let mut input = AlignedBuffer::new(&export.parameters)?;
     let mut component_index = 0usize;
+    let mut borrowed = Vec::new();
+    let mut consumed = Vec::new();
     if let Some(closure) = callable_prefix {
         closure.ensure_usable()?;
         if !Arc::ptr_eq(artifact, &closure.artifact) {
@@ -1269,31 +1427,23 @@ fn prepare_host_invocation<'a>(
                 "closure invocation wrapper has an invalid callable prefix".into(),
             ));
         }
-        input.write_pointer(
-            LirType::FunctionRef,
-            components[0].offset,
-            closure.representation.function as usize,
-        )?;
-        input.write_pointer(
-            LirType::EnvironmentRef,
-            components[1].offset,
-            closure.representation.environment as usize,
-        )?;
+        borrowed.push(BorrowedHostClosure {
+            position: NativeClosureBorrowPosition::CallablePrefix,
+            identity: HostClosureIdentity::of(closure),
+        });
         component_index = 2;
     }
 
-    let mut consumed_roots: Vec<&'a NativeClosureHandle> = Vec::new();
     for (argument_index, argument) in arguments.iter().copied().enumerate() {
         match argument {
-            NativeArgument::Scalar(value) => {
-                let component = export
+            NativeArgument::Scalar(_) => {
+                export
                     .parameters
                     .components
                     .get(component_index)
                     .ok_or_else(|| {
                         NativeJitError::InvalidInvocation("too many logical host arguments".into())
                     })?;
-                input.write(component.ty, component.offset, value)?;
                 component_index = component_index.checked_add(1).ok_or_else(|| {
                     NativeJitError::InvalidInvocation(
                         "host argument component index overflow".into(),
@@ -1326,6 +1476,56 @@ fn prepare_host_invocation<'a>(
                         "closure argument does not align with a callable pair".into(),
                     ));
                 }
+                component_index = end;
+
+                if matches!(argument, NativeArgument::ConsumedClosure(_)) {
+                    consumed.push(ConsumedHostClosure {
+                        argument: argument_index,
+                        identity: HostClosureIdentity::of(closure),
+                    });
+                } else {
+                    borrowed.push(BorrowedHostClosure {
+                        position: NativeClosureBorrowPosition::UserArgument(argument_index),
+                        identity: HostClosureIdentity::of(closure),
+                    });
+                }
+            }
+        }
+    }
+    if component_index != export.parameters.components.len() {
+        return Err(NativeJitError::InvalidInvocation(format!(
+            "native wrapper expects {} physical components, received {component_index}",
+            export.parameters.components.len()
+        )));
+    }
+    validate_host_closure_aliases(&consumed, &borrowed)?;
+
+    let mut input = AlignedBuffer::new(&export.parameters)?;
+    let mut component_index = 0usize;
+    if let Some(closure) = callable_prefix {
+        input.write_pointer(
+            LirType::FunctionRef,
+            export.parameters.components[0].offset,
+            closure.representation.function as usize,
+        )?;
+        input.write_pointer(
+            LirType::EnvironmentRef,
+            export.parameters.components[1].offset,
+            closure.representation.environment as usize,
+        )?;
+        component_index = 2;
+    }
+    let mut consumed_roots: Vec<&'a NativeClosureHandle> = Vec::new();
+    for argument in arguments.iter().copied() {
+        match argument {
+            NativeArgument::Scalar(value) => {
+                let component = &export.parameters.components[component_index];
+                input.write(component.ty, component.offset, value)?;
+                component_index += 1;
+            }
+            NativeArgument::Closure(closure) | NativeArgument::ConsumedClosure(closure) => {
+                let components =
+                    &export.parameters.components[component_index..component_index + 2];
                 input.write_pointer(
                     LirType::FunctionRef,
                     components[0].offset,
@@ -1336,29 +1536,14 @@ fn prepare_host_invocation<'a>(
                     components[1].offset,
                     closure.representation.environment as usize,
                 )?;
-                component_index = end;
-
+                component_index += 2;
                 if matches!(argument, NativeArgument::ConsumedClosure(_))
                     && closure.disposition == NativeRootDisposition::OwnedRcHeap
                 {
-                    if consumed_roots
-                        .iter()
-                        .any(|candidate| std::ptr::eq(*candidate, closure))
-                    {
-                        return Err(NativeJitError::InvalidInvocation(format!(
-                            "logical argument {argument_index} reuses one closure root for two consumed obligations"
-                        )));
-                    }
                     consumed_roots.push(closure);
                 }
             }
         }
-    }
-    if component_index != export.parameters.components.len() {
-        return Err(NativeJitError::InvalidInvocation(format!(
-            "native wrapper expects {} physical components, received {component_index}",
-            export.parameters.components.len()
-        )));
     }
 
     // Allocate the result area only after all argument validation succeeds, but
@@ -1373,22 +1558,40 @@ fn prepare_host_invocation<'a>(
 }
 
 fn validate_callable_result(
-    layout: &FlatMemoryPlan,
-    callable: Option<CallableEntrySignatureId>,
+    export: &NativeExport,
     context: &str,
-) -> NativeJitResult<()> {
-    validate_memory_layout(layout)?;
-    let result_types = layout
+) -> NativeJitResult<ResultOwnership> {
+    validate_memory_layout(&export.results)?;
+    let result_types = export
+        .results
         .components
         .iter()
         .map(|component| component.ty)
         .collect::<Vec<_>>();
-    if callable.is_none() || result_types != [LirType::FunctionRef, LirType::EnvironmentRef] {
+    if export.callable_result.is_none()
+        || result_types != [LirType::FunctionRef, LirType::EnvironmentRef]
+    {
         return Err(NativeJitError::InvalidInvocation(format!(
             "{context} is not one callable pair: {result_types:?}"
         )));
     }
-    Ok(())
+    let ownership = match export.result_ownership.as_ref() {
+        [function, environment] if function == environment => *function,
+        ownership => {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "{context} has {} result-ownership entries for one callable pair",
+                ownership.len()
+            )));
+        }
+    };
+    match ownership {
+        ResultOwnership::Produced | ResultOwnership::Trivial => Ok(ownership),
+        ResultOwnership::BorrowedFrom(source) => {
+            Err(NativeJitError::UnsupportedBorrowedCallableResult {
+                borrow_source: source,
+            })
+        }
+    }
 }
 
 fn call_export(
@@ -1985,15 +2188,241 @@ mod tests {
             payload_alignment: 8,
         };
 
-        assert!(validate_callable_result(&layout, None, "test result").is_err());
+        let export = |callable_result, result_ownership| NativeExport {
+            address: 0,
+            parameters: FlatMemoryPlan {
+                target: SelectedTarget::bootstrap_host().compact_fingerprint(),
+                components: Vec::new(),
+                payload_size: 0,
+                payload_alignment: 1,
+            },
+            parameter_ownership: Box::new([]),
+            results: layout.clone(),
+            result_ownership,
+            callable_result,
+        };
+
         assert!(
             validate_callable_result(
-                &layout,
-                Some(CallableEntrySignatureId::from_u32(0)),
+                &export(None, Box::new([ResultOwnership::Produced; 2])),
                 "test result"
             )
-            .is_ok()
+            .is_err()
         );
+        assert_eq!(
+            validate_callable_result(
+                &export(
+                    Some(CallableEntrySignatureId::from_u32(0)),
+                    Box::new([ResultOwnership::Produced; 2]),
+                ),
+                "test result"
+            )
+            .unwrap(),
+            ResultOwnership::Produced
+        );
+        assert!(
+            validate_callable_result(
+                &export(
+                    Some(CallableEntrySignatureId::from_u32(0)),
+                    Box::new([ResultOwnership::Produced]),
+                ),
+                "test result"
+            )
+            .is_err()
+        );
+        assert!(matches!(
+            validate_callable_result(
+                &export(
+                    Some(CallableEntrySignatureId::from_u32(0)),
+                    Box::new(
+                        [ResultOwnership::BorrowedFrom(crate::lir::types::BorrowSource::Parameter(
+                            0
+                        )); 2]
+                    ),
+                ),
+                "test result"
+            ),
+            Err(NativeJitError::UnsupportedBorrowedCallableResult {
+                borrow_source: crate::lir::types::BorrowSource::Parameter(0)
+            })
+        ));
+        assert!(matches!(
+            validate_callable_result(
+                &export(
+                    Some(CallableEntrySignatureId::from_u32(0)),
+                    Box::new(
+                        [ResultOwnership::BorrowedFrom(
+                            crate::lir::types::BorrowSource::HiddenEnvironment,
+                        ); 2]
+                    ),
+                ),
+                "test result"
+            ),
+            Err(NativeJitError::UnsupportedBorrowedCallableResult {
+                borrow_source: crate::lir::types::BorrowSource::HiddenEnvironment
+            })
+        ));
+    }
+
+    #[test]
+    fn whole_call_alias_preflight_rejects_intersections_and_repeated_consumption() {
+        let consumed = [ConsumedHostClosure {
+            argument: 0,
+            identity: 7_u8,
+        }];
+        let borrowed_argument = [BorrowedHostClosure {
+            position: NativeClosureBorrowPosition::UserArgument(1),
+            identity: 7_u8,
+        }];
+        assert!(matches!(
+            validate_host_closure_aliases(&consumed, &borrowed_argument),
+            Err(NativeJitError::ConsumedBorrowedClosureAlias {
+                consumed_argument: 0,
+                borrowed_position: NativeClosureBorrowPosition::UserArgument(1),
+            })
+        ));
+
+        let borrowed_prefix = [BorrowedHostClosure {
+            position: NativeClosureBorrowPosition::CallablePrefix,
+            identity: 7_u8,
+        }];
+        assert!(matches!(
+            validate_host_closure_aliases(&consumed, &borrowed_prefix),
+            Err(NativeJitError::ConsumedBorrowedClosureAlias {
+                consumed_argument: 0,
+                borrowed_position: NativeClosureBorrowPosition::CallablePrefix,
+            })
+        ));
+
+        let repeated = [
+            ConsumedHostClosure {
+                argument: 0,
+                identity: 7_u8,
+            },
+            ConsumedHostClosure {
+                argument: 2,
+                identity: 7_u8,
+            },
+        ];
+        assert!(matches!(
+            validate_host_closure_aliases(&repeated, &[]),
+            Err(NativeJitError::RepeatedConsumedClosureAlias {
+                first_argument: 0,
+                second_argument: 2,
+            })
+        ));
+
+        let distinct = [ConsumedHostClosure {
+            argument: 0,
+            identity: 11_u8,
+        }];
+        let distinct_borrow = [BorrowedHostClosure {
+            position: NativeClosureBorrowPosition::UserArgument(1),
+            identity: 12_u8,
+        }];
+        validate_host_closure_aliases(&distinct, &distinct_borrow).unwrap();
+    }
+
+    #[test]
+    fn native_export_result_ownership_must_match_flat_backend_authority() {
+        let component = |index, ty, offset| FlatMemoryComponent {
+            component: index,
+            ty,
+            offset,
+            alignment: 8,
+            path: smallvec::smallvec![index],
+            ownership: MemoryComponentOwnership::Trivial,
+        };
+        let export = |result_ownership| NativeExport {
+            address: 0,
+            parameters: FlatMemoryPlan {
+                target: SelectedTarget::bootstrap_host().compact_fingerprint(),
+                components: Vec::new(),
+                payload_size: 0,
+                payload_alignment: 1,
+            },
+            parameter_ownership: Box::new([]),
+            results: FlatMemoryPlan {
+                target: SelectedTarget::bootstrap_host().compact_fingerprint(),
+                components: vec![
+                    component(0, LirType::FunctionRef, 0),
+                    component(1, LirType::EnvironmentRef, 8),
+                ],
+                payload_size: 16,
+                payload_alignment: 8,
+            },
+            result_ownership,
+            callable_result: Some(CallableEntrySignatureId::from_u32(0)),
+        };
+        let function = LirFunctionId::from_u32(0);
+        let expected = [ResultOwnership::Produced; 2];
+        validate_export_result_ownership_against(
+            function,
+            "test export",
+            &export(Box::new(expected)),
+            &expected,
+        )
+        .unwrap();
+        assert!(matches!(
+            validate_export_result_ownership_against(
+                function,
+                "test export",
+                &export(Box::new([])),
+                &expected,
+            ),
+            Err(NativeArtifactAuthorityError::ResultOwnershipArityMismatch {
+                expected: 2,
+                actual: 0,
+                ..
+            })
+        ));
+        assert!(matches!(
+            validate_export_result_ownership_against(
+                function,
+                "test export",
+                &export(Box::new([ResultOwnership::Trivial; 2])),
+                &expected,
+            ),
+            Err(NativeArtifactAuthorityError::ResultOwnershipMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn native_host_ownership_authority_is_architecturally_explicit() {
+        let artifact = include_str!("artifact.rs");
+        let emitter = include_str!("emitter.rs");
+        let backend = include_str!("../../lir/backend_legal.rs");
+        assert!(artifact.contains("pub result_ownership: Box<[ResultOwnership]>,"));
+        assert!(emitter.contains("result_ownership: flattened_result_ownership"));
+        assert!(backend.contains("result_ownership: SecondaryMap<LirFunctionId"));
+        assert!(artifact.contains("HostClosureIdentity(NonNull<NativeClosureHandle>)"));
+        assert!(artifact.contains("NativeClosureBorrowPosition::CallablePrefix"));
+        assert!(artifact.contains("validate_host_closure_aliases(&consumed, &borrowed)?;"));
+        assert!(artifact.contains("ResultOwnership::BorrowedFrom(source)"));
+        assert!(artifact.contains("UnsupportedBorrowedCallableResult"));
+
+        let preflight = artifact
+            .split_once("fn prepare_host_invocation")
+            .unwrap()
+            .1
+            .split_once("fn validate_callable_result")
+            .unwrap()
+            .0;
+        assert!(
+            preflight.find("validate_host_closure_aliases").unwrap()
+                < preflight
+                    .find("let mut input = AlignedBuffer::new")
+                    .unwrap()
+        );
+        let alias_validator = artifact
+            .split_once("fn validate_host_closure_aliases")
+            .unwrap()
+            .1
+            .split_once("fn prepare_host_invocation")
+            .unwrap()
+            .0;
+        assert!(!alias_validator.contains("representation.function"));
+        assert!(!alias_validator.contains("representation.environment"));
     }
 
     #[test]

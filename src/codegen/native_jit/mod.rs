@@ -66,6 +66,7 @@ pub use vector_pair_kernel::{
 };
 
 use crate::lir::backend_legal::BackendLegalLirModule;
+use crate::lir::types::BorrowSource;
 
 /// Immutable authority proving that backend-legal validation and native
 /// preflight both succeeded for the enclosed module. No mutable view of the
@@ -116,6 +117,26 @@ pub enum NativeJitError {
     CleanupObservation(String),
     #[error("invalid native invocation: {0}")]
     InvalidInvocation(String),
+    #[error(
+        "closure handle consumed at logical argument {consumed_argument} is also borrowed by {borrowed_position:?}"
+    )]
+    ConsumedBorrowedClosureAlias {
+        consumed_argument: usize,
+        borrowed_position: NativeClosureBorrowPosition,
+    },
+    #[error(
+        "closure handle is consumed more than once at logical arguments {first_argument} and {second_argument}"
+    )]
+    RepeatedConsumedClosureAlias {
+        first_argument: usize,
+        second_argument: usize,
+    },
+    #[error(
+        "borrowed callable result {borrow_source:?} cannot be published as an owning host handle"
+    )]
+    UnsupportedBorrowedCallableResult { borrow_source: BorrowSource },
+    #[error("trivial callable result is not backed by an immortal static environment")]
+    TrivialCallableResultRequiresImmortalStatic,
     #[error("produced managed environment could not be adopted safely: {0}")]
     UnadoptedProducedEnvironment(String),
     #[error("native managed-vector trace observer failed closed: {0}")]
@@ -124,6 +145,12 @@ pub enum NativeJitError {
     Cranelift(String),
     #[error(transparent)]
     Module(#[from] cranelift_module::ModuleError),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeClosureBorrowPosition {
+    CallablePrefix,
+    UserArgument(usize),
 }
 
 pub type NativeJitResult<T> = Result<T, NativeJitError>;

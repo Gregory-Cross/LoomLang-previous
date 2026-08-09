@@ -67,6 +67,7 @@ pub(crate) struct BackendLegalRetainedAuthority {
     selected_target: SelectedTarget,
     logical_ownership_report: OwnershipValidationReport,
     cleanup_validation_report: BackendCleanupValidationReport,
+    result_ownership: SecondaryMap<LirFunctionId, Option<Box<[ResultOwnership]>>>,
 }
 
 impl BackendLegalRetainedAuthority {
@@ -80,6 +81,12 @@ impl BackendLegalRetainedAuthority {
 
     pub(crate) fn cleanup_validation_report(&self) -> &BackendCleanupValidationReport {
         &self.cleanup_validation_report
+    }
+
+    pub(crate) fn result_ownership(&self, function: LirFunctionId) -> Option<&[ResultOwnership]> {
+        self.result_ownership
+            .get(function)
+            .and_then(Option::as_deref)
     }
 }
 
@@ -151,10 +158,24 @@ impl BackendLegalLirModule {
         let cleanup_validation_report = self
             .cleanup_validation_report
             .ok_or_else(|| anyhow::anyhow!("backend cleanup authority is not published"))?;
+        let mut result_ownership = SecondaryMap::new();
+        for (function_id, function) in self.functions.iter() {
+            result_ownership[function_id] = Some(
+                function
+                    .physical_abi
+                    .returns
+                    .iter()
+                    .flat_map(|result| {
+                        std::iter::repeat(result.ownership).take(result.components.len())
+                    })
+                    .collect(),
+            );
+        }
         Ok(BackendLegalRetainedAuthority {
             selected_target: self.selected_target,
             logical_ownership_report: self.logical_ownership_report,
             cleanup_validation_report,
+            result_ownership,
         })
     }
 }
