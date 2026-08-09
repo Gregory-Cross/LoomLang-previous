@@ -69,6 +69,10 @@ mod tests {
     use crate::lir::types::AbiSignature;
     use crate::pcg::arena::SourceAnchor;
 
+    fn normalize_architecture_source(source: &str) -> String {
+        source.replace("\r\n", "\n")
+    }
+
     #[test]
     fn empty_module_seals_with_the_exact_empty_report() {
         let validated = OwnershipValidatedLirModule::validate(LirModule::new()).unwrap();
@@ -82,7 +86,7 @@ mod tests {
 
     #[test]
     fn source_exposes_only_shared_inspection_and_the_storage_capability() {
-        let source = include_str!("validated.rs");
+        let source = normalize_architecture_source(include_str!("validated.rs"));
         let implementation = source
             .split_once("impl OwnershipValidatedLirModule {")
             .unwrap()
@@ -96,10 +100,22 @@ mod tests {
         assert!(!implementation.contains(concat!("fn report_", "mut")));
         assert!(implementation.contains("LirValidator::validate_with_report(&module)"));
 
-        let storage = include_str!("../compiler/storage_legalizer.rs");
+        let storage =
+            normalize_architecture_source(include_str!("../compiler/storage_legalizer.rs"));
         assert!(storage.contains("legalize_storage(\n    validated: OwnershipValidatedLirModule"));
         assert!(storage.contains("StorageLegalizationAccess { _private: () }"));
         assert!(!storage.contains("pub fn legalize_storage(\n    module: LirModule"));
+    }
+
+    #[test]
+    fn source_architecture_checks_are_line_ending_portable() {
+        let lf = "alpha\nbeta\ngamma\n";
+        let crlf = "alpha\r\nbeta\r\ngamma\r\n";
+        assert_eq!(
+            normalize_architecture_source(lf),
+            normalize_architecture_source(crlf)
+        );
+        assert!(normalize_architecture_source(crlf).contains("alpha\nbeta\ngamma"));
     }
 
     #[test]

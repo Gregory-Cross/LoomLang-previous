@@ -1,10 +1,8 @@
 pub mod layout_translator;
-pub mod lifetime;
 
 pub mod categorical_elaboration;
 pub mod hir_transform;
 pub mod introspection;
-pub mod lifetime_verifier;
 pub mod linker;
 pub mod module_resolver;
 pub mod mono_cat_phase;
@@ -81,6 +79,5 @@ pub mod vector_map_retained;
 #[cfg(feature = "heap-vector-pilot")]
 pub mod vector_pair_i64;
 
-pub use lifetime_verifier::{AllocationPlan, AllocationStrategy};
 pub use linker::SemanticNavigator;
 pub use module_resolver::ModuleResolver;

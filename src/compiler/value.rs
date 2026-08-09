@@ -97,22 +97,35 @@ impl Value {
             );
         }
 
-        // Normalize sign (denominator always positive)
-        let (n, d) = if denominator < 0 {
-            (-numerator, -denominator)
-        } else {
-            (numerator, denominator)
-        };
+        // Widen before sign normalization so i64::MIN is never negated or
+        // converted to a signed absolute value in i64 arithmetic.
+        let mut numerator = i128::from(numerator);
+        let mut denominator = i128::from(denominator);
+        if denominator < 0 {
+            numerator = -numerator;
+            denominator = -denominator;
+        }
 
-        // Simplify by GCD
-        let g = gcd(n.abs(), d);
-        Ok(Value::Rational(n / g, d / g))
+        let divisor = gcd_u128(numerator.unsigned_abs(), denominator as u128) as i128;
+        let numerator = numerator / divisor;
+        let denominator = denominator / divisor;
+        let numerator = i64::try_from(numerator)
+            .map_err(|_| "Normalized rational numerator is not representable as i64".to_string())?;
+        let denominator = i64::try_from(denominator).map_err(|_| {
+            "Normalized rational denominator is not representable as i64".to_string()
+        })?;
+        Ok(Value::Rational(numerator, denominator))
     }
 }
 
 /// Greatest common divisor (Euclidean algorithm)
-fn gcd(a: i64, b: i64) -> i64 {
-    if b == 0 { a } else { gcd(b, a % b) }
+fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
+    while b != 0 {
+        let remainder = a % b;
+        a = b;
+        b = remainder;
+    }
+    a
 }
 
 impl fmt::Display for Value {
@@ -173,6 +186,31 @@ mod tests {
         let r2 = Value::rational(3, -4);
 
         assert_eq!(r1, r2); // Both should be -3/4
+    }
+
+    #[test]
+    fn rational_normalization_covers_the_complete_i64_input_domain() {
+        assert_eq!(
+            Value::try_rational(i64::MIN, 1),
+            Ok(Value::Rational(i64::MIN, 1))
+        );
+        assert!(Value::try_rational(i64::MIN, -1).is_err());
+        assert!(Value::try_rational(1, i64::MIN).is_err());
+        assert!(Value::try_rational(-1, i64::MIN).is_err());
+        assert_eq!(
+            Value::try_rational(i64::MIN, i64::MIN),
+            Ok(Value::Rational(1, 1))
+        );
+        assert_eq!(Value::try_rational(0, i64::MIN), Ok(Value::Rational(0, 1)));
+        assert!(Value::try_rational(i64::MAX, i64::MIN).is_err());
+    }
+
+    #[test]
+    fn rational_zero_denominator_preserves_the_existing_failure() {
+        assert_eq!(
+            Value::try_rational(1, 0),
+            Err("Division by zero: denominator cannot be zero in rational number".to_string())
+        );
     }
 
     #[test]
