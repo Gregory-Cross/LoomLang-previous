@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const STABLE_OPTIMIZER_FINGERPRINT_VERSION: u32 = 2;
 pub const STATUS_ABI_VERSION: u32 = 1;
-pub const PRIMITIVE_SEMANTICS_VERSION: u32 = 1;
+pub const PRIMITIVE_SEMANTICS_VERSION: u32 = 2;
 pub const REPRESENTATION_POLICY_VERSION: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]

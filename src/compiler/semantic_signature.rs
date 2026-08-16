@@ -1239,13 +1239,7 @@ impl<'a> Derivation<'a> {
     ) -> Result<SemanticType> {
         use crate::pcg::primitive::PrimitiveId;
         let (parameter, result) = match primitive {
-            PrimitiveId::I64Add
-            | PrimitiveId::I64Sub
-            | PrimitiveId::I64Mul
-            | PrimitiveId::I64Div
-            | PrimitiveId::I64Mod
-            | PrimitiveId::I64Neg
-            | PrimitiveId::I64AddChecked
+            PrimitiveId::I64AddChecked
             | PrimitiveId::I64AddWrapping
             | PrimitiveId::I64AddSaturating
             | PrimitiveId::I64SubChecked

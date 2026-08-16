@@ -3229,7 +3229,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     .copied()
                     .zip(input.values.get(1).copied());
                 let operation = match (*primitive, unary, binary) {
-                    (PrimitiveId::I64Add | PrimitiveId::I64AddWrapping, _, Some((lhs, rhs))) => {
+                    (PrimitiveId::I64AddWrapping, _, Some((lhs, rhs))) => {
                         Some(crate::lir::inst::Instruction::IAddWrapping { lhs, rhs })
                     }
                     (PrimitiveId::I64AddChecked, _, Some((lhs, rhs))) => {
@@ -3238,7 +3238,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     (PrimitiveId::I64AddSaturating, _, Some((lhs, rhs))) => {
                         Some(crate::lir::inst::Instruction::IAddSaturating { lhs, rhs })
                     }
-                    (PrimitiveId::I64Sub | PrimitiveId::I64SubWrapping, _, Some((lhs, rhs))) => {
+                    (PrimitiveId::I64SubWrapping, _, Some((lhs, rhs))) => {
                         Some(crate::lir::inst::Instruction::ISubWrapping { lhs, rhs })
                     }
                     (PrimitiveId::I64SubChecked, _, Some((lhs, rhs))) => {
@@ -3247,7 +3247,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     (PrimitiveId::I64SubSaturating, _, Some((lhs, rhs))) => {
                         Some(crate::lir::inst::Instruction::ISubSaturating { lhs, rhs })
                     }
-                    (PrimitiveId::I64Mul | PrimitiveId::I64MulWrapping, _, Some((lhs, rhs))) => {
+                    (PrimitiveId::I64MulWrapping, _, Some((lhs, rhs))) => {
                         Some(crate::lir::inst::Instruction::IMulWrapping { lhs, rhs })
                     }
                     (PrimitiveId::I64MulChecked, _, Some((lhs, rhs))) => {
@@ -3256,7 +3256,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     (PrimitiveId::I64MulSaturating, _, Some((lhs, rhs))) => {
                         Some(crate::lir::inst::Instruction::IMulSaturating { lhs, rhs })
                     }
-                    (PrimitiveId::I64Neg | PrimitiveId::I64NegWrapping, Some(value), _) => {
+                    (PrimitiveId::I64NegWrapping, Some(value), _) => {
                         Some(crate::lir::inst::Instruction::INegWrapping { value })
                     }
                     (PrimitiveId::I64NegChecked, Some(value), _) => {
@@ -3265,10 +3265,10 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     (PrimitiveId::I64NegSaturating, Some(value), _) => {
                         Some(crate::lir::inst::Instruction::INegSaturating { value })
                     }
-                    (PrimitiveId::I64Div | PrimitiveId::I64DivChecked, _, Some((lhs, rhs))) => {
+                    (PrimitiveId::I64DivChecked, _, Some((lhs, rhs))) => {
                         Some(crate::lir::inst::Instruction::IDivChecked { lhs, rhs })
                     }
-                    (PrimitiveId::I64Mod | PrimitiveId::I64ModChecked, _, Some((lhs, rhs))) => {
+                    (PrimitiveId::I64ModChecked, _, Some((lhs, rhs))) => {
                         Some(crate::lir::inst::Instruction::IModChecked { lhs, rhs })
                     }
                     (PrimitiveId::I64ShiftLeftChecked, _, Some((value, count))) => {

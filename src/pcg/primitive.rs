@@ -7,14 +7,6 @@ use std::fmt;
 /// function name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum PrimitiveId {
-    /// Migration-only wrapping identities. W0-D retains these temporarily so
-    /// raw fixtures can be assigned an exact replacement before removal.
-    I64Add,
-    I64Sub,
-    I64Mul,
-    I64Div,
-    I64Mod,
-    I64Neg,
     I64AddChecked,
     I64AddWrapping,
     I64AddSaturating,
@@ -84,12 +76,6 @@ impl PrimitiveId {
 
     pub const fn source_name(self) -> &'static str {
         match self {
-            Self::I64Add => "add",
-            Self::I64Sub => "sub",
-            Self::I64Mul => "mul",
-            Self::I64Div => "div",
-            Self::I64Mod => "mod",
-            Self::I64Neg => "neg",
             Self::I64AddChecked => "add_checked",
             Self::I64AddWrapping => "add_wrapping",
             Self::I64AddSaturating => "add_saturating",

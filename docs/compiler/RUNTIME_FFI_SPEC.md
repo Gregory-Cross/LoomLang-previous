@@ -16,10 +16,12 @@ canonical encoding, threading profile, and callback policy form
 separate primitive-semantics identity. Both participate in
 `NativeTargetIdentity` canonical bytes and its stable fingerprint.
 
-The current primitive identity is explicitly named
-`MigrationWrappingI64FloatUnsupportedV1`. It records current behavior but is
-not the checked source-language default required by the frozen target. W0-D
-must replace or version it; W0-RT0 does not claim that reconciliation.
+The current primitive identity is
+`CheckedDefaultExplicitIntegerFamiliesV2`. Unqualified fixed-width integer
+arithmetic is checked, wrapping and saturating operations have separate stable
+identities, and validated shifts reject invalid counts rather than inheriting
+hardware masking. W0-D installed this profile without changing the separately
+versioned runtime ABI.
 
 The compact `TargetLayoutFingerprint` remains a non-authoritative physical
 layout indexing hint. Equality of that compact value cannot authorize an

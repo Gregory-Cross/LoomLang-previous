@@ -221,7 +221,7 @@ impl SelectedTarget {
             layout,
             default_calling_convention,
             RuntimeAbiIdentity::native_jit_baseline_v1(),
-            PrimitiveSemanticsIdentity::current_migration_profile(),
+            PrimitiveSemanticsIdentity::current_profile(),
         )
     }
 
@@ -668,7 +668,7 @@ mod tests {
             layout.clone(),
             NativeCallingConvention::SystemV,
             RuntimeAbiIdentity::native_jit_baseline_v1(),
-            PrimitiveSemanticsIdentity::current_migration_profile(),
+            PrimitiveSemanticsIdentity::current_profile(),
         )
         .unwrap();
         let different_runtime = SelectedTarget::new_with_execution_contract(
@@ -676,7 +676,7 @@ mod tests {
             layout.clone(),
             NativeCallingConvention::SystemV,
             RuntimeAbiIdentity::synthetic_mismatch(),
-            PrimitiveSemanticsIdentity::current_migration_profile(),
+            PrimitiveSemanticsIdentity::current_profile(),
         )
         .unwrap();
         let different_primitives = SelectedTarget::new_with_execution_contract(

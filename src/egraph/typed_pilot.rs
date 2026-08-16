@@ -1395,8 +1395,7 @@ mod tests {
             limits: SaturationLimits::default(),
             constants: PrimitiveEvaluationContext {
                 target: TargetLayoutFingerprint(1),
-                integer_semantics:
-                    crate::compiler::primitive_semantics::IntegerSemantics::WrappingI64,
+                integer_semantics: crate::compiler::primitive_semantics::IntegerSemantics::ExactI64,
                 float_semantics: crate::compiler::primitive_semantics::FloatSemantics::Unsupported,
             },
             evidence: OptimizationEvidenceContext::default(),

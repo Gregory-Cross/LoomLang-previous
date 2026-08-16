@@ -88,11 +88,22 @@ pub enum DelimiterPair {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Intrinsic {
     // Arithmetic
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Mod,
+    AddChecked,
+    AddWrapping,
+    AddSaturating,
+    SubChecked,
+    SubWrapping,
+    SubSaturating,
+    MulChecked,
+    MulWrapping,
+    MulSaturating,
+    NegChecked,
+    NegWrapping,
+    NegSaturating,
+    DivChecked,
+    ModChecked,
+    ShiftLeftChecked,
+    ShiftRightChecked,
     // Comparison
     Eq,
     Neq,

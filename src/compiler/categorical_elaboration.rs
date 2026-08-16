@@ -851,11 +851,22 @@ impl<'a> ElabCtx<'a> {
 }
 fn intrinsic_info(intrinsic: &Intrinsic) -> (String, usize) {
     match intrinsic {
-        Intrinsic::Add => ("add".into(), 2),
-        Intrinsic::Sub => ("sub".into(), 2),
-        Intrinsic::Mul => ("mul".into(), 2),
-        Intrinsic::Div => ("div".into(), 2),
-        Intrinsic::Mod => ("mod".into(), 2),
+        Intrinsic::AddChecked => ("add_checked".into(), 2),
+        Intrinsic::AddWrapping => ("add_wrapping".into(), 2),
+        Intrinsic::AddSaturating => ("add_saturating".into(), 2),
+        Intrinsic::SubChecked => ("sub_checked".into(), 2),
+        Intrinsic::SubWrapping => ("sub_wrapping".into(), 2),
+        Intrinsic::SubSaturating => ("sub_saturating".into(), 2),
+        Intrinsic::MulChecked => ("mul_checked".into(), 2),
+        Intrinsic::MulWrapping => ("mul_wrapping".into(), 2),
+        Intrinsic::MulSaturating => ("mul_saturating".into(), 2),
+        Intrinsic::NegChecked => ("neg_checked".into(), 1),
+        Intrinsic::NegWrapping => ("neg_wrapping".into(), 1),
+        Intrinsic::NegSaturating => ("neg_saturating".into(), 1),
+        Intrinsic::DivChecked => ("div_checked".into(), 2),
+        Intrinsic::ModChecked => ("mod_checked".into(), 2),
+        Intrinsic::ShiftLeftChecked => ("shl_checked".into(), 2),
+        Intrinsic::ShiftRightChecked => ("shr_checked".into(), 2),
         Intrinsic::Eq => ("eq".into(), 2),
         Intrinsic::Neq => ("neq".into(), 2),
         Intrinsic::Lt => ("lt".into(), 2),
@@ -907,7 +918,7 @@ mod tests {
         let parameter = add(&mut graph, BoundNode::Binder("x".into()));
         let parameter_use = add(&mut graph, BoundNode::Variable(parameter));
         let one = add(&mut graph, BoundNode::Literal("1".into()));
-        let primitive = add(&mut graph, BoundNode::HIR(Intrinsic::Add));
+        let primitive = add(&mut graph, BoundNode::HIR(Intrinsic::AddChecked));
         let arguments = add(
             &mut graph,
             BoundNode::Constructor {
@@ -953,7 +964,7 @@ mod tests {
         );
         assert!(contains_node(&elaborated, |node| matches!(
             node,
-            CatNode::Primitive { name, arity } if name == "add" && *arity == 2
+            CatNode::Primitive { name, arity } if name == "add_checked" && *arity == 2
         )));
 
         let mut structural = CatGraph::new();
@@ -967,7 +978,7 @@ mod tests {
         let nodes = [
             BoundNode::Variable(id),
             BoundNode::Binder("x".into()),
-            BoundNode::HIR(Intrinsic::Add),
+            BoundNode::HIR(Intrinsic::AddChecked),
             BoundNode::Structure {
                 head: id,
                 delim: DelimiterPair::Brace,

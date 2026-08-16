@@ -3,26 +3,26 @@ use crate::pcg::primitive::PrimitiveId;
 
 /// Versioned primitive meaning attached to target-signed artifacts.
 ///
-/// Wave W0-D replaces this migration profile with the reconciled checked
-/// source default. Naming the current profile prevents it from masquerading
-/// as that future authority in the meantime.
+/// Checked public defaults and explicit fixed-width integer families are part
+/// of target identity so artifacts cannot be reinterpreted under another
+/// primitive contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrimitiveSemanticsIdentity {
-    MigrationWrappingI64FloatUnsupportedV1,
+    CheckedDefaultExplicitIntegerFamiliesV2,
     #[cfg(test)]
     SyntheticCheckedI64V1,
 }
 
 impl PrimitiveSemanticsIdentity {
-    pub fn current_migration_profile() -> Self {
-        Self::MigrationWrappingI64FloatUnsupportedV1
+    pub fn current_profile() -> Self {
+        Self::CheckedDefaultExplicitIntegerFamiliesV2
     }
 
     pub(crate) fn encode_canonical(self, destination: &mut Vec<u8>) {
-        destination.extend_from_slice(b"LOOM_PRIMITIVE_SEMANTICS_V1");
+        destination.extend_from_slice(b"LOOM_PRIMITIVE_SEMANTICS_V2");
         destination.extend_from_slice(
             &match self {
-                Self::MigrationWrappingI64FloatUnsupportedV1 => 1_u32,
+                Self::CheckedDefaultExplicitIntegerFamiliesV2 => 2_u32,
                 #[cfg(test)]
                 Self::SyntheticCheckedI64V1 => 0xffff_fffe,
             }
@@ -34,7 +34,7 @@ impl PrimitiveSemanticsIdentity {
 /// Integer behavior selected for semantic constant evaluation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IntegerSemantics {
-    WrappingI64,
+    ExactI64,
 }
 
 /// Floating-point behavior is explicit even though the initial evaluator does
@@ -89,7 +89,7 @@ pub fn evaluate_primitive_constant(
         .collect::<Vec<_>>();
 
     match context.integer_semantics {
-        IntegerSemantics::WrappingI64 => evaluate_explicit_i64(primitive, &operands),
+        IntegerSemantics::ExactI64 => evaluate_explicit_i64(primitive, &operands),
     }
 }
 
@@ -122,7 +122,7 @@ fn evaluate_explicit_i64(
     };
 
     match primitive {
-        I64Add | I64AddWrapping => binary_i64()
+        I64AddWrapping => binary_i64()
             .map(|(left, right)| Value(I64(left.wrapping_add(right))))
             .unwrap_or(Unsupported),
         I64AddChecked => match binary_i64() {
@@ -135,7 +135,7 @@ fn evaluate_explicit_i64(
         I64AddSaturating => binary_i64()
             .map(|(left, right)| Value(I64(left.saturating_add(right))))
             .unwrap_or(Unsupported),
-        I64Sub | I64SubWrapping => binary_i64()
+        I64SubWrapping => binary_i64()
             .map(|(left, right)| Value(I64(left.wrapping_sub(right))))
             .unwrap_or(Unsupported),
         I64SubChecked => match binary_i64() {
@@ -148,7 +148,7 @@ fn evaluate_explicit_i64(
         I64SubSaturating => binary_i64()
             .map(|(left, right)| Value(I64(left.saturating_sub(right))))
             .unwrap_or(Unsupported),
-        I64Mul | I64MulWrapping => binary_i64()
+        I64MulWrapping => binary_i64()
             .map(|(left, right)| Value(I64(left.wrapping_mul(right))))
             .unwrap_or(Unsupported),
         I64MulChecked => match binary_i64() {
@@ -161,7 +161,7 @@ fn evaluate_explicit_i64(
         I64MulSaturating => binary_i64()
             .map(|(left, right)| Value(I64(left.saturating_mul(right))))
             .unwrap_or(Unsupported),
-        I64Neg | I64NegWrapping => unary_i64()
+        I64NegWrapping => unary_i64()
             .map(|value| Value(I64(value.wrapping_neg())))
             .unwrap_or(Unsupported),
         I64NegChecked => match unary_i64() {
@@ -174,13 +174,13 @@ fn evaluate_explicit_i64(
         I64NegSaturating => unary_i64()
             .map(|value| Value(I64(value.saturating_neg())))
             .unwrap_or(Unsupported),
-        I64Div | I64DivChecked => match binary_i64() {
+        I64DivChecked => match binary_i64() {
             Some((_, 0)) => KnownFailure(IntegerDivisionByZero),
             Some((i64::MIN, -1)) => KnownFailure(SignedDivisionOverflow),
             Some((left, right)) => Value(I64(left / right)),
             None => Unsupported,
         },
-        I64Mod | I64ModChecked => match binary_i64() {
+        I64ModChecked => match binary_i64() {
             Some((_, 0)) => KnownFailure(IntegerDivisionByZero),
             Some((i64::MIN, -1)) => Value(I64(0)),
             Some((left, right)) => Value(I64(left % right)),
@@ -234,7 +234,7 @@ mod tests {
     fn context() -> PrimitiveEvaluationContext {
         PrimitiveEvaluationContext {
             target: TargetLayoutFingerprint(1),
-            integer_semantics: IntegerSemantics::WrappingI64,
+            integer_semantics: IntegerSemantics::ExactI64,
             float_semantics: FloatSemantics::Unsupported,
         }
     }
@@ -249,7 +249,11 @@ mod tests {
     #[test]
     fn wrapping_arithmetic_and_comparisons_are_exact() {
         assert_eq!(
-            evaluate_primitive_constant(PrimitiveId::I64Add, &i64s(&[i64::MAX, 1]), &context()),
+            evaluate_primitive_constant(
+                PrimitiveId::I64AddWrapping,
+                &i64s(&[i64::MAX, 1]),
+                &context(),
+            ),
             ConstantEvaluation::Value(PrimitiveConstant::I64(i64::MIN))
         );
         assert_eq!(
@@ -261,15 +265,23 @@ mod tests {
     #[test]
     fn exceptional_integer_semantics_are_explicit() {
         assert_eq!(
-            evaluate_primitive_constant(PrimitiveId::I64Div, &i64s(&[1, 0]), &context()),
+            evaluate_primitive_constant(PrimitiveId::I64DivChecked, &i64s(&[1, 0]), &context(),),
             ConstantEvaluation::KnownFailure(PrimitiveFailure::IntegerDivisionByZero)
         );
         assert_eq!(
-            evaluate_primitive_constant(PrimitiveId::I64Div, &i64s(&[i64::MIN, -1]), &context()),
+            evaluate_primitive_constant(
+                PrimitiveId::I64DivChecked,
+                &i64s(&[i64::MIN, -1]),
+                &context(),
+            ),
             ConstantEvaluation::KnownFailure(PrimitiveFailure::SignedDivisionOverflow)
         );
         assert_eq!(
-            evaluate_primitive_constant(PrimitiveId::I64Mod, &i64s(&[i64::MIN, -1]), &context()),
+            evaluate_primitive_constant(
+                PrimitiveId::I64ModChecked,
+                &i64s(&[i64::MIN, -1]),
+                &context(),
+            ),
             ConstantEvaluation::Value(PrimitiveConstant::I64(0))
         );
     }
@@ -278,7 +290,7 @@ mod tests {
     fn nonconstant_inputs_do_not_fold() {
         assert_eq!(
             evaluate_primitive_constant(
-                PrimitiveId::I64Add,
+                PrimitiveId::I64AddWrapping,
                 &[Some(PrimitiveConstant::I64(1)), None],
                 &context()
             ),

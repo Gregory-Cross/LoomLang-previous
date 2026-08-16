@@ -43,11 +43,22 @@ fn resolve_intrinsic(name: &str) -> Option<Intrinsic> {
         "intrinsic_is_variant" => Some(Intrinsic::IsVariant),
         "intrinsic_get_field" => Some(Intrinsic::GetField),
         "loom_panic" => Some(Intrinsic::Panic),
-        "+" | "add" => Some(Intrinsic::Add),
-        "-" | "sub" => Some(Intrinsic::Sub),
-        "*" | "mul" => Some(Intrinsic::Mul),
-        "/" | "div" => Some(Intrinsic::Div),
-        "%" | "mod" => Some(Intrinsic::Mod),
+        "+" | "add" | "add_checked" => Some(Intrinsic::AddChecked),
+        "add_wrapping" => Some(Intrinsic::AddWrapping),
+        "add_saturating" => Some(Intrinsic::AddSaturating),
+        "-" | "sub" | "sub_checked" => Some(Intrinsic::SubChecked),
+        "sub_wrapping" => Some(Intrinsic::SubWrapping),
+        "sub_saturating" => Some(Intrinsic::SubSaturating),
+        "*" | "mul" | "mul_checked" => Some(Intrinsic::MulChecked),
+        "mul_wrapping" => Some(Intrinsic::MulWrapping),
+        "mul_saturating" => Some(Intrinsic::MulSaturating),
+        "neg" | "neg_checked" => Some(Intrinsic::NegChecked),
+        "neg_wrapping" => Some(Intrinsic::NegWrapping),
+        "neg_saturating" => Some(Intrinsic::NegSaturating),
+        "/" | "div" | "div_checked" => Some(Intrinsic::DivChecked),
+        "%" | "mod" | "mod_checked" => Some(Intrinsic::ModChecked),
+        "shl" | "shl_checked" => Some(Intrinsic::ShiftLeftChecked),
+        "shr" | "shr_checked" => Some(Intrinsic::ShiftRightChecked),
         "==" | "eq" => Some(Intrinsic::Eq),
         "!=" => Some(Intrinsic::Neq),
         "<" => Some(Intrinsic::Lt),
@@ -428,6 +439,36 @@ impl BindingResolver {
                     anchor,
                 ))
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn integer_source_spellings_bind_to_exact_intrinsics() {
+        for (name, expected) in [
+            ("add", Intrinsic::AddChecked),
+            ("add_checked", Intrinsic::AddChecked),
+            ("add_wrapping", Intrinsic::AddWrapping),
+            ("add_saturating", Intrinsic::AddSaturating),
+            ("sub", Intrinsic::SubChecked),
+            ("sub_wrapping", Intrinsic::SubWrapping),
+            ("sub_saturating", Intrinsic::SubSaturating),
+            ("mul", Intrinsic::MulChecked),
+            ("mul_wrapping", Intrinsic::MulWrapping),
+            ("mul_saturating", Intrinsic::MulSaturating),
+            ("neg", Intrinsic::NegChecked),
+            ("neg_wrapping", Intrinsic::NegWrapping),
+            ("neg_saturating", Intrinsic::NegSaturating),
+            ("div", Intrinsic::DivChecked),
+            ("mod", Intrinsic::ModChecked),
+            ("shl", Intrinsic::ShiftLeftChecked),
+            ("shr", Intrinsic::ShiftRightChecked),
+        ] {
+            assert_eq!(resolve_intrinsic(name), Some(expected), "{name}");
         }
     }
 }

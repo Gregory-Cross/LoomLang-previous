@@ -602,7 +602,7 @@ fn optimize_enabled(
         limits: config.limits,
         constants: PrimitiveEvaluationContext {
             target: exact_planning.target.compact_fingerprint(),
-            integer_semantics: IntegerSemantics::WrappingI64,
+            integer_semantics: IntegerSemantics::ExactI64,
             float_semantics: FloatSemantics::Unsupported,
         },
         evidence: OptimizationEvidenceContext {
@@ -2535,7 +2535,7 @@ pub fn interpret_mono_cat_region(
         input,
         &PrimitiveEvaluationContext {
             target: selected_target.compact_fingerprint(),
-            integer_semantics: IntegerSemantics::WrappingI64,
+            integer_semantics: IntegerSemantics::ExactI64,
             float_semantics: FloatSemantics::Unsupported,
         },
     )

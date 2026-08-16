@@ -4,7 +4,7 @@
 
 The existing native boundary is frozen as
 `NativeJitBaselineV1` under the thread-confined, non-atomic RC profile. The
-runtime ABI and the separately named migration primitive-semantics profile now
+runtime ABI and the separately named primitive-semantics profile now
 participate in `NativeTargetIdentity`; layout-compatible profiles cannot be
 substituted after target selection.
 
@@ -13,9 +13,10 @@ baseline identities 6–9 for bounds, encoding/conversion, I/O, and validated
 external-input decoding. Reserving them does not claim that the deferred FFI
 operations already exist.
 
-This checkpoint does not claim that wrapping arithmetic is the final source
-default. It records the current behavior as
-`MigrationWrappingI64FloatUnsupportedV1` so W0-D can replace it explicitly.
+W0-RT0 initially recorded the migration profile without claiming a final
+source default. W0-D subsequently replaced that profile with
+`CheckedDefaultExplicitIntegerFamiliesV2`; the baseline runtime ABI and its
+status values remain unchanged.
 
 ## Source inventory
 
