@@ -21,6 +21,7 @@ COMPILER_COMMIT = "69f15d6"
 SEMANTIC_COMMIT = "79548b4"
 SEMANTIC_INTEGRATION_COMMIT = "503889b"
 RUNTIME_ABI_COMMIT = "3ac2355"
+PRIMITIVE_SEMANTICS_COMMIT = "cdbe153"
 AUTHORITY_COMMIT = "3768751"
 
 
@@ -49,7 +50,7 @@ CURRENT_CONFORMING = {
 }
 
 CURRENT_DRIFT = {
-    "TARGET-FN-002", "TARGET-CORE-002", "TARGET-REP-003", "TARGET-REP-009",
+    "TARGET-FN-002", "TARGET-REP-003", "TARGET-REP-009",
     "TARGET-LIR-003", "TARGET-LIR-006", "TARGET-LIR-007", "TARGET-PIPE-010",
     "TARGET-OPT-001", "TARGET-OPT-008", "TARGET-OPT-009", "TARGET-DIAG-001",
     "TARGET-DIAG-002", "TARGET-DIAG-003", "TARGET-DIAG-004",
@@ -71,6 +72,8 @@ RUNTIME_BASELINE = {
     "TARGET-RT-008", "TARGET-RT-010",
 }
 
+PRIMITIVE_SEMANTICS = {"TARGET-CORE-002"}
+
 INTEGRATED_SEMANTIC = {
     "TARGET-ENTITY-001", "TARGET-ENTITY-002", "TARGET-ENTITY-003",
     "TARGET-ENTITY-005", "TARGET-ENTITY-006", "TARGET-ENTITY-007", "TARGET-ENTITY-008",
@@ -86,6 +89,8 @@ HISTORICAL_MISSING = {
 
 
 def status_for(requirement_id: str) -> str:
+    if requirement_id in PRIMITIVE_SEMANTICS:
+        return "CURRENT_IMPLEMENTED_CONFORMING"
     if requirement_id in CURRENT_CONFORMING:
         return "CURRENT_IMPLEMENTED_CONFORMING"
     if requirement_id in CURRENT_DRIFT:
@@ -112,7 +117,14 @@ def evidence_for(requirement_id: str, status: str) -> tuple[str, str, str, str]:
             RUNTIME_ABI_COMMIT,
             "src/compiler/runtime_contract.rs; src/compiler/target_layout.rs; src/lir/status.rs; src/codegen/native_jit; docs/compiler/RUNTIME_FFI_SPEC.md",
             "runtime/status/target/pipeline unit tests; tests/native_jit.rs; cargo test --all-features -j 2",
-            "W0-RT0 freezes the current thread-confined native ABI. Expanded FFI operations remain deferred and the wrapping primitive profile is explicitly migration-only pending W0-D.",
+            "W0-RT0 freezes the current thread-confined native ABI. Expanded FFI operations remain deferred; W0-D installs the separately versioned checked-default primitive profile.",
+        )
+    if requirement_id in PRIMITIVE_SEMANTICS:
+        return (
+            PRIMITIVE_SEMANTICS_COMMIT,
+            "src/pcg/primitive.rs; src/pcg/phases/binding.rs; src/compiler/primitive_semantics.rs; src/compiler/ssa_lowerer.rs; src/lir/interpreter.rs; src/codegen/native_jit; docs/compiler/PRIMITIVE_SEMANTICS_AND_STATUS_SPEC.md",
+            "primitive evaluator/binding/reassociation tests; 728 all-feature library tests; 69 native-JIT tests; 24 LIR goldens",
+            "W0-D reconciles checked source defaults, explicit wrapping/saturating identities, exact LIR/interpreter/JIT behavior, and wrapping-only algebraic evidence under CheckedDefaultExplicitIntegerFamiliesV2.",
         )
     if requirement_id in INTEGRATED_SEMANTIC:
         return (
