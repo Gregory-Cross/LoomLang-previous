@@ -22,6 +22,7 @@ SEMANTIC_COMMIT = "79548b4"
 SEMANTIC_INTEGRATION_COMMIT = "503889b"
 RUNTIME_ABI_COMMIT = "3ac2355"
 PRIMITIVE_SEMANTICS_COMMIT = "cdbe153"
+INTERPRETER_BASELINE_COMMIT = "808f037"
 AUTHORITY_COMMIT = "3768751"
 
 
@@ -51,7 +52,7 @@ CURRENT_CONFORMING = {
 
 CURRENT_DRIFT = {
     "TARGET-FN-002", "TARGET-REP-003", "TARGET-REP-009",
-    "TARGET-LIR-003", "TARGET-LIR-006", "TARGET-LIR-007", "TARGET-PIPE-010",
+    "TARGET-LIR-006", "TARGET-LIR-007", "TARGET-PIPE-010",
     "TARGET-OPT-001", "TARGET-OPT-008", "TARGET-OPT-009", "TARGET-DIAG-001",
     "TARGET-DIAG-002", "TARGET-DIAG-003", "TARGET-DIAG-004",
 }
@@ -73,6 +74,7 @@ RUNTIME_BASELINE = {
 }
 
 PRIMITIVE_SEMANTICS = {"TARGET-CORE-002"}
+INTERPRETER_BASELINE = {"TARGET-LIR-003"}
 
 INTEGRATED_SEMANTIC = {
     "TARGET-ENTITY-001", "TARGET-ENTITY-002", "TARGET-ENTITY-003",
@@ -90,6 +92,8 @@ HISTORICAL_MISSING = {
 
 def status_for(requirement_id: str) -> str:
     if requirement_id in PRIMITIVE_SEMANTICS:
+        return "CURRENT_IMPLEMENTED_CONFORMING"
+    if requirement_id in INTERPRETER_BASELINE:
         return "CURRENT_IMPLEMENTED_CONFORMING"
     if requirement_id in CURRENT_CONFORMING:
         return "CURRENT_IMPLEMENTED_CONFORMING"
@@ -125,6 +129,13 @@ def evidence_for(requirement_id: str, status: str) -> tuple[str, str, str, str]:
             "src/pcg/primitive.rs; src/pcg/phases/binding.rs; src/compiler/primitive_semantics.rs; src/compiler/ssa_lowerer.rs; src/lir/interpreter.rs; src/codegen/native_jit; docs/compiler/PRIMITIVE_SEMANTICS_AND_STATUS_SPEC.md",
             "primitive evaluator/binding/reassociation tests; 728 all-feature library tests; 69 native-JIT tests; 24 LIR goldens",
             "W0-D reconciles checked source defaults, explicit wrapping/saturating identities, exact LIR/interpreter/JIT behavior, and wrapping-only algebraic evidence under CheckedDefaultExplicitIntegerFamiliesV2.",
+        )
+    if requirement_id in INTERPRETER_BASELINE:
+        return (
+            INTERPRETER_BASELINE_COMMIT,
+            "src/lir/interpreter.rs; src/lir/validator.rs; src/compiler/pipeline.rs; src/compiler/linker.rs; docs/compiler/LIR_REFERENCE_INTERPRETER_CONTRACT.md",
+            "729 all-feature library tests; 24 canonical LIR goldens; 69 native-JIT differentials; workspace/all-features/all-targets matrix",
+            "W0-E makes validation mandatory before interpretation, installs deterministic recursion/step limits, preserves symbolic sum semantics, and classifies physical cleanup/native-only kernels under separate explicit oracles.",
         )
     if requirement_id in INTEGRATED_SEMANTIC:
         return (
