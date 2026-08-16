@@ -111,8 +111,10 @@ fn lower_fixture(mut module: MonoCatModule, structures: StructureGraph) -> Loom:
         Loom::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
             .unwrap();
     let typed = Loom::compiler::semantic_signature::validate_existing(erased).unwrap();
+    let materialized =
+        Loom::compiler::callable_materialization::CallableMaterialization::run(typed).unwrap();
     let optimized = Loom::compiler::categorical_egraph::optimize_categorical_module_for_target(
-        typed,
+        materialized,
         Loom::compiler::target_layout::SelectedTarget::bootstrap_host(),
         &Loom::compiler::categorical_egraph::CategoricalEGraphConfig {
             enabled: false,
@@ -309,8 +311,10 @@ fn categorical_egraph_differential_fixture(
         Loom::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
             .unwrap();
     let typed = Loom::compiler::semantic_signature::validate_existing(erased).unwrap();
+    let materialized =
+        Loom::compiler::callable_materialization::CallableMaterialization::run(typed).unwrap();
     let optimized =
-        optimize_categorical_module_for_target(typed, selected_target, &config).unwrap();
+        optimize_categorical_module_for_target(materialized, selected_target, &config).unwrap();
     if optimize {
         for (definition, _) in &expected {
             let report = optimized.optimization_reports().functions()[*definition]

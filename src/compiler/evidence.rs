@@ -1196,9 +1196,11 @@ mod tests {
         )
         .unwrap();
         let typed = crate::compiler::semantic_signature::derive(erased).unwrap();
+        let materialized =
+            crate::compiler::callable_materialization::CallableMaterialization::run(typed).unwrap();
         let optimized =
             crate::compiler::categorical_egraph::optimize_categorical_module_for_target(
-                typed,
+                materialized,
                 crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
                 &crate::compiler::categorical_egraph::CategoricalEGraphConfig {
                     enabled: false,

@@ -1644,9 +1644,11 @@ mod sum_layout_tests {
             crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
                 .unwrap();
         let typed = crate::compiler::semantic_signature::validate_existing(erased).unwrap();
+        let materialized =
+            crate::compiler::callable_materialization::CallableMaterialization::run(typed).unwrap();
         let optimized =
             crate::compiler::categorical_egraph::optimize_categorical_module_for_target(
-                typed,
+                materialized,
                 SelectedTarget::bootstrap_for_layout(TargetDataLayout::bootstrap_64()).unwrap(),
                 &crate::compiler::categorical_egraph::CategoricalEGraphConfig {
                     enabled: false,

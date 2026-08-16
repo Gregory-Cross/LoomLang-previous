@@ -952,7 +952,7 @@ mod tests {
     fn typed_fixture(
         module: MonoCatModule,
         structures: StructureGraph,
-    ) -> crate::compiler::mono_cat_phase::SemanticallyTypedMonoCatProgram {
+    ) -> crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram {
         let monomorphized =
             crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram::from_parts(
                 module, structures,
@@ -960,7 +960,8 @@ mod tests {
         let erased =
             crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
                 .unwrap();
-        crate::compiler::semantic_signature::validate_existing(erased).unwrap()
+        let typed = crate::compiler::semantic_signature::validate_existing(erased).unwrap();
+        crate::compiler::callable_materialization::CallableMaterialization::run(typed).unwrap()
     }
 
     fn optimize_fixture_for_target(

@@ -176,6 +176,49 @@ impl SemanticallyTypedMonoCatProgram {
         }
     }
 
+    pub(crate) fn open_for_callable_materialization(
+        self,
+        _access: crate::compiler::callable_materialization::CallableMaterializationAccess,
+    ) -> (MonoCatModule, StructureGraph) {
+        (self.artifact.module, self.artifact.structures)
+    }
+}
+
+#[derive(Clone)]
+pub struct CallableMaterializedMonoCatProgram {
+    artifact: MonoCatArtifact,
+}
+
+impl std::fmt::Debug for CallableMaterializedMonoCatProgram {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CallableMaterializedMonoCatProgram")
+            .finish_non_exhaustive()
+    }
+}
+
+readonly_accessors!(CallableMaterializedMonoCatProgram);
+
+impl CallableMaterializedMonoCatProgram {
+    pub fn callable_topology(&self) -> &crate::pcg::callable_topology::CallableTopology {
+        self.artifact
+            .module()
+            .callable_topology
+            .as_ref()
+            .expect("callable-materialized typestate must contain callable topology")
+    }
+
+    pub(crate) fn publish_materialized(
+        module: MonoCatModule,
+        structures: StructureGraph,
+        _certificate: crate::compiler::callable_materialization::CallableMaterializationCertificate,
+    ) -> Self {
+        debug_assert!(module.callable_topology.is_some());
+        Self {
+            artifact: MonoCatArtifact::new(module, structures),
+        }
+    }
+
     pub(crate) fn open_for_optimization(
         self,
         _access: crate::compiler::categorical_egraph::OptimizationPassAccess,

@@ -35,9 +35,11 @@ fn raw_empty_module_must_cross_each_implemented_phase_boundary() {
     let monomorphized = MonomorphizedMonoCatProgram::from_parts(module, StructureGraph::new());
     let erased = EvidenceErasedMonoCatProgram::validate(monomorphized).unwrap();
     let typed = Loom::compiler::semantic_signature::derive(erased).unwrap();
+    let materialized =
+        Loom::compiler::callable_materialization::CallableMaterialization::run(typed).unwrap();
     let selected_target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host();
     let optimized = Loom::compiler::categorical_egraph::optimize_categorical_module_for_target(
-        typed,
+        materialized,
         selected_target.clone(),
         &Loom::compiler::categorical_egraph::CategoricalEGraphConfig {
             enabled: false,

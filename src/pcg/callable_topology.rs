@@ -1,0 +1,236 @@
+use crate::pcg::ids::{
+    BoundId, CallableCallSiteId, CallableConstructionId, CallableEntrySignatureId,
+    CallableIterationId, CallableRecursionSccId, DefId, MonoCatId,
+};
+use cranelift_entity::{PrimaryMap, SecondaryMap};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InvocationMultiplicity {
+    AtMostOnce,
+    Multiple,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EnvironmentConsumption {
+    Borrowed,
+    Consumed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CaptureModeRequirement {
+    ByValue,
+    Borrowed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CaptureLifetimeClass {
+    NoCaptures,
+    CapturedEnvironment,
+    Static,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CallableEscapePolicy {
+    CallBound,
+    MayEscape,
+}
+
+/// Interface-level requirements known before UsageLinearityAudit. These are
+/// not the capture-derived duplicable/discardable result.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CallableProtocolRequirement {
+    pub invocation_multiplicity: InvocationMultiplicity,
+    pub environment_consumption: EnvironmentConsumption,
+    pub capture_mode_requirements: Box<[CaptureModeRequirement]>,
+    pub capture_lifetime_class: CaptureLifetimeClass,
+    pub escape_policy: CallableEscapePolicy,
+    pub required_duplicable: bool,
+    pub required_discardable: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LogicalCapturePath {
+    pub owner_definition: DefId,
+    pub source_binder: BoundId,
+    pub projections: Box<[u16]>,
+    pub mode: CaptureModeRequirement,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CallableConstructionKind {
+    Curry,
+    Uncurry,
+    Fix,
+    CurrentClosure,
+    StaticDefinitionReference,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallableConstruction {
+    pub owner_definition: DefId,
+    pub value_node: MonoCatId,
+    pub helper_definition: DefId,
+    pub protocol: CallableEntrySignatureId,
+    pub kind: CallableConstructionKind,
+    pub ordered_logical_captures: Box<[LogicalCapturePath]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallableEdge {
+    Direct(DefId),
+    RecursiveCurrent(DefId),
+    Indirect {
+        protocol: CallableEntrySignatureId,
+        closed_candidates: Option<Box<[DefId]>>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallableCallSite {
+    pub owner_definition: DefId,
+    pub node: MonoCatId,
+    pub edge: CallableEdge,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallableIteration {
+    pub owner_definition: DefId,
+    pub node: MonoCatId,
+    pub step: MonoCatId,
+    pub capture_components: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallableRecursionScc {
+    pub members: Box<[DefId]>,
+    pub recursive: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CallableValueOrigin {
+    Construction(CallableConstructionId),
+    InvocationResult(CallableCallSiteId),
+    Derived,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallableValueSite {
+    pub owner_definition: DefId,
+    pub node: MonoCatId,
+    pub protocol: CallableEntrySignatureId,
+    pub origin: CallableValueOrigin,
+}
+
+/// Complete canonical bytes are authoritative. The four-lane digest is an
+/// index hint and is always collision-checked against these bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CallableTopologyFingerprint(pub [u64; 4]);
+
+#[derive(Clone, Debug)]
+pub struct CallableTopology {
+    protocol_requirements:
+        SecondaryMap<CallableEntrySignatureId, Option<CallableProtocolRequirement>>,
+    constructions: PrimaryMap<CallableConstructionId, CallableConstruction>,
+    call_sites: PrimaryMap<CallableCallSiteId, CallableCallSite>,
+    iterations: PrimaryMap<CallableIterationId, CallableIteration>,
+    values: Box<[CallableValueSite]>,
+    recursion_sccs: PrimaryMap<CallableRecursionSccId, CallableRecursionScc>,
+    scc_by_definition: SecondaryMap<DefId, Option<CallableRecursionSccId>>,
+    construction_by_site: BTreeMap<(DefId, MonoCatId), CallableConstructionId>,
+    call_by_site: BTreeMap<(DefId, MonoCatId), CallableCallSiteId>,
+    iteration_by_site: BTreeMap<(DefId, MonoCatId), CallableIterationId>,
+    canonical_bytes: Box<[u8]>,
+    fingerprint: CallableTopologyFingerprint,
+}
+
+impl CallableTopology {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        protocol_requirements: SecondaryMap<
+            CallableEntrySignatureId,
+            Option<CallableProtocolRequirement>,
+        >,
+        constructions: PrimaryMap<CallableConstructionId, CallableConstruction>,
+        call_sites: PrimaryMap<CallableCallSiteId, CallableCallSite>,
+        iterations: PrimaryMap<CallableIterationId, CallableIteration>,
+        values: Box<[CallableValueSite]>,
+        recursion_sccs: PrimaryMap<CallableRecursionSccId, CallableRecursionScc>,
+        scc_by_definition: SecondaryMap<DefId, Option<CallableRecursionSccId>>,
+        construction_by_site: BTreeMap<(DefId, MonoCatId), CallableConstructionId>,
+        call_by_site: BTreeMap<(DefId, MonoCatId), CallableCallSiteId>,
+        iteration_by_site: BTreeMap<(DefId, MonoCatId), CallableIterationId>,
+        canonical_bytes: Box<[u8]>,
+        fingerprint: CallableTopologyFingerprint,
+    ) -> Self {
+        Self {
+            protocol_requirements,
+            constructions,
+            call_sites,
+            iterations,
+            values,
+            recursion_sccs,
+            scc_by_definition,
+            construction_by_site,
+            call_by_site,
+            iteration_by_site,
+            canonical_bytes,
+            fingerprint,
+        }
+    }
+
+    pub fn protocol_requirement(
+        &self,
+        protocol: CallableEntrySignatureId,
+    ) -> Option<&CallableProtocolRequirement> {
+        self.protocol_requirements
+            .get(protocol)
+            .and_then(Option::as_ref)
+    }
+
+    pub fn constructions(&self) -> &PrimaryMap<CallableConstructionId, CallableConstruction> {
+        &self.constructions
+    }
+
+    pub fn call_sites(&self) -> &PrimaryMap<CallableCallSiteId, CallableCallSite> {
+        &self.call_sites
+    }
+
+    pub fn iterations(&self) -> &PrimaryMap<CallableIterationId, CallableIteration> {
+        &self.iterations
+    }
+
+    pub fn values(&self) -> &[CallableValueSite] {
+        &self.values
+    }
+
+    pub fn recursion_sccs(&self) -> &PrimaryMap<CallableRecursionSccId, CallableRecursionScc> {
+        &self.recursion_sccs
+    }
+
+    pub fn scc_for_definition(&self, definition: DefId) -> Option<CallableRecursionSccId> {
+        self.scc_by_definition
+            .get(definition)
+            .and_then(|value| *value)
+    }
+
+    pub fn construction_at(&self, owner: DefId, node: MonoCatId) -> Option<CallableConstructionId> {
+        self.construction_by_site.get(&(owner, node)).copied()
+    }
+
+    pub fn call_at(&self, owner: DefId, node: MonoCatId) -> Option<CallableCallSiteId> {
+        self.call_by_site.get(&(owner, node)).copied()
+    }
+
+    pub fn iteration_at(&self, owner: DefId, node: MonoCatId) -> Option<CallableIterationId> {
+        self.iteration_by_site.get(&(owner, node)).copied()
+    }
+
+    pub fn canonical_bytes(&self) -> &[u8] {
+        &self.canonical_bytes
+    }
+
+    pub fn fingerprint(&self) -> CallableTopologyFingerprint {
+        self.fingerprint
+    }
+}

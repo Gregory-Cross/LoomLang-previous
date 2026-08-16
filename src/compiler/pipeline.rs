@@ -70,6 +70,7 @@ impl CompilationSession {
 pub enum CompilerPipelineStage {
     EvidenceValidation,
     SemanticSignatureDerivation,
+    CallableMaterialization,
     CategoricalOptimization,
     TargetSigning,
     RepresentationClassification,
@@ -92,6 +93,10 @@ pub enum CompilerPipelineError {
 
     #[error("Semantic signature derivation failed")]
     SemanticSignature(#[source] anyhow::Error),
+    #[error("callable materialization failed")]
+    CallableMaterialization(
+        #[source] crate::compiler::callable_materialization::CallableMaterializationError,
+    ),
 
     #[error("Categorical e-graph integration failed")]
     Optimization(#[source] EGraphIntegrationError),
@@ -117,6 +122,7 @@ impl CompilerPipelineError {
         match self {
             Self::Evidence(_) => CompilerPipelineStage::EvidenceValidation,
             Self::SemanticSignature(_) => CompilerPipelineStage::SemanticSignatureDerivation,
+            Self::CallableMaterialization(_) => CompilerPipelineStage::CallableMaterialization,
             Self::Optimization(_) => CompilerPipelineStage::CategoricalOptimization,
             Self::TargetSigning(_) => CompilerPipelineStage::TargetSigning,
             Self::RepresentationClassification(_) => {
@@ -507,8 +513,11 @@ impl<'session> CompilerPipeline<'session> {
             .map_err(CompilerPipelineError::Evidence)?;
         let typed = crate::compiler::semantic_signature::derive(erased)
             .map_err(CompilerPipelineError::SemanticSignature)?;
+        let materialized =
+            crate::compiler::callable_materialization::CallableMaterialization::run(typed)
+                .map_err(CompilerPipelineError::CallableMaterialization)?;
         let optimized = optimize_categorical_module_for_target(
-            typed,
+            materialized,
             self.session.selected_target().clone(),
             self.session.categorical_egraph_config(),
         )
@@ -1005,6 +1014,12 @@ mod tests {
             (
                 CompilerPipelineError::SemanticSignature(anyhow::anyhow!("fixture")),
                 CompilerPipelineStage::SemanticSignatureDerivation,
+            ),
+            (
+                CompilerPipelineError::CallableMaterialization(
+                    crate::compiler::callable_materialization::CallableMaterializationError::MissingPublishedTopology,
+                ),
+                CompilerPipelineStage::CallableMaterialization,
             ),
             (
                 CompilerPipelineError::Optimization(EGraphIntegrationError::Internal(

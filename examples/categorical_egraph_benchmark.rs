@@ -8,7 +8,7 @@ use Loom::compiler::evidence::{
     EvidencePolicy, EvidenceRegistry, EvidenceStatus, register_initial_i64_models,
 };
 use Loom::compiler::mono_cat_phase::{
-    EvidenceErasedMonoCatProgram, MonomorphizedMonoCatProgram, SemanticallyTypedMonoCatProgram,
+    CallableMaterializedMonoCatProgram, EvidenceErasedMonoCatProgram, MonomorphizedMonoCatProgram,
 };
 use Loom::compiler::operational_semantics::{ResourceFailureSemantics, TraversalExecutionContract};
 use Loom::compiler::optimizer_fingerprint::{
@@ -1356,12 +1356,14 @@ fn lower(module: MonoCatModule, structures: StructureGraph) -> Loom::lir::LirMod
 fn validate_fixture(
     module: MonoCatModule,
     structures: StructureGraph,
-) -> SemanticallyTypedMonoCatProgram {
+) -> CallableMaterializedMonoCatProgram {
     let monomorphized = MonomorphizedMonoCatProgram::from_parts(module, structures);
     let erased =
         EvidenceErasedMonoCatProgram::validate(monomorphized).expect("evidence-free corpus");
-    Loom::compiler::semantic_signature::validate_existing(erased)
-        .expect("complete semantic benchmark fixture")
+    let typed = Loom::compiler::semantic_signature::validate_existing(erased)
+        .expect("complete semantic benchmark fixture");
+    Loom::compiler::callable_materialization::CallableMaterialization::run(typed)
+        .expect("complete callable benchmark fixture")
 }
 
 fn lower_optimized(optimized: EGraphOptimizedMonoCatProgram) -> Loom::lir::LirModule {

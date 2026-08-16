@@ -4549,6 +4549,24 @@ mod tests {
         signature
     }
 
+    fn annotate_callable_value(
+        module: &mut MonoCatModule,
+        node: MonoCatId,
+        protocol: crate::pcg::ids::CallableEntrySignatureId,
+    ) {
+        let source = module
+            .callable_signatures
+            .semantic(protocol)
+            .expect("declared callable protocol")
+            .domain;
+        let target = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(protocol));
+        module.node_semantic_signatures[node] =
+            Some(crate::pcg::callable_signature::SemanticMorphismSignature { source, target });
+    }
+
     fn classify_fixture(
         module: MonoCatModule,
         structures: StructureGraph,
@@ -4561,9 +4579,11 @@ mod tests {
             crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
                 .unwrap();
         let typed = crate::compiler::semantic_signature::derive(erased).unwrap();
+        let materialized =
+            crate::compiler::callable_materialization::CallableMaterialization::run(typed).unwrap();
         let optimized =
             crate::compiler::categorical_egraph::optimize_categorical_module_for_target(
-                typed,
+                materialized,
                 crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
                 &crate::compiler::categorical_egraph::CategoricalEGraphConfig {
                     enabled: false,
@@ -4601,9 +4621,11 @@ mod tests {
             crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
                 .unwrap();
         let typed = crate::compiler::semantic_signature::validate_existing(erased).unwrap();
+        let materialized =
+            crate::compiler::callable_materialization::CallableMaterialization::run(typed).unwrap();
         let optimized =
             crate::compiler::categorical_egraph::optimize_categorical_module_for_target(
-                typed,
+                materialized,
                 crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
                 &crate::compiler::categorical_egraph::CategoricalEGraphConfig {
                     enabled: false,
@@ -5843,7 +5865,7 @@ mod tests {
             }),
             provenance: SourceAnchor::default(),
         });
-        declare_i64_callable_protocol(&mut module, closure_definition, 2);
+        let closure_protocol = declare_i64_callable_protocol(&mut module, closure_definition, 2);
         let closure = module.graph.add_node(
             MonoCatNode::CatCurry {
                 func: closure_definition,
@@ -5851,6 +5873,7 @@ mod tests {
             },
             SourceAnchor::default(),
         );
+        annotate_callable_value(&mut module, closure, closure_protocol);
         let argument = module.graph.add_node(
             MonoCatNode::CatConstant("7".into()),
             SourceAnchor::default(),
@@ -5917,7 +5940,7 @@ mod tests {
             }),
             provenance: SourceAnchor::default(),
         });
-        declare_i64_callable_protocol(&mut module, closure_definition, 1);
+        let closure_protocol = declare_i64_callable_protocol(&mut module, closure_definition, 1);
         let closure = module.graph.add_node(
             MonoCatNode::CatCurry {
                 func: closure_definition,
@@ -5925,6 +5948,7 @@ mod tests {
             },
             SourceAnchor::default(),
         );
+        annotate_callable_value(&mut module, closure, closure_protocol);
         let one = module.graph.add_node(
             MonoCatNode::CatConstant("1".into()),
             SourceAnchor::default(),
@@ -6046,7 +6070,7 @@ mod tests {
             }),
             provenance: SourceAnchor::default(),
         });
-        declare_i64_callable_protocol(&mut module, helper, 1);
+        let helper_protocol = declare_i64_callable_protocol(&mut module, helper, 1);
         let closure_site = module.graph.add_node(
             MonoCatNode::CatCurry {
                 func: helper,
@@ -6054,6 +6078,7 @@ mod tests {
             },
             SourceAnchor::default(),
         );
+        annotate_callable_value(&mut module, closure_site, helper_protocol);
         let three = module.graph.add_node(
             MonoCatNode::CatConstant("3".into()),
             SourceAnchor::default(),
@@ -6210,6 +6235,7 @@ mod tests {
             },
             SourceAnchor::default(),
         );
+        annotate_callable_value(&mut module, escaping_inner, inner_signature);
         let outer_helper = module.definitions.push(MonoCatDefinition {
             name: "promoted.outer".into(),
             kind: DefinitionKind::Closure,
@@ -6242,6 +6268,7 @@ mod tests {
             },
             SourceAnchor::default(),
         );
+        annotate_callable_value(&mut module, direct_site, outer_signature);
         let three = module.graph.add_node(
             MonoCatNode::CatConstant("3".into()),
             SourceAnchor::default(),

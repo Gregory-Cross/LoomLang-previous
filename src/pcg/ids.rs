@@ -50,6 +50,26 @@ entity_impl!(StructureId, "struct");
 pub struct CallableEntrySignatureId(u32);
 entity_impl!(CallableEntrySignatureId, "callable_sig");
 
+/// Snapshot-local dense identity for an authoritative callable construction.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CallableConstructionId(u32);
+entity_impl!(CallableConstructionId, "callable_construction");
+
+/// Snapshot-local dense identity for a materialized language call site.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CallableCallSiteId(u32);
+entity_impl!(CallableCallSiteId, "callable_call_site");
+
+/// Snapshot-local dense identity for one categorical Iterate loop site.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CallableIterationId(u32);
+entity_impl!(CallableIterationId, "callable_iteration");
+
+/// Snapshot-local dense identity for one deterministic language-call SCC.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CallableRecursionSccId(u32);
+entity_impl!(CallableRecursionSccId, "callable_scc");
+
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SemanticObjectId(u32);
 entity_impl!(SemanticObjectId, "semantic_object");

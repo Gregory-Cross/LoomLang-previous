@@ -241,8 +241,13 @@ fn assert_lir_golden(case: &str) {
         .unwrap_or_else(|error| panic!("Evidence boundary failed for {case}: {error:?}"));
     let semantically_typed = Loom::compiler::semantic_signature::derive(evidence_erased)
         .unwrap_or_else(|error| panic!("Signature derivation failed for {case}: {error:?}"));
+    let callable_materialized =
+        Loom::compiler::callable_materialization::CallableMaterialization::run(semantically_typed)
+            .unwrap_or_else(|error| {
+                panic!("Callable materialization failed for {case}: {error:?}")
+            });
     let optimized = optimize_categorical_module_for_target(
-        semantically_typed,
+        callable_materialized,
         Loom::compiler::target_layout::SelectedTarget::bootstrap_host(),
         &CategoricalEGraphConfig {
             enabled: false,

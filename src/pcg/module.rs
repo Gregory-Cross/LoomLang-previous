@@ -1,5 +1,6 @@
 use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
 use crate::pcg::callable_signature::CallableSignatureTable;
+use crate::pcg::callable_topology::CallableTopology;
 use crate::pcg::dictionary::DictionarySchemaTable;
 use crate::pcg::ids::{DefId, EvidenceId, ModelId, MonoCatId};
 use cranelift_entity::{PrimaryMap, SecondaryMap};
@@ -22,6 +23,11 @@ pub struct MonoCatModule {
     /// Semantic callable protocols declared before representation and ABI
     /// classification. Physical closure carriers deliberately live elsewhere.
     pub callable_signatures: CallableSignatureTable,
+
+    /// Authoritative language-call topology, populated exactly once by
+    /// CallableMaterialization. Runtime descriptor callbacks are not stored
+    /// here.
+    pub(crate) callable_topology: Option<CallableTopology>,
 
     /// Logical runtime dictionary schemas. Physical offsets are target-specific
     /// and are derived only after representation classification.
@@ -56,6 +62,7 @@ impl MonoCatModule {
             exports: Vec::new(),
             entry_point: None,
             callable_signatures: CallableSignatureTable::new(),
+            callable_topology: None,
             dictionary_schemas: DictionarySchemaTable::default(),
             node_signatures: SecondaryMap::new(),
             node_semantic_signatures: SecondaryMap::new(),

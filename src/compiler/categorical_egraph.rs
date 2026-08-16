@@ -1,4 +1,4 @@
-use crate::compiler::mono_cat_phase::{MonoCatArtifact, SemanticallyTypedMonoCatProgram};
+use crate::compiler::mono_cat_phase::{CallableMaterializedMonoCatProgram, MonoCatArtifact};
 use crate::compiler::target_layout::SelectedTarget;
 #[cfg(feature = "categorical-egraph-pilot")]
 use crate::pcg::arena::SourceAnchor;
@@ -492,7 +492,7 @@ pub enum EGraphIntegrationError {
 /// The only live compiler entry point for the categorical e-graph pilot.
 /// Feature-disabled builds execute an exact identity transition.
 pub fn optimize_categorical_module(
-    program: SemanticallyTypedMonoCatProgram,
+    program: CallableMaterializedMonoCatProgram,
     config: &CategoricalEGraphConfig,
 ) -> Result<EGraphOptimizedMonoCatProgram, EGraphIntegrationError> {
     optimize_categorical_module_for_target(program, SelectedTarget::bootstrap_host(), config)
@@ -512,17 +512,31 @@ fn disabled_optimization(module: MonoCatModule) -> OptimizedModule {
     }
 }
 
+fn validate_callable_topology(
+    mut optimized: OptimizedModule,
+) -> Result<OptimizedModule, EGraphIntegrationError> {
+    crate::compiler::callable_materialization::CallableMaterialization::revalidate_topology_preserved(
+        &mut optimized.module,
+    )
+    .map_err(|error| {
+        EGraphIntegrationError::Internal(format!(
+            "optimizer violated callable topology authority: {error}"
+        ))
+    })?;
+    Ok(optimized)
+}
+
 /// Runs target-aware categorical optimization and binds its output to the
 /// exact selected target. Disabled optimization still executes this consuming
 /// pass-through boundary and records an empty report set.
 pub fn optimize_categorical_module_for_target(
-    program: SemanticallyTypedMonoCatProgram,
+    program: CallableMaterializedMonoCatProgram,
     selected_target: SelectedTarget,
     config: &CategoricalEGraphConfig,
 ) -> Result<EGraphOptimizedMonoCatProgram, EGraphIntegrationError> {
     let (module, structures) = program.open_for_optimization(OptimizationPassAccess::new());
     if !config.enabled {
-        let optimized = disabled_optimization(module);
+        let optimized = validate_callable_topology(disabled_optimization(module))?;
         return Ok(EGraphOptimizedMonoCatProgram::complete(
             optimized.module,
             structures,
@@ -533,14 +547,14 @@ pub fn optimize_categorical_module_for_target(
 
     #[cfg(feature = "categorical-egraph-pilot")]
     {
-        let optimized = optimize_enabled(
+        let optimized = validate_callable_topology(optimize_enabled(
             module,
             config,
             Some(PhysicalPlanningContext {
                 structures: &structures,
                 target: &selected_target,
             }),
-        )?;
+        )?)?;
         Ok(EGraphOptimizedMonoCatProgram::complete(
             optimized.module,
             structures,
@@ -551,7 +565,7 @@ pub fn optimize_categorical_module_for_target(
 
     #[cfg(not(feature = "categorical-egraph-pilot"))]
     {
-        let optimized = disabled_optimization(module);
+        let optimized = validate_callable_topology(disabled_optimization(module))?;
         Ok(EGraphOptimizedMonoCatProgram::complete(
             optimized.module,
             structures,
@@ -2783,7 +2797,7 @@ mod tests {
     fn typed_fixture(
         module: MonoCatModule,
         structures: StructureGraph,
-    ) -> SemanticallyTypedMonoCatProgram {
+    ) -> CallableMaterializedMonoCatProgram {
         let monomorphized =
             crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram::from_parts(
                 module, structures,
@@ -2791,7 +2805,8 @@ mod tests {
         let erased =
             crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
                 .unwrap();
-        crate::compiler::semantic_signature::validate_existing(erased).unwrap()
+        let typed = crate::compiler::semantic_signature::validate_existing(erased).unwrap();
+        crate::compiler::callable_materialization::CallableMaterialization::run(typed).unwrap()
     }
 
     fn optimize_fixture(
