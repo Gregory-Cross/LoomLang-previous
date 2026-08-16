@@ -23,6 +23,7 @@ SEMANTIC_INTEGRATION_COMMIT = "503889b"
 RUNTIME_ABI_COMMIT = "3ac2355"
 PRIMITIVE_SEMANTICS_COMMIT = "cdbe153"
 INTERPRETER_BASELINE_COMMIT = "808f037"
+SEMANTIC_SIGNATURE_COMMIT = "ea8911a"
 AUTHORITY_COMMIT = "3768751"
 
 
@@ -75,6 +76,7 @@ RUNTIME_BASELINE = {
 
 PRIMITIVE_SEMANTICS = {"TARGET-CORE-002"}
 INTERPRETER_BASELINE = {"TARGET-LIR-003"}
+SEMANTIC_SIGNATURE_BASELINE = {"TARGET-PIPE-006"}
 
 INTEGRATED_SEMANTIC = {
     "TARGET-ENTITY-001", "TARGET-ENTITY-002", "TARGET-ENTITY-003",
@@ -136,6 +138,13 @@ def evidence_for(requirement_id: str, status: str) -> tuple[str, str, str, str]:
             "src/lir/interpreter.rs; src/lir/validator.rs; src/compiler/pipeline.rs; src/compiler/linker.rs; docs/compiler/LIR_REFERENCE_INTERPRETER_CONTRACT.md",
             "729 all-feature library tests; 24 canonical LIR goldens; 69 native-JIT differentials; workspace/all-features/all-targets matrix",
             "W0-E makes validation mandatory before interpretation, installs deterministic recursion/step limits, preserves symbolic sum semantics, and classifies physical cleanup/native-only kernels under separate explicit oracles.",
+        )
+    if requirement_id in SEMANTIC_SIGNATURE_BASELINE:
+        return (
+            SEMANTIC_SIGNATURE_COMMIT,
+            "src/compiler/semantic_signature.rs; src/compiler/mono_cat_phase.rs; src/compiler/pipeline.rs; docs/audits/SEMANTIC_SIGNATURE_W1SIG.md",
+            "11 focused semantic-signature tests; 731 all-feature library tests; 24 LIR goldens; 69 native-JIT tests",
+            "W1-SIG independently reconstructs production definition-reachable topology and rejects missing node, definition, helper, structure, callable-protocol, and residual-evidence authority before publishing SemanticallyTypedMonoCatProgram.",
         )
     if requirement_id in INTEGRATED_SEMANTIC:
         return (
