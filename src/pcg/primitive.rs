@@ -7,12 +7,30 @@ use std::fmt;
 /// function name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum PrimitiveId {
+    /// Migration-only wrapping identities. W0-D retains these temporarily so
+    /// raw fixtures can be assigned an exact replacement before removal.
     I64Add,
     I64Sub,
     I64Mul,
     I64Div,
     I64Mod,
     I64Neg,
+    I64AddChecked,
+    I64AddWrapping,
+    I64AddSaturating,
+    I64SubChecked,
+    I64SubWrapping,
+    I64SubSaturating,
+    I64MulChecked,
+    I64MulWrapping,
+    I64MulSaturating,
+    I64NegChecked,
+    I64NegWrapping,
+    I64NegSaturating,
+    I64DivChecked,
+    I64ModChecked,
+    I64ShiftLeftChecked,
+    I64ShiftRightChecked,
     I64Eq,
     I64Ne,
     I64Lt,
@@ -33,12 +51,22 @@ pub enum PrimitiveId {
 impl PrimitiveId {
     pub fn from_source_name(name: &str) -> Option<Self> {
         Some(match name {
-            "add" => Self::I64Add,
-            "sub" => Self::I64Sub,
-            "mul" => Self::I64Mul,
-            "div" => Self::I64Div,
-            "mod" => Self::I64Mod,
-            "neg" => Self::I64Neg,
+            "add" | "add_checked" => Self::I64AddChecked,
+            "add_wrapping" => Self::I64AddWrapping,
+            "add_saturating" => Self::I64AddSaturating,
+            "sub" | "sub_checked" => Self::I64SubChecked,
+            "sub_wrapping" => Self::I64SubWrapping,
+            "sub_saturating" => Self::I64SubSaturating,
+            "mul" | "mul_checked" => Self::I64MulChecked,
+            "mul_wrapping" => Self::I64MulWrapping,
+            "mul_saturating" => Self::I64MulSaturating,
+            "div" | "div_checked" => Self::I64DivChecked,
+            "mod" | "mod_checked" => Self::I64ModChecked,
+            "neg" | "neg_checked" => Self::I64NegChecked,
+            "neg_wrapping" => Self::I64NegWrapping,
+            "neg_saturating" => Self::I64NegSaturating,
+            "shl" | "shl_checked" => Self::I64ShiftLeftChecked,
+            "shr" | "shr_checked" => Self::I64ShiftRightChecked,
             "eq" => Self::I64Eq,
             "neq" => Self::I64Ne,
             "lt" => Self::I64Lt,
@@ -62,6 +90,22 @@ impl PrimitiveId {
             Self::I64Div => "div",
             Self::I64Mod => "mod",
             Self::I64Neg => "neg",
+            Self::I64AddChecked => "add_checked",
+            Self::I64AddWrapping => "add_wrapping",
+            Self::I64AddSaturating => "add_saturating",
+            Self::I64SubChecked => "sub_checked",
+            Self::I64SubWrapping => "sub_wrapping",
+            Self::I64SubSaturating => "sub_saturating",
+            Self::I64MulChecked => "mul_checked",
+            Self::I64MulWrapping => "mul_wrapping",
+            Self::I64MulSaturating => "mul_saturating",
+            Self::I64NegChecked => "neg_checked",
+            Self::I64NegWrapping => "neg_wrapping",
+            Self::I64NegSaturating => "neg_saturating",
+            Self::I64DivChecked => "div_checked",
+            Self::I64ModChecked => "mod_checked",
+            Self::I64ShiftLeftChecked => "shl_checked",
+            Self::I64ShiftRightChecked => "shr_checked",
             Self::I64Eq => "eq",
             Self::I64Ne => "neq",
             Self::I64Lt => "lt",
@@ -73,6 +117,54 @@ impl PrimitiveId {
             Self::BoolNot => "not",
             Self::OptionMap => "option_map",
             Self::VectorMap => "vector_map",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_integer_spellings_are_injective_and_checked_by_default() {
+        assert_eq!(
+            PrimitiveId::from_source_name("add"),
+            Some(PrimitiveId::I64AddChecked)
+        );
+        assert_eq!(
+            PrimitiveId::from_source_name("add_wrapping"),
+            Some(PrimitiveId::I64AddWrapping)
+        );
+        assert_eq!(
+            PrimitiveId::from_source_name("add_saturating"),
+            Some(PrimitiveId::I64AddSaturating)
+        );
+        assert_eq!(
+            PrimitiveId::from_source_name("shl"),
+            Some(PrimitiveId::I64ShiftLeftChecked)
+        );
+        for identity in [
+            PrimitiveId::I64AddChecked,
+            PrimitiveId::I64AddWrapping,
+            PrimitiveId::I64AddSaturating,
+            PrimitiveId::I64SubChecked,
+            PrimitiveId::I64SubWrapping,
+            PrimitiveId::I64SubSaturating,
+            PrimitiveId::I64MulChecked,
+            PrimitiveId::I64MulWrapping,
+            PrimitiveId::I64MulSaturating,
+            PrimitiveId::I64NegChecked,
+            PrimitiveId::I64NegWrapping,
+            PrimitiveId::I64NegSaturating,
+            PrimitiveId::I64DivChecked,
+            PrimitiveId::I64ModChecked,
+            PrimitiveId::I64ShiftLeftChecked,
+            PrimitiveId::I64ShiftRightChecked,
+        ] {
+            assert_eq!(
+                PrimitiveId::from_source_name(identity.source_name()),
+                Some(identity)
+            );
         }
     }
 }

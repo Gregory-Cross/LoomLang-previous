@@ -139,6 +139,12 @@ fn primitive_result_as_runtime(
         ConstantEvaluation::KnownFailure(PrimitiveFailure::SignedDivisionOverflow) => {
             Err("Signed division overflow".to_string())
         }
+        ConstantEvaluation::KnownFailure(PrimitiveFailure::IntegerOverflow) => {
+            Err("Integer overflow".to_string())
+        }
+        ConstantEvaluation::KnownFailure(PrimitiveFailure::InvalidShiftCount) => {
+            Err("Invalid shift count".to_string())
+        }
         ConstantEvaluation::NotConstant | ConstantEvaluation::Unsupported => {
             Err("unsupported primitive interpreter evaluation".to_string())
         }

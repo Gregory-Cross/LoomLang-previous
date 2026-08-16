@@ -1244,7 +1244,23 @@ impl<'a> Derivation<'a> {
             | PrimitiveId::I64Mul
             | PrimitiveId::I64Div
             | PrimitiveId::I64Mod
-            | PrimitiveId::I64Neg => (SemanticType::I64, SemanticType::I64),
+            | PrimitiveId::I64Neg
+            | PrimitiveId::I64AddChecked
+            | PrimitiveId::I64AddWrapping
+            | PrimitiveId::I64AddSaturating
+            | PrimitiveId::I64SubChecked
+            | PrimitiveId::I64SubWrapping
+            | PrimitiveId::I64SubSaturating
+            | PrimitiveId::I64MulChecked
+            | PrimitiveId::I64MulWrapping
+            | PrimitiveId::I64MulSaturating
+            | PrimitiveId::I64NegChecked
+            | PrimitiveId::I64NegWrapping
+            | PrimitiveId::I64NegSaturating
+            | PrimitiveId::I64DivChecked
+            | PrimitiveId::I64ModChecked
+            | PrimitiveId::I64ShiftLeftChecked
+            | PrimitiveId::I64ShiftRightChecked => (SemanticType::I64, SemanticType::I64),
             PrimitiveId::I64Eq
             | PrimitiveId::I64Ne
             | PrimitiveId::I64Lt
