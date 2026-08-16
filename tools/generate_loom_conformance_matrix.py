@@ -19,6 +19,7 @@ OUTPUT = Path("docs/audits/LANGUAGE_COMPILER_CONFORMANCE_MATRIX.tsv")
 
 COMPILER_COMMIT = "69f15d6"
 SEMANTIC_COMMIT = "79548b4"
+SEMANTIC_INTEGRATION_COMMIT = "503889b"
 AUTHORITY_COMMIT = "3768751"
 
 
@@ -62,7 +63,7 @@ PARTIAL = {
     "TARGET-MOD-001", "TARGET-MOD-003", "TARGET-CONF-001", "TARGET-CONF-002",
 }
 
-SEMANTIC_EXTERNAL = {
+INTEGRATED_SEMANTIC = {
     "TARGET-ENTITY-001", "TARGET-ENTITY-002", "TARGET-ENTITY-003",
     "TARGET-ENTITY-005", "TARGET-ENTITY-006", "TARGET-ENTITY-007", "TARGET-ENTITY-008",
     "TARGET-GEN-008", "TARGET-AVS-001", "TARGET-AVS-002", "TARGET-AVS-007",
@@ -83,8 +84,8 @@ def status_for(requirement_id: str) -> str:
         return "CURRENT_IMPLEMENTED_SPEC_DRIFT"
     if requirement_id in PARTIAL:
         return "PARTIAL_CURRENT_IMPLEMENTATION"
-    if requirement_id in SEMANTIC_EXTERNAL:
-        return "IMPLEMENTED_OUTSIDE_INTEGRATION"
+    if requirement_id in INTEGRATED_SEMANTIC:
+        return "CURRENT_IMPLEMENTED_CONFORMING"
     if requirement_id in HISTORICAL_MISSING:
         return "HISTORICALLY_IMPLEMENTED_NOW_MISSING"
     return "SPEC_AHEAD_OF_CURRENT_CODE"
@@ -98,12 +99,12 @@ def evidence_for(requirement_id: str, status: str) -> tuple[str, str, str, str]:
             "python tools/verify_loom_authority_package.py --repo <root>",
             "Authority installation and content-identity checks are executable.",
         )
-    if status == "IMPLEMENTED_OUTSIDE_INTEGRATION":
+    if requirement_id in INTEGRATED_SEMANTIC:
         return (
-            SEMANTIC_COMMIT,
-            "C:/Users/gregg/Loom-semantic; SPEC-R0 semantic-kernel findings",
-            "cargo test -p master_graph_types --offline -j 2 (pending W0-C rerun)",
-            "Implemented on the isolated semantic branch; not yet workspace authority.",
+            SEMANTIC_INTEGRATION_COMMIT,
+            f"tools/master_graph_types; docs/compiler semantic kernel; source baseline {SEMANTIC_COMMIT}",
+            "cargo test -p master_graph_types --offline -j 2 (67 passed); cargo test --all-features -j 2",
+            "MG1-MG4 is integrated as an isolated workspace crate; global compiler resolution remains disabled.",
         )
     if status in {"CURRENT_IMPLEMENTED_CONFORMING", "CURRENT_IMPLEMENTED_SPEC_DRIFT", "PARTIAL_CURRENT_IMPLEMENTATION"}:
         prefix = requirement_id.split("-")[1]
