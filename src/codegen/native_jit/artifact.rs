@@ -44,7 +44,7 @@ pub enum NativeArgument<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeTrapCode {
     IntegerDivisionByZero,
-    SignedDivisionOverflow,
+    IntegerOverflow,
     OutOfMemory,
     RecursionLimit,
     Unreachable,
@@ -1643,7 +1643,7 @@ fn zero_scalar(ty: LirType) -> NativeJitResult<NativeScalar> {
 fn decode_status(status: i32) -> NativeTrapCode {
     match status {
         super::abi::STATUS_INTEGER_DIVISION_BY_ZERO => NativeTrapCode::IntegerDivisionByZero,
-        super::abi::STATUS_SIGNED_DIVISION_OVERFLOW => NativeTrapCode::SignedDivisionOverflow,
+        super::abi::STATUS_INTEGER_OVERFLOW => NativeTrapCode::IntegerOverflow,
         super::abi::STATUS_OUT_OF_MEMORY => NativeTrapCode::OutOfMemory,
         super::abi::STATUS_RECURSION_LIMIT => NativeTrapCode::RecursionLimit,
         crate::lir::status::STATUS_UNREACHABLE => NativeTrapCode::Unreachable,
@@ -1668,8 +1668,8 @@ fn encode_outcome_status(outcome: &ExecutionOutcome) -> NativeJitResult<i32> {
         ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero) => {
             Ok(super::abi::STATUS_INTEGER_DIVISION_BY_ZERO)
         }
-        ExecutionOutcome::Trapped(NativeTrapCode::SignedDivisionOverflow) => {
-            Ok(super::abi::STATUS_SIGNED_DIVISION_OVERFLOW)
+        ExecutionOutcome::Trapped(NativeTrapCode::IntegerOverflow) => {
+            Ok(super::abi::STATUS_INTEGER_OVERFLOW)
         }
         ExecutionOutcome::Trapped(NativeTrapCode::OutOfMemory) => {
             Ok(super::abi::STATUS_OUT_OF_MEMORY)

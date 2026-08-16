@@ -12,8 +12,8 @@ use smallvec::SmallVec;
 use std::ops::Range;
 
 pub(crate) use crate::lir::status::{
-    STATUS_INTEGER_DIVISION_BY_ZERO, STATUS_OK, STATUS_OUT_OF_MEMORY, STATUS_RECURSION_LIMIT,
-    STATUS_SIGNED_DIVISION_OVERFLOW,
+    STATUS_INTEGER_DIVISION_BY_ZERO, STATUS_INTEGER_OVERFLOW, STATUS_OK, STATUS_OUT_OF_MEMORY,
+    STATUS_RECURSION_LIMIT,
 };
 
 /// The native-only adaptation of one backend-legal function ABI.

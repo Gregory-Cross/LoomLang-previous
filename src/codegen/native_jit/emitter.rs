@@ -2057,12 +2057,60 @@ fn emit_instruction(
         BackendInstruction::IConst { value } => {
             smallvec::smallvec![builder.ins().iconst(types::I64, *value)]
         }
+        BackendInstruction::IAddChecked { lhs, rhs } => {
+            let (result, overflow) = builder
+                .ins()
+                .sadd_overflow(scalar(values, *lhs)?, scalar(values, *rhs)?);
+            let failure = instruction_failure_authority(cleanup_authority, instruction_id)?;
+            branch_to_cleanup_status(
+                builder,
+                function,
+                values,
+                frame,
+                overflow,
+                crate::lir::status::BackendStatusIdentity::IntegerOverflow,
+                trap_exit,
+                failure,
+                cleanup_landing_pads,
+                witness,
+            )?;
+            smallvec::smallvec![result]
+        }
         BackendInstruction::IAddWrapping { lhs, rhs } => {
             smallvec::smallvec![
                 builder
                     .ins()
                     .iadd(scalar(values, *lhs)?, scalar(values, *rhs)?)
             ]
+        }
+        BackendInstruction::IAddSaturating { lhs, rhs } => {
+            let lhs = scalar(values, *lhs)?;
+            let rhs = scalar(values, *rhs)?;
+            let (wrapped, overflow) = builder.ins().sadd_overflow(lhs, rhs);
+            let negative = builder.ins().icmp_imm(IntCC::SignedLessThan, lhs, 0);
+            let minimum = builder.ins().iconst(types::I64, i64::MIN);
+            let maximum = builder.ins().iconst(types::I64, i64::MAX);
+            let bound = builder.ins().select(negative, minimum, maximum);
+            smallvec::smallvec![builder.ins().select(overflow, bound, wrapped)]
+        }
+        BackendInstruction::ISubChecked { lhs, rhs } => {
+            let (result, overflow) = builder
+                .ins()
+                .ssub_overflow(scalar(values, *lhs)?, scalar(values, *rhs)?);
+            let failure = instruction_failure_authority(cleanup_authority, instruction_id)?;
+            branch_to_cleanup_status(
+                builder,
+                function,
+                values,
+                frame,
+                overflow,
+                crate::lir::status::BackendStatusIdentity::IntegerOverflow,
+                trap_exit,
+                failure,
+                cleanup_landing_pads,
+                witness,
+            )?;
+            smallvec::smallvec![result]
         }
         BackendInstruction::ISubWrapping { lhs, rhs } => {
             smallvec::smallvec![
@@ -2071,12 +2119,82 @@ fn emit_instruction(
                     .isub(scalar(values, *lhs)?, scalar(values, *rhs)?)
             ]
         }
+        BackendInstruction::ISubSaturating { lhs, rhs } => {
+            let lhs = scalar(values, *lhs)?;
+            let rhs = scalar(values, *rhs)?;
+            let (wrapped, overflow) = builder.ins().ssub_overflow(lhs, rhs);
+            let negative = builder.ins().icmp_imm(IntCC::SignedLessThan, lhs, 0);
+            let minimum = builder.ins().iconst(types::I64, i64::MIN);
+            let maximum = builder.ins().iconst(types::I64, i64::MAX);
+            let bound = builder.ins().select(negative, minimum, maximum);
+            smallvec::smallvec![builder.ins().select(overflow, bound, wrapped)]
+        }
+        BackendInstruction::IMulChecked { lhs, rhs } => {
+            let (result, overflow) = builder
+                .ins()
+                .smul_overflow(scalar(values, *lhs)?, scalar(values, *rhs)?);
+            let failure = instruction_failure_authority(cleanup_authority, instruction_id)?;
+            branch_to_cleanup_status(
+                builder,
+                function,
+                values,
+                frame,
+                overflow,
+                crate::lir::status::BackendStatusIdentity::IntegerOverflow,
+                trap_exit,
+                failure,
+                cleanup_landing_pads,
+                witness,
+            )?;
+            smallvec::smallvec![result]
+        }
         BackendInstruction::IMulWrapping { lhs, rhs } => {
             smallvec::smallvec![
                 builder
                     .ins()
                     .imul(scalar(values, *lhs)?, scalar(values, *rhs)?)
             ]
+        }
+        BackendInstruction::IMulSaturating { lhs, rhs } => {
+            let lhs = scalar(values, *lhs)?;
+            let rhs = scalar(values, *rhs)?;
+            let (wrapped, overflow) = builder.ins().smul_overflow(lhs, rhs);
+            let sign_bits = builder.ins().bxor(lhs, rhs);
+            let signs_differ = builder.ins().icmp_imm(IntCC::SignedLessThan, sign_bits, 0);
+            let minimum = builder.ins().iconst(types::I64, i64::MIN);
+            let maximum = builder.ins().iconst(types::I64, i64::MAX);
+            let bound = builder.ins().select(signs_differ, minimum, maximum);
+            smallvec::smallvec![builder.ins().select(overflow, bound, wrapped)]
+        }
+        BackendInstruction::INegChecked { value } => {
+            let zero = builder.ins().iconst(types::I64, 0);
+            let (result, overflow) = builder.ins().ssub_overflow(zero, scalar(values, *value)?);
+            let failure = instruction_failure_authority(cleanup_authority, instruction_id)?;
+            branch_to_cleanup_status(
+                builder,
+                function,
+                values,
+                frame,
+                overflow,
+                crate::lir::status::BackendStatusIdentity::IntegerOverflow,
+                trap_exit,
+                failure,
+                cleanup_landing_pads,
+                witness,
+            )?;
+            smallvec::smallvec![result]
+        }
+        BackendInstruction::INegWrapping { value } => {
+            let zero = builder.ins().iconst(types::I64, 0);
+            smallvec::smallvec![builder.ins().isub(zero, scalar(values, *value)?)]
+        }
+        BackendInstruction::INegSaturating { value } => {
+            let value = scalar(values, *value)?;
+            let zero = builder.ins().iconst(types::I64, 0);
+            let wrapped = builder.ins().isub(zero, value);
+            let minimum = builder.ins().icmp_imm(IntCC::Equal, value, i64::MIN);
+            let maximum = builder.ins().iconst(types::I64, i64::MAX);
+            smallvec::smallvec![builder.ins().select(minimum, maximum, wrapped)]
         }
         BackendInstruction::IDivChecked { lhs, rhs } => {
             let lhs = scalar(values, *lhs)?;
@@ -2140,6 +2258,35 @@ fn emit_instruction(
             )?;
             audit.guarded_remainders += 1;
             smallvec::smallvec![emit_remainder(builder, lhs, rhs)]
+        }
+        BackendInstruction::IShiftLeftChecked { value, count }
+        | BackendInstruction::IShiftRightChecked { value, count } => {
+            let value = scalar(values, *value)?;
+            let count = scalar(values, *count)?;
+            let negative = builder.ins().icmp_imm(IntCC::SignedLessThan, count, 0);
+            let too_large = builder
+                .ins()
+                .icmp_imm(IntCC::SignedGreaterThanOrEqual, count, 64);
+            let invalid = builder.ins().bor(negative, too_large);
+            let failure = instruction_failure_authority(cleanup_authority, instruction_id)?;
+            branch_to_cleanup_status(
+                builder,
+                function,
+                values,
+                frame,
+                invalid,
+                crate::lir::status::BackendStatusIdentity::InvalidEncodingOrConversion,
+                trap_exit,
+                failure,
+                cleanup_landing_pads,
+                witness,
+            )?;
+            let shifted = match &instruction.operation {
+                BackendInstruction::IShiftLeftChecked { .. } => builder.ins().ishl(value, count),
+                BackendInstruction::IShiftRightChecked { .. } => builder.ins().sshr(value, count),
+                _ => unreachable!(),
+            };
+            smallvec::smallvec![shifted]
         }
         BackendInstruction::ICmp { cond, lhs, rhs } => {
             let condition = match cond {

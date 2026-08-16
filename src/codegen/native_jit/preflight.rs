@@ -925,13 +925,31 @@ fn validate_instruction(
         BackendInstruction::IConst { .. } => {
             validate_single_result(source, function, instruction, &[LirType::I64], &context)?;
         }
-        BackendInstruction::IAddWrapping { lhs, rhs }
+        BackendInstruction::IAddChecked { lhs, rhs }
+        | BackendInstruction::IAddWrapping { lhs, rhs }
+        | BackendInstruction::IAddSaturating { lhs, rhs }
+        | BackendInstruction::ISubChecked { lhs, rhs }
         | BackendInstruction::ISubWrapping { lhs, rhs }
+        | BackendInstruction::ISubSaturating { lhs, rhs }
+        | BackendInstruction::IMulChecked { lhs, rhs }
         | BackendInstruction::IMulWrapping { lhs, rhs }
+        | BackendInstruction::IMulSaturating { lhs, rhs }
         | BackendInstruction::IDivChecked { lhs, rhs }
         | BackendInstruction::IModChecked { lhs, rhs } => {
             expect_value_types(source, function, *lhs, &[LirType::I64], &context)?;
             expect_value_types(source, function, *rhs, &[LirType::I64], &context)?;
+            validate_single_result(source, function, instruction, &[LirType::I64], &context)?;
+        }
+        BackendInstruction::INegChecked { value }
+        | BackendInstruction::INegWrapping { value }
+        | BackendInstruction::INegSaturating { value } => {
+            expect_value_types(source, function, *value, &[LirType::I64], &context)?;
+            validate_single_result(source, function, instruction, &[LirType::I64], &context)?;
+        }
+        BackendInstruction::IShiftLeftChecked { value, count }
+        | BackendInstruction::IShiftRightChecked { value, count } => {
+            expect_value_types(source, function, *value, &[LirType::I64], &context)?;
+            expect_value_types(source, function, *count, &[LirType::I64], &context)?;
             validate_single_result(source, function, instruction, &[LirType::I64], &context)?;
         }
         BackendInstruction::ICmp { lhs, rhs, .. } => {

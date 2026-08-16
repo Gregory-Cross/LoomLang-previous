@@ -621,6 +621,74 @@ fn compile_case(case: &str) -> (native_jit::JitArtifact, Loom::lir::ids::LirFunc
     (native_jit::compile(legal).unwrap(), entry)
 }
 
+fn compile_exact_integer_instruction(
+    operation: fn(Loom::lir::ids::ValueId, Loom::lir::ids::ValueId) -> Instruction,
+    constant: i64,
+) -> (native_jit::JitArtifact, Loom::lir::ids::LirFunctionId) {
+    let mut module = LirModule::new();
+    let representation = module.representations.builtins.machine_i64;
+    let provenance = SourceAnchor::default();
+    let mut function = LirFunction::new_declared(
+        DefId::from_u32(0),
+        "exact_integer_instruction".into(),
+        ConcreteMorphismSignature {
+            source: StructureId::from_u32(0),
+            target: StructureId::from_u32(0),
+        },
+        AbiSignature {
+            params: smallvec::smallvec![AbiParameter {
+                ty: LirType::I64,
+                representation,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Trivial,
+            }],
+            returns: smallvec::smallvec![AbiResult {
+                ty: LirType::I64,
+                representation,
+                ownership: ResultOwnership::Trivial,
+            }],
+        },
+        provenance.clone(),
+    );
+    let mut builder = LirFunctionBuilder::new(&mut function);
+    let entry = builder.create_block();
+    builder.set_entry_block(entry).unwrap();
+    let parameter =
+        builder.append_block_parameter(entry, representation, LirType::I64, provenance.clone());
+    let constant = builder.append_instruction(
+        entry,
+        Instruction::IConst { value: constant },
+        &[representation],
+        &[LirType::I64],
+        provenance.clone(),
+    )[0];
+    let result = builder.append_instruction(
+        entry,
+        operation(parameter, constant),
+        &[representation],
+        &[LirType::I64],
+        provenance.clone(),
+    )[0];
+    builder
+        .terminate(
+            entry,
+            Loom::lir::inst::Terminator::Return {
+                values: smallvec::smallvec![result],
+            },
+            provenance,
+        )
+        .unwrap();
+    builder.finish().unwrap();
+    let function = module.functions.push(function);
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    (native_jit::compile(legal).unwrap(), function)
+}
+
 #[test]
 fn canonical_native_compilation_accepts_representative_source_fixtures() {
     let target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host();
@@ -2324,8 +2392,8 @@ fn lower_mutual_parity() -> (
 fn jit_double_plus_one_matches_interpreter() {
     let (artifact, entry) = differential("double_plus_one", &[vec![4]], &[9]);
     let clif = artifact.clif(entry).unwrap();
-    let multiply = clif.find("imul").unwrap();
-    assert!(clif[multiply..].contains("iadd"));
+    let multiply = clif.find("smul_overflow").unwrap();
+    assert!(clif[multiply..].contains("sadd_overflow"));
 }
 
 #[test]
@@ -2355,7 +2423,7 @@ fn jit_factorial_matches_interpreter_loop() {
     assert_eq!(audit.backward_edges, 1);
     assert_eq!(audit.max_block_parameter_components, 3);
     assert_eq!(audit.max_edge_argument_components, 3);
-    assert!(artifact.clif(entry).unwrap().contains("imul"));
+    assert!(artifact.clif(entry).unwrap().contains("smul_overflow"));
 }
 
 #[test]
@@ -2688,7 +2756,119 @@ fn jit_reports_signed_division_overflow() {
         artifact
             .invoke(entry, &[NativeScalar::I64(i64::MIN)])
             .unwrap(),
-        ExecutionOutcome::Trapped(NativeTrapCode::SignedDivisionOverflow)
+        ExecutionOutcome::Trapped(NativeTrapCode::IntegerOverflow)
+    );
+}
+
+#[test]
+fn native_integer_families_preserve_exact_overflow_semantics() {
+    let (checked, checked_entry) =
+        compile_exact_integer_instruction(|lhs, rhs| Instruction::IAddChecked { lhs, rhs }, 1);
+    assert_eq!(
+        checked
+            .invoke(checked_entry, &[NativeScalar::I64(i64::MAX)])
+            .unwrap(),
+        ExecutionOutcome::Trapped(NativeTrapCode::IntegerOverflow)
+    );
+
+    let (wrapping, wrapping_entry) =
+        compile_exact_integer_instruction(|lhs, rhs| Instruction::IAddWrapping { lhs, rhs }, 1);
+    assert_eq!(
+        wrapping
+            .invoke(wrapping_entry, &[NativeScalar::I64(i64::MAX)])
+            .unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(i64::MIN)])
+    );
+
+    let (saturating, saturating_entry) =
+        compile_exact_integer_instruction(|lhs, rhs| Instruction::IAddSaturating { lhs, rhs }, 1);
+    assert_eq!(
+        saturating
+            .invoke(saturating_entry, &[NativeScalar::I64(i64::MAX)])
+            .unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(i64::MAX)])
+    );
+
+    let (multiply, multiply_entry) =
+        compile_exact_integer_instruction(|lhs, rhs| Instruction::IMulSaturating { lhs, rhs }, 2);
+    assert_eq!(
+        multiply
+            .invoke(multiply_entry, &[NativeScalar::I64(i64::MAX)])
+            .unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(i64::MAX)])
+    );
+    assert_eq!(
+        multiply
+            .invoke(multiply_entry, &[NativeScalar::I64(i64::MIN)])
+            .unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(i64::MIN)])
+    );
+
+    for (operation, constant) in [
+        (
+            (|lhs, rhs| Instruction::ISubChecked { lhs, rhs }) as fn(_, _) -> Instruction,
+            1,
+        ),
+        (
+            (|lhs, rhs| Instruction::IMulChecked { lhs, rhs }) as fn(_, _) -> Instruction,
+            -1,
+        ),
+        (
+            (|value, _| Instruction::INegChecked { value }) as fn(_, _) -> Instruction,
+            0,
+        ),
+    ] {
+        let (artifact, entry) = compile_exact_integer_instruction(operation, constant);
+        assert_eq!(
+            artifact
+                .invoke(entry, &[NativeScalar::I64(i64::MIN)])
+                .unwrap(),
+            ExecutionOutcome::Trapped(NativeTrapCode::IntegerOverflow)
+        );
+    }
+
+    let (subtract, subtract_entry) =
+        compile_exact_integer_instruction(|lhs, rhs| Instruction::ISubSaturating { lhs, rhs }, 1);
+    assert_eq!(
+        subtract
+            .invoke(subtract_entry, &[NativeScalar::I64(i64::MIN)])
+            .unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(i64::MIN)])
+    );
+    let (negate, negate_entry) =
+        compile_exact_integer_instruction(|value, _| Instruction::INegSaturating { value }, 0);
+    assert_eq!(
+        negate
+            .invoke(negate_entry, &[NativeScalar::I64(i64::MIN)])
+            .unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(i64::MAX)])
+    );
+}
+
+#[test]
+fn native_checked_shift_rejects_hardware_masking_counts() {
+    let (artifact, entry) = compile_exact_integer_instruction(
+        |count, value| Instruction::IShiftLeftChecked { value, count },
+        1,
+    );
+    assert_eq!(
+        artifact.invoke(entry, &[NativeScalar::I64(63)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(i64::MIN)])
+    );
+    for count in [-1, 64] {
+        assert_eq!(
+            artifact.invoke(entry, &[NativeScalar::I64(count)]).unwrap(),
+            ExecutionOutcome::Trapped(NativeTrapCode::InvalidEncodingOrConversion)
+        );
+    }
+
+    let (right, right_entry) = compile_exact_integer_instruction(
+        |value, count| Instruction::IShiftRightChecked { value, count },
+        1,
+    );
+    assert_eq!(
+        right.invoke(right_entry, &[NativeScalar::I64(-8)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(-4)])
     );
 }
 
