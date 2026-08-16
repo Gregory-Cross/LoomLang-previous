@@ -1736,8 +1736,13 @@ mod sum_layout_tests {
     #[test]
     fn callable_and_scalar_sum_keeps_disjoint_aligned_regions() {
         let mut structures = StructureGraph::new();
-        let unit = structures.nodes.push(ConcreteStructure::Unit);
-        structures.nodes.push(ConcreteStructure::Closure);
+        let closure = structures.nodes.push(ConcreteStructure::Closure);
+        let i64_structure = structures
+            .nodes
+            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        let sum_structure = structures.nodes.push(ConcreteStructure::Sum {
+            variants: smallvec::smallvec![closure, i64_structure],
+        });
         let mut graph = MonoCatGraph::new();
         let root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
         let mut module = MonoCatModule::new(graph);
@@ -1747,8 +1752,8 @@ mod sum_layout_tests {
             user_parameter_count: 0,
             root,
             signature: Some(ConcreteMorphismSignature {
-                source: unit,
-                target: unit,
+                source: sum_structure,
+                target: sum_structure,
             }),
             provenance: SourceAnchor::default(),
         });

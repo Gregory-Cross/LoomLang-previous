@@ -144,19 +144,15 @@ fn node_signature_disposition(node: &MonoCatNode) -> NodeSignatureDisposition {
         ConcreteOrSemantic, ForbiddenInSemanticallyTypedFixture, NoNodeSignatureRequired,
     };
     match node {
-        // Sum lowering must retain both its exact physical carrier and its
-        // callable-preserving semantic variants.
+        // Sum fixtures must retain at least one exact signature authority so
+        // later representation tests can exercise concrete-only and
+        // semantic-only sum layouts independently.
         MonoCatNode::CatInl | MonoCatNode::CatInr | MonoCatNode::CatCase { .. } => {
             ConcreteOrSemantic
         }
-        // Primitive shape is required only when the primitive is a definition
-        // root; the root/definition equality check below is authoritative.
-        // Later-phase negative fixtures deliberately keep malformed internal
-        // primitive shapes for the downstream boundary under test.
-        MonoCatNode::CatPrimitive { .. } => NoNodeSignatureRequired,
-        // No current node is semantic-only. Keep the disposition explicit so
-        // adding such a node is a deliberate policy change rather than a
-        // wildcard fallback.
+        // The separately validated hand-authored fixture path exists to test
+        // later defensive boundaries. Production derive() has the stronger
+        // all-reachable-node postcondition below.
         MonoCatNode::CatIdentity
         | MonoCatNode::CatCompose { .. }
         | MonoCatNode::CatFanout { .. }
@@ -166,6 +162,7 @@ fn node_signature_disposition(node: &MonoCatNode) -> NodeSignatureDisposition {
         | MonoCatNode::CatSelect { .. }
         | MonoCatNode::CatIf { .. }
         | MonoCatNode::CatConstant(_)
+        | MonoCatNode::CatPrimitive { .. }
         | MonoCatNode::CatCurry { .. }
         | MonoCatNode::CatUncurry { .. }
         | MonoCatNode::CatEval { .. }
@@ -180,6 +177,89 @@ fn node_signature_disposition(node: &MonoCatNode) -> NodeSignatureDisposition {
         | MonoCatNode::Metadata { .. } => NoNodeSignatureRequired,
         MonoCatNode::CatEvidenceOperation { .. } => ForbiddenInSemanticallyTypedFixture,
     }
+}
+
+fn validate_derived_postconditions(
+    module: &MonoCatModule,
+    structures: &StructureGraph,
+) -> Result<()> {
+    let mut reachable = HashSet::new();
+    let mut pending = module
+        .definitions
+        .iter()
+        .map(|(definition, data)| {
+            let signature = data
+                .signature
+                .as_ref()
+                .ok_or_else(|| anyhow!("definition {definition:?} lacks its derived signature"))?;
+            for structure in [signature.source, signature.target] {
+                if structures.nodes.get(structure).is_none() {
+                    bail!("definition {definition:?} references missing structure {structure:?}");
+                }
+            }
+            Ok(data.root)
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    while let Some(node) = pending.pop() {
+        if !reachable.insert(node) {
+            continue;
+        }
+        let value = module
+            .graph
+            .nodes
+            .get(node)
+            .ok_or_else(|| anyhow!("derived topology references missing node {node:?}"))?;
+        if matches!(value, MonoCatNode::CatEvidenceOperation { .. }) {
+            bail!("static evidence survived semantic signature derivation at {node:?}");
+        }
+        let signature = module
+            .node_signatures
+            .get(node)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| anyhow!("reachable node {node:?} lacks its derived signature"))?;
+        for structure in [signature.source, signature.target] {
+            if structures.nodes.get(structure).is_none() {
+                bail!("node {node:?} references missing structure {structure:?}");
+            }
+        }
+        value.visit_children(|child| pending.push(child));
+        let helper = match value {
+            MonoCatNode::CatCurry { func, .. }
+            | MonoCatNode::CatUncurry { func }
+            | MonoCatNode::CatFix { func }
+            | MonoCatNode::CatTailRec { func } => Some(*func),
+            MonoCatNode::CatApplyStatic { callee, .. } => Some(*callee),
+            _ => None,
+        };
+        if let Some(helper) = helper {
+            let definition = module
+                .definitions
+                .get(helper)
+                .ok_or_else(|| anyhow!("node {node:?} references missing helper {helper:?}"))?;
+            pending.push(definition.root);
+        }
+    }
+
+    for (definition, data) in module.definitions.iter() {
+        if matches!(
+            data.kind,
+            DefinitionKind::Function | DefinitionKind::Closure
+        ) {
+            let callable = module
+                .callable_signatures
+                .by_definition
+                .get(definition)
+                .and_then(|entry| *entry)
+                .ok_or_else(|| anyhow!("callable definition {definition:?} lacks a protocol"))?;
+            if module.callable_signatures.entries.get(callable).is_none() {
+                bail!(
+                    "callable definition {definition:?} references missing protocol {callable:?}"
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -378,6 +458,7 @@ pub fn derive(program: EvidenceErasedMonoCatProgram) -> Result<SemanticallyTyped
         let target = materialize_structure(&mut structures, types.output);
         module.node_signatures[node] = Some(ConcreteMorphismSignature { source, target });
     }
+    validate_derived_postconditions(&module, &structures)?;
     Ok(SemanticallyTypedMonoCatProgram::publish_derived(
         module,
         structures,
@@ -1676,6 +1757,63 @@ mod existing_fixture_tests {
                 ..
             }) if signature == unknown
         ));
+    }
+
+    #[test]
+    fn production_derivation_signs_every_reachable_node() {
+        let mut structures = StructureGraph::new();
+        let i64_structure = structures.nodes.push(ConcreteStructure::Scalar(
+            crate::structure_graph::ScalarStructure::MachineI64,
+        ));
+        let mut graph = MonoCatGraph::new();
+        let inner = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let outer = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let root = graph.add_node(
+            MonoCatNode::CatCompose { outer, inner },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        module.definitions.push(MonoCatDefinition {
+            name: "derived_pair".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 1,
+            root,
+            signature: Some(ConcreteMorphismSignature {
+                source: i64_structure,
+                target: i64_structure,
+            }),
+            provenance: SourceAnchor::Synthetic,
+        });
+
+        let typed = super::derive(erased(module, structures)).unwrap();
+        for node in [inner, outer, root] {
+            assert!(
+                typed
+                    .module()
+                    .node_signatures
+                    .get(node)
+                    .and_then(Option::as_ref)
+                    .is_some(),
+                "production derivation omitted reachable node {node:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn classifier_and_lowerer_do_not_fill_semantic_signatures() {
+        for source in [
+            include_str!("representation_classifier.rs"),
+            include_str!("ssa_lowerer.rs"),
+        ] {
+            let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+            for line in production.lines() {
+                assert!(
+                    !(line.contains("node_signatures[") && line.contains("] =")),
+                    "downstream production phase writes semantic signatures: {line}"
+                );
+            }
+            assert!(!production.contains("definition.signature ="));
+        }
     }
 
     #[test]
