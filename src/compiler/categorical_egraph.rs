@@ -2490,10 +2490,10 @@ fn supported_local_node(node: &crate::pcg::mono_cat_node::MonoCatNode) -> bool {
         | MonoCatNode::CatConstant(_) => true,
         MonoCatNode::CatPrimitive { primitive, .. } => matches!(
             primitive,
-            PrimitiveId::I64Add
-                | PrimitiveId::I64Sub
-                | PrimitiveId::I64Mul
-                | PrimitiveId::I64Neg
+            PrimitiveId::I64AddWrapping
+                | PrimitiveId::I64SubWrapping
+                | PrimitiveId::I64MulWrapping
+                | PrimitiveId::I64NegWrapping
                 | PrimitiveId::I64Eq
                 | PrimitiveId::I64Ne
                 | PrimitiveId::I64Lt
@@ -2818,14 +2818,14 @@ mod tests {
         let mut graph = MonoCatGraph::new();
         let primitive = graph.add_node(
             MonoCatNode::CatPrimitive {
-                primitive: PrimitiveId::I64Add,
+                primitive: PrimitiveId::I64AddWrapping,
                 arity: 2,
             },
             SourceAnchor::Synthetic,
         );
         let multiply = graph.add_node(
             MonoCatNode::CatPrimitive {
-                primitive: PrimitiveId::I64Mul,
+                primitive: PrimitiveId::I64MulWrapping,
                 arity: 2,
             },
             SourceAnchor::Synthetic,
@@ -2933,7 +2933,7 @@ mod tests {
         let models =
             register_initial_i64_models(&mut algebra, unit, pair, i64_structure, bool_structure)
                 .unwrap();
-        let model_id = if primitive == PrimitiveId::I64Add {
+        let model_id = if primitive == PrimitiveId::I64AddWrapping {
             models.additive_monoid
         } else {
             models.multiplicative_monoid
@@ -3006,7 +3006,7 @@ mod tests {
         if first_operand_depth > 0 {
             let subtract = module.graph.add_node(
                 MonoCatNode::CatPrimitive {
-                    primitive: PrimitiveId::I64Sub,
+                    primitive: PrimitiveId::I64SubWrapping,
                     arity: 2,
                 },
                 SourceAnchor::Synthetic,
@@ -3104,7 +3104,7 @@ mod tests {
         assert!(matches!(
             optimized.module().graph.nodes[replacement],
             MonoCatNode::CatPrimitive {
-                primitive: PrimitiveId::I64Add,
+                primitive: PrimitiveId::I64AddWrapping,
                 arity: 2
             }
         ));
@@ -3415,7 +3415,7 @@ mod tests {
     fn low_dependency_depth_selects_balanced_eight_operand_schedule() {
         use crate::compiler::associative_scheduling::AssociativeSchedule;
         let (module, definition, structures, registry) =
-            associative_optimizer_fixture(PrimitiveId::I64Add, 8, 0);
+            associative_optimizer_fixture(PrimitiveId::I64AddWrapping, 8, 0);
         let optimized = optimize_fixture_for_target(
             module,
             structures,
@@ -3463,7 +3463,7 @@ mod tests {
     fn low_dependency_depth_uses_actual_asymmetric_operand_arrival_depths() {
         use crate::compiler::associative_scheduling::AssociativeSchedule;
         let (module, definition, structures, registry) =
-            associative_optimizer_fixture(PrimitiveId::I64Add, 4, 10);
+            associative_optimizer_fixture(PrimitiveId::I64AddWrapping, 4, 10);
         let optimized = optimize_fixture_for_target(
             module,
             structures,
@@ -3505,7 +3505,7 @@ mod tests {
         use crate::compiler::planning_cache::PlanningCacheMode;
         let compile = |mode| {
             let (module, definition, structures, registry) =
-                associative_optimizer_fixture(PrimitiveId::I64Mul, 8, 0);
+                associative_optimizer_fixture(PrimitiveId::I64MulWrapping, 8, 0);
             let optimized = optimize_fixture_for_target(
                 module,
                 structures,
@@ -3677,7 +3677,7 @@ mod tests {
         let source = convert_region(&module, root).unwrap();
         let unsupported = PilotExpr::node(
             PilotOp::PrimitiveApplication {
-                primitive: PrimitiveId::I64Add,
+                primitive: PrimitiveId::I64AddWrapping,
                 model: None,
             },
             source.root.data,

@@ -210,21 +210,21 @@ fn categorical_egraph_differential_fixture(
 
     let add = module.graph.add_node(
         MonoCatNode::CatPrimitive {
-            primitive: PrimitiveId::I64Add,
+            primitive: PrimitiveId::I64AddWrapping,
             arity: 2,
         },
         SourceAnchor::Synthetic,
     );
     let multiply = module.graph.add_node(
         MonoCatNode::CatPrimitive {
-            primitive: PrimitiveId::I64Mul,
+            primitive: PrimitiveId::I64MulWrapping,
             arity: 2,
         },
         SourceAnchor::Synthetic,
     );
     let subtract = module.graph.add_node(
         MonoCatNode::CatPrimitive {
-            primitive: PrimitiveId::I64Sub,
+            primitive: PrimitiveId::I64SubWrapping,
             arity: 2,
         },
         SourceAnchor::Synthetic,
@@ -809,9 +809,9 @@ fn lower_apply_immediately(
     let primitive = graph.add_node(
         MonoCatNode::CatPrimitive {
             primitive: if trapping {
-                PrimitiveId::I64Div
+                PrimitiveId::I64DivChecked
             } else {
-                PrimitiveId::I64Add
+                PrimitiveId::I64AddWrapping
             },
             arity: 2,
         },
@@ -933,7 +933,7 @@ fn lower_borrowed_callable_joins() -> (
     );
     let add = graph.add_node(
         MonoCatNode::CatPrimitive {
-            primitive: PrimitiveId::I64Add,
+            primitive: PrimitiveId::I64AddWrapping,
             arity: 2,
         },
         SourceAnchor::default(),
@@ -1816,7 +1816,7 @@ fn lower_static_callable_capture() -> (
     );
     let add = graph.add_node(
         MonoCatNode::CatPrimitive {
-            primitive: PrimitiveId::I64Add,
+            primitive: PrimitiveId::I64AddWrapping,
             arity: 2,
         },
         SourceAnchor::default(),
@@ -2012,7 +2012,7 @@ fn lower_apply_two_captures() -> (Loom::lir::LirModule, Loom::lir::ids::LirFunct
     );
     let add = graph.add_node(
         MonoCatNode::CatPrimitive {
-            primitive: PrimitiveId::I64Add,
+            primitive: PrimitiveId::I64AddWrapping,
             arity: 2,
         },
         SourceAnchor::default(),
@@ -2167,7 +2167,7 @@ fn lower_catfix_factorial() -> (
     );
     let subtract = graph.add_node(
         MonoCatNode::CatPrimitive {
-            primitive: PrimitiveId::I64Sub,
+            primitive: PrimitiveId::I64SubWrapping,
             arity: 2,
         },
         SourceAnchor::default(),
@@ -2195,7 +2195,7 @@ fn lower_catfix_factorial() -> (
     );
     let multiply = graph.add_node(
         MonoCatNode::CatPrimitive {
-            primitive: PrimitiveId::I64Mul,
+            primitive: PrimitiveId::I64MulWrapping,
             arity: 2,
         },
         SourceAnchor::default(),
@@ -2340,7 +2340,7 @@ fn lower_mutual_parity() -> (
         );
         let subtract = module.graph.add_node(
             MonoCatNode::CatPrimitive {
-                primitive: PrimitiveId::I64Sub,
+                primitive: PrimitiveId::I64SubWrapping,
                 arity: 2,
             },
             SourceAnchor::default(),
@@ -7802,8 +7802,8 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
             provenance.clone(),
         );
         let operation = match operation {
-            PrimitiveId::I64Add => Instruction::IAddWrapping { lhs, rhs },
-            PrimitiveId::I64Mul => Instruction::IMulWrapping { lhs, rhs },
+            PrimitiveId::I64AddWrapping => Instruction::IAddWrapping { lhs, rhs },
+            PrimitiveId::I64MulWrapping => Instruction::IMulWrapping { lhs, rhs },
             _ => unreachable!(),
         };
         let result = builder.append_instruction(
@@ -7824,11 +7824,16 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
             .unwrap();
         module.functions.push(function)
     };
-    let add = make_thunk(&mut module, "__dict_thunk_add", PrimitiveId::I64Add, 10);
+    let add = make_thunk(
+        &mut module,
+        "__dict_thunk_add",
+        PrimitiveId::I64AddWrapping,
+        10,
+    );
     let multiply = make_thunk(
         &mut module,
         "__dict_thunk_multiply",
-        PrimitiveId::I64Mul,
+        PrimitiveId::I64MulWrapping,
         11,
     );
 

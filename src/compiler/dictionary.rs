@@ -715,20 +715,22 @@ fn materialize_intrinsic_thunk(
             return Err(DictionaryError::UnsupportedIntrinsicThunk(key.primitive));
         }
         let result = match key.primitive {
-            PrimitiveId::I64Add | PrimitiveId::I64Sub | PrimitiveId::I64Mul => {
+            PrimitiveId::I64AddWrapping
+            | PrimitiveId::I64SubWrapping
+            | PrimitiveId::I64MulWrapping => {
                 let [lhs, rhs] = user else {
                     return Err(DictionaryError::UnsupportedIntrinsicThunk(key.primitive));
                 };
                 let operation = match key.primitive {
-                    PrimitiveId::I64Add => Instruction::IAddWrapping {
+                    PrimitiveId::I64AddWrapping => Instruction::IAddWrapping {
                         lhs: *lhs,
                         rhs: *rhs,
                     },
-                    PrimitiveId::I64Sub => Instruction::ISubWrapping {
+                    PrimitiveId::I64SubWrapping => Instruction::ISubWrapping {
                         lhs: *lhs,
                         rhs: *rhs,
                     },
-                    PrimitiveId::I64Mul => Instruction::IMulWrapping {
+                    PrimitiveId::I64MulWrapping => Instruction::IMulWrapping {
                         lhs: *lhs,
                         rhs: *rhs,
                     },
@@ -742,7 +744,7 @@ fn materialize_intrinsic_thunk(
                     provenance.clone(),
                 )[0]
             }
-            PrimitiveId::I64Neg => {
+            PrimitiveId::I64NegWrapping => {
                 let [value] = user else {
                     return Err(DictionaryError::UnsupportedIntrinsicThunk(key.primitive));
                 };

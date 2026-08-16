@@ -500,7 +500,7 @@ mod tests {
             target: carrier,
         };
         let operation = ResolvedOperation::Intrinsic {
-            primitive: PrimitiveId::I64Neg,
+            primitive: PrimitiveId::I64NegWrapping,
             signature: signature.clone(),
             arity: 1,
         };

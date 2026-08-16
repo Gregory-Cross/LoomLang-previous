@@ -770,8 +770,8 @@ mod tests {
             register_initial_i64_models(&mut algebra, unit, pair, i64_structure, bool_structure)
                 .unwrap();
         let model_id = match primitive {
-            PrimitiveId::I64Add => models.additive_monoid,
-            PrimitiveId::I64Mul => models.multiplicative_monoid,
+            PrimitiveId::I64AddWrapping => models.additive_monoid,
+            PrimitiveId::I64MulWrapping => models.multiplicative_monoid,
             _ => panic!("fixture supports associative I64 operations"),
         };
         let model = algebra.model(model_id).unwrap();
@@ -913,7 +913,7 @@ mod tests {
 
     #[test]
     fn unshared_eight_operand_tree_generates_four_certified_ordered_schedules() {
-        let fixture = fixture(PrimitiveId::I64Add, 8);
+        let fixture = fixture(PrimitiveId::I64AddWrapping, 8);
         let plans = discover_associative_plans(
             &fixture.module,
             fixture.definition,
@@ -970,7 +970,7 @@ mod tests {
 
     #[test]
     fn shared_intermediate_is_a_fixed_leaf_and_is_never_duplicated() {
-        let mut fixture = fixture(PrimitiveId::I64Add, 3);
+        let mut fixture = fixture(PrimitiveId::I64AddWrapping, 3);
         let shared = fixture.module.definitions[fixture.definition].root;
         let four = fixture.module.graph.add_node(
             MonoCatNode::CatConstant("4".into()),
@@ -1040,7 +1040,7 @@ mod tests {
 
     #[test]
     fn scheduling_certificate_rejects_reordered_operands_and_wrong_policy() {
-        let fixture = fixture(PrimitiveId::I64Mul, 4);
+        let fixture = fixture(PrimitiveId::I64MulWrapping, 4);
         let plan = discover_associative_plans(
             &fixture.module,
             fixture.definition,
@@ -1111,7 +1111,7 @@ mod tests {
 
     #[test]
     fn physically_identical_operations_from_different_models_do_not_merge() {
-        let mut fixture = fixture(PrimitiveId::I64Add, 3);
+        let mut fixture = fixture(PrimitiveId::I64AddWrapping, 3);
         let root = fixture.module.definitions[fixture.definition].root;
         let MonoCatNode::CatCompose { inner, .. } = fixture.module.graph.nodes[root].clone() else {
             panic!("combine root")

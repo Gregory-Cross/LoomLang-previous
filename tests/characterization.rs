@@ -211,14 +211,14 @@ fn fanout_currently_preserves_left_then_right_graph_order_without_effect_metadat
     assert!(matches!(
         module.graph.nodes[left],
         MonoCatNode::CatPrimitive {
-            primitive: Loom::pcg::primitive::PrimitiveId::I64Div,
+            primitive: Loom::pcg::primitive::PrimitiveId::I64DivChecked,
             ..
         }
     ));
     assert!(matches!(
         module.graph.nodes[right],
         MonoCatNode::CatPrimitive {
-            primitive: Loom::pcg::primitive::PrimitiveId::I64Mod,
+            primitive: Loom::pcg::primitive::PrimitiveId::I64ModChecked,
             ..
         }
     ));

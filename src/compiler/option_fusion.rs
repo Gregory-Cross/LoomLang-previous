@@ -292,9 +292,9 @@ fn validate_initial_callable(
             MonoCatNode::CatPrimitive { primitive, .. }
                 if matches!(
                     primitive,
-                    PrimitiveId::I64Add
-                        | PrimitiveId::I64Mul
-                        | PrimitiveId::I64Neg
+                    PrimitiveId::I64AddWrapping
+                        | PrimitiveId::I64MulWrapping
+                        | PrimitiveId::I64NegWrapping
                         | PrimitiveId::I64Eq
                         | PrimitiveId::I64Ne
                         | PrimitiveId::I64Lt
@@ -1110,10 +1110,20 @@ mod tests {
         } else {
             add_node(&mut module, MonoCatNode::CatInr, unit, option)
         };
-        let inner_function =
-            unary_wrapping_operation(&mut module, PrimitiveId::I64Add, 1, i64_structure, pair);
-        let outer_function =
-            unary_wrapping_operation(&mut module, PrimitiveId::I64Mul, 2, i64_structure, pair);
+        let inner_function = unary_wrapping_operation(
+            &mut module,
+            PrimitiveId::I64AddWrapping,
+            1,
+            i64_structure,
+            pair,
+        );
+        let outer_function = unary_wrapping_operation(
+            &mut module,
+            PrimitiveId::I64MulWrapping,
+            2,
+            i64_structure,
+            pair,
+        );
         let mut applications = OptionTraversalApplicationRegistry::new();
         let (inner, inner_application) = materialize_registered_option_map(
             &mut module,
@@ -1349,7 +1359,7 @@ mod tests {
         });
         let trapping = unary_wrapping_operation(
             &mut fixture.module,
-            PrimitiveId::I64Div,
+            PrimitiveId::I64DivChecked,
             0,
             signature.source,
             pair,

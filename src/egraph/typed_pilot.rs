@@ -1589,7 +1589,7 @@ mod tests {
         let region = ValidatedCatRegion {
             root: PilotExpr::node(
                 PilotOp::PrimitiveApplication {
-                    primitive: PrimitiveId::I64Add,
+                    primitive: PrimitiveId::I64AddWrapping,
                     model: None,
                 },
                 data(sig),
@@ -1620,7 +1620,7 @@ mod tests {
         let region = ValidatedCatRegion {
             root: PilotExpr::node(
                 PilotOp::PrimitiveApplication {
-                    primitive: PrimitiveId::I64Add,
+                    primitive: PrimitiveId::I64AddWrapping,
                     model: Some(model),
                 },
                 data(sig),
@@ -1635,7 +1635,7 @@ mod tests {
             .push(MonoidUnitAuthorization {
                 model,
                 evidence,
-                primitive: PrimitiveId::I64Add,
+                primitive: PrimitiveId::I64AddWrapping,
                 unit: PrimitiveConstant::I64(0),
                 accepted_policy: EvidencePolicy::Certified,
             });

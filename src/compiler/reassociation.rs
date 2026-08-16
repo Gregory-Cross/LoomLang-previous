@@ -315,7 +315,7 @@ pub fn validate_operational_reassociation(
     else {
         return Err(ReassociationAuthorizationError::UnsupportedOperation);
     };
-    if *arity != 2 || !matches!(primitive, PrimitiveId::I64Add | PrimitiveId::I64Mul) {
+    if *arity != 2 || !is_supported_wrapping_associative_primitive(*primitive) {
         return Err(ReassociationAuthorizationError::UnsupportedOperation);
     }
     if candidate.operation_semantics
@@ -337,6 +337,13 @@ pub fn validate_operational_reassociation(
         evidence_fingerprint,
         fingerprint,
     })
+}
+
+const fn is_supported_wrapping_associative_primitive(primitive: PrimitiveId) -> bool {
+    matches!(
+        primitive,
+        PrimitiveId::I64AddWrapping | PrimitiveId::I64MulWrapping
+    )
 }
 
 pub fn fingerprint_operational_evidence(
@@ -521,6 +528,24 @@ mod tests {
     }
 
     #[test]
+    fn only_explicit_wrapping_integer_identities_are_reassociation_candidates() {
+        assert!(is_supported_wrapping_associative_primitive(
+            PrimitiveId::I64AddWrapping
+        ));
+        assert!(is_supported_wrapping_associative_primitive(
+            PrimitiveId::I64MulWrapping
+        ));
+        for rejected in [
+            PrimitiveId::I64AddChecked,
+            PrimitiveId::I64AddSaturating,
+            PrimitiveId::I64MulChecked,
+            PrimitiveId::I64MulSaturating,
+        ] {
+            assert!(!is_supported_wrapping_associative_primitive(rejected));
+        }
+    }
+
+    #[test]
     fn incompatible_status_and_width_semantics_fail_closed() {
         let (registry, structures, model, evidence, operation) = fixture();
         let mut candidate = valid_candidate(&registry, &structures, model, evidence, operation);
@@ -566,7 +591,7 @@ mod tests {
         let (registry, structures, model, evidence, operation) = fixture();
         let mut candidate = valid_candidate(&registry, &structures, model, evidence, operation);
         candidate.operation = ResolvedOperation::Intrinsic {
-            primitive: PrimitiveId::I64Mul,
+            primitive: PrimitiveId::I64MulWrapping,
             signature: ConcreteMorphismSignature {
                 source: StructureId::new(3),
                 target: StructureId::new(1),

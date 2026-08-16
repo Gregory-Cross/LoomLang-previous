@@ -5391,7 +5391,7 @@ mod tests {
         );
         let add = graph.add_node(
             MonoCatNode::CatPrimitive {
-                primitive: crate::pcg::primitive::PrimitiveId::I64Add,
+                primitive: crate::pcg::primitive::PrimitiveId::I64AddWrapping,
                 arity: 2,
             },
             SourceAnchor::default(),
@@ -6016,7 +6016,7 @@ mod tests {
         );
         let add = graph.add_node(
             MonoCatNode::CatPrimitive {
-                primitive: crate::pcg::primitive::PrimitiveId::I64Add,
+                primitive: crate::pcg::primitive::PrimitiveId::I64AddWrapping,
                 arity: 2,
             },
             SourceAnchor::default(),

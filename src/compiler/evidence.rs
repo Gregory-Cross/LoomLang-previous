@@ -704,7 +704,7 @@ pub fn register_initial_i64_models(
         monoid_theory,
         Box::new([i64_structure]),
         vec![
-            intrinsic(PrimitiveId::I64Add, &binary_i64, 2),
+            intrinsic(PrimitiveId::I64AddWrapping, &binary_i64, 2),
             constant(0, &unit_i64),
         ]
         .into_boxed_slice(),
@@ -716,7 +716,7 @@ pub fn register_initial_i64_models(
         monoid_theory,
         Box::new([i64_structure]),
         vec![
-            intrinsic(PrimitiveId::I64Mul, &binary_i64, 2),
+            intrinsic(PrimitiveId::I64MulWrapping, &binary_i64, 2),
             constant(1, &unit_i64),
         ]
         .into_boxed_slice(),
@@ -748,9 +748,9 @@ pub fn register_initial_i64_models(
         group_theory,
         Box::new([i64_structure]),
         vec![
-            intrinsic(PrimitiveId::I64Add, &binary_i64, 2),
+            intrinsic(PrimitiveId::I64AddWrapping, &binary_i64, 2),
             constant(0, &unit_i64),
-            intrinsic(PrimitiveId::I64Neg, &unary_i64, 1),
+            intrinsic(PrimitiveId::I64NegWrapping, &unary_i64, 1),
         ]
         .into_boxed_slice(),
         true,
@@ -968,7 +968,7 @@ mod tests {
         assert!(matches!(
             additive.operations[0],
             ResolvedOperation::Intrinsic {
-                primitive: PrimitiveId::I64Add,
+                primitive: PrimitiveId::I64AddWrapping,
                 ..
             }
         ));
@@ -979,7 +979,7 @@ mod tests {
         assert!(matches!(
             multiplicative.operations[0],
             ResolvedOperation::Intrinsic {
-                primitive: PrimitiveId::I64Mul,
+                primitive: PrimitiveId::I64MulWrapping,
                 ..
             }
         ));
@@ -1097,7 +1097,7 @@ mod tests {
                 theory,
                 Box::new([carrier]),
                 Box::new([ResolvedOperation::Intrinsic {
-                    primitive: PrimitiveId::I64Neg,
+                    primitive: PrimitiveId::I64NegWrapping,
                     signature,
                     arity: 1,
                 }]),
