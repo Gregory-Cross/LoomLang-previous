@@ -20,6 +20,7 @@ OUTPUT = Path("docs/audits/LANGUAGE_COMPILER_CONFORMANCE_MATRIX.tsv")
 COMPILER_COMMIT = "69f15d6"
 SEMANTIC_COMMIT = "79548b4"
 SEMANTIC_INTEGRATION_COMMIT = "503889b"
+RUNTIME_ABI_COMMIT = "3ac2355"
 AUTHORITY_COMMIT = "3768751"
 
 
@@ -32,23 +33,24 @@ CURRENT_CONFORMING = {
     "TARGET-AUTH-001", "TARGET-AUTH-002", "TARGET-AUTH-003", "TARGET-AUTH-004",
     "TARGET-AUTH-005",
     "TARGET-SEM-001", "TARGET-SEM-006", "TARGET-SEM-007", "TARGET-SEM-008",
-    "TARGET-SEM-009", "TARGET-SEM-010", "TARGET-MOD-004", "TARGET-MOD-005",
+    "TARGET-SEM-009", "TARGET-SEM-010", "TARGET-MOD-004",
     "TARGET-FN-001", "TARGET-FN-003", "TARGET-FN-004", "TARGET-FN-005",
     "TARGET-FN-006", "TARGET-CORE-001", "TARGET-CORE-003", "TARGET-CORE-007",
     "TARGET-PIPE-001", "TARGET-PIPE-002", "TARGET-PIPE-003", "TARGET-PIPE-004",
-    "TARGET-PIPE-005", "TARGET-PIPE-006", "TARGET-PIPE-010", "TARGET-PIPE-012",
+    "TARGET-PIPE-005", "TARGET-PIPE-006", "TARGET-PIPE-012",
     "TARGET-PIPE-013", "TARGET-PIPE-014", "TARGET-PIPE-015", "TARGET-PIPE-016",
     "TARGET-PIPE-017", "TARGET-PIPE-018", "TARGET-REP-001", "TARGET-REP-002",
     "TARGET-REP-004", "TARGET-REP-005", "TARGET-REP-007", "TARGET-REP-008",
     "TARGET-LIR-001", "TARGET-LIR-002", "TARGET-LIR-004", "TARGET-LIR-008",
     "TARGET-OPT-002", "TARGET-OPT-003", "TARGET-OPT-004", "TARGET-OPT-005",
     "TARGET-OPT-006", "TARGET-OPT-007",
+    "TARGET-RT-001", "TARGET-RT-002", "TARGET-RT-003", "TARGET-RT-004",
+    "TARGET-RT-008", "TARGET-RT-010",
 }
 
 CURRENT_DRIFT = {
     "TARGET-FN-002", "TARGET-CORE-002", "TARGET-REP-003", "TARGET-REP-009",
-    "TARGET-LIR-003", "TARGET-LIR-006", "TARGET-LIR-007", "TARGET-RT-001",
-    "TARGET-RT-002", "TARGET-RT-003", "TARGET-RT-004", "TARGET-RT-008",
+    "TARGET-LIR-003", "TARGET-LIR-006", "TARGET-LIR-007", "TARGET-PIPE-010",
     "TARGET-OPT-001", "TARGET-OPT-008", "TARGET-OPT-009", "TARGET-DIAG-001",
     "TARGET-DIAG-002", "TARGET-DIAG-003", "TARGET-DIAG-004",
 }
@@ -60,7 +62,13 @@ PARTIAL = {
     "TARGET-AVS-005", "TARGET-AVS-006", "TARGET-FN-007", "TARGET-EFFECT-005",
     "TARGET-EFFECT-006", "TARGET-EFFECT-007", "TARGET-EFFECT-009",
     "TARGET-STDLIB-002", "TARGET-STDLIB-003", "TARGET-STDLIB-004",
-    "TARGET-MOD-001", "TARGET-MOD-003", "TARGET-CONF-001", "TARGET-CONF-002",
+    "TARGET-MOD-001", "TARGET-MOD-003", "TARGET-MOD-005", "TARGET-CONF-001",
+    "TARGET-CONF-002",
+}
+
+RUNTIME_BASELINE = {
+    "TARGET-RT-001", "TARGET-RT-002", "TARGET-RT-003", "TARGET-RT-004",
+    "TARGET-RT-008", "TARGET-RT-010",
 }
 
 INTEGRATED_SEMANTIC = {
@@ -98,6 +106,13 @@ def evidence_for(requirement_id: str, status: str) -> tuple[str, str, str, str]:
             "canonical v0.3.2 authority package; tools/verify_loom_authority_package.py",
             "python tools/verify_loom_authority_package.py --repo <root>",
             "Authority installation and content-identity checks are executable.",
+        )
+    if requirement_id in RUNTIME_BASELINE:
+        return (
+            RUNTIME_ABI_COMMIT,
+            "src/compiler/runtime_contract.rs; src/compiler/target_layout.rs; src/lir/status.rs; src/codegen/native_jit; docs/compiler/RUNTIME_FFI_SPEC.md",
+            "runtime/status/target/pipeline unit tests; tests/native_jit.rs; cargo test --all-features -j 2",
+            "W0-RT0 freezes the current thread-confined native ABI. Expanded FFI operations remain deferred and the wrapping primitive profile is explicitly migration-only pending W0-D.",
         )
     if requirement_id in INTEGRATED_SEMANTIC:
         return (
@@ -138,7 +153,7 @@ def evidence_for(requirement_id: str, status: str) -> tuple[str, str, str, str]:
                 "lir::validator and ownership_validator unit tests; tests/lir_golden.rs; tests/native_jit.rs",
             ),
             "RT": (
-                "src/lir/status.rs; src/codegen/native_jit/abi.rs; src/codegen/native_jit/runtime.rs; docs/audits/native-jit-contract-reconciliation-d7d050e.md",
+                "src/compiler/runtime_contract.rs; src/lir/status.rs; src/codegen/native_jit/abi.rs; src/codegen/native_jit/runtime.rs; docs/compiler/RUNTIME_FFI_SPEC.md",
                 "native runtime/status unit tests; tests/native_jit.rs; tests/storage_legalization.rs",
             ),
             "OPT": (

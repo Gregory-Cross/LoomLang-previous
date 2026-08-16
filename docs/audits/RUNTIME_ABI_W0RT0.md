@@ -54,3 +54,16 @@ adds identity/integrity tests rather than rewriting those established paths.
   and any additive/breaking ABI revision.
 - Recursive AVS profile: replace synchronous cascading destruction where the
   target requires a stack-safe worklist.
+
+## Conformance-ledger corrections
+
+The executable W0-RT0 review also corrected two over-broad W0-B claims:
+
+- `TARGET-MOD-005` is partial: `CompilationSession` now owns runtime and
+  primitive identities transitively through `SelectedTarget`, but does not yet
+  own every policy/snapshot/capability field required by the target.
+- `TARGET-PIPE-010` remains current implementation/specification drift until
+  Wave 1 establishes the complete post-audit signing order and binds the
+  remaining resource/physical policies.
+
+These are ledger corrections, not umbrella-specification changes.
