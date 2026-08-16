@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -554,6 +554,7 @@ fn check_manifest(root: &Path) -> Result<Vec<String>, Vec<String>> {
     };
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
+    check_target_authority(root, &mut errors);
     check_architecture_decisions(root, &mut errors);
     let mut requirement_ids = BTreeSet::new();
     let mut deprecated = BTreeSet::new();
@@ -693,6 +694,42 @@ fn check_manifest(root: &Path) -> Result<Vec<String>, Vec<String>> {
     } else {
         Err(errors)
     }
+}
+
+fn check_target_authority(root: &Path, errors: &mut Vec<String>) {
+    let verifier = root.join("tools/verify_loom_authority_package.py");
+    let mut missing_interpreter = Vec::new();
+    for interpreter in ["python", "python3"] {
+        match Command::new(interpreter)
+            .arg(&verifier)
+            .arg("--repo")
+            .arg(root)
+            .output()
+        {
+            Ok(output) if output.status.success() => return,
+            Ok(output) => {
+                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                errors.push(format!(
+                    "Loom authority-package verification failed via `{interpreter}`: {stderr}"
+                ));
+                return;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                missing_interpreter.push(interpreter);
+            }
+            Err(error) => {
+                errors.push(format!(
+                    "could not execute Loom authority verifier via `{interpreter}`: {error}"
+                ));
+                return;
+            }
+        }
+    }
+    errors.push(format!(
+        "could not execute {}: no supported Python interpreter found ({})",
+        verifier.display(),
+        missing_interpreter.join(", ")
+    ));
 }
 
 #[derive(Default)]

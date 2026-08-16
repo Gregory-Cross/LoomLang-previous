@@ -19,6 +19,7 @@ PROFILE_REL = Path("docs/spec/LOOM_TARGET_REQUIREMENT_PROFILE_MAP_v0.2.tsv")
 DIGEST_REL = Path("docs/spec/LOOM_TARGET_REQUIREMENT_DIGESTS_v0.3.2.tsv")
 CHANGE_A_REL = Path("docs/audits/LOOM_REQUIREMENT_CHANGE_MANIFEST_v0.3_to_v0.3.1.tsv")
 CHANGE_B_REL = Path("docs/audits/LOOM_REQUIREMENT_CHANGE_MANIFEST_v0.3.1_to_v0.3.2.tsv")
+CONFORMANCE_REL = Path("docs/audits/LANGUAGE_COMPILER_CONFORMANCE_MATRIX.tsv")
 
 REQ_RE = re.compile(r"(?m)^### (TARGET-[A-Z0-9-]+) — (.+)$")
 
@@ -77,6 +78,7 @@ def main() -> int:
         DIGEST_REL,
         CHANGE_A_REL,
         CHANGE_B_REL,
+        CONFORMANCE_REL,
     ]
     for rel in required:
         if not (root / rel).is_file():
@@ -104,24 +106,38 @@ def main() -> int:
 
     profile_rows = load_tsv(root / PROFILE_REL)
     digest_rows = load_tsv(root / DIGEST_REL)
+    change_rows = load_tsv(root / CHANGE_B_REL)
+    conformance_rows = load_tsv(root / CONFORMANCE_REL)
 
     profile_by_id = {row["requirement_id"]: row for row in profile_rows}
     digest_by_id = {row["requirement_id"]: row for row in digest_rows}
+    change_by_id = {row["requirement_id"]: row for row in change_rows}
+    conformance_by_id = {row["requirement_id"]: row for row in conformance_rows}
 
     if len(profile_by_id) != len(profile_rows):
         fail("duplicate profile-map requirement IDs", errors)
     if len(digest_by_id) != len(digest_rows):
         fail("duplicate digest-manifest requirement IDs", errors)
+    if len(change_by_id) != len(change_rows):
+        fail("duplicate v0.3.1-to-v0.3.2 change-manifest requirement IDs", errors)
+    if len(conformance_by_id) != len(conformance_rows):
+        fail("duplicate conformance-matrix requirement IDs", errors)
     if set(profile_by_id) != set(ids):
         fail("profile-map IDs do not exactly equal target requirement IDs", errors)
     if set(digest_by_id) != set(ids):
         fail("digest-manifest IDs do not exactly equal target requirement IDs", errors)
+    if set(change_by_id) != set(ids):
+        fail("change-manifest IDs do not exactly equal target requirement IDs", errors)
+    if set(conformance_by_id) != set(ids):
+        fail("conformance-matrix IDs do not exactly equal target requirement IDs", errors)
 
     for requirement in requirements:
         rid = str(requirement["requirement_id"])
         title = str(requirement["title"])
         profile = profile_by_id.get(rid)
         digest = digest_by_id.get(rid)
+        change = change_by_id.get(rid)
+        conformance = conformance_by_id.get(rid)
         if profile and profile.get("title") != title:
             fail(f"profile title mismatch for {rid}", errors)
         if digest:
@@ -133,6 +149,33 @@ def main() -> int:
                 fail(f"digest mismatch for {rid}", errors)
             if digest.get("canonical_utf8_bytes") != str(requirement["bytes"]):
                 fail(f"canonical byte-count mismatch for {rid}", errors)
+        if change and conformance:
+            expected_disposition = change.get("conformance_disposition")
+            for field, expected in [
+                ("specification_version", "0.3.2"),
+                ("normative_text_sha256", str(requirement["sha256"])),
+                ("title", title),
+                ("primary_profile", profile.get("primary_profile") if profile else None),
+                ("first_roadmap_gate", profile.get("first_roadmap_gate") if profile else None),
+                ("change_kind", change.get("change_kind")),
+                ("conformance_disposition", expected_disposition),
+            ]:
+                if conformance.get(field) != expected:
+                    fail(f"conformance {field} mismatch for {rid}", errors)
+            status = conformance.get("current_status", "")
+            if not status:
+                fail(f"conformance row has no current_status for {rid}", errors)
+            if expected_disposition == "REVALIDATION_REQUIRED" and conformance.get("conformance_disposition") != "REVALIDATION_REQUIRED":
+                fail(f"changed requirement is not marked REVALIDATION_REQUIRED: {rid}", errors)
+            if status in {
+                "CURRENT_IMPLEMENTED_CONFORMING",
+                "CURRENT_IMPLEMENTED_SPEC_DRIFT",
+                "PARTIAL_CURRENT_IMPLEMENTATION",
+                "IMPLEMENTED_OUTSIDE_INTEGRATION",
+            }:
+                for field in ["evidence_commit", "source_evidence", "test_evidence"]:
+                    if not conformance.get(field, "").strip():
+                        fail(f"implemented conformance row lacks {field}: {rid}", errors)
 
     expected_refs = [
         str(TARGET_REL).replace("\\", "/"),
@@ -170,6 +213,7 @@ def main() -> int:
     print(f"roadmap={ROADMAP_REL}")
     print(f"profile={PROFILE_REL}")
     print(f"digests={DIGEST_REL}")
+    print(f"conformance={CONFORMANCE_REL}")
     return 0
 
 
