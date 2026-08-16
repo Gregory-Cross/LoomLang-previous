@@ -23,9 +23,9 @@ abi: (AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvi
 function %closure_8(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial }) {
 block0(%val0, %val1):
     %val2 = iconst 2
-    %val3 = imul %val1, %val2
+    %val3 = imul.checked %val1, %val2
     %val4 = iconst 1
-    %val5 = iadd %val3, %val4
+    %val5 = iadd.checked %val3, %val4
     return %val5
 
 }

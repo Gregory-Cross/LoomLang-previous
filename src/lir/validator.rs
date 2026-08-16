@@ -1696,14 +1696,28 @@ impl LirValidator {
                     emit(value, "ConstructSum payload");
                 }
             }
-            Instruction::IAdd { lhs, rhs }
-            | Instruction::ISub { lhs, rhs }
-            | Instruction::IMul { lhs, rhs }
-            | Instruction::IDiv { lhs, rhs }
-            | Instruction::IMod { lhs, rhs }
+            Instruction::IAddChecked { lhs, rhs }
+            | Instruction::IAddWrapping { lhs, rhs }
+            | Instruction::IAddSaturating { lhs, rhs }
+            | Instruction::ISubChecked { lhs, rhs }
+            | Instruction::ISubWrapping { lhs, rhs }
+            | Instruction::ISubSaturating { lhs, rhs }
+            | Instruction::IMulChecked { lhs, rhs }
+            | Instruction::IMulWrapping { lhs, rhs }
+            | Instruction::IMulSaturating { lhs, rhs }
+            | Instruction::IDivChecked { lhs, rhs }
+            | Instruction::IModChecked { lhs, rhs }
             | Instruction::ICmp { lhs, rhs, .. } => {
                 emit(*lhs, "integer operation left operand");
                 emit(*rhs, "integer operation right operand");
+            }
+            Instruction::INegChecked { value }
+            | Instruction::INegWrapping { value }
+            | Instruction::INegSaturating { value } => emit(*value, "integer negation operand"),
+            Instruction::IShiftLeftChecked { value, count }
+            | Instruction::IShiftRightChecked { value, count } => {
+                emit(*value, "integer shift value");
+                emit(*count, "integer shift count");
             }
             Instruction::Load { address, .. } => emit(*address, "Load address"),
             Instruction::Store { address, value, .. } => {
@@ -3741,7 +3755,7 @@ mod tests {
         let entry = add_return_block(&mut func);
         func.entry_block = Some(entry);
         let instruction = func.instructions.push(InstructionData {
-            operation: Instruction::IAdd {
+            operation: Instruction::IAddWrapping {
                 lhs: ValueId::from_u32(98),
                 rhs: ValueId::from_u32(99),
             },
@@ -3901,7 +3915,7 @@ mod tests {
             },
             provenance: SourceAnchor::default(),
         });
-        func.instructions[add].operation = Instruction::IAdd {
+        func.instructions[add].operation = Instruction::IAddWrapping {
             lhs: constant_value,
             rhs: constant_value,
         };
@@ -4080,7 +4094,7 @@ mod tests {
         append_result_instruction(
             &mut func,
             entry,
-            Instruction::IAdd {
+            Instruction::IAddWrapping {
                 lhs: constant,
                 rhs: constant,
             },
@@ -4100,7 +4114,7 @@ mod tests {
         append_result_instruction(
             &mut func,
             descendant,
-            Instruction::IAdd {
+            Instruction::IAddWrapping {
                 lhs: parameter,
                 rhs: parameter,
             },
@@ -4143,7 +4157,7 @@ mod tests {
         append_result_instruction(
             &mut func,
             join,
-            Instruction::IAdd {
+            Instruction::IAddWrapping {
                 lhs: joined,
                 rhs: joined,
             },
@@ -4203,7 +4217,7 @@ mod tests {
         let (_, next) = append_result_instruction(
             &mut func,
             body,
-            Instruction::IAdd {
+            Instruction::IAddWrapping {
                 lhs: state,
                 rhs: one,
             },
@@ -4314,7 +4328,7 @@ mod tests {
             Instruction::IConst { value: 0 },
             LirType::I64,
         );
-        func.instructions[instruction].operation = Instruction::IAdd {
+        func.instructions[instruction].operation = Instruction::IAddWrapping {
             lhs: value,
             rhs: value,
         };
@@ -4372,7 +4386,7 @@ mod tests {
         append_result_instruction(
             &mut func,
             use_block,
-            Instruction::IAdd {
+            Instruction::IAddWrapping {
                 lhs: then_value,
                 rhs: then_value,
             },
@@ -4444,7 +4458,7 @@ mod tests {
         append_result_instruction(
             &mut func,
             header,
-            Instruction::IAdd {
+            Instruction::IAddWrapping {
                 lhs: body_value,
                 rhs: body_value,
             },
@@ -4647,7 +4661,7 @@ mod tests {
         append_result_instruction(
             &mut func,
             else_block,
-            Instruction::IAdd {
+            Instruction::IAddWrapping {
                 lhs: then_parameter,
                 rhs: then_parameter,
             },

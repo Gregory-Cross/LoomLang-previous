@@ -37,7 +37,7 @@ block3():
 
 block4():
     %val7 = iconst 1
-    %val8 = isub %val3, %val7
+    %val8 = isub.checked %val3, %val7
     jump block1(%val2, %val8)
 
 }

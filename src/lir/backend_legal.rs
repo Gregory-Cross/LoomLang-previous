@@ -1049,25 +1049,66 @@ pub enum BackendInstruction {
     IConst {
         value: i64,
     },
-    IAdd {
+    IAddChecked {
         lhs: BackendValueId,
         rhs: BackendValueId,
     },
-    ISub {
+    IAddWrapping {
         lhs: BackendValueId,
         rhs: BackendValueId,
     },
-    IMul {
+    IAddSaturating {
         lhs: BackendValueId,
         rhs: BackendValueId,
     },
-    IDiv {
+    ISubChecked {
         lhs: BackendValueId,
         rhs: BackendValueId,
     },
-    IMod {
+    ISubWrapping {
         lhs: BackendValueId,
         rhs: BackendValueId,
+    },
+    ISubSaturating {
+        lhs: BackendValueId,
+        rhs: BackendValueId,
+    },
+    IMulChecked {
+        lhs: BackendValueId,
+        rhs: BackendValueId,
+    },
+    IMulWrapping {
+        lhs: BackendValueId,
+        rhs: BackendValueId,
+    },
+    IMulSaturating {
+        lhs: BackendValueId,
+        rhs: BackendValueId,
+    },
+    INegChecked {
+        value: BackendValueId,
+    },
+    INegWrapping {
+        value: BackendValueId,
+    },
+    INegSaturating {
+        value: BackendValueId,
+    },
+    IDivChecked {
+        lhs: BackendValueId,
+        rhs: BackendValueId,
+    },
+    IModChecked {
+        lhs: BackendValueId,
+        rhs: BackendValueId,
+    },
+    IShiftLeftChecked {
+        value: BackendValueId,
+        count: BackendValueId,
+    },
+    IShiftRightChecked {
+        value: BackendValueId,
+        count: BackendValueId,
     },
     ICmp {
         cond: IntCondition,
@@ -2309,12 +2350,23 @@ pub(crate) fn backend_operands(instruction: &BackendInstruction) -> Vec<BackendV
         | BackendInstruction::BeginStackDictionary { .. }
         | BackendInstruction::AllocateHeapDictionary { .. }
         | BackendInstruction::EndStackDictionaryLifetime { .. } => Vec::new(),
-        BackendInstruction::IAdd { lhs, rhs }
-        | BackendInstruction::ISub { lhs, rhs }
-        | BackendInstruction::IMul { lhs, rhs }
-        | BackendInstruction::IDiv { lhs, rhs }
-        | BackendInstruction::IMod { lhs, rhs }
+        BackendInstruction::IAddChecked { lhs, rhs }
+        | BackendInstruction::IAddWrapping { lhs, rhs }
+        | BackendInstruction::IAddSaturating { lhs, rhs }
+        | BackendInstruction::ISubChecked { lhs, rhs }
+        | BackendInstruction::ISubWrapping { lhs, rhs }
+        | BackendInstruction::ISubSaturating { lhs, rhs }
+        | BackendInstruction::IMulChecked { lhs, rhs }
+        | BackendInstruction::IMulWrapping { lhs, rhs }
+        | BackendInstruction::IMulSaturating { lhs, rhs }
+        | BackendInstruction::IDivChecked { lhs, rhs }
+        | BackendInstruction::IModChecked { lhs, rhs }
         | BackendInstruction::ICmp { lhs, rhs, .. } => vec![*lhs, *rhs],
+        BackendInstruction::INegChecked { value }
+        | BackendInstruction::INegWrapping { value }
+        | BackendInstruction::INegSaturating { value } => vec![*value],
+        BackendInstruction::IShiftLeftChecked { value, count }
+        | BackendInstruction::IShiftRightChecked { value, count } => vec![*value, *count],
         BackendInstruction::Load { address, .. } => vec![*address],
         BackendInstruction::Store { address, value, .. } => vec![*address, *value],
         BackendInstruction::CallStatic { args, .. } => args.to_vec(),

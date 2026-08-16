@@ -63,25 +63,66 @@ pub enum Instruction {
     IConst {
         value: i64,
     },
-    IAdd {
+    IAddChecked {
         lhs: ValueId,
         rhs: ValueId,
     },
-    ISub {
+    IAddWrapping {
         lhs: ValueId,
         rhs: ValueId,
     },
-    IMul {
+    IAddSaturating {
         lhs: ValueId,
         rhs: ValueId,
     },
-    IDiv {
+    ISubChecked {
         lhs: ValueId,
         rhs: ValueId,
     },
-    IMod {
+    ISubWrapping {
         lhs: ValueId,
         rhs: ValueId,
+    },
+    ISubSaturating {
+        lhs: ValueId,
+        rhs: ValueId,
+    },
+    IMulChecked {
+        lhs: ValueId,
+        rhs: ValueId,
+    },
+    IMulWrapping {
+        lhs: ValueId,
+        rhs: ValueId,
+    },
+    IMulSaturating {
+        lhs: ValueId,
+        rhs: ValueId,
+    },
+    INegChecked {
+        value: ValueId,
+    },
+    INegWrapping {
+        value: ValueId,
+    },
+    INegSaturating {
+        value: ValueId,
+    },
+    IDivChecked {
+        lhs: ValueId,
+        rhs: ValueId,
+    },
+    IModChecked {
+        lhs: ValueId,
+        rhs: ValueId,
+    },
+    IShiftLeftChecked {
+        value: ValueId,
+        count: ValueId,
+    },
+    IShiftRightChecked {
+        value: ValueId,
+        count: ValueId,
     },
     ICmp {
         cond: IntCondition,

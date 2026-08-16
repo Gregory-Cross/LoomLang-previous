@@ -36,7 +36,7 @@ block3():
     jump block2(%val4)
 
 block4():
-    %val9 = imod %val4, %val5
+    %val9 = imod.checked %val4, %val5
     jump block1(%val3, %val5, %val9)
 
 }

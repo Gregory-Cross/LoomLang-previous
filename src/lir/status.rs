@@ -21,7 +21,7 @@ pub const STATUS_USER_BASE: i32 = 0x100;
 pub(crate) enum BackendStatusIdentity {
     Success,
     IntegerDivisionByZero,
-    SignedDivisionOverflow,
+    IntegerOverflow,
     OutOfMemory,
     RecursionLimit,
     Unreachable,
@@ -53,7 +53,7 @@ impl BackendStatusIdentity {
         match self {
             Self::Success => Ok(STATUS_OK),
             Self::IntegerDivisionByZero => Ok(STATUS_INTEGER_DIVISION_BY_ZERO),
-            Self::SignedDivisionOverflow => Ok(STATUS_SIGNED_DIVISION_OVERFLOW),
+            Self::IntegerOverflow => Ok(STATUS_INTEGER_OVERFLOW),
             Self::OutOfMemory => Ok(STATUS_OUT_OF_MEMORY),
             Self::RecursionLimit => Ok(STATUS_RECURSION_LIMIT),
             Self::Unreachable => Ok(STATUS_UNREACHABLE),
@@ -120,7 +120,7 @@ mod tests {
         let statuses = [
             BackendStatusIdentity::Success,
             BackendStatusIdentity::IntegerDivisionByZero,
-            BackendStatusIdentity::SignedDivisionOverflow,
+            BackendStatusIdentity::IntegerOverflow,
             BackendStatusIdentity::OutOfMemory,
             BackendStatusIdentity::RecursionLimit,
             BackendStatusIdentity::Unreachable,

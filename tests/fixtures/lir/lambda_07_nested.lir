@@ -37,7 +37,7 @@ abi: (AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvi
 function %closure_6(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial }) {
 block0(%val0, %val1):
     %val2 = load_capture %val0, 2
-    %val3 = iadd %val2, %val1
+    %val3 = iadd.checked %val2, %val1
     return %val3
 
 }

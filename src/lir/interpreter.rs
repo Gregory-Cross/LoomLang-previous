@@ -187,6 +187,24 @@ impl InterpreterFrame {
     }
 }
 
+fn unary_i64_operand(frame: &InterpreterFrame, value: ValueId) -> Result<i64, String> {
+    frame.values[value]
+        .clone()
+        .ok_or_else(|| "Uninitialized integer operand".to_string())?
+        .as_i64()
+}
+
+fn binary_i64_operands(
+    frame: &InterpreterFrame,
+    lhs: ValueId,
+    rhs: ValueId,
+) -> Result<(i64, i64), String> {
+    Ok((
+        unary_i64_operand(frame, lhs)?,
+        unary_i64_operand(frame, rhs)?,
+    ))
+}
+
 pub struct Interpreter<'a> {
     module: &'a LirModule,
     pub heap: InterpreterHeap,
@@ -689,37 +707,98 @@ impl<'a> Interpreter<'a> {
                 let res = inst_data.results[0];
                 frame.values[res] = Some(RuntimeValue::I64(*value));
             }
-            Instruction::IAdd { lhs, rhs } => {
-                let left = frame.values[*lhs]
-                    .clone()
-                    .ok_or_else(|| "Uninitialized lhs".to_string())?
-                    .as_i64()?;
-                let right = frame.values[*rhs]
-                    .clone()
-                    .ok_or_else(|| "Uninitialized rhs".to_string())?
-                    .as_i64()?;
+            Instruction::IAddChecked { lhs, rhs } => {
+                let (left, right) = binary_i64_operands(frame, *lhs, *rhs)?;
                 frame.values[inst_data.results[0]] = Some(self.evaluate_integer_primitive(
-                    crate::pcg::primitive::PrimitiveId::I64Add,
+                    crate::pcg::primitive::PrimitiveId::I64AddChecked,
                     &[left, right],
                     false,
                 )?);
             }
-            Instruction::IMul { lhs, rhs } => {
-                let left = frame.values[*lhs]
-                    .clone()
-                    .ok_or_else(|| "Uninitialized lhs".to_string())?
-                    .as_i64()?;
-                let right = frame.values[*rhs]
-                    .clone()
-                    .ok_or_else(|| "Uninitialized rhs".to_string())?
-                    .as_i64()?;
+            Instruction::IAddWrapping { lhs, rhs } => {
+                let (left, right) = binary_i64_operands(frame, *lhs, *rhs)?;
                 frame.values[inst_data.results[0]] = Some(self.evaluate_integer_primitive(
-                    crate::pcg::primitive::PrimitiveId::I64Mul,
+                    crate::pcg::primitive::PrimitiveId::I64AddWrapping,
                     &[left, right],
                     false,
                 )?);
             }
-            Instruction::IDiv { lhs, rhs } => {
+            Instruction::IAddSaturating { lhs, rhs } => {
+                let (left, right) = binary_i64_operands(frame, *lhs, *rhs)?;
+                frame.values[inst_data.results[0]] = Some(self.evaluate_integer_primitive(
+                    crate::pcg::primitive::PrimitiveId::I64AddSaturating,
+                    &[left, right],
+                    false,
+                )?);
+            }
+            Instruction::ISubChecked { lhs, rhs } => {
+                let (left, right) = binary_i64_operands(frame, *lhs, *rhs)?;
+                frame.values[inst_data.results[0]] = Some(self.evaluate_integer_primitive(
+                    crate::pcg::primitive::PrimitiveId::I64SubChecked,
+                    &[left, right],
+                    false,
+                )?);
+            }
+            Instruction::ISubWrapping { lhs, rhs } => {
+                let (left, right) = binary_i64_operands(frame, *lhs, *rhs)?;
+                frame.values[inst_data.results[0]] = Some(self.evaluate_integer_primitive(
+                    crate::pcg::primitive::PrimitiveId::I64SubWrapping,
+                    &[left, right],
+                    false,
+                )?);
+            }
+            Instruction::ISubSaturating { lhs, rhs } => {
+                let (left, right) = binary_i64_operands(frame, *lhs, *rhs)?;
+                frame.values[inst_data.results[0]] = Some(self.evaluate_integer_primitive(
+                    crate::pcg::primitive::PrimitiveId::I64SubSaturating,
+                    &[left, right],
+                    false,
+                )?);
+            }
+            Instruction::IMulChecked { lhs, rhs } => {
+                let (left, right) = binary_i64_operands(frame, *lhs, *rhs)?;
+                frame.values[inst_data.results[0]] = Some(self.evaluate_integer_primitive(
+                    crate::pcg::primitive::PrimitiveId::I64MulChecked,
+                    &[left, right],
+                    false,
+                )?);
+            }
+            Instruction::IMulWrapping { lhs, rhs } => {
+                let (left, right) = binary_i64_operands(frame, *lhs, *rhs)?;
+                frame.values[inst_data.results[0]] = Some(self.evaluate_integer_primitive(
+                    crate::pcg::primitive::PrimitiveId::I64MulWrapping,
+                    &[left, right],
+                    false,
+                )?);
+            }
+            Instruction::IMulSaturating { lhs, rhs } => {
+                let (left, right) = binary_i64_operands(frame, *lhs, *rhs)?;
+                frame.values[inst_data.results[0]] = Some(self.evaluate_integer_primitive(
+                    crate::pcg::primitive::PrimitiveId::I64MulSaturating,
+                    &[left, right],
+                    false,
+                )?);
+            }
+            Instruction::INegChecked { value }
+            | Instruction::INegWrapping { value }
+            | Instruction::INegSaturating { value } => {
+                let operand = unary_i64_operand(frame, *value)?;
+                let primitive = match &inst_data.operation {
+                    Instruction::INegChecked { .. } => {
+                        crate::pcg::primitive::PrimitiveId::I64NegChecked
+                    }
+                    Instruction::INegWrapping { .. } => {
+                        crate::pcg::primitive::PrimitiveId::I64NegWrapping
+                    }
+                    Instruction::INegSaturating { .. } => {
+                        crate::pcg::primitive::PrimitiveId::I64NegSaturating
+                    }
+                    _ => unreachable!(),
+                };
+                frame.values[inst_data.results[0]] =
+                    Some(self.evaluate_integer_primitive(primitive, &[operand], false)?);
+            }
+            Instruction::IDivChecked { lhs, rhs } => {
                 let left = frame.values[*lhs]
                     .clone()
                     .ok_or_else(|| "Uninitialized lhs".to_string())?
@@ -729,12 +808,12 @@ impl<'a> Interpreter<'a> {
                     .ok_or_else(|| "Uninitialized rhs".to_string())?
                     .as_i64()?;
                 frame.values[inst_data.results[0]] = Some(self.evaluate_integer_primitive(
-                    crate::pcg::primitive::PrimitiveId::I64Div,
+                    crate::pcg::primitive::PrimitiveId::I64DivChecked,
                     &[left, right],
                     true,
                 )?);
             }
-            Instruction::IMod { lhs, rhs } => {
+            Instruction::IModChecked { lhs, rhs } => {
                 let left = frame.values[*lhs]
                     .clone()
                     .ok_or_else(|| "Uninitialized lhs".to_string())?
@@ -744,25 +823,25 @@ impl<'a> Interpreter<'a> {
                     .ok_or_else(|| "Uninitialized rhs".to_string())?
                     .as_i64()?;
                 frame.values[inst_data.results[0]] = Some(self.evaluate_integer_primitive(
-                    crate::pcg::primitive::PrimitiveId::I64Mod,
+                    crate::pcg::primitive::PrimitiveId::I64ModChecked,
                     &[left, right],
                     false,
                 )?);
             }
-            Instruction::ISub { lhs, rhs } => {
-                let left = frame.values[*lhs]
-                    .clone()
-                    .ok_or_else(|| "Uninitialized lhs".to_string())?
-                    .as_i64()?;
-                let right = frame.values[*rhs]
-                    .clone()
-                    .ok_or_else(|| "Uninitialized rhs".to_string())?
-                    .as_i64()?;
-                frame.values[inst_data.results[0]] = Some(self.evaluate_integer_primitive(
-                    crate::pcg::primitive::PrimitiveId::I64Sub,
-                    &[left, right],
-                    false,
-                )?);
+            Instruction::IShiftLeftChecked { value, count }
+            | Instruction::IShiftRightChecked { value, count } => {
+                let (value, count) = binary_i64_operands(frame, *value, *count)?;
+                let primitive = match &inst_data.operation {
+                    Instruction::IShiftLeftChecked { .. } => {
+                        crate::pcg::primitive::PrimitiveId::I64ShiftLeftChecked
+                    }
+                    Instruction::IShiftRightChecked { .. } => {
+                        crate::pcg::primitive::PrimitiveId::I64ShiftRightChecked
+                    }
+                    _ => unreachable!(),
+                };
+                frame.values[inst_data.results[0]] =
+                    Some(self.evaluate_integer_primitive(primitive, &[value, count], false)?);
             }
             Instruction::ICmp { cond, lhs, rhs } => {
                 let left = frame.values[*lhs]
@@ -1686,7 +1765,7 @@ mod tests {
         let inst0_id = func.instructions.push(inst0);
         func.blocks[b0_id].instructions.push(inst0_id);
 
-        // Instruction in block 0: IAdd(p0, 10)
+        // Instruction in block 0: IAddWrapping(p0, 10)
         let res_v1 = func.values.push(ValueData {
             definition: ValueDefinition::InstructionResult {
                 instruction: InstId::from_u32(1),
@@ -1700,7 +1779,7 @@ mod tests {
             provenance: SourceAnchor::default(),
         });
         let inst1 = InstructionData {
-            operation: Instruction::IAdd {
+            operation: Instruction::IAddWrapping {
                 lhs: p0,
                 rhs: res_v0,
             },
@@ -1757,7 +1836,7 @@ mod tests {
         let inst2_id = func.instructions.push(inst2);
         func.blocks[b1_id].instructions.push(inst2_id);
 
-        // Instruction in block 1: IMul(p1, 5)
+        // Instruction in block 1: IMulWrapping(p1, 5)
         let res_v3 = func.values.push(ValueData {
             definition: ValueDefinition::InstructionResult {
                 instruction: InstId::from_u32(3),
@@ -1771,7 +1850,7 @@ mod tests {
             provenance: SourceAnchor::default(),
         });
         let inst3 = InstructionData {
-            operation: Instruction::IMul {
+            operation: Instruction::IMulWrapping {
                 lhs: p1,
                 rhs: res_v2,
             },
@@ -1867,8 +1946,8 @@ mod tests {
 
     #[test]
     fn integer_division_and_remainder_exceptions_are_explicit() {
-        let divide = |lhs, rhs| Instruction::IDiv { lhs, rhs };
-        let remainder = |lhs, rhs| Instruction::IMod { lhs, rhs };
+        let divide = |lhs, rhs| Instruction::IDivChecked { lhs, rhs };
+        let remainder = |lhs, rhs| Instruction::IModChecked { lhs, rhs };
 
         assert_eq!(
             integer_operation(divide, 1, 0).unwrap_err(),
@@ -1887,6 +1966,48 @@ mod tests {
                 .unwrap()
                 .as_slice(),
             &[RuntimeValue::I64(0)]
+        );
+    }
+
+    #[test]
+    fn exact_integer_instruction_families_remain_distinct() {
+        assert_eq!(
+            integer_operation(
+                |lhs, rhs| Instruction::IAddChecked { lhs, rhs },
+                i64::MAX,
+                1
+            )
+            .unwrap_err(),
+            "Integer overflow"
+        );
+        assert_eq!(
+            integer_operation(
+                |lhs, rhs| Instruction::IAddWrapping { lhs, rhs },
+                i64::MAX,
+                1
+            )
+            .unwrap()
+            .as_slice(),
+            &[RuntimeValue::I64(i64::MIN)]
+        );
+        assert_eq!(
+            integer_operation(
+                |lhs, rhs| Instruction::IAddSaturating { lhs, rhs },
+                i64::MAX,
+                1
+            )
+            .unwrap()
+            .as_slice(),
+            &[RuntimeValue::I64(i64::MAX)]
+        );
+        assert_eq!(
+            integer_operation(
+                |value, count| Instruction::IShiftLeftChecked { value, count },
+                1,
+                64
+            )
+            .unwrap_err(),
+            "Invalid shift count"
         );
     }
 }

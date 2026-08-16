@@ -925,11 +925,11 @@ fn validate_instruction(
         BackendInstruction::IConst { .. } => {
             validate_single_result(source, function, instruction, &[LirType::I64], &context)?;
         }
-        BackendInstruction::IAdd { lhs, rhs }
-        | BackendInstruction::ISub { lhs, rhs }
-        | BackendInstruction::IMul { lhs, rhs }
-        | BackendInstruction::IDiv { lhs, rhs }
-        | BackendInstruction::IMod { lhs, rhs } => {
+        BackendInstruction::IAddWrapping { lhs, rhs }
+        | BackendInstruction::ISubWrapping { lhs, rhs }
+        | BackendInstruction::IMulWrapping { lhs, rhs }
+        | BackendInstruction::IDivChecked { lhs, rhs }
+        | BackendInstruction::IModChecked { lhs, rhs } => {
             expect_value_types(source, function, *lhs, &[LirType::I64], &context)?;
             expect_value_types(source, function, *rhs, &[LirType::I64], &context)?;
             validate_single_result(source, function, instruction, &[LirType::I64], &context)?;

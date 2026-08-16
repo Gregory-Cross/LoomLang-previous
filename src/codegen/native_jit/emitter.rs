@@ -2057,28 +2057,28 @@ fn emit_instruction(
         BackendInstruction::IConst { value } => {
             smallvec::smallvec![builder.ins().iconst(types::I64, *value)]
         }
-        BackendInstruction::IAdd { lhs, rhs } => {
+        BackendInstruction::IAddWrapping { lhs, rhs } => {
             smallvec::smallvec![
                 builder
                     .ins()
                     .iadd(scalar(values, *lhs)?, scalar(values, *rhs)?)
             ]
         }
-        BackendInstruction::ISub { lhs, rhs } => {
+        BackendInstruction::ISubWrapping { lhs, rhs } => {
             smallvec::smallvec![
                 builder
                     .ins()
                     .isub(scalar(values, *lhs)?, scalar(values, *rhs)?)
             ]
         }
-        BackendInstruction::IMul { lhs, rhs } => {
+        BackendInstruction::IMulWrapping { lhs, rhs } => {
             smallvec::smallvec![
                 builder
                     .ins()
                     .imul(scalar(values, *lhs)?, scalar(values, *rhs)?)
             ]
         }
-        BackendInstruction::IDiv { lhs, rhs } => {
+        BackendInstruction::IDivChecked { lhs, rhs } => {
             let lhs = scalar(values, *lhs)?;
             let rhs = scalar(values, *rhs)?;
             let failure = instruction_failure_authority(cleanup_authority, instruction_id)?;
@@ -2118,7 +2118,7 @@ fn emit_instruction(
             audit.guarded_divisions += 1;
             smallvec::smallvec![builder.ins().sdiv(lhs, rhs)]
         }
-        BackendInstruction::IMod { lhs, rhs } => {
+        BackendInstruction::IModChecked { lhs, rhs } => {
             let lhs = scalar(values, *lhs)?;
             let rhs = scalar(values, *rhs)?;
             let failure = instruction_failure_authority(cleanup_authority, instruction_id)?;
@@ -2986,7 +2986,7 @@ fn emit_overflow_guard(
         values,
         frame,
         overflow,
-        crate::lir::status::BackendStatusIdentity::SignedDivisionOverflow,
+        crate::lir::status::BackendStatusIdentity::IntegerOverflow,
         trap_exit,
         authority,
         cleanup_landing_pads,

@@ -290,7 +290,7 @@ fn same_block_use_before_definition_is_rejected_at_public_lir_boundary() {
         },
         provenance: SourceAnchor::default(),
     });
-    function.instructions[use_instruction].operation = Instruction::IAdd {
+    function.instructions[use_instruction].operation = Instruction::IAddWrapping {
         lhs: defined_late,
         rhs: defined_late,
     };

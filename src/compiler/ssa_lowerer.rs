@@ -3222,88 +3222,67 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             } => {
                 use crate::pcg::primitive::PrimitiveId;
                 let rep_id = self.mono.representations.builtins.machine_i64;
-                if *primitive == PrimitiveId::I64Add {
-                    if input.values.len() < 2 {
-                        panic!("IAdd expected 2 values, got {:?}", input.values);
+                let unary = input.values.first().copied();
+                let binary = input
+                    .values
+                    .first()
+                    .copied()
+                    .zip(input.values.get(1).copied());
+                let operation = match (*primitive, unary, binary) {
+                    (PrimitiveId::I64Add | PrimitiveId::I64AddWrapping, _, Some((lhs, rhs))) => {
+                        Some(crate::lir::inst::Instruction::IAddWrapping { lhs, rhs })
                     }
+                    (PrimitiveId::I64AddChecked, _, Some((lhs, rhs))) => {
+                        Some(crate::lir::inst::Instruction::IAddChecked { lhs, rhs })
+                    }
+                    (PrimitiveId::I64AddSaturating, _, Some((lhs, rhs))) => {
+                        Some(crate::lir::inst::Instruction::IAddSaturating { lhs, rhs })
+                    }
+                    (PrimitiveId::I64Sub | PrimitiveId::I64SubWrapping, _, Some((lhs, rhs))) => {
+                        Some(crate::lir::inst::Instruction::ISubWrapping { lhs, rhs })
+                    }
+                    (PrimitiveId::I64SubChecked, _, Some((lhs, rhs))) => {
+                        Some(crate::lir::inst::Instruction::ISubChecked { lhs, rhs })
+                    }
+                    (PrimitiveId::I64SubSaturating, _, Some((lhs, rhs))) => {
+                        Some(crate::lir::inst::Instruction::ISubSaturating { lhs, rhs })
+                    }
+                    (PrimitiveId::I64Mul | PrimitiveId::I64MulWrapping, _, Some((lhs, rhs))) => {
+                        Some(crate::lir::inst::Instruction::IMulWrapping { lhs, rhs })
+                    }
+                    (PrimitiveId::I64MulChecked, _, Some((lhs, rhs))) => {
+                        Some(crate::lir::inst::Instruction::IMulChecked { lhs, rhs })
+                    }
+                    (PrimitiveId::I64MulSaturating, _, Some((lhs, rhs))) => {
+                        Some(crate::lir::inst::Instruction::IMulSaturating { lhs, rhs })
+                    }
+                    (PrimitiveId::I64Neg | PrimitiveId::I64NegWrapping, Some(value), _) => {
+                        Some(crate::lir::inst::Instruction::INegWrapping { value })
+                    }
+                    (PrimitiveId::I64NegChecked, Some(value), _) => {
+                        Some(crate::lir::inst::Instruction::INegChecked { value })
+                    }
+                    (PrimitiveId::I64NegSaturating, Some(value), _) => {
+                        Some(crate::lir::inst::Instruction::INegSaturating { value })
+                    }
+                    (PrimitiveId::I64Div | PrimitiveId::I64DivChecked, _, Some((lhs, rhs))) => {
+                        Some(crate::lir::inst::Instruction::IDivChecked { lhs, rhs })
+                    }
+                    (PrimitiveId::I64Mod | PrimitiveId::I64ModChecked, _, Some((lhs, rhs))) => {
+                        Some(crate::lir::inst::Instruction::IModChecked { lhs, rhs })
+                    }
+                    (PrimitiveId::I64ShiftLeftChecked, _, Some((value, count))) => {
+                        Some(crate::lir::inst::Instruction::IShiftLeftChecked { value, count })
+                    }
+                    (PrimitiveId::I64ShiftRightChecked, _, Some((value, count))) => {
+                        Some(crate::lir::inst::Instruction::IShiftRightChecked { value, count })
+                    }
+                    _ => None,
+                };
+                if let Some(operation) = operation {
                     let res = self.builder.append_instruction(
                         block,
-                        crate::lir::inst::Instruction::IAdd {
-                            lhs: input.values[0],
-                            rhs: input.values[1],
-                        },
-                        &[rep_id],
-                        &[LirType::I64],
-                        provenance,
-                    );
-                    let value = self.new_bundle(res.into_iter().collect(), rep_id);
-                    Ok(FlowResult::Continues { block, value })
-                } else if *primitive == PrimitiveId::I64Mul {
-                    let res = self.builder.append_instruction(
-                        block,
-                        crate::lir::inst::Instruction::IMul {
-                            lhs: input.values[0],
-                            rhs: input.values[1],
-                        },
-                        &[rep_id],
-                        &[LirType::I64],
-                        provenance,
-                    );
-                    let value = self.new_bundle(res.into_iter().collect(), rep_id);
-                    Ok(FlowResult::Continues { block, value })
-                } else if *primitive == PrimitiveId::I64Sub {
-                    let res = self.builder.append_instruction(
-                        block,
-                        crate::lir::inst::Instruction::ISub {
-                            lhs: input.values[0],
-                            rhs: input.values[1],
-                        },
-                        &[rep_id],
-                        &[LirType::I64],
-                        provenance,
-                    );
-                    let value = self.new_bundle(res.into_iter().collect(), rep_id);
-                    Ok(FlowResult::Continues { block, value })
-                } else if *primitive == PrimitiveId::I64Div {
-                    let res = self.builder.append_instruction(
-                        block,
-                        crate::lir::inst::Instruction::IDiv {
-                            lhs: input.values[0],
-                            rhs: input.values[1],
-                        },
-                        &[rep_id],
-                        &[LirType::I64],
-                        provenance,
-                    );
-                    let value = self.new_bundle(res.into_iter().collect(), rep_id);
-                    Ok(FlowResult::Continues { block, value })
-                } else if *primitive == PrimitiveId::I64Mod {
-                    let res = self.builder.append_instruction(
-                        block,
-                        crate::lir::inst::Instruction::IMod {
-                            lhs: input.values[0],
-                            rhs: input.values[1],
-                        },
-                        &[rep_id],
-                        &[LirType::I64],
-                        provenance,
-                    );
-                    let value = self.new_bundle(res.into_iter().collect(), rep_id);
-                    Ok(FlowResult::Continues { block, value })
-                } else if *primitive == PrimitiveId::I64Neg {
-                    let zero = self.builder.append_instruction(
-                        block,
-                        crate::lir::inst::Instruction::IConst { value: 0 },
-                        &[rep_id],
-                        &[LirType::I64],
-                        provenance.clone(),
-                    )[0];
-                    let res = self.builder.append_instruction(
-                        block,
-                        crate::lir::inst::Instruction::ISub {
-                            lhs: zero,
-                            rhs: input.values[0],
-                        },
+                        operation,
                         &[rep_id],
                         &[LirType::I64],
                         provenance,

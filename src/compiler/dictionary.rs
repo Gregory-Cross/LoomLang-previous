@@ -720,15 +720,15 @@ fn materialize_intrinsic_thunk(
                     return Err(DictionaryError::UnsupportedIntrinsicThunk(key.primitive));
                 };
                 let operation = match key.primitive {
-                    PrimitiveId::I64Add => Instruction::IAdd {
+                    PrimitiveId::I64Add => Instruction::IAddWrapping {
                         lhs: *lhs,
                         rhs: *rhs,
                     },
-                    PrimitiveId::I64Sub => Instruction::ISub {
+                    PrimitiveId::I64Sub => Instruction::ISubWrapping {
                         lhs: *lhs,
                         rhs: *rhs,
                     },
-                    PrimitiveId::I64Mul => Instruction::IMul {
+                    PrimitiveId::I64Mul => Instruction::IMulWrapping {
                         lhs: *lhs,
                         rhs: *rhs,
                     },
@@ -755,7 +755,7 @@ fn materialize_intrinsic_thunk(
                 )[0];
                 builder.append_instruction(
                     entry,
-                    Instruction::ISub {
+                    Instruction::ISubWrapping {
                         lhs: zero,
                         rhs: *value,
                     },

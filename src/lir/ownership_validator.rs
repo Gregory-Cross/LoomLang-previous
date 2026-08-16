@@ -4644,8 +4644,14 @@ fn register_stack_environment_results(
 
 fn instruction_failure_atomicity(operation: &Instruction) -> FailureAtomicity {
     match operation {
-        Instruction::IDiv { .. }
-        | Instruction::IMod { .. }
+        Instruction::IAddChecked { .. }
+        | Instruction::ISubChecked { .. }
+        | Instruction::IMulChecked { .. }
+        | Instruction::INegChecked { .. }
+        | Instruction::IDivChecked { .. }
+        | Instruction::IModChecked { .. }
+        | Instruction::IShiftLeftChecked { .. }
+        | Instruction::IShiftRightChecked { .. }
         | Instruction::AllocateHeapDictionary { .. }
         | Instruction::MakeEnvironment { .. } => FailureAtomicity::BeforeEffects,
         Instruction::CallStatic { .. } | Instruction::CallIndirect { .. } => {
@@ -4654,9 +4660,14 @@ fn instruction_failure_atomicity(operation: &Instruction) -> FailureAtomicity {
         Instruction::Poison { .. }
         | Instruction::ConstructSum { .. }
         | Instruction::IConst { .. }
-        | Instruction::IAdd { .. }
-        | Instruction::ISub { .. }
-        | Instruction::IMul { .. }
+        | Instruction::IAddWrapping { .. }
+        | Instruction::IAddSaturating { .. }
+        | Instruction::ISubWrapping { .. }
+        | Instruction::ISubSaturating { .. }
+        | Instruction::IMulWrapping { .. }
+        | Instruction::IMulSaturating { .. }
+        | Instruction::INegWrapping { .. }
+        | Instruction::INegSaturating { .. }
         | Instruction::ICmp { .. }
         | Instruction::Load { .. }
         | Instruction::Store { .. }
@@ -5095,11 +5106,22 @@ fn apply_instruction_ownership(
     let publish_results = match &data.operation {
         Instruction::Poison { .. }
         | Instruction::IConst { .. }
-        | Instruction::IAdd { .. }
-        | Instruction::ISub { .. }
-        | Instruction::IMul { .. }
-        | Instruction::IDiv { .. }
-        | Instruction::IMod { .. }
+        | Instruction::IAddChecked { .. }
+        | Instruction::IAddWrapping { .. }
+        | Instruction::IAddSaturating { .. }
+        | Instruction::ISubChecked { .. }
+        | Instruction::ISubWrapping { .. }
+        | Instruction::ISubSaturating { .. }
+        | Instruction::IMulChecked { .. }
+        | Instruction::IMulWrapping { .. }
+        | Instruction::IMulSaturating { .. }
+        | Instruction::INegChecked { .. }
+        | Instruction::INegWrapping { .. }
+        | Instruction::INegSaturating { .. }
+        | Instruction::IDivChecked { .. }
+        | Instruction::IModChecked { .. }
+        | Instruction::IShiftLeftChecked { .. }
+        | Instruction::IShiftRightChecked { .. }
         | Instruction::ICmp { .. }
         | Instruction::Load { .. }
         | Instruction::Store { .. }
@@ -6170,12 +6192,23 @@ pub(crate) fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
         | Instruction::EndStackDictionaryLifetime { .. }
         | Instruction::EndStackEnvironmentLifetime { .. } => Vec::new(),
         Instruction::ConstructSum { payload, .. } => payload.to_vec(),
-        Instruction::IAdd { lhs, rhs }
-        | Instruction::ISub { lhs, rhs }
-        | Instruction::IMul { lhs, rhs }
-        | Instruction::IDiv { lhs, rhs }
-        | Instruction::IMod { lhs, rhs }
+        Instruction::IAddChecked { lhs, rhs }
+        | Instruction::IAddWrapping { lhs, rhs }
+        | Instruction::IAddSaturating { lhs, rhs }
+        | Instruction::ISubChecked { lhs, rhs }
+        | Instruction::ISubWrapping { lhs, rhs }
+        | Instruction::ISubSaturating { lhs, rhs }
+        | Instruction::IMulChecked { lhs, rhs }
+        | Instruction::IMulWrapping { lhs, rhs }
+        | Instruction::IMulSaturating { lhs, rhs }
+        | Instruction::IDivChecked { lhs, rhs }
+        | Instruction::IModChecked { lhs, rhs }
         | Instruction::ICmp { lhs, rhs, .. } => vec![*lhs, *rhs],
+        Instruction::INegChecked { value }
+        | Instruction::INegWrapping { value }
+        | Instruction::INegSaturating { value } => vec![*value],
+        Instruction::IShiftLeftChecked { value, count }
+        | Instruction::IShiftRightChecked { value, count } => vec![*value, *count],
         Instruction::Load { address, .. } => vec![*address],
         Instruction::Store { address, value, .. } => vec![*address, *value],
         Instruction::CallStatic { args, .. } => args.to_vec(),
@@ -8509,19 +8542,64 @@ mod tests {
         let signature = crate::lir::ids::AbiSignatureId::from_u32(0);
 
         assert_eq!(
-            instruction_failure_atomicity(&Instruction::IDiv {
+            instruction_failure_atomicity(&Instruction::IDivChecked {
                 lhs: value,
                 rhs: value,
             }),
             FailureAtomicity::BeforeEffects
         );
         assert_eq!(
-            instruction_failure_atomicity(&Instruction::IMod {
+            instruction_failure_atomicity(&Instruction::IModChecked {
                 lhs: value,
                 rhs: value,
             }),
             FailureAtomicity::BeforeEffects
         );
+        for instruction in [
+            Instruction::IAddChecked {
+                lhs: value,
+                rhs: value,
+            },
+            Instruction::ISubChecked {
+                lhs: value,
+                rhs: value,
+            },
+            Instruction::IMulChecked {
+                lhs: value,
+                rhs: value,
+            },
+            Instruction::INegChecked { value },
+            Instruction::IShiftLeftChecked {
+                value,
+                count: value,
+            },
+            Instruction::IShiftRightChecked {
+                value,
+                count: value,
+            },
+        ] {
+            assert_eq!(
+                instruction_failure_atomicity(&instruction),
+                FailureAtomicity::BeforeEffects
+            );
+        }
+        for instruction in [
+            Instruction::IAddWrapping {
+                lhs: value,
+                rhs: value,
+            },
+            Instruction::IAddSaturating {
+                lhs: value,
+                rhs: value,
+            },
+            Instruction::INegWrapping { value },
+            Instruction::INegSaturating { value },
+        ] {
+            assert_eq!(
+                instruction_failure_atomicity(&instruction),
+                FailureAtomicity::Infallible
+            );
+        }
         assert_eq!(
             instruction_failure_atomicity(&Instruction::AllocateHeapDictionary {
                 schema: crate::pcg::ids::DictionarySchemaId::from_u32(0),
@@ -8552,7 +8630,7 @@ mod tests {
             FailureAtomicity::AfterConsumedCallArguments
         );
         assert_eq!(
-            instruction_failure_atomicity(&Instruction::IAdd {
+            instruction_failure_atomicity(&Instruction::IAddWrapping {
                 lhs: value,
                 rhs: value,
             }),
@@ -8580,7 +8658,7 @@ mod tests {
         )[0];
         builder.append_instruction(
             block,
-            Instruction::IDiv {
+            Instruction::IDivChecked {
                 lhs: trivial,
                 rhs: trivial,
             },
@@ -8757,7 +8835,7 @@ mod tests {
             Some(LirOwnershipContractError::InfallibleInstructionHasFailureSite { .. })
         ));
 
-        function.instructions[instruction].operation = Instruction::IDiv {
+        function.instructions[instruction].operation = Instruction::IDivChecked {
             lhs: ValueId::from_u32(0),
             rhs: ValueId::from_u32(0),
         };
@@ -8820,7 +8898,7 @@ mod tests {
         )[0];
         builder.append_instruction(
             block,
-            Instruction::IDiv {
+            Instruction::IDivChecked {
                 lhs: value,
                 rhs: value,
             },

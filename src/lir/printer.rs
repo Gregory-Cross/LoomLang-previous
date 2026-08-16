@@ -104,21 +104,64 @@ impl LirPrinter {
                                     .join(", ")
                             ),
                             Instruction::IConst { value } => format!("iconst {}", value),
-                            Instruction::IAdd { lhs, rhs } => {
-                                format!("iadd %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
+                            Instruction::IAddChecked { lhs, rhs } => {
+                                format!("iadd.checked %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
                             }
-                            Instruction::ISub { lhs, rhs } => {
-                                format!("isub %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
+                            Instruction::IAddWrapping { lhs, rhs } => {
+                                format!("iadd.wrapping %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
                             }
-                            Instruction::IMul { lhs, rhs } => {
-                                format!("imul %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
+                            Instruction::IAddSaturating { lhs, rhs } => format!(
+                                "iadd.saturating %val{}, %val{}",
+                                lhs.as_u32(),
+                                rhs.as_u32()
+                            ),
+                            Instruction::ISubChecked { lhs, rhs } => {
+                                format!("isub.checked %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
                             }
-                            Instruction::IDiv { lhs, rhs } => {
-                                format!("idiv %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
+                            Instruction::ISubWrapping { lhs, rhs } => {
+                                format!("isub.wrapping %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
                             }
-                            Instruction::IMod { lhs, rhs } => {
-                                format!("imod %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
+                            Instruction::ISubSaturating { lhs, rhs } => format!(
+                                "isub.saturating %val{}, %val{}",
+                                lhs.as_u32(),
+                                rhs.as_u32()
+                            ),
+                            Instruction::IMulChecked { lhs, rhs } => {
+                                format!("imul.checked %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
                             }
+                            Instruction::IMulWrapping { lhs, rhs } => {
+                                format!("imul.wrapping %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
+                            }
+                            Instruction::IMulSaturating { lhs, rhs } => format!(
+                                "imul.saturating %val{}, %val{}",
+                                lhs.as_u32(),
+                                rhs.as_u32()
+                            ),
+                            Instruction::INegChecked { value } => {
+                                format!("ineg.checked %val{}", value.as_u32())
+                            }
+                            Instruction::INegWrapping { value } => {
+                                format!("ineg.wrapping %val{}", value.as_u32())
+                            }
+                            Instruction::INegSaturating { value } => {
+                                format!("ineg.saturating %val{}", value.as_u32())
+                            }
+                            Instruction::IDivChecked { lhs, rhs } => {
+                                format!("idiv.checked %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
+                            }
+                            Instruction::IModChecked { lhs, rhs } => {
+                                format!("imod.checked %val{}, %val{}", lhs.as_u32(), rhs.as_u32())
+                            }
+                            Instruction::IShiftLeftChecked { value, count } => format!(
+                                "ishl.checked %val{}, %val{}",
+                                value.as_u32(),
+                                count.as_u32()
+                            ),
+                            Instruction::IShiftRightChecked { value, count } => format!(
+                                "ishr.checked %val{}, %val{}",
+                                value.as_u32(),
+                                count.as_u32()
+                            ),
 
                             Instruction::ICmp { cond, lhs, rhs } => format!(
                                 "icmp {:?} %val{}, %val{}",

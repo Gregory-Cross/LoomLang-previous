@@ -1944,8 +1944,8 @@ fn validate_exact_width_backend_arithmetic(
         )
     };
     for (_, instruction) in function.instructions.iter() {
-        if let BackendInstruction::IAdd { lhs, rhs } | BackendInstruction::IMul { lhs, rhs } =
-            &instruction.operation
+        if let BackendInstruction::IAddWrapping { lhs, rhs }
+        | BackendInstruction::IMulWrapping { lhs, rhs } = &instruction.operation
         {
             if !is_i64(*lhs)
                 || !is_i64(*rhs)
@@ -2017,11 +2017,11 @@ fn backend_unit_dependency_depth(
             | BackendInstruction::FunctionRef { .. }
             | BackendInstruction::StaticDictionaryRef { .. }
             | BackendInstruction::ImmortalStaticEnvironment { .. } => Some(0),
-            BackendInstruction::IAdd { lhs, rhs }
-            | BackendInstruction::ISub { lhs, rhs }
-            | BackendInstruction::IMul { lhs, rhs }
-            | BackendInstruction::IDiv { lhs, rhs }
-            | BackendInstruction::IMod { lhs, rhs }
+            BackendInstruction::IAddWrapping { lhs, rhs }
+            | BackendInstruction::ISubWrapping { lhs, rhs }
+            | BackendInstruction::IMulWrapping { lhs, rhs }
+            | BackendInstruction::IDivChecked { lhs, rhs }
+            | BackendInstruction::IModChecked { lhs, rhs }
             | BackendInstruction::ICmp { lhs, rhs, .. } => binary(*lhs, *rhs, memo, visiting),
             BackendInstruction::BorrowProjection { value }
             | BackendInstruction::Retain { value }

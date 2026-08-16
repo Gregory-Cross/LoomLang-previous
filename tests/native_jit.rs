@@ -1331,7 +1331,7 @@ fn lower_borrowed_callable_joins() -> (
         )[0];
         let quotient = builder.append_instruction(
             entry,
-            Instruction::IDiv {
+            Instruction::IDivChecked {
                 lhs: numerator,
                 rhs: zero,
             },
@@ -1533,7 +1533,7 @@ fn lower_borrowed_callable_joins() -> (
         )[0];
         let next = builder.append_instruction(
             body,
-            Instruction::ISub {
+            Instruction::ISubWrapping {
                 lhs: body_count,
                 rhs: one,
             },
@@ -4052,7 +4052,7 @@ fn jit_large_cleanup_pad_releases_eight_dynamic_operands_in_order() {
         .instructions
         .iter()
         .find_map(|(instruction, data)| {
-            matches!(data.operation, BackendInstruction::IDiv { .. }).then_some(instruction)
+            matches!(data.operation, BackendInstruction::IDivChecked { .. }).then_some(instruction)
         })
         .unwrap();
     let binding = legal.functions[cleanup]
@@ -4397,7 +4397,7 @@ fn ownership_legalizer_rejects_unplanned_edge_retain_and_preserves_block_wide_re
     let function = &mut legal.functions[function_id];
     let (divide_instruction, _) = append_backend_instruction(
         function,
-        BackendInstruction::IDiv {
+        BackendInstruction::IDivChecked {
             lhs: scalar,
             rhs: zero,
         },
@@ -4638,7 +4638,10 @@ fn jit_propagates_trap_status_through_call_static() {
         .iter()
         .find(|(_, function)| {
             function.instructions.iter().any(|(_, instruction)| {
-                matches!(instruction.operation, BackendInstruction::IDiv { .. })
+                matches!(
+                    instruction.operation,
+                    BackendInstruction::IDivChecked { .. }
+                )
             })
         })
         .map(|(function, _)| function)
@@ -4719,7 +4722,7 @@ fn jit_propagates_trap_status_through_recursive_call_static() {
         append_backend_instruction(function, BackendInstruction::IConst { value: 0 }, counter);
     let (divide_inst, divided) = append_backend_instruction(
         function,
-        BackendInstruction::IDiv {
+        BackendInstruction::IDivChecked {
             lhs: base_one,
             rhs: base_zero,
         },
@@ -4729,7 +4732,7 @@ fn jit_propagates_trap_status_through_recursive_call_static() {
         append_backend_instruction(function, BackendInstruction::IConst { value: 1 }, counter);
     let (decrement_inst, decremented) = append_backend_instruction(
         function,
-        BackendInstruction::ISub {
+        BackendInstruction::ISubWrapping {
             lhs: counter,
             rhs: step_one,
         },
@@ -6652,7 +6655,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
         )[0];
         let result = builder.append_instruction(
             entry,
-            Instruction::IDiv {
+            Instruction::IDivChecked {
                 lhs: one,
                 rhs: denominator,
             },
@@ -7619,8 +7622,8 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
             provenance.clone(),
         );
         let operation = match operation {
-            PrimitiveId::I64Add => Instruction::IAdd { lhs, rhs },
-            PrimitiveId::I64Mul => Instruction::IMul { lhs, rhs },
+            PrimitiveId::I64Add => Instruction::IAddWrapping { lhs, rhs },
+            PrimitiveId::I64Mul => Instruction::IMulWrapping { lhs, rhs },
             _ => unreachable!(),
         };
         let result = builder.append_instruction(

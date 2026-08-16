@@ -53,8 +53,8 @@ block0(%val0, %val1):
     %val2 = load_capture %val0, 1
     %val3 = load_capture %val2, 2
     %val4 = load_capture %val0, 2
-    %val5 = imul %val4, %val1
-    %val6 = iadd %val3, %val5
+    %val5 = imul.checked %val4, %val1
+    %val6 = iadd.checked %val3, %val5
     return %val6
 
 }

@@ -439,14 +439,22 @@ fn backend_instruction_statuses(
     operation: &BackendInstruction,
 ) -> Option<Box<[BackendStatusIdentity]>> {
     let statuses: &[BackendStatusIdentity] = match operation {
-        BackendInstruction::IDiv { .. } => &[
+        BackendInstruction::IAddChecked { .. }
+        | BackendInstruction::ISubChecked { .. }
+        | BackendInstruction::IMulChecked { .. }
+        | BackendInstruction::INegChecked { .. } => &[BackendStatusIdentity::IntegerOverflow],
+        BackendInstruction::IDivChecked { .. } => &[
             BackendStatusIdentity::IntegerDivisionByZero,
-            BackendStatusIdentity::SignedDivisionOverflow,
+            BackendStatusIdentity::IntegerOverflow,
         ],
         // Loom's exact signed remainder contract defines MIN % -1 as zero.
         // Native lowering guards the hardware operation and materializes that
         // value without publishing a recoverable overflow exit.
-        BackendInstruction::IMod { .. } => &[BackendStatusIdentity::IntegerDivisionByZero],
+        BackendInstruction::IModChecked { .. } => &[BackendStatusIdentity::IntegerDivisionByZero],
+        BackendInstruction::IShiftLeftChecked { .. }
+        | BackendInstruction::IShiftRightChecked { .. } => {
+            &[BackendStatusIdentity::InvalidEncodingOrConversion]
+        }
         BackendInstruction::CallStatic { .. } | BackendInstruction::CallIndirect { .. } => {
             &[BackendStatusIdentity::CallReturnedStatus]
         }
@@ -1720,8 +1728,8 @@ fn transfer_consumed_backend_call_arguments(
 pub(crate) fn backend_instruction_can_fail_for_report(operation: &BackendInstruction) -> bool {
     matches!(
         operation,
-        BackendInstruction::IDiv { .. }
-            | BackendInstruction::IMod { .. }
+        BackendInstruction::IDivChecked { .. }
+            | BackendInstruction::IModChecked { .. }
             | BackendInstruction::CallStatic { .. }
             | BackendInstruction::CallIndirect { .. }
             | BackendInstruction::AllocateEnvironment { .. }
@@ -1991,42 +1999,127 @@ fn translate_instruction(
         Instruction::IConst { value } => {
             direct(BackendInstruction::IConst { value: *value }, output, maps)?
         }
-        Instruction::IAdd { lhs, rhs } => direct(
-            BackendInstruction::IAdd {
+        Instruction::IAddChecked { lhs, rhs } => direct(
+            BackendInstruction::IAddChecked {
                 lhs: get(*lhs, maps)?,
                 rhs: get(*rhs, maps)?,
             },
             output,
             maps,
         )?,
-        Instruction::ISub { lhs, rhs } => direct(
-            BackendInstruction::ISub {
+        Instruction::IAddWrapping { lhs, rhs } => direct(
+            BackendInstruction::IAddWrapping {
                 lhs: get(*lhs, maps)?,
                 rhs: get(*rhs, maps)?,
             },
             output,
             maps,
         )?,
-        Instruction::IMul { lhs, rhs } => direct(
-            BackendInstruction::IMul {
+        Instruction::IAddSaturating { lhs, rhs } => direct(
+            BackendInstruction::IAddSaturating {
                 lhs: get(*lhs, maps)?,
                 rhs: get(*rhs, maps)?,
             },
             output,
             maps,
         )?,
-        Instruction::IDiv { lhs, rhs } => direct(
-            BackendInstruction::IDiv {
+        Instruction::ISubChecked { lhs, rhs } => direct(
+            BackendInstruction::ISubChecked {
                 lhs: get(*lhs, maps)?,
                 rhs: get(*rhs, maps)?,
             },
             output,
             maps,
         )?,
-        Instruction::IMod { lhs, rhs } => direct(
-            BackendInstruction::IMod {
+        Instruction::ISubWrapping { lhs, rhs } => direct(
+            BackendInstruction::ISubWrapping {
                 lhs: get(*lhs, maps)?,
                 rhs: get(*rhs, maps)?,
+            },
+            output,
+            maps,
+        )?,
+        Instruction::ISubSaturating { lhs, rhs } => direct(
+            BackendInstruction::ISubSaturating {
+                lhs: get(*lhs, maps)?,
+                rhs: get(*rhs, maps)?,
+            },
+            output,
+            maps,
+        )?,
+        Instruction::IMulChecked { lhs, rhs } => direct(
+            BackendInstruction::IMulChecked {
+                lhs: get(*lhs, maps)?,
+                rhs: get(*rhs, maps)?,
+            },
+            output,
+            maps,
+        )?,
+        Instruction::IMulWrapping { lhs, rhs } => direct(
+            BackendInstruction::IMulWrapping {
+                lhs: get(*lhs, maps)?,
+                rhs: get(*rhs, maps)?,
+            },
+            output,
+            maps,
+        )?,
+        Instruction::IMulSaturating { lhs, rhs } => direct(
+            BackendInstruction::IMulSaturating {
+                lhs: get(*lhs, maps)?,
+                rhs: get(*rhs, maps)?,
+            },
+            output,
+            maps,
+        )?,
+        Instruction::INegChecked { value } => direct(
+            BackendInstruction::INegChecked {
+                value: get(*value, maps)?,
+            },
+            output,
+            maps,
+        )?,
+        Instruction::INegWrapping { value } => direct(
+            BackendInstruction::INegWrapping {
+                value: get(*value, maps)?,
+            },
+            output,
+            maps,
+        )?,
+        Instruction::INegSaturating { value } => direct(
+            BackendInstruction::INegSaturating {
+                value: get(*value, maps)?,
+            },
+            output,
+            maps,
+        )?,
+        Instruction::IDivChecked { lhs, rhs } => direct(
+            BackendInstruction::IDivChecked {
+                lhs: get(*lhs, maps)?,
+                rhs: get(*rhs, maps)?,
+            },
+            output,
+            maps,
+        )?,
+        Instruction::IModChecked { lhs, rhs } => direct(
+            BackendInstruction::IModChecked {
+                lhs: get(*lhs, maps)?,
+                rhs: get(*rhs, maps)?,
+            },
+            output,
+            maps,
+        )?,
+        Instruction::IShiftLeftChecked { value, count } => direct(
+            BackendInstruction::IShiftLeftChecked {
+                value: get(*value, maps)?,
+                count: get(*count, maps)?,
+            },
+            output,
+            maps,
+        )?,
+        Instruction::IShiftRightChecked { value, count } => direct(
+            BackendInstruction::IShiftRightChecked {
+                value: get(*value, maps)?,
+                count: get(*count, maps)?,
             },
             output,
             maps,
@@ -3340,7 +3433,7 @@ mod p8a2a_status_tests {
 
     #[test]
     fn remainder_reports_only_division_by_zero() {
-        let statuses = backend_instruction_statuses(&BackendInstruction::IMod {
+        let statuses = backend_instruction_statuses(&BackendInstruction::IModChecked {
             lhs: value(0),
             rhs: value(1),
         })
