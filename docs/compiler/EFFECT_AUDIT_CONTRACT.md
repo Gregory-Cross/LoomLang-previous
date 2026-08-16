@@ -1,0 +1,106 @@
+# Effect Audit Contract
+
+Status: Wave 1 implementation contract derived from Loom target v0.3.2 and roadmap v0.2.2.
+
+## Boundary
+
+`EffectAudit` consumes `CallableMaterializedMonoCatProgram` and atomically
+publishes sealed `EffectAuditedMonoCatProgram`. It derives operational facts over
+the complete authoritative callable topology. Later phases consume these facts;
+they do not recompute purity, failure, or resource behavior ad hoc.
+
+## Three independent authorities
+
+```text
+SemanticEffectSignature {
+    ordered user-observable effect events
+}
+
+FailureAndTotalitySignature {
+    totality: ProvenTotal
+            | TotalUnderPrecondition(PropositionIdentity)
+            | StatusPartial(FailureSignatureIdentity)
+            | GeneralRecursive
+            | Unknown
+    ordered recoverable failure cases
+}
+
+ResourceObservationSummary {
+    ordered allocation/failure observations
+    publication and rollback boundaries
+    resource-limit exposure
+    observable finalizer/external lifetime behavior
+    allocation-neutrality and destruction-order facts
+}
+```
+
+These records remain separately addressable and fingerprinted. A combined
+comparison is allowed; a vague `pure` bit or numeric score is not authoritative.
+
+Ordinary retain/release timing and compiler cleanup bookkeeping are not semantic
+effects. Checked arithmetic failure belongs to failure/totality. Observable
+allocation failure and lifetime behavior belong to resource observation.
+
+## First-profile primitive facts
+
+The audit consumes `CheckedDefaultExplicitIntegerFamiliesV2` identities.
+Checked arithmetic is `StatusPartial`; wrapping arithmetic is total; saturating
+arithmetic has its own total semantics. Division/remainder and shifts retain
+their exact ordered failure cases. No wrapping algebraic evidence may authorize
+checked arithmetic.
+
+I/O primitives produce ordered semantic effects. Allocation normally has no
+semantic effect but records resource observation and observable failure.
+Fatal representation violations are witnessed fatal terminals, not recoverable
+failure cases.
+
+## Derivation
+
+The audit visits reachable nodes and call edges deterministically. Sequential
+composition concatenates ordered observations. Branches preserve decision
+regions and join compatible summaries without leaking branch-local facts.
+Loops and recursive SCCs use a monotone finite summary calculation; unresolved
+termination remains `GeneralRecursive` or `Unknown`, never `ProvenTotal` by
+default.
+
+Direct and recursive calls use the target definition summary. Closed indirect
+calls use a conservative join over candidates. Open indirect protocols must
+carry declared conservative effect/failure/resource bounds and every admitted
+candidate must conform.
+
+Strict evaluation, failure, publication, cleanup, and I/O order is preserved.
+Hidden-environment observations are recorded without exposing physical layout.
+
+## Reference-oracle exhaustion
+
+Interpreter step and call-depth ceilings are oracle controls, not Loom program
+failure cases. `InterpreterStepLimitExceeded` and
+`InterpreterCallDepthLimitExceeded` mean the oracle declined to continue. They
+must never enter `FailureAndTotalitySignature`, `LoomStatus`, optimizer semantic
+facts, or native differential expected results unless a future language profile
+separately specifies execution limits.
+
+## Refinement authority
+
+Only a witnessed proposition/test operation creates branch refinement. An
+ordinary `Bool` result creates no proposition. Refinements are bound to exact
+decision regions and immutable value identities and cannot escape to siblings or
+parents.
+
+## Required diagnostics and tests
+
+Reject pure claims over I/O/mutation, total claims over checked operations,
+reordered failures or I/O, allocation-neutral claims over allocation,
+retain/release promoted to effects without profile authority, illegal joins,
+ordinary Boolean proposition fabrication, candidate-contract mismatch, and
+interpreter-limit contamination.
+
+Crucibles include pure scalar calls, checked failure, allocation, ordered
+effectful fanout, branch-local refinement, recursive unknown totality, and
+indirect-call conservative summaries.
+
+## Exit gate
+
+Every reachable definition and executable node has exact, independently
+reconstructible effect, failure/totality, and resource records. Reports are
+deterministic and no physical representation choice has occurred.

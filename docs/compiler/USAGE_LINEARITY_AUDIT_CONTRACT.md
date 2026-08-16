@@ -1,0 +1,95 @@
+# Usage and Linearity Audit Contract
+
+Status: Wave 1 implementation contract derived from Loom target v0.3.2 and roadmap v0.2.2.
+
+## Boundary
+
+`UsageLinearityAudit` consumes `EffectAuditedMonoCatProgram` and publishes sealed
+`UsageAuditedMonoCatProgram`, the final target-independent operational authority.
+It emits semantic obligations only. Retain, release, cleanup blocks, storage,
+and ABI ownership belong to later physical planning.
+
+## Capability lattice
+
+`UsageCapability { duplicable: bool, discardable: bool }` yields unrestricted,
+affine, relevant, or linear behavior. Capabilities derive from semantic models,
+finite AVS structure, and callable protocols—not pointer shape, RC handles, Rust
+traits, or machine copyability.
+
+Finite products/coproducts use componentwise conjunction. Callable fields use
+their `CallableUsageContract`; domain/codomain alone is insufficient. Wave 1
+freezes recursive capability equation syntax, guardedness/variance,
+monotonicity, and rejection. It does not claim the Wave-3 greatest-fixed-point
+solver is implemented.
+
+## Obligations and operations
+
+Stable `UsageObligation` records identify value, capability, creation site,
+authorized consumers, and required discharge paths. Supported semantic actions
+are consume, borrow, promote, duplicate, and discard. A no-op sink is not a
+consumer. Physical RC traffic cannot create duplication/discard authority.
+
+Every normal and recoverable reachable terminal must satisfy its obligations.
+Relevant/linear bypass requires a sealed witnessed fatal/unreachable terminal;
+caller-constructible bare `Unreachable` is rejected.
+
+## Borrow provenance
+
+```text
+BorrowRootExpr =
+    Concrete(BorrowRootId)
+  | Static(StableDeclarationKey)
+  | Phi(ordered predecessor -> BorrowRootExpr)
+```
+
+Every borrow stores the ultimate lifetime-owning root plus exact semantic
+projection path. Nested projection extends the path and never substitutes an
+unboxed intermediate container as root. Differing-root joins preserve a
+predecessor-sensitive `Phi`, promote to independent ownership, remain inside the
+branch, or fail closed. They never select one incoming root silently.
+
+## Calls, captures, and loops
+
+Call validation consumes `CallableUsageContract`. The complete argument vector
+is validated atomically: one semantic obligation cannot be both consumed and
+borrowed at the same call. Multiple borrowed results from the same source retain
+the same root and region.
+
+Capture capability may only restrict its protocol. Affine/linear captures make
+the value nonduplicable as required. Dictionary method escape is validated, but
+the dynamic dictionary reachability firewall remains in force: source-reachable
+allocation/publication/lifecycle fails closed until its full execution contract
+exists.
+
+Tail iteration emits `LoopBackedgeUsagePlan` with current obligations,
+next-iteration obligations, borrows, promotions, transfers, and required
+discharges. Preparation is nonpublishing; commit is parallel and atomic. No old
+and new owner may be simultaneously authoritative. Physical
+`LoopBackedgeOwnershipPlan` is derived only after target/representation choice.
+
+## Structural regions
+
+Branch and case refinements, obligations, and borrow facts are region-scoped.
+Joins validate all incoming paths. Arm-entry consuming-pattern transfer is one
+atomic semantic boundary; a failed arm preparation publishes no partial
+ownership. Evaluation order remains the order audited by `EffectAudit`.
+
+## Required diagnostics and tests
+
+Reject duplicate affine/linear use, abandoned relevant/linear values, fake
+sinks, use-after-consume, unauthorized discard, borrow escape, incompatible or
+unrepresented borrow joins, partial loop transfer, RC-copy-as-duplication,
+wrong ultimate root, callable/capture mismatch, invalid terminal witnesses, and
+dynamic dictionary lifecycle reachability.
+
+Crucibles cover captured managed closures, affine callable duplication,
+relevant/linear branch omission, same/different-root joins, nested borrow roots,
+loop rotation, checked-failure cleanup paths, and protocol-constrained indirect
+calls.
+
+## Exit gate
+
+All current managed closure, dictionary, vector, and sum paths carry semantic
+usage proofs; finite nonrecursive AVS derivation is complete; recursive authority
+is honestly deferred; and every emitted obligation can be traced into later LIR
+ownership validation without being erased or fabricated.
