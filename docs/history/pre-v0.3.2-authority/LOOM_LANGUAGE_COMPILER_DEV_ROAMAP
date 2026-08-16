@@ -1,0 +1,1409 @@
+# Loom Language and Compiler Development Roadmap
+
+**Version:** 0.1  
+**Date:** 2026-08-15  
+**Status:** Proposed execution plan  
+**Governing specification:** `LOOM_LANGUAGE_COMPILER_TARGET_SPEC_v0.2.md`  
+**Scope:** Loom language, semantic kernel/compiler bridge, standard library, runtime, validated LIR, JIT, AOT, and conformance  
+**Explicitly excluded:** MAE, SRE, LoomLab, and their V2 authority/promotion programs
+
+---
+
+## 0. Purpose
+
+This roadmap converts the target specification into a sequence of independently reviewable development packages. It is a dependency plan, not a date estimate.
+
+The governing rule is:
+
+```text
+semantic contract
+    -> executable sub-specification
+    -> negative and positive tests
+    -> implementation
+    -> end-to-end vertical
+    -> conformance evidence
+```
+
+Recovered source is used as evidence and implementation material only after the current semantic, typestate, ownership, and status boundaries are fixed. No historical file becomes authoritative merely because it once compiled.
+
+### 0.1 Audited baseline to verify before work
+
+SPEC-R0 identified these authorities at the time of audit:
+
+```text
+Current compiler implementation:
+    C:\Users\gregg\Loom-release-repair
+    audited HEAD: 69f15d6
+
+Current semantic-kernel implementation:
+    C:\Users\gregg\Loom-semantic
+    audited HEAD: 79548b4
+
+Publication snapshot:
+    C:\Users\gregg\Loom-public-export
+    audited HEAD: 953b7c5
+
+Historical recovery worktree:
+    C:\Users\gregg\Loom-historical-recovery
+
+Exact recovered source reservoir:
+    C:\Users\gregg\Bertram-R0\extracted
+```
+
+Codex MUST re-check every HEAD, dirty working tree, branch, and worktree relationship before the first write. These audit hashes are evidence, not a command to overwrite later work.
+
+### 0.2 Program success condition
+
+The core redevelopment succeeds when Loom can demonstrate one coherent source-to-native path in which:
+
+- source modules link deterministically;
+- generic value spaces specialize exactly;
+- a user-defined Algebraic Value Space (AVS) constructs and matches through categorical `Case`;
+- closures, effects, usage obligations, and loop backedges pass mandatory semantic audits;
+- `Vector<A>` supports source-visible construction, consuming map, and generic fold;
+- represented values receive exact ownership and cleanup plans;
+- validated LIR agrees with the reference interpreter and native JIT;
+- all unsupported features fail closed with accurate diagnostics;
+- public claims are generated from a commit-pinned conformance manifest.
+
+MAE, SRE, and LoomLab may later consume this substrate. They are not dependencies of its correctness.
+
+---
+
+# Part I — Program Governance
+
+## 1. Establish one integration authority
+
+### ROADMAP-GOV-001 — Read-only Git/worktree census
+
+Before any merge or implementation, Codex performs a read-only census of every Loom folder and records:
+
+- absolute path;
+- whether it is a repository or linked worktree;
+- common Git directory;
+- current branch;
+- exact HEAD;
+- upstream/tracking branch;
+- dirty/untracked state;
+- reachable tags;
+- commits unique to that line;
+- merge-base relationships;
+- intended role inferred from evidence;
+- whether the folder contains generated/recovery evidence that must remain isolated.
+
+**Deliverable:** `LOOM_WORKTREE_AUTHORITY_CENSUS.md`
+
+**Gate:** No write begins until one integration line is named and every pre-existing dirty file is accounted for.
+
+### ROADMAP-GOV-002 — One writable integration worktree
+
+Create or designate one writable integration worktree for this program. All other worktrees are read-only evidence or comparison sources unless a task explicitly says otherwise.
+
+The integration line SHOULD begin from the strongest current compiler implementation, then import the semantic-kernel crate/history through reviewed commits or ports. Do not flatten all branches into one indiscriminate merge.
+
+A practical branch/worktree naming scheme is:
+
+```text
+branch:
+    codex/language-compiler-v0.2
+
+worktree:
+    C:\Users\gregg\Loom-language-compiler-v02
+```
+
+The exact name is not normative. The one-authority rule is.
+
+### ROADMAP-GOV-003 — Recovery-source quarantine
+
+`Bertram-R0\extracted` and historical staging/evidence directories remain immutable.
+
+When historical code is reused:
+
+1. identify the exact source path and generation;
+2. state the current target requirements it is intended to satisfy;
+3. extract tests, fixtures, semantics, and algorithms first;
+4. port through current APIs rather than copying obsolete infrastructure wholesale;
+5. record the disposition in a recovery ledger;
+6. preserve provenance in the commit message and review report.
+
+**Deliverable:** `HISTORICAL_SOURCE_PORT_LEDGER.tsv`
+
+Suggested columns:
+
+```text
+historical_path
+historical_generation
+target_path
+target_requirements
+reuse_kind
+changes_required
+tests_recovered
+architectural_rejections
+commit
+```
+
+### ROADMAP-GOV-004 — Atomic development packages
+
+Each package in this roadmap receives:
+
+- a bounded sub-specification or specification amendment;
+- a package branch or atomic commit series;
+- focused compile-fail and positive tests;
+- architecture guards;
+- a conformance report;
+- no unrelated cleanup.
+
+A package is incomplete if its code works but its mandatory successor typestate can still be bypassed.
+
+### ROADMAP-GOV-005 — Status vocabulary
+
+Every roadmap item is classified only as:
+
+```text
+NOT_STARTED
+SPEC_IN_REVIEW
+TESTS_RED
+IMPLEMENTATION_IN_PROGRESS
+VERTICAL_PASSING
+CONFORMANCE_COMPLETE
+BLOCKED_BY_DECISION
+DEFERRED
+SUPERSEDED
+```
+
+“Implemented” means `CONFORMANCE_COMPLETE`, not “a source file exists.”
+
+---
+
+## 2. Cross-cutting engineering rules
+
+### 2.1 Authority-first development
+
+When current code, v0.2 target requirements, and recovered behavior differ:
+
+1. preserve the Semantic Charter/Semantic Kernel boundary;
+2. preserve stronger current typestate, ownership, and status guarantees;
+3. determine whether the recovered behavior is still desired;
+4. update the sub-spec before adapting implementation;
+5. never silently weaken a current invariant to make old code fit.
+
+### 2.2 No pass-through proof states
+
+A phase receives a distinct output typestate only when it:
+
+- performs a real transformation or complete validation;
+- owns a closed invariant set;
+- has focused rejection tests;
+- is required by downstream public constructors;
+- cannot be bypassed through an alternate public API.
+
+This rule applies especially to `CallableMaterialization`, `EffectAudit`, and `UsageLinearityAudit`.
+
+### 2.3 Validator-first extension
+
+Before adding a new represented operation or LIR instruction, define:
+
+- semantic signature;
+- effect/failure behavior;
+- usage obligations;
+- ownership transfer;
+- validator rules;
+- reference-interpreter semantics;
+- JIT lowering;
+- negative malformed-artifact tests.
+
+Backend implementation without validator/interpreter coverage is not accepted.
+
+### 2.4 Fail-closed verticals
+
+Every vertical includes tests for:
+
+- unresolved semantic parameters;
+- ambiguous model selection;
+- unsupported representation;
+- malformed constructor path/tag map;
+- missing effect or usage evidence;
+- ownership mismatch;
+- forced allocation/status failure;
+- invalid LIR topology;
+- attempt to bypass the canonical pipeline.
+
+### 2.5 Correctness before optimization
+
+Do not add nursery allocation, backend body sharing, new fusion, or layout heuristics while the corresponding non-optimized vertical is incomplete.
+
+The baseline must remain available as candidate zero and pass all validators independently.
+
+### 2.6 Reference interpreter as an expansion gate
+
+Before Wave 2 begins, the dense-memory LIR interpreter must execute every operation currently advertised by the native JIT or explicitly report unsupported operations. Every new LIR operation is added to the interpreter before native differential tests are considered complete.
+
+---
+
+# Part II — Dependency Graph
+
+## 3. Program waves
+
+```text
+WAVE 0 — Authority, census, baseline, conformance harness
+    |
+    v
+WAVE 1 — Semantic Audit Triad
+    CallableMaterialization
+    EffectAudit
+    UsageLinearityAudit
+    |
+    v
+WAVE 2A — Generic substitution + Vector fold
+    |
+    v
+WAVE 2B — Finite AVSs + constructor patterns + public vertical
+    |
+    +--------------------> CORE PUBLIC-PREVIEW GATE
+    |
+    v
+WAVE 3 — Recursive AVSs + stack-safe destruction + core stdlib
+    |
+    v
+WAVE 4 — MasterGraph compiler bridge + controlled Lean import
+    |
+    v
+WAVE 5 — Managed String + exact Rational + versioned runtime/FFI
+    |
+    v
+WAVE 6 — AOT from BackendLegalLirModule
+    |
+    v
+WAVE 7 — Continued-fraction Real + optional physical optimizations
+```
+
+### 3.1 Parallelism policy
+
+Limited parallel work is safe only where interfaces are already frozen.
+
+Safe examples:
+
+- Wave 1 contract writing can be divided among three reviewers, but the artifact chain and shared semantic tables must be jointly reconciled before implementation.
+- String and Rational design can proceed during recursive-AVS work after the runtime/usage contracts are stable.
+- AOT design/prototyping can begin after Wave 1 and backend-legal LIR stability, provided it does not divert the Wave 2 public-language critical path. The conforming AOT profile lands only after the versioned runtime/FFI surface.
+
+Unsafe examples:
+
+- implementing AVS patterns before the usage modes are specified;
+- implementing recursive storage before structural capability derivation and drop obligations are fixed;
+- integrating Lean directly into the compiler before the MasterGraph bridge contract exists;
+- allowing SRE or historical Pathfinder logic to choose ordinary representations.
+
+---
+
+# Part III — Wave 0: Authority and Baseline
+
+## 4. W0-A — Worktree and branch authority
+
+**Inputs:** all Loom folders and Git metadata.  
+**Outputs:** authority census, selected integration worktree, protected evidence list.
+
+### Tasks
+
+1. Run the complete read-only census.
+2. Identify which compiler fixes in `Loom-release-repair` are absent from other lines.
+3. Identify whether `Loom-semantic` shares history with the compiler line or requires a port/cherry-pick/merge strategy.
+4. Confirm whether publication/recovery branches contain unique correctness commits.
+5. Select the integration base and document why.
+6. Create a tag or immutable baseline reference before writes.
+
+### Exit gate
+
+- integration HEAD is named;
+- working tree is clean or every dirty path is captured;
+- all evidence worktrees are protected;
+- no unique compiler or semantic commits are accidentally orphaned.
+
+---
+
+## 5. W0-B — Spec and conformance installation
+
+### Tasks
+
+1. Add `LOOM_LANGUAGE_COMPILER_TARGET_SPEC_v0.2.md` under the chosen normative documentation path.
+2. Add this roadmap under a planning path that is clearly non-normative except where it quotes target requirements.
+3. Create `LANGUAGE_COMPILER_CONFORMANCE_MATRIX.tsv` with one row per `TARGET-*` requirement.
+4. Map current code/tests to every already implemented requirement.
+5. Mark missing phases and language features honestly.
+6. Update stale documents claiming String, Rational, general AVSs, CallableMaterialization, EffectAudit, AOT, or Lean import are currently complete.
+
+Suggested matrix columns:
+
+```text
+target_requirement
+profile
+status
+implementation_commit
+source_paths
+test_paths
+positive_evidence
+negative_evidence
+vertical_program
+known_limitations
+last_reviewed
+```
+
+### Exit gate
+
+- all 154 v0.2 requirements appear exactly once;
+- no `[Implemented]` claim lacks tests and a named commit;
+- the target spec is not confused with current conformance;
+- retired v0.1 data-type requirement identifiers do not remain in active normative docs.
+
+---
+
+## 6. W0-C — Canonical pipeline and interpreter baseline
+
+### Tasks
+
+1. Identify every public compiler entry point.
+2. Make one `CompilationSession` path canonical.
+3. Inventory alternate raw/backend entry paths and classify them as private, test-only, or prohibited.
+4. Confirm all current implemented phase wrappers are sealed or record gaps.
+5. Run the complete current test matrix under pinned features/toolchain.
+6. Audit the LIR interpreter against every currently backend-supported instruction and terminator.
+7. Fill interpreter gaps required by existing JIT tests before adding new language features.
+8. Produce stable golden printing for current `CatGraph`, `MonoCat`, and LIR where missing.
+
+### Exit gate
+
+- one canonical pipeline reaches JIT;
+- raw LIR cannot reach a production backend;
+- current test matrix is reproducible;
+- interpreter coverage is explicit and no operation silently no-ops;
+- the baseline commit and manifest are tagged.
+
+---
+
+# Part IV — Wave 1: Semantic Audit Triad
+
+## 7. Shared Wave 1 architecture
+
+The required artifact chain is:
+
+```text
+EvidenceErasedMonoCatModule
+    -> optional certified optimizer
+OptimizedMonoCatModule
+    -> CallableMaterialization
+CallableMaterializedMonoCatModule
+    -> EffectAudit
+EffectAuditedMonoCatModule
+    -> UsageLinearityAudit
+UsageAuditedMonoCatModule
+    -> TargetSigning
+```
+
+Wave 1 must not select physical layouts. It establishes the final target-independent operational admissibility boundary.
+
+### Shared tables to design once
+
+- `CallableTopologyId` and helper-definition identity;
+- `SemanticEffectSignature`;
+- `FailureSignature` and totality disposition;
+- `UsageCapability` (`Duplicable`, `Discardable`);
+- `UsageClass` (unrestricted, affine, relevant, linear);
+- `UsageObligation`;
+- `BorrowRegion` / semantic borrow root;
+- `LoopBackedgeOwnershipPlan`;
+- branch-local `ScopedRefinementContext` interface;
+- deterministic reports and stable fingerprints.
+
+---
+
+## 8. W1-CM — Callable Materialization
+
+**Sub-spec:** `CALLABLE_MATERIALIZATION_CONTRACT.md`  
+**Primary target requirements:** `TARGET-PIPE-007`, `TARGET-FN-001` through `TARGET-FN-004`, `TARGET-SEM-006`.
+
+### Contract questions to resolve
+
+1. Which callable-producing MonoCat nodes may remain implicit before the pass?
+2. Which helpers are materialized for curry, uncurry, eval, recursion, and dynamic dictionaries?
+3. How are helper semantic identities derived deterministically?
+4. How are logical capture paths represented independently of environment layout?
+5. How does `CurrentClosure` avoid self-retention?
+6. What callable graph cycles are legal?
+7. Which data belongs in the materialized artifact versus later closure planning?
+
+### Implementation tasks
+
+1. Replace the pass-through stub with a consuming transformation.
+2. Introduce sealed `CallableMaterializedMonoCatModule` construction.
+3. Materialize all callable helpers and call-site categories.
+4. Build a complete deterministic call graph.
+5. Compute exact logical capture sets and capture paths.
+6. Validate static versus indirect invocation.
+7. Validate recursive self-reference and mutual call declarations.
+8. Remove every alternate path that infers helper/capture topology during representation classification.
+9. Preserve existing closure behavior through compatibility characterization tests.
+
+### Mandatory rejection tests
+
+- missing helper identity;
+- dangling callable target;
+- incomplete capture path;
+- capture of erased evidence;
+- duplicate helper publication;
+- accidental `CurrentClosure` retain;
+- callable signature disagreement;
+- target-specific layout data entering the materialized artifact.
+
+### Exit gate
+
+- pass output differs meaningfully from input when implicit callables exist;
+- every first-class callable has explicit topology;
+- no representation/ABI choice has occurred;
+- existing static, captured, nested, dynamic, and recursive closure tests pass through the new artifact;
+- architecture guards prevent skipping the pass.
+
+---
+
+## 9. W1-EA — Effect Audit
+
+**Sub-spec:** `EFFECT_AUDIT_CONTRACT.md`  
+**Primary target requirements:** `TARGET-PIPE-008`, `TARGET-EFFECT-001`, `TARGET-EFFECT-002`, `TARGET-SEM-008`, `TARGET-SEM-009`.
+
+### Contract questions to resolve
+
+1. Which behaviors are observable in the first language profile?
+2. Are effect signatures ordered sequences, partial orders, or structured traces?
+3. How are hidden environment reads, allocation, RC timing, status production, and I/O represented?
+4. How are branch and loop effects joined without losing order?
+5. Which operations are `ProvenTotal`, precondition-total, status-partial, recursive, or unknown?
+6. Which effect facts may be compiler-local versus MasterGraph identities?
+7. How do decision procedures expose branch facts without reifying proofs?
+
+### Implementation tasks
+
+1. Define exact effect/failure/totality records.
+2. Derive summaries bottom-up over the complete callable graph.
+3. Validate call-site compatibility.
+4. Validate strict left-to-right and inner-before-outer order.
+5. Validate branch and loop joins.
+6. Incorporate status/failure order from primitive semantics.
+7. expose a branch-refinement creation interface for later pattern/decision work;
+8. require effect-equivalent optimizer candidates.
+9. Produce sealed `EffectAuditedMonoCatModule` and deterministic report.
+
+### Mandatory rejection tests
+
+- a pure claim over an allocating or status-producing morphism;
+- reordered I/O or failure;
+- unknown totality used in a total context;
+- missing hidden-environment effect;
+- incompatible call-site status signature;
+- illegal branch effect join;
+- proposition fact inferred from an ordinary Boolean function;
+- optimizer candidate with changed failure order.
+
+### Exit gate
+
+- every reachable node/definition has a complete summary;
+- no later phase recomputes effect authority ad hoc;
+- optimizer, representation, and lowering consume the audited artifact only;
+- all current status/failure tests remain equivalent.
+
+---
+
+## 10. W1-UL — Usage and Linearity Audit
+
+**Sub-spec:** `USAGE_LINEARITY_AUDIT_CONTRACT.md`  
+**Primary target requirements:** `TARGET-PIPE-009`, `TARGET-EFFECT-003` through `TARGET-EFFECT-008`, `TARGET-FN-007`, `TARGET-LIR-007`, `TARGET-LIR-008`.
+
+### Contract questions to resolve
+
+1. How are `Duplicable` and `Discardable` obtained for primitive, product, coproduct, callable, dictionary, and vector values?
+2. Which source uses are inferred versus syntactically explicit?
+3. What is an authorized consumer for relevant and linear obligations?
+4. How do borrowed and consuming constructor matches differ?
+5. How are borrow roots and promotion requirements represented target-independently?
+6. How are loop backedges modeled as parallel transfers?
+7. How do usage obligations map into LIR validation metadata?
+
+### Implementation tasks
+
+1. Implement the 2×2 usage-capability model.
+2. Define structural capability derivation for existing products/coproducts.
+3. Emit stable `UsageObligation` records.
+4. Validate duplicate, discard, consume, borrow, and promotion operations.
+5. Validate branch-specific obligations and joins.
+6. Implement `LoopBackedgeOwnershipPlan` construction and checking.
+7. Validate captures and dictionary-method escape.
+8. Attach obligation mappings to later lowering input.
+9. Teach LIR validation and DCE roots to preserve obligation discharges.
+10. Produce sealed `UsageAuditedMonoCatModule`.
+
+### Mandatory rejection tests
+
+- duplicated affine/linear value;
+- abandoned relevant/linear value;
+- fake no-op sink treated as a consumer;
+- use after consume;
+- borrow escape without promotion;
+- incompatible branch join;
+- loop backedge with old and new owner simultaneously live;
+- failure while constructing next-loop arguments with partial transfer;
+- shared managed pointer treated as semantic duplication authority;
+- destructor used to discard a non-discardable value.
+
+### Exit gate
+
+- every current managed closure/dictionary/vector/sum path receives a semantic usage proof before representation;
+- LIR ownership remains a later physical proof rather than the first usage check;
+- relevant/linear obligations are preserved through interpreter and JIT test paths;
+- all bypass APIs are sealed.
+
+---
+
+## 11. Wave 1 integration gate
+
+Wave 1 is complete only when:
+
+- the canonical pipeline contains all three consuming artifacts;
+- all pre-existing compiler/JIT tests pass through the triad;
+- negative tests prove each boundary rejects malformed input;
+- the classifier accepts only `UsageAuditedMonoCatModule` plus exact target signing;
+- no pass is an identity wrapper in production;
+- a combined architecture test verifies that phase order cannot be rearranged or skipped.
+
+Create tag/checkpoint:
+
+```text
+language-compiler-v02-wave1-semantic-audit-triad
+```
+
+---
+
+# Part V — Wave 2A: Generic Substitution and Vector Fold
+
+## 12. W2-GEN — Typed generic value spaces
+
+**Sub-spec:** `GENERIC_VALUE_SPACE_SUBSTITUTION_SPEC.md`  
+**Primary requirements:** `TARGET-GEN-001` through `TARGET-GEN-007`, `TARGET-ENTITY-001` through `TARGET-ENTITY-003`, `TARGET-PIPE-004`.
+
+### Implementation tasks
+
+1. Replace stringly `type_params`/generic placeholders with category-specific IDs.
+2. Implement ordered value-space parameter declarations.
+3. Implement fixed-arity meta-level constructor parameters.
+4. Require saturated constructor applications.
+5. Define exact universe/value-space/constructor/model/evidence substitution records.
+6. Define deterministic specialization keys.
+7. Validate semantic signatures after substitution.
+8. Reject unresolved executable parameters before evidence erasure.
+9. Keep semantically distinct equal-ABI specializations distinct.
+10. Add a future-facing hook for post-legalization body sharing without enabling it.
+
+### Crucibles
+
+- `Identity<A>` specialized for `Int` and `Bool`;
+- `Pair<A,B>` with reordered substitutions proving order matters;
+- `Vector<Pair<Int,Bool>>`;
+- two distinct managed-pointer value spaces with equal physical layout but distinct semantic keys;
+- unary `F<_>` substituted with `Vector<_>`;
+- wrong arity, unsaturated `F`, ambiguous model, and unresolved universe failures.
+
+### Exit gate
+
+- no string parameter is semantic authority;
+- all executable MonoCat value spaces are concrete;
+- specialization is deterministic under insertion-order permutations;
+- equal layouts never merge semantic specializations.
+
+---
+
+## 13. W2-VF — Source-visible Vector fold
+
+**Sub-spec:** `VECTOR_FOLD_AND_SOURCE_OWNERSHIP_SPEC.md`  
+**Primary requirements:** `TARGET-STDLIB-003`, `TARGET-STDLIB-004`, `TARGET-EFFECT-001` through `TARGET-EFFECT-008`, and `TARGET-LIR-001` through `TARGET-LIR-008`.
+
+### Contract decisions
+
+The sub-spec must explicitly define:
+
+- whether the vector is borrowed or consumed;
+- whether elements are borrowed, consumed, copied, or promoted;
+- accumulator ownership at entry, each iteration, failure, and return;
+- folder callable effects and partiality;
+- left/right order and eagerness;
+- bounds-check strategy;
+- empty-vector behavior;
+- exact cleanup when the folder fails;
+- whether any in-place reuse profile exists initially.
+
+### Implementation tasks
+
+1. Expose the supported `Vector<A>` carrier/application at source level.
+2. Connect source generic substitution to current element-layout planning.
+3. Implement one canonical generic fold contract.
+4. Lower fold to explicit loop state with `LoopBackedgeOwnershipPlan`.
+5. Preserve accumulator obligations across backedges.
+6. Implement reference-interpreter semantics.
+7. Implement LIR/JIT lowering and normalized ownership traces.
+8. Add forced folder failure and cleanup tests.
+9. Keep unsupported element representations fail-closed.
+
+### Crucibles
+
+- `Vector<Int>` sum;
+- `Vector<Pair<Int,Bool>>` fold;
+- managed accumulator returned on success;
+- managed accumulator failure mid-fold;
+- relevant/linear accumulator requiring exact use;
+- borrowed vector fold with no unintended retain;
+- consumed vector fold if the profile supports it;
+- empty vector and maximum bounded length.
+
+### Exit gate
+
+- source → Cat → MonoCat → triad → represented LIR → interpreter/JIT passes;
+- accumulator and element obligations are exact on every edge;
+- fold order and failure behavior match across tiers;
+- map and fold share no ad hoc generic identity mechanism.
+
+---
+
+# Part VI — Wave 2B: Finite AVSs and Patterns
+
+## 14. W2-AVS — Algebraic Value Space declarations
+
+**Sub-spec:** `ALGEBRAIC_VALUE_SPACE_AND_PATTERN_SPEC.md`  
+**Primary requirements:** `TARGET-AVS-001` through `TARGET-AVS-009`, `TARGET-SEM-007`, `TARGET-REP-009`, `TARGET-OPT-008`.
+
+### Implementation tasks
+
+1. Define the source declaration IR for finite AVSs.
+2. Assign stable declaration and constructor identities.
+3. Preserve constructor ordinal and right-associated semantic injection paths.
+4. Bind generic value-space parameters through W2-GEN.
+5. Elaborate constructor values to categorical injections/products.
+6. Implement constructor indexing and lexical/module resolution.
+7. Implement exhaustiveness and redundancy analysis.
+8. Implement nested constructor/product patterns.
+9. Distinguish borrowing and consuming elimination.
+10. Lower matches directly to categorical `Case` and semantic projections.
+11. Produce branch-local structural refinements.
+12. Build the exact constructor-family representation map.
+13. Permit target-selected switch/tree/chain dispatch only after that map validates.
+14. Ensure physical tags never become source-observable.
+
+### Initial AVS library
+
+```text
+Pair<A,B>
+Triple<A,B,C>          with one documented association
+Option<A>
+Result<A,E>
+Either<A,B>
+Ordering
+```
+
+### Mandatory rejection tests
+
+- duplicate constructor name;
+- unstable constructor ordinal;
+- wrong constructor result application;
+- invalid injection path;
+- non-exhaustive closed match;
+- redundant arm;
+- constructor pattern from the wrong owner AVS;
+- consuming match on shared/non-unique managed storage;
+- borrowed field escaping without promotion;
+- physical tag mismatch/corruption;
+- branch-local refinement escaping its dominance region.
+
+### Performance-correctness crucible
+
+Create a closed AVS with at least sixteen alternatives. Prove:
+
+- exact semantic right-associated structure;
+- stable constructor paths;
+- exhaustive source matching;
+- equivalent Cat/interpreter/JIT outcomes;
+- one target-selected physical dispatch strategy;
+- no semantic dependence on whether the backend used a jump table, balanced tree, or linear chain.
+
+### Exit gate
+
+- `Option<A>` and `Result<A,E>` are real source AVSs, not primitive-name illusions;
+- constructor matching is end-to-end;
+- borrowed and consuming patterns pass the semantic audits;
+- the finite-coproduct mapping is independently validated;
+- all lower-level current sum tests remain passing.
+
+---
+
+## 15. W2-STDLIB-MIN — Small Pure-Loom library
+
+### Tasks
+
+Port or redevelop the minimal source library needed for the preview:
+
+- Pair/Triple projections;
+- Option map/bind/queries;
+- Result map/map_error/bind;
+- Either eliminators;
+- Vector length/get/map/fold;
+- Bool/Int operations exposed through explicit models or primitives;
+- minimal console output wrapper that does not require full String if necessary.
+
+Recovered GB/Bertram source supplies test cases and behavioral intent. Syntax and implementation are translated to the current AVS, generic, effect, and ownership contracts.
+
+### Exit gate
+
+- library modules compile without privileged hidden paths;
+- compiler can inspect their Loom source;
+- no opaque FFI shortcut is marked pure/total without contract;
+- recovered tests are either ported, rejected with reason, or deferred in the ledger.
+
+---
+
+## 16. Core public-preview vertical
+
+Create one small, readable program that demonstrates the core compiler rather than the research systems. It should use:
+
+- at least two modules;
+- a generic AVS (`Option` or `Result`);
+- a nested constructor match;
+- a captured closure;
+- `Vector<Pair<Int,Bool>>`;
+- consuming map;
+- generic fold;
+- one borrowed retrieval and explicit promotion where meaningful;
+- one recoverable failure path;
+- deterministic output and cleanup.
+
+### Required evidence bundle
+
+- exact source;
+- compiler/target/toolchain manifest;
+- linked SurfaceGraph fingerprint;
+- key typestate reports;
+- Cat/MonoCat/LIR golden excerpts;
+- interpreter/JIT equality;
+- normalized ownership and cleanup trace;
+- negative variants demonstrating rejected misuse;
+- current conformance matrix.
+
+### Gate interpretation
+
+Passing this gate means the language/compiler core is ready for a truthful collaboration preview. It does **not** claim MAE, SRE, LoomLab, AOT, recursive `List`, broad Lean import, or full stdlib completion.
+
+Create tag/checkpoint:
+
+```text
+language-compiler-v02-core-public-vertical
+```
+
+---
+
+# Part VII — Wave 3A: Recursive AVSs
+
+## 17. W3-REC-ID — Recursive declaration groups
+
+**Sub-spec:** `RECURSIVE_VALUE_REPRESENTATION_SPEC.md` begins with semantic identity before storage.
+
+### Tasks
+
+1. Implement ordered mutual declaration groups.
+2. Use group key plus member ordinal for stable identity.
+3. Validate internal versus external references.
+4. Prevent independent recursive-member hashing.
+5. Extend generic substitution through recursive occurrences.
+6. Reject unsupported polymorphic recursion.
+7. Add canonical round-trip and mutation/tamper tests.
+
+### Exit gate
+
+- recursive identity terminates deterministically;
+- declaration order/ordinal behavior is explicit;
+- no representation decision participates in stable semantic identity.
+
+---
+
+## 18. W3-REC-REP — Recursive physical realization
+
+### Tasks
+
+1. Define `RecursiveIndirectionPolicy` version 1.
+2. Define recursive descriptors and active-field ownership profiles.
+3. Implement raw → initializing → published node construction.
+4. Implement borrowed and consuming constructor elimination.
+5. Require unique semantic ownership for consuming managed nodes.
+6. Derive `Duplicable`/`Discardable` structurally.
+7. Implement tag-sensitive drop behavior.
+8. Synthesize iterative destruction for single-tail AVSs.
+9. Synthesize explicit-worklist destruction for a branching tree.
+10. Differential-test descriptor behavior in interpreter/JIT.
+
+### Required stress tests
+
+- drop a one-million-element list without native stack growth;
+- share a `List<Int>` tail and stop destruction at a live RC reference;
+- reject owned duplication of `List<LinearHandle>`;
+- borrowed match on shared linear-element list;
+- consuming match on a proven unique spine;
+- failure during node construction with exact initialized-field cleanup;
+- deep branching tree destruction with bounded native stack use.
+
+### Exit gate
+
+- `List<A>` and one tree AVS work through the full pipeline;
+- recursive cleanup is stack-safe;
+- semantic usage authority is not inferred from RC count alone;
+- cyclic data remains rejected with a precise diagnostic.
+
+---
+
+# Part VIII — Wave 3B: Recursive Core Stdlib
+
+## 19. W3-STDLIB — Recursive and finite Pure-Loom core library
+
+**Sub-spec:** `PURE_LOOM_STDLIB_SPEC.md`
+
+### First-order theory profile
+
+- Equality/Eq;
+- Ordering/Ord;
+- Semigroup;
+- Monoid.
+
+`Show` and `Parse` enter the conforming library profile after Wave 5 String/Rational support. Their theory identities may be designed earlier, but they are not advertised as executable until their value-space dependencies pass.
+
+### Fixed-constructor profile after W2-GEN
+
+- `Functor1`;
+- `Foldable1`;
+- later `Applicative1` and `Monad1` only after evidence and operational behavior are explicit.
+
+### Library priorities
+
+1. AVS carriers and basic operations already used by the public vertical.
+2. `Option`, `Result`, `Either`, `Pair`, `Triple`, and Vector source wrappers.
+3. List operations under recursive ownership rules.
+4. generic combinators that remain visible to the compiler.
+5. examples and laws/tests recovered from GB.
+6. IO wrappers only where the current runtime contract is already exact.
+7. Map/Set only after equality/order/hash and persistent-node contracts are complete.
+
+### Recovery-porting rule
+
+For each recovered file:
+
+1. extract its intended semantic contract;
+2. identify obsolete parser, PCG, representation, ownership, runtime, and FFI assumptions;
+3. preserve useful tests/examples;
+4. rewrite against current AVS/model/effect/usage contracts;
+5. require source-to-interpreter/JIT conformance;
+6. record deferred operations explicitly.
+
+### Exit gate
+
+- every operation lives under the minimal semantic contract that justifies it;
+- constructor declaration does not imply functor behavior;
+- tests are evidence records, not laws;
+- recursive operations respect borrowed/consuming modes and structural capabilities;
+- runtime contains only already-reviewed microkernel functionality;
+- String/Rational-dependent claims remain deferred to Wave 5.
+
+---
+
+# Part IX — Wave 4: MasterGraph and Lean Integration
+
+## 20. W4-MG-BRIDGE — MasterGraph/compiler bridge
+
+**Sub-spec:** `MASTERGRAPH_COMPILER_BRIDGE_SPEC.md`
+
+### Entry conditions
+
+- MG1–MG4 current semantic tests pass in the integration workspace or pinned dependency;
+- Wave 1 semantic artifact chain is stable;
+- generic and finite-AVS compiler identities are available;
+- no compiler phase persists physical data into MasterGraph.
+
+### Tasks
+
+1. Correct stale semantic conformance prose to reflect implemented MG1–MG4.
+2. Define `CompilationSemanticContext`.
+3. Define stable-key → compilation-local-ID mappings.
+4. Define program-local semantic overlay transactions.
+5. Define compiler-support and resolution-policy overlays.
+6. Bridge first-order theories, models, propositions, and evidence.
+7. Resolve one static model into a specialization.
+8. Materialize one explicitly dynamic model dictionary.
+9. Ensure static evidence erases before CallableMaterialization.
+10. Add snapshot/version/staleness diagnostics.
+11. Prove no `RepresentationId`, ownership atom, LIR ID, or target data enters MasterGraph.
+
+### Crucibles
+
+- controlled Semigroup and BoolAndSemigroup;
+- controlled Monoid and BoolAndMonoid reduct;
+- ambiguous model resolution;
+- insufficient evidence policy;
+- stale snapshot during compilation;
+- semantically equal content with distinct declaration provenance;
+- static versus dynamic model dispatch.
+
+### Exit gate
+
+- one real source program obtains operation authority from MasterGraph;
+- semantic identity and compiler-local identity remain separate;
+- model/evidence identity participates in specialization;
+- physical planning remains downstream and target-local.
+
+---
+
+## 21. W4-LI1 — Lossless Lean normalized IR
+
+**Sub-spec:** first part of `LEAN_IMPORT_IMPLEMENTATION_SPEC.md`
+
+### Tasks
+
+1. Pin exact Lean/export protocol and a small fixture environment.
+2. Implement structured names and source-artifact identity.
+3. Implement universe, binder, declaration-kind, transparency, execution-status, instance, dependency, and group records.
+4. Implement the normalized expression tree.
+5. Preserve quotient and inductive constructs even when semantic extraction defers them.
+6. Define canonical encoding and fingerprints.
+7. Add round-trip, order, alpha-renaming, dependency, and tamper tests.
+8. Mine the recovered importer for parser cases and fixtures, not authority.
+
+### Exit gate
+
+- every normalized field round-trips;
+- unsupported constructs are preserved rather than simplified;
+- no absolute path or process ID enters semantic identity.
+
+---
+
+## 22. W4-LI2–LI5 — Controlled extraction sequence
+
+### LI2 — Controlled Semigroup fixture
+
+- universe-polymorphic declaration;
+- exact sort/operation/law extraction;
+- field-total disposition;
+- atomic MasterGraph transaction.
+
+### LI3 — Controlled Monoid fixture
+
+- parent inclusion;
+- inherited identities;
+- coherent reduct;
+- identity evidence.
+
+### LI4 — Real pinned Mathlib Semigroup
+
+- verify actual binder/instance/dependency structure;
+- no folklore flattening;
+- preserve assumptions and checker environment.
+
+### LI5 — Real pinned Mathlib Monoid
+
+- verify actual parent graph and coherent paths;
+- reject unsupported fields explicitly;
+- compile one supported concrete use through the bridge.
+
+### Exit gate
+
+- parser fidelity and semantic extraction are separate;
+- every field has a disposition;
+- Lean `Prop` never becomes `Bool` without a decision bridge;
+- import success does not automatically grant executable support;
+- broad Mathlib remains deferred.
+
+---
+
+## 23. W4-CONF — Full language/compiler conformance plan
+
+**Sub-spec:** `LANGUAGE_COMPILER_CONFORMANCE_PLAN.md`
+
+### Tasks
+
+1. Turn the live matrix into an automated check where practical.
+2. Define profile-specific required tests.
+3. Build deterministic evidence manifests.
+4. Add architecture guards for every public typestate.
+5. Add differential interpreter/JIT tests for all enabled profiles.
+6. Add AOT columns but leave them planned until Wave 5.
+7. Generate public current-status docs from pinned evidence rather than hand-maintained claims.
+8. Distinguish language/compiler preview readiness from MAE/SRE/LoomLab readiness.
+
+### Exit gate
+
+- every enabled profile has a complete manifest;
+- documentation cannot silently claim a missing feature;
+- a clean checkout can reproduce the evidence.
+
+---
+
+# Part X — Wave 5: Core Library and Runtime Surface
+
+## 24. W5-RT — Versioned runtime and FFI contract
+
+**Sub-spec:** `RUNTIME_FFI_SPEC.md`
+
+### Tasks
+
+1. Freeze a versioned runtime ABI manifest.
+2. Inventory current runtime exports and historical helpers.
+3. Classify each as keep, redesign, Pure-Loom replacement, or obsolete.
+4. Require complete FFI effect/failure/ownership signatures.
+5. Preserve exact host result ownership.
+6. Keep one status ABI and exact cleanup behavior.
+7. Prohibit universal `LoomValue` as the normal value ABI.
+8. Add descriptor interfaces for Vector, recursive AVSs, String, dictionaries, and closures.
+9. Add tamper and malformed-descriptor tests.
+10. Leave nursery allocation disabled unless its Wave 7 contract later passes.
+
+### Exit gate
+
+- runtime exports have one manifest and no undocumented ownership;
+- obsolete null-pointer/string conventions are removed from public authority;
+- every recoverable failure crosses the host boundary as a defined status;
+- Wave 1–4 semantics do not depend on an unversioned runtime helper.
+
+---
+
+## 25. W5-STRING — Managed UTF-8 String
+
+**Sub-spec:** `STRING_UNICODE_FFI_SPEC.md`
+
+### Fixed semantic decisions
+
+- String is immutable valid UTF-8.
+- Physical boundaries are length-aware; raw NUL termination is not normative.
+- No implicit Unicode normalization.
+- Byte equality is the default structural model.
+- Byte length, scalar count, and grapheme count are distinct operations.
+
+### Tasks
+
+1. Define String value-space identity and descriptor.
+2. Implement validated construction from bytes.
+3. Implement empty, concat, byte length, scalar iteration/count, and slicing contracts.
+4. Define invalid-boundary and invalid-UTF-8 failures.
+5. Implement host input/output conversion using pointer + length or a versioned descriptor.
+6. Implement ownership/drop and borrowed views.
+7. Port `Show<Int>`, `Show<Bool>`, and minimal parsing/display helpers.
+8. Differential-test Unicode edge cases and embedded NUL bytes.
+
+### Exit gate
+
+- no String operation assumes NUL termination;
+- invalid UTF-8 cannot enter a published String;
+- all FFI ownership and failure paths are tested;
+- normalization-sensitive equality is separately named if implemented.
+
+---
+
+## 26. W5-RAT — Exact Rational
+
+**Sub-spec:** `RATIONAL_NUMERIC_SPEC.md`
+
+### Fixed semantic decisions
+
+```text
+Rational64:
+    numerator: Int
+    denominator: positive Int
+    gcd-reduced
+    zero = 0/1
+```
+
+### Tasks
+
+1. Define canonical construction and normalization.
+2. Handle `i64::MIN` and absolute-value edge cases without overflow.
+3. Define checked add/subtract/multiply/divide/compare.
+4. Define intermediate overflow behavior and cancellation rules.
+5. Implement parser/display forms.
+6. Decide whether operations expose `Result` wrappers, statuses, or both through explicit layers.
+7. Reuse historical rational tests only after checking their numeric assumptions.
+8. Keep continued-fraction Real out of this implementation.
+
+### Exit gate
+
+- unique canonical representation;
+- no silent rounding;
+- denominator-zero and overflow failures are explicit;
+- interpreter/JIT agreement covers boundary values;
+- no IEEE float fallback exists.
+
+---
+
+## 27. W5-STDLIB — String/Rational library integration
+
+### Tasks
+
+1. Add `Show` and `Parse` executable models where their operations are now supported.
+2. Add String-aware IO wrappers over the versioned runtime.
+3. Add Rational equality/order/arithmetic models.
+4. Update the Pure-Loom stdlib conformance matrix.
+5. Ensure recovered implementations are translated to the current contracts.
+
+### Exit gate
+
+String and Rational are ordinary source-to-JIT features rather than documentation-only or runtime-only claims.
+
+---
+
+# Part XI — Wave 6: Portable Native AOT
+
+## 28. W6-AOT — Portable native artifact path
+
+**Sub-spec:** `AOT_BACKEND_CONTRACT.md`
+
+### Tasks
+
+1. Consume only `BackendLegalLirModule`.
+2. Emit deterministic COFF/object metadata where the toolchain permits.
+3. Produce an external symbol/runtime manifest.
+4. Link the versioned runtime.
+5. Preserve descriptors, static data, statuses, ownership, and cleanup.
+6. Add artifact lifecycle and partial-output cleanup.
+7. Differential-test against interpreter/JIT.
+8. Explicitly reject unsupported targets; never silently execute JIT.
+
+### Exit gate
+
+- standalone executable runs the enabled conformance verticals;
+- failures/statuses and cleanup match JIT;
+- output artifacts are transactional;
+- historical AOT code is represented only through reviewed ports.
+
+---
+
+# Part XII — Wave 7: Extended Numeric and Optional Physical Profiles
+
+## 29. W7-REAL — Continued-fraction approximate Real
+
+**Sub-spec:** `CONTINUED_FRACTION_REAL_SPEC.md`
+
+This is a separate numerical research/engineering program, not an extension of Rational by hand-waving.
+
+The spec must fix:
+
+- stream/finite representation;
+- productive Gosper transforms;
+- approximation requests;
+- interval/error evidence;
+- equality/order limitations at finite precision;
+- resource and convergence limits;
+- status behavior;
+- interaction with algebraic laws and optimizer authority.
+
+No `f64` implementation is accepted as a placeholder for this value space.
+
+---
+
+## 30. W7-BODY — Backend-legal body sharing
+
+**Sub-spec:** `BACKEND_LEGAL_CODE_SHARING_SPEC.md`
+
+This optimization begins only after profiling demonstrates material monomorphization/code-size pressure.
+
+Machine bodies may be interned only after equivalence of:
+
+- backend-legal LIR;
+- target ABI;
+- effects/statuses;
+- ownership/drop descriptors;
+- helper/static-data assumptions;
+- runtime ABI and codegen policy.
+
+Semantic specializations remain distinct.
+
+---
+
+## 31. W7-REGION — Optional ephemeral construction regions
+
+**Sub-spec:** `EPHEMERAL_CONSTRUCTION_REGION_SPEC.md`, created only if evidence justifies it.
+
+A region/nursery must not bulk-free managed or external resources without finalization. It must prove exact rollback, adoption, pointer stability, escape rules, and resource-failure equivalence.
+
+Until then, `Raw -> Initializing(prefix/fields) -> Published` remains the required mechanism.
+
+---
+
+# Part XIII — Release and Review Gates
+
+## 32. Checkpoint tags
+
+Suggested immutable checkpoints:
+
+```text
+language-compiler-v02-baseline
+language-compiler-v02-wave1-semantic-audit-triad
+language-compiler-v02-vector-fold
+language-compiler-v02-finite-avs
+language-compiler-v02-core-public-vertical
+language-compiler-v02-recursive-avs
+language-compiler-v02-mastergraph-bridge
+language-compiler-v02-lean-controlled-import
+language-compiler-v02-core-library-runtime
+language-compiler-v02-aot
+```
+
+A tag is created only after the corresponding conformance manifest is committed.
+
+---
+
+## 33. Definition of done for a work package
+
+A package is done only when:
+
+1. its sub-spec is approved;
+2. all target-requirement links are explicit;
+3. positive tests pass;
+4. malformed/negative tests pass;
+5. phase bypass is impossible through public APIs;
+6. the reference interpreter supports its LIR;
+7. JIT differential results pass where executable;
+8. failure and cleanup paths are tested;
+9. deterministic output is demonstrated;
+10. recovered-source disposition is recorded;
+11. documentation and conformance matrix are updated;
+12. the worktree is clean and the commit series is reviewable.
+
+---
+
+## 34. Global stop/review conditions
+
+Pause implementation and return to specification when any of these occurs:
+
+- a pass cannot state a closed invariant set;
+- a new semantic entity requires physical data for identity;
+- a feature needs SRE/MAE to compile ordinary correct programs;
+- a generic parameter survives executable MonoCat;
+- a proof/evidence object leaks into runtime representation;
+- a loop or recursive drop cannot state exact ownership transfer;
+- an optimizer needs to weaken effect/failure observability;
+- an FFI operation lacks complete ownership or status semantics;
+- a historical implementation requires bypassing current validators;
+- two worktrees both appear to contain unmerged authoritative fixes.
+
+---
+
+# Part XIV — Questions for Codex Review
+
+Codex should review the spec and roadmap before implementation and answer these specifically:
+
+1. **Integration authority:** Which current worktree/commit should be the base, and what unique commits must be ported from every other line?
+2. **Triad placement:** Is the order `CallableMaterialization -> EffectAudit -> UsageLinearityAudit` correct relative to semantic-signature derivation, the existing e-graph pass, target signing, and closure planning?
+3. **Callable boundary:** Which existing helper-generation, closure-plan, dictionary, and `CatFix` code belongs in CallableMaterialization versus later representation planning?
+4. **Effect ontology:** What is the smallest complete effect/failure representation that preserves current operational semantics without overgeneralizing into a future effect system?
+5. **Usage obligations:** How should semantic obligations map to current MonoCat/LIR IDs without becoming unstable persisted identity or runtime instructions?
+6. **Loop backedges:** What current TCO/Iterate lowering must change to hand off a target-independent `LoopBackedgeUsagePlan` and implement its derived atomic `LoopBackedgeOwnershipPlan`?
+7. **Generic substrate:** Which current parameterized-vector and monomorphization code is reusable, and where do stringly parameter placeholders still leak?
+8. **AVS lowering:** What is the smallest source declaration/pattern slice that can reach existing `Case` without reviving the old match-desugar architecture?
+9. **Physical constructor mapping:** Where should injection-path/tag/payload maps live so the interpreter, validator, JIT, and future AOT share one authority?
+10. **Recursive descriptors:** Can current vector/dictionary descriptor machinery be generalized safely, or should recursive AVS descriptors be separate?
+11. **Stack-safe drop:** What LIR/backend primitives are required for iterative list and worklist tree destruction?
+12. **Public vertical:** Is the proposed modules + Option/Result + closures + Vector map/fold demo the smallest convincing vertical, or is there a better dependency-minimal demonstration?
+13. **MasterGraph bridge:** Should MG1–MG4 be imported into the integration workspace during Wave 0 or remain a pinned separate crate until Wave 4?
+14. **Lean recovery:** Which recovered Lean parser/importer components are worth porting after the normalized-IR contract is implemented?
+15. **Roadmap order:** Are any packages incorrectly sequenced—especially MasterGraph/Lean before String/Rational and AOT after the versioned runtime—unnecessarily coupled, or missing a prerequisite?
+16. **Scope control:** Which requirements should be deferred to avoid turning the core compiler redevelopment into an unbounded research program?
+17. **Hidden regressions:** Which existing tests or features are most likely to break when the semantic triad becomes mandatory?
+18. **Alternative architecture:** Propose stronger alternatives only when they preserve every controlling Semantic Charter boundary and state the migration cost.
+
+---
+
+# Part XV — Copy-Paste Codex Review Prompt
+
+## 35. Read-only adversarial review request
+
+```text
+LOOM TARGET v0.2 / ROADMAP v0.1 — READ-ONLY ARCHITECTURAL REVIEW
+
+Review:
+
+1. LOOM_LANGUAGE_COMPILER_TARGET_SPEC_v0.2.md
+2. LOOM_LANGUAGE_COMPILER_DEVELOPMENT_ROADMAP_v0.1.md
+
+Inspect the actual current Git/worktree and source state under:
+
+C:\Users\gregg\Loom-release-repair
+C:\Users\gregg\Loom-semantic
+C:\Users\gregg\Loom-compiler
+C:\Users\gregg\Loom-publication
+C:\Users\gregg\Loom-public-export
+C:\Users\gregg\Loom-historical-recovery
+C:\Users\gregg\Bertram-R0\extracted
+
+Do not modify code, documents, branches, or worktrees.
+
+Controlling context:
+
+- The target excludes MAE, SRE, and LoomLab.
+- CatGraph is Target-Independent Categorical Program Semantics; MasterGraph is the broader mathematical knowledge substrate.
+- AVS means Algebraic Value Space and replaces legacy algebraic-data terminology in new normative Loom prose.
+- RepresentationClassifier is Target-Bound Physical Realization and is not SRE.
+- Historical completed features are treated as real historical implementation evidence, but their old architecture is not automatically restorable.
+- CallableMaterialization, EffectAudit, and UsageLinearityAudit must become real mandatory output typestates.
+- Semantic usage and physical ownership are separate; loop lowering uses a LoopBackedgeUsagePlan followed by a derived LoopBackedgeOwnershipPlan.
+
+Produce:
+
+TARGET_V0_2_CODEX_ARCHITECTURE_REVIEW.md
+ROADMAP_V0_1_CODEX_EXECUTION_REVIEW.md
+CODEX_PROPOSED_SPEC_REVISIONS.md
+CODEX_DEPENDENCY_AND_RISK_MATRIX.tsv
+
+For every proposed revision state:
+
+- exact target/roadmap section;
+- current source/test/Git evidence;
+- problem;
+- proposed correction;
+- semantic, architectural, sequencing, or wording impact;
+- risk if accepted;
+- risk if rejected;
+- confidence.
+
+Be adversarial rather than affirming. Explicitly evaluate:
+
+1. whether the phase order fits current code;
+2. what existing behavior moves into versus is validated by the Semantic Audit Triad;
+3. whether optimizer effect summaries remain valid before post-materialization EffectAudit;
+4. the smallest typed generic and AVS vertical reaching existing categorical Case;
+5. constructor-path/tag mapping and branch-scoped refinement authority;
+6. structural usage derivation, borrowed/consuming patterns, and recursive uniqueness;
+7. iterative/worklist drop feasibility in current LIR/backend;
+8. LIR preservation of relevant/linear obligations without a fake sink;
+9. Vector fold sequencing and accumulator ownership/effects;
+10. MasterGraph/Lean placement before String/Rational;
+11. AOT isolation after the versioned runtime surface;
+12. requirements that are overengineered, underspecified, or missing;
+13. a stronger alternative sequence if it preserves every Semantic Charter boundary.
+
+Distinguish current implementation fact, target requirement, historical evidence, inference, and open design question.
+
+Stop after the review artifacts. Do not implement changes.
+```
+
+---
+
+## 36. Final sequencing rule
+
+Do not begin by porting the recovered stdlib, parser, AOT backend, MAE, or SRE.
+
+Begin by establishing one integration authority and making the target-independent semantic boundary real:
+
+```text
+Callable topology
+    -> effect/partiality truth
+    -> usage/linearity truth
+    -> concrete generic/AVS semantics
+    -> target-bound physical realization
+```
+
+Once that chain is enforced, the recovered language features can be redeveloped rapidly without recreating the architectural drift that caused the current split.

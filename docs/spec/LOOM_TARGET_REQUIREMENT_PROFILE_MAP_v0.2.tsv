@@ -1,0 +1,166 @@
+requirement_id	primary_profile	first_roadmap_gate	title
+TARGET-AUTH-001	All	W0-B	Authority order
+TARGET-AUTH-002	All	W0-B	Target versus current status
+TARGET-AUTH-003	All	W0-B	Versioned semantic decisions
+TARGET-AUTH-004	All	W0-B	Historical recovery policy
+TARGET-AUTH-005	All	W0-B	Requirement content identity and conformance invalidation
+TARGET-SEM-001	All	W0-B	Meaning is not representation
+TARGET-SEM-002	All	W0-B	No universal Loom `TypeId`
+TARGET-SEM-003	All	W0-B	Constructors are not functors
+TARGET-SEM-004	All	W0-B	Propositions are not Booleans
+TARGET-SEM-005	All	W0-B	Laws are quantified propositions
+TARGET-SEM-006	All	W0-B	Static evidence is erased
+TARGET-SEM-007	All	W0-B	Structural association is exact
+TARGET-SEM-008	All	W0-B	Strict ordered evaluation
+TARGET-SEM-009	All	W0-B	Failure is explicit
+TARGET-SEM-010	All	W0-B	Compiler phases are transactional
+TARGET-SEM-011	All	W0-B	Algebraic Value Space terminology
+TARGET-MOD-001	PublicLanguage	W2-PREVIEW	Module identity
+TARGET-MOD-002	PublicLanguage	W2-PREVIEW	Module kinds
+TARGET-MOD-003	PublicLanguage	W2-PREVIEW	Import classes
+TARGET-MOD-004	PublicLanguage	W2-PREVIEW	Deterministic linking
+TARGET-MOD-005	CoreCompiler	W0-RT0	Compilation session
+TARGET-PARSE-001	PublicLanguage	W2-PREVIEW	Parser responsibility
+TARGET-PARSE-002	PublicLanguage	W2-PREVIEW	Body completeness
+TARGET-PARSE-003	PublicLanguage	W2-PREVIEW	Structural syntax
+TARGET-PARSE-004	PublicLanguage	W2-PREVIEW	Parser evolution
+TARGET-ENTITY-001	SemanticIntegration	W0-C/W4-MG	Value-space expressions
+TARGET-ENTITY-002	SemanticIntegration	W0-C/W4-MG	Value-space constructors
+TARGET-ENTITY-003	SemanticIntegration	W0-C/W4-MG	Morphisms and schemas
+TARGET-ENTITY-004	SemanticIntegration	W0-C/W4-MG	Relations, predicates, and decisions
+TARGET-ENTITY-005	SemanticIntegration	W0-C/W4-MG	Algebraic theories
+TARGET-ENTITY-006	SemanticIntegration	W0-C/W4-MG	Models
+TARGET-ENTITY-007	SemanticIntegration	W0-C/W4-MG	Evidence
+TARGET-ENTITY-008	SemanticIntegration	W0-C/W4-MG	Equality strata
+TARGET-GEN-001	PublicLanguage	W2-GEN	Parameter classes remain distinct
+TARGET-GEN-002	PublicLanguage	W2-GEN	Supported generic scope
+TARGET-GEN-003	PublicLanguage	W2-GEN	Exact substitution
+TARGET-GEN-004	PublicLanguage	W2-GEN	Specialization, authorization, and artifact identity
+TARGET-GEN-005	PublicLanguage	W2-GEN	Static versus dynamic models
+TARGET-GEN-006	ExtendedSemanticNumeric	W7-FCON	Extended constructor-parameter saturation
+TARGET-GEN-007	ExtendedSemanticNumeric	W7-BODY	Semantic specialization precedes physical sharing
+TARGET-GEN-008	PublicLanguage	W0-C/W2-ID	Shared canonical semantic identity substrate
+TARGET-AVS-001	PublicLanguage	W2-AVS	Named Algebraic Value Spaces
+TARGET-AVS-002	PublicLanguage	W2-AVS	Constructor identity
+TARGET-AVS-003	PublicLanguage	W2-AVS	Product and coproduct elaboration
+TARGET-AVS-004	PublicLanguage	W2-AVS	Pattern forms
+TARGET-AVS-005	PublicLanguage	W2-AVS	Match semantics
+TARGET-AVS-006	PublicLanguage	W2-AVS	Borrowing and consuming elimination
+TARGET-AVS-007	RecursiveA	W3-ID	Recursive declaration identity
+TARGET-AVS-008	RecursiveA	W3-LIST-REP	Recursive representation policy
+TARGET-AVS-009	PublicLanguage	W2-AVS	Constructor-family representation map
+TARGET-AVS-010	ExtendedSemanticNumeric	W7-BRANCH	Cyclic runtime values
+TARGET-FN-001	CoreCompiler	W1-CM/W1-UL	Functions are morphisms
+TARGET-FN-002	CoreCompiler	W1-CM/W1-UL	First-class callables
+TARGET-FN-003	CoreCompiler	W1-CM/W1-UL	Closure semantics
+TARGET-FN-004	CoreCompiler	W1-CM/W1-UL	Recursion
+TARGET-FN-005	CoreCompiler	W1-CM/W1-UL	Tail lowering
+TARGET-FN-006	CoreCompiler	W1-CM/W1-UL	No mandatory surface recursion schemes
+TARGET-FN-007	CoreCompiler	W1-CM/W1-UL	Loop-backedge usage and ownership transaction
+TARGET-EFFECT-001	CoreCompiler	W1-EA/W1-UL	Semantic effect signatures
+TARGET-EFFECT-002	CoreCompiler	W1-EA/W1-UL	Failure and totality signatures
+TARGET-EFFECT-003	CoreCompiler	W1-EA/W1-UL	Resource observation summary
+TARGET-EFFECT-004	CoreCompiler	W1-EA/W1-UL	Semantic usage capabilities
+TARGET-EFFECT-005	CoreCompiler	W1-EA/W1-UL	Consume, borrow, promote, duplicate, and discard
+TARGET-EFFECT-006	CoreCompiler	W1-EA/W1-UL	Branch and loop usage
+TARGET-EFFECT-007	CoreCompiler	W1-EA/W1-UL	Language `Result` versus runtime status
+TARGET-EFFECT-008	RecursiveA	W3-LIST-REP	Structural capability derivation
+TARGET-EFFECT-009	CoreCompiler	W1-EA/W1-UL	Usage obligations survive lowering
+TARGET-EFFECT-010	CoreCompiler	W1-EA/W1-UL	Audit dimensions remain distinct
+TARGET-CORE-001	CoreCompiler	W0-D	Required scalar and structural values
+TARGET-CORE-002	CoreCompiler	W0-D	Integer standard and primitive identities
+TARGET-CORE-003	CoreCompiler	W0-D	No floating-point foundation
+TARGET-CORE-004	CoreLibraryRuntime	W5-RAT	Rational
+TARGET-CORE-005	ExtendedSemanticNumeric	W7-REAL	Continued-fraction Real
+TARGET-CORE-006	CoreLibraryRuntime	W5-STRING	Character and String
+TARGET-CORE-007	CoreCompiler	W0-D	Raw pointers
+TARGET-CORE-008	ExtendedSemanticNumeric	W7-NEVER	Never is the uninhabited value space
+TARGET-ALG-001	SemanticIntegration	W4-MG	Surface theory declarations
+TARGET-ALG-002	SemanticIntegration	W4-MG	Surface model declarations
+TARGET-ALG-003	SemanticIntegration	W4-MG	Model resolution
+TARGET-ALG-004	SemanticIntegration	W4-MG	Static and dynamic dispatch
+TARGET-ALG-005	SemanticIntegration	W4-MG	Initial first-order theory library
+TARGET-ALG-006	SemanticIntegration	W4-MG	Tests are evidence, not laws
+TARGET-ALG-007	ExtendedSemanticNumeric	W7-FCON	Fixed-constructor theory profile
+TARGET-STDLIB-001	PublicLanguage	W2-STDLIB	Pure-Loom preference
+TARGET-STDLIB-002	PublicLanguage	W2-STDLIB	Initial carrier library
+TARGET-STDLIB-003	PublicLanguage	W2-STDLIB	Required operations
+TARGET-STDLIB-004	PublicLanguage	W2-STDLIB	Vector semantics
+TARGET-STDLIB-005	ExtendedSemanticNumeric	W7-BRANCH	Map and Set
+TARGET-STDLIB-006	PublicLanguage	W2-STDLIB	No opaque stdlib shortcuts
+TARGET-PIPE-001	CoreCompiler	W1	SurfaceGraph
+TARGET-PIPE-002	CoreCompiler	W1	BoundGraph
+TARGET-PIPE-003	CoreCompiler	W1	CatGraph
+TARGET-PIPE-004	CoreCompiler	W1	MonoCat specialization
+TARGET-PIPE-005	CoreCompiler	W1	Evidence erasure
+TARGET-PIPE-006	CoreCompiler	W1	Semantic signature derivation
+TARGET-PIPE-007	CoreCompiler	W1	CallableMaterialization is a real topology pass
+TARGET-PIPE-008	CoreCompiler	W1	EffectAudit is a real operational audit
+TARGET-PIPE-009	CoreCompiler	W1	UsageLinearityAudit is a real pass
+TARGET-PIPE-010	CoreCompiler	W1	Target signing
+TARGET-PIPE-011	CoreCompiler	W1	Certified optimization follows audits and target signing
+TARGET-PIPE-012	CoreCompiler	W1	Representation classification
+TARGET-PIPE-013	CoreCompiler	W1	Ownership elaboration
+TARGET-PIPE-014	CoreCompiler	W1	SSA lowering
+TARGET-PIPE-015	CoreCompiler	W1	LIR validation
+TARGET-PIPE-016	CoreCompiler	W1	Ownership and usage-obligation validation
+TARGET-PIPE-017	CoreCompiler	W1	Backend legalization
+TARGET-PIPE-018	CoreCompiler	W1	Transactional phase reports
+TARGET-MG-001	SemanticIntegration	W0-C/W4-MG	Immutable semantic authority
+TARGET-MG-002	SemanticIntegration	W0-C/W4-MG	Compilation semantic context
+TARGET-MG-003	PublicLanguage	W2-ID	Program-local declarations
+TARGET-MG-004	SemanticIntegration	W0-C/W4-MG	Resolution bridge
+TARGET-MG-005	SemanticIntegration	W0-C/W4-MG	Decision procedures
+TARGET-MG-006	SemanticIntegration	W0-C/W4-MG	Controlled first-order scope
+TARGET-MG-007	PublicLanguage	W0-C/W2-ID	Shared semantic identity core precedes global resolution
+TARGET-LEAN-001	SemanticIntegration	W4-LI	Lossless normalized boundary
+TARGET-LEAN-002	SemanticIntegration	W4-LI	Fidelity
+TARGET-LEAN-003	SemanticIntegration	W4-LI	Field-total extraction
+TARGET-LEAN-004	SemanticIntegration	W4-LI	Pilot sequence
+TARGET-LEAN-005	SemanticIntegration	W4-LI	Pinned environment
+TARGET-REP-001	CoreCompiler	W1-OPT/W3-LIST-REP	Physical component paths
+TARGET-REP-002	CoreCompiler	W1-OPT/W3-LIST-REP	Products
+TARGET-REP-003	CoreCompiler	W1-OPT/W3-LIST-REP	Coproducts
+TARGET-REP-004	CoreCompiler	W1-OPT/W3-LIST-REP	Callables
+TARGET-REP-005	CoreCompiler	W1-OPT/W3-LIST-REP	Runtime dictionaries
+TARGET-REP-006	RecursiveA	W3-LIST-REP	Recursive managed nodes
+TARGET-REP-007	CoreCompiler	W1-OPT/W3-LIST-REP	ABI
+TARGET-REP-008	CoreCompiler	W1-OPT/W3-LIST-REP	Source usage to physical ownership
+TARGET-REP-009	CoreCompiler	W1-OPT/W3-LIST-REP	Finite coproduct physical dispatch
+TARGET-REP-010	RecursiveA	W3-LIST-REP	Stack-safe recursive destruction
+TARGET-REP-011	ExtendedSemanticNumeric	W7-BODY	Optional physical code sharing
+TARGET-LIR-001	CoreCompiler	W0-E/W1	LIR role
+TARGET-LIR-002	CoreCompiler	W0-E/W1	Closed instruction/terminator sets
+TARGET-LIR-003	CoreCompiler	W0-E/W1	Reference interpreter
+TARGET-LIR-004	CoreCompiler	W0-E/W1	Native JIT
+TARGET-LIR-005	PortableNative	W6-AOT	AOT
+TARGET-LIR-006	Conformance	W4-CONF/W6-AOT	Differential execution
+TARGET-LIR-007	CoreCompiler	W0-E/W1	Semantic usage-obligation preservation
+TARGET-LIR-008	CoreCompiler	W0-E/W1	Loop-header ownership state
+TARGET-RT-001	CoreCompiler	W0-RT0	Microkernel boundary
+TARGET-RT-002	CoreCompiler	W0-RT0	No universal runtime value
+TARGET-RT-003	CoreCompiler	W0-RT0	Recoverable status ABI
+TARGET-RT-004	CoreCompiler	W0-RT0	Cleanup
+TARGET-RT-005	CoreLibraryRuntime	W5-RT	FFI declarations
+TARGET-RT-006	CoreLibraryRuntime	W5-RT	Opaque handles
+TARGET-RT-007	ExtendedSemanticNumeric	W7-REGION	Deferred ephemeral construction regions
+TARGET-RT-008	CoreCompiler	W0-RT0	Fatal representation invariant boundary
+TARGET-RT-009	PublicLanguage	W2-PREVIEW	Preview-only console surface
+TARGET-RT-010	CoreCompiler	W0-RT0	Baseline runtime ABI authority
+TARGET-OPT-001	CoreCompiler	W1-OPT	Scope and phase placement
+TARGET-OPT-002	CoreCompiler	W1-OPT	Eligibility
+TARGET-OPT-003	CoreCompiler	W1-OPT	Rewrite authority
+TARGET-OPT-004	CoreCompiler	W1-OPT	Bounded transactional candidates
+TARGET-OPT-005	CoreCompiler	W1-OPT	Independent certificates
+TARGET-OPT-006	CoreCompiler	W1-OPT	Physical selection
+TARGET-OPT-007	CoreCompiler	W1-OPT	Initial rewrite set
+TARGET-OPT-008	CoreCompiler	W1-OPT	Scoped refinements and path conditions
+TARGET-OPT-009	CoreCompiler	W1-OPT	Audit preservation and candidate revalidation
+TARGET-DIAG-001	All	W0-B	Structured diagnostics
+TARGET-DIAG-002	All	W0-B	No panic as user diagnostic
+TARGET-DIAG-003	All	W0-B	Determinism
+TARGET-DIAG-004	All	W0-B	Publication claims
+TARGET-CONF-001	Conformance	W4-CONF	Vertical conformance
+TARGET-CONF-002	Conformance	W4-CONF	Test classes
+TARGET-CONF-003	Conformance	W4-CONF	Required vertical programs
+TARGET-CONF-004	PublicLanguage	W2-PREVIEW	Public preview gate
