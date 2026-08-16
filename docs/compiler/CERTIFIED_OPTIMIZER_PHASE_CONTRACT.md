@@ -36,7 +36,9 @@ decision topology, binding/capture scope, failure order, cleanup/publication
 boundaries, obligation boundaries, relevant intermediate lifetimes, and visible
 divergence boundaries.
 
-It cannot use algebraic models, target cost, heuristics, constant evaluation, or
+For Wave 1 the closed rewrite set is intentionally tiny: identity-composition
+elimination and equally transparent syntactic canonicalization only. It cannot
+use algebraic models, target cost, heuristics, constant evaluation, or
 purity/discardability assumptions. It cannot drop, duplicate, evaluate, or
 reorder executable subterms; eliminate cases/projections/branches; or cross
 failure, cleanup, publication, resource, or obligation regions.
@@ -51,6 +53,11 @@ Every changed candidate declares affected callable topology, effect,
 failure/totality, resource, usage, and refinement records. It either replays an
 independent preservation certificate or reruns every affected audit. Unchanged
 summaries cannot be inherited by assertion.
+
+The initial Wave-1 optimizer profile may not change callable constructions,
+call edges, protocols, captures, or recursion SCCs. Callable topology is an
+invariant of every candidate. A future topology-changing profile must rerun
+CallableMaterialization before EffectAudit and UsageLinearityAudit.
 
 Branch-local assumptions live in separate structural regions. Certificates bind
 to region identity, immutable values, invalidating effects, and refinement

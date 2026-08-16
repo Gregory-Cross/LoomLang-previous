@@ -17,7 +17,7 @@ finite AVS structure, and callable protocols—not pointer shape, RC handles, Ru
 traits, or machine copyability.
 
 Finite products/coproducts use componentwise conjunction. Callable fields use
-their `CallableUsageContract`; domain/codomain alone is insufficient. Wave 1
+their `CallableProtocolRequirement`; domain/codomain alone is insufficient. Wave 1
 freezes recursive capability equation syntax, guardedness/variance,
 monotonicity, and rejection. It does not claim the Wave-3 greatest-fixed-point
 solver is implemented.
@@ -37,7 +37,7 @@ caller-constructible bare `Unreachable` is rejected.
 
 ```text
 BorrowRootExpr =
-    Concrete(BorrowRootId)
+    Concrete(SemanticBorrowRootId)
   | Static(StableDeclarationKey)
   | Phi(ordered predecessor -> BorrowRootExpr)
 ```
@@ -48,9 +48,16 @@ unboxed intermediate container as root. Differing-root joins preserve a
 predecessor-sensitive `Phi`, promote to independent ownership, remain inside the
 branch, or fail closed. They never select one incoming root silently.
 
+`SemanticBorrowRootId` is target-independent usage authority and is distinct
+from the physical/LIR `BorrowRootId`. Representation and ownership elaboration
+map semantic roots to physical borrow roots; physical IDs never flow backward.
+
 ## Calls, captures, and loops
 
-Call validation consumes `CallableUsageContract`. The complete argument vector
+Call validation consumes `CallableProtocolRequirement` and publishes an
+`AuditedCallableUsageContract` for each construction containing exact capture
+capabilities, effective duplicable/discardable authority, permitted invocation
+multiplicity, and effective escape policy. The complete argument vector
 is validated atomically: one semantic obligation cannot be both consumed and
 borrowed at the same call. Multiple borrowed results from the same source retain
 the same root and region.

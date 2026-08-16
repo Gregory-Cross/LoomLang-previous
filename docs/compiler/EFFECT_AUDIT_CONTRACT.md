@@ -12,9 +12,16 @@ they do not recompute purity, failure, or resource behavior ad hoc.
 ## Three independent authorities
 
 ```text
-SemanticEffectSignature {
-    ordered user-observable effect events
-}
+SemanticEffectSignature = finite symbolic EffectExpr
+
+EffectExpr =
+    Empty
+  | Event(EffectIdentity)
+  | Seq(EffectExpr, EffectExpr)
+  | Choice(EffectExpr, EffectExpr)
+  | Repeat(EffectExpr)
+  | RecursiveScc(SccIdentity, EffectExpr)
+  | UnknownOrdered
 
 FailureAndTotalitySignature {
     totality: ProvenTotal
@@ -33,6 +40,10 @@ ResourceObservationSummary {
     allocation-neutrality and destruction-order facts
 }
 ```
+
+Failure and resource authorities likewise use finite symbolic ordered summaries
+for choice, repetition, and recursive SCCs rather than pretending to contain a
+literal unbounded runtime trace. Straight-line summaries retain exact order.
 
 These records remain separately addressable and fingerprinted. A combined
 comparison is allowed; a vague `pure` bit or numeric score is not authoritative.
@@ -59,7 +70,7 @@ failure cases.
 The audit visits reachable nodes and call edges deterministically. Sequential
 composition concatenates ordered observations. Branches preserve decision
 regions and join compatible summaries without leaking branch-local facts.
-Loops and recursive SCCs use a monotone finite summary calculation; unresolved
+Loops and recursive SCCs use a monotone finite symbolic summary calculation; unresolved
 termination remains `GeneralRecursive` or `Unknown`, never `ProvenTotal` by
 default.
 

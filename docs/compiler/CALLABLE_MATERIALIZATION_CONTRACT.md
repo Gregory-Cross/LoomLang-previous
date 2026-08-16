@@ -31,13 +31,14 @@ CallableEdge =
     Direct(DefinitionId)
   | RecursiveCurrent(DefinitionId)
   | Indirect { protocol, optional ordered closed candidate set }
-CallableUsageContract {
+CallableProtocolRequirement {
     invocation multiplicity
     environment consumption
-    duplicable bound
-    discardable bound
+    capture mode requirements
     capture lifetime class
     escape policy
+    required duplicable capability
+    required discardable capability
 }
 RecursionScc
 ```
@@ -46,11 +47,22 @@ Logical capture paths are semantic paths rooted in bound values. They never
 contain offsets, pointer widths, registers, stack slots, environment layout, or
 representation IDs. Display names do not define identity.
 
+The semantic `CallableEntrySignatureId` established and validated by W1-SIG is
+the existing callable protocol identity. W1-CM preserves it and publishes the
+authoritative protocol-to-construction and protocol-to-invocation mapping; it
+does not renumber protocols merely to create a new phase artifact.
+
 Every callable construction has exactly one helper/code identity and protocol.
 Every invocation has exactly one edge category. Closed indirect candidate sets
 are canonically ordered by definition identity and use the conservative meet of
-candidate contracts. Open protocols declare a conservative contract and every
+candidate interface requirements. Open protocols declare a conservative
+interface requirement and every
 admitted candidate must conform.
+
+W1-CM does not derive a construction's final duplicable/discardable capability
+from its captures. W1-UL publishes `AuditedCallableUsageContract`, containing
+capture capabilities and effective usage/escape authority, and proves that the
+construction conforms to the protocol requirement. This avoids a CM/UL cycle.
 
 ## Language calls and runtime callbacks
 
@@ -91,7 +103,7 @@ Static dictionary selection and erased evidence are not dynamic lifecycle.
 3. Resolve constructions and invocation sites using semantic signatures, never
    physical callable shape.
 4. Build logical captures and verify every capture path is complete.
-5. Intern protocols by canonical semantic signature plus usage contract.
+5. Preserve W1-SIG protocol identities and attach interface requirements.
 6. Build language-call SCCs, excluding runtime-control edges.
 7. Validate protocol/candidate/signature compatibility and recursion rules.
 8. Independently reconstruct all derived indexes before publication.
@@ -113,5 +125,5 @@ Construction order and arena allocation must not change canonical topology.
 ## Exit gate
 
 Every first-class callable and call site has authoritative topology, protocol,
-logical captures, SCC membership, and conservative usage contract. The artifact
+logical captures, SCC membership, and conservative interface requirement. The artifact
 contains no target, ABI, representation, or ownership decision.
