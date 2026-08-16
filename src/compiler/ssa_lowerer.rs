@@ -5281,7 +5281,7 @@ mod tests {
     }
 
     fn execute_root(module: &LirModule) -> Vec<RuntimeValue> {
-        let mut interpreter = Interpreter::new(module);
+        let mut interpreter = Interpreter::validate(module).unwrap();
         interpreter
             .call(LirFunctionId::from_u32(0), &[])
             .expect("test module should execute")
@@ -5637,7 +5637,7 @@ mod tests {
     }
 
     #[test]
-    fn corrupted_materialized_tag_is_a_runtime_invariant_failure() {
+    fn corrupted_materialized_tag_cannot_bypass_interpreter_validation() {
         let mut module = case_module(true);
         let function = &mut module.functions[LirFunctionId::from_u32(0)];
         let construct = function
@@ -5647,14 +5647,14 @@ mod tests {
                 matches!(instruction.operation, Instruction::ConstructSum { .. }).then_some(id)
             })
             .unwrap();
-        // Bypass validation deliberately: this models memory corruption after
-        // construction and exercises the interpreter's fatal default edge.
+        // Post-construction mutation no longer bypasses the validated
+        // interpreter boundary. Runtime memory corruption is exercised by the
+        // native fatal-subprocess oracle instead.
         function.instructions[construct].operation = Instruction::IConst { value: 2 };
-        let error = Interpreter::new(&module)
-            .call(LirFunctionId::from_u32(0), &[])
-            .unwrap_err();
-        assert!(error.contains("CorruptedRuntimeInvariant"));
-        assert!(error.contains("tag 2"));
+        let error = Interpreter::validate(&module)
+            .err()
+            .expect("corrupt sum mutation must fail validation");
+        assert!(error.contains("LIR validation failed before interpretation"));
     }
 
     #[test]
@@ -6110,7 +6110,7 @@ mod tests {
             .find(|(_, function)| function.name == "apply_immediately")
             .map(|(id, _)| id)
             .unwrap();
-        let mut interpreter = Interpreter::new(&lir);
+        let mut interpreter = Interpreter::validate(&lir).unwrap();
         let result = interpreter.call(caller, &[RuntimeValue::I64(5)]).unwrap();
         assert_eq!(result.as_slice(), [RuntimeValue::I64(8)]);
         let slot = lir

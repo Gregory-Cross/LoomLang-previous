@@ -1253,7 +1253,7 @@ mod tests {
             )
         }));
 
-        let mut interpreter = crate::lir::interpreter::Interpreter::new(&lir);
+        let mut interpreter = crate::lir::interpreter::Interpreter::validate(&lir).unwrap();
         let interpreted = interpreter
             .call(
                 entry,

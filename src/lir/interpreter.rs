@@ -215,11 +215,42 @@ pub struct Interpreter<'a> {
     live_root_tokens: Vec<EnvironmentHandle>,
     next_frame: u32,
     call_depth: u32,
+    steps: u64,
+    limits: InterpreterLimits,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InterpreterLimits {
+    pub max_call_depth: u32,
+    pub max_steps: u64,
+}
+
+impl Default for InterpreterLimits {
+    fn default() -> Self {
+        Self {
+            max_call_depth: 1_024,
+            max_steps: 1_000_000,
+        }
+    }
 }
 
 impl<'a> Interpreter<'a> {
-    pub fn new(module: &'a LirModule) -> Self {
-        Self {
+    /// Constructs the reference interpreter only after complete structural,
+    /// SSA, and ownership validation succeeds for the immutable input module.
+    pub fn validate(module: &'a LirModule) -> Result<Self, String> {
+        Self::validate_with_limits(module, InterpreterLimits::default())
+    }
+
+    pub fn validate_with_limits(
+        module: &'a LirModule,
+        limits: InterpreterLimits,
+    ) -> Result<Self, String> {
+        crate::lir::validator::LirValidator::validate(module)
+            .map_err(|error| format!("LIR validation failed before interpretation: {error:#}"))?;
+        if limits.max_call_depth == 0 || limits.max_steps == 0 {
+            return Err("interpreter limits must be nonzero".into());
+        }
+        Ok(Self {
             module,
             heap: InterpreterHeap::new(),
             ownership_events: Vec::new(),
@@ -228,7 +259,9 @@ impl<'a> Interpreter<'a> {
             live_root_tokens: Vec::new(),
             next_frame: 0,
             call_depth: 0,
-        }
+            steps: 0,
+            limits,
+        })
     }
 
     pub fn call(
@@ -236,8 +269,17 @@ impl<'a> Interpreter<'a> {
         func_id: LirFunctionId,
         args: &[RuntimeValue],
     ) -> Result<SmallVec<[RuntimeValue; 4]>, String> {
+        if self.call_depth >= self.limits.max_call_depth {
+            return Err(format!(
+                "InterpreterRecursionLimit: maximum call depth {} exceeded",
+                self.limits.max_call_depth
+            ));
+        }
         let is_root_call = self.call_depth == 0;
-        self.call_depth += 1;
+        self.call_depth = self
+            .call_depth
+            .checked_add(1)
+            .ok_or_else(|| "InterpreterRecursionLimit: call depth overflow".to_string())?;
         let result = self.call_frame(func_id, args);
         self.call_depth -= 1;
         if is_root_call
@@ -253,6 +295,17 @@ impl<'a> Interpreter<'a> {
             }
         }
         result
+    }
+
+    fn consume_step(&mut self) -> Result<(), String> {
+        if self.steps >= self.limits.max_steps {
+            return Err(format!(
+                "InterpreterStepLimit: maximum step count {} exceeded",
+                self.limits.max_steps
+            ));
+        }
+        self.steps += 1;
+        Ok(())
     }
 
     pub fn execute(
@@ -274,6 +327,19 @@ impl<'a> Interpreter<'a> {
             .get(func_id)
             .clone()
             .ok_or_else(|| format!("Function {} not found", func_id))?;
+
+        if matches!(
+            function.origin,
+            crate::lir::function::FunctionOrigin::DropGlue { .. }
+                | crate::lir::function::FunctionOrigin::SumDropGlue { .. }
+                | crate::lir::function::FunctionOrigin::DictionaryDropGlue { .. }
+                | crate::lir::function::FunctionOrigin::RuntimeShim
+        ) {
+            return Err(format!(
+                "InterpreterPhysicalRuntimeFunction: {} is governed by the runtime cleanup oracle",
+                function.name
+            ));
+        }
 
         if args.len() != function.abi_signature.params.len() {
             return Err(format!(
@@ -487,6 +553,7 @@ impl<'a> Interpreter<'a> {
 
             // Execute instructions
             for &inst_id in &block.instructions {
+                self.consume_step()?;
                 self.execute_instruction(function, inst_id, frame)?;
             }
 
@@ -497,6 +564,7 @@ impl<'a> Interpreter<'a> {
                 .clone()
                 .ok_or_else(|| "Block has no terminator".to_string())?;
 
+            self.consume_step()?;
             match &term_data.operation {
                 Terminator::Return { values } => {
                     let mut rets = SmallVec::new();
@@ -1636,7 +1704,25 @@ mod tests {
     fn nested_managed_capture_is_destroyed_exactly_once() {
         let (module, main) = nested_managed_environment_module();
         crate::lir::validator::LirValidator::validate(&module).unwrap();
-        let mut interpreter = Interpreter::new(&module);
+        let drop_glue = module
+            .functions
+            .iter()
+            .find_map(|(function, data)| {
+                matches!(
+                    data.origin,
+                    crate::lir::function::FunctionOrigin::DropGlue { .. }
+                )
+                .then_some(function)
+            })
+            .unwrap();
+        assert!(
+            Interpreter::validate(&module)
+                .unwrap()
+                .call(drop_glue, &[])
+                .unwrap_err()
+                .contains("InterpreterPhysicalRuntimeFunction")
+        );
+        let mut interpreter = Interpreter::validate(&module).unwrap();
         let roots = interpreter.execute(main, &[]).unwrap();
         let RuntimeValue::Environment(inner) = roots[0] else {
             panic!("inner result was not an environment")
@@ -1870,13 +1956,106 @@ mod tests {
 
         let func_id = module.functions.push(func);
 
-        let mut interpreter = Interpreter::new(&module);
+        let mut interpreter = Interpreter::validate(&module).unwrap();
 
         // Run with arg 2.
         // b0: p0 = 2. res_v1 = 2 + 10 = 12. Jump b1(12).
         // b1: p1 = 12. res_v3 = 12 * 5 = 60. Return 60.
         let rets = interpreter.call(func_id, &[RuntimeValue::I64(2)]).unwrap();
         assert_eq!(rets[0], RuntimeValue::I64(60));
+
+        let mut limited = Interpreter::validate_with_limits(
+            &module,
+            InterpreterLimits {
+                max_call_depth: 16,
+                max_steps: 2,
+            },
+        )
+        .unwrap();
+        assert!(
+            limited
+                .call(func_id, &[RuntimeValue::I64(2)])
+                .unwrap_err()
+                .contains("InterpreterStepLimit")
+        );
+
+        drop(interpreter);
+        module.functions[func_id].blocks[b1_id].terminator = None;
+        assert!(Interpreter::validate(&module).is_err());
+    }
+
+    #[test]
+    fn interpreter_recursion_limit_is_deterministic() {
+        use crate::lir::builder::LirFunctionBuilder;
+        use crate::lir::types::{AbiResult, ResultOwnership};
+
+        let mut module = LirModule::new();
+        let representation = module.representations.builtins.machine_i64;
+        let provenance = SourceAnchor::default();
+        let recursive = LirFunctionId::from_u32(0);
+        let mut function = LirFunction::new_declared(
+            DefId::from_u32(0),
+            "interpreter.recursion_limit".into(),
+            ConcreteMorphismSignature {
+                source: StructureId::from_u32(0),
+                target: StructureId::from_u32(0),
+            },
+            AbiSignature {
+                params: smallvec![crate::lir::types::AbiParameter {
+                    ty: LirType::I64,
+                    representation,
+                    role: crate::lir::types::AbiParameterRole::User,
+                    ownership: crate::lir::types::ParameterOwnership::Trivial,
+                }],
+                returns: smallvec![AbiResult {
+                    ty: LirType::I64,
+                    representation,
+                    ownership: ResultOwnership::Trivial,
+                }],
+            },
+            provenance.clone(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let parameter =
+            builder.append_block_parameter(entry, representation, LirType::I64, provenance.clone());
+        let result = builder.append_instruction(
+            entry,
+            Instruction::CallStatic {
+                function: recursive,
+                args: smallvec![parameter],
+            },
+            &[representation],
+            &[LirType::I64],
+            provenance.clone(),
+        )[0];
+        builder
+            .terminate(
+                entry,
+                Terminator::Return {
+                    values: smallvec![result],
+                },
+                provenance,
+            )
+            .unwrap();
+        builder.finish().unwrap();
+        assert_eq!(module.functions.push(function), recursive);
+
+        let mut interpreter = Interpreter::validate_with_limits(
+            &module,
+            InterpreterLimits {
+                max_call_depth: 4,
+                max_steps: 100,
+            },
+        )
+        .unwrap();
+        assert!(
+            interpreter
+                .call(recursive, &[RuntimeValue::I64(1)])
+                .unwrap_err()
+                .contains("InterpreterRecursionLimit")
+        );
     }
 
     fn integer_operation(
@@ -1941,7 +2120,7 @@ mod tests {
             .unwrap();
         builder.finish().unwrap();
         let function = module.functions.push(function);
-        Interpreter::new(&module).call(function, &[])
+        Interpreter::validate(&module).unwrap().call(function, &[])
     }
 
     #[test]

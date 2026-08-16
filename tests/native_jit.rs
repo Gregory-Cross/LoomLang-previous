@@ -132,7 +132,7 @@ fn scalar_entry(
     cases: &[Vec<i64>],
 ) -> (Loom::lir::ids::LirFunctionId, Vec<i64>) {
     let (entry, environment) = callable_entry(module);
-    let mut interpreter = Interpreter::new(module);
+    let mut interpreter = Interpreter::validate(module).unwrap();
     let results = cases
         .iter()
         .map(|arguments| {
@@ -163,7 +163,7 @@ fn callable_entry(
         })
         .map(|(function, _)| function)
         .expect("fixture initializer");
-    let mut interpreter = Interpreter::new(module);
+    let mut interpreter = Interpreter::validate(module).unwrap();
     let initialized = interpreter.call(initializer, &[]).unwrap();
     let RuntimeValue::Environment(environment) = initialized[0] else {
         panic!("fixture initializer did not return a callable")
@@ -374,8 +374,8 @@ fn categorical_egraph_live_regions_match_interpreter_and_native_jit() {
         );
 
         let arguments = [RuntimeValue::I64(5), RuntimeValue::I64(7)];
-        let mut original_interpreter = Interpreter::new(&original);
-        let mut optimized_interpreter = Interpreter::new(&optimized);
+        let mut original_interpreter = Interpreter::validate(&original).unwrap();
+        let mut optimized_interpreter = Interpreter::validate(&optimized).unwrap();
         let original_result = original_interpreter
             .call(*original_function, &arguments)
             .unwrap();
@@ -464,8 +464,8 @@ fn matroid_budgeted_module_preserves_cat_lir_and_jit_behavior() {
         original_functions.iter().zip(&budgeted_functions)
     {
         let arguments = [RuntimeValue::I64(5), RuntimeValue::I64(7)];
-        let mut original_interpreter = Interpreter::new(&original);
-        let mut budgeted_interpreter = Interpreter::new(&budgeted);
+        let mut original_interpreter = Interpreter::validate(&original).unwrap();
+        let mut budgeted_interpreter = Interpreter::validate(&budgeted).unwrap();
         let original_result = original_interpreter
             .call(*original_function, &arguments)
             .unwrap();
@@ -532,7 +532,7 @@ fn interpreted_heap_adder(
         })
         .map(|(function, _)| function)
         .unwrap();
-    let mut interpreter = Interpreter::new(module);
+    let mut interpreter = Interpreter::validate(module).unwrap();
     let initialized = interpreter.call(initializer, &[]).unwrap();
     let RuntimeValue::Environment(factory_environment) = initialized[0] else {
         panic!("initializer did not return a closure")
@@ -4970,7 +4970,7 @@ fn jit_signed_comparison_matches_interpreter() {
 #[test]
 fn jit_apply_immediately_uses_one_fixed_stack_environment() {
     let (module, caller) = lower_apply_immediately(false);
-    let mut interpreter = Interpreter::new(&module);
+    let mut interpreter = Interpreter::validate(&module).unwrap();
     assert_eq!(
         interpreter
             .call(caller, &[RuntimeValue::I64(5)])
@@ -5142,7 +5142,7 @@ fn native_stack_closure_rejects_nonborrowed_hidden_environment_effect() {
 #[test]
 fn native_stack_environment_uses_finalized_offsets_for_multiple_captures() {
     let (module, caller) = lower_apply_two_captures();
-    let mut interpreter = Interpreter::new(&module);
+    let mut interpreter = Interpreter::validate(&module).unwrap();
     assert_eq!(
         interpreter
             .call(caller, &[RuntimeValue::I64(5), RuntimeValue::I64(7)])
@@ -6030,7 +6030,7 @@ fn dictionary_borrow_and_retain_preserve_schema_identity() {
 #[test]
 fn static_dictionary_drives_borrowed_dynamic_equality_with_exact_dispatch_shape() {
     let (module, caller, dynamic_caller) = runtime_equality_dictionary_module();
-    let mut interpreter = Interpreter::new(&module);
+    let mut interpreter = Interpreter::validate(&module).unwrap();
     assert_eq!(
         interpreter
             .call(caller, &[RuntimeValue::I64(7), RuntimeValue::I64(7)])
@@ -8040,7 +8040,7 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
 #[test]
 fn runtime_dictionary_choice_preserves_additive_and_multiplicative_model_identity() {
     let (module, caller) = runtime_monoid_choice_module();
-    let mut interpreter = Interpreter::new(&module);
+    let mut interpreter = Interpreter::validate(&module).unwrap();
     assert_eq!(
         interpreter
             .call(caller, &[RuntimeValue::I64(0)])

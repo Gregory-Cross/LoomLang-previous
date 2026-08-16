@@ -4159,7 +4159,7 @@ mod tests {
             })
             .map(|(function, _)| function)
             .unwrap();
-        let mut interpreter = Interpreter::new(&lir);
+        let mut interpreter = Interpreter::validate(&lir).unwrap();
         let initialized = interpreter.call(initializer, &[]).unwrap();
         let RuntimeValue::Environment(environment) = initialized[0] else {
             panic!("fixture initializer did not return a callable")

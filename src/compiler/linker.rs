@@ -926,7 +926,7 @@ mod tests {
             .find(|(_, function)| function.name == "make_countdown")
             .map(|(id, _)| id)
             .unwrap();
-        let mut interpreter = Interpreter::new(&lir);
+        let mut interpreter = Interpreter::validate(&lir).unwrap();
         let outer = interpreter.call(initializer, &[]).unwrap();
         let RuntimeValue::Environment(outer_environment) = outer[0] else {
             panic!("make_countdown did not return a closure")
@@ -995,7 +995,7 @@ mod tests {
                     .map(|(id, _)| id)
             })
             .expect("public pipeline must materialize the root expression");
-        let mut interpreter = Interpreter::new(&lir);
+        let mut interpreter = Interpreter::validate(&lir).unwrap();
         let result = interpreter.call(entry, &[]).unwrap();
         assert_eq!(result.as_slice(), [RuntimeValue::I64(41)]);
         interpreter.finish().unwrap();

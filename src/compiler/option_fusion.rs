@@ -1544,8 +1544,8 @@ mod tests {
         let original_function = source_function(&original_lir);
         let fused_function = source_function(&fused_lir);
         let arguments = [];
-        let mut original_interpreter = Interpreter::new(&original_lir);
-        let mut fused_interpreter = Interpreter::new(&fused_lir);
+        let mut original_interpreter = Interpreter::validate(&original_lir).unwrap();
+        let mut fused_interpreter = Interpreter::validate(&fused_lir).unwrap();
         let original_result = original_interpreter
             .call(original_function, &arguments)
             .unwrap();

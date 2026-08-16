@@ -866,7 +866,7 @@ fn executable_corpus(
     let add = add_node(
         &mut module,
         MonoCatNode::CatPrimitive {
-            primitive: PrimitiveId::I64Add,
+            primitive: PrimitiveId::I64AddWrapping,
             arity: 2,
         },
         binary.clone(),
@@ -874,7 +874,7 @@ fn executable_corpus(
     let multiply = add_node(
         &mut module,
         MonoCatNode::CatPrimitive {
-            primitive: PrimitiveId::I64Mul,
+            primitive: PrimitiveId::I64MulWrapping,
             arity: 2,
         },
         binary.clone(),
@@ -898,7 +898,7 @@ fn executable_corpus(
     let subtract = add_node(
         &mut module,
         MonoCatNode::CatPrimitive {
-            primitive: PrimitiveId::I64Sub,
+            primitive: PrimitiveId::I64SubWrapping,
             arity: 2,
         },
         binary.clone(),
@@ -1168,7 +1168,7 @@ fn boundary_corpus() -> Vec<BoundaryReport> {
     let add = add_node(
         &mut module,
         MonoCatNode::CatPrimitive {
-            primitive: PrimitiveId::I64Add,
+            primitive: PrimitiveId::I64AddWrapping,
             arity: 2,
         },
         pair_to_i64.clone(),
@@ -1176,7 +1176,7 @@ fn boundary_corpus() -> Vec<BoundaryReport> {
     let multiply = add_node(
         &mut module,
         MonoCatNode::CatPrimitive {
-            primitive: PrimitiveId::I64Mul,
+            primitive: PrimitiveId::I64MulWrapping,
             arity: 2,
         },
         pair_to_i64.clone(),
@@ -1408,9 +1408,9 @@ fn add_option_fusion_case(
         add_node(module, MonoCatNode::CatInr, signature(unit, option))
     };
     let inner_function =
-        unary_wrapping_operation(module, PrimitiveId::I64Add, 1, i64_structure, pair);
+        unary_wrapping_operation(module, PrimitiveId::I64AddWrapping, 1, i64_structure, pair);
     let outer_function =
-        unary_wrapping_operation(module, PrimitiveId::I64Mul, 2, i64_structure, pair);
+        unary_wrapping_operation(module, PrimitiveId::I64MulWrapping, 2, i64_structure, pair);
     let (inner, inner_application) = materialize_registered_option_map(
         module,
         inner_function,

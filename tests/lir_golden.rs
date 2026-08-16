@@ -276,7 +276,7 @@ fn assert_lir_golden(case: &str) {
     });
 
     // Evaluate via interpreter
-    let mut interpreter = Interpreter::new(&module);
+    let mut interpreter = Interpreter::validate(&module).unwrap();
 
     // Find the 'main' function if it exists, otherwise default to function 0
     let entry_func = module
