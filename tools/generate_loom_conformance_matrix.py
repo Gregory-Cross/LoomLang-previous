@@ -24,6 +24,7 @@ RUNTIME_ABI_COMMIT = "3ac2355"
 PRIMITIVE_SEMANTICS_COMMIT = "cdbe153"
 INTERPRETER_BASELINE_COMMIT = "808f037"
 SEMANTIC_SIGNATURE_COMMIT = "ea8911a"
+CALLABLE_MATERIALIZATION_COMMIT = "75dea2a"
 AUTHORITY_COMMIT = "3768751"
 
 
@@ -77,6 +78,7 @@ RUNTIME_BASELINE = {
 PRIMITIVE_SEMANTICS = {"TARGET-CORE-002"}
 INTERPRETER_BASELINE = {"TARGET-LIR-003"}
 SEMANTIC_SIGNATURE_BASELINE = {"TARGET-PIPE-006"}
+CALLABLE_MATERIALIZATION_BASELINE = {"TARGET-PIPE-007"}
 
 INTEGRATED_SEMANTIC = {
     "TARGET-ENTITY-001", "TARGET-ENTITY-002", "TARGET-ENTITY-003",
@@ -96,6 +98,8 @@ def status_for(requirement_id: str) -> str:
     if requirement_id in PRIMITIVE_SEMANTICS:
         return "CURRENT_IMPLEMENTED_CONFORMING"
     if requirement_id in INTERPRETER_BASELINE:
+        return "CURRENT_IMPLEMENTED_CONFORMING"
+    if requirement_id in CALLABLE_MATERIALIZATION_BASELINE:
         return "CURRENT_IMPLEMENTED_CONFORMING"
     if requirement_id in CURRENT_CONFORMING:
         return "CURRENT_IMPLEMENTED_CONFORMING"
@@ -145,6 +149,13 @@ def evidence_for(requirement_id: str, status: str) -> tuple[str, str, str, str]:
             "src/compiler/semantic_signature.rs; src/compiler/mono_cat_phase.rs; src/compiler/pipeline.rs; docs/audits/SEMANTIC_SIGNATURE_W1SIG.md",
             "11 focused semantic-signature tests; 731 all-feature library tests; 24 LIR goldens; 69 native-JIT tests",
             "W1-SIG independently reconstructs production definition-reachable topology and rejects missing node, definition, helper, structure, callable-protocol, and residual-evidence authority before publishing SemanticallyTypedMonoCatProgram.",
+        )
+    if requirement_id in CALLABLE_MATERIALIZATION_BASELINE:
+        return (
+            CALLABLE_MATERIALIZATION_COMMIT,
+            "src/compiler/callable_materialization.rs; src/pcg/callable_topology.rs; src/compiler/mono_cat_phase.rs; src/compiler/pipeline.rs; docs/audits/CALLABLE_MATERIALIZATION_W1CM.md",
+            "11 focused callable-materialization tests; 742 all-feature library tests; 24 LIR goldens; 67 native-JIT tests",
+            "W1-CM atomically publishes target-independent callable constructions, protocol-bound direct/indirect/recursive calls, ordered logical captures, Iterate topology, deterministic recursion SCCs, canonical semantic bytes, and independently reconstructed indexes; optimization must preserve the exact topology.",
         )
     if requirement_id in INTEGRATED_SEMANTIC:
         return (
