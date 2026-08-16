@@ -4,10 +4,17 @@
 pub const STATUS_OK: i32 = 0;
 pub const STATUS_INTEGER_DIVISION_BY_ZERO: i32 = 1;
 pub const STATUS_SIGNED_DIVISION_OVERFLOW: i32 = 2;
+/// General checked-integer overflow identity. The migration compiler currently
+/// emits it only for signed division overflow; W0-D extends its producers.
+pub const STATUS_INTEGER_OVERFLOW: i32 = STATUS_SIGNED_DIVISION_OVERFLOW;
 pub const STATUS_OUT_OF_MEMORY: i32 = 3;
 pub const STATUS_RECURSION_LIMIT: i32 = 4;
 /// Dedicated internal status. Historically this collided with user trap 1.
 pub const STATUS_UNREACHABLE: i32 = 5;
+pub const STATUS_INVALID_BOUNDS: i32 = 6;
+pub const STATUS_INVALID_ENCODING_OR_CONVERSION: i32 = 7;
+pub const STATUS_IO_FAILURE: i32 = 8;
+pub const STATUS_EXTERNAL_INPUT_DECODING_FAILURE: i32 = 9;
 pub const STATUS_USER_BASE: i32 = 0x100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -18,6 +25,10 @@ pub(crate) enum BackendStatusIdentity {
     OutOfMemory,
     RecursionLimit,
     Unreachable,
+    InvalidBounds,
+    InvalidEncodingOrConversion,
+    IoFailure,
+    ExternalInputDecodingFailure,
     UserTrap(u32),
     CallReturnedStatus,
 }
@@ -46,6 +57,10 @@ impl BackendStatusIdentity {
             Self::OutOfMemory => Ok(STATUS_OUT_OF_MEMORY),
             Self::RecursionLimit => Ok(STATUS_RECURSION_LIMIT),
             Self::Unreachable => Ok(STATUS_UNREACHABLE),
+            Self::InvalidBounds => Ok(STATUS_INVALID_BOUNDS),
+            Self::InvalidEncodingOrConversion => Ok(STATUS_INVALID_ENCODING_OR_CONVERSION),
+            Self::IoFailure => Ok(STATUS_IO_FAILURE),
+            Self::ExternalInputDecodingFailure => Ok(STATUS_EXTERNAL_INPUT_DECODING_FAILURE),
             Self::UserTrap(code) => i32::try_from(code)
                 .ok()
                 .and_then(|code| STATUS_USER_BASE.checked_add(code))
@@ -98,5 +113,28 @@ mod tests {
                 status: STATUS_USER_BASE + 1,
             })
         );
+    }
+
+    #[test]
+    fn baseline_recoverable_status_identities_are_injective() {
+        let statuses = [
+            BackendStatusIdentity::Success,
+            BackendStatusIdentity::IntegerDivisionByZero,
+            BackendStatusIdentity::SignedDivisionOverflow,
+            BackendStatusIdentity::OutOfMemory,
+            BackendStatusIdentity::RecursionLimit,
+            BackendStatusIdentity::Unreachable,
+            BackendStatusIdentity::InvalidBounds,
+            BackendStatusIdentity::InvalidEncodingOrConversion,
+            BackendStatusIdentity::IoFailure,
+            BackendStatusIdentity::ExternalInputDecodingFailure,
+            BackendStatusIdentity::UserTrap(0),
+        ]
+        .map(|identity| identity.encode().unwrap());
+        let unique = statuses
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(unique.len(), statuses.len());
+        assert_eq!(STATUS_INTEGER_OVERFLOW, STATUS_SIGNED_DIVISION_OVERFLOW);
     }
 }

@@ -48,6 +48,7 @@ pub mod primitive_semantics;
 #[cfg(feature = "categorical-egraph-pilot")]
 pub mod reassociation;
 pub mod representation_classifier;
+pub mod runtime_contract;
 pub mod semantic_signature;
 #[cfg(feature = "laminar-matroid-pilot")]
 pub mod site_accounting;

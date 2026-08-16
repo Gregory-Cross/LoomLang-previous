@@ -1,6 +1,36 @@
 use crate::compiler::target_layout::TargetLayoutFingerprint;
 use crate::pcg::primitive::PrimitiveId;
 
+/// Versioned primitive meaning attached to target-signed artifacts.
+///
+/// Wave W0-D replaces this migration profile with the reconciled checked
+/// source default. Naming the current profile prevents it from masquerading
+/// as that future authority in the meantime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrimitiveSemanticsIdentity {
+    MigrationWrappingI64FloatUnsupportedV1,
+    #[cfg(test)]
+    SyntheticCheckedI64V1,
+}
+
+impl PrimitiveSemanticsIdentity {
+    pub fn current_migration_profile() -> Self {
+        Self::MigrationWrappingI64FloatUnsupportedV1
+    }
+
+    pub(crate) fn encode_canonical(self, destination: &mut Vec<u8>) {
+        destination.extend_from_slice(b"LOOM_PRIMITIVE_SEMANTICS_V1");
+        destination.extend_from_slice(
+            &match self {
+                Self::MigrationWrappingI64FloatUnsupportedV1 => 1_u32,
+                #[cfg(test)]
+                Self::SyntheticCheckedI64V1 => 0xffff_fffe,
+            }
+            .to_le_bytes(),
+        );
+    }
+}
+
 /// Integer behavior selected for semantic constant evaluation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IntegerSemantics {

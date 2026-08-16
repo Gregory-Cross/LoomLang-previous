@@ -48,6 +48,10 @@ pub enum NativeTrapCode {
     OutOfMemory,
     RecursionLimit,
     Unreachable,
+    InvalidBounds,
+    InvalidEncodingOrConversion,
+    IoFailure,
+    ExternalInputDecodingFailure,
     User(u32),
 }
 
@@ -1643,6 +1647,14 @@ fn decode_status(status: i32) -> NativeTrapCode {
         super::abi::STATUS_OUT_OF_MEMORY => NativeTrapCode::OutOfMemory,
         super::abi::STATUS_RECURSION_LIMIT => NativeTrapCode::RecursionLimit,
         crate::lir::status::STATUS_UNREACHABLE => NativeTrapCode::Unreachable,
+        crate::lir::status::STATUS_INVALID_BOUNDS => NativeTrapCode::InvalidBounds,
+        crate::lir::status::STATUS_INVALID_ENCODING_OR_CONVERSION => {
+            NativeTrapCode::InvalidEncodingOrConversion
+        }
+        crate::lir::status::STATUS_IO_FAILURE => NativeTrapCode::IoFailure,
+        crate::lir::status::STATUS_EXTERNAL_INPUT_DECODING_FAILURE => {
+            NativeTrapCode::ExternalInputDecodingFailure
+        }
         status if status >= crate::lir::status::STATUS_USER_BASE => {
             NativeTrapCode::User((status - crate::lir::status::STATUS_USER_BASE) as u32)
         }
@@ -1667,6 +1679,18 @@ fn encode_outcome_status(outcome: &ExecutionOutcome) -> NativeJitResult<i32> {
         }
         ExecutionOutcome::Trapped(NativeTrapCode::Unreachable) => {
             Ok(crate::lir::status::STATUS_UNREACHABLE)
+        }
+        ExecutionOutcome::Trapped(NativeTrapCode::InvalidBounds) => {
+            Ok(crate::lir::status::STATUS_INVALID_BOUNDS)
+        }
+        ExecutionOutcome::Trapped(NativeTrapCode::InvalidEncodingOrConversion) => {
+            Ok(crate::lir::status::STATUS_INVALID_ENCODING_OR_CONVERSION)
+        }
+        ExecutionOutcome::Trapped(NativeTrapCode::IoFailure) => {
+            Ok(crate::lir::status::STATUS_IO_FAILURE)
+        }
+        ExecutionOutcome::Trapped(NativeTrapCode::ExternalInputDecodingFailure) => {
+            Ok(crate::lir::status::STATUS_EXTERNAL_INPUT_DECODING_FAILURE)
         }
         ExecutionOutcome::Trapped(NativeTrapCode::User(code)) => {
             let code = i32::try_from(*code).map_err(|_| {

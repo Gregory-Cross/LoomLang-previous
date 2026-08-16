@@ -1,3 +1,5 @@
+use super::primitive_semantics::PrimitiveSemanticsIdentity;
+use super::runtime_contract::RuntimeAbiIdentity;
 use crate::lir::types::LirType;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +69,8 @@ impl DataLayoutIdentity {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NativeTargetIdentity {
     data_layout: DataLayoutIdentity,
+    runtime_abi: RuntimeAbiIdentity,
+    primitive_semantics: PrimitiveSemanticsIdentity,
     canonical_encoding: Box<[u8]>,
     stable_fingerprint: StableTargetFingerprint,
 }
@@ -74,6 +78,14 @@ pub struct NativeTargetIdentity {
 impl NativeTargetIdentity {
     pub fn data_layout(&self) -> &DataLayoutIdentity {
         &self.data_layout
+    }
+
+    pub fn runtime_abi(&self) -> &RuntimeAbiIdentity {
+        &self.runtime_abi
+    }
+
+    pub fn primitive_semantics(&self) -> PrimitiveSemanticsIdentity {
+        self.primitive_semantics
     }
 
     pub fn canonical_encoding(&self) -> &[u8] {
@@ -94,6 +106,8 @@ pub struct SelectedTarget {
     fingerprint: TargetLayoutFingerprint,
     default_calling_convention: NativeCallingConvention,
     data_layout_identity: DataLayoutIdentity,
+    runtime_abi_identity: RuntimeAbiIdentity,
+    primitive_semantics_identity: PrimitiveSemanticsIdentity,
     native_identity: NativeTargetIdentity,
 }
 
@@ -115,6 +129,9 @@ pub enum LayoutError {
 
     #[error("selected target canonical identity does not match its target fields")]
     CorruptTargetIdentity,
+
+    #[error("selected runtime ABI identity is internally inconsistent")]
+    CorruptRuntimeAbiIdentity,
 
     #[error("unsupported target pointer size {0}")]
     UnsupportedPointerSize(u32),
@@ -199,13 +216,34 @@ impl SelectedTarget {
         layout: TargetDataLayout,
         default_calling_convention: NativeCallingConvention,
     ) -> Result<Self, LayoutError> {
+        Self::new_with_execution_contract(
+            triple,
+            layout,
+            default_calling_convention,
+            RuntimeAbiIdentity::native_jit_baseline_v1(),
+            PrimitiveSemanticsIdentity::current_migration_profile(),
+        )
+    }
+
+    pub fn new_with_execution_contract(
+        triple: TargetTriple,
+        layout: TargetDataLayout,
+        default_calling_convention: NativeCallingConvention,
+        runtime_abi_identity: RuntimeAbiIdentity,
+        primitive_semantics_identity: PrimitiveSemanticsIdentity,
+    ) -> Result<Self, LayoutError> {
         validate_data_layout(&layout)?;
+        if !runtime_abi_identity.validate_integrity() {
+            return Err(LayoutError::CorruptRuntimeAbiIdentity);
+        }
         let data_layout_identity = data_layout_identity(&layout);
         let native_identity = native_target_identity(
             &triple,
             &layout,
             default_calling_convention,
             &data_layout_identity,
+            &runtime_abi_identity,
+            primitive_semantics_identity,
         );
         let fingerprint = fingerprint_target(&triple, &layout, default_calling_convention);
         Ok(Self {
@@ -214,6 +252,8 @@ impl SelectedTarget {
             fingerprint,
             default_calling_convention,
             data_layout_identity,
+            runtime_abi_identity,
+            primitive_semantics_identity,
             native_identity,
         })
     }
@@ -250,6 +290,9 @@ impl SelectedTarget {
 
     pub fn validate_integrity(&self) -> Result<(), LayoutError> {
         validate_data_layout(&self.layout)?;
+        if !self.runtime_abi_identity.validate_integrity() {
+            return Err(LayoutError::CorruptRuntimeAbiIdentity);
+        }
         if self.fingerprint
             != fingerprint_target(&self.triple, &self.layout, self.default_calling_convention)
         {
@@ -261,6 +304,8 @@ impl SelectedTarget {
             &self.layout,
             self.default_calling_convention,
             &data_layout_identity,
+            &self.runtime_abi_identity,
+            self.primitive_semantics_identity,
         );
         if self.data_layout_identity != data_layout_identity
             || self.native_identity != native_identity
@@ -288,6 +333,14 @@ impl SelectedTarget {
 
     pub fn native_identity(&self) -> &NativeTargetIdentity {
         &self.native_identity
+    }
+
+    pub fn runtime_abi_identity(&self) -> &RuntimeAbiIdentity {
+        &self.runtime_abi_identity
+    }
+
+    pub fn primitive_semantics_identity(&self) -> PrimitiveSemanticsIdentity {
+        self.primitive_semantics_identity
     }
 
     pub fn compact_fingerprint(&self) -> TargetLayoutFingerprint {
@@ -351,9 +404,11 @@ fn native_target_identity(
     layout: &TargetDataLayout,
     calling_convention: NativeCallingConvention,
     data_layout: &DataLayoutIdentity,
+    runtime_abi: &RuntimeAbiIdentity,
+    primitive_semantics: PrimitiveSemanticsIdentity,
 ) -> NativeTargetIdentity {
     let mut canonical_encoding = Vec::new();
-    push_bytes(&mut canonical_encoding, b"LOOM_NATIVE_TARGET_V1");
+    push_bytes(&mut canonical_encoding, b"LOOM_NATIVE_TARGET_V2");
     push_bytes(&mut canonical_encoding, data_layout.canonical_encoding());
     push_bytes(&mut canonical_encoding, triple.0.as_bytes());
     canonical_encoding.push(match calling_convention {
@@ -361,13 +416,19 @@ fn native_target_identity(
         NativeCallingConvention::WindowsFastcall => 1,
         NativeCallingConvention::AppleAarch64 => 2,
     });
+    push_bytes(&mut canonical_encoding, runtime_abi.canonical_encoding());
+    let mut primitive_encoding = Vec::new();
+    primitive_semantics.encode_canonical(&mut primitive_encoding);
+    push_bytes(&mut canonical_encoding, &primitive_encoding);
     // Retain the complete layout as authority even if future identity versions
     // choose a different nested representation.
     push_bytes(&mut canonical_encoding, &canonical_data_layout(layout));
     let stable_fingerprint =
-        fingerprint_canonical("loom.target.native-target.v1", &canonical_encoding);
+        fingerprint_canonical("loom.target.native-target.v2", &canonical_encoding);
     NativeTargetIdentity {
         data_layout: data_layout.clone(),
+        runtime_abi: runtime_abi.clone(),
+        primitive_semantics,
         canonical_encoding: canonical_encoding.into_boxed_slice(),
         stable_fingerprint,
     }
@@ -399,7 +460,7 @@ fn push_bytes(destination: &mut Vec<u8>, bytes: &[u8]) {
     destination.extend_from_slice(bytes);
 }
 
-fn fingerprint_canonical(domain: &str, bytes: &[u8]) -> StableTargetFingerprint {
+pub(crate) fn fingerprint_canonical(domain: &str, bytes: &[u8]) -> StableTargetFingerprint {
     const OFFSETS: [u64; 4] = [
         0xcbf29ce484222325,
         0x84222325cbf29ce4,
@@ -595,6 +656,71 @@ mod tests {
                 scalar: "bool",
                 size: 2
             })
+        );
+    }
+
+    #[test]
+    fn execution_contracts_participate_in_native_target_identity() {
+        let layout = TargetDataLayout::bootstrap_64();
+        let triple = TargetTriple("x86_64-unknown-linux-gnu".into());
+        let baseline = SelectedTarget::new_with_execution_contract(
+            triple.clone(),
+            layout.clone(),
+            NativeCallingConvention::SystemV,
+            RuntimeAbiIdentity::native_jit_baseline_v1(),
+            PrimitiveSemanticsIdentity::current_migration_profile(),
+        )
+        .unwrap();
+        let different_runtime = SelectedTarget::new_with_execution_contract(
+            triple.clone(),
+            layout.clone(),
+            NativeCallingConvention::SystemV,
+            RuntimeAbiIdentity::synthetic_mismatch(),
+            PrimitiveSemanticsIdentity::current_migration_profile(),
+        )
+        .unwrap();
+        let different_primitives = SelectedTarget::new_with_execution_contract(
+            triple,
+            layout,
+            NativeCallingConvention::SystemV,
+            RuntimeAbiIdentity::native_jit_baseline_v1(),
+            PrimitiveSemanticsIdentity::SyntheticCheckedI64V1,
+        )
+        .unwrap();
+
+        assert_eq!(
+            baseline.compact_fingerprint(),
+            different_runtime.compact_fingerprint()
+        );
+        assert_eq!(
+            baseline.data_layout_identity(),
+            different_runtime.data_layout_identity()
+        );
+        assert_ne!(
+            baseline.native_identity(),
+            different_runtime.native_identity()
+        );
+        assert_ne!(
+            baseline.native_identity(),
+            different_primitives.native_identity()
+        );
+        assert_eq!(
+            baseline.runtime_abi_identity(),
+            baseline.native_identity().runtime_abi()
+        );
+        assert_eq!(
+            baseline.primitive_semantics_identity(),
+            baseline.native_identity().primitive_semantics()
+        );
+    }
+
+    #[test]
+    fn selected_target_integrity_rejects_tampered_runtime_abi_identity() {
+        let mut target = SelectedTarget::bootstrap_host();
+        target.runtime_abi_identity.corrupt_canonical_for_test();
+        assert_eq!(
+            target.validate_integrity(),
+            Err(LayoutError::CorruptRuntimeAbiIdentity)
         );
     }
 }

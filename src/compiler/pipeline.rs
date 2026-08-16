@@ -14,6 +14,9 @@ use crate::compiler::representation_classifier::{
 use crate::compiler::ssa_lowerer::SSALowerer;
 use crate::compiler::storage_legalizer::{LegalizationError, legalize_storage};
 use crate::compiler::target_layout::{NativeTargetIdentity, SelectedTarget};
+use crate::compiler::{
+    primitive_semantics::PrimitiveSemanticsIdentity, runtime_contract::RuntimeAbiIdentity,
+};
 use crate::lir::backend_legal::{BackendCleanupValidationReport, BackendLegalLirModule};
 use crate::lir::module::LirModule;
 use crate::lir::ownership_validator::OwnershipValidationReport;
@@ -48,6 +51,14 @@ impl CompilationSession {
 
     pub fn selected_target(&self) -> &SelectedTarget {
         &self.selected_target
+    }
+
+    pub fn runtime_abi_identity(&self) -> &RuntimeAbiIdentity {
+        self.selected_target.runtime_abi_identity()
+    }
+
+    pub fn primitive_semantics_identity(&self) -> PrimitiveSemanticsIdentity {
+        self.selected_target.primitive_semantics_identity()
     }
 
     pub fn categorical_egraph_config(&self) -> &CategoricalEGraphConfig {
@@ -689,6 +700,40 @@ mod tests {
                 assert_ne!(expected, found);
             }
             other => panic!("expected exact native target mismatch, found {other:?}"),
+        }
+    }
+
+    #[test]
+    fn runtime_and_primitive_profile_mismatches_fail_target_verification() {
+        let host = SelectedTarget::bootstrap_host();
+        let different_runtime = SelectedTarget::new_with_execution_contract(
+            host.triple().clone(),
+            host.layout().clone(),
+            host.default_calling_convention(),
+            RuntimeAbiIdentity::synthetic_mismatch(),
+            host.primitive_semantics_identity(),
+        )
+        .unwrap();
+        let different_primitives = SelectedTarget::new_with_execution_contract(
+            host.triple().clone(),
+            host.layout().clone(),
+            host.default_calling_convention(),
+            host.runtime_abi_identity().clone(),
+            PrimitiveSemanticsIdentity::SyntheticCheckedI64V1,
+        )
+        .unwrap();
+
+        for mismatch in [&different_runtime, &different_primitives] {
+            assert_eq!(host.layout(), mismatch.layout());
+            assert_eq!(host.compact_fingerprint(), mismatch.compact_fingerprint());
+            assert!(matches!(
+                verify_native_target(&host, mismatch),
+                Err(NativeCompilationTransitionError::FinalTargetVerification { .. })
+            ));
+            assert!(matches!(
+                verify_legalized_target(&host, mismatch),
+                Err(LegalizationTransitionError::TargetMismatch { .. })
+            ));
         }
     }
 
