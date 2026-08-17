@@ -1,13 +1,546 @@
-use crate::pcg::module::MonoCatModule;
-use anyhow::Result;
+//! Local operational facts for Wave 1 EffectAudit.
+//!
+//! EA-1 deliberately does not compose graph children or publish an audited
+//! program.  It defines the exhaustive, context-free facts which EA-2 and
+//! EA-3 will compose over structural occurrences and callable topology.
+
+use crate::pcg::mono_cat_node::MonoCatNode;
+use crate::pcg::primitive::PrimitiveId;
+
+/// Stable semantic identity of a recursive operational component.  EA-3
+/// derives this from canonical callable identities, never from arena-local SCC
+/// or definition IDs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OperationalSccIdentity(pub [u64; 4]);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SemanticEffectIdentity {
+    StandardOutputWrite,
+    StandardErrorWrite,
+    ExternalInputRead,
+    ExternalStateMutation,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum SemanticEffectExpr {
+    Empty,
+    Event(SemanticEffectIdentity),
+    Seq(Box<[SemanticEffectExpr]>),
+    Choice(Box<[SemanticEffectExpr]>),
+    Repeat(Box<SemanticEffectExpr>),
+    RecursiveScc {
+        scc: OperationalSccIdentity,
+        body: Box<SemanticEffectExpr>,
+    },
+    UnknownOrdered,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RecoverableFailureIdentity {
+    IntegerOverflow,
+    IntegerDivisionByZero,
+    InvalidBounds,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum OrderedFailureExpr {
+    Empty,
+    Case(RecoverableFailureIdentity),
+    /// Mutually exclusive cases for one operation, in semantic test priority.
+    PrioritizedCases(Box<[RecoverableFailureIdentity]>),
+    Seq(Box<[OrderedFailureExpr]>),
+    Choice(Box<[OrderedFailureExpr]>),
+    Repeat(Box<OrderedFailureExpr>),
+    RecursiveScc {
+        scc: OperationalSccIdentity,
+        body: Box<OrderedFailureExpr>,
+    },
+    UnknownOrdered,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Totality {
+    ProvenTotal,
+    StatusPartial,
+    GeneralRecursive,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FailureAndTotalitySummary {
+    pub totality: Totality,
+    pub ordered_failures: OrderedFailureExpr,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ResourceObservation {
+    /// Logical construction of a captured callable environment.  This does
+    /// not assert stack or heap representation.
+    CallableEnvironmentConstruction {
+        capture_count: u32,
+    },
+    /// Allocation performed by the language-level Vector traversal itself.
+    VectorDestinationAllocation,
+    AllocationFailure,
+    ResultPublication,
+    InitializedPrefixRollback,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ResourceObservationExpr {
+    Empty,
+    Observe(ResourceObservation),
+    Seq(Box<[ResourceObservationExpr]>),
+    Choice(Box<[ResourceObservationExpr]>),
+    Repeat(Box<ResourceObservationExpr>),
+    RecursiveScc {
+        scc: OperationalSccIdentity,
+        body: Box<ResourceObservationExpr>,
+    },
+    UnknownOrdered,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct OperationalSummary {
+    pub effects: SemanticEffectExpr,
+    pub failure: FailureAndTotalitySummary,
+    pub resources: ResourceObservationExpr,
+}
+
+impl OperationalSummary {
+    pub fn total_and_observation_free() -> Self {
+        Self {
+            effects: SemanticEffectExpr::Empty,
+            failure: FailureAndTotalitySummary {
+                totality: Totality::ProvenTotal,
+                ordered_failures: OrderedFailureExpr::Empty,
+            },
+            resources: ResourceObservationExpr::Empty,
+        }
+    }
+
+    fn status_partial(failures: impl IntoIterator<Item = RecoverableFailureIdentity>) -> Self {
+        let failures = failures.into_iter().collect::<Vec<_>>().into_boxed_slice();
+        Self {
+            effects: SemanticEffectExpr::Empty,
+            failure: FailureAndTotalitySummary {
+                totality: Totality::StatusPartial,
+                ordered_failures: OrderedFailureExpr::PrioritizedCases(failures),
+            },
+            resources: ResourceObservationExpr::Empty,
+        }
+    }
+}
+
+/// Describes how EA-2/EA-3 must combine the exact local facts with child or
+/// callable summaries.  This is not itself an operational summary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OperationalComposition {
+    Leaf,
+    InnerThenOuter,
+    LeftThenRight,
+    SelectedBranch,
+    ConditionThenSelectedBranch,
+    TransparentChild,
+    EvaluateClosureAndArgumentsThenIndirectCall,
+    EvaluateArgumentsThenDirectCall,
+    CallableConstruction,
+    RecursiveCallableConstruction,
+    TailCall,
+    RepeatStep,
+    OptionTraversal,
+    VectorTraversal,
+    OwnershipBookkeeping,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LocalOperationalFacts {
+    pub intrinsic: OperationalSummary,
+    pub composition: OperationalComposition,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LocalOperationalFactError {
+    #[error(
+        "primitive {primitive} declares arity {actual}, but its semantic identity requires {expected}"
+    )]
+    PrimitiveArityMismatch {
+        primitive: PrimitiveId,
+        expected: usize,
+        actual: usize,
+    },
+    #[error("callable capture count {actual} exceeds the canonical u32 limit")]
+    CaptureCountOverflow { actual: usize },
+    #[error("static evidence operation survived into EffectAudit")]
+    StaticEvidenceSurvived,
+}
 
 pub struct EffectAudit;
 
 impl EffectAudit {
-    pub fn run(module: MonoCatModule) -> Result<MonoCatModule> {
-        // Stub: Phase 7.8
-        // Validates parallel use in CatFanout. Rejects impure Cartesian fanouts.
-        // Yields AuditedMonoCatModule (for now returning the module).
-        Ok(module)
+    /// Classifies one MonoCat operation without traversing its children.
+    ///
+    /// The match is intentionally exhaustive.  Adding a MonoCat variant must
+    /// define its local semantics before the compiler can build again.
+    pub fn local_facts(
+        node: &MonoCatNode,
+    ) -> Result<LocalOperationalFacts, LocalOperationalFactError> {
+        let empty = OperationalSummary::total_and_observation_free;
+        let facts = match node {
+            MonoCatNode::CatIdentity
+            | MonoCatNode::CatFst
+            | MonoCatNode::CatSnd
+            | MonoCatNode::CatUnit
+            | MonoCatNode::CatInl
+            | MonoCatNode::CatInr
+            | MonoCatNode::CatConstant(_)
+            | MonoCatNode::CatCurrentClosure => LocalOperationalFacts {
+                intrinsic: empty(),
+                composition: OperationalComposition::Leaf,
+            },
+            MonoCatNode::CatCompose { .. } => LocalOperationalFacts {
+                intrinsic: empty(),
+                composition: OperationalComposition::InnerThenOuter,
+            },
+            MonoCatNode::CatFanout { .. } => LocalOperationalFacts {
+                intrinsic: empty(),
+                composition: OperationalComposition::LeftThenRight,
+            },
+            MonoCatNode::CatCase { .. } => LocalOperationalFacts {
+                intrinsic: empty(),
+                composition: OperationalComposition::SelectedBranch,
+            },
+            MonoCatNode::CatSelect { .. } | MonoCatNode::CatIf { .. } => LocalOperationalFacts {
+                intrinsic: empty(),
+                composition: OperationalComposition::ConditionThenSelectedBranch,
+            },
+            MonoCatNode::CatPrimitive { primitive, arity } => primitive_facts(*primitive, *arity)?,
+            MonoCatNode::CatEvidenceOperation { .. } => {
+                return Err(LocalOperationalFactError::StaticEvidenceSurvived);
+            }
+            MonoCatNode::CatCurry { captures, .. } => {
+                let capture_count = u32::try_from(captures.len()).map_err(|_| {
+                    LocalOperationalFactError::CaptureCountOverflow {
+                        actual: captures.len(),
+                    }
+                })?;
+                let resources = if capture_count == 0 {
+                    ResourceObservationExpr::Empty
+                } else {
+                    ResourceObservationExpr::Observe(
+                        ResourceObservation::CallableEnvironmentConstruction { capture_count },
+                    )
+                };
+                LocalOperationalFacts {
+                    intrinsic: OperationalSummary {
+                        resources,
+                        ..empty()
+                    },
+                    composition: OperationalComposition::CallableConstruction,
+                }
+            }
+            MonoCatNode::CatUncurry { .. } => LocalOperationalFacts {
+                intrinsic: empty(),
+                composition: OperationalComposition::CallableConstruction,
+            },
+            MonoCatNode::CatEval { .. } => LocalOperationalFacts {
+                intrinsic: empty(),
+                composition: OperationalComposition::EvaluateClosureAndArgumentsThenIndirectCall,
+            },
+            MonoCatNode::CatApplyStatic { .. } => LocalOperationalFacts {
+                intrinsic: empty(),
+                composition: OperationalComposition::EvaluateArgumentsThenDirectCall,
+            },
+            MonoCatNode::CatFix { .. } => LocalOperationalFacts {
+                intrinsic: empty(),
+                composition: OperationalComposition::RecursiveCallableConstruction,
+            },
+            MonoCatNode::CatTailRec { .. } => LocalOperationalFacts {
+                intrinsic: empty(),
+                composition: OperationalComposition::TailCall,
+            },
+            MonoCatNode::CatIterate { .. } => LocalOperationalFacts {
+                intrinsic: empty(),
+                composition: OperationalComposition::RepeatStep,
+            },
+            MonoCatNode::CatCaptureAccess { .. } | MonoCatNode::Metadata { .. } => {
+                LocalOperationalFacts {
+                    intrinsic: empty(),
+                    composition: OperationalComposition::TransparentChild,
+                }
+            }
+            // RC operations are compiler ownership bookkeeping.  They are not
+            // semantic effects or recoverable program failures.  Observable
+            // external finalization requires a separate resource identity;
+            // it must never be inferred from the presence of these nodes.
+            MonoCatNode::Drop { .. } | MonoCatNode::RcInc { .. } => LocalOperationalFacts {
+                intrinsic: empty(),
+                composition: OperationalComposition::OwnershipBookkeeping,
+            },
+        };
+        Ok(facts)
+    }
+}
+
+fn primitive_facts(
+    primitive: PrimitiveId,
+    actual_arity: usize,
+) -> Result<LocalOperationalFacts, LocalOperationalFactError> {
+    let expected = primitive.semantic_arity();
+    if actual_arity != expected {
+        return Err(LocalOperationalFactError::PrimitiveArityMismatch {
+            primitive,
+            expected,
+            actual: actual_arity,
+        });
+    }
+
+    use PrimitiveId::*;
+    use RecoverableFailureIdentity::*;
+    let empty = OperationalSummary::total_and_observation_free;
+    let (intrinsic, composition) = match primitive {
+        I64AddChecked | I64SubChecked | I64MulChecked | I64NegChecked => (
+            OperationalSummary::status_partial([IntegerOverflow]),
+            OperationalComposition::Leaf,
+        ),
+        I64DivChecked => (
+            OperationalSummary::status_partial([IntegerDivisionByZero, IntegerOverflow]),
+            OperationalComposition::Leaf,
+        ),
+        I64ModChecked => (
+            OperationalSummary::status_partial([IntegerDivisionByZero]),
+            OperationalComposition::Leaf,
+        ),
+        I64ShiftLeftChecked | I64ShiftRightChecked => (
+            OperationalSummary::status_partial([InvalidBounds]),
+            OperationalComposition::Leaf,
+        ),
+        I64AddWrapping | I64AddSaturating | I64SubWrapping | I64SubSaturating | I64MulWrapping
+        | I64MulSaturating | I64NegWrapping | I64NegSaturating | I64Eq | I64Ne | I64Lt | I64Le
+        | I64Gt | I64Ge | BoolAnd | BoolOr | BoolNot => (empty(), OperationalComposition::Leaf),
+        OptionMap => (empty(), OperationalComposition::OptionTraversal),
+        VectorMap => (
+            OperationalSummary {
+                resources: ResourceObservationExpr::Seq(
+                    [
+                        ResourceObservationExpr::Observe(
+                            ResourceObservation::VectorDestinationAllocation,
+                        ),
+                        ResourceObservationExpr::Choice(
+                            [
+                                ResourceObservationExpr::Observe(
+                                    ResourceObservation::AllocationFailure,
+                                ),
+                                ResourceObservationExpr::Observe(
+                                    ResourceObservation::InitializedPrefixRollback,
+                                ),
+                                ResourceObservationExpr::Observe(
+                                    ResourceObservation::ResultPublication,
+                                ),
+                            ]
+                            .into(),
+                        ),
+                    ]
+                    .into(),
+                ),
+                ..empty()
+            },
+            OperationalComposition::VectorTraversal,
+        ),
+    };
+    Ok(LocalOperationalFacts {
+        intrinsic,
+        composition,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pcg::ids::{BoundId, DefId, EvidenceId, MonoCatId};
+    use cranelift_entity::EntityRef;
+    use smallvec::smallvec;
+
+    fn primitive(id: PrimitiveId) -> LocalOperationalFacts {
+        EffectAudit::local_facts(&MonoCatNode::CatPrimitive {
+            primitive: id,
+            arity: id.semantic_arity(),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn every_primitive_identity_has_local_operational_facts() {
+        for identity in PrimitiveId::ALL {
+            primitive(*identity);
+        }
+    }
+
+    #[test]
+    fn checked_arithmetic_is_partial_without_becoming_an_effect() {
+        let facts = primitive(PrimitiveId::I64AddChecked);
+        assert_eq!(facts.intrinsic.effects, SemanticEffectExpr::Empty);
+        assert_eq!(facts.intrinsic.failure.totality, Totality::StatusPartial);
+        assert_eq!(
+            facts.intrinsic.failure.ordered_failures,
+            OrderedFailureExpr::PrioritizedCases(
+                [RecoverableFailureIdentity::IntegerOverflow].into()
+            )
+        );
+        assert_eq!(facts.intrinsic.resources, ResourceObservationExpr::Empty);
+    }
+
+    #[test]
+    fn division_preserves_ordered_failure_identities() {
+        assert_eq!(
+            primitive(PrimitiveId::I64DivChecked)
+                .intrinsic
+                .failure
+                .ordered_failures,
+            OrderedFailureExpr::PrioritizedCases(
+                [
+                    RecoverableFailureIdentity::IntegerDivisionByZero,
+                    RecoverableFailureIdentity::IntegerOverflow,
+                ]
+                .into()
+            )
+        );
+        assert_eq!(
+            primitive(PrimitiveId::I64ModChecked)
+                .intrinsic
+                .failure
+                .ordered_failures,
+            OrderedFailureExpr::PrioritizedCases(
+                [RecoverableFailureIdentity::IntegerDivisionByZero].into()
+            )
+        );
+    }
+
+    #[test]
+    fn wrapping_saturating_comparison_and_boolean_primitives_are_total() {
+        for id in [
+            PrimitiveId::I64AddWrapping,
+            PrimitiveId::I64AddSaturating,
+            PrimitiveId::I64Eq,
+            PrimitiveId::BoolAnd,
+        ] {
+            assert_eq!(
+                primitive(id).intrinsic,
+                OperationalSummary::total_and_observation_free()
+            );
+        }
+    }
+
+    #[test]
+    fn traversal_overhead_is_separate_from_nested_callable_behavior() {
+        assert_eq!(
+            primitive(PrimitiveId::OptionMap).composition,
+            OperationalComposition::OptionTraversal
+        );
+        let vector = primitive(PrimitiveId::VectorMap);
+        assert_eq!(vector.composition, OperationalComposition::VectorTraversal);
+        assert_eq!(vector.intrinsic.effects, SemanticEffectExpr::Empty);
+        assert_eq!(vector.intrinsic.failure.totality, Totality::ProvenTotal);
+        assert!(matches!(
+            vector.intrinsic.resources,
+            ResourceObservationExpr::Seq(_)
+        ));
+    }
+
+    #[test]
+    fn primitive_arity_mismatch_fails_closed() {
+        assert_eq!(
+            EffectAudit::local_facts(&MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::I64AddChecked,
+                arity: 1,
+            }),
+            Err(LocalOperationalFactError::PrimitiveArityMismatch {
+                primitive: PrimitiveId::I64AddChecked,
+                expected: 2,
+                actual: 1,
+            })
+        );
+    }
+
+    #[test]
+    fn static_evidence_cannot_enter_effect_audit() {
+        assert_eq!(
+            EffectAudit::local_facts(&MonoCatNode::CatEvidenceOperation {
+                evidence: EvidenceId::new(0),
+                operation: 0,
+            }),
+            Err(LocalOperationalFactError::StaticEvidenceSurvived)
+        );
+    }
+
+    #[test]
+    fn callable_construction_records_logical_environment_without_physical_layout() {
+        let facts = EffectAudit::local_facts(&MonoCatNode::CatCurry {
+            func: DefId::new(0),
+            captures: smallvec![BoundId::new(7), BoundId::new(9)],
+        })
+        .unwrap();
+        assert_eq!(
+            facts.intrinsic.resources,
+            ResourceObservationExpr::Observe(
+                ResourceObservation::CallableEnvironmentConstruction { capture_count: 2 }
+            )
+        );
+        assert_eq!(
+            facts.composition,
+            OperationalComposition::CallableConstruction
+        );
+    }
+
+    #[test]
+    fn rc_nodes_are_bookkeeping_not_semantic_effects() {
+        let facts = EffectAudit::local_facts(&MonoCatNode::RcInc {
+            value: MonoCatId::new(0),
+            cascade: None,
+        })
+        .unwrap();
+        assert_eq!(
+            facts.intrinsic,
+            OperationalSummary::total_and_observation_free()
+        );
+        assert_eq!(
+            facts.composition,
+            OperationalComposition::OwnershipBookkeeping
+        );
+    }
+
+    #[test]
+    fn structural_nodes_declare_composition_without_flattening_children() {
+        let a = MonoCatId::new(0);
+        let b = MonoCatId::new(1);
+        let c = MonoCatId::new(2);
+        let cases = [
+            (
+                MonoCatNode::CatCompose { outer: a, inner: b },
+                OperationalComposition::InnerThenOuter,
+            ),
+            (
+                MonoCatNode::CatFanout { left: a, right: b },
+                OperationalComposition::LeftThenRight,
+            ),
+            (
+                MonoCatNode::CatCase { left: a, right: b },
+                OperationalComposition::SelectedBranch,
+            ),
+            (
+                MonoCatNode::CatIf {
+                    cond: a,
+                    then_branch: b,
+                    else_branch: c,
+                },
+                OperationalComposition::ConditionThenSelectedBranch,
+            ),
+        ];
+        for (node, expected) in cases {
+            assert_eq!(
+                EffectAudit::local_facts(&node).unwrap().composition,
+                expected
+            );
+        }
     }
 }

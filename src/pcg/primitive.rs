@@ -41,6 +41,67 @@ pub enum PrimitiveId {
 }
 
 impl PrimitiveId {
+    pub const ALL: &'static [Self] = &[
+        Self::I64AddChecked,
+        Self::I64AddWrapping,
+        Self::I64AddSaturating,
+        Self::I64SubChecked,
+        Self::I64SubWrapping,
+        Self::I64SubSaturating,
+        Self::I64MulChecked,
+        Self::I64MulWrapping,
+        Self::I64MulSaturating,
+        Self::I64NegChecked,
+        Self::I64NegWrapping,
+        Self::I64NegSaturating,
+        Self::I64DivChecked,
+        Self::I64ModChecked,
+        Self::I64ShiftLeftChecked,
+        Self::I64ShiftRightChecked,
+        Self::I64Eq,
+        Self::I64Ne,
+        Self::I64Lt,
+        Self::I64Le,
+        Self::I64Gt,
+        Self::I64Ge,
+        Self::BoolAnd,
+        Self::BoolOr,
+        Self::BoolNot,
+        Self::OptionMap,
+        Self::VectorMap,
+    ];
+
+    pub const fn semantic_arity(self) -> usize {
+        match self {
+            Self::I64NegChecked | Self::I64NegWrapping | Self::I64NegSaturating | Self::BoolNot => {
+                1
+            }
+            Self::I64AddChecked
+            | Self::I64AddWrapping
+            | Self::I64AddSaturating
+            | Self::I64SubChecked
+            | Self::I64SubWrapping
+            | Self::I64SubSaturating
+            | Self::I64MulChecked
+            | Self::I64MulWrapping
+            | Self::I64MulSaturating
+            | Self::I64DivChecked
+            | Self::I64ModChecked
+            | Self::I64ShiftLeftChecked
+            | Self::I64ShiftRightChecked
+            | Self::I64Eq
+            | Self::I64Ne
+            | Self::I64Lt
+            | Self::I64Le
+            | Self::I64Gt
+            | Self::I64Ge
+            | Self::BoolAnd
+            | Self::BoolOr
+            | Self::OptionMap
+            | Self::VectorMap => 2,
+        }
+    }
+
     pub fn from_source_name(name: &str) -> Option<Self> {
         Some(match name {
             "add" | "add_checked" => Self::I64AddChecked,
