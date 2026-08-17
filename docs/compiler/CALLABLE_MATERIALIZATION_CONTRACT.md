@@ -67,6 +67,15 @@ candidate interface requirements. Open protocols declare a conservative
 interface requirement and every
 admitted candidate must conform.
 
+Traversal primitives that invoke a callable implicitly are language-call
+topology too. For every structural occurrence of `OptionMap` or `VectorMap`, CM
+publishes a `CallableTraversalInvocation` containing the primitive identity,
+the exact callable protocol supplied by W1-SIG, and closed candidates when
+authoritatively known. An unresolved candidate set remains explicitly open;
+EffectAudit may consume that authority but may not infer a callback protocol
+from traversal argument types. Open traversal invocations make their owning
+call SCC `ContainsOpenIndirect`.
+
 W1-CM does not derive a construction's final duplicable/discardable capability
 from its captures. W1-UL publishes `AuditedCallableUsageContract`, containing
 capture capabilities and effective usage/escape authority, and proves that the
@@ -160,7 +169,8 @@ dictionary lifecycle.
 Positive crucibles cover direct scalar calls, captured closures, nested captures,
 recursive CurrentClosure, tail iteration, and closed indirect candidate sets.
 Construction order and arena allocation must not change canonical topology.
-Additional crucibles cover Iterate-step mutual recursion, open-indirect SCC
+Additional crucibles cover Iterate-step mutual recursion, explicit and
+traversal-originated open-indirect SCC
 completeness, nested-helper capture scoping, lexical-capture mutation sensitivity,
 repeated structural occurrences of shared calls/constructions/iterations,
 missing capture authority, capture-ordinal collisions across source classes,

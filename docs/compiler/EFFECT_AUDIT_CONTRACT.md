@@ -49,8 +49,11 @@ These records remain separately addressable and fingerprinted. A combined
 comparison is allowed; a vague `pure` bit or numeric score is not authoritative.
 
 Ordinary retain/release timing and compiler cleanup bookkeeping are not semantic
-effects. Checked arithmetic failure belongs to failure/totality. Observable
-allocation failure and lifetime behavior belong to resource observation.
+effects. Checked arithmetic failure belongs to failure/totality. Recoverable
+allocation failure appears in both failure/totality and resource observation:
+the former records the status-partial program result, while the latter records
+the observable allocation attempt and failure point. Lifetime behavior remains
+resource observation.
 
 ## First-profile primitive facts
 

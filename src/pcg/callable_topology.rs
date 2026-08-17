@@ -5,6 +5,8 @@ use crate::pcg::ids::{
 use cranelift_entity::{PrimaryMap, SecondaryMap};
 use std::collections::BTreeMap;
 
+use crate::pcg::primitive::PrimitiveId;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InvocationMultiplicity {
     AtMostOnce,
@@ -127,6 +129,21 @@ pub struct CallableIteration {
     pub capture_components: u16,
 }
 
+/// One implicit callable invocation performed by a traversal primitive.
+///
+/// The structural occurrence is authoritative because one shared primitive
+/// node may occur at multiple execution sites. EffectAudit consumes this
+/// topology; it must not rediscover the callable protocol from argument types.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallableTraversalInvocation {
+    pub owner_definition: DefId,
+    pub primitive_node: MonoCatId,
+    pub structural_occurrence: Box<[u16]>,
+    pub primitive: PrimitiveId,
+    pub callable_protocol: CallableEntrySignatureId,
+    pub closed_candidates: Option<Box<[DefId]>>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallableRecursionScc {
     pub members: Box<[DefId]>,
@@ -167,6 +184,7 @@ pub struct CallableTopology {
     constructions: PrimaryMap<CallableConstructionId, CallableConstruction>,
     call_sites: PrimaryMap<CallableCallSiteId, CallableCallSite>,
     iterations: PrimaryMap<CallableIterationId, CallableIteration>,
+    traversal_invocations: Box<[CallableTraversalInvocation]>,
     values: Box<[CallableValueSite]>,
     recursion_sccs: PrimaryMap<CallableRecursionSccId, CallableRecursionScc>,
     scc_by_definition: SecondaryMap<DefId, Option<CallableRecursionSccId>>,
@@ -188,6 +206,7 @@ impl CallableTopology {
         constructions: PrimaryMap<CallableConstructionId, CallableConstruction>,
         call_sites: PrimaryMap<CallableCallSiteId, CallableCallSite>,
         iterations: PrimaryMap<CallableIterationId, CallableIteration>,
+        traversal_invocations: Box<[CallableTraversalInvocation]>,
         values: Box<[CallableValueSite]>,
         recursion_sccs: PrimaryMap<CallableRecursionSccId, CallableRecursionScc>,
         scc_by_definition: SecondaryMap<DefId, Option<CallableRecursionSccId>>,
@@ -203,6 +222,7 @@ impl CallableTopology {
             constructions,
             call_sites,
             iterations,
+            traversal_invocations,
             values,
             recursion_sccs,
             scc_by_definition,
@@ -234,6 +254,10 @@ impl CallableTopology {
 
     pub fn iterations(&self) -> &PrimaryMap<CallableIterationId, CallableIteration> {
         &self.iterations
+    }
+
+    pub fn traversal_invocations(&self) -> &[CallableTraversalInvocation] {
+        &self.traversal_invocations
     }
 
     pub fn values(&self) -> &[CallableValueSite] {

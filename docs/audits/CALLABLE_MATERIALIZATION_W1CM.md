@@ -22,6 +22,8 @@ The materialized artifact owns:
 - ordered logical capture paths with canonical lexical source ordinals and
   diagnostic-only `BoundId` values;
 - direct, recursive-current, and indirect language-call sites;
+- occurrence-specific implicit callback invocations for `OptionMap` and
+  `VectorMap`, bound to exact W1-SIG callable protocols;
 - explicit categorical Iterate loop sites;
 - deterministic language-call SCCs;
 - callable-value origins;
@@ -47,7 +49,8 @@ Canonical records instead use:
 - definition-local structural child paths for callable and Iterate sites;
 - lexical capture-source ordinal, transitive environment lineage, capture mode,
   and logical projection path;
-- canonically sorted construction, call, value, SCC, and protocol records.
+- canonically sorted construction, call, traversal-invocation, value, SCC, and
+  protocol records.
 
 The cross-arena crucible changes definition and node IDs and requires identical
 canonical bytes and fingerprints. A separate mutation crucible proves that

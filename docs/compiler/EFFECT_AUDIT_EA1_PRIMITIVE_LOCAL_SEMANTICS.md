@@ -23,9 +23,15 @@ compose the local facts. Structural and call nodes receive empty intrinsic facts
 plus an explicit composition rule; they are never mislabeled as complete pure
 summaries.
 
-Recursive expression forms carry `OperationalSccIdentity`, a stable semantic
-identity to be derived in EA-3. Snapshot-local SCC and definition IDs are not
-valid summary identity.
+Recursive expression forms currently carry an `OperationalSccFingerprint`
+index hint. EA-3 must derive an authoritative canonical SCC key/byte encoding,
+collision-check the fingerprint against those bytes, and never use
+snapshot-local SCC or definition IDs as summary identity.
+
+W1-CM now publishes occurrence-specific `CallableTraversalInvocation` records
+for the implicit callbacks in `OptionMap` and `VectorMap`. EA-2 consumes those
+protocols and candidate sets; it does not reconstruct callback authority from
+primitive argument types.
 
 ## Primitive facts
 
@@ -37,9 +43,13 @@ valid summary identity.
   effect-free, and resource-observation-free;
 - `OptionMap` and `VectorMap` are composite traversal identities, so nested
   callable behavior is deferred to structural/call composition;
-- Vector traversal records allocation, allocation failure, initialized-prefix
-  rollback, and publication as ordered resource observations, not semantic
-  effects.
+- `VectorMap` is `StatusPartial(AllocationFailure)` under the W0-RT0 status
+  contract while remaining semantically effect-free;
+- its context-free resource facts record the destination-allocation attempt and
+  the allocation-failure possibility only;
+- initialized-prefix rollback and result publication are traversal control
+  structure around nested callback execution, so EA-2 composes them under
+  `VectorTraversal` rather than pretending they are peer intrinsic outcomes.
 
 Primitive semantic arity is now owned by `PrimitiveId::semantic_arity` and is
 validated before facts are returned.

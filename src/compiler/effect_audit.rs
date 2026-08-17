@@ -7,11 +7,11 @@
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::primitive::PrimitiveId;
 
-/// Stable semantic identity of a recursive operational component.  EA-3
-/// derives this from canonical callable identities, never from arena-local SCC
-/// or definition IDs.
+/// Collision-checked index hint for a recursive operational component. EA-3
+/// derives it from authoritative canonical SCC key bytes, never from
+/// arena-local SCC or definition IDs. Digest equality alone is not identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct OperationalSccIdentity(pub [u64; 4]);
+pub struct OperationalSccFingerprint(pub [u64; 4]);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SemanticEffectIdentity {
@@ -29,7 +29,7 @@ pub enum SemanticEffectExpr {
     Choice(Box<[SemanticEffectExpr]>),
     Repeat(Box<SemanticEffectExpr>),
     RecursiveScc {
-        scc: OperationalSccIdentity,
+        scc: OperationalSccFingerprint,
         body: Box<SemanticEffectExpr>,
     },
     UnknownOrdered,
@@ -40,6 +40,9 @@ pub enum RecoverableFailureIdentity {
     IntegerOverflow,
     IntegerDivisionByZero,
     InvalidBounds,
+    /// W0-RT0 recoverable status 3. The backend names this `OutOfMemory`;
+    /// the EffectAudit identity deliberately remains backend-neutral.
+    AllocationFailure,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -52,7 +55,7 @@ pub enum OrderedFailureExpr {
     Choice(Box<[OrderedFailureExpr]>),
     Repeat(Box<OrderedFailureExpr>),
     RecursiveScc {
-        scc: OperationalSccIdentity,
+        scc: OperationalSccFingerprint,
         body: Box<OrderedFailureExpr>,
     },
     UnknownOrdered,
@@ -79,8 +82,8 @@ pub enum ResourceObservation {
     CallableEnvironmentConstruction {
         capture_count: u32,
     },
-    /// Allocation performed by the language-level Vector traversal itself.
-    VectorDestinationAllocation,
+    /// Allocation attempted by the language-level Vector traversal itself.
+    VectorDestinationAllocationAttempt,
     AllocationFailure,
     ResultPublication,
     InitializedPrefixRollback,
@@ -94,7 +97,7 @@ pub enum ResourceObservationExpr {
     Choice(Box<[ResourceObservationExpr]>),
     Repeat(Box<ResourceObservationExpr>),
     RecursiveScc {
-        scc: OperationalSccIdentity,
+        scc: OperationalSccFingerprint,
         body: Box<ResourceObservationExpr>,
     },
     UnknownOrdered,
@@ -321,22 +324,23 @@ fn primitive_facts(
         OptionMap => (empty(), OperationalComposition::OptionTraversal),
         VectorMap => (
             OperationalSummary {
+                failure: FailureAndTotalitySummary {
+                    totality: Totality::StatusPartial,
+                    ordered_failures: OrderedFailureExpr::PrioritizedCases(Box::new([
+                        AllocationFailure,
+                    ])),
+                },
                 resources: ResourceObservationExpr::Seq(
                     [
                         ResourceObservationExpr::Observe(
-                            ResourceObservation::VectorDestinationAllocation,
+                            ResourceObservation::VectorDestinationAllocationAttempt,
                         ),
                         ResourceObservationExpr::Choice(
                             [
                                 ResourceObservationExpr::Observe(
                                     ResourceObservation::AllocationFailure,
                                 ),
-                                ResourceObservationExpr::Observe(
-                                    ResourceObservation::InitializedPrefixRollback,
-                                ),
-                                ResourceObservationExpr::Observe(
-                                    ResourceObservation::ResultPublication,
-                                ),
+                                ResourceObservationExpr::Empty,
                             ]
                             .into(),
                         ),
@@ -440,11 +444,53 @@ mod tests {
         let vector = primitive(PrimitiveId::VectorMap);
         assert_eq!(vector.composition, OperationalComposition::VectorTraversal);
         assert_eq!(vector.intrinsic.effects, SemanticEffectExpr::Empty);
-        assert_eq!(vector.intrinsic.failure.totality, Totality::ProvenTotal);
-        assert!(matches!(
+        assert_eq!(vector.intrinsic.failure.totality, Totality::StatusPartial);
+        assert_eq!(
+            vector.intrinsic.failure.ordered_failures,
+            OrderedFailureExpr::PrioritizedCases(Box::new([
+                RecoverableFailureIdentity::AllocationFailure,
+            ]))
+        );
+        assert_eq!(
             vector.intrinsic.resources,
-            ResourceObservationExpr::Seq(_)
+            ResourceObservationExpr::Seq(Box::new([
+                ResourceObservationExpr::Observe(
+                    ResourceObservation::VectorDestinationAllocationAttempt,
+                ),
+                ResourceObservationExpr::Choice(Box::new([
+                    ResourceObservationExpr::Observe(ResourceObservation::AllocationFailure),
+                    ResourceObservationExpr::Empty,
+                ])),
+            ]))
+        );
+        assert!(!resource_contains(
+            &vector.intrinsic.resources,
+            ResourceObservation::InitializedPrefixRollback,
         ));
+        assert!(!resource_contains(
+            &vector.intrinsic.resources,
+            ResourceObservation::ResultPublication,
+        ));
+    }
+
+    fn resource_contains(
+        expression: &ResourceObservationExpr,
+        expected: ResourceObservation,
+    ) -> bool {
+        match expression {
+            ResourceObservationExpr::Empty => false,
+            ResourceObservationExpr::Observe(actual) => *actual == expected,
+            ResourceObservationExpr::Seq(children) | ResourceObservationExpr::Choice(children) => {
+                children
+                    .iter()
+                    .any(|child| resource_contains(child, expected))
+            }
+            ResourceObservationExpr::Repeat(child)
+            | ResourceObservationExpr::RecursiveScc { body: child, .. } => {
+                resource_contains(child, expected)
+            }
+            ResourceObservationExpr::UnknownOrdered => false,
+        }
     }
 
     #[test]

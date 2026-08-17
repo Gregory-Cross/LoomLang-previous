@@ -6,9 +6,10 @@ use crate::pcg::callable_signature::{CallableSignatureState, SemanticObject};
 use crate::pcg::callable_topology::{
     CallTopologyCompleteness, CallableCallSite, CallableConstruction, CallableConstructionKind,
     CallableEdge, CallableEscapePolicy, CallableIteration, CallableProtocolRequirement,
-    CallableRecursionScc, CallableTopology, CallableTopologyFingerprint, CallableValueOrigin,
-    CallableValueSite, CaptureLifetimeClass, CaptureModeRequirement, CaptureSource,
-    EnvironmentConsumption, InvocationMultiplicity, LogicalCapturePath, StructuralOccurrenceIndex,
+    CallableRecursionScc, CallableTopology, CallableTopologyFingerprint,
+    CallableTraversalInvocation, CallableValueOrigin, CallableValueSite, CaptureLifetimeClass,
+    CaptureModeRequirement, CaptureSource, EnvironmentConsumption, InvocationMultiplicity,
+    LogicalCapturePath, StructuralOccurrenceIndex,
 };
 use crate::pcg::ids::{
     CallableCallSiteId, CallableConstructionId, CallableEntrySignatureId, CallableIterationId,
@@ -115,6 +116,12 @@ pub enum CallableMaterializationError {
     CyclicStructuralGraph { definition: DefId, node: MonoCatId },
     #[error("callable structural occurrence expansion exceeded the configured budget of {budget}")]
     CallableOccurrenceBudgetExceeded { budget: usize },
+    #[error("traversal primitive {node:?} in {definition:?} has no semantic input signature")]
+    MissingTraversalInputSignature { definition: DefId, node: MonoCatId },
+    #[error("traversal primitive {node:?} in {definition:?} has no leading callable input")]
+    MissingTraversalCallableInput { definition: DefId, node: MonoCatId },
+    #[error("traversal invocation topology contains a duplicate structural occurrence")]
+    DuplicateTraversalInvocation,
 }
 
 pub(crate) struct CallableMaterializationAccess {
@@ -466,7 +473,38 @@ fn build_topology(
         }
     }
 
-    let (recursion_sccs, scc_by_definition) = build_sccs(module, &call_sites)?;
+    let mut traversal_invocations = Vec::new();
+    for (owner, nodes) in &reachable {
+        for node in nodes {
+            let primitive = match module.graph.nodes[*node] {
+                MonoCatNode::CatPrimitive {
+                    primitive:
+                        primitive @ (crate::pcg::primitive::PrimitiveId::OptionMap
+                        | crate::pcg::primitive::PrimitiveId::VectorMap),
+                    ..
+                } => primitive,
+                _ => continue,
+            };
+            let callable_protocol = traversal_callable_protocol(module, *owner, *node)?;
+            for occurrence in &occurrence_paths[&(*owner, *node)] {
+                traversal_invocations.push(CallableTraversalInvocation {
+                    owner_definition: *owner,
+                    primitive_node: *node,
+                    structural_occurrence: occurrence.clone(),
+                    primitive,
+                    callable_protocol,
+                    // Closed-candidate recovery requires occurrence-sensitive
+                    // value flow. Until that authority is available, this is
+                    // explicitly an open indirect invocation rather than a
+                    // guessed callback target.
+                    closed_candidates: None,
+                });
+            }
+        }
+    }
+
+    let (recursion_sccs, scc_by_definition) =
+        build_sccs(module, &call_sites, &traversal_invocations)?;
     let mut values = Vec::new();
     for (owner, nodes) in &reachable {
         for node in nodes {
@@ -506,6 +544,7 @@ fn build_topology(
         &constructions,
         &call_sites,
         &iterations,
+        &traversal_invocations,
         &recursion_sccs,
         &scc_by_definition,
         &construction_by_site,
@@ -521,6 +560,7 @@ fn build_topology(
         &constructions,
         &call_sites,
         &iterations,
+        &traversal_invocations,
         &values,
         &recursion_sccs,
         &occurrence_paths,
@@ -531,6 +571,7 @@ fn build_topology(
         constructions,
         call_sites,
         iterations,
+        traversal_invocations.into_boxed_slice(),
         values.into_boxed_slice(),
         recursion_sccs,
         scc_by_definition,
@@ -671,6 +712,46 @@ fn protocol_for_node(
         Some(_) => Ok(None),
         None => Err(CallableMaterializationError::MissingNodeProtocol { definition, node }),
     }
+}
+
+fn traversal_callable_protocol(
+    module: &MonoCatModule,
+    definition: DefId,
+    node: MonoCatId,
+) -> Result<CallableEntrySignatureId, CallableMaterializationError> {
+    let signature = module
+        .node_semantic_signatures
+        .get(node)
+        .and_then(Option::as_ref)
+        .ok_or(CallableMaterializationError::MissingTraversalInputSignature { definition, node })?;
+    let callable_object = match module.callable_signatures.objects.get(signature.source) {
+        Some(SemanticObject::Product(fields)) if fields.len() == 2 => fields[0],
+        Some(_) => {
+            return Err(
+                CallableMaterializationError::MissingTraversalCallableInput { definition, node },
+            );
+        }
+        None => {
+            return Err(CallableMaterializationError::MissingSemanticObject(
+                signature.source,
+            ));
+        }
+    };
+    let protocol = match module.callable_signatures.objects.get(callable_object) {
+        Some(SemanticObject::Callable(protocol)) => *protocol,
+        Some(_) => {
+            return Err(
+                CallableMaterializationError::MissingTraversalCallableInput { definition, node },
+            );
+        }
+        None => {
+            return Err(CallableMaterializationError::MissingSemanticObject(
+                callable_object,
+            ));
+        }
+    };
+    ensure_protocol(module, protocol)?;
+    Ok(protocol)
 }
 
 fn infer_indirect_protocol(
@@ -1399,6 +1480,7 @@ fn validate_derived_indexes(
     constructions: &PrimaryMap<CallableConstructionId, CallableConstruction>,
     calls: &PrimaryMap<CallableCallSiteId, CallableCallSite>,
     iterations: &PrimaryMap<CallableIterationId, CallableIteration>,
+    traversal_invocations: &[CallableTraversalInvocation],
     sccs: &PrimaryMap<CallableRecursionSccId, CallableRecursionScc>,
     scc_by_definition: &SecondaryMap<DefId, Option<CallableRecursionSccId>>,
     construction_by_site: &BTreeMap<(DefId, MonoCatId), CallableConstructionId>,
@@ -1491,6 +1573,53 @@ fn validate_derived_indexes(
         return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex);
     }
 
+    let mut reconstructed_traversals = BTreeSet::new();
+    for invocation in traversal_invocations {
+        require_protocol(invocation.callable_protocol)?;
+        let occurrences = occurrence_paths
+            .get(&(invocation.owner_definition, invocation.primitive_node))
+            .ok_or(CallableMaterializationError::InconsistentDerivedTopologyIndex)?;
+        if occurrences
+            .binary_search(&invocation.structural_occurrence)
+            .is_err()
+        {
+            return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex);
+        }
+        if !reconstructed_traversals.insert((
+            invocation.owner_definition,
+            invocation.primitive_node,
+            invocation.structural_occurrence.clone(),
+        )) {
+            return Err(CallableMaterializationError::DuplicateTraversalInvocation);
+        }
+        let actual_primitive = match module.graph.nodes.get(invocation.primitive_node) {
+            Some(MonoCatNode::CatPrimitive { primitive, .. }) => *primitive,
+            _ => return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex),
+        };
+        if actual_primitive != invocation.primitive
+            || traversal_callable_protocol(
+                module,
+                invocation.owner_definition,
+                invocation.primitive_node,
+            )? != invocation.callable_protocol
+        {
+            return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex);
+        }
+        if let Some(candidates) = &invocation.closed_candidates {
+            if candidates.windows(2).any(|pair| pair[0] >= pair[1]) {
+                return Err(CallableMaterializationError::NonCanonicalClosedCandidates);
+            }
+            for candidate in candidates {
+                if definition_protocol(module, *candidate)? != invocation.callable_protocol {
+                    return Err(CallableMaterializationError::IncompatibleClosedCandidate {
+                        candidate: *candidate,
+                        protocol: invocation.callable_protocol,
+                    });
+                }
+            }
+        }
+    }
+
     let mut reconstructed_sccs = SecondaryMap::new();
     for (scc, component) in sccs.iter() {
         for definition in &component.members {
@@ -1517,6 +1646,7 @@ fn validate_derived_indexes(
 fn build_sccs(
     module: &MonoCatModule,
     call_sites: &PrimaryMap<CallableCallSiteId, CallableCallSite>,
+    traversal_invocations: &[CallableTraversalInvocation],
 ) -> Result<
     (
         PrimaryMap<CallableRecursionSccId, CallableRecursionScc>,
@@ -1547,6 +1677,15 @@ fn build_sccs(
                 .entry(site.owner_definition)
                 .or_default()
                 .insert(target);
+        }
+    }
+    for invocation in traversal_invocations {
+        for target in invocation.closed_candidates.iter().flatten() {
+            require_definition(module, *target)?;
+            adjacency
+                .entry(invocation.owner_definition)
+                .or_default()
+                .insert(*target);
         }
     }
 
@@ -1619,6 +1758,8 @@ fn build_sccs(
                         ..
                     }
                 )
+        }) || traversal_invocations.iter().any(|invocation| {
+            members.contains(&invocation.owner_definition) && invocation.closed_candidates.is_none()
         }) {
             CallTopologyCompleteness::ContainsOpenIndirect
         } else {
@@ -1643,6 +1784,7 @@ fn encode_topology(
     constructions: &PrimaryMap<CallableConstructionId, CallableConstruction>,
     calls: &PrimaryMap<CallableCallSiteId, CallableCallSite>,
     iterations: &PrimaryMap<CallableIterationId, CallableIteration>,
+    traversal_invocations: &[CallableTraversalInvocation],
     values: &[CallableValueSite],
     sccs: &PrimaryMap<CallableRecursionSccId, CallableRecursionScc>,
     occurrence_paths: &BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>,
@@ -2002,7 +2144,7 @@ fn encode_topology(
         Ok::<(), CallableMaterializationError>(())
     };
 
-    let mut bytes = b"LOOM\0CALLABLE_TOPOLOGY\0V2".to_vec();
+    let mut bytes = b"LOOM\0CALLABLE_TOPOLOGY\0V3".to_vec();
     let mut protocol_records = protocols
         .iter()
         .filter_map(|(protocol, requirement)| {
@@ -2121,6 +2263,40 @@ fn encode_topology(
     call_records.sort();
     write_len(&mut bytes, call_records.len())?;
     for record in call_records {
+        write_bytes(&mut bytes, &record)?;
+    }
+
+    let mut traversal_records = Vec::new();
+    for invocation in traversal_invocations {
+        let mut record = Vec::new();
+        write_bytes(&mut record, &definition_keys[&invocation.owner_definition])?;
+        write_path(&mut record, &invocation.structural_occurrence)?;
+        record.push(match invocation.primitive {
+            crate::pcg::primitive::PrimitiveId::OptionMap => 0x01,
+            crate::pcg::primitive::PrimitiveId::VectorMap => 0x02,
+            _ => return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex),
+        });
+        write_bytes(&mut record, &protocol_keys[&invocation.callable_protocol])?;
+        match &invocation.closed_candidates {
+            None => record.push(0x00),
+            Some(candidates) => {
+                record.push(0x01);
+                let mut candidate_keys = candidates
+                    .iter()
+                    .map(|candidate| definition_keys[candidate].clone())
+                    .collect::<Vec<_>>();
+                candidate_keys.sort();
+                write_len(&mut record, candidate_keys.len())?;
+                for candidate in candidate_keys {
+                    write_bytes(&mut record, &candidate)?;
+                }
+            }
+        }
+        traversal_records.push(record);
+    }
+    traversal_records.sort();
+    write_len(&mut bytes, traversal_records.len())?;
+    for record in traversal_records {
         write_bytes(&mut bytes, &record)?;
     }
 
@@ -2390,6 +2566,99 @@ mod tests {
                 .unwrap()
                 .as_ref(),
             [Box::<[u16]>::from([0]), Box::<[u16]>::from([1])]
+        );
+    }
+
+    #[test]
+    fn traversal_primitives_publish_authoritative_implicit_callback_topology() {
+        let mut graph = MonoCatGraph::new();
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::VectorMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: traversal,
+                right: traversal,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let owner = add_definition(
+            &mut module,
+            "traversal.owner",
+            DefinitionKind::Function,
+            root,
+        );
+        let (callback_protocol, i64_object) = declare_shared_i64_protocol(&mut module, &[owner]);
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(callback_protocol));
+        let traversal_source = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec::smallvec![
+                callable_object,
+                i64_object,
+            ]));
+        module.node_semantic_signatures[traversal] = Some(SemanticMorphismSignature {
+            source: traversal_source,
+            target: i64_object,
+        });
+
+        let topology = build_topology(&module).unwrap();
+        assert_eq!(topology.traversal_invocations().len(), 2);
+        let invocation = &topology.traversal_invocations()[0];
+        assert_eq!(invocation.owner_definition, owner);
+        assert_eq!(invocation.primitive_node, traversal);
+        assert_eq!(invocation.structural_occurrence.as_ref(), [0]);
+        assert_eq!(
+            invocation.primitive,
+            crate::pcg::primitive::PrimitiveId::VectorMap
+        );
+        assert_eq!(invocation.callable_protocol, callback_protocol);
+        assert_eq!(invocation.closed_candidates, None);
+        assert_eq!(
+            topology.traversal_invocations()[1]
+                .structural_occurrence
+                .as_ref(),
+            [1]
+        );
+        assert_eq!(
+            topology.recursion_sccs()[topology.scc_for_definition(owner).unwrap()].completeness,
+            CallTopologyCompleteness::ContainsOpenIndirect,
+        );
+    }
+
+    #[test]
+    fn traversal_primitive_without_callable_input_authority_fails_closed() {
+        let mut graph = MonoCatGraph::new();
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::OptionMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let owner = add_definition(
+            &mut module,
+            "traversal.missing-authority",
+            DefinitionKind::Function,
+            traversal,
+        );
+        declare_shared_i64_protocol(&mut module, &[owner]);
+
+        assert_eq!(
+            build_topology(&module).unwrap_err(),
+            CallableMaterializationError::MissingTraversalInputSignature {
+                definition: owner,
+                node: traversal,
+            }
         );
     }
 
