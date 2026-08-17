@@ -19,7 +19,8 @@ The materialized artifact owns:
 - the existing W1-SIG `CallableEntrySignatureId` protocol identities;
 - protocol-level conservative interface requirements;
 - Curry, Uncurry, Fix, CurrentClosure, and static-reference constructions;
-- ordered logical capture paths rooted in `BoundId` values;
+- ordered logical capture paths with canonical lexical source ordinals and
+  diagnostic-only `BoundId` values;
 - direct, recursive-current, and indirect language-call sites;
 - explicit categorical Iterate loop sites;
 - deterministic language-call SCCs;
@@ -44,17 +45,20 @@ Canonical records instead use:
 - semantic protocol structure and definition ownership;
 - definition source identity, kind, and declared parameter count;
 - definition-local structural child paths for callable and Iterate sites;
-- capture ordinal, mode, and logical projection path;
+- lexical capture-source ordinal, transitive environment lineage, capture mode,
+  and logical projection path;
 - canonically sorted construction, call, value, SCC, and protocol records.
 
-The cross-arena crucible changes both definition and node IDs and requires
-identical canonical bytes and fingerprints. Digest equality is never used as a
-substitute for complete canonical-byte equality.
+The cross-arena crucible changes definition and node IDs and requires identical
+canonical bytes and fingerprints. A separate mutation crucible proves that
+changing a lexical capture source changes canonical bytes. Digest equality is
+never used as a substitute for complete canonical-byte equality.
 
 ## Recursion and iteration
 
 `CatCurrentClosure` is accepted only in an active recursive helper targeted by
-a reachable recursive `CatCurry` or explicit `CatFix`. The source compiler's
+an elaborator-authorized recursive `CatCurry` or explicit `CatFix`. Its presence
+cannot authorize itself. The source compiler's
 current non-tail named-recursion lowering uses the former; standalone
 `CurrentClosure` remains invalid. Evaluating it becomes
 `RecursiveCurrent(helper)`, and its construction has no logical capture,
@@ -65,7 +69,8 @@ For open environment-bearing calls, W1-CM first uses an exact construction or
 W1-SIG node protocol. Only when neither exists does it reconstruct the callable
 protocol from semantic arguments and the ordered logical-capture chain. Static
 initializer references resolve to their exact Curry/Fix helper. Capture types
-propagate to nested helpers by a bounded monotone refinement; hidden physical
+propagate to nested helpers by a checked monotone refinement that fails closed
+if it does not converge; hidden physical
 environments are never fabricated as source-visible semantic objects.
 
 `CatIterate.step` is a categorical loop morphism, not a fabricated first-class
@@ -102,12 +107,18 @@ The W1-CM tests reject:
 - incomplete and duplicate logical captures;
 - invalid CurrentClosure contexts;
 - missing or mismatched construction protocols;
-- ambiguous static callable references;
+- dangling or non-callable exact static declaration targets;
 - noncanonical or incompatible closed candidates;
 - residual static evidence;
 - inconsistent reconstructed indexes;
 - missing published topology;
 - topology changes across the optimizer boundary.
+
+The consolidation crucibles additionally cover exact static declaration
+identity, duplicate generated helper names, nested-helper capture scope,
+Iterate-step mutual recursion, open-indirect SCC completeness, direct closure
+call rejection, lexical capture mutation, and repeated structural execution of
+a shared DAG call node.
 
 ## Validation
 
@@ -117,11 +128,11 @@ build jobs.
 
 | Gate | Result |
 | --- | --- |
-| Focused W1-CM library crucible | 11 passed |
-| Default library suite | 346 passed |
-| All-features library suite | 742 passed |
+| Focused W1-CM library crucible | 18 passed |
+| Default library suite | 353 passed |
+| All-features library suite | 749 passed |
 | LIR golden suite | 24 passed |
-| Native-JIT suite | 67 passed |
+| Native-JIT suite | 69 passed |
 | `cargo fmt --all -- --check` | passed |
 | `cargo xtask spec-check manifest` | passed |
 | `git diff --check` | passed |

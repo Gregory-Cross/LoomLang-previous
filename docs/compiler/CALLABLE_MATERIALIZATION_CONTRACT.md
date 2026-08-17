@@ -47,6 +47,13 @@ Logical capture paths are semantic paths rooted in bound values. They never
 contain offsets, pointer widths, registers, stack slots, environment layout, or
 representation IDs. Display names do not define identity.
 
+Categorical elaboration assigns every Curry capture an owner-relative lexical
+source ordinal and records whether the construction came from an explicitly
+recursive source lambda. Monomorphization preserves both authorities. Raw
+`BoundId` values remain diagnostic/runtime-local and never enter canonical
+topology. Nested captures distinguish a local binder from a parent-environment
+capture and retain the ultimate lexical source ordinal across multiple hops.
+
 The semantic `CallableEntrySignatureId` established and validated by W1-SIG is
 the existing callable protocol identity. W1-CM preserves it and publishes the
 authoritative protocol-to-construction and protocol-to-invocation mapping; it
@@ -83,9 +90,16 @@ usage authority.
 ## Recursion
 
 Direct self calls and mutually recursive definition edges form deterministic
-SCCs. `CatCurrentClosure` is legal only in the active captured-recursion context
+SCCs. Every SCC is marked `Closed` or `ContainsOpenIndirect`; a nonrecursive
+result from an incomplete call graph cannot prove absence of dynamic re-entry.
+`CatCurrentClosure` is legal only in the active captured-recursion context
 and becomes `RecursiveCurrent`; it never creates a self-retain. Tail iteration is
 recorded as loop topology without choosing a physical loop ownership plan.
+
+The current lowering profile has no explicit hidden-environment operand on
+`CatApplyStatic`. Direct static calls to `DefinitionKind::Closure` therefore fail
+closed. Semantically valid direct closure-helper calls require a future edge form
+carrying exact environment authority; W1-CM does not approximate one.
 
 ## Dynamic-dictionary reachability firewall
 
@@ -101,7 +115,8 @@ Static dictionary selection and erased evidence are not dynamic lifecycle.
 1. Traverse every definition-reachable executable node in deterministic order.
 2. Reject residual evidence and dangling helper/definition/node references.
 3. Resolve constructions and invocation sites using semantic signatures, never
-   physical callable shape.
+   physical callable shape or display-name lookup. Static declarations arrive
+   through an exact binding/elaboration/monomorphization side table.
 4. Build logical captures and verify every capture path is complete.
 5. Preserve W1-SIG protocol identities and attach interface requirements.
 6. Build language-call SCCs, excluding runtime-control edges.
@@ -109,6 +124,19 @@ Static dictionary selection and erased evidence are not dynamic lifecycle.
 8. Independently reconstruct all derived indexes before publication.
 
 No downstream phase may rediscover direct/indirect targets or capture topology.
+
+Reachability is node-based, but invocation multiplicity is occurrence-based. If
+one MonoCat DAG node appears at two structural child paths, its call-site record
+retains both paths so effect auditing cannot collapse two executions into one.
+
+Fallback semantic propagation preserves binary product association in a
+`SemanticFlowTree`. `Unit` remains one semantic value even when its physical
+representation has no payload. Physical leaf counting is not semantic arity.
+
+Canonical encoding is a versioned, length-delimited field protocol with manual
+tags for every persisted enum. Adjacent variable-length fields do not require
+sentinel bytes: their fixed field order and explicit lengths are authoritative.
+Rust discriminants and arena IDs are never encoded.
 
 ## Required diagnostics and tests
 
@@ -121,6 +149,14 @@ dictionary lifecycle.
 Positive crucibles cover direct scalar calls, captured closures, nested captures,
 recursive CurrentClosure, tail iteration, and closed indirect candidate sets.
 Construction order and arena allocation must not change canonical topology.
+Additional crucibles cover Iterate-step mutual recursion, open-indirect SCC
+completeness, nested-helper capture scoping, lexical-capture mutation sensitivity,
+and repeated structural occurrences of a shared call node.
+
+Captured `Fix` and `Uncurry` are not claimed by the current node vocabulary:
+those forms carry no explicit environment source and therefore fail capture
+coverage if their helper reads one. Support requires a future explicit
+construction-environment authority rather than copying ambient captures.
 
 ## Exit gate
 
