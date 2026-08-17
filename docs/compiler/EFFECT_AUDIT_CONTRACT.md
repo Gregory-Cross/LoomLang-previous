@@ -4,10 +4,14 @@ Status: Wave 1 implementation contract derived from Loom target v0.3.2 and roadm
 
 ## Boundary
 
-`EffectAudit` consumes `CallableMaterializedMonoCatProgram` and atomically
-publishes sealed `EffectAuditedMonoCatProgram`. It derives operational facts over
-the complete authoritative callable topology. Later phases consume these facts;
-they do not recompute purity, failure, or resource behavior ad hoc.
+The complete `EffectAudit` consumes `CallableMaterializedMonoCatProgram` and
+atomically publishes sealed `EffectAuditedMonoCatProgram`. Its implementation
+is divided into checkpoints: EA-1 derives exhaustive context-free local facts;
+EA-2 builds exact occurrence-sensitive structural expressions with unresolved
+call authority; EA-3 resolves calls, traversal callbacks, loops, and recursive
+SCC summaries; EA-4 validates completeness, canonicalizes the result, and alone
+publishes the sealed artifact. Later phases consume that final authority; they
+do not recompute purity, failure, or resource behavior ad hoc.
 
 ## Three independent authorities
 
@@ -70,12 +74,17 @@ failure cases.
 
 ## Derivation
 
-The audit visits reachable nodes and call edges deterministically. Sequential
-composition concatenates ordered observations. Branches preserve decision
-regions and join compatible summaries without leaking branch-local facts.
-Loops and recursive SCCs use a monotone finite symbolic summary calculation; unresolved
-termination remains `GeneralRecursive` or `Unknown`, never `ProvenTotal` by
-default.
+The audit visits reachable structural occurrences and call edges
+deterministically. A graph node shared by two execution positions produces two
+operational occurrences. Sequential composition concatenates ordered
+observations. Branches preserve decision regions and join compatible summaries
+without leaking branch-local facts. Loops and recursive SCCs use a monotone
+finite symbolic summary calculation; unresolved termination remains
+`GeneralRecursive` or `Unknown`, never `ProvenTotal` by default.
+
+Recoverable failures and termination remain independent. In the current
+representation, `GeneralRecursive` may coexist with nonempty ordered failure
+cases; neither fact erases the other.
 
 Direct and recursive calls use the target definition summary. Closed indirect
 calls use a conservative join over candidates. Open indirect protocols must

@@ -589,6 +589,13 @@ fn build_topology(
     ))
 }
 
+#[cfg(test)]
+pub(crate) fn build_topology_for_test(
+    module: &MonoCatModule,
+) -> Result<CallableTopology, CallableMaterializationError> {
+    build_topology(module)
+}
+
 fn reachable_nodes(
     module: &MonoCatModule,
 ) -> Result<Vec<(DefId, Vec<MonoCatId>)>, CallableMaterializationError> {
