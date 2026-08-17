@@ -87,6 +87,23 @@ The Bertram/Gemini reviews do not change the wave order. They add explicit accep
 
 These are conformance hardenings, not new research programs or reasons to resequence development.
 
+### 0.5 Recovered primitive-capability reconciliation
+
+The historical “Language Primitives (Master Reference)” is preservation
+evidence, not a modern primitive namespace. Its complete disposition is
+normatively linked through:
+
+```text
+docs/roadmaps/LOOM_PRIMITIVE_RESTORATION_MATRIX_v0.1.md
+```
+
+The matrix separates target-independent kernel semantics, exact runtime
+intrinsics, derived source forms, Pure-Loom libraries, MasterGraph
+theories/models, evidence-authorized optimizer recognition, target-specific
+profiles, static-only proof infrastructure, research systems, and superseded
+representations. No recovered capability may be silently dropped, but recovery
+does not grant core-primitive status.
+
 ### 0.4 Pre-freeze reconciliation carried by v0.2.2
 
 The final Codex review keeps the wave sequence intact but adds:
@@ -335,6 +352,31 @@ Process-fatal invariant:
 Recoverable exits execute exact cleanup. Fatal terminals have no continuation and no recoverable cleanup promise.
 
 ---
+
+### 2.9 Primitive restoration and retrofit cost
+
+“Semantic primitive” does not imply dedicated source syntax. Tuples,
+application, pattern matching, named recursion, and conditionals may elaborate
+to target-independent product, coproduct, callable, `Case`, `Fix`,
+`CurrentClosure`, and `Iterate` forms.
+
+Capabilities are restored at their narrowest honest layer. In particular:
+
+- named AVSs and their operations are normally Pure-Loom declarations;
+- theories/models and their laws remain MasterGraph authority;
+- recognizing a library morphism does not turn it into an intrinsic;
+- optimizer laws require exact operation identities and accepted evidence;
+- SIMD remains target-specific and cannot redefine Loom numeric foundations;
+- MAE, SRE, LoomLab, and research structures remain outside ordinary `loomc`.
+
+Easy later additions include another exact registered intrinsic, Pure-Loom
+function, or evidence-authorized recognition rule. Hard retrofits include
+fixed-constructor parameters, recursive-schema identities after semantic
+recursion has been erased into layout, coinductive/final-coalgebra authority,
+typed staging/quotation/hygiene, source-visible dynamic model lifecycle, and
+semantic usage/linearity after physical ownership has displaced it. Every wave
+must preserve the architectural hooks for the latter without claiming them
+implemented.
 
 # Part II — Dependency Graph
 
@@ -725,6 +767,20 @@ Indirect {
 8. Model allocation/finalizer/resource behavior in `ResourceObservationSummary`.
 9. Expose target-independent branch-refinement creation.
 10. Produce sealed `EffectAuditedMonoCatModule` and deterministic reports.
+11. Publish one open, exact primitive-operational registry keyed by stable
+    `PrimitiveId`, with separately addressable effect, failure/totality, and
+    resource records.
+12. Require exactly one record for every source-reachable intrinsic; unknown,
+    missing, duplicate, or reserved/deferred source-reachable identities fail
+    closed.
+13. Forbid defaults to Pure, ProvenTotal, or AllocationNeutral. Ordinary
+    Pure-Loom library morphisms derive summaries through definitions and
+    callable topology, not intrinsic registration.
+14. Keep interpreter step/call-depth and callable-occurrence budgets as compiler
+    or oracle controls; they never become primitive or program failure.
+15. Treat the W1-SIG effect field as one-way compatibility validation. EA is the
+    downstream operational authority and a declared `Pure` constraint rejects
+    discovered I/O or mutation.
 
 ### Rejection tests
 
@@ -735,10 +791,15 @@ Indirect {
 - retain/release promoted to semantic effect without profile authority;
 - illegal branch/loop join;
 - proposition inferred from ordinary Boolean output.
+- source-reachable intrinsic with no exact operational record;
+- primitive silently defaulted to pure, total, or allocation-neutral;
+- compiler/oracle exhaustion inserted into program failure authority.
 
 ### Exit gate
 
 - every reachable definition has all three records;
+- every source-reachable intrinsic has exactly one extensible exact registry
+  record;
 - no later phase recomputes operational authority ad hoc.
 
 ---
@@ -1004,6 +1065,9 @@ fold_left_borrowed<A,S> :
 13. Prohibit raw-buffer semantic equality and wide reads of uninitialized envelopes.
 14. Lower dense/sparse families through switch, balanced, or linear dispatch.
 15. Add a sixteen-variant family crucible.
+16. Define `Pair<A,B>`, `Option<A>`, and `Result<A,E>` as ordinary named finite
+    AVSs over product/coproduct semantics. `None`, `Some`, `Ok`, and `Err` are
+    declaration-owned constructor identities, never global opcodes.
 
 ### Exit gate
 
@@ -1036,6 +1100,13 @@ fold_left_borrowed<A,S> :
 - explicitly named map/fold operations do not require `Functor1`/`Foldable1`;
 - opaque host helpers are never assumed pure or total;
 - preview output does not imply full String support.
+- concrete `Vector.map`, finite-AVS map helpers, filters, and folds are ordinary
+  Pure-Loom morphisms unless an exact separately registered intrinsic is
+  specified;
+- optimizer recognition preserves the library declaration identity and does
+  not reclassify the operation as a primitive;
+- Wave 2 remains rank-1 and does not introduce generic `F<_>` constructor
+  parameters.
 
 ---
 
@@ -1091,6 +1162,15 @@ language-compiler-v032-core-public-preview
 2. Use group key plus member ordinal.
 3. Reject post-hoc circular key repair.
 4. Reuse the shared identity core.
+5. Publish one canonical `RecursiveSchemaIdentity` (exact name may vary) for
+   every supported recursive AVS, independent of physical representation.
+6. Canonically retain recursive group/member identity, constructor identities,
+   constructor polynomial/schema, exact recursive positions, parameter
+   substitution, supported polarity/guardedness, recursor/eliminator authority,
+   and the relationship between the AVS and its elimination schema.
+7. For `List<A>`, preserve the semantic equation equivalent to
+   `F(X) = Unit + Product(A, X)`; never reduce List identity to an opaque node
+   layout.
 
 ---
 
@@ -1112,10 +1192,15 @@ language-compiler-v032-core-public-preview
 10. Stop destruction when a shared tail remains live.
 11. Drop one million elements without native stack growth.
 12. Test capability equations, affine/linear elements, unauthorized sharing, zero-extra-RC tail rotation, and sanitizer/non-sanitizer equivalence.
+13. Generate or expose canonical List recursor/fold authority from the recursive
+    schema even though generic fixed-constructor recursion schemes remain
+    deferred.
 
 ### Exit gate
 
 - `List<A>` capability, compilation, execution, and destruction are stack-safe and deterministic;
+- `List<A>`, `Nil`, and `Cons` retain canonical recursive-schema and constructor
+  identity independently of indirection, RC, layout, and iterative drop glue;
 - the recursive GFP solver accepts only the approved guarded monotone fragment;
 - no arbitrary branching-tree worklist promise is made.
 
@@ -1133,6 +1218,10 @@ Implement selected Pure-Loom operations with exact usage/failure semantics:
 - length/head/tail;
 - stack-safe destruction tests;
 - recovered examples and fixtures translated to current syntax.
+
+These are library morphisms, not dedicated CatGraph or LIR opcode families.
+Their definitions remain recognizable by stable semantic identity so later
+evidence-authorized recursion-scheme and fusion optimizations can match them.
 
 ## 26. W3-BRANCH — Branching recursive AVSs decision gate
 
@@ -1183,6 +1272,12 @@ language-compiler-v032-linear-tail-recursive-avs
 7. Fail closed on ambiguity, unsupported execution, or insufficient evidence.
 8. Prove no representation, ownership, LIR, target, or backend identity enters MasterGraph.
 9. Distinguish policy changes that alter only eligibility/authorization from policy changes that select a different model/operation.
+10. Integrate named `Eq`, `Ord`, `Monoid`, `Functor`, `Category`, and
+    `NaturalTransformation` theory/model/evidence authority without treating
+    their operations as universal machine primitives.
+11. Preserve the distinction among proposition/law, evidence, theory, model,
+    selected operation, and optimizer transformation. No historical algebraic
+    law becomes an unconditional rewrite rule.
 
 ### Exit gate
 
@@ -1299,6 +1394,8 @@ language-compiler-v032-lean-controlled-import
 ### Required contract
 
 - immutable valid UTF-8;
+- `Char` is one valid Unicode scalar value with its own semantic identity, not
+  a byte, UTF-16 code unit, or one-character String alias;
 - pointer-plus-length or equivalent descriptor;
 - no implicit NUL termination;
 - no implicit Unicode normalization;
@@ -1357,6 +1454,9 @@ Rational64:
 5. Reject silent JIT fallback.
 6. Differential-test against interpreter and JIT.
 7. Port historical AOT algorithms only after current authority review.
+8. Consume the same primitive registry and semantic identities as interpreter
+   and JIT. Primitive restoration cannot create a separate AOT semantic
+   universe.
 
 ### Exit gate
 
@@ -1371,7 +1471,16 @@ Rational64:
 
 **Sub-spec:** `FIXED_CONSTRUCTOR_PARAMETER_SPEC.md`
 
-Implement declared fixed-arity constructor parameters, saturation, specialization identity, and `Functor1`/`Foldable1` only after the public preview. Reconcile them explicitly with MasterGraph’s first-order boundary.
+Implement declared fixed-arity constructor parameters, saturation,
+specialization identity, and `Functor1`/`Foldable1`/`Monad1` only after the
+public preview. Reconcile them explicitly with MasterGraph’s first-order
+boundary. Do not infer these theories from syntactic shape.
+
+On that authority, restore `cata`, `ana`, `hylo`, `para`, and `apo` as
+first-class Pure-Loom/library morphisms with exact models and optional certified
+optimizer recognition. Do not introduce five dedicated CatGraph/LIR opcode
+families. `hylo` recognition may fuse `cata algebra ∘ ana coalgebra` only when
+semantic, effect, failure, resource, usage, and evidence checks authorize it.
 
 ## 36. W7-BRANCH — Branching recursive destruction
 
@@ -1412,6 +1521,25 @@ A nursery/region must prove exact rollback, finalization of managed/external res
 **Sub-spec:** `NEVER_VALUE_SPACE_AND_CFG_SPEC.md`
 
 Implement the uninhabited initial object, elimination, unreachable validation, and no-runtime-representation contract if not completed earlier.
+
+## 40.1 Deferred semantic profiles and research consumers
+
+Typed metaprogramming remains outside the critical path. A future profile must
+separately specify typed/reified syntax or `Code<A>`, phase separation,
+hygienic binding identity, quotation, splicing, compile-time evaluation,
+resource/termination limits, provenance, and validation before generated code
+enters BoundGraph/CatGraph. Recursive AVSs may represent syntax and recursion
+schemes may traverse it, but recursion schemes are not themselves a
+metaprogramming system.
+
+A future SIMD/vectorization profile must separate portable semantic operation,
+target capability, lane representation, specified scalar fallback, backend
+lowering, and certified vectorization. Historical `i32x4`/`i64x2` spellings do
+not make `i32` a Loom numeric foundation.
+
+Greedoid, Antimatroid, Matroid, PartitionMatroid, MAE, SRE, and LoomLab remain
+research/domain-library consumers. Ordinary compilation has no dependency on
+them.
 
 ---
 
