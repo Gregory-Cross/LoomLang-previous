@@ -119,11 +119,11 @@ impl Monomorphizer {
                 })?;
             module.static_definition_targets[reference] = Some(target);
         }
-        for ((site, binder), ordinal) in &cat_graph.capture_source_ordinals {
+        for ((site, binder), authority) in &cat_graph.capture_source_authorities {
             if let Some(site) = self.node_map.get(site).copied() {
                 module
-                    .capture_source_ordinals
-                    .insert((site, *binder), *ordinal);
+                    .capture_source_authorities
+                    .insert((site, *binder), *authority);
             }
         }
         for (site, recursive) in cat_graph.recursive_callable_sites.iter() {

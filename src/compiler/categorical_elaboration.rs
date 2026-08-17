@@ -1,3 +1,4 @@
+use crate::pcg::arena::CaptureSourceAuthority;
 use crate::pcg::arena::{BoundGraph, CatGraph, SourceAnchor};
 use crate::pcg::bound_node::BoundNode;
 use crate::pcg::cat_node::CatNode;
@@ -128,6 +129,7 @@ pub struct ProjectionPath {
 pub struct BinderEnvironment {
     pub order: Vec<BoundId>,
     pub projections: SecondaryMap<BoundId, Option<ProjectionPath>>,
+    pub capture_sources: SecondaryMap<BoundId, Option<CaptureSourceAuthority>>,
 }
 
 impl BinderEnvironment {
@@ -135,14 +137,21 @@ impl BinderEnvironment {
         Self {
             order: Vec::new(),
             projections: SecondaryMap::new(),
+            capture_sources: SecondaryMap::new(),
         }
     }
 
-    pub fn insert(&mut self, id: BoundId, path: ProjectionPath) {
+    pub fn insert(
+        &mut self,
+        id: BoundId,
+        path: ProjectionPath,
+        capture_source: CaptureSourceAuthority,
+    ) {
         if self.projections.get(id).and_then(Option::as_ref).is_none() {
             self.order.push(id);
         }
         self.projections[id] = Some(path);
+        self.capture_sources[id] = Some(capture_source);
     }
 
     pub fn get(&self, id: &BoundId) -> Option<&ProjectionPath> {
@@ -229,21 +238,17 @@ impl<'a> ElabCtx<'a> {
             anchor,
         );
         for capture in captures {
-            let ordinal = lexical_environment
-                .order
-                .iter()
-                .position(|binder| binder == capture)
+            let authority = lexical_environment
+                .capture_sources
+                .get(*capture)
+                .and_then(|authority| *authority)
                 .ok_or(ElaborationError::MissingCaptureLexicalOrdinal {
                     binder: *capture,
                     provenance: capture_provenance.clone(),
                 })?;
-            self.out.capture_source_ordinals.insert(
-                (site, *capture),
-                u32::try_from(ordinal).map_err(|_| ElaborationError::ParameterCountOverflow {
-                    node: *capture,
-                    count: ordinal,
-                })?,
-            );
+            self.out
+                .capture_source_authorities
+                .insert((site, *capture), authority);
         }
         self.out.recursive_callable_sites[site] = recursive;
         Ok(site)
@@ -403,7 +408,7 @@ impl<'a> ElabCtx<'a> {
 
                 let mut current_env = env.clone();
 
-                for &param in &params {
+                for (parameter_ordinal, &param) in params.iter().enumerate() {
                     if !matches!(self.bound_node(param)?, BoundNode::Binder(_)) {
                         return Err(ElaborationError::InvalidLambdaParameter {
                             lambda: node_id,
@@ -418,6 +423,13 @@ impl<'a> ElabCtx<'a> {
                         param,
                         ProjectionPath {
                             steps: smallvec::smallvec![ProjectionStep::Snd],
+                        },
+                        CaptureSourceAuthority::LocalLexicalBinder {
+                            lexical_ordinal: u32::try_from(env.order.len() + parameter_ordinal)
+                                .map_err(|_| ElaborationError::ParameterCountOverflow {
+                                    node: param,
+                                    count: env.order.len() + parameter_ordinal,
+                                })?,
                         },
                     );
                 }
@@ -457,23 +469,62 @@ impl<'a> ElabCtx<'a> {
                 // inner helper captures the outer lexical context plus every
                 // already-applied parameter; each wrapping curry removes one
                 // more parameter. This preserves deterministic lexical order.
+                let layer_environment = |applied_parameters: usize| -> Result<_, ElaborationError> {
+                    let mut layer = current_env.clone();
+                    if applied_parameters > 0 {
+                        for (capture_ordinal, binder) in env.order.iter().copied().enumerate() {
+                            layer.capture_sources[binder] =
+                                Some(CaptureSourceAuthority::CurrentEnvironmentSlot {
+                                    capture_ordinal: u32::try_from(capture_ordinal).map_err(
+                                        |_| ElaborationError::ParameterCountOverflow {
+                                            node: binder,
+                                            count: capture_ordinal,
+                                        },
+                                    )?,
+                                });
+                        }
+                        for (parameter_ordinal, binder) in
+                            params.iter().copied().take(applied_parameters).enumerate()
+                        {
+                            layer.capture_sources[binder] =
+                                Some(CaptureSourceAuthority::LocalLexicalBinder {
+                                    lexical_ordinal: u32::try_from(
+                                        env.order.len() + parameter_ordinal,
+                                    )
+                                    .map_err(|_| ElaborationError::ParameterCountOverflow {
+                                        node: binder,
+                                        count: env.order.len() + parameter_ordinal,
+                                    })?,
+                                });
+                        }
+                    } else {
+                        for binder in &env.order {
+                            layer.capture_sources[*binder] = env.capture_sources[*binder];
+                        }
+                    }
+                    Ok(layer)
+                };
+                let mut applied_parameters = params.len() - 1;
                 let mut curry_captures = current_env.order.clone();
                 curry_captures.pop();
+                let authority_environment = layer_environment(applied_parameters)?;
                 let mut result = self.add_curry(
                     abs_body,
                     &curry_captures,
-                    &current_env,
+                    &authority_environment,
                     is_recursive && name.is_some(),
                     anchor.clone(),
                 )?;
 
                 if params.len() > 1 {
                     for _ in 1..params.len() {
+                        applied_parameters -= 1;
                         curry_captures.pop();
+                        let authority_environment = layer_environment(applied_parameters)?;
                         result = self.add_curry(
                             result,
                             &curry_captures,
-                            &current_env,
+                            &authority_environment,
                             false,
                             anchor.clone(),
                         )?;
@@ -763,6 +814,14 @@ impl<'a> ElabCtx<'a> {
                     pattern,
                     ProjectionPath {
                         steps: smallvec::smallvec![ProjectionStep::Snd],
+                    },
+                    CaptureSourceAuthority::LocalLexicalBinder {
+                        lexical_ordinal: u32::try_from(env.order.len()).map_err(|_| {
+                            ElaborationError::ParameterCountOverflow {
+                                node: pattern,
+                                count: env.order.len(),
+                            }
+                        })?,
                     },
                 );
                 let abs_body =

@@ -47,12 +47,13 @@ Logical capture paths are semantic paths rooted in bound values. They never
 contain offsets, pointer widths, registers, stack slots, environment layout, or
 representation IDs. Display names do not define identity.
 
-Categorical elaboration assigns every Curry capture an owner-relative lexical
-source ordinal and records whether the construction came from an explicitly
-recursive source lambda. Monomorphization preserves both authorities. Raw
-`BoundId` values remain diagnostic/runtime-local and never enter canonical
-topology. Nested captures distinguish a local binder from a parent-environment
-capture and retain the ultimate lexical source ordinal across multiple hops.
+Categorical elaboration assigns every Curry capture exact relative source
+authority: either `LocalLexicalBinder { lexical_ordinal }` or
+`CurrentEnvironmentSlot { capture_ordinal }`. Monomorphization preserves that
+authority. Missing authority fails closed; CM never reconstructs it from raw
+`BoundId` order. Raw `BoundId` values remain diagnostic/runtime-local and never
+enter canonical topology. CM does not manufacture one helper-global ultimate
+capture root. W1-UL composes environment lineage per construction occurrence.
 
 The semantic `CallableEntrySignatureId` established and validated by W1-SIG is
 the existing callable protocol identity. W1-CM preserves it and publishes the
@@ -125,18 +126,28 @@ Static dictionary selection and erased evidence are not dynamic lifecycle.
 
 No downstream phase may rediscover direct/indirect targets or capture topology.
 
-Reachability is node-based, but invocation multiplicity is occurrence-based. If
-one MonoCat DAG node appears at two structural child paths, its call-site record
-retains both paths so effect auditing cannot collapse two executions into one.
+Reachability is node-based, but execution multiplicity is occurrence-based. One
+shared `StructuralOccurrenceIndex` records all definition-local root-to-node
+paths and is consumed by construction, call, iteration, and callable-value
+records. Effect and usage auditing must consume this index rather than
+rediscovering multiplicity. Expansion is bounded and fails closed before an
+adversarial DAG can exhaust compilation resources.
 
 Fallback semantic propagation preserves binary product association in a
 `SemanticFlowTree`. `Unit` remains one semantic value even when its physical
 representation has no payload. Physical leaf counting is not semantic arity.
 
+Callable protocol identity is structural: semantic domain/codomain, ownership,
+pre-audit effect constraint, and interface requirements define the key. Owner
+display names do not. Distinct declarations may therefore share one structural
+protocol identity while retaining distinct definition identities.
+
 Canonical encoding is a versioned, length-delimited field protocol with manual
 tags for every persisted enum. Adjacent variable-length fields do not require
 sentinel bytes: their fixed field order and explicit lengths are authoritative.
-Rust discriminants and arena IDs are never encoded.
+Rust discriminants and arena IDs are never encoded. In particular,
+`SourceAnchor::Derived.old_id` remains diagnostic and is excluded because
+current producers populate it from arena-local node IDs.
 
 ## Required diagnostics and tests
 
@@ -151,7 +162,10 @@ recursive CurrentClosure, tail iteration, and closed indirect candidate sets.
 Construction order and arena allocation must not change canonical topology.
 Additional crucibles cover Iterate-step mutual recursion, open-indirect SCC
 completeness, nested-helper capture scoping, lexical-capture mutation sensitivity,
-and repeated structural occurrences of a shared call node.
+repeated structural occurrences of shared calls/constructions/iterations,
+missing capture authority, capture-ordinal collisions across source classes,
+structural protocol identity, derived-anchor arena independence, and bounded
+occurrence expansion.
 
 Captured `Fix` and `Uncurry` are not claimed by the current node vocabulary:
 those forms carry no explicit environment source and therefore fail capture

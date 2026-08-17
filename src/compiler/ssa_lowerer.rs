@@ -4518,7 +4518,7 @@ mod tests {
     use super::*;
     use crate::compiler::representation_classifier::RepresentationClassifier;
     use crate::lir::interpreter::{Interpreter, OwnershipEvent, RuntimeValue};
-    use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+    use crate::pcg::arena::{CaptureSourceAuthority, MonoCatGraph, SourceAnchor};
     use crate::pcg::callable_signature::{
         CallableEntrySignature, OwnershipConvention, SemanticObject,
     };
@@ -4573,9 +4573,10 @@ mod tests {
     }
 
     fn classify_fixture(
-        module: MonoCatModule,
+        mut module: MonoCatModule,
         structures: StructureGraph,
     ) -> crate::compiler::representation_classifier::LowerableMonoCatModule {
+        authorize_hand_authored_captures(&mut module);
         let monomorphized =
             crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram::from_parts(
                 module, structures,
@@ -4608,6 +4609,7 @@ mod tests {
         mut module: MonoCatModule,
         structures: StructureGraph,
     ) -> crate::compiler::representation_classifier::LowerableMonoCatModule {
+        authorize_hand_authored_captures(&mut module);
         for definition in module.definitions.values() {
             if module
                 .node_signatures
@@ -4644,6 +4646,24 @@ mod tests {
             )
             .unwrap();
         RepresentationClassifier::classify(signed).unwrap()
+    }
+
+    /// Explicit defensive-fixture boundary. Production modules receive this
+    /// authority only from categorical elaboration.
+    fn authorize_hand_authored_captures(module: &mut MonoCatModule) {
+        for (site, node) in module.graph.nodes.iter() {
+            let MonoCatNode::CatCurry { captures, .. } = node else {
+                continue;
+            };
+            for (ordinal, binder) in captures.iter().copied().enumerate() {
+                module
+                    .capture_source_authorities
+                    .entry((site, binder))
+                    .or_insert(CaptureSourceAuthority::LocalLexicalBinder {
+                        lexical_ordinal: u32::try_from(ordinal).unwrap(),
+                    });
+            }
+        }
     }
 
     #[test]

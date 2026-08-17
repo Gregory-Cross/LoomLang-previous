@@ -55,7 +55,6 @@ pub struct LogicalCapturePath {
     pub source_binder: BoundId,
     /// Owner-relative lexical position. This is the canonical capture-source
     /// identity; the snapshot-local BoundId is diagnostic/runtime authority.
-    pub source_ordinal: u32,
     pub source: CaptureSource,
     pub projections: Box<[u16]>,
     pub mode: CaptureModeRequirement,
@@ -63,11 +62,25 @@ pub struct LogicalCapturePath {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CaptureSource {
-    LocalBinder,
-    ParentEnvironmentCapture {
-        capture_ordinal: u32,
-        ultimate_source_ordinal: u32,
-    },
+    LocalLexicalBinder { lexical_ordinal: u32 },
+    CurrentEnvironmentSlot { capture_ordinal: u32 },
+}
+
+pub type StructuralOccurrenceSet = Box<[Box<[u16]>]>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StructuralOccurrenceIndex {
+    by_node: BTreeMap<(DefId, MonoCatId), StructuralOccurrenceSet>,
+}
+
+impl StructuralOccurrenceIndex {
+    pub(crate) fn new(by_node: BTreeMap<(DefId, MonoCatId), StructuralOccurrenceSet>) -> Self {
+        Self { by_node }
+    }
+
+    pub fn at(&self, owner: DefId, node: MonoCatId) -> Option<&StructuralOccurrenceSet> {
+        self.by_node.get(&(owner, node))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -103,9 +116,6 @@ pub enum CallableEdge {
 pub struct CallableCallSite {
     pub owner_definition: DefId,
     pub node: MonoCatId,
-    /// Every definition-local structural occurrence of this graph node. A DAG
-    /// node reused in two executable positions denotes two invocations.
-    pub structural_occurrences: Box<[Box<[u16]>]>,
     pub edge: CallableEdge,
 }
 
@@ -163,6 +173,7 @@ pub struct CallableTopology {
     construction_by_site: BTreeMap<(DefId, MonoCatId), CallableConstructionId>,
     call_by_site: BTreeMap<(DefId, MonoCatId), CallableCallSiteId>,
     iteration_by_site: BTreeMap<(DefId, MonoCatId), CallableIterationId>,
+    structural_occurrences: StructuralOccurrenceIndex,
     canonical_bytes: Box<[u8]>,
     fingerprint: CallableTopologyFingerprint,
 }
@@ -183,6 +194,7 @@ impl CallableTopology {
         construction_by_site: BTreeMap<(DefId, MonoCatId), CallableConstructionId>,
         call_by_site: BTreeMap<(DefId, MonoCatId), CallableCallSiteId>,
         iteration_by_site: BTreeMap<(DefId, MonoCatId), CallableIterationId>,
+        structural_occurrences: StructuralOccurrenceIndex,
         canonical_bytes: Box<[u8]>,
         fingerprint: CallableTopologyFingerprint,
     ) -> Self {
@@ -197,6 +209,7 @@ impl CallableTopology {
             construction_by_site,
             call_by_site,
             iteration_by_site,
+            structural_occurrences,
             canonical_bytes,
             fingerprint,
         }
@@ -247,6 +260,10 @@ impl CallableTopology {
 
     pub fn iteration_at(&self, owner: DefId, node: MonoCatId) -> Option<CallableIterationId> {
         self.iteration_by_site.get(&(owner, node)).copied()
+    }
+
+    pub fn structural_occurrences(&self) -> &StructuralOccurrenceIndex {
+        &self.structural_occurrences
     }
 
     pub fn canonical_bytes(&self) -> &[u8] {

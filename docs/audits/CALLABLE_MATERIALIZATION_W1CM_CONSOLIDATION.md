@@ -8,7 +8,7 @@ on this checkpoint.
 | Finding | Disposition |
 | --- | --- |
 | Static callable name re-resolution | Removed. Binding predeclares top-level declarations; elaboration and monomorphization carry the exact target identity. |
-| Canonical capture omitted binder identity | Repaired. Elaboration supplies owner-relative lexical ordinals; canonical topology encodes them and multi-hop parent-environment lineage. |
+| Canonical capture authority | Repaired. Elaboration supplies explicit local-binder/current-environment authority; missing authority fails closed and CM does not infer ultimate roots by ordinal equality. |
 | Generated helper name collisions | Repaired. Generated identity uses canonical owner identity, construction-site path, helper role, protocol, and arity; display helper names are excluded. |
 | Source definition collision | Repaired for current authority. Source provenance plus declaration name/kind/arity distinguish declarations; identical display names at distinct origins remain distinct. |
 | Flattened product flow | Replaced with association-preserving `SemanticFlowTree`. |
@@ -19,8 +19,10 @@ on this checkpoint.
 | Direct static closure-helper call | Rejected in the current ABI profile because no explicit environment operand exists. |
 | Capture-flow bounded exit | Fails closed if monotone refinement does not converge. |
 | Topology preservation mutation | Replaced with read-only reconstruction followed by publication only after exact comparison. |
-| Shared DAG call node | Call topology now preserves every structural occurrence path; W1-EA must treat those paths as distinct executions. |
+| Shared executable DAG nodes | One bounded occurrence index preserves every construction, call, iteration, and callable-value path; W1-EA/W1-UL consume the same authority. |
 | Rust enum discriminants | Replaced by explicit versioned canonical tags. |
+| Protocol owner-name hybrid identity | Removed. Protocol keys are structural semantic interfaces; declaration identity remains separate. |
+| Derived provenance arena leakage | `SourceAnchor::Derived.old_id` is diagnostic-only and excluded from callable identity. |
 
 ## Deliberately rejected proposals
 
@@ -48,6 +50,8 @@ capture/environment-source authority; any helper capture access fails closed.
 - Cross-machine source identity ultimately requires a stable source-artifact key
   from the module/import contract. Current topology distinguishes exact linked
   source provenance; it does not claim path-remapped build reproducibility.
+- Ultimate capture roots are intentionally deferred to W1-UL, which has the
+  construction-occurrence context needed to compose parent-environment slots.
 
 ## Freeze condition
 

@@ -1,4 +1,4 @@
-use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+use crate::pcg::arena::{CaptureSourceAuthority, MonoCatGraph, SourceAnchor};
 use crate::pcg::callable_signature::CallableSignatureTable;
 use crate::pcg::callable_topology::CallableTopology;
 use crate::pcg::dictionary::DictionarySchemaTable;
@@ -54,7 +54,7 @@ pub struct MonoCatModule {
 
     /// Lexical source ordinals established during elaboration for each Curry
     /// capture. This is canonical authority; BoundId remains diagnostic only.
-    pub capture_source_ordinals: BTreeMap<(MonoCatId, BoundId), u32>,
+    pub capture_source_authorities: BTreeMap<(MonoCatId, BoundId), CaptureSourceAuthority>,
 
     /// Exact Curry sites authorized to construct a self-recursive callable.
     pub recursive_callable_sites: SecondaryMap<MonoCatId, bool>,
@@ -81,7 +81,7 @@ impl MonoCatModule {
             node_semantic_signatures: SecondaryMap::new(),
             static_operation_evidence: SecondaryMap::new(),
             static_definition_targets: SecondaryMap::new(),
-            capture_source_ordinals: BTreeMap::new(),
+            capture_source_authorities: BTreeMap::new(),
             recursive_callable_sites: SecondaryMap::new(),
         }
     }

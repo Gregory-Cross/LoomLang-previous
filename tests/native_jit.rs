@@ -32,7 +32,7 @@ use Loom::lir::types::{
     ParameterOwnership, ResultOwnership,
 };
 use Loom::lir::validated::OwnershipValidatedLirModule;
-use Loom::pcg::arena::{MonoCatGraph, SourceAnchor};
+use Loom::pcg::arena::{CaptureSourceAuthority, MonoCatGraph, SourceAnchor};
 use Loom::pcg::callable_signature::{CallableEntrySignature, OwnershipConvention, SemanticObject};
 use Loom::pcg::ids::{BoundId, DefId, DictionarySchemaId, StructureId};
 use Loom::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
@@ -95,6 +95,7 @@ fn assert_stale_native_cleanup_authority_rejected(
 }
 
 fn lower_fixture(mut module: MonoCatModule, structures: StructureGraph) -> Loom::lir::LirModule {
+    authorize_hand_authored_captures(&mut module);
     for definition in module.definitions.values() {
         if module
             .node_signatures
@@ -127,6 +128,24 @@ fn lower_fixture(mut module: MonoCatModule, structures: StructureGraph) -> Loom:
             .unwrap();
     let classified = RepresentationClassifier::classify(signed).unwrap();
     SSALowerer::lower(classified).unwrap()
+}
+
+/// Explicit integration-fixture boundary. Production source graphs receive
+/// this authority from categorical elaboration.
+fn authorize_hand_authored_captures(module: &mut MonoCatModule) {
+    for (site, node) in module.graph.nodes.iter() {
+        let MonoCatNode::CatCurry { captures, .. } = node else {
+            continue;
+        };
+        for (ordinal, binder) in captures.iter().copied().enumerate() {
+            module
+                .capture_source_authorities
+                .entry((site, binder))
+                .or_insert(CaptureSourceAuthority::LocalLexicalBinder {
+                    lexical_ordinal: u32::try_from(ordinal).unwrap(),
+                });
+        }
+    }
 }
 
 fn scalar_entry(
