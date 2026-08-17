@@ -240,6 +240,14 @@ fn build_structural_program(
     })
 }
 
+#[cfg(test)]
+pub(crate) fn build_structural_program_for_test(
+    module: &MonoCatModule,
+    topology: &CallableTopology,
+) -> Result<StructuralOperationalProgram, StructuralOperationalError> {
+    build_structural_program(module, topology, MAX_OPERATIONAL_OCCURRENCES)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_occurrence(
     module: &MonoCatModule,

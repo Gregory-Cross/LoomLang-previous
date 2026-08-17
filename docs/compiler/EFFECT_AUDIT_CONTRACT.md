@@ -86,6 +86,18 @@ Recoverable failures and termination remain independent. In the current
 representation, `GeneralRecursive` may coexist with nonempty ordered failure
 cases; neither fact erases the other.
 
+EA-3A stores resolved expressions in an immutable typed arena. A definition
+summary is computed once; each call carries a distinct occurrence-derived
+invocation region and references the shared summary. Closed indirect candidates
+remain candidate-specific dispatch arms. Open protocols consume a separate
+EffectAudit operational bound or produce a maximal unknown result. Missing
+bounds never imply purity or termination.
+
+EA-3 consumes W1-CM SCC membership and validates it; it does not rebuild a
+competing call graph. Recursive member equations, canonical SCC authority,
+traversal/Iterate resolution, and endpoint reachability land in their dedicated
+EA-3 checkpoints before EA-4 publication.
+
 Direct and recursive calls use the target definition summary. Closed indirect
 calls use a conservative join over candidates. Open indirect protocols must
 carry declared conservative effect/failure/resource bounds and every admitted

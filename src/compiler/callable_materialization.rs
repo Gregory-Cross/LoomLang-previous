@@ -3059,6 +3059,62 @@ mod tests {
     }
 
     #[test]
+    fn closed_indirect_candidate_participates_in_recursive_scc() {
+        let mut graph = MonoCatGraph::new();
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let callback_to_owner = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(1),
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let callback_value = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec::smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let owner_root = graph.add_node(
+            MonoCatNode::CatEval {
+                closure: callback_value,
+                arguments: smallvec::smallvec![argument],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let callback = add_definition(
+            &mut module,
+            "closed-cycle.callback",
+            DefinitionKind::Closure,
+            callback_to_owner,
+        );
+        let owner = add_definition(
+            &mut module,
+            "closed-cycle.owner",
+            DefinitionKind::Function,
+            owner_root,
+        );
+        assert_eq!(callback, DefId::new(0));
+        assert_eq!(owner, DefId::new(1));
+        let (protocol, i64_object) = declare_shared_i64_protocol(&mut module, &[callback, owner]);
+        annotate_callable(&mut module, callback_value, protocol, i64_object);
+
+        let topology = build_topology(&module).unwrap();
+        let scc = topology.scc_for_definition(owner).unwrap();
+        assert_eq!(topology.scc_for_definition(callback), Some(scc));
+        assert_eq!(
+            topology.recursion_sccs()[scc],
+            CallableRecursionScc {
+                members: Box::new([callback, owner]),
+                recursive: true,
+                completeness: CallTopologyCompleteness::Closed,
+            }
+        );
+    }
+
+    #[test]
     fn current_closure_call_is_recursive_and_has_no_capture_or_runtime_edge() {
         let mut graph = MonoCatGraph::new();
         let current = graph.add_node(MonoCatNode::CatCurrentClosure, SourceAnchor::Synthetic);
