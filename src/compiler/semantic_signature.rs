@@ -1194,10 +1194,9 @@ impl<'a> Derivation<'a> {
                     SemanticType::I64
                 } else if let Some(definition) = self
                     .module
-                    .definitions
-                    .iter()
-                    .find(|(_, definition)| definition.name == value)
-                    .map(|(definition, _)| definition)
+                    .static_definition_targets
+                    .get(node_id)
+                    .and_then(|target| *target)
                 {
                     if self.module.definitions[definition].kind == DefinitionKind::GlobalInitializer
                     {
@@ -1471,11 +1470,11 @@ fn callable_return_target(module: &MonoCatModule, definition: DefId) -> Option<D
 fn resolve_callable_definition(module: &MonoCatModule, morphism: MonoCatId) -> Option<DefId> {
     match module.graph.get_node(morphism)? {
         MonoCatNode::CatCurry { func, .. } | MonoCatNode::CatFix { func } => Some(*func),
-        MonoCatNode::CatConstant(name) => module
-            .definitions
-            .iter()
-            .find(|(_, definition)| definition.name == *name)
-            .and_then(|(definition, data)| match data.kind {
+        MonoCatNode::CatConstant(_) => module
+            .static_definition_targets
+            .get(morphism)
+            .and_then(|target| *target)
+            .and_then(|definition| match module.definitions[definition].kind {
                 DefinitionKind::GlobalInitializer => callable_return_target(module, definition),
                 DefinitionKind::Function | DefinitionKind::Closure => Some(definition),
             }),

@@ -515,14 +515,14 @@ fn disabled_optimization(module: MonoCatModule) -> OptimizedModule {
 fn validate_callable_topology(
     mut optimized: OptimizedModule,
 ) -> Result<OptimizedModule, EGraphIntegrationError> {
-    crate::compiler::callable_materialization::CallableMaterialization::revalidate_topology_preserved(
-        &mut optimized.module,
-    )
-    .map_err(|error| {
+    let topology = crate::compiler::callable_materialization::CallableMaterialization::verify_topology_preserved(
+        &optimized.module,
+    ).map_err(|error| {
         EGraphIntegrationError::Internal(format!(
             "optimizer violated callable topology authority: {error}"
         ))
     })?;
+    optimized.module.callable_topology = Some(topology);
     Ok(optimized)
 }
 

@@ -2,6 +2,7 @@ use crate::pcg::ids::*;
 use crate::pcg::surface_node::SurfaceNode;
 use crate::pcg::types::Span;
 use cranelift_entity::{EntityRef, PrimaryMap, SecondaryMap};
+use std::collections::BTreeMap;
 
 /// SourceAnchor tracks provenance back to original source code or synthetic rule combinations.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -138,6 +139,17 @@ pub struct CatGraph {
     pub provenance: SecondaryMap<CatId, SourceAnchor>,
     pub names: SecondaryMap<CatId, String>,
     pub parameter_counts: SecondaryMap<CatId, u16>,
+    /// Exact declaration root selected by BoundGraph resolution for a
+    /// constant-shaped static callable reference. Literal constants have no
+    /// entry. This prevents later phases from rediscovering declarations by
+    /// display-name lookup.
+    pub static_definition_roots: SecondaryMap<CatId, Option<CatId>>,
+    /// Owner-relative lexical source ordinals for Curry captures. Raw BoundIds
+    /// remain diagnostic only and never define canonical callable identity.
+    pub capture_source_ordinals: BTreeMap<(CatId, BoundId), u32>,
+    /// True only for a Curry construction produced from an explicitly recursive
+    /// source lambda. This authorizes CurrentClosure in its helper body.
+    pub recursive_callable_sites: SecondaryMap<CatId, bool>,
     pub roots: Vec<CatId>,
 }
 
@@ -148,6 +160,9 @@ impl CatGraph {
             provenance: SecondaryMap::new(),
             names: SecondaryMap::new(),
             parameter_counts: SecondaryMap::new(),
+            static_definition_roots: SecondaryMap::new(),
+            capture_source_ordinals: BTreeMap::new(),
+            recursive_callable_sites: SecondaryMap::new(),
             roots: Vec::new(),
         }
     }
@@ -158,6 +173,9 @@ impl CatGraph {
             provenance: SecondaryMap::with_capacity(capacity),
             names: SecondaryMap::with_capacity(capacity),
             parameter_counts: SecondaryMap::with_capacity(capacity),
+            static_definition_roots: SecondaryMap::with_capacity(capacity),
+            capture_source_ordinals: BTreeMap::new(),
+            recursive_callable_sites: SecondaryMap::with_capacity(capacity),
             roots: Vec::with_capacity(capacity),
         }
     }

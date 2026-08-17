@@ -12,6 +12,7 @@ use std::collections::{HashMap, VecDeque};
 
 pub struct Monomorphizer {
     node_map: HashMap<CatId, MonoCatId>,
+    root_definitions: HashMap<CatId, DefId>,
     worklist: VecDeque<CatId>,
 }
 
@@ -19,6 +20,7 @@ impl Monomorphizer {
     pub fn new() -> Self {
         Self {
             node_map: HashMap::new(),
+            root_definitions: HashMap::new(),
             worklist: VecDeque::new(),
         }
     }
@@ -28,6 +30,9 @@ impl Monomorphizer {
         cat_graph: &CatGraph,
         structures: StructureGraph,
     ) -> Result<MonomorphizedMonoCatProgram> {
+        self.node_map.clear();
+        self.root_definitions.clear();
+        self.worklist.clear();
         let mut mono_graph = MonoCatGraph::new_with_capacity(cat_graph.node_count());
         let mut definitions = PrimaryMap::new();
         let mut root_definitions = Vec::new();
@@ -54,8 +59,9 @@ impl Monomorphizer {
                     user_parameter_count: cat_graph.parameter_counts[root_id],
                     root: mono_id,
                     signature: None,
-                    provenance: crate::pcg::arena::SourceAnchor::default(),
+                    provenance: placeholder_anchor,
                 });
+                self.root_definitions.insert(root_id, def_id);
                 root_definitions.push((def_id, mono_id));
             }
         }
@@ -91,6 +97,40 @@ impl Monomorphizer {
 
         let mut module = MonoCatModule::new(mono_graph);
         module.definitions = definitions;
+        for (reference, target_root) in cat_graph.static_definition_roots.iter() {
+            let Some(target_root) = target_root else {
+                continue;
+            };
+            let Some(reference) = self.node_map.get(&reference).copied() else {
+                // Categorical elaboration may create a discarded intermediate
+                // while constructing an equivalent product application. Only
+                // reachable nodes enter MonoCat authority.
+                continue;
+            };
+            let target = self
+                .root_definitions
+                .get(target_root)
+                .copied()
+                .ok_or_else(|| {
+                    anyhow!(
+                        "static declaration root {:?} has no definition",
+                        target_root
+                    )
+                })?;
+            module.static_definition_targets[reference] = Some(target);
+        }
+        for ((site, binder), ordinal) in &cat_graph.capture_source_ordinals {
+            if let Some(site) = self.node_map.get(site).copied() {
+                module
+                    .capture_source_ordinals
+                    .insert((site, *binder), *ordinal);
+            }
+        }
+        for (site, recursive) in cat_graph.recursive_callable_sites.iter() {
+            if *recursive && let Some(site) = self.node_map.get(&site).copied() {
+                module.recursive_callable_sites[site] = true;
+            }
+        }
 
         Ok(MonomorphizedMonoCatProgram::from_parts(module, structures))
     }

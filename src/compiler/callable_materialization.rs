@@ -3,11 +3,11 @@ use crate::compiler::mono_cat_phase::{
 };
 use crate::pcg::callable_signature::{CallableSignatureState, SemanticObject};
 use crate::pcg::callable_topology::{
-    CallableCallSite, CallableConstruction, CallableConstructionKind, CallableEdge,
-    CallableEscapePolicy, CallableIteration, CallableProtocolRequirement, CallableRecursionScc,
-    CallableTopology, CallableTopologyFingerprint, CallableValueOrigin, CallableValueSite,
-    CaptureLifetimeClass, CaptureModeRequirement, EnvironmentConsumption, InvocationMultiplicity,
-    LogicalCapturePath,
+    CallTopologyCompleteness, CallableCallSite, CallableConstruction, CallableConstructionKind,
+    CallableEdge, CallableEscapePolicy, CallableIteration, CallableProtocolRequirement,
+    CallableRecursionScc, CallableTopology, CallableTopologyFingerprint, CallableValueOrigin,
+    CallableValueSite, CaptureLifetimeClass, CaptureModeRequirement, CaptureSource,
+    EnvironmentConsumption, InvocationMultiplicity, LogicalCapturePath,
 };
 use crate::pcg::ids::{
     CallableCallSiteId, CallableConstructionId, CallableEntrySignatureId, CallableIterationId,
@@ -28,6 +28,10 @@ pub enum CallableMaterializationError {
     MissingDefinitionProtocol(DefId),
     #[error("definition {0:?} is missing")]
     MissingDefinition(DefId),
+    #[error(
+        "static call node {node:?} targets closure helper {callee:?} without environment authority"
+    )]
+    InvalidDirectClosureCall { node: MonoCatId, callee: DefId },
     #[error("definition {definition:?} references missing node {node:?}")]
     MissingNode { definition: DefId, node: MonoCatId },
     #[error("semantic callable object {0:?} is missing")]
@@ -45,8 +49,6 @@ pub enum CallableMaterializationError {
         expected: CallableEntrySignatureId,
         actual: CallableEntrySignatureId,
     },
-    #[error("static callable reference '{name}' at {node:?} is missing or ambiguous")]
-    AmbiguousStaticDefinitionReference { node: MonoCatId, name: String },
     #[error(
         "construction {node:?} captures {actual} values but helper {helper:?} reads capture {required}"
     )]
@@ -66,6 +68,8 @@ pub enum CallableMaterializationError {
     CanonicalLengthOverflow,
     #[error("two definitions have the same canonical callable identity")]
     DuplicateDefinitionCanonicalIdentity,
+    #[error("generated definitions have no canonical construction origin: {definitions:?}")]
+    MissingGeneratedDefinitionOrigin { definitions: Box<[DefId]> },
     #[error("two callable protocols have the same canonical semantic identity")]
     DuplicateProtocolCanonicalIdentity,
     #[error("callable topology site {node:?} is not reachable from {definition:?}")]
@@ -73,6 +77,11 @@ pub enum CallableMaterializationError {
     #[error("callable construction {node:?} captures binder {binder:?} more than once")]
     DuplicateLogicalCapture {
         node: MonoCatId,
+        binder: crate::pcg::ids::BoundId,
+    },
+    #[error("captured binder {binder:?} has no canonical ordinal in {definition:?}")]
+    MissingCanonicalBinder {
+        definition: DefId,
         binder: crate::pcg::ids::BoundId,
     },
     #[error("callable-materialized artifact is missing its published topology")]
@@ -96,8 +105,12 @@ pub enum CallableMaterializationError {
     NonCanonicalClosedCandidates,
     #[error("helper {helper:?} has incompatible reconstructed logical capture types")]
     InconsistentCaptureSemanticFlow { helper: DefId },
+    #[error("capture semantic flow did not converge for helpers {helpers:?}")]
+    CaptureFlowDidNotConverge { helpers: Box<[DefId]> },
     #[error("derived callable topology index reconstruction disagreed with stored indexes")]
     InconsistentDerivedTopologyIndex,
+    #[error("callable node {node:?} forms a structural cycle inside definition {definition:?}")]
+    CyclicStructuralGraph { definition: DefId, node: MonoCatId },
 }
 
 pub(crate) struct CallableMaterializationAccess {
@@ -135,22 +148,20 @@ impl CallableMaterialization {
         ))
     }
 
-    pub(crate) fn revalidate_topology_preserved(
-        module: &mut MonoCatModule,
-    ) -> Result<(), CallableMaterializationError> {
+    pub(crate) fn verify_topology_preserved(
+        module: &MonoCatModule,
+    ) -> Result<CallableTopology, CallableMaterializationError> {
         let previous = module
             .callable_topology
-            .take()
+            .as_ref()
             .ok_or(CallableMaterializationError::MissingPublishedTopology)?;
         let reconstructed = build_topology(module)?;
         if previous.fingerprint() != reconstructed.fingerprint()
             || previous.canonical_bytes() != reconstructed.canonical_bytes()
         {
-            module.callable_topology = Some(previous);
             return Err(CallableMaterializationError::CallableTopologyChanged);
         }
-        module.callable_topology = Some(reconstructed);
-        Ok(())
+        Ok(reconstructed)
     }
 }
 
@@ -162,7 +173,16 @@ fn build_topology(
         .iter()
         .flat_map(|(_, nodes)| nodes)
         .filter_map(|node| match module.graph.nodes[*node] {
-            MonoCatNode::CatCurry { func, .. } | MonoCatNode::CatFix { func } => Some(func),
+            MonoCatNode::CatFix { func } => Some(func),
+            MonoCatNode::CatCurry { func, .. }
+                if module
+                    .recursive_callable_sites
+                    .get(*node)
+                    .copied()
+                    .unwrap_or(false) =>
+            {
+                Some(func)
+            }
             _ => None,
         })
         .collect::<BTreeSet<_>>();
@@ -209,6 +229,32 @@ fn build_topology(
         }
     }
 
+    // BoundIds are snapshot-local. Normalize captured binders to their
+    // owner-relative lexical allocation order before they enter canonical
+    // topology. BoundGraph allocates binders in source lexical order, while
+    // arbitrary noise allocations may shift every raw ID.
+    let mut captured_binders_by_owner = BTreeMap::<DefId, BTreeSet<_>>::new();
+    for (owner, nodes) in &reachable {
+        for node in nodes {
+            if let MonoCatNode::CatCurry { captures, .. } = &module.graph.nodes[*node] {
+                captured_binders_by_owner
+                    .entry(*owner)
+                    .or_default()
+                    .extend(captures.iter().copied());
+            }
+        }
+    }
+    let mut canonical_binder_ordinals = BTreeMap::new();
+    for (owner, binders) in captured_binders_by_owner {
+        for (ordinal, binder) in binders.into_iter().enumerate() {
+            canonical_binder_ordinals.insert(
+                (owner, binder),
+                u32::try_from(ordinal)
+                    .map_err(|_| CallableMaterializationError::CanonicalLengthOverflow)?,
+            );
+        }
+    }
+
     let mut constructions = PrimaryMap::new();
     let mut construction_by_site = BTreeMap::new();
     for (owner, nodes) in &reachable {
@@ -239,13 +285,31 @@ fn build_topology(
                         CallableConstructionKind::Curry,
                         captures
                             .iter()
-                            .map(|binder| LogicalCapturePath {
-                                owner_definition: *owner,
-                                source_binder: *binder,
-                                projections: Box::new([]),
-                                mode: CaptureModeRequirement::ByValue,
+                            .map(|binder| {
+                                Ok(LogicalCapturePath {
+                                    owner_definition: *owner,
+                                    source_binder: *binder,
+                                    source_ordinal: module
+                                        .capture_source_ordinals
+                                        .get(&(*node, *binder))
+                                        .copied()
+                                        .or_else(|| {
+                                            canonical_binder_ordinals
+                                                .get(&(*owner, *binder))
+                                                .copied()
+                                        })
+                                        .ok_or(
+                                            CallableMaterializationError::MissingCanonicalBinder {
+                                                definition: *owner,
+                                                binder: *binder,
+                                            },
+                                        )?,
+                                    source: CaptureSource::LocalBinder,
+                                    projections: Box::new([]),
+                                    mode: CaptureModeRequirement::ByValue,
+                                })
                             })
-                            .collect::<Vec<_>>(),
+                            .collect::<Result<Vec<_>, CallableMaterializationError>>()?,
                     ))
                 }
                 MonoCatNode::CatFix { func } => {
@@ -266,29 +330,21 @@ fn build_topology(
                     }
                     Some((helper, CallableConstructionKind::CurrentClosure, Vec::new()))
                 }
-                MonoCatNode::CatConstant(name) => {
-                    let candidates = module
-                        .definitions
-                        .iter()
-                        .filter_map(|(definition, data)| (data.name == *name).then_some(definition))
-                        .collect::<Vec<_>>();
-                    if candidates.is_empty() {
-                        None
-                    } else if candidates.len() != 1 {
-                        return Err(
-                            CallableMaterializationError::AmbiguousStaticDefinitionReference {
-                                node: *node,
-                                name: name.clone(),
-                            },
-                        );
-                    } else {
-                        let target = static_callable_target(module, candidates[0])?;
+                MonoCatNode::CatConstant(_) => {
+                    if let Some(declaration) = module
+                        .static_definition_targets
+                        .get(*node)
+                        .and_then(|target| *target)
+                    {
+                        let target = static_callable_target(module, declaration)?;
                         definition_protocol(module, target)?;
                         Some((
                             target,
                             CallableConstructionKind::StaticDefinitionReference,
                             Vec::new(),
                         ))
+                    } else {
+                        None
                     }
                 }
                 _ => None,
@@ -320,8 +376,53 @@ fn build_topology(
         }
     }
 
+    // Resolve whether a nested helper reads a local lexical binder or an
+    // already-materialized slot of its parent's hidden environment. The
+    // ultimate source ordinal remains stable across arbitrarily many hops.
+    let mut parent_capture_sources = BTreeMap::<DefId, BTreeMap<u32, (u32, u32)>>::new();
+    for construction in constructions.values() {
+        if construction.kind == CallableConstructionKind::CurrentClosure {
+            continue;
+        }
+        let entry = parent_capture_sources
+            .entry(construction.helper_definition)
+            .or_default();
+        for (capture_ordinal, capture) in construction.ordered_logical_captures.iter().enumerate() {
+            let capture_ordinal = u32::try_from(capture_ordinal)
+                .map_err(|_| CallableMaterializationError::CanonicalLengthOverflow)?;
+            let ultimate_source_ordinal = match capture.source {
+                CaptureSource::LocalBinder => capture.source_ordinal,
+                CaptureSource::ParentEnvironmentCapture {
+                    ultimate_source_ordinal,
+                    ..
+                } => ultimate_source_ordinal,
+            };
+            entry.insert(
+                capture.source_ordinal,
+                (capture_ordinal, ultimate_source_ordinal),
+            );
+        }
+    }
+    for construction in constructions.values_mut() {
+        let Some(parent_sources) = parent_capture_sources.get(&construction.owner_definition)
+        else {
+            continue;
+        };
+        for capture in construction.ordered_logical_captures.iter_mut() {
+            if let Some((capture_ordinal, ultimate_source_ordinal)) =
+                parent_sources.get(&capture.source_ordinal)
+            {
+                capture.source = CaptureSource::ParentEnvironmentCapture {
+                    capture_ordinal: *capture_ordinal,
+                    ultimate_source_ordinal: *ultimate_source_ordinal,
+                };
+            }
+        }
+    }
+
     let mut call_sites = PrimaryMap::new();
     let mut call_by_site = BTreeMap::new();
+    let occurrence_paths = collect_occurrence_paths(module)?;
     let mut inferred_value_protocols = BTreeMap::new();
     let capture_inputs = build_capture_inputs(module, &constructions)?;
     for (owner, nodes) in &reachable {
@@ -330,6 +431,12 @@ fn build_topology(
             let edge = match value {
                 MonoCatNode::CatApplyStatic { callee, .. } => {
                     require_definition(module, *callee)?;
+                    if module.definitions[*callee].kind == DefinitionKind::Closure {
+                        return Err(CallableMaterializationError::InvalidDirectClosureCall {
+                            node: *node,
+                            callee: *callee,
+                        });
+                    }
                     Some(CallableEdge::Direct(*callee))
                 }
                 MonoCatNode::CatTailRec { func } if *func == *owner => {
@@ -359,14 +466,14 @@ fn build_topology(
                             .map(|construction| constructions[*construction].protocol)
                             .or(protocol_for_node(module, *owner, *closure)?);
                         if known_protocol.is_none() {
-                            known_protocol =
-                                infer_argument_object(module, *owner, *closure, &capture_inputs)?
-                                    .and_then(|object| {
-                                        match module.callable_signatures.objects[object] {
-                                            SemanticObject::Callable(protocol) => Some(protocol),
-                                            _ => None,
-                                        }
-                                    });
+                            let inferred =
+                                infer_argument_object(module, *owner, *closure, &capture_inputs)?;
+                            known_protocol = inferred.and_then(|object| {
+                                match module.callable_signatures.objects[object] {
+                                    SemanticObject::Callable(protocol) => Some(protocol),
+                                    _ => None,
+                                }
+                            });
                         }
                         let protocol = match known_protocol {
                             Some(protocol) => protocol,
@@ -398,6 +505,11 @@ fn build_topology(
                 let id = call_sites.push(CallableCallSite {
                     owner_definition: *owner,
                     node: *node,
+                    structural_occurrences: occurrence_paths
+                        .get(&(*owner, *node))
+                        .cloned()
+                        .unwrap_or_default()
+                        .into_boxed_slice(),
                     edge,
                 });
                 call_by_site.insert((*owner, *node), id);
@@ -538,6 +650,61 @@ fn reachable_nodes(
         .collect()
 }
 
+fn collect_occurrence_paths(
+    module: &MonoCatModule,
+) -> Result<BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>, CallableMaterializationError> {
+    fn visit(
+        module: &MonoCatModule,
+        definition: DefId,
+        node: MonoCatId,
+        path: &mut Vec<u16>,
+        active: &mut BTreeSet<MonoCatId>,
+        paths: &mut BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>,
+    ) -> Result<(), CallableMaterializationError> {
+        if !active.insert(node) {
+            return Err(CallableMaterializationError::CyclicStructuralGraph { definition, node });
+        }
+        let value = module
+            .graph
+            .nodes
+            .get(node)
+            .ok_or(CallableMaterializationError::MissingNode { definition, node })?;
+        paths
+            .entry((definition, node))
+            .or_default()
+            .push(path.clone().into_boxed_slice());
+        let mut children = Vec::new();
+        value.visit_children(|child| children.push(child));
+        for (index, child) in children.into_iter().enumerate() {
+            path.push(
+                u16::try_from(index)
+                    .map_err(|_| CallableMaterializationError::CanonicalLengthOverflow)?,
+            );
+            visit(module, definition, child, path, active, paths)?;
+            path.pop();
+        }
+        active.remove(&node);
+        Ok(())
+    }
+
+    let mut paths = BTreeMap::new();
+    for (definition, data) in module.definitions.iter() {
+        visit(
+            module,
+            definition,
+            data.root,
+            &mut Vec::new(),
+            &mut BTreeSet::new(),
+            &mut paths,
+        )?;
+    }
+    for occurrences in paths.values_mut() {
+        occurrences.sort();
+        occurrences.dedup();
+    }
+    Ok(paths)
+}
+
 fn protocol_for_node(
     module: &MonoCatModule,
     definition: DefId,
@@ -564,7 +731,7 @@ fn infer_indirect_protocol(
     module: &MonoCatModule,
     definition: DefId,
     evaluation: MonoCatId,
-    capture_inputs: &BTreeMap<DefId, Vec<Option<crate::pcg::ids::SemanticObjectId>>>,
+    capture_inputs: &BTreeMap<DefId, Vec<SemanticFlowTree>>,
 ) -> Result<Option<CallableEntrySignatureId>, CallableMaterializationError> {
     let MonoCatNode::CatEval { arguments, .. } =
         module
@@ -613,13 +780,6 @@ fn infer_indirect_protocol(
                     compatible = false;
                     break;
                 }
-            } else if semantic_leaf_count(module, expected_argument)? != 1 {
-                // The current CatEval vocabulary records one semantic
-                // application per argument. When an environment-bearing
-                // projection has no W1-SIG side-table entry, arity is the
-                // only sound local discriminator available.
-                compatible = false;
-                break;
             }
             if index + 1 < argument_objects.len() {
                 let Some(SemanticObject::Callable(next)) =
@@ -660,12 +820,19 @@ fn infer_argument_object(
     module: &MonoCatModule,
     definition: DefId,
     node: MonoCatId,
-    capture_inputs: &BTreeMap<DefId, Vec<Option<crate::pcg::ids::SemanticObjectId>>>,
+    capture_inputs: &BTreeMap<DefId, Vec<SemanticFlowTree>>,
 ) -> Result<Option<crate::pcg::ids::SemanticObjectId>, CallableMaterializationError> {
     if let Some(object) = semantic_target_for_node(module, node) {
         return Ok(Some(object));
     }
-    let data = module
+    if let Some(MonoCatNode::CatCaptureAccess { capture_index, .. }) = module.graph.nodes.get(node)
+    {
+        return Ok(capture_inputs
+            .get(&definition)
+            .and_then(|captures| captures.get(usize::from(*capture_index)))
+            .and_then(SemanticFlowTree::object));
+    }
+    module
         .definitions
         .get(definition)
         .ok_or(CallableMaterializationError::MissingDefinition(definition))?;
@@ -675,51 +842,151 @@ fn infer_argument_object(
         .semantic(protocol)
         .map_err(|_| CallableMaterializationError::MissingProtocol(protocol))?
         .domain;
-    let mut input = Vec::new();
-    if data.kind == DefinitionKind::Closure {
-        match capture_inputs.get(&definition) {
-            Some(captures) if !captures.is_empty() => input.extend(captures.iter().copied()),
-            _ => input.push(None),
+    // Categorical parameter projections are rooted in an explicit lexical
+    // environment slot (Unit for ordinary functions, hidden environment for
+    // closures), followed by one slot per source parameter. A closure's hidden
+    // environment is itself the left-associated product Unit × captures.
+    let environment = match capture_inputs.get(&definition) {
+        Some(captures) if !captures.is_empty() => {
+            let mut fields = vec![SemanticFlowTree::Unknown];
+            fields.extend(captures.iter().cloned());
+            SemanticFlowTree::left_associated(fields)
         }
-    }
-    flatten_semantic_flow(module, domain, &mut input)?;
+        _ => SemanticFlowTree::Unknown,
+    };
+    let mut input = vec![environment];
+    input.extend(definition_parameter_flows(module, definition, domain)?);
+    let input = SemanticFlowTree::left_associated(input);
     let mut visiting = BTreeSet::new();
     let output = infer_flow(module, definition, node, &input, &mut visiting)?;
-    Ok(match output.as_slice() {
-        [Some(object)] => Some(*object),
-        _ => None,
-    })
+    Ok(output.object())
+}
+
+#[derive(Clone, Debug)]
+enum SemanticFlowTree {
+    Unknown,
+    Object {
+        identity: crate::pcg::ids::SemanticObjectId,
+        fields: Box<[SemanticFlowTree]>,
+    },
+    StructuralProduct(Box<[SemanticFlowTree]>),
+}
+
+impl SemanticFlowTree {
+    fn from_object(
+        module: &MonoCatModule,
+        object: crate::pcg::ids::SemanticObjectId,
+    ) -> Result<Self, CallableMaterializationError> {
+        let fields = match module.callable_signatures.objects.get(object) {
+            Some(SemanticObject::Product(fields)) => fields
+                .iter()
+                .map(|field| Self::from_object(module, *field))
+                .collect::<Result<Vec<_>, _>>()?
+                .into_boxed_slice(),
+            Some(_) => Box::new([]),
+            None => return Err(CallableMaterializationError::MissingSemanticObject(object)),
+        };
+        Ok(Self::Object {
+            identity: object,
+            fields,
+        })
+    }
+
+    fn left_associated(values: Vec<Self>) -> Self {
+        let mut values = values.into_iter();
+        let Some(first) = values.next() else {
+            return Self::StructuralProduct(Box::new([]));
+        };
+        values.fold(first, |left, right| {
+            Self::StructuralProduct(Box::new([left, right]))
+        })
+    }
+
+    fn object(&self) -> Option<crate::pcg::ids::SemanticObjectId> {
+        match self {
+            Self::Object { identity, .. } => Some(*identity),
+            Self::Unknown | Self::StructuralProduct(_) => None,
+        }
+    }
+
+    fn fields(&self) -> Option<&[Self]> {
+        match self {
+            Self::Object { fields, .. } if !fields.is_empty() => Some(fields),
+            Self::StructuralProduct(fields) if !fields.is_empty() => Some(fields),
+            _ => None,
+        }
+    }
+}
+
+fn definition_parameter_flows(
+    module: &MonoCatModule,
+    definition: DefId,
+    domain: crate::pcg::ids::SemanticObjectId,
+) -> Result<Vec<SemanticFlowTree>, CallableMaterializationError> {
+    let count = usize::from(
+        module
+            .definitions
+            .get(definition)
+            .ok_or(CallableMaterializationError::MissingDefinition(definition))?
+            .user_parameter_count,
+    );
+    if count <= 1 {
+        return Ok(vec![SemanticFlowTree::from_object(module, domain)?]);
+    }
+    let mut protocol = definition_protocol(module, definition)?;
+    let mut curried = Vec::with_capacity(count);
+    let mut complete_curried_chain = true;
+    for index in 0..count {
+        let semantic = module
+            .callable_signatures
+            .semantic(protocol)
+            .map_err(|_| CallableMaterializationError::MissingProtocol(protocol))?;
+        curried.push(SemanticFlowTree::from_object(module, semantic.domain)?);
+        if index + 1 < count {
+            match module.callable_signatures.objects.get(semantic.codomain) {
+                Some(SemanticObject::Callable(next)) => protocol = *next,
+                _ => {
+                    complete_curried_chain = false;
+                    break;
+                }
+            }
+        }
+    }
+    if complete_curried_chain && curried.len() == count {
+        return Ok(curried);
+    }
+    match module.callable_signatures.objects.get(domain) {
+        Some(SemanticObject::Product(fields)) if fields.len() == count => fields
+            .iter()
+            .map(|field| SemanticFlowTree::from_object(module, *field))
+            .collect(),
+        Some(_) => Ok(vec![SemanticFlowTree::from_object(module, domain)?]),
+        None => Err(CallableMaterializationError::MissingSemanticObject(domain)),
+    }
 }
 
 fn build_capture_inputs(
     module: &MonoCatModule,
     constructions: &PrimaryMap<CallableConstructionId, CallableConstruction>,
-) -> Result<
-    BTreeMap<DefId, Vec<Option<crate::pcg::ids::SemanticObjectId>>>,
-    CallableMaterializationError,
-> {
-    let mut capture_inputs: BTreeMap<DefId, Vec<Option<crate::pcg::ids::SemanticObjectId>>> =
-        BTreeMap::new();
+) -> Result<BTreeMap<DefId, Vec<SemanticFlowTree>>, CallableMaterializationError> {
+    let mut capture_inputs: BTreeMap<DefId, Vec<SemanticFlowTree>> = BTreeMap::new();
+    let mut converged = false;
+    let mut changed_helpers = BTreeSet::new();
     for _ in 0..=module.definitions.len() {
         let mut changed = false;
+        changed_helpers.clear();
         for (_, construction) in constructions.iter() {
             let capture_count = construction.ordered_logical_captures.len();
             if capture_count == 0 {
                 continue;
             }
-            let owner = module
-                .definitions
-                .get(construction.owner_definition)
-                .ok_or(CallableMaterializationError::MissingDefinition(
-                    construction.owner_definition,
-                ))?;
             let mut owner_inputs = Vec::new();
-            if owner.kind == DefinitionKind::Closure {
+            if module.definitions[construction.owner_definition].kind == DefinitionKind::Closure {
                 match capture_inputs.get(&construction.owner_definition) {
                     Some(captures) if !captures.is_empty() => {
-                        owner_inputs.extend(captures.iter().copied())
+                        owner_inputs.extend(captures.iter().cloned())
                     }
-                    _ => owner_inputs.push(None),
+                    _ => {}
                 }
             }
             if let Some(owner_protocol) = module
@@ -734,11 +1001,21 @@ fn build_capture_inputs(
                     .semantic(owner_protocol)
                     .map_err(|_| CallableMaterializationError::MissingProtocol(owner_protocol))?
                     .domain;
-                flatten_semantic_flow(module, domain, &mut owner_inputs)?;
+                owner_inputs.extend(definition_parameter_flows(
+                    module,
+                    construction.owner_definition,
+                    domain,
+                )?);
             }
-            let lexical_start = owner_inputs.len().saturating_sub(capture_count);
-            let captures = (0..capture_count)
-                .map(|index| owner_inputs.get(lexical_start + index).copied().flatten())
+            let captures = construction
+                .ordered_logical_captures
+                .iter()
+                .map(|capture| {
+                    owner_inputs
+                        .get(capture.source_ordinal as usize)
+                        .cloned()
+                        .unwrap_or(SemanticFlowTree::Unknown)
+                })
                 .collect::<Vec<_>>();
             match capture_inputs.get(&construction.helper_definition) {
                 Some(existing) => {
@@ -751,45 +1028,55 @@ fn build_capture_inputs(
                     if refined {
                         capture_inputs.insert(construction.helper_definition, merged);
                         changed = true;
+                        changed_helpers.insert(construction.helper_definition);
                     }
                 }
                 None => {
                     capture_inputs.insert(construction.helper_definition, captures);
                     changed = true;
+                    changed_helpers.insert(construction.helper_definition);
                 }
             }
         }
         if !changed {
+            converged = true;
             break;
         }
+    }
+    if !converged {
+        return Err(CallableMaterializationError::CaptureFlowDidNotConverge {
+            helpers: changed_helpers.into_iter().collect(),
+        });
     }
     Ok(capture_inputs)
 }
 
 fn merge_semantic_flows(
     module: &MonoCatModule,
-    left: &[Option<crate::pcg::ids::SemanticObjectId>],
-    right: &[Option<crate::pcg::ids::SemanticObjectId>],
-) -> Option<(Vec<Option<crate::pcg::ids::SemanticObjectId>>, bool)> {
+    left: &[SemanticFlowTree],
+    right: &[SemanticFlowTree],
+) -> Option<(Vec<SemanticFlowTree>, bool)> {
     if left.len() != right.len() {
         return None;
     }
     let mut refined = false;
     let mut merged = Vec::with_capacity(left.len());
-    for (left, right) in left.iter().copied().zip(right.iter().copied()) {
+    for (left, right) in left.iter().zip(right.iter()) {
         match (left, right) {
-            (Some(left), Some(right)) => {
-                if !semantic_objects_equal(module, left, right).ok()? {
-                    return None;
-                }
-                merged.push(Some(left));
+            (SemanticFlowTree::Unknown, SemanticFlowTree::Unknown) => {
+                merged.push(SemanticFlowTree::Unknown)
             }
-            (None, Some(right)) => {
-                merged.push(Some(right));
+            (SemanticFlowTree::Unknown, right) => {
+                merged.push(right.clone());
                 refined = true;
             }
-            (Some(left), None) => merged.push(Some(left)),
-            (None, None) => merged.push(None),
+            (left, SemanticFlowTree::Unknown) => merged.push(left.clone()),
+            (left, right) => {
+                if !semantic_flow_trees_equal(module, left, right).ok()? {
+                    return None;
+                }
+                merged.push(left.clone());
+            }
         }
     }
     Some((merged, refined))
@@ -831,38 +1118,18 @@ fn validate_reachable_node_profile(
     }
 }
 
-fn flatten_semantic_flow(
-    module: &MonoCatModule,
-    object: crate::pcg::ids::SemanticObjectId,
-    output: &mut Vec<Option<crate::pcg::ids::SemanticObjectId>>,
-) -> Result<(), CallableMaterializationError> {
-    match module.callable_signatures.objects.get(object) {
-        Some(SemanticObject::Product(fields)) => {
-            for field in fields {
-                flatten_semantic_flow(module, *field, output)?;
-            }
-            Ok(())
-        }
-        Some(_) => {
-            output.push(Some(object));
-            Ok(())
-        }
-        None => Err(CallableMaterializationError::MissingSemanticObject(object)),
-    }
-}
-
 fn infer_flow(
     module: &MonoCatModule,
     definition: DefId,
     node: MonoCatId,
-    input: &[Option<crate::pcg::ids::SemanticObjectId>],
+    input: &SemanticFlowTree,
     visiting: &mut BTreeSet<MonoCatId>,
-) -> Result<Vec<Option<crate::pcg::ids::SemanticObjectId>>, CallableMaterializationError> {
+) -> Result<SemanticFlowTree, CallableMaterializationError> {
     if let Some(object) = semantic_target_for_node(module, node) {
-        return Ok(vec![Some(object)]);
+        return SemanticFlowTree::from_object(module, object);
     }
     if !visiting.insert(node) {
-        return Ok(vec![None]);
+        return Ok(SemanticFlowTree::Unknown);
     }
     let value = module
         .graph
@@ -870,18 +1137,25 @@ fn infer_flow(
         .get(node)
         .ok_or(CallableMaterializationError::MissingNode { definition, node })?;
     let output = match value {
-        MonoCatNode::CatIdentity => input.to_vec(),
-        MonoCatNode::CatFst if input.len() > 1 => input[..input.len() - 1].to_vec(),
-        MonoCatNode::CatSnd => input.last().copied().into_iter().collect(),
+        MonoCatNode::CatIdentity => input.clone(),
+        MonoCatNode::CatFst => input
+            .fields()
+            .and_then(|fields| fields.first())
+            .cloned()
+            .unwrap_or(SemanticFlowTree::Unknown),
+        MonoCatNode::CatSnd => input
+            .fields()
+            .and_then(|fields| fields.last())
+            .cloned()
+            .unwrap_or(SemanticFlowTree::Unknown),
         MonoCatNode::CatCompose { outer, inner } => {
             let intermediate = infer_flow(module, definition, *inner, input, visiting)?;
             infer_flow(module, definition, *outer, &intermediate, visiting)?
         }
-        MonoCatNode::CatFanout { left, right } => {
-            let mut output = infer_flow(module, definition, *left, input, visiting)?;
-            output.extend(infer_flow(module, definition, *right, input, visiting)?);
-            output
-        }
+        MonoCatNode::CatFanout { left, right } => SemanticFlowTree::StructuralProduct(Box::new([
+            infer_flow(module, definition, *left, input, visiting)?,
+            infer_flow(module, definition, *right, input, visiting)?,
+        ])),
         MonoCatNode::CatIf {
             then_branch,
             else_branch,
@@ -894,37 +1168,44 @@ fn infer_flow(
         } => {
             let then_output = infer_flow(module, definition, *then_branch, input, visiting)?;
             let else_output = infer_flow(module, definition, *else_branch, input, visiting)?;
-            if semantic_flows_equal(module, &then_output, &else_output)? {
+            if semantic_flow_trees_equal(module, &then_output, &else_output)? {
                 then_output
             } else {
-                vec![None]
+                SemanticFlowTree::Unknown
             }
         }
         MonoCatNode::Metadata { target, .. } | MonoCatNode::RcInc { value: target, .. } => {
             infer_flow(module, definition, *target, input, visiting)?
         }
         MonoCatNode::CatConstant(value) if value.parse::<i64>().is_ok() => {
-            vec![find_object(module, |object| {
-                matches!(object, SemanticObject::I64)
-            })]
+            find_object(module, |object| matches!(object, SemanticObject::I64))
+                .map(|object| SemanticFlowTree::from_object(module, object))
+                .transpose()?
+                .unwrap_or(SemanticFlowTree::Unknown)
         }
         MonoCatNode::CatCurry { func, .. }
         | MonoCatNode::CatFix { func }
         | MonoCatNode::CatUncurry { func } => {
             let protocol = definition_protocol(module, *func)?;
-            vec![find_object(
+            find_object(
                 module,
                 |object| matches!(object, SemanticObject::Callable(found) if *found == protocol),
-            )]
+            )
+            .map(|object| SemanticFlowTree::from_object(module, object))
+            .transpose()?
+            .unwrap_or(SemanticFlowTree::Unknown)
         }
         MonoCatNode::CatCurrentClosure => {
             let protocol = definition_protocol(module, definition)?;
-            vec![find_object(
+            find_object(
                 module,
                 |object| matches!(object, SemanticObject::Callable(found) if *found == protocol),
-            )]
+            )
+            .map(|object| SemanticFlowTree::from_object(module, object))
+            .transpose()?
+            .unwrap_or(SemanticFlowTree::Unknown)
         }
-        _ => vec![None],
+        _ => SemanticFlowTree::Unknown,
     };
     visiting.remove(&node);
     Ok(output)
@@ -941,22 +1222,47 @@ fn find_object(
         .find_map(|(object, value)| predicate(value).then_some(object))
 }
 
-fn semantic_flows_equal(
+fn semantic_flow_trees_equal(
     module: &MonoCatModule,
-    left: &[Option<crate::pcg::ids::SemanticObjectId>],
-    right: &[Option<crate::pcg::ids::SemanticObjectId>],
+    left: &SemanticFlowTree,
+    right: &SemanticFlowTree,
 ) -> Result<bool, CallableMaterializationError> {
-    if left.len() != right.len() {
-        return Ok(false);
-    }
-    for (left, right) in left.iter().zip(right) {
-        match (left, right) {
-            (Some(left), Some(right)) if semantic_objects_equal(module, *left, *right)? => {}
-            (None, None) => {}
-            _ => return Ok(false),
+    match (left, right) {
+        (SemanticFlowTree::Unknown, SemanticFlowTree::Unknown) => Ok(true),
+        (
+            SemanticFlowTree::Object {
+                identity: left_identity,
+                fields: left_fields,
+            },
+            SemanticFlowTree::Object {
+                identity: right_identity,
+                fields: right_fields,
+            },
+        ) => {
+            if !semantic_objects_equal(module, *left_identity, *right_identity)?
+                || left_fields.len() != right_fields.len()
+            {
+                return Ok(false);
+            }
+            for (left, right) in left_fields.iter().zip(right_fields.iter()) {
+                if !semantic_flow_trees_equal(module, left, right)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
         }
+        (SemanticFlowTree::StructuralProduct(left), SemanticFlowTree::StructuralProduct(right))
+            if left.len() == right.len() =>
+        {
+            for (left, right) in left.iter().zip(right.iter()) {
+                if !semantic_flow_trees_equal(module, left, right)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        _ => Ok(false),
     }
-    Ok(true)
 }
 
 fn semantic_target_for_node(
@@ -968,21 +1274,6 @@ fn semantic_target_for_node(
         .get(node)
         .and_then(Option::as_ref)
         .map(|signature| signature.target)
-}
-
-fn semantic_leaf_count(
-    module: &MonoCatModule,
-    object: crate::pcg::ids::SemanticObjectId,
-) -> Result<usize, CallableMaterializationError> {
-    match module.callable_signatures.objects.get(object) {
-        Some(SemanticObject::Product(fields)) => fields.iter().try_fold(0usize, |count, field| {
-            count
-                .checked_add(semantic_leaf_count(module, *field)?)
-                .ok_or(CallableMaterializationError::CanonicalLengthOverflow)
-        }),
-        Some(_) => Ok(1),
-        None => Err(CallableMaterializationError::MissingSemanticObject(object)),
-    }
 }
 
 fn semantic_objects_equal(
@@ -1191,6 +1482,14 @@ fn validate_derived_indexes(
 
     let mut reconstructed_calls = BTreeMap::new();
     for (id, call) in calls.iter() {
+        if call.structural_occurrences.is_empty()
+            || call
+                .structural_occurrences
+                .windows(2)
+                .any(|pair| pair[0] >= pair[1])
+        {
+            return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex);
+        }
         if reconstructed_calls
             .insert((call.owner_definition, call.node), id)
             .is_some()
@@ -1360,9 +1659,24 @@ fn build_sccs(
             || adjacency
                 .get(&members[0])
                 .is_some_and(|targets| targets.contains(&members[0]));
+        let completeness = if call_sites.values().any(|site| {
+            members.contains(&site.owner_definition)
+                && matches!(
+                    site.edge,
+                    CallableEdge::Indirect {
+                        closed_candidates: None,
+                        ..
+                    }
+                )
+        }) {
+            CallTopologyCompleteness::ContainsOpenIndirect
+        } else {
+            CallTopologyCompleteness::Closed
+        };
         let id = sccs.push(CallableRecursionScc {
             members: members.clone().into_boxed_slice(),
             recursive,
+            completeness,
         });
         for member in members {
             by_definition[member] = Some(id);
@@ -1392,6 +1706,14 @@ fn encode_topology(
         bytes.extend_from_slice(value);
         Ok(())
     }
+    fn ownership_tag(value: crate::pcg::callable_signature::OwnershipConvention) -> u8 {
+        match value {
+            crate::pcg::callable_signature::OwnershipConvention::Trivial => 0x01,
+            crate::pcg::callable_signature::OwnershipConvention::Borrowed => 0x02,
+            crate::pcg::callable_signature::OwnershipConvention::Consumed => 0x03,
+            crate::pcg::callable_signature::OwnershipConvention::Produced => 0x04,
+        }
+    }
 
     fn encode_protocol(
         module: &MonoCatModule,
@@ -1410,8 +1732,8 @@ fn encode_topology(
             .semantic(protocol)
             .map_err(|_| CallableMaterializationError::MissingProtocol(protocol))?;
         let mut bytes = vec![0x10];
-        bytes.push(semantic.parameter_ownership as u8);
-        bytes.push(semantic.result_ownership as u8);
+        bytes.push(ownership_tag(semantic.parameter_ownership));
+        bytes.push(ownership_tag(semantic.result_ownership));
         match module.callable_signatures.effects.get(semantic.effects) {
             Some(crate::pcg::callable_signature::EffectSignature::Pure) => bytes.push(0),
             None => return Err(CallableMaterializationError::MissingProtocol(protocol)),
@@ -1488,7 +1810,11 @@ fn encode_topology(
                     == Some(protocol))
                 .then_some((
                     data.name.as_bytes(),
-                    data.kind as u8,
+                    match data.kind {
+                        DefinitionKind::Function => 0x01,
+                        DefinitionKind::Closure => 0x02,
+                        DefinitionKind::GlobalInitializer => 0x03,
+                    },
                     data.user_parameter_count,
                 ))
             })
@@ -1506,33 +1832,176 @@ fn encode_topology(
         protocol_keys.insert(protocol, key);
     }
 
-    let mut definition_keys = BTreeMap::new();
-    let mut unique_definition_keys = BTreeSet::new();
-    for (definition, data) in module.definitions.iter() {
-        let mut key = b"LOOM\0CALLABLE_DEFINITION\0V1".to_vec();
-        write_bytes(&mut key, data.name.as_bytes())?;
-        key.push(data.kind as u8);
-        key.extend_from_slice(&data.user_parameter_count.to_le_bytes());
-        if let Some(protocol) = module
-            .callable_signatures
-            .by_definition
-            .get(definition)
-            .and_then(|entry| *entry)
-        {
-            key.push(1);
-            ensure_protocol(module, protocol)?;
-            write_bytes(&mut key, &protocol_keys[&protocol])?;
-        } else {
-            // A statically invoked ordinary definition need not itself be a
-            // first-class callable value. Its source identity and kind are
-            // sufficient for language-call topology; any construction that
-            // turns it into a value still requires definition_protocol().
-            key.push(0);
+    fn collect_identity_paths(
+        module: &MonoCatModule,
+        definition: DefId,
+        node: MonoCatId,
+        path: &mut Vec<u16>,
+        paths: &mut BTreeMap<(DefId, MonoCatId), Vec<u16>>,
+    ) -> Result<(), CallableMaterializationError> {
+        if paths.contains_key(&(definition, node)) {
+            return Ok(());
         }
+        let value = module
+            .graph
+            .nodes
+            .get(node)
+            .ok_or(CallableMaterializationError::MissingNode { definition, node })?;
+        paths.insert((definition, node), path.clone());
+        let mut children = Vec::new();
+        value.visit_children(|child| children.push(child));
+        for (index, child) in children.into_iter().enumerate() {
+            path.push(
+                u16::try_from(index)
+                    .map_err(|_| CallableMaterializationError::CanonicalLengthOverflow)?,
+            );
+            collect_identity_paths(module, definition, child, path, paths)?;
+            path.pop();
+        }
+        Ok(())
+    }
+
+    let mut identity_paths = BTreeMap::new();
+    for definition in module.definitions.keys() {
+        collect_identity_paths(
+            module,
+            definition,
+            module.definitions[definition].root,
+            &mut Vec::new(),
+            &mut identity_paths,
+        )?;
+    }
+
+    let definition_kind_tag = |kind: DefinitionKind| match kind {
+        DefinitionKind::Function => 0x01,
+        DefinitionKind::Closure => 0x02,
+        DefinitionKind::GlobalInitializer => 0x03,
+    };
+    let construction_kind_tag = |kind: CallableConstructionKind| match kind {
+        CallableConstructionKind::Curry => 0x01,
+        CallableConstructionKind::Uncurry => 0x02,
+        CallableConstructionKind::Fix => 0x03,
+        CallableConstructionKind::CurrentClosure => 0x04,
+        CallableConstructionKind::StaticDefinitionReference => 0x05,
+    };
+    let mut origins = BTreeMap::<DefId, Vec<&CallableConstruction>>::new();
+    for construction in constructions.values() {
+        if construction.kind != CallableConstructionKind::CurrentClosure {
+            origins
+                .entry(construction.helper_definition)
+                .or_default()
+                .push(construction);
+        }
+    }
+
+    let mut definition_keys = BTreeMap::new();
+    for (definition, data) in module.definitions.iter() {
+        if data.kind == DefinitionKind::Closure {
+            continue;
+        }
+        let mut key = b"LOOM\0CALLABLE_SOURCE_DEFINITION\0V2".to_vec();
+        write_bytes(&mut key, data.name.as_bytes())?;
+        key.push(definition_kind_tag(data.kind));
+        key.extend_from_slice(&data.user_parameter_count.to_le_bytes());
+        match &data.provenance {
+            crate::pcg::arena::SourceAnchor::Exact(span) => {
+                key.push(0x01);
+                let file = span
+                    .file
+                    .as_ref()
+                    .map(|path| path.to_string_lossy())
+                    .unwrap_or_default();
+                write_bytes(&mut key, file.as_bytes())?;
+                key.extend_from_slice(&(span.start.offset as u64).to_le_bytes());
+                key.extend_from_slice(&(span.end.offset as u64).to_le_bytes());
+            }
+            crate::pcg::arena::SourceAnchor::Derived { old_id, rule } => {
+                key.push(0x02);
+                key.extend_from_slice(&old_id.to_le_bytes());
+                write_bytes(&mut key, rule.as_bytes())?;
+            }
+            crate::pcg::arena::SourceAnchor::Synthetic => key.push(0x03),
+            crate::pcg::arena::SourceAnchor::Unknown => key.push(0x04),
+        }
+        definition_keys.insert(definition, key);
+    }
+
+    let mut unresolved = module
+        .definitions
+        .iter()
+        .filter_map(|(definition, data)| {
+            (data.kind == DefinitionKind::Closure).then_some(definition)
+        })
+        .collect::<BTreeSet<_>>();
+    while !unresolved.is_empty() {
+        let mut resolved_this_round = Vec::new();
+        for definition in unresolved.iter().copied() {
+            let Some(construction_origins) = origins.get(&definition) else {
+                continue;
+            };
+            if construction_origins
+                .iter()
+                .any(|origin| !definition_keys.contains_key(&origin.owner_definition))
+            {
+                continue;
+            }
+            let data = &module.definitions[definition];
+            let mut origin_records = Vec::new();
+            for origin in construction_origins {
+                let mut record = Vec::new();
+                write_bytes(&mut record, &definition_keys[&origin.owner_definition])?;
+                let path = identity_paths
+                    .get(&(origin.owner_definition, origin.value_node))
+                    .ok_or(CallableMaterializationError::MissingCanonicalNodeSite {
+                        definition: origin.owner_definition,
+                        node: origin.value_node,
+                    })?;
+                write_len(&mut record, path.len())?;
+                for edge in path {
+                    record.extend_from_slice(&edge.to_le_bytes());
+                }
+                record.push(construction_kind_tag(origin.kind));
+                origin_records.push(record);
+            }
+            origin_records.sort();
+            let mut key = b"LOOM\0CALLABLE_GENERATED_DEFINITION\0V2".to_vec();
+            key.push(definition_kind_tag(data.kind));
+            key.extend_from_slice(&data.user_parameter_count.to_le_bytes());
+            write_len(&mut key, origin_records.len())?;
+            for origin in origin_records {
+                write_bytes(&mut key, &origin)?;
+            }
+            if let Some(protocol) = module
+                .callable_signatures
+                .by_definition
+                .get(definition)
+                .and_then(|entry| *entry)
+            {
+                key.push(0x01);
+                write_bytes(&mut key, &protocol_keys[&protocol])?;
+            } else {
+                key.push(0x00);
+            }
+            definition_keys.insert(definition, key);
+            resolved_this_round.push(definition);
+        }
+        if resolved_this_round.is_empty() {
+            return Err(
+                CallableMaterializationError::MissingGeneratedDefinitionOrigin {
+                    definitions: unresolved.into_iter().collect(),
+                },
+            );
+        }
+        for definition in resolved_this_round {
+            unresolved.remove(&definition);
+        }
+    }
+
+    let mut unique_definition_keys = BTreeSet::new();
+    for key in definition_keys.values() {
         if !unique_definition_keys.insert(key.clone()) {
             return Err(CallableMaterializationError::DuplicateDefinitionCanonicalIdentity);
         }
-        definition_keys.insert(definition, key);
     }
 
     fn collect_paths(
@@ -1599,16 +2068,32 @@ fn encode_topology(
     for (key, requirement) in protocol_records {
         write_bytes(&mut bytes, &key)?;
         bytes.extend_from_slice(&[
-            requirement.invocation_multiplicity as u8,
-            requirement.environment_consumption as u8,
-            requirement.capture_lifetime_class as u8,
-            requirement.escape_policy as u8,
+            match requirement.invocation_multiplicity {
+                InvocationMultiplicity::AtMostOnce => 0x01,
+                InvocationMultiplicity::Multiple => 0x02,
+            },
+            match requirement.environment_consumption {
+                EnvironmentConsumption::Borrowed => 0x01,
+                EnvironmentConsumption::Consumed => 0x02,
+            },
+            match requirement.capture_lifetime_class {
+                CaptureLifetimeClass::NoCaptures => 0x01,
+                CaptureLifetimeClass::CapturedEnvironment => 0x02,
+                CaptureLifetimeClass::Static => 0x03,
+            },
+            match requirement.escape_policy {
+                CallableEscapePolicy::CallBound => 0x01,
+                CallableEscapePolicy::MayEscape => 0x02,
+            },
             requirement.required_duplicable as u8,
             requirement.required_discardable as u8,
         ]);
         write_len(&mut bytes, requirement.capture_mode_requirements.len())?;
         for mode in &requirement.capture_mode_requirements {
-            bytes.push(*mode as u8);
+            bytes.push(match mode {
+                CaptureModeRequirement::ByValue => 0x01,
+                CaptureModeRequirement::Borrowed => 0x02,
+            });
         }
     }
 
@@ -1629,11 +2114,26 @@ fn encode_topology(
             &definition_keys[&construction.helper_definition],
         )?;
         write_bytes(&mut record, &protocol_keys[&construction.protocol])?;
-        record.push(construction.kind as u8);
+        record.push(construction_kind_tag(construction.kind));
         write_len(&mut record, construction.ordered_logical_captures.len())?;
         for (capture_ordinal, capture) in construction.ordered_logical_captures.iter().enumerate() {
             write_len(&mut record, capture_ordinal)?;
-            record.push(capture.mode as u8);
+            record.push(match capture.mode {
+                CaptureModeRequirement::ByValue => 0x01,
+                CaptureModeRequirement::Borrowed => 0x02,
+            });
+            record.extend_from_slice(&capture.source_ordinal.to_le_bytes());
+            match capture.source {
+                CaptureSource::LocalBinder => record.push(0x01),
+                CaptureSource::ParentEnvironmentCapture {
+                    capture_ordinal,
+                    ultimate_source_ordinal,
+                } => {
+                    record.push(0x02);
+                    record.extend_from_slice(&capture_ordinal.to_le_bytes());
+                    record.extend_from_slice(&ultimate_source_ordinal.to_le_bytes());
+                }
+            }
             write_len(&mut record, capture.projections.len())?;
             for projection in &capture.projections {
                 record.extend_from_slice(&projection.to_le_bytes());
@@ -1653,7 +2153,10 @@ fn encode_topology(
     for (id, call) in calls.iter() {
         let mut record = Vec::new();
         write_bytes(&mut record, &definition_keys[&call.owner_definition])?;
-        write_path(&mut record, site_path(call.owner_definition, call.node)?)?;
+        write_len(&mut record, call.structural_occurrences.len())?;
+        for occurrence in &call.structural_occurrences {
+            write_path(&mut record, occurrence)?;
+        }
         match &call.edge {
             CallableEdge::Direct(target) => {
                 record.push(0);
@@ -1743,7 +2246,13 @@ fn encode_topology(
 
     let mut scc_records = Vec::new();
     for scc in sccs.values() {
-        let mut record = vec![scc.recursive as u8];
+        let mut record = vec![
+            scc.recursive as u8,
+            match scc.completeness {
+                CallTopologyCompleteness::Closed => 0x01,
+                CallTopologyCompleteness::ContainsOpenIndirect => 0x02,
+            },
+        ];
         let mut member_keys = scc
             .members
             .iter()
@@ -1891,6 +2400,141 @@ mod tests {
     }
 
     #[test]
+    fn shared_call_node_preserves_every_structural_invocation_occurrence() {
+        let mut graph = MonoCatGraph::new();
+        let callee_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let call = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(0),
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let fanout = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: call,
+                right: call,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let callee = add_definition(
+            &mut module,
+            "shared.callee",
+            DefinitionKind::Function,
+            callee_root,
+        );
+        let caller = add_definition(
+            &mut module,
+            "shared.caller",
+            DefinitionKind::Function,
+            fanout,
+        );
+        assert_eq!(callee, DefId::new(0));
+        declare_shared_i64_protocol(&mut module, &[callee, caller]);
+
+        let topology = build_topology(&module).unwrap();
+        assert_eq!(topology.call_sites().len(), 1);
+        assert_eq!(
+            topology.call_sites()[CallableCallSiteId::new(0)]
+                .structural_occurrences
+                .as_ref(),
+            [Box::<[u16]>::from([0]), Box::<[u16]>::from([1])]
+        );
+    }
+
+    #[test]
+    fn semantic_flow_preserves_product_association_and_unit_value_identity() {
+        let mut module = MonoCatModule::new(MonoCatGraph::new());
+        let unit = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Unit);
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let right_tail = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec::smallvec![
+                i64_object, unit
+            ]));
+        let right_associated = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec::smallvec![
+                i64_object, right_tail
+            ]));
+        let left_head = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec::smallvec![
+                i64_object, i64_object
+            ]));
+        let left_associated = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec::smallvec![
+                left_head, unit
+            ]));
+
+        let right = SemanticFlowTree::from_object(&module, right_associated).unwrap();
+        let left = SemanticFlowTree::from_object(&module, left_associated).unwrap();
+        assert_eq!(right.fields().unwrap()[0].object(), Some(i64_object));
+        assert_eq!(right.fields().unwrap()[1].object(), Some(right_tail));
+        assert_eq!(left.fields().unwrap()[0].object(), Some(left_head));
+        assert_eq!(left.fields().unwrap()[1].object(), Some(unit));
+        let unit_flow = SemanticFlowTree::from_object(&module, unit).unwrap();
+        assert_eq!(unit_flow.object(), Some(unit));
+        assert!(unit_flow.fields().is_none());
+    }
+
+    #[test]
+    fn captured_fix_and_uncurry_fail_closed_without_environment_authority() {
+        for is_fix in [true, false] {
+            let mut graph = MonoCatGraph::new();
+            let env = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+            let helper_root = graph.add_node(
+                MonoCatNode::CatCaptureAccess {
+                    env,
+                    capture_index: 0,
+                },
+                SourceAnchor::Synthetic,
+            );
+            let construction = graph.add_node(
+                if is_fix {
+                    MonoCatNode::CatFix {
+                        func: DefId::new(0),
+                    }
+                } else {
+                    MonoCatNode::CatUncurry {
+                        func: DefId::new(0),
+                    }
+                },
+                SourceAnchor::Synthetic,
+            );
+            let mut module = MonoCatModule::new(graph);
+            let helper = add_definition(
+                &mut module,
+                "captured.adapter",
+                DefinitionKind::Closure,
+                helper_root,
+            );
+            let owner = add_definition(
+                &mut module,
+                "captured.owner",
+                DefinitionKind::Function,
+                construction,
+            );
+            let (protocol, i64_object) = declare_shared_i64_protocol(&mut module, &[helper, owner]);
+            annotate_callable(&mut module, construction, protocol, i64_object);
+            assert!(matches!(
+                build_topology(&module),
+                Err(CallableMaterializationError::IncompleteCapturePath { .. })
+            ));
+        }
+    }
+
+    #[test]
     fn captured_curry_preserves_logical_order_and_protocol_identity() {
         let mut graph = MonoCatGraph::new();
         let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
@@ -1911,6 +2555,12 @@ mod tests {
         let caller = add_definition(&mut module, "caller", DefinitionKind::Function, curry);
         let (protocol, i64_object) = declare_shared_i64_protocol(&mut module, &[helper, caller]);
         annotate_callable(&mut module, curry, protocol, i64_object);
+        module
+            .capture_source_ordinals
+            .insert((curry, BoundId::new(9)), 4);
+        module
+            .capture_source_ordinals
+            .insert((curry, BoundId::new(3)), 1);
 
         let topology = build_topology(&module).unwrap();
         let construction = &topology.constructions()[CallableConstructionId::new(0)];
@@ -1930,6 +2580,21 @@ mod tests {
                 .iter()
                 .all(|capture| capture.projections.is_empty())
         );
+        assert_eq!(
+            construction
+                .ordered_logical_captures
+                .iter()
+                .map(|capture| capture.source_ordinal)
+                .collect::<Vec<_>>(),
+            [4, 1]
+        );
+
+        let original = topology.canonical_bytes().to_vec();
+        module
+            .capture_source_ordinals
+            .insert((curry, BoundId::new(9)), 5);
+        let changed = build_topology(&module).unwrap();
+        assert_ne!(original, changed.canonical_bytes());
     }
 
     #[test]
@@ -2047,6 +2712,161 @@ mod tests {
     }
 
     #[test]
+    fn calls_reachable_through_iterate_steps_participate_in_sccs() {
+        let mut graph = MonoCatGraph::new();
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let a_to_b = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(1),
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let iterate = graph.add_node(
+            MonoCatNode::CatIterate {
+                step: a_to_b,
+                capture_components: 0,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let b_to_a = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(0),
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let a = add_definition(&mut module, "A", DefinitionKind::Function, iterate);
+        let b = add_definition(&mut module, "B", DefinitionKind::Function, b_to_a);
+
+        let topology = build_topology(&module).unwrap();
+        let a_scc = topology.scc_for_definition(a).unwrap();
+        assert_eq!(Some(a_scc), topology.scc_for_definition(b));
+        assert!(topology.recursion_sccs()[a_scc].recursive);
+        assert_eq!(
+            topology.recursion_sccs()[a_scc].completeness,
+            CallTopologyCompleteness::Closed
+        );
+    }
+
+    #[test]
+    fn nested_helper_capture_validation_stays_within_each_definition() {
+        let mut graph = MonoCatGraph::new();
+        let env = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let inner_body = graph.add_node(
+            MonoCatNode::CatCaptureAccess {
+                env,
+                capture_index: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let outer_helper_body = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec::smallvec![BoundId::new(0), BoundId::new(1), BoundId::new(2)],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let construction = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(1),
+                captures: smallvec::smallvec![BoundId::new(0)],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let inner = add_definition(
+            &mut module,
+            "generated.helper",
+            DefinitionKind::Closure,
+            inner_body,
+        );
+        let outer_helper = add_definition(
+            &mut module,
+            "generated.helper",
+            DefinitionKind::Closure,
+            outer_helper_body,
+        );
+        let owner = add_definition(
+            &mut module,
+            "nested-owner",
+            DefinitionKind::Function,
+            construction,
+        );
+        let (protocol, i64_object) =
+            declare_shared_i64_protocol(&mut module, &[inner, outer_helper, owner]);
+        annotate_callable(&mut module, outer_helper_body, protocol, i64_object);
+        annotate_callable(&mut module, construction, protocol, i64_object);
+
+        let topology = build_topology(&module).unwrap();
+        assert_eq!(topology.constructions().len(), 2);
+    }
+
+    #[test]
+    fn open_indirect_calls_mark_scc_topology_incomplete() {
+        let mut graph = MonoCatGraph::new();
+        let closure = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let evaluation = graph.add_node(
+            MonoCatNode::CatEval {
+                closure,
+                arguments: smallvec::smallvec![argument],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let owner = add_definition(
+            &mut module,
+            "open-indirect",
+            DefinitionKind::Function,
+            evaluation,
+        );
+        let (protocol, i64_object) = declare_shared_i64_protocol(&mut module, &[owner]);
+        annotate_callable(&mut module, closure, protocol, i64_object);
+        module.node_semantic_signatures[argument] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: i64_object,
+        });
+
+        let topology = build_topology(&module).unwrap();
+        let scc = topology.scc_for_definition(owner).unwrap();
+        assert_eq!(
+            topology.recursion_sccs()[scc].completeness,
+            CallTopologyCompleteness::ContainsOpenIndirect
+        );
+    }
+
+    #[test]
+    fn static_calls_to_closure_helpers_require_environment_authority() {
+        let mut graph = MonoCatGraph::new();
+        let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let call = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(0),
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "closure-helper",
+            DefinitionKind::Closure,
+            helper_root,
+        );
+        add_definition(&mut module, "caller", DefinitionKind::Function, call);
+        assert!(matches!(
+            build_topology(&module),
+            Err(CallableMaterializationError::InvalidDirectClosureCall {
+                callee,
+                ..
+            }) if callee == helper
+        ));
+    }
+
+    #[test]
     fn invalid_current_closure_and_incomplete_capture_fail_closed() {
         let mut invalid = MonoCatModule::new(MonoCatGraph::new());
         let current = invalid
@@ -2062,6 +2882,37 @@ mod tests {
         annotate_callable(&mut invalid, current, protocol, i64_object);
         assert!(matches!(
             build_topology(&invalid),
+            Err(CallableMaterializationError::InvalidCurrentClosure { .. })
+        ));
+
+        let mut graph = MonoCatGraph::new();
+        let current = graph.add_node(MonoCatNode::CatCurrentClosure, SourceAnchor::Synthetic);
+        let ordinary_curry = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec::smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut unauthorized = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut unauthorized,
+            "ordinary.helper",
+            DefinitionKind::Closure,
+            current,
+        );
+        let owner = add_definition(
+            &mut unauthorized,
+            "ordinary.owner",
+            DefinitionKind::Function,
+            ordinary_curry,
+        );
+        let (protocol, i64_object) =
+            declare_shared_i64_protocol(&mut unauthorized, &[helper, owner]);
+        annotate_callable(&mut unauthorized, current, protocol, i64_object);
+        annotate_callable(&mut unauthorized, ordinary_curry, protocol, i64_object);
+        assert!(matches!(
+            build_topology(&unauthorized),
             Err(CallableMaterializationError::InvalidCurrentClosure { .. })
         ));
 
@@ -2152,7 +3003,7 @@ mod tests {
     }
 
     #[test]
-    fn construction_protocol_mismatch_and_ambiguous_static_value_fail_closed() {
+    fn construction_protocol_mismatch_and_bound_static_identity_is_exact() {
         let mut graph = MonoCatGraph::new();
         let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
         let curry = graph.add_node(
@@ -2215,13 +3066,25 @@ mod tests {
             second_root,
         );
         let owner = add_definition(&mut ambiguous, "owner", DefinitionKind::Function, reference);
+        ambiguous.definitions[first].provenance = SourceAnchor::Derived {
+            old_id: 1,
+            rule: "fixture-source",
+        };
+        ambiguous.definitions[second].provenance = SourceAnchor::Derived {
+            old_id: 2,
+            rule: "fixture-source",
+        };
+        ambiguous.static_definition_targets[reference] = Some(first);
         let (protocol, i64_object) =
             declare_shared_i64_protocol(&mut ambiguous, &[first, second, owner]);
         annotate_callable(&mut ambiguous, reference, protocol, i64_object);
-        assert!(matches!(
-            build_topology(&ambiguous),
-            Err(CallableMaterializationError::AmbiguousStaticDefinitionReference { .. })
-        ));
+        let topology = build_topology(&ambiguous).unwrap();
+        let construction = topology
+            .constructions()
+            .values()
+            .find(|construction| construction.value_node == reference)
+            .expect("bound static reference construction");
+        assert_eq!(construction.helper_definition, first);
     }
 
     #[test]
@@ -2269,7 +3132,15 @@ mod tests {
         preserved
             .graph
             .add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
-        CallableMaterialization::revalidate_topology_preserved(&mut preserved).unwrap();
+        let reconstructed = CallableMaterialization::verify_topology_preserved(&preserved).unwrap();
+        assert_eq!(
+            reconstructed.canonical_bytes(),
+            preserved
+                .callable_topology
+                .as_ref()
+                .unwrap()
+                .canonical_bytes()
+        );
 
         let mut changed = direct_fixture(0, false);
         changed.callable_topology = Some(build_topology(&changed).unwrap());
@@ -2283,10 +3154,10 @@ mod tests {
             callee: caller,
             args: argument,
         };
-        assert_eq!(
-            CallableMaterialization::revalidate_topology_preserved(&mut changed),
+        assert!(matches!(
+            CallableMaterialization::verify_topology_preserved(&changed),
             Err(CallableMaterializationError::CallableTopologyChanged)
-        );
+        ));
         assert!(changed.callable_topology.is_some());
     }
 }

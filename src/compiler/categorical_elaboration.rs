@@ -5,6 +5,7 @@ use crate::pcg::ids::{BoundId, CatId};
 use crate::pcg::types::Intrinsic;
 use cranelift_entity::SecondaryMap;
 use smallvec::SmallVec;
+use std::collections::BTreeMap;
 use thiserror::Error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +102,15 @@ pub enum ElaborationError {
 
     #[error("node {node:?} has {count} parameters, exceeding the categorical limit")]
     ParameterCountOverflow { node: BoundId, count: usize },
+
+    #[error("static reference {use_node:?} targets non-declaration {target:?}")]
+    InvalidStaticDefinitionTarget { use_node: BoundId, target: BoundId },
+
+    #[error("captured binder {binder:?} is absent from its lexical environment at {provenance:?}")]
+    MissingCaptureLexicalOrdinal {
+        binder: BoundId,
+        provenance: SourceAnchor,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,12 +159,15 @@ pub fn elaborate(graph: &BoundGraph) -> Result<CatGraph, ElaborationError> {
     let mut ctx = ElabCtx {
         src: graph,
         out: &mut out,
+        pending_static_targets: Vec::new(),
     };
 
     let env = BinderEnvironment::new();
     let old_roots = graph.roots.clone();
+    let mut categorical_roots = BTreeMap::new();
     for &root_id in &old_roots {
         let new_root = ctx.abstract_node(root_id, &env)?;
+        categorical_roots.insert(root_id, new_root);
         ctx.out.mark_as_root(new_root);
         let root_metadata = if let BoundNode::Lambda {
             name: Some(n),
@@ -177,17 +190,63 @@ pub fn elaborate(graph: &BoundGraph) -> Result<CatGraph, ElaborationError> {
         }
     }
 
+    for (reference, use_node, target) in ctx.pending_static_targets {
+        let target_root = categorical_roots
+            .get(&target)
+            .copied()
+            .ok_or(ElaborationError::InvalidStaticDefinitionTarget { use_node, target })?;
+        ctx.out.static_definition_roots[reference] = Some(target_root);
+    }
+
     Ok(out)
 }
 
 struct ElabCtx<'a> {
     src: &'a BoundGraph,
     out: &'a mut CatGraph,
+    pending_static_targets: Vec<(CatId, BoundId, BoundId)>,
 }
 
 impl<'a> ElabCtx<'a> {
     fn add_cat(&mut self, node: CatNode, anchor: SourceAnchor) -> CatId {
         self.out.add_node(node, anchor)
+    }
+
+    fn add_curry(
+        &mut self,
+        func: CatId,
+        captures: &[BoundId],
+        lexical_environment: &BinderEnvironment,
+        recursive: bool,
+        anchor: SourceAnchor,
+    ) -> Result<CatId, ElaborationError> {
+        let capture_provenance = anchor.clone();
+        let site = self.add_cat(
+            CatNode::Curry {
+                func,
+                captures: captures.iter().copied().collect(),
+            },
+            anchor,
+        );
+        for capture in captures {
+            let ordinal = lexical_environment
+                .order
+                .iter()
+                .position(|binder| binder == capture)
+                .ok_or(ElaborationError::MissingCaptureLexicalOrdinal {
+                    binder: *capture,
+                    provenance: capture_provenance.clone(),
+                })?;
+            self.out.capture_source_ordinals.insert(
+                (site, *capture),
+                u32::try_from(ordinal).map_err(|_| ElaborationError::ParameterCountOverflow {
+                    node: *capture,
+                    count: ordinal,
+                })?,
+            );
+        }
+        self.out.recursive_callable_sites[site] = recursive;
+        Ok(site)
     }
 
     fn bound_node(&self, node: BoundId) -> Result<&BoundNode, ElaborationError> {
@@ -391,13 +450,7 @@ impl<'a> ElabCtx<'a> {
                         },
                         anchor.clone(),
                     );
-                    return Ok(self.add_cat(
-                        CatNode::Curry {
-                            func: iterate,
-                            captures: env.order.iter().copied().collect(),
-                        },
-                        anchor,
-                    ));
+                    return self.add_curry(iterate, &env.order, env, true, anchor);
                 }
 
                 // Currying proceeds from the final parameter outward. The
@@ -406,24 +459,24 @@ impl<'a> ElabCtx<'a> {
                 // more parameter. This preserves deterministic lexical order.
                 let mut curry_captures = current_env.order.clone();
                 curry_captures.pop();
-                let mut result = self.add_cat(
-                    CatNode::Curry {
-                        func: abs_body,
-                        captures: curry_captures.iter().copied().collect(),
-                    },
+                let mut result = self.add_curry(
+                    abs_body,
+                    &curry_captures,
+                    &current_env,
+                    is_recursive && name.is_some(),
                     anchor.clone(),
-                );
+                )?;
 
                 if params.len() > 1 {
                     for _ in 1..params.len() {
                         curry_captures.pop();
-                        result = self.add_cat(
-                            CatNode::Curry {
-                                func: result,
-                                captures: curry_captures.iter().copied().collect(),
-                            },
+                        result = self.add_curry(
+                            result,
+                            &curry_captures,
+                            &current_env,
+                            false,
                             anchor.clone(),
-                        );
+                        )?;
                     }
                 }
 
@@ -466,7 +519,11 @@ impl<'a> ElabCtx<'a> {
                             name: Some(name), ..
                         }) if self.src.roots.contains(&binder_id) => {
                             self.source_anchor(binder_id)?;
-                            self.add_cat(CatNode::Constant(name.clone()), anchor.clone())
+                            let reference =
+                                self.add_cat(CatNode::Constant(name.clone()), anchor.clone());
+                            self.pending_static_targets
+                                .push((reference, node_id, binder_id));
+                            reference
                         }
                         Some(_) | None => {
                             return Err(ElaborationError::UnresolvedBinder {
@@ -710,13 +767,8 @@ impl<'a> ElabCtx<'a> {
                 );
                 let abs_body =
                     self.abstract_node_with_tail(body, &body_env, tail_context, recursive_context)?;
-                let curried_body = self.add_cat(
-                    CatNode::Curry {
-                        func: abs_body,
-                        captures: env.order.iter().copied().collect(),
-                    },
-                    anchor.clone(),
-                );
+                let curried_body =
+                    self.add_curry(abs_body, &env.order, env, false, anchor.clone())?;
 
                 Ok(self.add_cat(
                     CatNode::Eval {
@@ -1129,6 +1181,10 @@ mod tests {
         assert_eq!(
             cat(&elaborated, reference),
             &CatNode::Constant("answer".into())
+        );
+        assert_eq!(
+            elaborated.static_definition_roots[reference],
+            Some(elaborated.roots[0])
         );
     }
 

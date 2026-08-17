@@ -53,8 +53,21 @@ pub struct CallableProtocolRequirement {
 pub struct LogicalCapturePath {
     pub owner_definition: DefId,
     pub source_binder: BoundId,
+    /// Owner-relative lexical position. This is the canonical capture-source
+    /// identity; the snapshot-local BoundId is diagnostic/runtime authority.
+    pub source_ordinal: u32,
+    pub source: CaptureSource,
     pub projections: Box<[u16]>,
     pub mode: CaptureModeRequirement,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CaptureSource {
+    LocalBinder,
+    ParentEnvironmentCapture {
+        capture_ordinal: u32,
+        ultimate_source_ordinal: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -90,6 +103,9 @@ pub enum CallableEdge {
 pub struct CallableCallSite {
     pub owner_definition: DefId,
     pub node: MonoCatId,
+    /// Every definition-local structural occurrence of this graph node. A DAG
+    /// node reused in two executable positions denotes two invocations.
+    pub structural_occurrences: Box<[Box<[u16]>]>,
     pub edge: CallableEdge,
 }
 
@@ -105,6 +121,13 @@ pub struct CallableIteration {
 pub struct CallableRecursionScc {
     pub members: Box<[DefId]>,
     pub recursive: bool,
+    pub completeness: CallTopologyCompleteness,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CallTopologyCompleteness {
+    Closed,
+    ContainsOpenIndirect,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

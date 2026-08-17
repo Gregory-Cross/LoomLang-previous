@@ -2719,16 +2719,20 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         match self.mono.module.graph.get_node(morphism)? {
             MonoCatNode::CatCurry { func, .. } | MonoCatNode::CatFix { func } => Some(*func),
             MonoCatNode::CatCurrentClosure => Some(self.definition),
-            MonoCatNode::CatConstant(name) => self
+            MonoCatNode::CatConstant(_) => self
                 .mono
                 .module
-                .definitions
-                .iter()
-                .find(|(_, definition)| definition.name == *name)
-                .and_then(|(definition, data)| match data.kind {
-                    DefinitionKind::GlobalInitializer => self.callable_return_target(definition),
-                    DefinitionKind::Function | DefinitionKind::Closure => Some(definition),
-                }),
+                .static_definition_targets
+                .get(morphism)
+                .and_then(|target| *target)
+                .and_then(
+                    |definition| match self.mono.module.definitions[definition].kind {
+                        DefinitionKind::GlobalInitializer => {
+                            self.callable_return_target(definition)
+                        }
+                        DefinitionKind::Function | DefinitionKind::Closure => Some(definition),
+                    },
+                ),
             MonoCatNode::CatCompose { outer, .. } => self.resolve_callable_definition(*outer),
             MonoCatNode::CatEval { closure, arguments } => {
                 let mut callable = self.resolve_callable_definition(*closure);
@@ -3136,12 +3140,13 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 value: input,
             }),
             MonoCatNode::CatConstant(val_str) => {
-                // First check if it's a global function name
+                // BoundGraph already selected static declaration identity.
                 if let Some(def_id) = self
-                    .declarations
-                    .by_def
-                    .keys()
-                    .find(|&id| self.mono.module.definitions[id].name == *val_str)
+                    .mono
+                    .module
+                    .static_definition_targets
+                    .get(morphism)
+                    .and_then(|target| *target)
                 {
                     let f_id = self.declarations.by_def[def_id].unwrap();
                     if self.mono.module.definitions[def_id].kind

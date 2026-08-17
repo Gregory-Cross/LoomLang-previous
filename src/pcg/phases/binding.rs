@@ -85,6 +85,35 @@ impl BindingResolver {
 
         let mut lambda_captures = HashMap::new();
 
+        // Reserve every named top-level declaration before visiting any body.
+        // Forward references and mutual recursion therefore receive the same
+        // exact BoundId authority as backward references; unresolved atoms are
+        // never repaired later by string lookup.
+        for &root in &surface_graph.roots {
+            let Some(SurfaceNode::Structure { head, body, .. }) = surface_graph.get_node(root)
+            else {
+                continue;
+            };
+            let Some(SurfaceNode::Atom(head_name)) = surface_graph.get_node(*head) else {
+                continue;
+            };
+            if head_name != "fn" || body.len() != 3 {
+                continue;
+            }
+            let Some(SurfaceNode::Atom(name)) = surface_graph.get_node(body[0]) else {
+                continue;
+            };
+            if name == "_" {
+                continue;
+            }
+            let placeholder = poly_graph.add_node(
+                BoundNode::Literal("placeholder".to_string()),
+                surface_graph.provenance[root].clone(),
+            );
+            node_map.insert(root, placeholder);
+            env.push(name.clone(), placeholder, 0);
+        }
+
         for &root in &surface_graph.roots {
             let new_root = Self::visit(
                 surface_graph,
@@ -242,14 +271,17 @@ impl BindingResolver {
                             // We need an ID for the Lambda node itself for recursive bindings
                             // But we haven't built the body yet!
                             // Fortunately `EntityRef` allows us to reserve or just build a dummy node, then replace it.
-                            let lambda_id = poly.add_node(
-                                BoundNode::Literal("placeholder".to_string()),
-                                anchor.clone(),
-                            );
+                            let predeclared = node_map.get(&node_id).copied();
+                            let lambda_id = predeclared.unwrap_or_else(|| {
+                                poly.add_node(
+                                    BoundNode::Literal("placeholder".to_string()),
+                                    anchor.clone(),
+                                )
+                            });
 
                             let new_depth = depth + 1;
 
-                            if func_name != "_" {
+                            if func_name != "_" && predeclared.is_none() {
                                 // A recursive function binds its own name directly to its lambda_id
                                 env.push(func_name.clone(), lambda_id, depth);
                             }
@@ -285,7 +317,7 @@ impl BindingResolver {
                                     env.pop(pname);
                                 }
                             }
-                            if func_name != "_" {
+                            if func_name != "_" && predeclared.is_none() {
                                 env.pop(func_name);
                             }
 

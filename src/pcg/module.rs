@@ -2,8 +2,9 @@ use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
 use crate::pcg::callable_signature::CallableSignatureTable;
 use crate::pcg::callable_topology::CallableTopology;
 use crate::pcg::dictionary::DictionarySchemaTable;
-use crate::pcg::ids::{DefId, EvidenceId, ModelId, MonoCatId};
+use crate::pcg::ids::{BoundId, DefId, EvidenceId, ModelId, MonoCatId};
 use cranelift_entity::{PrimaryMap, SecondaryMap};
+use std::collections::BTreeMap;
 
 /// Represents a fully resolved, point-free module of definitions.
 #[derive(Clone, Debug)]
@@ -45,6 +46,18 @@ pub struct MonoCatModule {
     /// graph value, representation component, ownership atom, or ABI field.
     pub static_operation_evidence:
         SecondaryMap<MonoCatId, Option<StaticOperationEvidenceSelection>>,
+
+    /// Exact monomorphic declaration selected before categorical lowering for
+    /// constant-shaped static callable references. Literal constants have no
+    /// entry. Consumers must never re-resolve these references by name.
+    pub static_definition_targets: SecondaryMap<MonoCatId, Option<DefId>>,
+
+    /// Lexical source ordinals established during elaboration for each Curry
+    /// capture. This is canonical authority; BoundId remains diagnostic only.
+    pub capture_source_ordinals: BTreeMap<(MonoCatId, BoundId), u32>,
+
+    /// Exact Curry sites authorized to construct a self-recursive callable.
+    pub recursive_callable_sites: SecondaryMap<MonoCatId, bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +80,9 @@ impl MonoCatModule {
             node_signatures: SecondaryMap::new(),
             node_semantic_signatures: SecondaryMap::new(),
             static_operation_evidence: SecondaryMap::new(),
+            static_definition_targets: SecondaryMap::new(),
+            capture_source_ordinals: BTreeMap::new(),
+            recursive_callable_sites: SecondaryMap::new(),
         }
     }
 }
