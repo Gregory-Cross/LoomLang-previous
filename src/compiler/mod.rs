@@ -23,6 +23,7 @@ pub mod closure_plan;
 pub mod dictionary;
 pub mod effect_audit;
 pub mod effect_resolution;
+pub mod effect_scc;
 pub mod effect_structure;
 pub mod errors;
 pub mod evidence;

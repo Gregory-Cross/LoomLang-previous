@@ -77,6 +77,12 @@ interface/usage requirements. The current bounded profile supports:
 - the frozen termination ordering `Unknown > GeneralRecursive > StatusPartial
   > ProvenTotal`.
 
+A closed indirect call needs exact candidate summaries and does not require a
+protocol operational bound. If a bound is installed, every closed candidate
+must conform to it. Because the current non-maximal profile uses exact
+expression equality, it is intentionally an `ExactOperationalContract`, not a
+general operational subsumption lattice.
+
 A closed candidate must conform to an installed bound for its protocol. An
 open call with a bound retains the exact bound identity. An open call without a
 bound becomes maximal unknown in effects, failures, resources, and termination.

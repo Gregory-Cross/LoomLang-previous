@@ -177,6 +177,37 @@ pub struct CallableValueSite {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CallableTopologyFingerprint(pub [u64; 4]);
 
+/// Stable, bytes-first identity of one callable definition. The bytes are
+/// produced by W1-CM's canonical topology encoder and contain no arena-local
+/// `DefId`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CanonicalDefinitionIdentity(Box<[u8]>);
+
+impl CanonicalDefinitionIdentity {
+    pub(crate) fn new(bytes: Box<[u8]>) -> Self {
+        Self(bytes)
+    }
+
+    pub fn canonical_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// Stable, bytes-first identity of one semantic callable protocol. This is
+/// structural W1-CM authority, not a physical ABI signature.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CanonicalCallableProtocolIdentity(Box<[u8]>);
+
+impl CanonicalCallableProtocolIdentity {
+    pub(crate) fn new(bytes: Box<[u8]>) -> Self {
+        Self(bytes)
+    }
+
+    pub fn canonical_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CallableTopology {
     protocol_requirements:
@@ -192,6 +223,9 @@ pub struct CallableTopology {
     call_by_site: BTreeMap<(DefId, MonoCatId), CallableCallSiteId>,
     iteration_by_site: BTreeMap<(DefId, MonoCatId), CallableIterationId>,
     structural_occurrences: StructuralOccurrenceIndex,
+    canonical_definition_identities: SecondaryMap<DefId, Option<CanonicalDefinitionIdentity>>,
+    canonical_protocol_identities:
+        SecondaryMap<CallableEntrySignatureId, Option<CanonicalCallableProtocolIdentity>>,
     canonical_bytes: Box<[u8]>,
     fingerprint: CallableTopologyFingerprint,
 }
@@ -214,6 +248,11 @@ impl CallableTopology {
         call_by_site: BTreeMap<(DefId, MonoCatId), CallableCallSiteId>,
         iteration_by_site: BTreeMap<(DefId, MonoCatId), CallableIterationId>,
         structural_occurrences: StructuralOccurrenceIndex,
+        canonical_definition_identities: SecondaryMap<DefId, Option<CanonicalDefinitionIdentity>>,
+        canonical_protocol_identities: SecondaryMap<
+            CallableEntrySignatureId,
+            Option<CanonicalCallableProtocolIdentity>,
+        >,
         canonical_bytes: Box<[u8]>,
         fingerprint: CallableTopologyFingerprint,
     ) -> Self {
@@ -230,6 +269,8 @@ impl CallableTopology {
             call_by_site,
             iteration_by_site,
             structural_occurrences,
+            canonical_definition_identities,
+            canonical_protocol_identities,
             canonical_bytes,
             fingerprint,
         }
@@ -288,6 +329,24 @@ impl CallableTopology {
 
     pub fn structural_occurrences(&self) -> &StructuralOccurrenceIndex {
         &self.structural_occurrences
+    }
+
+    pub fn canonical_definition_identity(
+        &self,
+        definition: DefId,
+    ) -> Option<&CanonicalDefinitionIdentity> {
+        self.canonical_definition_identities
+            .get(definition)
+            .and_then(Option::as_ref)
+    }
+
+    pub fn canonical_protocol_identity(
+        &self,
+        protocol: CallableEntrySignatureId,
+    ) -> Option<&CanonicalCallableProtocolIdentity> {
+        self.canonical_protocol_identities
+            .get(protocol)
+            .and_then(Option::as_ref)
     }
 
     pub fn canonical_bytes(&self) -> &[u8] {

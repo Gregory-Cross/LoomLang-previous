@@ -7,7 +7,8 @@ use crate::pcg::callable_topology::{
     CallTopologyCompleteness, CallableCallSite, CallableConstruction, CallableConstructionKind,
     CallableEdge, CallableEscapePolicy, CallableIteration, CallableProtocolRequirement,
     CallableRecursionScc, CallableTopology, CallableTopologyFingerprint,
-    CallableTraversalInvocation, CallableValueOrigin, CallableValueSite, CaptureLifetimeClass,
+    CallableTraversalInvocation, CallableValueOrigin, CallableValueSite,
+    CanonicalCallableProtocolIdentity, CanonicalDefinitionIdentity, CaptureLifetimeClass,
     CaptureModeRequirement, CaptureSource, EnvironmentConsumption, InvocationMultiplicity,
     LogicalCapturePath, StructuralOccurrenceIndex,
 };
@@ -553,7 +554,7 @@ fn build_topology(
         &occurrence_paths,
     )?;
 
-    let canonical_bytes = encode_topology(
+    let encoded = encode_topology(
         module,
         &reachable,
         &protocol_requirements,
@@ -565,7 +566,19 @@ fn build_topology(
         &recursion_sccs,
         &occurrence_paths,
     )?;
-    let fingerprint = fingerprint(&canonical_bytes);
+    let fingerprint = fingerprint(&encoded.canonical_bytes);
+    let mut canonical_definition_identities = SecondaryMap::new();
+    for (definition, identity) in encoded.definition_identities {
+        canonical_definition_identities[definition] = Some(CanonicalDefinitionIdentity::new(
+            identity.into_boxed_slice(),
+        ));
+    }
+    let mut canonical_protocol_identities = SecondaryMap::new();
+    for (protocol, identity) in encoded.protocol_identities {
+        canonical_protocol_identities[protocol] = Some(CanonicalCallableProtocolIdentity::new(
+            identity.into_boxed_slice(),
+        ));
+    }
     Ok(CallableTopology::new(
         protocol_requirements,
         constructions,
@@ -584,7 +597,9 @@ fn build_topology(
                 .map(|(site, paths)| (site, paths.into_boxed_slice()))
                 .collect(),
         ),
-        canonical_bytes.into_boxed_slice(),
+        canonical_definition_identities,
+        canonical_protocol_identities,
+        encoded.canonical_bytes.into_boxed_slice(),
         fingerprint,
     ))
 }
@@ -1784,6 +1799,12 @@ fn build_sccs(
     Ok((sccs, by_definition))
 }
 
+struct EncodedCallableTopology {
+    canonical_bytes: Vec<u8>,
+    definition_identities: BTreeMap<DefId, Vec<u8>>,
+    protocol_identities: BTreeMap<CallableEntrySignatureId, Vec<u8>>,
+}
+
 fn encode_topology(
     module: &MonoCatModule,
     reachable: &[(DefId, Vec<MonoCatId>)],
@@ -1795,7 +1816,7 @@ fn encode_topology(
     values: &[CallableValueSite],
     sccs: &PrimaryMap<CallableRecursionSccId, CallableRecursionScc>,
     occurrence_paths: &BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>,
-) -> Result<Vec<u8>, CallableMaterializationError> {
+) -> Result<EncodedCallableTopology, CallableMaterializationError> {
     fn write_len(bytes: &mut Vec<u8>, value: usize) -> Result<(), CallableMaterializationError> {
         let value = u32::try_from(value)
             .map_err(|_| CallableMaterializationError::CanonicalLengthOverflow)?;
@@ -2389,7 +2410,11 @@ fn encode_topology(
     for record in scc_records {
         write_bytes(&mut bytes, &record)?;
     }
-    Ok(bytes)
+    Ok(EncodedCallableTopology {
+        canonical_bytes: bytes,
+        definition_identities: definition_keys,
+        protocol_identities: protocol_keys,
+    })
 }
 
 fn fingerprint(bytes: &[u8]) -> CallableTopologyFingerprint {
