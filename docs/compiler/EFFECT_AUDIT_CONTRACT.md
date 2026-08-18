@@ -94,8 +94,12 @@ EffectAudit operational bound or produce a maximal unknown result. Missing
 bounds never imply purity or termination.
 
 EA-3 consumes W1-CM SCC membership and validates it; it does not rebuild a
-competing call graph. Recursive member equations, canonical SCC authority,
-traversal/Iterate resolution, and endpoint reachability land in their dedicated
+competing call graph. EA-3B canonicalizes that structural SCC authority. EA-3C
+then consumes the published callee-first order and builds finite recursive
+member equations with explicit member-entry projections, direct external and
+protocol dependency manifests, and a finite may-failure index. The equation
+arena remains exact ordered authority; the failure index does not replace it.
+Traversal/Iterate resolution and endpoint reachability land in their dedicated
 EA-3 checkpoints before EA-4 publication.
 
 Direct and recursive calls use the target definition summary. Closed indirect

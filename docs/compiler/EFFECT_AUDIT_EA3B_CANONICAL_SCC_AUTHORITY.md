@@ -125,11 +125,11 @@ program failure, or operational summary case.
 No partially built record table, identity index, or condensation order escapes
 any error.
 
-## Deferred checkpoints
+## Successor checkpoints
 
-- EA-3C: finite recursive member equations and resolved dependency manifests;
+- EA-3C (implemented): finite recursive member equations, explicit member
+  entries, resolved direct dependency manifests, and recursive failure indexes;
 - EA-3D: traversal/Iterate control resolution after occurrence-sensitive
   traversal callback recovery;
 - EA-3E: complete resolved-program validation and compatibility checks;
 - EA-4: final canonical operational summaries and sealed EffectAudit output.
-

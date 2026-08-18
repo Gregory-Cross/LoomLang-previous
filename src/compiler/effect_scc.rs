@@ -613,6 +613,36 @@ fn build_authority(
     })
 }
 
+#[cfg(test)]
+pub(crate) fn build_authority_for_test(
+    module: &MonoCatModule,
+    topology: &CallableTopology,
+) -> Result<CanonicalSccOperationalAuthority, OperationalSccAuthorityError> {
+    build_authority(
+        module,
+        topology,
+        OperationalSccAuthorityLimits::default(),
+        operational_scc_fingerprint,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn reverse_resolution_order_for_test(authority: &mut CanonicalSccOperationalAuthority) {
+    authority.sink_first_resolution_order.reverse();
+}
+
+#[cfg(test)]
+pub(crate) fn tamper_first_member_identity_for_test(
+    authority: &mut CanonicalSccOperationalAuthority,
+    scc: OperationalSccId,
+) {
+    if let Some(record) = authority.records.get_mut(scc)
+        && let Some(member) = record.members.first_mut()
+    {
+        member.definition = CanonicalDefinitionIdentity::new(Box::from([0xEA, 0x3C]));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn push_concrete_edge(
     topology: &CallableTopology,
