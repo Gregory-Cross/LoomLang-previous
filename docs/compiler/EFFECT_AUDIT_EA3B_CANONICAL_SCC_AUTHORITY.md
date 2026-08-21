@@ -128,7 +128,9 @@ any error.
 ## Successor checkpoints
 
 - EA-3C (implemented): finite recursive member equations, explicit member
-  entries, resolved direct dependency manifests, and recursive failure indexes;
+  entries, resolved complete direct dependency manifests, all-definition
+  may-failure indexes, projection-completeness authority, and a sealed
+  EA-3C-ready typestate;
 - EA-3D: traversal/Iterate control resolution after occurrence-sensitive
   traversal callback recovery;
 - EA-3E: complete resolved-program validation and compatibility checks;

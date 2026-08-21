@@ -1561,9 +1561,6 @@ fn validate_derived_indexes(
         {
             require_protocol(*protocol)?;
             if let Some(candidates) = closed_candidates {
-                if candidates.windows(2).any(|pair| pair[0] >= pair[1]) {
-                    return Err(CallableMaterializationError::NonCanonicalClosedCandidates);
-                }
                 for candidate in candidates {
                     if definition_protocol(module, *candidate)? != *protocol {
                         return Err(CallableMaterializationError::IncompatibleClosedCandidate {
@@ -1628,9 +1625,6 @@ fn validate_derived_indexes(
             return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex);
         }
         if let Some(candidates) = &invocation.closed_candidates {
-            if candidates.windows(2).any(|pair| pair[0] >= pair[1]) {
-                return Err(CallableMaterializationError::NonCanonicalClosedCandidates);
-            }
             for candidate in candidates {
                 if definition_protocol(module, *candidate)? != invocation.callable_protocol {
                     return Err(CallableMaterializationError::IncompatibleClosedCandidate {
@@ -2272,11 +2266,13 @@ fn encode_topology(
                     None => record.push(0),
                     Some(candidates) => {
                         record.push(1);
-                        let mut candidate_keys = candidates
+                        let candidate_keys = candidates
                             .iter()
                             .map(|candidate| definition_keys[candidate].clone())
                             .collect::<Vec<_>>();
-                        candidate_keys.sort();
+                        if candidate_keys.windows(2).any(|pair| pair[0] >= pair[1]) {
+                            return Err(CallableMaterializationError::NonCanonicalClosedCandidates);
+                        }
                         write_len(&mut record, candidate_keys.len())?;
                         for candidate in candidate_keys {
                             write_bytes(&mut record, &candidate)?;
@@ -2309,11 +2305,13 @@ fn encode_topology(
             None => record.push(0x00),
             Some(candidates) => {
                 record.push(0x01);
-                let mut candidate_keys = candidates
+                let candidate_keys = candidates
                     .iter()
                     .map(|candidate| definition_keys[candidate].clone())
                     .collect::<Vec<_>>();
-                candidate_keys.sort();
+                if candidate_keys.windows(2).any(|pair| pair[0] >= pair[1]) {
+                    return Err(CallableMaterializationError::NonCanonicalClosedCandidates);
+                }
                 write_len(&mut record, candidate_keys.len())?;
                 for candidate in candidate_keys {
                     write_bytes(&mut record, &candidate)?;

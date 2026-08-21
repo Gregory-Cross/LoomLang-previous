@@ -1,5 +1,11 @@
 # EffectAudit EA-3C Finite Recursive Equations Audit
 
+> Superseded as a conformance freeze by EA-3C-R1. The finite-equation
+> architecture remains authoritative, but commit `0a5d594` under-approximated
+> may-failure reachability through acyclic wrappers and treated shallow
+> recursive projections as exact candidate-bound authority. See
+> `EFFECT_AUDIT_EA3C_R1.md`.
+
 ## Checkpoint
 
 - Starting authority: `bba08b7` (`Add canonical EffectAudit SCC authority`)

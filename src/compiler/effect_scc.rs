@@ -643,6 +643,113 @@ pub(crate) fn tamper_first_member_identity_for_test(
     }
 }
 
+#[cfg(test)]
+pub(crate) fn tamper_first_internal_edge_kind_for_test(
+    authority: &mut CanonicalSccOperationalAuthority,
+) -> bool {
+    for (_, record) in authority.records.iter_mut() {
+        if let Some(edge) = record.internal_edges.first_mut() {
+            edge.edge_kind = match edge.edge_kind {
+                CanonicalCallEdgeKind::Direct => CanonicalCallEdgeKind::RecursiveCurrent,
+                _ => CanonicalCallEdgeKind::Direct,
+            };
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+pub(crate) fn tamper_first_internal_dispatch_arm_for_test(
+    authority: &mut CanonicalSccOperationalAuthority,
+) -> bool {
+    for (_, record) in authority.records.iter_mut() {
+        if let Some(edge) = record
+            .internal_edges
+            .iter_mut()
+            .find(|edge| edge.dispatch_arm.is_some())
+        {
+            edge.dispatch_arm = Some(edge.dispatch_arm.unwrap() ^ 1);
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+pub(crate) fn tamper_first_internal_occurrence_for_test(
+    authority: &mut CanonicalSccOperationalAuthority,
+) -> bool {
+    for (_, record) in authority.records.iter_mut() {
+        if let Some(edge) = record.internal_edges.first_mut() {
+            let mut path = edge.invocation.path.to_vec();
+            path.push(u16::MAX);
+            edge.invocation.path = path.into_boxed_slice();
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+pub(crate) fn tamper_first_internal_target_member_for_test(
+    authority: &mut CanonicalSccOperationalAuthority,
+) -> bool {
+    for (_, record) in authority.records.iter_mut() {
+        if let Some(edge) = record.internal_edges.first_mut() {
+            edge.target_member ^= 1;
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+pub(crate) fn tamper_first_external_edge_kind_for_test(
+    authority: &mut CanonicalSccOperationalAuthority,
+) -> bool {
+    for (_, record) in authority.records.iter_mut() {
+        if let Some(edge) = record.external_dependencies.first_mut() {
+            edge.edge_kind = match edge.edge_kind {
+                CanonicalCallEdgeKind::Direct => CanonicalCallEdgeKind::RecursiveCurrent,
+                _ => CanonicalCallEdgeKind::Direct,
+            };
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+pub(crate) fn tamper_first_external_target_identity_for_test(
+    authority: &mut CanonicalSccOperationalAuthority,
+    replacement: CanonicalDefinitionIdentity,
+) -> bool {
+    for (_, record) in authority.records.iter_mut() {
+        if let Some(edge) = record.external_dependencies.first_mut() {
+            edge.target = replacement;
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+pub(crate) fn tamper_first_open_dependency_kind_for_test(
+    authority: &mut CanonicalSccOperationalAuthority,
+) -> bool {
+    for (_, record) in authority.records.iter_mut() {
+        if let Some(dependency) = record.open_dependencies.first_mut() {
+            dependency.kind = match dependency.kind {
+                OpenDependencyKind::IndirectCall => OpenDependencyKind::OptionTraversalCallback,
+                _ => OpenDependencyKind::IndirectCall,
+            };
+            return true;
+        }
+    }
+    false
+}
+
 #[allow(clippy::too_many_arguments)]
 fn push_concrete_edge(
     topology: &CallableTopology,
@@ -697,7 +804,7 @@ fn canonical_candidates(
     if candidates.is_empty() {
         return Err(OperationalSccAuthorityError::ClosedCandidateMissingFromDependencyGraph);
     }
-    let mut canonical = candidates
+    let canonical = candidates
         .iter()
         .map(|candidate| {
             topology
@@ -707,8 +814,7 @@ fn canonical_candidates(
                 .ok_or(OperationalSccAuthorityError::MissingCanonicalDefinitionIdentity(*candidate))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    canonical.sort_by(|left, right| left.1.cmp(&right.1));
-    if canonical.windows(2).any(|pair| pair[0].1 == pair[1].1) {
+    if canonical.windows(2).any(|pair| pair[0].1 >= pair[1].1) {
         return Err(OperationalSccAuthorityError::ClosedCandidateMissingFromDependencyGraph);
     }
     Ok(canonical)
@@ -1465,6 +1571,37 @@ mod tests {
         let topology = build_topology_for_test(&module).unwrap();
         assert_eq!(
             canonical_candidates(&topology, &[definition, definition]).unwrap_err(),
+            OperationalSccAuthorityError::ClosedCandidateMissingFromDependencyGraph
+        );
+    }
+
+    #[test]
+    fn reversed_closed_candidate_identity_order_is_rejected_not_repaired() {
+        let mut graph = MonoCatGraph::new();
+        let root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let mut module = MonoCatModule::new(graph);
+        let first = add_definition(
+            &mut module,
+            "candidate.alpha",
+            DefinitionKind::Function,
+            root,
+        );
+        let second = add_definition(
+            &mut module,
+            "candidate.omega",
+            DefinitionKind::Function,
+            root,
+        );
+        let topology = build_topology_for_test(&module).unwrap();
+        let mut candidates = vec![first, second];
+        candidates.sort_by(|left, right| {
+            topology
+                .canonical_definition_identity(*left)
+                .cmp(&topology.canonical_definition_identity(*right))
+        });
+        candidates.reverse();
+        assert_eq!(
+            canonical_candidates(&topology, &candidates).unwrap_err(),
             OperationalSccAuthorityError::ClosedCandidateMissingFromDependencyGraph
         );
     }

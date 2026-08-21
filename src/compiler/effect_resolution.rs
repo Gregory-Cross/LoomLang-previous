@@ -2,15 +2,19 @@
 //!
 //! This checkpoint resolves nonrecursive direct calls, closed indirect
 //! dispatch, open protocol calls, and finite recursive SCC equations into a
-//! shared immutable arena. Traversal callbacks, Iterate, endpoint authority,
-//! and final canonical program summaries remain later EA-3 checkpoints.
+//! shared immutable arena. EA-3C-R1 adds all-definition conservative
+//! may-failure authority, explicit projection completeness, complete dependency
+//! comparison, and a sealed ready typestate. Traversal callbacks, Iterate,
+//! endpoint authority, and final canonical program summaries remain later
+//! checkpoints.
 
 use crate::compiler::effect_audit::{
     FailureAndTotalitySummary, LocalOperationalFacts, OperationalSummary, OrderedFailureExpr,
     ResourceObservationExpr, SemanticEffectExpr, Totality,
 };
 use crate::compiler::effect_scc::{
-    CanonicalSccOperationalAuthority, OperationalSccAuthorityError, OperationalSccId,
+    CanonicalCallEdgeKind, CanonicalSccOperationalAuthority, OpenDependencyKind,
+    OperationalSccAuthorityError, OperationalSccId,
 };
 use crate::compiler::effect_structure::{
     OperationalArmIdentity, OperationalOccurrenceExpr, OperationalOccurrenceKey,
@@ -174,6 +178,29 @@ pub struct DefinitionOperationalSummary {
     pub identity: CanonicalDefinitionIdentity,
     pub body: DefinitionOperationalBody,
     pub operational: OperationalSummary,
+    pub projection_completeness: OperationalProjectionCompleteness,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OperationalEquationEntry {
+    pub equation_set: OperationalSccEquationSetId,
+    pub entry_member: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OperationalProjectionCompleteness {
+    ExactAcyclic,
+    RecursiveEquationBacked {
+        required_entries: Box<[OperationalEquationEntry]>,
+        contains_conservative_unknown: bool,
+    },
+    ConservativeUnknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OperationalProjection {
+    summary: OperationalSummary,
+    completeness: OperationalProjectionCompleteness,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,10 +217,20 @@ pub struct OperationalSccEquationSet {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct InternalOperationalDependency {
+    pub source_scc: OperationalSccId,
+    pub source_member: u32,
+    pub invocation: InvocationRegionIdentity,
+    pub edge_kind: CanonicalCallEdgeKind,
+    pub target_member: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ExternalOperationalDependency {
     pub source_scc: OperationalSccId,
     pub source_member: u32,
     pub invocation: InvocationRegionIdentity,
+    pub edge_kind: CanonicalCallEdgeKind,
     pub target_identity: CanonicalDefinitionIdentity,
     pub target_summary: DefinitionOperationalSummaryId,
 }
@@ -203,16 +240,24 @@ pub struct ProtocolOperationalDependency {
     pub source_scc: OperationalSccId,
     pub source_member: u32,
     pub invocation: InvocationRegionIdentity,
+    pub kind: OpenDependencyKind,
     pub protocol: CanonicalCallableProtocolIdentity,
     pub bound: Option<ProtocolOperationalBoundId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RecursiveFailureIndex {
-    pub scc: OperationalSccId,
-    pub entry_member: u32,
-    pub reachable_cases: Box<[crate::compiler::effect_audit::RecoverableFailureIdentity]>,
-    pub contains_unknown_failure: bool,
+pub struct DefinitionMayFailureIndex {
+    pub known_cases: Box<[crate::compiler::effect_audit::RecoverableFailureIdentity]>,
+    pub contains_unknown: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PendingOperationalBoundCheck {
+    pub candidate: CanonicalDefinitionIdentity,
+    pub candidate_summary: DefinitionOperationalSummaryId,
+    pub protocol: CanonicalCallableProtocolIdentity,
+    pub bound: ProtocolOperationalBoundId,
+    pub required_equation_entries: Box<[OperationalEquationEntry]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,12 +299,19 @@ pub struct RecursivelyResolvedOperationalProgram {
     scc_authority: Option<CanonicalSccOperationalAuthority>,
     equation_sets: PrimaryMap<OperationalSccEquationSetId, OperationalSccEquationSet>,
     equation_set_by_scc: SecondaryMap<OperationalSccId, Option<OperationalSccEquationSetId>>,
+    internal_dependencies: Box<[InternalOperationalDependency]>,
     external_dependencies: Box<[ExternalOperationalDependency]>,
     protocol_dependencies: Box<[ProtocolOperationalDependency]>,
-    failure_indexes: SecondaryMap<DefId, Option<RecursiveFailureIndex>>,
+    definition_may_failure_indexes: SecondaryMap<DefId, Option<DefinitionMayFailureIndex>>,
+    pending_operational_bound_checks: Box<[PendingOperationalBoundCheck]>,
 }
 
 pub type CallResolvedOperationalProgram = RecursivelyResolvedOperationalProgram;
+
+#[derive(Clone, Debug)]
+pub struct Ea3cReadyOperationalProgram {
+    resolved: RecursivelyResolvedOperationalProgram,
+}
 
 impl RecursivelyResolvedOperationalProgram {
     pub fn expression(
@@ -324,14 +376,25 @@ impl RecursivelyResolvedOperationalProgram {
         &self.external_dependencies
     }
 
+    pub fn internal_dependencies(&self) -> &[InternalOperationalDependency] {
+        &self.internal_dependencies
+    }
+
     pub fn protocol_dependencies(&self) -> &[ProtocolOperationalDependency] {
         &self.protocol_dependencies
     }
 
-    pub fn recursive_failure_index(&self, definition: DefId) -> Option<&RecursiveFailureIndex> {
-        self.failure_indexes
+    pub fn definition_may_failure_index(
+        &self,
+        definition: DefId,
+    ) -> Option<&DefinitionMayFailureIndex> {
+        self.definition_may_failure_indexes
             .get(definition)
             .and_then(Option::as_ref)
+    }
+
+    pub fn pending_operational_bound_checks(&self) -> &[PendingOperationalBoundCheck] {
+        &self.pending_operational_bound_checks
     }
 
     pub fn summary_root(
@@ -351,6 +414,19 @@ impl RecursivelyResolvedOperationalProgram {
                 .get(*entry_member as usize)
                 .map(|member| member.root),
         }
+    }
+}
+
+impl Ea3cReadyOperationalProgram {
+    pub fn resolved(&self) -> &RecursivelyResolvedOperationalProgram {
+        &self.resolved
+    }
+
+    pub fn scc_authority(&self) -> &CanonicalSccOperationalAuthority {
+        self.resolved
+            .scc_authority
+            .as_ref()
+            .expect("EA-3C-ready construction validates SCC authority")
     }
 }
 
@@ -426,6 +502,8 @@ pub enum CallableResolutionError {
     ExternalDependencyIdentityMismatch(DefId),
     #[error("resolved external dependency manifest disagrees with SCC {0:?}")]
     ExternalDependencyManifestMismatch(OperationalSccId),
+    #[error("resolved internal dependency manifest disagrees with SCC {0:?}")]
+    InternalDependencyManifestMismatch(OperationalSccId),
     #[error("resolved protocol dependency manifest disagrees with SCC {0:?}")]
     ProtocolDependencyManifestMismatch(OperationalSccId),
     #[error("internal target {0:?} is not in the active SCC")]
@@ -443,6 +521,8 @@ pub enum CallableResolutionError {
     RecursiveEquationSetIncomplete,
     #[error("recursive entry member is missing")]
     RecursiveMemberEntryMissing,
+    #[error("definition {0:?} has no conservative may-failure index")]
+    MissingDefinitionMayFailureIndex(DefId),
     #[error("protocol dependency has no canonical identity")]
     MissingProtocolOperationalDependency,
     #[error("protocol dependency bound identity is inconsistent")]
@@ -454,6 +534,8 @@ pub enum CallableResolutionError {
     },
     #[error("a partial SCC equation set attempted to publish")]
     PartialSccPublicationAttempted,
+    #[error("EA-3C readiness validation failed")]
+    Ea3cReadinessIncomplete,
 }
 
 pub struct CallableResolution;
@@ -480,7 +562,7 @@ impl RecursiveCallableResolution {
     pub fn resolve(
         program: &CallableMaterializedMonoCatProgram,
         bounds: &ProtocolOperationalBounds,
-    ) -> Result<RecursivelyResolvedOperationalProgram, CallableResolutionError> {
+    ) -> Result<Ea3cReadyOperationalProgram, CallableResolutionError> {
         Self::resolve_with_limits(
             program,
             bounds,
@@ -492,17 +574,18 @@ impl RecursiveCallableResolution {
         program: &CallableMaterializedMonoCatProgram,
         bounds: &ProtocolOperationalBounds,
         limits: RecursiveOperationalResolutionLimits,
-    ) -> Result<RecursivelyResolvedOperationalProgram, CallableResolutionError> {
+    ) -> Result<Ea3cReadyOperationalProgram, CallableResolutionError> {
         let structural = StructuralEffectAudit::build(program)?;
         let authority = CanonicalSccOperationalAuthority::build(program)?;
-        resolve_recursive_program(
+        let resolved = resolve_recursive_program(
             program.module(),
             program.callable_topology(),
             &structural,
             bounds,
             authority,
             limits,
-        )
+        )?;
+        validate_ea3c_ready(program.module(), program.callable_topology(), resolved)
     }
 }
 
@@ -518,7 +601,7 @@ struct Resolver<'a> {
     structural: &'a StructuralOperationalProgram,
     bounds: &'a ProtocolOperationalBounds,
     arena: PrimaryMap<ResolvedOperationalExprId, ResolvedOperationalExprNode>,
-    projected: SecondaryMap<ResolvedOperationalExprId, Option<OperationalSummary>>,
+    projected: SecondaryMap<ResolvedOperationalExprId, Option<OperationalProjection>>,
     summaries: PrimaryMap<DefinitionOperationalSummaryId, DefinitionOperationalSummary>,
     by_definition: SecondaryMap<DefId, Option<DefinitionOperationalSummaryId>>,
     states: SecondaryMap<DefId, Option<DefinitionResolutionState>>,
@@ -527,13 +610,15 @@ struct Resolver<'a> {
     active_scc: Option<ActiveScc>,
     equation_sets: PrimaryMap<OperationalSccEquationSetId, OperationalSccEquationSet>,
     equation_set_by_scc: SecondaryMap<OperationalSccId, Option<OperationalSccEquationSetId>>,
+    internal_dependencies: Vec<InternalOperationalDependency>,
     external_dependencies: Vec<ExternalOperationalDependency>,
     protocol_dependencies: Vec<ProtocolOperationalDependency>,
-    failure_indexes: SecondaryMap<DefId, Option<RecursiveFailureIndex>>,
+    definition_may_failure_indexes: SecondaryMap<DefId, Option<DefinitionMayFailureIndex>>,
+    pending_operational_bound_checks: Vec<PendingOperationalBoundCheck>,
     recursive_limits: RecursiveOperationalResolutionLimits,
     recursive_reference_count: usize,
     equation_member_count: usize,
-    pending_candidate_contracts: Vec<(DefId, CallableEntrySignatureId)>,
+    deferred_candidate_contracts: Vec<(DefId, CallableEntrySignatureId)>,
 }
 
 #[derive(Clone, Debug)]
@@ -571,16 +656,18 @@ fn resolve_program(
         active_scc: None,
         equation_sets: PrimaryMap::new(),
         equation_set_by_scc: SecondaryMap::new(),
+        internal_dependencies: Vec::new(),
         external_dependencies: Vec::new(),
         protocol_dependencies: Vec::new(),
-        failure_indexes: SecondaryMap::new(),
+        definition_may_failure_indexes: SecondaryMap::new(),
+        pending_operational_bound_checks: Vec::new(),
         recursive_limits: RecursiveOperationalResolutionLimits {
             maximum_resolved_expressions: budget,
             ..RecursiveOperationalResolutionLimits::default()
         },
         recursive_reference_count: 0,
         equation_member_count: 0,
-        pending_candidate_contracts: Vec::new(),
+        deferred_candidate_contracts: Vec::new(),
     };
     for definition in module.definitions.keys() {
         resolver.resolve_definition(definition)?;
@@ -593,9 +680,13 @@ fn resolve_program(
         scc_authority: None,
         equation_sets: resolver.equation_sets,
         equation_set_by_scc: resolver.equation_set_by_scc,
+        internal_dependencies: Box::new([]),
         external_dependencies: Box::new([]),
         protocol_dependencies: Box::new([]),
-        failure_indexes: resolver.failure_indexes,
+        definition_may_failure_indexes: resolver.definition_may_failure_indexes,
+        pending_operational_bound_checks: resolver
+            .pending_operational_bound_checks
+            .into_boxed_slice(),
     })
 }
 
@@ -620,9 +711,11 @@ fn resolve_recursive_program(
         by_definition,
         equation_sets,
         equation_set_by_scc,
+        mut internal_dependencies,
         mut external_dependencies,
         mut protocol_dependencies,
-        failure_indexes,
+        definition_may_failure_indexes,
+        mut pending_operational_bound_checks,
     ) = {
         let mut resolver = Resolver {
             module,
@@ -639,13 +732,15 @@ fn resolve_recursive_program(
             active_scc: None,
             equation_sets: PrimaryMap::new(),
             equation_set_by_scc: SecondaryMap::new(),
+            internal_dependencies: Vec::new(),
             external_dependencies: Vec::new(),
             protocol_dependencies: Vec::new(),
-            failure_indexes: SecondaryMap::new(),
+            definition_may_failure_indexes: SecondaryMap::new(),
+            pending_operational_bound_checks: Vec::new(),
             recursive_limits: limits,
             recursive_reference_count: 0,
             equation_member_count: 0,
-            pending_candidate_contracts: Vec::new(),
+            deferred_candidate_contracts: Vec::new(),
         };
         for scc in authority.sink_first_resolution_order() {
             resolver.resolve_canonical_scc(*scc)?;
@@ -659,6 +754,16 @@ fn resolve_recursive_program(
             {
                 return Err(CallableResolutionError::RecursiveEquationSetIncomplete);
             }
+            if resolver
+                .definition_may_failure_indexes
+                .get(definition)
+                .and_then(Option::as_ref)
+                .is_none()
+            {
+                return Err(CallableResolutionError::MissingDefinitionMayFailureIndex(
+                    definition,
+                ));
+            }
         }
         (
             resolver.arena,
@@ -666,13 +771,17 @@ fn resolve_recursive_program(
             resolver.by_definition,
             resolver.equation_sets,
             resolver.equation_set_by_scc,
+            resolver.internal_dependencies,
             resolver.external_dependencies,
             resolver.protocol_dependencies,
-            resolver.failure_indexes,
+            resolver.definition_may_failure_indexes,
+            resolver.pending_operational_bound_checks,
         )
     };
+    internal_dependencies.sort();
     external_dependencies.sort();
     protocol_dependencies.sort();
+    pending_operational_bound_checks.sort();
     Ok(RecursivelyResolvedOperationalProgram {
         arena,
         summaries,
@@ -681,10 +790,87 @@ fn resolve_recursive_program(
         scc_authority: Some(authority),
         equation_sets,
         equation_set_by_scc,
+        internal_dependencies: internal_dependencies.into_boxed_slice(),
         external_dependencies: external_dependencies.into_boxed_slice(),
         protocol_dependencies: protocol_dependencies.into_boxed_slice(),
-        failure_indexes,
+        definition_may_failure_indexes,
+        pending_operational_bound_checks: pending_operational_bound_checks.into_boxed_slice(),
     })
+}
+
+fn validate_ea3c_ready(
+    module: &MonoCatModule,
+    topology: &CallableTopology,
+    resolved: RecursivelyResolvedOperationalProgram,
+) -> Result<Ea3cReadyOperationalProgram, CallableResolutionError> {
+    let authority = resolved
+        .scc_authority
+        .as_ref()
+        .ok_or(CallableResolutionError::Ea3cReadinessIncomplete)?;
+    for definition in module.definitions.keys() {
+        let (summary_id, summary) = resolved
+            .summary_for_definition(definition)
+            .ok_or(CallableResolutionError::Ea3cReadinessIncomplete)?;
+        if summary.definition != definition
+            || resolved.definition_may_failure_index(definition).is_none()
+            || authority.for_definition(definition).is_none()
+        {
+            return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+        }
+        if let DefinitionOperationalBody::RecursiveEntry {
+            scc,
+            equation_set,
+            entry_member,
+        } = summary.body
+        {
+            if authority.for_definition(definition) != Some(scc)
+                || resolved
+                    .equation_set_by_scc
+                    .get(scc)
+                    .and_then(|entry| *entry)
+                    != Some(equation_set)
+                || resolved
+                    .equation_sets
+                    .get(equation_set)
+                    .and_then(|set| set.members.get(entry_member as usize))
+                    .is_none_or(|member| member.definition != summary.identity)
+            {
+                return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+            }
+        }
+        if resolved.summaries.get(summary_id).is_none() {
+            return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+        }
+    }
+    for pending in resolved.pending_operational_bound_checks.iter() {
+        let summary = resolved
+            .summaries
+            .get(pending.candidate_summary)
+            .ok_or(CallableResolutionError::Ea3cReadinessIncomplete)?;
+        let bound_record = resolved
+            .bounds
+            .record(pending.bound)
+            .ok_or(CallableResolutionError::Ea3cReadinessIncomplete)?;
+        if summary.identity != pending.candidate
+            || pending.required_equation_entries.is_empty()
+            || is_maximal_unknown_summary(&bound_record.maximum)
+            || topology.canonical_protocol_identity(bound_record.protocol)
+                != Some(&pending.protocol)
+        {
+            return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+        }
+        for entry in pending.required_equation_entries.iter() {
+            if resolved
+                .equation_sets
+                .get(entry.equation_set)
+                .and_then(|set| set.members.get(entry.entry_member as usize))
+                .is_none()
+            {
+                return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+            }
+        }
+    }
+    Ok(Ea3cReadyOperationalProgram { resolved })
 }
 
 impl Resolver<'_> {
@@ -756,9 +942,10 @@ impl Resolver<'_> {
             scc,
             members: member_map,
         });
+        let internal_start = self.internal_dependencies.len();
         let external_start = self.external_dependencies.len();
         let protocol_start = self.protocol_dependencies.len();
-        let contract_start = self.pending_candidate_contracts.len();
+        let contract_start = self.deferred_candidate_contracts.len();
         let result = (|| {
             let mut roots = Vec::with_capacity(members.len());
             for (definition, identity) in &members {
@@ -793,7 +980,7 @@ impl Resolver<'_> {
                 None
             };
             for (ordinal, (definition, identity, root)) in roots.iter().enumerate() {
-                let operational = self.project(*root)?;
+                let projection = self.project(*root)?;
                 let body = match equation_set {
                     Some(equation_set) => DefinitionOperationalBody::RecursiveEntry {
                         scc,
@@ -806,15 +993,14 @@ impl Resolver<'_> {
                     definition: *definition,
                     identity: identity.clone(),
                     body,
-                    operational,
+                    operational: projection.summary,
+                    projection_completeness: projection.completeness,
                 });
                 self.by_definition[*definition] = Some(summary);
                 self.states[*definition] = Some(DefinitionResolutionState::Resolved(summary));
             }
-            for (candidate, protocol) in self.pending_candidate_contracts[contract_start..]
-                .iter()
-                .copied()
-            {
+            let deferred_contracts = self.deferred_candidate_contracts[contract_start..].to_vec();
+            for (candidate, protocol) in deferred_contracts {
                 let summary = self
                     .by_definition
                     .get(candidate)
@@ -823,23 +1009,14 @@ impl Resolver<'_> {
                         caller: candidate,
                         target: candidate,
                     })?;
-                let (_, bound) = self
+                let (bound_id, _) = self
                     .bounds
                     .get(protocol)
                     .ok_or(CallableResolutionError::ProtocolBoundIdentityMismatch)?;
-                if !summary_within_bound(&self.summaries[summary].operational, &bound.maximum) {
-                    return Err(
-                        CallableResolutionError::CandidateOperationalBoundViolation {
-                            candidate,
-                            protocol,
-                        },
-                    );
-                }
+                self.validate_or_defer_candidate_bound(candidate, summary, protocol, bound_id)?;
             }
-            self.validate_scc_dependencies(scc, external_start, protocol_start)?;
-            if recursive {
-                self.compute_recursive_failure_indexes(scc, &roots)?;
-            }
+            self.validate_scc_dependencies(scc, internal_start, external_start, protocol_start)?;
+            self.compute_definition_may_failure_indexes(Some(scc), &roots)?;
             Ok(())
         })();
         self.active_scc = None;
@@ -849,6 +1026,7 @@ impl Resolver<'_> {
     fn validate_scc_dependencies(
         &self,
         scc: OperationalSccId,
+        internal_start: usize,
         external_start: usize,
         protocol_start: usize,
     ) -> Result<(), CallableResolutionError> {
@@ -856,6 +1034,39 @@ impl Resolver<'_> {
             .scc_authority
             .and_then(|authority| authority.record(scc))
             .ok_or(CallableResolutionError::MissingCanonicalSccRecord(scc))?;
+        let mut expected_internal = record
+            .internal_edges
+            .iter()
+            .map(|dependency| {
+                (
+                    dependency.source_member,
+                    dependency.invocation.path.clone(),
+                    dependency.dispatch_arm,
+                    dependency.edge_kind,
+                    dependency.target_member,
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut actual_internal = self.internal_dependencies[internal_start..]
+            .iter()
+            .map(|dependency| {
+                (
+                    dependency.source_member,
+                    dependency.invocation.call_occurrence_path.clone(),
+                    dependency.invocation.dispatch_arm,
+                    dependency.edge_kind,
+                    dependency.target_member,
+                )
+            })
+            .collect::<Vec<_>>();
+        expected_internal.sort();
+        actual_internal.sort();
+        if expected_internal != actual_internal {
+            return Err(CallableResolutionError::InternalDependencyManifestMismatch(
+                scc,
+            ));
+        }
+
         let mut expected_external = record
             .external_dependencies
             .iter()
@@ -864,6 +1075,7 @@ impl Resolver<'_> {
                     dependency.source_member,
                     dependency.invocation.path.clone(),
                     dependency.dispatch_arm,
+                    dependency.edge_kind,
                     dependency.target.clone(),
                 )
             })
@@ -875,6 +1087,7 @@ impl Resolver<'_> {
                     dependency.source_member,
                     dependency.invocation.call_occurrence_path.clone(),
                     dependency.invocation.dispatch_arm,
+                    dependency.edge_kind,
                     dependency.target_identity.clone(),
                 )
             })
@@ -894,6 +1107,7 @@ impl Resolver<'_> {
                 (
                     dependency.source_member,
                     dependency.invocation.path.clone(),
+                    dependency.kind,
                     dependency.protocol.clone(),
                 )
             })
@@ -904,6 +1118,7 @@ impl Resolver<'_> {
                 (
                     dependency.source_member,
                     dependency.invocation.call_occurrence_path.clone(),
+                    dependency.kind,
                     dependency.protocol.clone(),
                 )
             })
@@ -915,12 +1130,25 @@ impl Resolver<'_> {
                 scc,
             ));
         }
+        for dependency in &self.protocol_dependencies[protocol_start..] {
+            if let Some(bound) = dependency.bound {
+                let record = self
+                    .bounds
+                    .record(bound)
+                    .ok_or(CallableResolutionError::MissingProtocolOperationalBoundRecord(bound))?;
+                if self.topology.canonical_protocol_identity(record.protocol)
+                    != Some(&dependency.protocol)
+                {
+                    return Err(CallableResolutionError::ProtocolBoundIdentityMismatch);
+                }
+            }
+        }
         Ok(())
     }
 
-    fn compute_recursive_failure_indexes(
+    fn compute_definition_may_failure_indexes(
         &mut self,
-        scc: OperationalSccId,
+        active_scc: Option<OperationalSccId>,
         roots: &[(
             DefId,
             CanonicalDefinitionIdentity,
@@ -937,7 +1165,7 @@ impl Resolver<'_> {
             let mut member_edges = BTreeSet::new();
             self.collect_reachable_failures(
                 *root,
-                scc,
+                active_scc,
                 &mut member_cases,
                 &mut member_unknown,
                 &mut member_edges,
@@ -975,15 +1203,13 @@ impl Resolver<'_> {
             }
         }
         for (ordinal, (definition, _, _)) in roots.iter().enumerate() {
-            self.failure_indexes[*definition] = Some(RecursiveFailureIndex {
-                scc,
-                entry_member: ordinal as u32,
-                reachable_cases: cases[ordinal]
+            self.definition_may_failure_indexes[*definition] = Some(DefinitionMayFailureIndex {
+                known_cases: cases[ordinal]
                     .iter()
                     .copied()
                     .collect::<Vec<_>>()
                     .into_boxed_slice(),
-                contains_unknown_failure: unknown[ordinal],
+                contains_unknown: unknown[ordinal],
             });
         }
         Ok(())
@@ -992,7 +1218,7 @@ impl Resolver<'_> {
     fn collect_reachable_failures(
         &self,
         expression: ResolvedOperationalExprId,
-        active_scc: OperationalSccId,
+        active_scc: Option<OperationalSccId>,
         cases: &mut BTreeSet<crate::compiler::effect_audit::RecoverableFailureIdentity>,
         unknown: &mut bool,
         recursive_targets: &mut BTreeSet<u32>,
@@ -1039,20 +1265,15 @@ impl Resolver<'_> {
                         .summaries
                         .get(*summary)
                         .ok_or(CallableResolutionError::RecursiveEquationSetIncomplete)?;
-                    if let Some(index) = self
-                        .failure_indexes
+                    let index = self
+                        .definition_may_failure_indexes
                         .get(summary.definition)
                         .and_then(Option::as_ref)
-                    {
-                        cases.extend(index.reachable_cases.iter().copied());
-                        *unknown |= index.contains_unknown_failure;
-                    } else {
-                        collect_failure_expression(
-                            &summary.operational.failure.ordered_failures,
-                            cases,
-                            unknown,
-                        );
-                    }
+                        .ok_or(CallableResolutionError::MissingDefinitionMayFailureIndex(
+                            summary.definition,
+                        ))?;
+                    cases.extend(index.known_cases.iter().copied());
+                    *unknown |= index.contains_unknown;
                 }
                 ResolvedInvocationTarget::ProtocolBound(bound) => {
                     let bound = self.bounds.record(*bound).ok_or(
@@ -1069,9 +1290,10 @@ impl Resolver<'_> {
             ResolvedOperationalExprNode::RecursiveMemberInvocation {
                 scc, target_member, ..
             } => {
-                if *scc != active_scc {
+                if Some(*scc) != active_scc {
                     return Err(CallableResolutionError::ForeignRecursiveSccReference {
-                        expected: active_scc,
+                        expected: active_scc
+                            .ok_or(CallableResolutionError::RecursiveMemberEntryMissing)?,
                         actual: *scc,
                     });
                 }
@@ -1107,21 +1329,27 @@ impl Resolver<'_> {
             .definition(definition)
             .ok_or(CallableResolutionError::MissingDefinitionOperationalSummary(definition))?;
         let resolved_root = self.resolve_occurrence(definition, root)?;
-        let operational = self.project(resolved_root)?;
+        let projection = self.project(resolved_root)?;
+        let identity = self
+            .topology
+            .canonical_definition_identity(definition)
+            .ok_or(CallableResolutionError::MissingCanonicalSccAuthority(
+                definition,
+            ))?
+            .clone();
         let id = self.summaries.push(DefinitionOperationalSummary {
             definition,
-            identity: self
-                .topology
-                .canonical_definition_identity(definition)
-                .ok_or(CallableResolutionError::MissingCanonicalSccAuthority(
-                    definition,
-                ))?
-                .clone(),
+            identity: identity.clone(),
             body: DefinitionOperationalBody::Acyclic {
                 root: resolved_root,
             },
-            operational,
+            operational: projection.summary,
+            projection_completeness: projection.completeness,
         });
+        self.compute_definition_may_failure_indexes(
+            None,
+            &[(definition, identity, resolved_root)],
+        )?;
         self.by_definition[definition] = Some(id);
         self.states[definition] = Some(DefinitionResolutionState::Resolved(id));
         Ok(id)
@@ -1260,9 +1488,13 @@ impl Resolver<'_> {
             );
         }
         match &call.edge {
-            CallableEdge::Direct(target) => {
-                self.resolve_exact_invocation(owner, *target, &call.occurrence, None)
-            }
+            CallableEdge::Direct(target) => self.resolve_exact_invocation(
+                owner,
+                *target,
+                &call.occurrence,
+                CanonicalCallEdgeKind::Direct,
+                None,
+            ),
             CallableEdge::RecursiveCurrent(target) => {
                 let source_scc = self.require_scc(owner)?;
                 let target_scc = self.require_scc(*target)?;
@@ -1272,7 +1504,13 @@ impl Resolver<'_> {
                         target: *target,
                     });
                 }
-                self.resolve_exact_invocation(owner, *target, &call.occurrence, None)
+                self.resolve_exact_invocation(
+                    owner,
+                    *target,
+                    &call.occurrence,
+                    CanonicalCallEdgeKind::RecursiveCurrent,
+                    None,
+                )
             }
             CallableEdge::Indirect {
                 protocol,
@@ -1287,7 +1525,14 @@ impl Resolver<'_> {
             } => {
                 self.require_protocol(*protocol)?;
                 let bound = self.bounds.get(*protocol).map(|(id, _)| id);
-                self.record_protocol_dependency(owner, &call.occurrence, None, *protocol, bound)?;
+                self.record_protocol_dependency(
+                    owner,
+                    &call.occurrence,
+                    None,
+                    *protocol,
+                    OpenDependencyKind::IndirectCall,
+                    bound,
+                )?;
                 let target = bound
                     .map(ResolvedInvocationTarget::ProtocolBound)
                     .unwrap_or(ResolvedInvocationTarget::UnknownOpenProtocol(*protocol));
@@ -1311,7 +1556,7 @@ impl Resolver<'_> {
                 occurrence: occurrence.clone(),
             });
         }
-        let mut candidates = candidates
+        let candidates = candidates
             .iter()
             .map(|candidate| {
                 self.topology
@@ -1323,8 +1568,7 @@ impl Resolver<'_> {
                     ))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        candidates.sort_by(|left, right| left.1.cmp(&right.1));
-        if candidates.windows(2).any(|pair| pair[0].1 == pair[1].1) {
+        if candidates.windows(2).any(|pair| pair[0].1 >= pair[1].1) {
             return Err(CallableResolutionError::InvalidClosedCandidateSet {
                 occurrence: occurrence.clone(),
             });
@@ -1349,28 +1593,26 @@ impl Resolver<'_> {
                     budget: self.budget,
                 }
             })?;
-            let invocation =
-                self.resolve_exact_invocation(owner, candidate, occurrence, Some(ordinal))?;
-            if let Some((_, bound)) = self.bounds.get(protocol) {
+            let invocation = self.resolve_exact_invocation(
+                owner,
+                candidate,
+                occurrence,
+                CanonicalCallEdgeKind::ClosedIndirectCandidate,
+                Some(ordinal),
+            )?;
+            if let Some((bound_id, _)) = self.bounds.get(protocol) {
                 if let Some(summary_id) = self.by_definition.get(candidate).and_then(|entry| *entry)
                 {
-                    if !summary_within_bound(
-                        &self.summaries[summary_id].operational,
-                        &bound.maximum,
-                    ) {
-                        return Err(
-                            CallableResolutionError::CandidateOperationalBoundViolation {
-                                candidate,
-                                protocol,
-                            },
-                        );
-                    }
+                    self.validate_or_defer_candidate_bound(
+                        candidate, summary_id, protocol, bound_id,
+                    )?;
                 } else if self
                     .active_scc
                     .as_ref()
                     .is_some_and(|active| active.members.contains_key(&candidate))
                 {
-                    self.pending_candidate_contracts.push((candidate, protocol));
+                    self.deferred_candidate_contracts
+                        .push((candidate, protocol));
                 } else {
                     return Err(CallableResolutionError::UnresolvedExternalCallee {
                         caller: owner,
@@ -1392,11 +1634,70 @@ impl Resolver<'_> {
         })
     }
 
+    fn validate_or_defer_candidate_bound(
+        &mut self,
+        candidate: DefId,
+        candidate_summary: DefinitionOperationalSummaryId,
+        protocol: CallableEntrySignatureId,
+        bound: ProtocolOperationalBoundId,
+    ) -> Result<(), CallableResolutionError> {
+        let bound_record = self
+            .bounds
+            .record(bound)
+            .ok_or(CallableResolutionError::MissingProtocolOperationalBoundRecord(bound))?;
+        if bound_record.protocol != protocol {
+            return Err(CallableResolutionError::ProtocolBoundIdentityMismatch);
+        }
+        if is_maximal_unknown_summary(&bound_record.maximum) {
+            return Ok(());
+        }
+        let summary = self
+            .summaries
+            .get(candidate_summary)
+            .ok_or(CallableResolutionError::MissingDefinitionOperationalSummary(candidate))?;
+        match &summary.projection_completeness {
+            OperationalProjectionCompleteness::RecursiveEquationBacked {
+                required_entries, ..
+            } => {
+                let protocol_identity = self
+                    .topology
+                    .canonical_protocol_identity(protocol)
+                    .ok_or(CallableResolutionError::MissingProtocolOperationalDependency)?
+                    .clone();
+                let pending = PendingOperationalBoundCheck {
+                    candidate: summary.identity.clone(),
+                    candidate_summary,
+                    protocol: protocol_identity,
+                    bound,
+                    required_equation_entries: required_entries.clone(),
+                };
+                if !self.pending_operational_bound_checks.contains(&pending) {
+                    self.pending_operational_bound_checks.push(pending);
+                }
+                Ok(())
+            }
+            OperationalProjectionCompleteness::ExactAcyclic
+            | OperationalProjectionCompleteness::ConservativeUnknown => {
+                if summary_within_bound(&summary.operational, &bound_record.maximum) {
+                    Ok(())
+                } else {
+                    Err(
+                        CallableResolutionError::CandidateOperationalBoundViolation {
+                            candidate,
+                            protocol,
+                        },
+                    )
+                }
+            }
+        }
+    }
+
     fn resolve_exact_invocation(
         &mut self,
         owner: DefId,
         target: DefId,
         occurrence: &OperationalOccurrenceKey,
+        edge_kind: CanonicalCallEdgeKind,
         dispatch_arm: Option<u32>,
     ) -> Result<ResolvedOperationalExprId, CallableResolutionError> {
         if self.module.definitions.get(target).is_none() {
@@ -1427,10 +1728,23 @@ impl Resolver<'_> {
                 return Err(CallableResolutionError::InvocationScopeMismatch);
             }
             let active_scc = active.scc;
+            let source_member = active
+                .members
+                .get(&owner)
+                .copied()
+                .ok_or(CallableResolutionError::MissingSccMemberReservation(owner))?;
             let target_member = active.members.get(&target).copied().ok_or(
                 CallableResolutionError::InternalTargetNotInActiveScc(target),
             )?;
             self.bump_recursive_reference()?;
+            self.internal_dependencies
+                .push(InternalOperationalDependency {
+                    source_scc: active_scc,
+                    source_member,
+                    invocation: invocation_region(owner, occurrence, dispatch_arm),
+                    edge_kind,
+                    target_member,
+                });
             return self.push(ResolvedOperationalExprNode::RecursiveMemberInvocation {
                 scc: active_scc,
                 target_member,
@@ -1448,7 +1762,14 @@ impl Resolver<'_> {
         } else {
             self.resolve_definition(target)?
         };
-        self.record_external_dependency(owner, occurrence, dispatch_arm, target, summary)?;
+        self.record_external_dependency(
+            owner,
+            occurrence,
+            dispatch_arm,
+            edge_kind,
+            target,
+            summary,
+        )?;
         self.push(ResolvedOperationalExprNode::Invocation {
             invocation: invocation_region(owner, occurrence, dispatch_arm),
             target: ResolvedInvocationTarget::Definition(summary),
@@ -1475,6 +1796,7 @@ impl Resolver<'_> {
         owner: DefId,
         occurrence: &OperationalOccurrenceKey,
         dispatch_arm: Option<u32>,
+        edge_kind: CanonicalCallEdgeKind,
         target: DefId,
         target_summary: DefinitionOperationalSummaryId,
     ) -> Result<(), CallableResolutionError> {
@@ -1504,6 +1826,7 @@ impl Resolver<'_> {
                 source_scc,
                 source_member,
                 invocation: invocation_region(owner, occurrence, dispatch_arm),
+                edge_kind,
                 target_identity,
                 target_summary,
             });
@@ -1516,6 +1839,7 @@ impl Resolver<'_> {
         occurrence: &OperationalOccurrenceKey,
         dispatch_arm: Option<u32>,
         protocol: CallableEntrySignatureId,
+        kind: OpenDependencyKind,
         bound: Option<ProtocolOperationalBoundId>,
     ) -> Result<(), CallableResolutionError> {
         let Some((source_scc, source_member)) = self.active_source(owner)? else {
@@ -1542,6 +1866,7 @@ impl Resolver<'_> {
                 source_scc,
                 source_member,
                 invocation: invocation_region(owner, occurrence, dispatch_arm),
+                kind,
                 protocol: protocol_identity,
                 bound,
             });
@@ -1592,77 +1917,119 @@ impl Resolver<'_> {
     fn project(
         &mut self,
         id: ResolvedOperationalExprId,
-    ) -> Result<OperationalSummary, CallableResolutionError> {
-        if let Some(summary) = self.projected.get(id).and_then(Option::as_ref) {
-            return Ok(summary.clone());
+    ) -> Result<OperationalProjection, CallableResolutionError> {
+        if let Some(projection) = self.projected.get(id).and_then(Option::as_ref) {
+            return Ok(projection.clone());
         }
         let node = self
             .arena
             .get(id)
             .ok_or(CallableResolutionError::MissingResolvedExpression(id))?
             .clone();
-        let summary = match node {
-            ResolvedOperationalExprNode::Local { facts, .. } => facts.intrinsic,
+        let projection = match node {
+            ResolvedOperationalExprNode::Local { facts, .. } => OperationalProjection {
+                summary: facts.intrinsic,
+                completeness: OperationalProjectionCompleteness::ExactAcyclic,
+            },
             ResolvedOperationalExprNode::Seq(children) => {
-                let mut summaries = Vec::with_capacity(children.len());
+                let mut projections = Vec::with_capacity(children.len());
                 for child in children.iter().copied() {
-                    summaries.push(self.project(child)?);
+                    projections.push(self.project(child)?);
                 }
-                sequence_summaries(&summaries)
+                OperationalProjection {
+                    summary: sequence_summaries(
+                        &projections
+                            .iter()
+                            .map(|projection| projection.summary.clone())
+                            .collect::<Vec<_>>(),
+                    ),
+                    completeness: combine_projection_completeness(&projections),
+                }
             }
             ResolvedOperationalExprNode::Choice { arms, .. } => {
-                let mut summaries = Vec::with_capacity(arms.len());
+                let mut projections = Vec::with_capacity(arms.len());
                 for arm in arms.iter() {
-                    summaries.push(self.project(arm.body)?);
+                    projections.push(self.project(arm.body)?);
                 }
-                choice_summaries(&summaries)
+                OperationalProjection {
+                    summary: choice_summaries(
+                        &projections
+                            .iter()
+                            .map(|projection| projection.summary.clone())
+                            .collect::<Vec<_>>(),
+                    ),
+                    completeness: combine_projection_completeness(&projections),
+                }
             }
             ResolvedOperationalExprNode::Invocation { target, .. } => match target {
-                ResolvedInvocationTarget::Definition(summary) => {
-                    self.summaries[summary].operational.clone()
-                }
-                ResolvedInvocationTarget::ProtocolBound(bound) => self
-                    .bounds
-                    .record(bound)
-                    .ok_or(CallableResolutionError::MissingProtocolOperationalBoundRecord(bound))?
-                    .maximum
-                    .clone(),
-                ResolvedInvocationTarget::UnknownOpenProtocol(_) => unknown_summary(),
+                ResolvedInvocationTarget::Definition(summary) => OperationalProjection {
+                    summary: self.summaries[summary].operational.clone(),
+                    completeness: self.summaries[summary].projection_completeness.clone(),
+                },
+                ResolvedInvocationTarget::ProtocolBound(bound) => OperationalProjection {
+                    summary: self
+                        .bounds
+                        .record(bound)
+                        .ok_or(
+                            CallableResolutionError::MissingProtocolOperationalBoundRecord(bound),
+                        )?
+                        .maximum
+                        .clone(),
+                    completeness: OperationalProjectionCompleteness::ExactAcyclic,
+                },
+                ResolvedInvocationTarget::UnknownOpenProtocol(_) => OperationalProjection {
+                    summary: unknown_summary(),
+                    completeness: OperationalProjectionCompleteness::ConservativeUnknown,
+                },
             },
             ResolvedOperationalExprNode::RecursiveMemberInvocation {
                 scc, target_member, ..
             } => self.recursive_marker_summary(scc, target_member)?,
         };
-        self.projected[id] = Some(summary.clone());
-        Ok(summary)
+        self.projected[id] = Some(projection.clone());
+        Ok(projection)
     }
 
     fn recursive_marker_summary(
         &self,
         scc: OperationalSccId,
-        _target_member: u32,
-    ) -> Result<OperationalSummary, CallableResolutionError> {
+        target_member: u32,
+    ) -> Result<OperationalProjection, CallableResolutionError> {
         let authority = self
             .scc_authority
             .ok_or(CallableResolutionError::RecursiveMemberEntryMissing)?;
         let record = authority
             .record(scc)
             .ok_or(CallableResolutionError::RecursiveMemberEntryMissing)?;
-        Ok(OperationalSummary {
-            effects: SemanticEffectExpr::RecursiveScc {
-                scc: record.fingerprint,
-                body: Box::new(SemanticEffectExpr::Empty),
-            },
-            failure: FailureAndTotalitySummary {
-                totality: Totality::GeneralRecursive,
-                ordered_failures: OrderedFailureExpr::RecursiveScc {
+        let equation_set = self
+            .equation_set_by_scc
+            .get(scc)
+            .and_then(|entry| *entry)
+            .ok_or(CallableResolutionError::RecursiveEquationSetIncomplete)?;
+        Ok(OperationalProjection {
+            summary: OperationalSummary {
+                effects: SemanticEffectExpr::RecursiveScc {
                     scc: record.fingerprint,
-                    body: Box::new(OrderedFailureExpr::Empty),
+                    body: Box::new(SemanticEffectExpr::Empty),
+                },
+                failure: FailureAndTotalitySummary {
+                    totality: Totality::GeneralRecursive,
+                    ordered_failures: OrderedFailureExpr::RecursiveScc {
+                        scc: record.fingerprint,
+                        body: Box::new(OrderedFailureExpr::Empty),
+                    },
+                },
+                resources: ResourceObservationExpr::RecursiveScc {
+                    scc: record.fingerprint,
+                    body: Box::new(ResourceObservationExpr::Empty),
                 },
             },
-            resources: ResourceObservationExpr::RecursiveScc {
-                scc: record.fingerprint,
-                body: Box::new(ResourceObservationExpr::Empty),
+            completeness: OperationalProjectionCompleteness::RecursiveEquationBacked {
+                required_entries: Box::new([OperationalEquationEntry {
+                    equation_set,
+                    entry_member: target_member,
+                }]),
+                contains_conservative_unknown: false,
             },
         })
     }
@@ -1713,6 +2080,40 @@ fn collect_failure_expression(
     }
 }
 
+fn combine_projection_completeness(
+    projections: &[OperationalProjection],
+) -> OperationalProjectionCompleteness {
+    let mut required_entries = BTreeSet::new();
+    let mut contains_conservative_unknown = false;
+    for projection in projections {
+        match &projection.completeness {
+            OperationalProjectionCompleteness::ExactAcyclic => {}
+            OperationalProjectionCompleteness::ConservativeUnknown => {
+                contains_conservative_unknown = true;
+            }
+            OperationalProjectionCompleteness::RecursiveEquationBacked {
+                required_entries: entries,
+                contains_conservative_unknown: nested_unknown,
+            } => {
+                required_entries.extend(entries.iter().copied());
+                contains_conservative_unknown |= *nested_unknown;
+            }
+        }
+    }
+    if required_entries.is_empty() {
+        if contains_conservative_unknown {
+            OperationalProjectionCompleteness::ConservativeUnknown
+        } else {
+            OperationalProjectionCompleteness::ExactAcyclic
+        }
+    } else {
+        OperationalProjectionCompleteness::RecursiveEquationBacked {
+            required_entries: required_entries.into_iter().collect(),
+            contains_conservative_unknown,
+        }
+    }
+}
+
 fn is_empty_summary(summary: &OperationalSummary) -> bool {
     summary == &OperationalSummary::total_and_observation_free()
 }
@@ -1726,6 +2127,13 @@ fn unknown_summary() -> OperationalSummary {
         },
         resources: ResourceObservationExpr::UnknownOrdered,
     }
+}
+
+fn is_maximal_unknown_summary(summary: &OperationalSummary) -> bool {
+    summary.effects == SemanticEffectExpr::UnknownOrdered
+        && summary.failure.totality == Totality::Unknown
+        && summary.failure.ordered_failures == OrderedFailureExpr::UnknownOrdered
+        && summary.resources == ResourceObservationExpr::UnknownOrdered
 }
 
 fn sequence_summaries(summaries: &[OperationalSummary]) -> OperationalSummary {
@@ -2242,13 +2650,15 @@ mod tests {
             active_scc: None,
             equation_sets: PrimaryMap::new(),
             equation_set_by_scc: SecondaryMap::new(),
+            internal_dependencies: Vec::new(),
             external_dependencies: Vec::new(),
             protocol_dependencies: Vec::new(),
-            failure_indexes: SecondaryMap::new(),
+            definition_may_failure_indexes: SecondaryMap::new(),
+            pending_operational_bound_checks: Vec::new(),
             recursive_limits: RecursiveOperationalResolutionLimits::default(),
             recursive_reference_count: 0,
             equation_member_count: 0,
-            pending_candidate_contracts: Vec::new(),
+            deferred_candidate_contracts: Vec::new(),
         };
         let occurrence = OperationalOccurrenceKey {
             owner_definition: owner,
@@ -2297,6 +2707,14 @@ mod tests {
                 ..
             } if id == second_summary
         ));
+        assert_eq!(
+            resolver
+                .resolve_closed_candidates(owner, protocol, &[second, first], &occurrence)
+                .unwrap_err(),
+            CallableResolutionError::InvalidClosedCandidateSet {
+                occurrence: occurrence.clone(),
+            }
+        );
     }
 
     #[test]
@@ -2392,6 +2810,45 @@ mod tests {
         assert!(program.summary_for_definition(middle).is_some());
         assert!(program.summary_for_definition(outer).is_some());
         assert_eq!(program.summaries.len(), 3);
+    }
+
+    #[test]
+    fn definition_invocation_fails_closed_when_target_may_failure_index_is_missing() {
+        let (module, callee, caller) = direct_fixture(false, false);
+        let topology = build_topology_for_test(&module).unwrap();
+        let structural = build_structural_program_for_test(&module, &topology).unwrap();
+        let bounds = ProtocolOperationalBounds::new();
+        let mut resolver = Resolver {
+            module: &module,
+            topology: &topology,
+            structural: &structural,
+            bounds: &bounds,
+            arena: PrimaryMap::new(),
+            projected: SecondaryMap::new(),
+            summaries: PrimaryMap::new(),
+            by_definition: SecondaryMap::new(),
+            states: SecondaryMap::new(),
+            budget: MAX_RESOLVED_EXPRESSIONS,
+            scc_authority: None,
+            active_scc: None,
+            equation_sets: PrimaryMap::new(),
+            equation_set_by_scc: SecondaryMap::new(),
+            internal_dependencies: Vec::new(),
+            external_dependencies: Vec::new(),
+            protocol_dependencies: Vec::new(),
+            definition_may_failure_indexes: SecondaryMap::new(),
+            pending_operational_bound_checks: Vec::new(),
+            recursive_limits: RecursiveOperationalResolutionLimits::default(),
+            recursive_reference_count: 0,
+            equation_member_count: 0,
+            deferred_candidate_contracts: Vec::new(),
+        };
+        resolver.resolve_definition(callee).unwrap();
+        resolver.definition_may_failure_indexes[callee] = None;
+        assert_eq!(
+            resolver.resolve_definition(caller).unwrap_err(),
+            CallableResolutionError::MissingDefinitionMayFailureIndex(callee)
+        );
     }
 
     #[test]
@@ -2498,15 +2955,21 @@ mod tests {
 #[cfg(test)]
 mod recursive_tests {
     use super::*;
-    use crate::compiler::callable_materialization::build_topology_for_test;
+    use crate::compiler::callable_materialization::{
+        CallableMaterialization, build_topology_for_test,
+    };
     use crate::compiler::effect_audit::{
         RecoverableFailureIdentity, ResourceObservation, SemanticEffectIdentity,
     };
     use crate::compiler::effect_scc::{
         build_authority_for_test, reverse_resolution_order_for_test,
-        tamper_first_member_identity_for_test,
+        tamper_first_external_edge_kind_for_test, tamper_first_external_target_identity_for_test,
+        tamper_first_internal_dispatch_arm_for_test, tamper_first_internal_edge_kind_for_test,
+        tamper_first_internal_occurrence_for_test, tamper_first_internal_target_member_for_test,
+        tamper_first_member_identity_for_test, tamper_first_open_dependency_kind_for_test,
     };
     use crate::compiler::effect_structure::build_structural_program_for_test;
+    use crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram;
     use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
     use crate::pcg::callable_signature::{
         CallableEntrySignature, OwnershipConvention, SemanticMorphismSignature, SemanticObject,
@@ -2515,6 +2978,7 @@ mod recursive_tests {
     use crate::pcg::module::{DefinitionKind, MonoCatDefinition};
     use crate::pcg::mono_cat_node::MonoCatNode;
     use crate::pcg::primitive::PrimitiveId;
+    use crate::structure_graph::StructureGraph;
     use cranelift_entity::EntityRef;
     use smallvec::smallvec;
 
@@ -2897,6 +3361,160 @@ mod recursive_tests {
         (module, first, second, third)
     }
 
+    fn recursive_failure_through_wrappers() -> (MonoCatModule, Box<[DefId]>, DefId, DefId) {
+        let mut graph = MonoCatGraph::new();
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let call_b = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(1),
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let call_a = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(0),
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let checked = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::I64AddChecked,
+                arity: PrimitiveId::I64AddChecked.semantic_arity(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let b_root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: call_a,
+                inner: checked,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let w1_root = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(0),
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let w2_root = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(2),
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let w3_root = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(3),
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let call_w3 = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(4),
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let tail = graph.add_node(
+            MonoCatNode::CatTailRec {
+                func: DefId::new(5),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let d_root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: tail,
+                inner: call_w3,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let a = add_definition(&mut module, "ea3c.wrap.a", DefinitionKind::Function, call_b);
+        let b = add_definition(&mut module, "ea3c.wrap.b", DefinitionKind::Function, b_root);
+        let w1 = add_definition(
+            &mut module,
+            "ea3c.wrap.w1",
+            DefinitionKind::Function,
+            w1_root,
+        );
+        let w2 = add_definition(
+            &mut module,
+            "ea3c.wrap.w2",
+            DefinitionKind::Function,
+            w2_root,
+        );
+        let w3 = add_definition(
+            &mut module,
+            "ea3c.wrap.w3",
+            DefinitionKind::Function,
+            w3_root,
+        );
+        let d = add_definition(&mut module, "ea3c.wrap.d", DefinitionKind::Function, d_root);
+        (module, Box::new([a, b, w1, w2, w3, d]), w1, d)
+    }
+
+    fn recursive_candidate_with_other_member_failure()
+    -> (MonoCatModule, DefId, CallableEntrySignatureId) {
+        let mut graph = MonoCatGraph::new();
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let callback_root = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(1),
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let closure = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let eval = graph.add_node(
+            MonoCatNode::CatEval {
+                closure,
+                arguments: smallvec![argument],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let checked = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::I64AddChecked,
+                arity: PrimitiveId::I64AddChecked.semantic_arity(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let owner_root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: eval,
+                inner: checked,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let callback = add_definition(
+            &mut module,
+            "ea3c.bound.callback",
+            DefinitionKind::Closure,
+            callback_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "ea3c.bound.owner",
+            DefinitionKind::Function,
+            owner_root,
+        );
+        let (protocol, object) = declare_i64_protocol(&mut module, &[callback, owner]);
+        annotate_callable(&mut module, closure, protocol, object);
+        (module, callback, protocol)
+    }
+
     fn recursive_nodes(
         program: &RecursivelyResolvedOperationalProgram,
         root: ResolvedOperationalExprId,
@@ -2975,6 +3593,62 @@ mod recursive_tests {
     }
 
     #[test]
+    fn ea3c_public_entry_returns_only_the_ready_typestate() {
+        let mut graph = MonoCatGraph::new();
+        let condition = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::BoolNot,
+                arity: 1,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let recursive = graph.add_node(
+            MonoCatNode::CatTailRec {
+                func: DefId::new(0),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let completed = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::BoolNot,
+                arity: 1,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatIf {
+                cond: condition,
+                then_branch: recursive,
+                else_branch: completed,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let definition = add_definition(
+            &mut module,
+            "ea3c.public.derived.recursive",
+            DefinitionKind::Function,
+            root,
+        );
+        let erased = EvidenceErasedMonoCatProgram::validate(
+            crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram::from_parts(
+                module,
+                StructureGraph::new(),
+            ),
+        )
+        .unwrap();
+        let typed = crate::compiler::semantic_signature::derive(erased).unwrap();
+        let materialized = CallableMaterialization::run(typed).unwrap();
+        let ready =
+            RecursiveCallableResolution::resolve(&materialized, &ProtocolOperationalBounds::new())
+                .unwrap();
+        let resolved = ready.resolved();
+        assert!(ready.scc_authority().for_definition(definition).is_some());
+        assert!(resolved.summary_for_definition(definition).is_some());
+        assert!(resolved.definition_may_failure_index(definition).is_some());
+    }
+
+    #[test]
     fn ea3c_mutual_recursion_has_two_member_equations() {
         let (module, first, second) = mutual_recursive(None, None, 0);
         let program = resolve(&module, &ProtocolOperationalBounds::new()).unwrap();
@@ -3039,9 +3713,9 @@ mod recursive_tests {
             summary.operational.failure.totality,
             Totality::GeneralRecursive
         );
-        let index = program.recursive_failure_index(definition).unwrap();
-        assert!(index.reachable_cases.is_empty());
-        assert!(!index.contains_unknown_failure);
+        let index = program.definition_may_failure_index(definition).unwrap();
+        assert!(index.known_cases.is_empty());
+        assert!(!index.contains_unknown);
     }
 
     #[test]
@@ -3055,9 +3729,9 @@ mod recursive_tests {
         );
         assert_eq!(
             program
-                .recursive_failure_index(definition)
+                .definition_may_failure_index(definition)
                 .unwrap()
-                .reachable_cases
+                .known_cases
                 .as_ref(),
             [RecoverableFailureIdentity::IntegerOverflow]
         );
@@ -3069,9 +3743,9 @@ mod recursive_tests {
         let program = resolve(&module, &ProtocolOperationalBounds::new()).unwrap();
         assert_eq!(
             program
-                .recursive_failure_index(definition)
+                .definition_may_failure_index(definition)
                 .unwrap()
-                .reachable_cases
+                .known_cases
                 .as_ref(),
             [
                 RecoverableFailureIdentity::IntegerOverflow,
@@ -3079,9 +3753,19 @@ mod recursive_tests {
             ]
         );
         let (_, summary) = program.summary_for_definition(definition).unwrap();
+        let OrderedFailureExpr::Seq(parts) = &summary.operational.failure.ordered_failures else {
+            panic!("checked division followed by recursion must remain ordered");
+        };
+        assert_eq!(
+            parts.first(),
+            Some(&OrderedFailureExpr::PrioritizedCases(Box::new([
+                RecoverableFailureIdentity::IntegerDivisionByZero,
+                RecoverableFailureIdentity::IntegerOverflow,
+            ])))
+        );
         assert!(matches!(
-            summary.operational.failure.ordered_failures,
-            OrderedFailureExpr::Seq(_)
+            parts.get(1),
+            Some(OrderedFailureExpr::RecursiveScc { .. })
         ));
     }
 
@@ -3104,12 +3788,12 @@ mod recursive_tests {
     fn ea3c_open_unknown_keeps_known_failure_index() {
         let (module, definition, _) = open_recursive(Some(PrimitiveId::I64AddChecked));
         let program = resolve(&module, &ProtocolOperationalBounds::new()).unwrap();
-        let index = program.recursive_failure_index(definition).unwrap();
+        let index = program.definition_may_failure_index(definition).unwrap();
         assert_eq!(
-            index.reachable_cases.as_ref(),
+            index.known_cases.as_ref(),
             [RecoverableFailureIdentity::IntegerOverflow]
         );
-        assert!(index.contains_unknown_failure);
+        assert!(index.contains_unknown);
         assert_eq!(
             program
                 .summary_for_definition(definition)
@@ -3120,6 +3804,123 @@ mod recursive_tests {
                 .totality,
             Totality::Unknown
         );
+    }
+
+    #[test]
+    fn ea3c_may_failure_index_crosses_arbitrary_acyclic_wrappers() {
+        let (module, definitions, first_wrapper, outer_recursive) =
+            recursive_failure_through_wrappers();
+        let program = resolve(&module, &ProtocolOperationalBounds::new()).unwrap();
+        for definition in definitions.iter().copied() {
+            let index = program.definition_may_failure_index(definition).unwrap();
+            assert_eq!(
+                index.known_cases.as_ref(),
+                [RecoverableFailureIdentity::IntegerOverflow]
+            );
+            assert!(!index.contains_unknown);
+        }
+        assert!(matches!(
+            program
+                .summary_for_definition(first_wrapper)
+                .unwrap()
+                .1
+                .body,
+            DefinitionOperationalBody::Acyclic { .. }
+        ));
+        for wrapper in definitions[2..5].iter().copied() {
+            assert!(matches!(
+                program
+                    .summary_for_definition(wrapper)
+                    .unwrap()
+                    .1
+                    .projection_completeness,
+                OperationalProjectionCompleteness::RecursiveEquationBacked { .. }
+            ));
+        }
+        assert!(matches!(
+            program
+                .summary_for_definition(outer_recursive)
+                .unwrap()
+                .1
+                .body,
+            DefinitionOperationalBody::RecursiveEntry { .. }
+        ));
+    }
+
+    #[test]
+    fn ea3c_recursive_candidate_exact_bound_is_deferred_to_equation_authority() {
+        let (module, callback, protocol) = recursive_candidate_with_other_member_failure();
+        let topology = build_topology_for_test(&module).unwrap();
+        let structural = build_structural_program_for_test(&module, &topology).unwrap();
+        let authority = build_authority_for_test(&module, &topology).unwrap();
+        let scc = authority.for_definition(callback).unwrap();
+        let fingerprint = authority.record(scc).unwrap().fingerprint;
+        let marker_only_bound = OperationalSummary {
+            effects: SemanticEffectExpr::RecursiveScc {
+                scc: fingerprint,
+                body: Box::new(SemanticEffectExpr::Empty),
+            },
+            failure: FailureAndTotalitySummary {
+                totality: Totality::GeneralRecursive,
+                ordered_failures: OrderedFailureExpr::RecursiveScc {
+                    scc: fingerprint,
+                    body: Box::new(OrderedFailureExpr::Empty),
+                },
+            },
+            resources: ResourceObservationExpr::RecursiveScc {
+                scc: fingerprint,
+                body: Box::new(ResourceObservationExpr::Empty),
+            },
+        };
+        let mut bounds = ProtocolOperationalBounds::new();
+        let bound = bounds
+            .insert(ProtocolOperationalBound {
+                protocol,
+                maximum: marker_only_bound,
+            })
+            .unwrap();
+        let program = resolve_recursive_program(
+            &module,
+            &topology,
+            &structural,
+            &bounds,
+            authority,
+            RecursiveOperationalResolutionLimits::default(),
+        )
+        .unwrap();
+        let pending = program.pending_operational_bound_checks();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].bound, bound);
+        assert_eq!(
+            pending[0].candidate,
+            topology
+                .canonical_definition_identity(callback)
+                .unwrap()
+                .clone()
+        );
+        assert!(!pending[0].required_equation_entries.is_empty());
+        assert_eq!(
+            program
+                .definition_may_failure_index(callback)
+                .unwrap()
+                .known_cases
+                .as_ref(),
+            [RecoverableFailureIdentity::IntegerOverflow]
+        );
+    }
+
+    #[test]
+    fn ea3c_maximal_unknown_bound_needs_no_recursive_exactness_claim() {
+        let (module, _, protocol) = recursive_candidate_with_other_member_failure();
+        let mut bounds = ProtocolOperationalBounds::new();
+        bounds
+            .insert(ProtocolOperationalBound {
+                protocol,
+                maximum: unknown_summary(),
+            })
+            .unwrap();
+        let program = resolve(&module, &bounds).unwrap();
+        assert!(program.pending_operational_bound_checks().is_empty());
     }
 
     #[test]
@@ -3401,9 +4202,9 @@ mod recursive_tests {
         assert_eq!(program.protocol_dependencies()[0].bound, None);
         assert!(
             program
-                .recursive_failure_index(definition)
+                .definition_may_failure_index(definition)
                 .unwrap()
-                .contains_unknown_failure
+                .contains_unknown
         );
         assert!(matches!(
             program.expression(summary_root(&program, definition)),
@@ -3524,6 +4325,144 @@ mod recursive_tests {
     }
 
     #[test]
+    fn ea3c_tampered_internal_edge_kind_is_rejected() {
+        let (module, _, _) = mutual_recursive(None, None, 0);
+        let topology = build_topology_for_test(&module).unwrap();
+        let mut authority = build_authority_for_test(&module, &topology).unwrap();
+        assert!(tamper_first_internal_edge_kind_for_test(&mut authority));
+        assert!(matches!(
+            resolve_with_authority(&module, &ProtocolOperationalBounds::new(), authority),
+            Err(CallableResolutionError::InternalDependencyManifestMismatch(
+                _
+            ))
+        ));
+    }
+
+    #[test]
+    fn ea3c_tampered_dispatch_arm_is_rejected() {
+        let (module, _, _) = closed_candidate_cycle();
+        let topology = build_topology_for_test(&module).unwrap();
+        let mut authority = build_authority_for_test(&module, &topology).unwrap();
+        assert!(tamper_first_internal_dispatch_arm_for_test(&mut authority));
+        assert!(matches!(
+            resolve_with_authority(&module, &ProtocolOperationalBounds::new(), authority),
+            Err(CallableResolutionError::InternalDependencyManifestMismatch(
+                _
+            ))
+        ));
+    }
+
+    #[test]
+    fn ea3c_tampered_occurrence_path_is_rejected() {
+        let (module, _, _) = mutual_recursive(None, None, 0);
+        let topology = build_topology_for_test(&module).unwrap();
+        let mut authority = build_authority_for_test(&module, &topology).unwrap();
+        assert!(tamper_first_internal_occurrence_for_test(&mut authority));
+        assert!(matches!(
+            resolve_with_authority(&module, &ProtocolOperationalBounds::new(), authority),
+            Err(CallableResolutionError::InternalDependencyManifestMismatch(
+                _
+            ))
+        ));
+    }
+
+    #[test]
+    fn ea3c_tampered_internal_target_member_is_rejected() {
+        let (module, _, _) = mutual_recursive(None, None, 0);
+        let topology = build_topology_for_test(&module).unwrap();
+        let mut authority = build_authority_for_test(&module, &topology).unwrap();
+        assert!(tamper_first_internal_target_member_for_test(&mut authority));
+        assert!(matches!(
+            resolve_with_authority(&module, &ProtocolOperationalBounds::new(), authority),
+            Err(CallableResolutionError::InternalDependencyManifestMismatch(
+                _
+            ))
+        ));
+    }
+
+    #[test]
+    fn ea3c_tampered_external_edge_kind_is_rejected() {
+        let (module, _, _) = recursive_with_external();
+        let topology = build_topology_for_test(&module).unwrap();
+        let mut authority = build_authority_for_test(&module, &topology).unwrap();
+        assert!(tamper_first_external_edge_kind_for_test(&mut authority));
+        assert!(matches!(
+            resolve_with_authority(&module, &ProtocolOperationalBounds::new(), authority),
+            Err(CallableResolutionError::ExternalDependencyManifestMismatch(
+                _
+            ))
+        ));
+    }
+
+    #[test]
+    fn ea3c_tampered_external_target_identity_is_rejected() {
+        let (mut module, _, _) = recursive_with_external();
+        let alternate_root = module
+            .graph
+            .add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let alternate = add_definition(
+            &mut module,
+            "ea3c.external.alternate",
+            DefinitionKind::Function,
+            alternate_root,
+        );
+        let topology = build_topology_for_test(&module).unwrap();
+        let alternate_identity = topology
+            .canonical_definition_identity(alternate)
+            .unwrap()
+            .clone();
+        let mut authority = build_authority_for_test(&module, &topology).unwrap();
+        assert!(tamper_first_external_target_identity_for_test(
+            &mut authority,
+            alternate_identity
+        ));
+        assert!(matches!(
+            resolve_with_authority(&module, &ProtocolOperationalBounds::new(), authority),
+            Err(CallableResolutionError::ExternalDependencyManifestMismatch(
+                _
+            ))
+        ));
+    }
+
+    #[test]
+    fn ea3c_tampered_open_dependency_kind_is_rejected() {
+        let (module, _, _) = open_recursive(None);
+        let topology = build_topology_for_test(&module).unwrap();
+        let mut authority = build_authority_for_test(&module, &topology).unwrap();
+        assert!(tamper_first_open_dependency_kind_for_test(&mut authority));
+        assert!(matches!(
+            resolve_with_authority(&module, &ProtocolOperationalBounds::new(), authority),
+            Err(CallableResolutionError::ProtocolDependencyManifestMismatch(
+                _
+            ))
+        ));
+    }
+
+    #[test]
+    fn ea3c_tampered_protocol_bound_identity_is_rejected() {
+        let (mut module, _, protocol) = open_recursive(None);
+        let (other_protocol, _) = declare_i64_protocol(&mut module, &[]);
+        let mut bounds = ProtocolOperationalBounds::new();
+        bounds
+            .insert(ProtocolOperationalBound {
+                protocol,
+                maximum: OperationalSummary::total_and_observation_free(),
+            })
+            .unwrap();
+        let other_bound = bounds
+            .insert(ProtocolOperationalBound {
+                protocol: other_protocol,
+                maximum: OperationalSummary::total_and_observation_free(),
+            })
+            .unwrap();
+        bounds.by_protocol[protocol] = Some(other_bound);
+        assert!(matches!(
+            resolve(&module, &bounds),
+            Err(CallableResolutionError::ProtocolBoundIdentityMismatch)
+        ));
+    }
+
+    #[test]
     fn ea3c_traversal_and_iterate_remain_exact_deferrals() {
         let mut traversal_graph = MonoCatGraph::new();
         let tail = traversal_graph.add_node(
@@ -3633,17 +4572,17 @@ mod recursive_tests {
         ];
         assert_eq!(
             program
-                .recursive_failure_index(first)
+                .definition_may_failure_index(first)
                 .unwrap()
-                .reachable_cases
+                .known_cases
                 .as_ref(),
             expected
         );
         assert_eq!(
             program
-                .recursive_failure_index(second)
+                .definition_may_failure_index(second)
                 .unwrap()
-                .reachable_cases
+                .known_cases
                 .as_ref(),
             expected
         );
@@ -3670,6 +4609,72 @@ mod recursive_tests {
             panic!("second mutual member must have an entry projection");
         };
         assert_ne!(first_entry, second_entry);
+    }
+
+    #[test]
+    fn ea3c_external_callers_select_both_mutual_member_entries() {
+        let (mut module, first, second) = mutual_recursive(None, None, 0);
+        let argument = module
+            .graph
+            .add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let first_call = module.graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: first,
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let second_call = module.graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: second,
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let first_caller = add_definition(
+            &mut module,
+            "ea3c.entry.first",
+            DefinitionKind::Function,
+            first_call,
+        );
+        let second_caller = add_definition(
+            &mut module,
+            "ea3c.entry.second",
+            DefinitionKind::Function,
+            second_call,
+        );
+        let program = resolve(&module, &ProtocolOperationalBounds::new()).unwrap();
+        let (first_summary, first_record) = program.summary_for_definition(first).unwrap();
+        let (second_summary, second_record) = program.summary_for_definition(second).unwrap();
+        let (
+            DefinitionOperationalBody::RecursiveEntry {
+                equation_set: first_set,
+                entry_member: first_entry,
+                ..
+            },
+            DefinitionOperationalBody::RecursiveEntry {
+                equation_set: second_set,
+                entry_member: second_entry,
+                ..
+            },
+        ) = (&first_record.body, &second_record.body)
+        else {
+            panic!("both mutual definitions must retain explicit entries");
+        };
+        assert_eq!(first_set, second_set);
+        assert_ne!(first_entry, second_entry);
+        for (caller, expected_summary) in [
+            (first_caller, first_summary),
+            (second_caller, second_summary),
+        ] {
+            let mut calls = Vec::new();
+            definition_invocations(&program, summary_root(&program, caller), &mut calls);
+            assert_eq!(calls, [expected_summary]);
+        }
+        assert_ne!(
+            program.summary_root(first_summary),
+            program.summary_root(second_summary)
+        );
     }
 
     #[test]

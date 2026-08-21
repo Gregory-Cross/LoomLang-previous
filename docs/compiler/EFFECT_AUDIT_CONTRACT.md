@@ -97,7 +97,10 @@ EA-3 consumes W1-CM SCC membership and validates it; it does not rebuild a
 competing call graph. EA-3B canonicalizes that structural SCC authority. EA-3C
 then consumes the published callee-first order and builds finite recursive
 member equations with explicit member-entry projections, direct external and
-protocol dependency manifests, and a finite may-failure index. The equation
+protocol dependency manifests, and a finite may-failure index for every
+completed definition. Concrete invocations consume that target index, including
+through acyclic wrappers; they never treat a shallow recursive marker as exact
+may-failure authority. The equation
 arena remains exact ordered authority; the failure index does not replace it.
 Traversal/Iterate resolution and endpoint reachability land in their dedicated
 EA-3 checkpoints before EA-4 publication.
