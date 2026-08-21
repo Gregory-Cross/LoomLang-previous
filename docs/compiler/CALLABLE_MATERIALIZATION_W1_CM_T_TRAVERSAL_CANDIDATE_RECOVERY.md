@@ -94,6 +94,11 @@ pub struct TraversalCandidateArm {
 `Closed` means that every runtime callback candidate is known. Its candidate
 list is nonempty, duplicate-free, and strictly ordered by complete canonical
 definition identity. Ordinals are dense `0..candidate_count` in that order.
+It is a finite exhaustive upper bound: every possible runtime target is in the
+set and no unknown target remains. It need not be minimal when this phase lacks
+accepted unreachability authority; an unproved dynamically impossible branch
+may conservatively contribute a candidate, but no possible target may be
+omitted.
 
 `Open` means that the callable protocol is exact but the concrete candidate set
 is not known exhaustively. Open knowledge creates no target declaration or fake
@@ -208,6 +213,10 @@ The following already-authoritative values produce exact singleton candidates:
   `static_definition_targets` mapping, never through the constant's spelling;
 - `CatCurrentClosure` in its validated active helper context; and
 - an exact capture or projection whose source flow is already closed.
+
+`CatFix` or `CatUncurry` is a closed singleton only after the frozen base W1-CM
+construction and environment validation already accepts it. W1-CM-T does not
+add captured `Fix` or captured `Uncurry` support.
 
 `CatIdentity`, `CatCompose`, `CatFanout`, `CatFst`, `CatSnd`, and transparent
 `Metadata`/`RcInc` structure propagate or project the exact tree. Structural

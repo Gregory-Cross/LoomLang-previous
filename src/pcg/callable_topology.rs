@@ -139,9 +139,42 @@ pub struct CallableTraversalInvocation {
     pub owner_definition: DefId,
     pub primitive_node: MonoCatId,
     pub structural_occurrence: Box<[u16]>,
+    pub callback_component_path: Box<[u16]>,
     pub primitive: PrimitiveId,
     pub callable_protocol: CallableEntrySignatureId,
-    pub closed_candidates: Option<Box<[DefId]>>,
+    pub candidates: CallableCandidateKnowledge,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TraversalCandidateArm {
+    pub ordinal: u32,
+    pub definition: DefId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallableCandidateKnowledge {
+    Closed {
+        /// Finite exhaustive upper bound in canonical definition-identity
+        /// order. It may be non-minimal when no accepted unreachable-arm
+        /// authority exists, but it may never omit a possible runtime target.
+        candidates: Box<[TraversalCandidateArm]>,
+    },
+    Open,
+}
+
+impl CallableCandidateKnowledge {
+    pub fn closed_candidates(&self) -> Option<impl ExactSizeIterator<Item = DefId> + '_> {
+        match self {
+            Self::Closed { candidates } => {
+                Some(candidates.iter().map(|candidate| candidate.definition))
+            }
+            Self::Open => None,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        matches!(self, Self::Open)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -355,5 +388,15 @@ impl CallableTopology {
 
     pub fn fingerprint(&self) -> CallableTopologyFingerprint {
         self.fingerprint
+    }
+
+    #[cfg(test)]
+    pub(crate) fn force_collision_for_test(
+        &mut self,
+        fingerprint: CallableTopologyFingerprint,
+        canonical_bytes: Box<[u8]>,
+    ) {
+        self.fingerprint = fingerprint;
+        self.canonical_bytes = canonical_bytes;
     }
 }

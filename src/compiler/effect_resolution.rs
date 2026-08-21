@@ -4285,6 +4285,14 @@ mod recursive_tests {
             .callable_signatures
             .objects
             .push(SemanticObject::Product(smallvec![callable, object]));
+        let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: source,
+            codomain: object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
         module.node_semantic_signatures[traversal] = Some(SemanticMorphismSignature {
             source,
             target: object,
@@ -4501,6 +4509,16 @@ mod recursive_tests {
             .callable_signatures
             .objects
             .push(SemanticObject::Product(smallvec![callable, object]));
+        let owner_protocol = traversal_module
+            .callable_signatures
+            .declare(CallableEntrySignature {
+                domain: source,
+                codomain: object,
+                parameter_ownership: OwnershipConvention::Consumed,
+                result_ownership: OwnershipConvention::Produced,
+                effects: traversal_module.callable_signatures.pure_effects,
+            });
+        traversal_module.callable_signatures.by_definition[owner] = Some(owner_protocol);
         traversal_module.node_semantic_signatures[traversal] = Some(SemanticMorphismSignature {
             source,
             target: object,

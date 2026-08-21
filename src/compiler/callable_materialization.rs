@@ -4,13 +4,13 @@ use crate::compiler::mono_cat_phase::{
 use crate::pcg::arena::CaptureSourceAuthority;
 use crate::pcg::callable_signature::{CallableSignatureState, SemanticObject};
 use crate::pcg::callable_topology::{
-    CallTopologyCompleteness, CallableCallSite, CallableConstruction, CallableConstructionKind,
-    CallableEdge, CallableEscapePolicy, CallableIteration, CallableProtocolRequirement,
-    CallableRecursionScc, CallableTopology, CallableTopologyFingerprint,
-    CallableTraversalInvocation, CallableValueOrigin, CallableValueSite,
-    CanonicalCallableProtocolIdentity, CanonicalDefinitionIdentity, CaptureLifetimeClass,
-    CaptureModeRequirement, CaptureSource, EnvironmentConsumption, InvocationMultiplicity,
-    LogicalCapturePath, StructuralOccurrenceIndex,
+    CallTopologyCompleteness, CallableCallSite, CallableCandidateKnowledge, CallableConstruction,
+    CallableConstructionKind, CallableEdge, CallableEscapePolicy, CallableIteration,
+    CallableProtocolRequirement, CallableRecursionScc, CallableTopology,
+    CallableTopologyFingerprint, CallableTraversalInvocation, CallableValueOrigin,
+    CallableValueSite, CanonicalCallableProtocolIdentity, CanonicalDefinitionIdentity,
+    CaptureLifetimeClass, CaptureModeRequirement, CaptureSource, EnvironmentConsumption,
+    InvocationMultiplicity, LogicalCapturePath, StructuralOccurrenceIndex, TraversalCandidateArm,
 };
 use crate::pcg::ids::{
     CallableCallSiteId, CallableConstructionId, CallableEntrySignatureId, CallableIterationId,
@@ -19,9 +19,23 @@ use crate::pcg::ids::{
 use crate::pcg::module::{DefinitionKind, MonoCatModule};
 use crate::pcg::mono_cat_node::MonoCatNode;
 use cranelift_entity::{PrimaryMap, SecondaryMap};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub struct CallableMaterialization;
+
+const MAX_STRUCTURAL_OCCURRENCES: usize = 65_536;
+const MAX_STRUCTURAL_PATH_ORDINALS: usize = 16_777_216;
+const MAX_OCCURRENCE_SCC_WORK_STEPS: usize = 1_048_576;
+const MAX_CANDIDATE_FLOW_COORDINATES: usize = 262_144;
+const MAX_CANDIDATE_FLOW_WORKLIST_STEPS: usize = 1_048_576;
+const MAX_CANDIDATES_PER_SET: usize = 16_384;
+const MAX_CANDIDATE_MEMBERSHIPS: usize = 1_048_576;
+const MAX_CANDIDATE_UNION_INSERTIONS: usize = 4_194_304;
+const MAX_CANDIDATE_EDGES: usize = 262_144;
+const MAX_CANONICAL_TOPOLOGY_BYTES: usize = 64 * 1024 * 1024;
+const MAX_SCC_VERTICES: usize = 16_384;
+const MAX_SCC_EDGES: usize = 262_144;
+const CALLABLE_TOPOLOGY_V4_HEADER: &[u8] = b"LOOM\0CALLABLE_TOPOLOGY\0V4";
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum CallableMaterializationError {
@@ -69,6 +83,8 @@ pub enum CallableMaterializationError {
     DynamicDictionaryLifecycleUnsupported,
     #[error("callable topology canonical length exceeds u32")]
     CanonicalLengthOverflow,
+    #[error("callable topology canonical bytes exceeded the configured budget of {budget}")]
+    CanonicalTopologyBudgetExceeded { budget: usize },
     #[error("two definitions have the same canonical callable identity")]
     DuplicateDefinitionCanonicalIdentity,
     #[error("generated definitions have no canonical construction origin: {definitions:?}")]
@@ -117,6 +133,38 @@ pub enum CallableMaterializationError {
     CyclicStructuralGraph { definition: DefId, node: MonoCatId },
     #[error("callable structural occurrence expansion exceeded the configured budget of {budget}")]
     CallableOccurrenceBudgetExceeded { budget: usize },
+    #[error("callable structural paths exceeded the configured ordinal budget of {budget}")]
+    CallableStructuralPathBudgetExceeded { budget: usize },
+    #[error("callable topology traversal exceeded the configured work budget of {budget}")]
+    CallableTraversalWorkBudgetExceeded { budget: usize },
+    #[error("candidate-flow coordinates exceeded the configured budget of {budget}")]
+    CandidateFlowCoordinateBudgetExceeded { budget: usize },
+    #[error("candidate-flow analysis exceeded the configured work budget of {budget}")]
+    CandidateFlowWorkBudgetExceeded { budget: usize },
+    #[error("one closed traversal candidate set exceeded the configured budget of {budget}")]
+    CandidateSetBudgetExceeded { budget: usize },
+    #[error("candidate-flow memberships exceeded the configured budget of {budget}")]
+    CandidateMembershipBudgetExceeded { budget: usize },
+    #[error("candidate-flow union insertions exceeded the configured budget of {budget}")]
+    CandidateUnionBudgetExceeded { budget: usize },
+    #[error("closed traversal candidate edges exceeded the configured budget of {budget}")]
+    CandidateEdgeBudgetExceeded { budget: usize },
+    #[error("callable SCC vertices exceeded the configured budget of {budget}")]
+    SccVertexBudgetExceeded { budget: usize },
+    #[error("callable SCC edges exceeded the configured budget of {budget}")]
+    SccEdgeBudgetExceeded { budget: usize },
+    #[error("callable candidate flow at {path:?} in {definition:?} remained unresolved")]
+    CandidateFlowUnresolved { definition: DefId, path: Box<[u16]> },
+    #[error("callable candidate flow at {path:?} in {definition:?} has incompatible shape")]
+    CandidateFlowShapeMismatch { definition: DefId, path: Box<[u16]> },
+    #[error("callable candidate flow at {path:?} in {definition:?} has conflicting protocols")]
+    CandidateFlowProtocolMismatch { definition: DefId, path: Box<[u16]> },
+    #[error("semantic object {object:?} is recursively shaped in candidate flow")]
+    RecursiveCandidateSemanticShape {
+        object: crate::pcg::ids::SemanticObjectId,
+    },
+    #[error("closed traversal candidate set is empty")]
+    EmptyTraversalCandidateSet,
     #[error("traversal primitive {node:?} in {definition:?} has no semantic input signature")]
     MissingTraversalInputSignature { definition: DefId, node: MonoCatId },
     #[error("traversal primitive {node:?} in {definition:?} has no leading callable input")]
@@ -474,35 +522,19 @@ fn build_topology(
         }
     }
 
-    let mut traversal_invocations = Vec::new();
-    for (owner, nodes) in &reachable {
-        for node in nodes {
-            let primitive = match module.graph.nodes[*node] {
-                MonoCatNode::CatPrimitive {
-                    primitive:
-                        primitive @ (crate::pcg::primitive::PrimitiveId::OptionMap
-                        | crate::pcg::primitive::PrimitiveId::VectorMap),
-                    ..
-                } => primitive,
-                _ => continue,
-            };
-            let callable_protocol = traversal_callable_protocol(module, *owner, *node)?;
-            for occurrence in &occurrence_paths[&(*owner, *node)] {
-                traversal_invocations.push(CallableTraversalInvocation {
-                    owner_definition: *owner,
-                    primitive_node: *node,
-                    structural_occurrence: occurrence.clone(),
-                    primitive,
-                    callable_protocol,
-                    // Closed-candidate recovery requires occurrence-sensitive
-                    // value flow. Until that authority is available, this is
-                    // explicitly an open indirect invocation rather than a
-                    // guessed callback target.
-                    closed_candidates: None,
-                });
-            }
-        }
-    }
+    let identity_prepass = derive_canonical_identities(
+        module,
+        &protocol_requirements,
+        &constructions,
+        &occurrence_paths,
+    )?;
+    let traversal_invocations = recover_traversal_candidates(
+        module,
+        &occurrence_paths,
+        &constructions,
+        &construction_by_site,
+        &identity_prepass,
+    )?;
 
     let (recursion_sccs, scc_by_definition) =
         build_sccs(module, &call_sites, &traversal_invocations)?;
@@ -552,6 +584,7 @@ fn build_topology(
         &call_by_site,
         &iteration_by_site,
         &occurrence_paths,
+        &identity_prepass,
     )?;
 
     let encoded = encode_topology(
@@ -565,6 +598,7 @@ fn build_topology(
         &values,
         &recursion_sccs,
         &occurrence_paths,
+        &identity_prepass,
     )?;
     let fingerprint = fingerprint(&encoded.canonical_bytes);
     let mut canonical_definition_identities = SecondaryMap::new();
@@ -614,37 +648,40 @@ pub(crate) fn build_topology_for_test(
 fn reachable_nodes(
     module: &MonoCatModule,
 ) -> Result<Vec<(DefId, Vec<MonoCatId>)>, CallableMaterializationError> {
-    fn visit(
-        module: &MonoCatModule,
-        definition: DefId,
-        node: MonoCatId,
-        seen: &mut BTreeSet<MonoCatId>,
-        ordered: &mut Vec<MonoCatId>,
-    ) -> Result<(), CallableMaterializationError> {
-        if !seen.insert(node) {
-            return Ok(());
-        }
-        let value = module
-            .graph
-            .nodes
-            .get(node)
-            .ok_or(CallableMaterializationError::MissingNode { definition, node })?;
-        ordered.push(node);
-        let mut children = Vec::new();
-        value.visit_children(|child| children.push(child));
-        for child in children {
-            visit(module, definition, child, seen, ordered)?;
-        }
-        Ok(())
-    }
-
     module
         .definitions
         .iter()
         .map(|(definition, data)| {
             let mut seen = BTreeSet::new();
             let mut ordered = Vec::new();
-            visit(module, definition, data.root, &mut seen, &mut ordered)?;
+            let mut pending = vec![data.root];
+            let mut work = 0usize;
+            while let Some(node) = pending.pop() {
+                work = work.checked_add(1).ok_or(
+                    CallableMaterializationError::CallableTraversalWorkBudgetExceeded {
+                        budget: MAX_OCCURRENCE_SCC_WORK_STEPS,
+                    },
+                )?;
+                if work > MAX_OCCURRENCE_SCC_WORK_STEPS {
+                    return Err(
+                        CallableMaterializationError::CallableTraversalWorkBudgetExceeded {
+                            budget: MAX_OCCURRENCE_SCC_WORK_STEPS,
+                        },
+                    );
+                }
+                if !seen.insert(node) {
+                    continue;
+                }
+                let value = module
+                    .graph
+                    .nodes
+                    .get(node)
+                    .ok_or(CallableMaterializationError::MissingNode { definition, node })?;
+                ordered.push(node);
+                let mut children = Vec::new();
+                value.visit_children(|child| children.push(child));
+                pending.extend(children.into_iter().rev());
+            }
             Ok((definition, ordered))
         })
         .collect()
@@ -653,59 +690,109 @@ fn reachable_nodes(
 fn collect_occurrence_paths(
     module: &MonoCatModule,
 ) -> Result<BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>, CallableMaterializationError> {
-    const MAX_STRUCTURAL_OCCURRENCES: usize = 65_536;
-    fn visit(
-        module: &MonoCatModule,
-        definition: DefId,
+    #[derive(Debug)]
+    struct Frame {
         node: MonoCatId,
-        path: &mut Vec<u16>,
-        active: &mut BTreeSet<MonoCatId>,
-        paths: &mut BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>,
-    ) -> Result<(), CallableMaterializationError> {
-        if !active.insert(node) {
-            return Err(CallableMaterializationError::CyclicStructuralGraph { definition, node });
-        }
-        let value = module
-            .graph
-            .nodes
-            .get(node)
-            .ok_or(CallableMaterializationError::MissingNode { definition, node })?;
-        paths
-            .entry((definition, node))
-            .or_default()
-            .push(path.clone().into_boxed_slice());
-        let occurrence_count = paths.values().map(Vec::len).sum::<usize>();
-        if occurrence_count > MAX_STRUCTURAL_OCCURRENCES {
-            return Err(
-                CallableMaterializationError::CallableOccurrenceBudgetExceeded {
-                    budget: MAX_STRUCTURAL_OCCURRENCES,
-                },
-            );
-        }
-        let mut children = Vec::new();
-        value.visit_children(|child| children.push(child));
-        for (index, child) in children.into_iter().enumerate() {
-            path.push(
-                u16::try_from(index)
-                    .map_err(|_| CallableMaterializationError::CanonicalLengthOverflow)?,
-            );
-            visit(module, definition, child, path, active, paths)?;
-            path.pop();
-        }
-        active.remove(&node);
-        Ok(())
+        path: Vec<u16>,
+        children: Vec<MonoCatId>,
+        next_child: usize,
+        entered: bool,
     }
 
     let mut paths = BTreeMap::new();
+    let mut occurrence_count = 0usize;
+    let mut path_ordinal_count = 0usize;
+    let mut work_steps = 0usize;
     for (definition, data) in module.definitions.iter() {
-        visit(
-            module,
-            definition,
-            data.root,
-            &mut Vec::new(),
-            &mut BTreeSet::new(),
-            &mut paths,
-        )?;
+        let mut active = BTreeSet::new();
+        let mut stack = vec![Frame {
+            node: data.root,
+            path: Vec::new(),
+            children: Vec::new(),
+            next_child: 0,
+            entered: false,
+        }];
+        while !stack.is_empty() {
+            work_steps = work_steps.checked_add(1).ok_or(
+                CallableMaterializationError::CallableTraversalWorkBudgetExceeded {
+                    budget: MAX_OCCURRENCE_SCC_WORK_STEPS,
+                },
+            )?;
+            if work_steps > MAX_OCCURRENCE_SCC_WORK_STEPS {
+                return Err(
+                    CallableMaterializationError::CallableTraversalWorkBudgetExceeded {
+                        budget: MAX_OCCURRENCE_SCC_WORK_STEPS,
+                    },
+                );
+            }
+
+            let frame = stack.last_mut().expect("nonempty checked above");
+            if !frame.entered {
+                if !active.insert(frame.node) {
+                    return Err(CallableMaterializationError::CyclicStructuralGraph {
+                        definition,
+                        node: frame.node,
+                    });
+                }
+                let value = module.graph.nodes.get(frame.node).ok_or(
+                    CallableMaterializationError::MissingNode {
+                        definition,
+                        node: frame.node,
+                    },
+                )?;
+                occurrence_count = occurrence_count.checked_add(1).ok_or(
+                    CallableMaterializationError::CallableOccurrenceBudgetExceeded {
+                        budget: MAX_STRUCTURAL_OCCURRENCES,
+                    },
+                )?;
+                if occurrence_count > MAX_STRUCTURAL_OCCURRENCES {
+                    return Err(
+                        CallableMaterializationError::CallableOccurrenceBudgetExceeded {
+                            budget: MAX_STRUCTURAL_OCCURRENCES,
+                        },
+                    );
+                }
+                path_ordinal_count = path_ordinal_count.checked_add(frame.path.len()).ok_or(
+                    CallableMaterializationError::CallableStructuralPathBudgetExceeded {
+                        budget: MAX_STRUCTURAL_PATH_ORDINALS,
+                    },
+                )?;
+                if path_ordinal_count > MAX_STRUCTURAL_PATH_ORDINALS {
+                    return Err(
+                        CallableMaterializationError::CallableStructuralPathBudgetExceeded {
+                            budget: MAX_STRUCTURAL_PATH_ORDINALS,
+                        },
+                    );
+                }
+                paths
+                    .entry((definition, frame.node))
+                    .or_insert_with(Vec::new)
+                    .push(frame.path.clone().into_boxed_slice());
+                value.visit_children(|child| frame.children.push(child));
+                frame.entered = true;
+                continue;
+            }
+
+            if frame.next_child < frame.children.len() {
+                let child_index = frame.next_child;
+                let child = frame.children[child_index];
+                frame.next_child += 1;
+                let edge = u16::try_from(child_index)
+                    .map_err(|_| CallableMaterializationError::CanonicalLengthOverflow)?;
+                let mut path = frame.path.clone();
+                path.push(edge);
+                stack.push(Frame {
+                    node: child,
+                    path,
+                    children: Vec::new(),
+                    next_child: 0,
+                    entered: false,
+                });
+            } else {
+                let completed = stack.pop().expect("nonempty checked above");
+                active.remove(&completed.node);
+            }
+        }
     }
     for occurrences in paths.values_mut() {
         occurrences.sort();
@@ -919,6 +1006,951 @@ enum SemanticFlowTree {
         fields: Box<[SemanticFlowTree]>,
     },
     StructuralProduct(Box<[SemanticFlowTree]>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CandidateKnowledgeState {
+    NoFlowYet,
+    Closed(BTreeSet<DefId>),
+    Open,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CandidateFlowTree {
+    NonCallable,
+    Callable {
+        protocol: CallableEntrySignatureId,
+        knowledge: CandidateKnowledgeState,
+    },
+    Product(Box<[CandidateFlowTree]>),
+    Sum(Box<[CandidateFlowTree]>),
+}
+
+impl CandidateFlowTree {
+    fn from_object_open(
+        module: &MonoCatModule,
+        object: crate::pcg::ids::SemanticObjectId,
+    ) -> Result<Self, CallableMaterializationError> {
+        enum Frame {
+            Visit(crate::pcg::ids::SemanticObjectId),
+            FinishProduct {
+                object: crate::pcg::ids::SemanticObjectId,
+                fields: usize,
+            },
+            FinishSum {
+                object: crate::pcg::ids::SemanticObjectId,
+                fields: usize,
+            },
+        }
+
+        let mut pending = vec![Frame::Visit(object)];
+        let mut active = BTreeSet::new();
+        let mut results = Vec::<CandidateFlowTree>::new();
+        let mut work = 0usize;
+        while let Some(frame) = pending.pop() {
+            work = work.checked_add(1).ok_or(
+                CallableMaterializationError::CandidateFlowWorkBudgetExceeded {
+                    budget: MAX_CANDIDATE_FLOW_WORKLIST_STEPS,
+                },
+            )?;
+            if work > MAX_CANDIDATE_FLOW_WORKLIST_STEPS {
+                return Err(
+                    CallableMaterializationError::CandidateFlowWorkBudgetExceeded {
+                        budget: MAX_CANDIDATE_FLOW_WORKLIST_STEPS,
+                    },
+                );
+            }
+            match frame {
+                Frame::Visit(object) => match module.callable_signatures.objects.get(object) {
+                    Some(SemanticObject::Callable(protocol)) => {
+                        ensure_protocol(module, *protocol)?;
+                        results.push(Self::Callable {
+                            protocol: *protocol,
+                            knowledge: CandidateKnowledgeState::Open,
+                        });
+                    }
+                    Some(SemanticObject::Product(fields)) => {
+                        if !active.insert(object) {
+                            return Err(
+                                CallableMaterializationError::RecursiveCandidateSemanticShape {
+                                    object,
+                                },
+                            );
+                        }
+                        pending.push(Frame::FinishProduct {
+                            object,
+                            fields: fields.len(),
+                        });
+                        pending.extend(fields.iter().rev().copied().map(Frame::Visit));
+                    }
+                    Some(SemanticObject::Sum(fields)) => {
+                        if !active.insert(object) {
+                            return Err(
+                                CallableMaterializationError::RecursiveCandidateSemanticShape {
+                                    object,
+                                },
+                            );
+                        }
+                        pending.push(Frame::FinishSum {
+                            object,
+                            fields: fields.len(),
+                        });
+                        pending.extend(fields.iter().rev().copied().map(Frame::Visit));
+                    }
+                    Some(SemanticObject::Unit | SemanticObject::I64 | SemanticObject::Bool) => {
+                        results.push(Self::NonCallable);
+                    }
+                    None => {
+                        return Err(CallableMaterializationError::MissingSemanticObject(object));
+                    }
+                },
+                Frame::FinishProduct { object, fields } => {
+                    let start = results.len().checked_sub(fields).ok_or(
+                        CallableMaterializationError::RecursiveCandidateSemanticShape { object },
+                    )?;
+                    let children = results.drain(start..).collect::<Vec<_>>();
+                    active.remove(&object);
+                    results.push(Self::Product(children.into_boxed_slice()));
+                }
+                Frame::FinishSum { object, fields } => {
+                    let start = results.len().checked_sub(fields).ok_or(
+                        CallableMaterializationError::RecursiveCandidateSemanticShape { object },
+                    )?;
+                    let children = results.drain(start..).collect::<Vec<_>>();
+                    active.remove(&object);
+                    results.push(Self::Sum(children.into_boxed_slice()));
+                }
+            }
+        }
+        match results.as_slice() {
+            [result] => Ok(result.clone()),
+            _ => Err(CallableMaterializationError::RecursiveCandidateSemanticShape { object }),
+        }
+    }
+
+    fn closed(protocol: CallableEntrySignatureId, definition: DefId) -> Self {
+        Self::Callable {
+            protocol,
+            knowledge: CandidateKnowledgeState::Closed(BTreeSet::from([definition])),
+        }
+    }
+
+    fn fields(&self) -> Option<&[Self]> {
+        match self {
+            Self::Product(fields) | Self::Sum(fields) => Some(fields),
+            Self::NonCallable | Self::Callable { .. } => None,
+        }
+    }
+
+    fn open_callable_leaves(&self) -> Self {
+        match self {
+            Self::Callable { protocol, .. } => Self::Callable {
+                protocol: *protocol,
+                knowledge: CandidateKnowledgeState::Open,
+            },
+            Self::Product(fields) => Self::Product(
+                fields
+                    .iter()
+                    .map(Self::open_callable_leaves)
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+            ),
+            Self::Sum(fields) => Self::Sum(
+                fields
+                    .iter()
+                    .map(Self::open_callable_leaves)
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+            ),
+            Self::NonCallable => Self::NonCallable,
+        }
+    }
+}
+
+#[derive(Default)]
+struct CandidateFlowBudget {
+    coordinates: usize,
+    worklist_steps: usize,
+    memberships: usize,
+    union_insertions: usize,
+}
+
+impl CandidateFlowBudget {
+    fn add_coordinate(&mut self) -> Result<(), CallableMaterializationError> {
+        self.add_coordinates(1)
+    }
+
+    fn add_coordinates(&mut self, count: usize) -> Result<(), CallableMaterializationError> {
+        self.coordinates = self.coordinates.checked_add(count).ok_or(
+            CallableMaterializationError::CandidateFlowCoordinateBudgetExceeded {
+                budget: MAX_CANDIDATE_FLOW_COORDINATES,
+            },
+        )?;
+        if self.coordinates > MAX_CANDIDATE_FLOW_COORDINATES {
+            return Err(
+                CallableMaterializationError::CandidateFlowCoordinateBudgetExceeded {
+                    budget: MAX_CANDIDATE_FLOW_COORDINATES,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    fn step(&mut self) -> Result<(), CallableMaterializationError> {
+        self.worklist_steps = self.worklist_steps.checked_add(1).ok_or(
+            CallableMaterializationError::CandidateFlowWorkBudgetExceeded {
+                budget: MAX_CANDIDATE_FLOW_WORKLIST_STEPS,
+            },
+        )?;
+        if self.worklist_steps > MAX_CANDIDATE_FLOW_WORKLIST_STEPS {
+            return Err(
+                CallableMaterializationError::CandidateFlowWorkBudgetExceeded {
+                    budget: MAX_CANDIDATE_FLOW_WORKLIST_STEPS,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    fn record_memberships(&mut self, count: usize) -> Result<(), CallableMaterializationError> {
+        self.memberships = self.memberships.checked_add(count).ok_or(
+            CallableMaterializationError::CandidateMembershipBudgetExceeded {
+                budget: MAX_CANDIDATE_MEMBERSHIPS,
+            },
+        )?;
+        if self.memberships > MAX_CANDIDATE_MEMBERSHIPS {
+            return Err(
+                CallableMaterializationError::CandidateMembershipBudgetExceeded {
+                    budget: MAX_CANDIDATE_MEMBERSHIPS,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    fn record_union_attempt(&mut self) -> Result<(), CallableMaterializationError> {
+        self.union_insertions = self.union_insertions.checked_add(1).ok_or(
+            CallableMaterializationError::CandidateUnionBudgetExceeded {
+                budget: MAX_CANDIDATE_UNION_INSERTIONS,
+            },
+        )?;
+        if self.union_insertions > MAX_CANDIDATE_UNION_INSERTIONS {
+            return Err(CallableMaterializationError::CandidateUnionBudgetExceeded {
+                budget: MAX_CANDIDATE_UNION_INSERTIONS,
+            });
+        }
+        Ok(())
+    }
+}
+
+fn join_candidate_flows(
+    definition: DefId,
+    path: &[u16],
+    left: &CandidateFlowTree,
+    right: &CandidateFlowTree,
+    budget: &mut CandidateFlowBudget,
+) -> Result<CandidateFlowTree, CallableMaterializationError> {
+    match (left, right) {
+        (CandidateFlowTree::NonCallable, CandidateFlowTree::NonCallable) => {
+            Ok(CandidateFlowTree::NonCallable)
+        }
+        (
+            CandidateFlowTree::Callable {
+                protocol: left_protocol,
+                knowledge: left_knowledge,
+            },
+            CandidateFlowTree::Callable {
+                protocol: right_protocol,
+                knowledge: right_knowledge,
+            },
+        ) => {
+            if left_protocol != right_protocol {
+                return Err(
+                    CallableMaterializationError::CandidateFlowProtocolMismatch {
+                        definition,
+                        path: path.into(),
+                    },
+                );
+            }
+            let knowledge = match (left_knowledge, right_knowledge) {
+                (CandidateKnowledgeState::Open, _) | (_, CandidateKnowledgeState::Open) => {
+                    CandidateKnowledgeState::Open
+                }
+                (CandidateKnowledgeState::NoFlowYet, right) => right.clone(),
+                (left, CandidateKnowledgeState::NoFlowYet) => left.clone(),
+                (CandidateKnowledgeState::Closed(left), CandidateKnowledgeState::Closed(right)) => {
+                    let mut union = left.clone();
+                    for candidate in right {
+                        budget.record_union_attempt()?;
+                        union.insert(*candidate);
+                    }
+                    if union.len() > MAX_CANDIDATES_PER_SET {
+                        return Err(CallableMaterializationError::CandidateSetBudgetExceeded {
+                            budget: MAX_CANDIDATES_PER_SET,
+                        });
+                    }
+                    budget.record_memberships(union.len())?;
+                    CandidateKnowledgeState::Closed(union)
+                }
+            };
+            Ok(CandidateFlowTree::Callable {
+                protocol: *left_protocol,
+                knowledge,
+            })
+        }
+        (CandidateFlowTree::Product(left), CandidateFlowTree::Product(right))
+            if left.len() == right.len() =>
+        {
+            Ok(CandidateFlowTree::Product(
+                left.iter()
+                    .zip(right.iter())
+                    .map(|(left, right)| {
+                        join_candidate_flows(definition, path, left, right, budget)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into_boxed_slice(),
+            ))
+        }
+        (CandidateFlowTree::Sum(left), CandidateFlowTree::Sum(right))
+            if left.len() == right.len() =>
+        {
+            Ok(CandidateFlowTree::Sum(
+                left.iter()
+                    .zip(right.iter())
+                    .map(|(left, right)| {
+                        join_candidate_flows(definition, path, left, right, budget)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into_boxed_slice(),
+            ))
+        }
+        _ => Err(CallableMaterializationError::CandidateFlowShapeMismatch {
+            definition,
+            path: path.into(),
+        }),
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct CandidateOccurrenceState {
+    input: Option<CandidateFlowTree>,
+    output: Option<CandidateFlowTree>,
+}
+
+fn candidate_flow_counts(
+    flow: &CandidateFlowTree,
+) -> Result<(usize, usize), CallableMaterializationError> {
+    let mut coordinates = 0usize;
+    let mut memberships = 0usize;
+    let mut pending = vec![flow];
+    while let Some(flow) = pending.pop() {
+        coordinates = coordinates.checked_add(1).ok_or(
+            CallableMaterializationError::CandidateFlowCoordinateBudgetExceeded {
+                budget: MAX_CANDIDATE_FLOW_COORDINATES,
+            },
+        )?;
+        match flow {
+            CandidateFlowTree::Callable {
+                knowledge: CandidateKnowledgeState::Closed(candidates),
+                ..
+            } => {
+                memberships = memberships.checked_add(candidates.len()).ok_or(
+                    CallableMaterializationError::CandidateMembershipBudgetExceeded {
+                        budget: MAX_CANDIDATE_MEMBERSHIPS,
+                    },
+                )?;
+            }
+            CandidateFlowTree::Product(fields) | CandidateFlowTree::Sum(fields) => {
+                pending.extend(fields.iter());
+            }
+            CandidateFlowTree::NonCallable
+            | CandidateFlowTree::Callable {
+                knowledge: CandidateKnowledgeState::NoFlowYet | CandidateKnowledgeState::Open,
+                ..
+            } => {}
+        }
+    }
+    Ok((coordinates, memberships))
+}
+
+fn merge_candidate_slot(
+    definition: DefId,
+    path: &[u16],
+    slot: &mut Option<CandidateFlowTree>,
+    incoming: CandidateFlowTree,
+    budget: &mut CandidateFlowBudget,
+) -> Result<bool, CallableMaterializationError> {
+    if slot.is_none() {
+        let (coordinates, _) = candidate_flow_counts(&incoming)?;
+        budget.add_coordinates(coordinates)?;
+    }
+    let merged = match slot.as_ref() {
+        Some(existing) => join_candidate_flows(definition, path, existing, &incoming, budget)?,
+        None => incoming,
+    };
+    if slot.as_ref() == Some(&merged) {
+        return Ok(false);
+    }
+    let (_, memberships) = candidate_flow_counts(&merged)?;
+    budget.record_memberships(memberships)?;
+    *slot = Some(merged);
+    Ok(true)
+}
+
+fn assign_candidate_input(
+    states: &mut BTreeMap<Vec<u16>, CandidateOccurrenceState>,
+    pending: &mut VecDeque<Vec<u16>>,
+    budget: &mut CandidateFlowBudget,
+    definition: DefId,
+    node: MonoCatId,
+    child_path: Vec<u16>,
+    incoming: CandidateFlowTree,
+) -> Result<(), CallableMaterializationError> {
+    let child = states
+        .get_mut(&child_path)
+        .ok_or(CallableMaterializationError::MissingCanonicalNodeSite { definition, node })?;
+    if merge_candidate_slot(definition, &child_path, &mut child.input, incoming, budget)? {
+        pending.push_back(child_path);
+    }
+    Ok(())
+}
+
+fn candidate_target_flow(
+    module: &MonoCatModule,
+    node: MonoCatId,
+) -> Result<CandidateFlowTree, CallableMaterializationError> {
+    match module
+        .node_semantic_signatures
+        .get(node)
+        .and_then(Option::as_ref)
+    {
+        Some(signature) => CandidateFlowTree::from_object_open(module, signature.target),
+        None => Ok(CandidateFlowTree::NonCallable),
+    }
+}
+
+fn candidate_source_flow(
+    module: &MonoCatModule,
+    definition: DefId,
+    node: MonoCatId,
+) -> Result<CandidateFlowTree, CallableMaterializationError> {
+    if let Some(signature) = module
+        .node_semantic_signatures
+        .get(node)
+        .and_then(Option::as_ref)
+    {
+        return CandidateFlowTree::from_object_open(module, signature.source);
+    }
+    let protocol = definition_protocol(module, definition)?;
+    let domain = module
+        .callable_signatures
+        .semantic(protocol)
+        .map_err(|_| CallableMaterializationError::MissingProtocol(protocol))?
+        .domain;
+    CandidateFlowTree::from_object_open(module, domain)
+}
+
+fn append_occurrence(
+    path: &[u16],
+    ordinal: usize,
+) -> Result<Vec<u16>, CallableMaterializationError> {
+    let ordinal = u16::try_from(ordinal)
+        .map_err(|_| CallableMaterializationError::CanonicalLengthOverflow)?;
+    let mut child = path.to_vec();
+    child.push(ordinal);
+    Ok(child)
+}
+
+fn canonical_candidate_knowledge(
+    module: &MonoCatModule,
+    identities: &CanonicalIdentityPrepass,
+    definition: DefId,
+    path: &[u16],
+    expected_protocol: CallableEntrySignatureId,
+    flow: &CandidateFlowTree,
+) -> Result<CallableCandidateKnowledge, CallableMaterializationError> {
+    let CandidateFlowTree::Callable {
+        protocol,
+        knowledge,
+    } = flow
+    else {
+        return Err(CallableMaterializationError::CandidateFlowShapeMismatch {
+            definition,
+            path: path.into(),
+        });
+    };
+    if *protocol != expected_protocol {
+        return Err(
+            CallableMaterializationError::CandidateFlowProtocolMismatch {
+                definition,
+                path: path.into(),
+            },
+        );
+    }
+    match knowledge {
+        CandidateKnowledgeState::NoFlowYet => {
+            Err(CallableMaterializationError::CandidateFlowUnresolved {
+                definition,
+                path: path.into(),
+            })
+        }
+        CandidateKnowledgeState::Open => Ok(CallableCandidateKnowledge::Open),
+        CandidateKnowledgeState::Closed(candidates) => {
+            if candidates.is_empty() {
+                return Err(CallableMaterializationError::EmptyTraversalCandidateSet);
+            }
+            if candidates.len() > MAX_CANDIDATES_PER_SET {
+                return Err(CallableMaterializationError::CandidateSetBudgetExceeded {
+                    budget: MAX_CANDIDATES_PER_SET,
+                });
+            }
+            let mut ordered = candidates
+                .iter()
+                .map(|candidate| {
+                    if definition_protocol(module, *candidate)? != expected_protocol {
+                        return Err(CallableMaterializationError::IncompatibleClosedCandidate {
+                            candidate: *candidate,
+                            protocol: expected_protocol,
+                        });
+                    }
+                    let identity = identities
+                        .definition_identities
+                        .get(candidate)
+                        .ok_or(CallableMaterializationError::MissingDefinition(*candidate))?;
+                    Ok((identity, *candidate))
+                })
+                .collect::<Result<Vec<_>, CallableMaterializationError>>()?;
+            ordered.sort_by(|left, right| left.0.cmp(right.0));
+            let arms = ordered
+                .into_iter()
+                .enumerate()
+                .map(|(ordinal, (_, candidate))| {
+                    Ok(TraversalCandidateArm {
+                        ordinal: u32::try_from(ordinal)
+                            .map_err(|_| CallableMaterializationError::CanonicalLengthOverflow)?,
+                        definition: candidate,
+                    })
+                })
+                .collect::<Result<Vec<_>, CallableMaterializationError>>()?;
+            Ok(CallableCandidateKnowledge::Closed {
+                candidates: arms.into_boxed_slice(),
+            })
+        }
+    }
+}
+
+fn recover_traversal_candidates(
+    module: &MonoCatModule,
+    occurrence_paths: &BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>,
+    constructions: &PrimaryMap<CallableConstructionId, CallableConstruction>,
+    construction_by_site: &BTreeMap<(DefId, MonoCatId), CallableConstructionId>,
+    identities: &CanonicalIdentityPrepass,
+) -> Result<Vec<CallableTraversalInvocation>, CallableMaterializationError> {
+    let mut budget = CandidateFlowBudget::default();
+    let mut invocations = BTreeMap::<(DefId, Vec<u16>), CallableTraversalInvocation>::new();
+
+    for (definition, data) in module.definitions.iter() {
+        let mut node_by_path = BTreeMap::<Vec<u16>, MonoCatId>::new();
+        for ((owner, node), paths) in occurrence_paths {
+            if *owner != definition {
+                continue;
+            }
+            for path in paths {
+                budget.add_coordinate()?;
+                if node_by_path.insert(path.to_vec(), *node).is_some() {
+                    return Err(CallableMaterializationError::DuplicateTraversalInvocation);
+                }
+            }
+        }
+        let mut states = node_by_path
+            .keys()
+            .cloned()
+            .map(|path| (path, CandidateOccurrenceState::default()))
+            .collect::<BTreeMap<_, _>>();
+        let has_traversal = node_by_path.values().any(|node| {
+            matches!(
+                module.graph.nodes[*node],
+                MonoCatNode::CatPrimitive {
+                    primitive: crate::pcg::primitive::PrimitiveId::OptionMap
+                        | crate::pcg::primitive::PrimitiveId::VectorMap,
+                    ..
+                }
+            )
+        });
+        if !has_traversal {
+            continue;
+        }
+        let root_path = Vec::new();
+        let root_input = candidate_source_flow(module, definition, data.root)?;
+        let root = states.get_mut(&root_path).ok_or(
+            CallableMaterializationError::MissingCanonicalNodeSite {
+                definition,
+                node: data.root,
+            },
+        )?;
+        merge_candidate_slot(
+            definition,
+            &root_path,
+            &mut root.input,
+            root_input,
+            &mut budget,
+        )?;
+        let mut pending = VecDeque::from([root_path]);
+
+        while let Some(path) = pending.pop_front() {
+            budget.step()?;
+            let Some(node) = node_by_path.get(&path).copied() else {
+                return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex);
+            };
+            let Some(input) = states.get(&path).and_then(|state| state.input.clone()) else {
+                continue;
+            };
+
+            macro_rules! assign_input {
+                ($child_path:expr, $incoming:expr) => {
+                    assign_candidate_input(
+                        &mut states,
+                        &mut pending,
+                        &mut budget,
+                        definition,
+                        node,
+                        $child_path,
+                        $incoming,
+                    )?
+                };
+            }
+
+            let construction = construction_by_site
+                .get(&(definition, node))
+                .map(|id| &constructions[*id]);
+            let output = if let Some(construction) = construction {
+                Some(CandidateFlowTree::closed(
+                    construction.protocol,
+                    construction.helper_definition,
+                ))
+            } else {
+                match module
+                    .graph
+                    .nodes
+                    .get(node)
+                    .ok_or(CallableMaterializationError::MissingNode { definition, node })?
+                {
+                    MonoCatNode::CatIdentity => Some(input.clone()),
+                    MonoCatNode::CatCompose { .. } => {
+                        let inner_path = append_occurrence(&path, 1)?;
+                        assign_candidate_input(
+                            &mut states,
+                            &mut pending,
+                            &mut budget,
+                            definition,
+                            node,
+                            inner_path.clone(),
+                            input.clone(),
+                        )?;
+                        let inner_output = states
+                            .get(&inner_path)
+                            .and_then(|state| state.output.clone());
+                        if let Some(inner_output) = inner_output {
+                            let outer_path = append_occurrence(&path, 0)?;
+                            assign_candidate_input(
+                                &mut states,
+                                &mut pending,
+                                &mut budget,
+                                definition,
+                                node,
+                                outer_path.clone(),
+                                inner_output,
+                            )?;
+                            states
+                                .get(&outer_path)
+                                .and_then(|state| state.output.clone())
+                        } else {
+                            None
+                        }
+                    }
+                    MonoCatNode::CatFanout { .. } => {
+                        let left_path = append_occurrence(&path, 0)?;
+                        let right_path = append_occurrence(&path, 1)?;
+                        assign_input!(left_path.clone(), input.clone());
+                        assign_input!(right_path.clone(), input.clone());
+                        match (
+                            states
+                                .get(&left_path)
+                                .and_then(|state| state.output.clone()),
+                            states
+                                .get(&right_path)
+                                .and_then(|state| state.output.clone()),
+                        ) {
+                            (Some(left), Some(right)) => {
+                                Some(CandidateFlowTree::Product(Box::new([left, right])))
+                            }
+                            _ => None,
+                        }
+                    }
+                    MonoCatNode::CatFst => Some(
+                        input
+                            .fields()
+                            .and_then(|fields| fields.first())
+                            .cloned()
+                            .ok_or(CallableMaterializationError::CandidateFlowShapeMismatch {
+                                definition,
+                                path: path.clone().into_boxed_slice(),
+                            })?,
+                    ),
+                    MonoCatNode::CatSnd => Some(
+                        input
+                            .fields()
+                            .and_then(|fields| fields.get(1))
+                            .cloned()
+                            .ok_or(CallableMaterializationError::CandidateFlowShapeMismatch {
+                                definition,
+                                path: path.clone().into_boxed_slice(),
+                            })?,
+                    ),
+                    MonoCatNode::CatUnit => Some(CandidateFlowTree::NonCallable),
+                    MonoCatNode::CatInl | MonoCatNode::CatInr => {
+                        let mut target = candidate_target_flow(module, node)?;
+                        let CandidateFlowTree::Sum(fields) = &mut target else {
+                            return Err(CallableMaterializationError::CandidateFlowShapeMismatch {
+                                definition,
+                                path: path.clone().into_boxed_slice(),
+                            });
+                        };
+                        let selected =
+                            usize::from(matches!(module.graph.nodes[node], MonoCatNode::CatInr));
+                        let field = fields.get_mut(selected).ok_or(
+                            CallableMaterializationError::CandidateFlowShapeMismatch {
+                                definition,
+                                path: path.clone().into_boxed_slice(),
+                            },
+                        )?;
+                        *field = input.clone();
+                        Some(target)
+                    }
+                    MonoCatNode::CatCase { .. } => {
+                        let alternatives = match &input {
+                            CandidateFlowTree::Sum(fields) if fields.len() >= 2 => {
+                                [fields[0].clone(), fields[1].clone()]
+                            }
+                            _ => {
+                                return Err(
+                                    CallableMaterializationError::CandidateFlowShapeMismatch {
+                                        definition,
+                                        path: path.clone().into_boxed_slice(),
+                                    },
+                                );
+                            }
+                        };
+                        let left_path = append_occurrence(&path, 0)?;
+                        let right_path = append_occurrence(&path, 1)?;
+                        assign_input!(left_path.clone(), alternatives[0].clone());
+                        assign_input!(right_path.clone(), alternatives[1].clone());
+                        match (
+                            states
+                                .get(&left_path)
+                                .and_then(|state| state.output.clone()),
+                            states
+                                .get(&right_path)
+                                .and_then(|state| state.output.clone()),
+                        ) {
+                            (Some(left), Some(right)) => Some(join_candidate_flows(
+                                definition,
+                                &path,
+                                &left,
+                                &right,
+                                &mut budget,
+                            )?),
+                            _ => None,
+                        }
+                    }
+                    MonoCatNode::CatSelect { .. } | MonoCatNode::CatIf { .. } => {
+                        let cond_path = append_occurrence(&path, 0)?;
+                        let then_path = append_occurrence(&path, 1)?;
+                        let else_path = append_occurrence(&path, 2)?;
+                        assign_input!(cond_path, input.clone());
+                        assign_input!(then_path.clone(), input.clone());
+                        assign_input!(else_path.clone(), input.clone());
+                        match (
+                            states
+                                .get(&then_path)
+                                .and_then(|state| state.output.clone()),
+                            states
+                                .get(&else_path)
+                                .and_then(|state| state.output.clone()),
+                        ) {
+                            (Some(then_flow), Some(else_flow)) => Some(join_candidate_flows(
+                                definition,
+                                &path,
+                                &then_flow,
+                                &else_flow,
+                                &mut budget,
+                            )?),
+                            _ => None,
+                        }
+                    }
+                    MonoCatNode::CatPrimitive { primitive, .. }
+                        if matches!(
+                            primitive,
+                            crate::pcg::primitive::PrimitiveId::OptionMap
+                                | crate::pcg::primitive::PrimitiveId::VectorMap
+                        ) =>
+                    {
+                        let protocol = traversal_callable_protocol(module, definition, node)?;
+                        let source = input
+                            .fields()
+                            .and_then(|fields| fields.first())
+                            .cloned()
+                            .ok_or(
+                                CallableMaterializationError::MissingTraversalCallableInput {
+                                    definition,
+                                    node,
+                                },
+                            )?;
+                        let candidates = canonical_candidate_knowledge(
+                            module, identities, definition, &path, protocol, &source,
+                        )?;
+                        invocations.insert(
+                            (definition, path.clone()),
+                            CallableTraversalInvocation {
+                                owner_definition: definition,
+                                primitive_node: node,
+                                structural_occurrence: path.clone().into_boxed_slice(),
+                                callback_component_path: Box::new([0]),
+                                primitive: *primitive,
+                                callable_protocol: protocol,
+                                candidates,
+                            },
+                        );
+                        Some(candidate_target_flow(module, node)?)
+                    }
+                    MonoCatNode::CatPrimitive { .. } | MonoCatNode::CatConstant(_) => {
+                        Some(candidate_target_flow(module, node)?)
+                    }
+                    MonoCatNode::CatEvidenceOperation { .. } => {
+                        return Err(CallableMaterializationError::StaticEvidenceSurvived(node));
+                    }
+                    MonoCatNode::CatCurry { .. }
+                    | MonoCatNode::CatFix { .. }
+                    | MonoCatNode::CatUncurry { .. }
+                    | MonoCatNode::CatCurrentClosure => {
+                        return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex);
+                    }
+                    MonoCatNode::CatEval {
+                        closure: _,
+                        arguments,
+                    } => {
+                        let closure_path = append_occurrence(&path, 0)?;
+                        assign_input!(closure_path, input.clone());
+                        for (index, _) in arguments.iter().enumerate() {
+                            assign_input!(append_occurrence(&path, index + 1)?, input.clone());
+                        }
+                        Some(candidate_target_flow(module, node)?)
+                    }
+                    MonoCatNode::CatApplyStatic { .. } => {
+                        assign_input!(append_occurrence(&path, 0)?, input.clone());
+                        Some(candidate_target_flow(module, node)?)
+                    }
+                    MonoCatNode::CatTailRec { .. } => Some(candidate_target_flow(module, node)?),
+                    MonoCatNode::CatIterate {
+                        capture_components, ..
+                    } => {
+                        let step_input = match &input {
+                            CandidateFlowTree::Product(fields) => CandidateFlowTree::Product(
+                                fields
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(index, field)| {
+                                        if index < usize::from(*capture_components) {
+                                            field.clone()
+                                        } else {
+                                            field.open_callable_leaves()
+                                        }
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .into_boxed_slice(),
+                            ),
+                            other => other.open_callable_leaves(),
+                        };
+                        assign_input!(append_occurrence(&path, 0)?, step_input);
+                        Some(candidate_target_flow(module, node)?)
+                    }
+                    MonoCatNode::CatCaptureAccess { capture_index, .. } => {
+                        let env_path = append_occurrence(&path, 0)?;
+                        assign_input!(env_path.clone(), input.clone());
+                        states
+                            .get(&env_path)
+                            .and_then(|state| state.output.as_ref())
+                            .and_then(CandidateFlowTree::fields)
+                            .and_then(|fields| fields.get(*capture_index))
+                            .cloned()
+                    }
+                    MonoCatNode::Drop { cascade, .. } => {
+                        assign_input!(append_occurrence(&path, 0)?, input.clone());
+                        if cascade.is_some() {
+                            assign_input!(append_occurrence(&path, 1)?, input.clone());
+                        }
+                        Some(candidate_target_flow(module, node)?)
+                    }
+                    MonoCatNode::RcInc { cascade, .. } => {
+                        let value_path = append_occurrence(&path, 0)?;
+                        assign_input!(value_path.clone(), input.clone());
+                        if cascade.is_some() {
+                            assign_input!(append_occurrence(&path, 1)?, input.clone());
+                        }
+                        states
+                            .get(&value_path)
+                            .and_then(|state| state.output.clone())
+                    }
+                    MonoCatNode::Metadata { .. } => {
+                        let target_path = append_occurrence(&path, 0)?;
+                        assign_input!(target_path.clone(), input.clone());
+                        states
+                            .get(&target_path)
+                            .and_then(|state| state.output.clone())
+                    }
+                }
+            };
+
+            if let Some(output) = output {
+                let state = states
+                    .get_mut(&path)
+                    .ok_or(CallableMaterializationError::InconsistentDerivedTopologyIndex)?;
+                if merge_candidate_slot(definition, &path, &mut state.output, output, &mut budget)?
+                {
+                    if !path.is_empty() {
+                        pending.push_back(path[..path.len() - 1].to_vec());
+                    }
+                }
+            }
+        }
+    }
+
+    let mut invocations = invocations.into_values().collect::<Vec<_>>();
+    invocations.sort_by(|left, right| {
+        (
+            left.owner_definition,
+            left.structural_occurrence.as_ref(),
+            left.callback_component_path.as_ref(),
+        )
+            .cmp(&(
+                right.owner_definition,
+                right.structural_occurrence.as_ref(),
+                right.callback_component_path.as_ref(),
+            ))
+    });
+    let candidate_edges = invocations
+        .iter()
+        .map(|invocation| match &invocation.candidates {
+            CallableCandidateKnowledge::Closed { candidates } => candidates.len(),
+            CallableCandidateKnowledge::Open => 0,
+        })
+        .sum::<usize>();
+    if candidate_edges > MAX_CANDIDATE_EDGES {
+        return Err(CallableMaterializationError::CandidateEdgeBudgetExceeded {
+            budget: MAX_CANDIDATE_EDGES,
+        });
+    }
+    Ok(invocations)
 }
 
 impl SemanticFlowTree {
@@ -1509,6 +2541,7 @@ fn validate_derived_indexes(
     call_by_site: &BTreeMap<(DefId, MonoCatId), CallableCallSiteId>,
     iteration_by_site: &BTreeMap<(DefId, MonoCatId), CallableIterationId>,
     occurrence_paths: &BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>,
+    identities: &CanonicalIdentityPrepass,
 ) -> Result<(), CallableMaterializationError> {
     let require_protocol = |protocol: CallableEntrySignatureId| {
         protocols
@@ -1624,15 +2657,60 @@ fn validate_derived_indexes(
         {
             return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex);
         }
-        if let Some(candidates) = &invocation.closed_candidates {
-            for candidate in candidates {
-                if definition_protocol(module, *candidate)? != invocation.callable_protocol {
+        if invocation.callback_component_path.as_ref() != [0] {
+            return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex);
+        }
+        if let CallableCandidateKnowledge::Closed { candidates } = &invocation.candidates {
+            if candidates.is_empty() {
+                return Err(CallableMaterializationError::EmptyTraversalCandidateSet);
+            }
+            for (ordinal, candidate) in candidates.iter().enumerate() {
+                if candidate.ordinal
+                    != u32::try_from(ordinal)
+                        .map_err(|_| CallableMaterializationError::CanonicalLengthOverflow)?
+                {
+                    return Err(CallableMaterializationError::NonCanonicalClosedCandidates);
+                }
+                if definition_protocol(module, candidate.definition)?
+                    != invocation.callable_protocol
+                {
                     return Err(CallableMaterializationError::IncompatibleClosedCandidate {
-                        candidate: *candidate,
+                        candidate: candidate.definition,
                         protocol: invocation.callable_protocol,
                     });
                 }
             }
+        }
+    }
+
+    let independently_reconstructed_traversals = recover_traversal_candidates(
+        module,
+        occurrence_paths,
+        constructions,
+        construction_by_site,
+        identities,
+    )?;
+    if independently_reconstructed_traversals != traversal_invocations {
+        return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex);
+    }
+
+    let (independently_reconstructed_sccs, independently_reconstructed_scc_by_definition) =
+        build_sccs(module, calls, &independently_reconstructed_traversals)?;
+    if independently_reconstructed_sccs.len() != sccs.len()
+        || independently_reconstructed_sccs
+            .values()
+            .zip(sccs.values())
+            .any(|(left, right)| left != right)
+    {
+        return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex);
+    }
+    for definition in module.definitions.keys() {
+        if independently_reconstructed_scc_by_definition
+            .get(definition)
+            .and_then(|entry| *entry)
+            != scc_by_definition.get(definition).and_then(|entry| *entry)
+        {
+            return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex);
         }
     }
 
@@ -1671,6 +2749,11 @@ fn build_sccs(
     CallableMaterializationError,
 > {
     let definitions = module.definitions.keys().collect::<Vec<_>>();
+    if definitions.len() > MAX_SCC_VERTICES {
+        return Err(CallableMaterializationError::SccVertexBudgetExceeded {
+            budget: MAX_SCC_VERTICES,
+        });
+    }
     let mut adjacency = BTreeMap::<DefId, BTreeSet<DefId>>::new();
     for definition in &definitions {
         adjacency.entry(*definition).or_default();
@@ -1696,35 +2779,57 @@ fn build_sccs(
         }
     }
     for invocation in traversal_invocations {
-        for target in invocation.closed_candidates.iter().flatten() {
-            require_definition(module, *target)?;
-            adjacency
-                .entry(invocation.owner_definition)
-                .or_default()
-                .insert(*target);
+        if let CallableCandidateKnowledge::Closed { candidates } = &invocation.candidates {
+            for candidate in candidates {
+                require_definition(module, candidate.definition)?;
+                adjacency
+                    .entry(invocation.owner_definition)
+                    .or_default()
+                    .insert(candidate.definition);
+            }
         }
     }
 
-    fn dfs(
-        node: DefId,
-        graph: &BTreeMap<DefId, BTreeSet<DefId>>,
-        seen: &mut BTreeSet<DefId>,
-        order: &mut Vec<DefId>,
-    ) {
-        if !seen.insert(node) {
-            return;
-        }
-        if let Some(targets) = graph.get(&node) {
-            for target in targets {
-                dfs(*target, graph, seen, order);
-            }
-        }
-        order.push(node);
+    let edge_count = adjacency.values().map(BTreeSet::len).sum::<usize>();
+    if edge_count > MAX_SCC_EDGES {
+        return Err(CallableMaterializationError::SccEdgeBudgetExceeded {
+            budget: MAX_SCC_EDGES,
+        });
     }
     let mut order = Vec::new();
     let mut seen = BTreeSet::new();
+    let mut work_steps = 0usize;
     for definition in &definitions {
-        dfs(*definition, &adjacency, &mut seen, &mut order);
+        let mut pending = vec![(*definition, false)];
+        while let Some((node, expanded)) = pending.pop() {
+            work_steps = work_steps.checked_add(1).ok_or(
+                CallableMaterializationError::CallableTraversalWorkBudgetExceeded {
+                    budget: MAX_OCCURRENCE_SCC_WORK_STEPS,
+                },
+            )?;
+            if work_steps > MAX_OCCURRENCE_SCC_WORK_STEPS {
+                return Err(
+                    CallableMaterializationError::CallableTraversalWorkBudgetExceeded {
+                        budget: MAX_OCCURRENCE_SCC_WORK_STEPS,
+                    },
+                );
+            }
+            if expanded {
+                order.push(node);
+                continue;
+            }
+            if !seen.insert(node) {
+                continue;
+            }
+            pending.push((node, true));
+            if let Some(targets) = adjacency.get(&node) {
+                for target in targets.iter().rev() {
+                    if !seen.contains(target) {
+                        pending.push((*target, false));
+                    }
+                }
+            }
+        }
     }
     let mut reverse = BTreeMap::<DefId, BTreeSet<DefId>>::new();
     for definition in &definitions {
@@ -1744,6 +2849,18 @@ fn build_sccs(
         let mut component = Vec::new();
         let mut pending = vec![seed];
         while let Some(node) = pending.pop() {
+            work_steps = work_steps.checked_add(1).ok_or(
+                CallableMaterializationError::CallableTraversalWorkBudgetExceeded {
+                    budget: MAX_OCCURRENCE_SCC_WORK_STEPS,
+                },
+            )?;
+            if work_steps > MAX_OCCURRENCE_SCC_WORK_STEPS {
+                return Err(
+                    CallableMaterializationError::CallableTraversalWorkBudgetExceeded {
+                        budget: MAX_OCCURRENCE_SCC_WORK_STEPS,
+                    },
+                );
+            }
             if !assigned.insert(node) {
                 continue;
             }
@@ -1775,7 +2892,7 @@ fn build_sccs(
                     }
                 )
         }) || traversal_invocations.iter().any(|invocation| {
-            members.contains(&invocation.owner_definition) && invocation.closed_candidates.is_none()
+            members.contains(&invocation.owner_definition) && invocation.candidates.is_open()
         }) {
             CallTopologyCompleteness::ContainsOpenIndirect
         } else {
@@ -1799,6 +2916,301 @@ struct EncodedCallableTopology {
     protocol_identities: BTreeMap<CallableEntrySignatureId, Vec<u8>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CanonicalIdentityPrepass {
+    definition_identities: BTreeMap<DefId, Vec<u8>>,
+    protocol_identities: BTreeMap<CallableEntrySignatureId, Vec<u8>>,
+}
+
+fn canonical_write_len(
+    bytes: &mut Vec<u8>,
+    value: usize,
+) -> Result<(), CallableMaterializationError> {
+    let value =
+        u32::try_from(value).map_err(|_| CallableMaterializationError::CanonicalLengthOverflow)?;
+    bytes.extend_from_slice(&value.to_le_bytes());
+    Ok(())
+}
+
+fn canonical_write_bytes(
+    bytes: &mut Vec<u8>,
+    value: &[u8],
+) -> Result<(), CallableMaterializationError> {
+    canonical_write_len(bytes, value.len())?;
+    bytes.extend_from_slice(value);
+    Ok(())
+}
+
+fn ownership_tag(value: crate::pcg::callable_signature::OwnershipConvention) -> u8 {
+    match value {
+        crate::pcg::callable_signature::OwnershipConvention::Trivial => 0x01,
+        crate::pcg::callable_signature::OwnershipConvention::Borrowed => 0x02,
+        crate::pcg::callable_signature::OwnershipConvention::Consumed => 0x03,
+        crate::pcg::callable_signature::OwnershipConvention::Produced => 0x04,
+    }
+}
+
+fn encode_protocol_identity(
+    module: &MonoCatModule,
+    protocol: CallableEntrySignatureId,
+    protocol_stack: &mut Vec<CallableEntrySignatureId>,
+    object_stack: &mut Vec<crate::pcg::ids::SemanticObjectId>,
+) -> Result<Vec<u8>, CallableMaterializationError> {
+    if let Some(position) = protocol_stack.iter().position(|entry| *entry == protocol) {
+        let mut bytes = vec![0xff];
+        canonical_write_len(&mut bytes, position)?;
+        return Ok(bytes);
+    }
+    protocol_stack.push(protocol);
+    let semantic = module
+        .callable_signatures
+        .semantic(protocol)
+        .map_err(|_| CallableMaterializationError::MissingProtocol(protocol))?;
+    let mut bytes = vec![0x10];
+    bytes.push(ownership_tag(semantic.parameter_ownership));
+    bytes.push(ownership_tag(semantic.result_ownership));
+    match module.callable_signatures.effects.get(semantic.effects) {
+        Some(crate::pcg::callable_signature::EffectSignature::Pure) => bytes.push(0),
+        None => return Err(CallableMaterializationError::MissingProtocol(protocol)),
+    }
+    let domain = encode_object_identity(module, semantic.domain, protocol_stack, object_stack)?;
+    let codomain = encode_object_identity(module, semantic.codomain, protocol_stack, object_stack)?;
+    canonical_write_bytes(&mut bytes, &domain)?;
+    canonical_write_bytes(&mut bytes, &codomain)?;
+    protocol_stack.pop();
+    Ok(bytes)
+}
+
+fn encode_object_identity(
+    module: &MonoCatModule,
+    object: crate::pcg::ids::SemanticObjectId,
+    protocol_stack: &mut Vec<CallableEntrySignatureId>,
+    object_stack: &mut Vec<crate::pcg::ids::SemanticObjectId>,
+) -> Result<Vec<u8>, CallableMaterializationError> {
+    if let Some(position) = object_stack.iter().position(|entry| *entry == object) {
+        let mut bytes = vec![0xfe];
+        canonical_write_len(&mut bytes, position)?;
+        return Ok(bytes);
+    }
+    object_stack.push(object);
+    let mut bytes = Vec::new();
+    match module.callable_signatures.objects.get(object) {
+        Some(SemanticObject::Unit) => bytes.push(0),
+        Some(SemanticObject::I64) => bytes.push(1),
+        Some(SemanticObject::Bool) => bytes.push(2),
+        Some(SemanticObject::Callable(protocol)) => {
+            bytes.push(3);
+            let encoded =
+                encode_protocol_identity(module, *protocol, protocol_stack, object_stack)?;
+            canonical_write_bytes(&mut bytes, &encoded)?;
+        }
+        Some(SemanticObject::Product(fields)) | Some(SemanticObject::Sum(fields)) => {
+            bytes.push(
+                if matches!(
+                    module.callable_signatures.objects.get(object),
+                    Some(SemanticObject::Product(_))
+                ) {
+                    4
+                } else {
+                    5
+                },
+            );
+            canonical_write_len(&mut bytes, fields.len())?;
+            for field in fields {
+                let encoded = encode_object_identity(module, *field, protocol_stack, object_stack)?;
+                canonical_write_bytes(&mut bytes, &encoded)?;
+            }
+        }
+        None => return Err(CallableMaterializationError::MissingSemanticObject(object)),
+    }
+    object_stack.pop();
+    Ok(bytes)
+}
+
+fn derive_canonical_identities(
+    module: &MonoCatModule,
+    protocols: &SecondaryMap<CallableEntrySignatureId, Option<CallableProtocolRequirement>>,
+    constructions: &PrimaryMap<CallableConstructionId, CallableConstruction>,
+    occurrence_paths: &BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>,
+) -> Result<CanonicalIdentityPrepass, CallableMaterializationError> {
+    let mut protocol_identities = BTreeMap::new();
+    for (protocol, requirement) in protocols.iter() {
+        let Some(requirement) = requirement else {
+            continue;
+        };
+        let mut key = encode_protocol_identity(module, protocol, &mut Vec::new(), &mut Vec::new())?;
+        key.extend_from_slice(&[
+            match requirement.invocation_multiplicity {
+                InvocationMultiplicity::AtMostOnce => 0x01,
+                InvocationMultiplicity::Multiple => 0x02,
+            },
+            match requirement.environment_consumption {
+                EnvironmentConsumption::Borrowed => 0x01,
+                EnvironmentConsumption::Consumed => 0x02,
+            },
+            match requirement.capture_lifetime_class {
+                CaptureLifetimeClass::NoCaptures => 0x01,
+                CaptureLifetimeClass::CapturedEnvironment => 0x02,
+                CaptureLifetimeClass::Static => 0x03,
+            },
+            match requirement.escape_policy {
+                CallableEscapePolicy::CallBound => 0x01,
+                CallableEscapePolicy::MayEscape => 0x02,
+            },
+            requirement.required_duplicable as u8,
+            requirement.required_discardable as u8,
+        ]);
+        canonical_write_len(&mut key, requirement.capture_mode_requirements.len())?;
+        for mode in &requirement.capture_mode_requirements {
+            key.push(match mode {
+                CaptureModeRequirement::ByValue => 0x01,
+                CaptureModeRequirement::Borrowed => 0x02,
+            });
+        }
+        protocol_identities.insert(protocol, key);
+    }
+
+    let definition_kind_tag = |kind: DefinitionKind| match kind {
+        DefinitionKind::Function => 0x01,
+        DefinitionKind::Closure => 0x02,
+        DefinitionKind::GlobalInitializer => 0x03,
+    };
+    let construction_kind_tag = |kind: CallableConstructionKind| match kind {
+        CallableConstructionKind::Curry => 0x01,
+        CallableConstructionKind::Uncurry => 0x02,
+        CallableConstructionKind::Fix => 0x03,
+        CallableConstructionKind::CurrentClosure => 0x04,
+        CallableConstructionKind::StaticDefinitionReference => 0x05,
+    };
+    let mut origins = BTreeMap::<DefId, Vec<&CallableConstruction>>::new();
+    for construction in constructions.values() {
+        if construction.kind != CallableConstructionKind::CurrentClosure {
+            origins
+                .entry(construction.helper_definition)
+                .or_default()
+                .push(construction);
+        }
+    }
+
+    let mut definition_identities = BTreeMap::new();
+    for (definition, data) in module.definitions.iter() {
+        if data.kind == DefinitionKind::Closure {
+            continue;
+        }
+        let mut key = b"LOOM\0CALLABLE_SOURCE_DEFINITION\0V2".to_vec();
+        canonical_write_bytes(&mut key, data.name.as_bytes())?;
+        key.push(definition_kind_tag(data.kind));
+        key.extend_from_slice(&data.user_parameter_count.to_le_bytes());
+        match &data.provenance {
+            crate::pcg::arena::SourceAnchor::Exact(span) => {
+                key.push(0x01);
+                let file = span
+                    .file
+                    .as_ref()
+                    .map(|path| path.to_string_lossy())
+                    .unwrap_or_default();
+                canonical_write_bytes(&mut key, file.as_bytes())?;
+                key.extend_from_slice(&(span.start.offset as u64).to_le_bytes());
+                key.extend_from_slice(&(span.end.offset as u64).to_le_bytes());
+            }
+            crate::pcg::arena::SourceAnchor::Derived { old_id, rule } => {
+                key.push(0x02);
+                let _diagnostic_only_arena_id = old_id;
+                canonical_write_bytes(&mut key, rule.as_bytes())?;
+            }
+            crate::pcg::arena::SourceAnchor::Synthetic => key.push(0x03),
+            crate::pcg::arena::SourceAnchor::Unknown => key.push(0x04),
+        }
+        definition_identities.insert(definition, key);
+    }
+
+    let mut unresolved = module
+        .definitions
+        .iter()
+        .filter_map(|(definition, data)| {
+            (data.kind == DefinitionKind::Closure).then_some(definition)
+        })
+        .collect::<BTreeSet<_>>();
+    while !unresolved.is_empty() {
+        let mut resolved_this_round = Vec::new();
+        for definition in unresolved.iter().copied() {
+            let Some(construction_origins) = origins.get(&definition) else {
+                continue;
+            };
+            if construction_origins
+                .iter()
+                .any(|origin| !definition_identities.contains_key(&origin.owner_definition))
+            {
+                continue;
+            }
+            let data = &module.definitions[definition];
+            let mut origin_records = Vec::new();
+            for origin in construction_origins {
+                let mut record = Vec::new();
+                canonical_write_bytes(
+                    &mut record,
+                    &definition_identities[&origin.owner_definition],
+                )?;
+                let path = occurrence_paths
+                    .get(&(origin.owner_definition, origin.value_node))
+                    .and_then(|paths| paths.first())
+                    .ok_or(CallableMaterializationError::MissingCanonicalNodeSite {
+                        definition: origin.owner_definition,
+                        node: origin.value_node,
+                    })?;
+                canonical_write_len(&mut record, path.len())?;
+                for edge in path {
+                    record.extend_from_slice(&edge.to_le_bytes());
+                }
+                record.push(construction_kind_tag(origin.kind));
+                origin_records.push(record);
+            }
+            origin_records.sort();
+            let mut key = b"LOOM\0CALLABLE_GENERATED_DEFINITION\0V2".to_vec();
+            key.push(definition_kind_tag(data.kind));
+            key.extend_from_slice(&data.user_parameter_count.to_le_bytes());
+            canonical_write_len(&mut key, origin_records.len())?;
+            for origin in origin_records {
+                canonical_write_bytes(&mut key, &origin)?;
+            }
+            if let Some(protocol) = module
+                .callable_signatures
+                .by_definition
+                .get(definition)
+                .and_then(|entry| *entry)
+            {
+                key.push(0x01);
+                canonical_write_bytes(&mut key, &protocol_identities[&protocol])?;
+            } else {
+                key.push(0x00);
+            }
+            definition_identities.insert(definition, key);
+            resolved_this_round.push(definition);
+        }
+        if resolved_this_round.is_empty() {
+            return Err(
+                CallableMaterializationError::MissingGeneratedDefinitionOrigin {
+                    definitions: unresolved.into_iter().collect(),
+                },
+            );
+        }
+        for definition in resolved_this_round {
+            unresolved.remove(&definition);
+        }
+    }
+
+    let mut unique = BTreeSet::new();
+    for key in definition_identities.values() {
+        if !unique.insert(key.clone()) {
+            return Err(CallableMaterializationError::DuplicateDefinitionCanonicalIdentity);
+        }
+    }
+    Ok(CanonicalIdentityPrepass {
+        definition_identities,
+        protocol_identities,
+    })
+}
+
 fn encode_topology(
     module: &MonoCatModule,
     reachable: &[(DefId, Vec<MonoCatId>)],
@@ -1810,6 +3222,7 @@ fn encode_topology(
     values: &[CallableValueSite],
     sccs: &PrimaryMap<CallableRecursionSccId, CallableRecursionScc>,
     occurrence_paths: &BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>,
+    identity_prepass: &CanonicalIdentityPrepass,
 ) -> Result<EncodedCallableTopology, CallableMaterializationError> {
     fn write_len(bytes: &mut Vec<u8>, value: usize) -> Result<(), CallableMaterializationError> {
         let value = u32::try_from(value)
@@ -1947,28 +3360,30 @@ fn encode_topology(
     fn collect_identity_paths(
         module: &MonoCatModule,
         definition: DefId,
-        node: MonoCatId,
-        path: &mut Vec<u16>,
+        root: MonoCatId,
         paths: &mut BTreeMap<(DefId, MonoCatId), Vec<u16>>,
     ) -> Result<(), CallableMaterializationError> {
-        if paths.contains_key(&(definition, node)) {
-            return Ok(());
-        }
-        let value = module
-            .graph
-            .nodes
-            .get(node)
-            .ok_or(CallableMaterializationError::MissingNode { definition, node })?;
-        paths.insert((definition, node), path.clone());
-        let mut children = Vec::new();
-        value.visit_children(|child| children.push(child));
-        for (index, child) in children.into_iter().enumerate() {
-            path.push(
-                u16::try_from(index)
-                    .map_err(|_| CallableMaterializationError::CanonicalLengthOverflow)?,
-            );
-            collect_identity_paths(module, definition, child, path, paths)?;
-            path.pop();
+        let mut pending = vec![(root, Vec::<u16>::new())];
+        while let Some((node, path)) = pending.pop() {
+            if paths.contains_key(&(definition, node)) {
+                continue;
+            }
+            let value = module
+                .graph
+                .nodes
+                .get(node)
+                .ok_or(CallableMaterializationError::MissingNode { definition, node })?;
+            paths.insert((definition, node), path.clone());
+            let mut children = Vec::new();
+            value.visit_children(|child| children.push(child));
+            for (index, child) in children.into_iter().enumerate().rev() {
+                let mut child_path = path.clone();
+                child_path.push(
+                    u16::try_from(index)
+                        .map_err(|_| CallableMaterializationError::CanonicalLengthOverflow)?,
+                );
+                pending.push((child, child_path));
+            }
         }
         Ok(())
     }
@@ -1979,7 +3394,6 @@ fn encode_topology(
             module,
             definition,
             module.definitions[definition].root,
-            &mut Vec::new(),
             &mut identity_paths,
         )?;
     }
@@ -2115,31 +3529,41 @@ fn encode_topology(
             return Err(CallableMaterializationError::DuplicateDefinitionCanonicalIdentity);
         }
     }
+    if definition_keys != identity_prepass.definition_identities
+        || protocol_keys != identity_prepass.protocol_identities
+    {
+        return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex);
+    }
+    let definition_keys = identity_prepass.definition_identities.clone();
+    let protocol_keys = identity_prepass.protocol_identities.clone();
 
     fn collect_paths(
         module: &MonoCatModule,
         definition: DefId,
-        node: MonoCatId,
-        path: &mut Vec<u16>,
+        root: MonoCatId,
         paths: &mut BTreeMap<(DefId, MonoCatId), Vec<u16>>,
     ) -> Result<(), CallableMaterializationError> {
-        if paths.contains_key(&(definition, node)) {
-            return Ok(());
-        }
-        let value = module
-            .graph
-            .nodes
-            .get(node)
-            .ok_or(CallableMaterializationError::MissingNode { definition, node })?;
-        paths.insert((definition, node), path.clone());
-        let mut children = Vec::new();
-        value.visit_children(|child| children.push(child));
-        for (index, child) in children.into_iter().enumerate() {
-            let index = u16::try_from(index)
-                .map_err(|_| CallableMaterializationError::CanonicalLengthOverflow)?;
-            path.push(index);
-            collect_paths(module, definition, child, path, paths)?;
-            path.pop();
+        let mut pending = vec![(root, Vec::<u16>::new())];
+        while let Some((node, path)) = pending.pop() {
+            if paths.contains_key(&(definition, node)) {
+                continue;
+            }
+            let value = module
+                .graph
+                .nodes
+                .get(node)
+                .ok_or(CallableMaterializationError::MissingNode { definition, node })?;
+            paths.insert((definition, node), path.clone());
+            let mut children = Vec::new();
+            value.visit_children(|child| children.push(child));
+            for (index, child) in children.into_iter().enumerate().rev() {
+                let mut child_path = path.clone();
+                child_path.push(
+                    u16::try_from(index)
+                        .map_err(|_| CallableMaterializationError::CanonicalLengthOverflow)?,
+                );
+                pending.push((child, child_path));
+            }
         }
         Ok(())
     }
@@ -2149,7 +3573,6 @@ fn encode_topology(
             module,
             *definition,
             module.definitions[*definition].root,
-            &mut Vec::new(),
             &mut node_paths,
         )?;
     }
@@ -2166,7 +3589,7 @@ fn encode_topology(
         Ok::<(), CallableMaterializationError>(())
     };
 
-    let mut bytes = b"LOOM\0CALLABLE_TOPOLOGY\0V3".to_vec();
+    let mut bytes = CALLABLE_TOPOLOGY_V4_HEADER.to_vec();
     let mut protocol_records = protocols
         .iter()
         .filter_map(|(protocol, requirement)| {
@@ -2295,25 +3718,42 @@ fn encode_topology(
         let mut record = Vec::new();
         write_bytes(&mut record, &definition_keys[&invocation.owner_definition])?;
         write_path(&mut record, &invocation.structural_occurrence)?;
+        write_path(&mut record, &invocation.callback_component_path)?;
         record.push(match invocation.primitive {
             crate::pcg::primitive::PrimitiveId::OptionMap => 0x01,
             crate::pcg::primitive::PrimitiveId::VectorMap => 0x02,
             _ => return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex),
         });
         write_bytes(&mut record, &protocol_keys[&invocation.callable_protocol])?;
-        match &invocation.closed_candidates {
-            None => record.push(0x00),
-            Some(candidates) => {
+        match &invocation.candidates {
+            CallableCandidateKnowledge::Open => record.push(0x00),
+            CallableCandidateKnowledge::Closed { candidates } => {
+                if candidates.is_empty() {
+                    return Err(CallableMaterializationError::EmptyTraversalCandidateSet);
+                }
                 record.push(0x01);
                 let candidate_keys = candidates
                     .iter()
-                    .map(|candidate| definition_keys[candidate].clone())
+                    .map(|candidate| {
+                        (
+                            candidate.ordinal,
+                            definition_keys[&candidate.definition].clone(),
+                        )
+                    })
                     .collect::<Vec<_>>();
-                if candidate_keys.windows(2).any(|pair| pair[0] >= pair[1]) {
+                if candidate_keys
+                    .iter()
+                    .enumerate()
+                    .any(|(ordinal, candidate)| {
+                        candidate.0 != u32::try_from(ordinal).unwrap_or(u32::MAX)
+                    })
+                    || candidate_keys.windows(2).any(|pair| pair[0].1 >= pair[1].1)
+                {
                     return Err(CallableMaterializationError::NonCanonicalClosedCandidates);
                 }
                 write_len(&mut record, candidate_keys.len())?;
-                for candidate in candidate_keys {
+                for (ordinal, candidate) in candidate_keys {
+                    record.extend_from_slice(&ordinal.to_le_bytes());
                     write_bytes(&mut record, &candidate)?;
                 }
             }
@@ -2408,6 +3848,13 @@ fn encode_topology(
     for record in scc_records {
         write_bytes(&mut bytes, &record)?;
     }
+    if bytes.len() > MAX_CANONICAL_TOPOLOGY_BYTES {
+        return Err(
+            CallableMaterializationError::CanonicalTopologyBudgetExceeded {
+                budget: MAX_CANONICAL_TOPOLOGY_BYTES,
+            },
+        );
+    }
     Ok(EncodedCallableTopology {
         canonical_bytes: bytes,
         definition_identities: definition_keys,
@@ -2492,6 +3939,30 @@ mod tests {
         module.node_semantic_signatures[node] = Some(SemanticMorphismSignature { source, target });
     }
 
+    fn annotate_traversal(
+        module: &mut MonoCatModule,
+        node: MonoCatId,
+        protocol: CallableEntrySignatureId,
+        value_object: SemanticObjectId,
+    ) -> SemanticObjectId {
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(protocol));
+        let source = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec::smallvec![
+                callable_object,
+                value_object,
+            ]));
+        module.node_semantic_signatures[node] = Some(SemanticMorphismSignature {
+            source,
+            target: value_object,
+        });
+        source
+    }
+
     fn authorize_local_captures(module: &mut MonoCatModule, site: MonoCatId, binders: &[BoundId]) {
         for (ordinal, binder) in binders.iter().copied().enumerate() {
             module.capture_source_authorities.insert(
@@ -2539,6 +4010,254 @@ mod tests {
         assert_eq!(callee, expected_callee);
         declare_shared_i64_protocol(&mut module, &[caller, callee]);
         module
+    }
+
+    fn closed_traversal_fixture(
+        primitive: crate::pcg::primitive::PrimitiveId,
+        callback_calls_owner: bool,
+    ) -> (MonoCatModule, DefId, DefId, CallableEntrySignatureId) {
+        closed_traversal_fixture_with_noise(primitive, callback_calls_owner, 0)
+    }
+
+    fn closed_traversal_fixture_with_noise(
+        primitive: crate::pcg::primitive::PrimitiveId,
+        callback_calls_owner: bool,
+        noise_nodes: usize,
+    ) -> (MonoCatModule, DefId, DefId, CallableEntrySignatureId) {
+        let mut graph = MonoCatGraph::new();
+        for _ in 0..noise_nodes {
+            graph.add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
+        }
+        let helper_argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let helper_root = if callback_calls_owner {
+            graph.add_node(
+                MonoCatNode::CatApplyStatic {
+                    callee: DefId::new(1),
+                    args: helper_argument,
+                },
+                SourceAnchor::Synthetic,
+            )
+        } else {
+            helper_argument
+        };
+        let callback = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec::smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let traversal_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: callback,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: traversal_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "traversal.closed.helper",
+            DefinitionKind::Closure,
+            helper_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "traversal.closed.owner",
+            DefinitionKind::Function,
+            root,
+        );
+        let (protocol, i64_object) = declare_shared_i64_protocol(&mut module, &[helper, owner]);
+        annotate_callable(&mut module, callback, protocol, i64_object);
+        annotate_traversal(&mut module, traversal, protocol, i64_object);
+        (module, owner, helper, protocol)
+    }
+
+    fn multi_candidate_traversal_fixture(
+        duplicate: bool,
+        first_calls_owner: bool,
+    ) -> (MonoCatModule, DefId, [DefId; 2], CallableEntrySignatureId) {
+        let mut graph = MonoCatGraph::new();
+        let first_argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let first_root = if first_calls_owner {
+            graph.add_node(
+                MonoCatNode::CatApplyStatic {
+                    callee: DefId::new(2),
+                    args: first_argument,
+                },
+                SourceAnchor::Synthetic,
+            )
+        } else {
+            first_argument
+        };
+        let second_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let first_callback = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(if duplicate { 0 } else { 1 }),
+                captures: smallvec::smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let second_callback = if duplicate {
+            first_callback
+        } else {
+            graph.add_node(
+                MonoCatNode::CatCurry {
+                    func: DefId::new(0),
+                    captures: smallvec::smallvec![],
+                },
+                SourceAnchor::Synthetic,
+            )
+        };
+        let condition = if duplicate {
+            graph.add_node(
+                MonoCatNode::CatCurry {
+                    func: DefId::new(1),
+                    captures: smallvec::smallvec![],
+                },
+                SourceAnchor::Synthetic,
+            )
+        } else {
+            graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic)
+        };
+        let choice = graph.add_node(
+            MonoCatNode::CatSelect {
+                cond: condition,
+                then_branch: first_callback,
+                else_branch: second_callback,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let traversal_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: choice,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::VectorMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: traversal_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let first = add_definition(
+            &mut module,
+            "z-allocation-first",
+            DefinitionKind::Closure,
+            first_root,
+        );
+        let second = add_definition(
+            &mut module,
+            "a-allocation-second",
+            DefinitionKind::Closure,
+            second_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "traversal.multi.owner",
+            DefinitionKind::Function,
+            root,
+        );
+        let (protocol, i64_object) =
+            declare_shared_i64_protocol(&mut module, &[first, second, owner]);
+        annotate_callable(&mut module, first_callback, protocol, i64_object);
+        if duplicate {
+            annotate_callable(&mut module, condition, protocol, i64_object);
+        } else {
+            annotate_callable(&mut module, second_callback, protocol, i64_object);
+        }
+        annotate_traversal(&mut module, traversal, protocol, i64_object);
+        (module, owner, [first, second], protocol)
+    }
+
+    fn declare_protocol(
+        module: &mut MonoCatModule,
+        domain: SemanticObjectId,
+        codomain: SemanticObjectId,
+    ) -> CallableEntrySignatureId {
+        module.callable_signatures.declare(CallableEntrySignature {
+            domain,
+            codomain,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        })
+    }
+
+    fn open_parameter_traversal_fixture() -> (MonoCatModule, DefId, CallableEntrySignatureId) {
+        let mut graph = MonoCatGraph::new();
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::OptionMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let owner = add_definition(
+            &mut module,
+            "traversal.open.parameter",
+            DefinitionKind::Function,
+            traversal,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let callback_protocol = declare_protocol(&mut module, i64_object, i64_object);
+        let source = annotate_traversal(&mut module, traversal, callback_protocol, i64_object);
+        let owner_protocol = declare_protocol(&mut module, source, i64_object);
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(i64_object);
+        (module, owner, callback_protocol)
+    }
+
+    fn assert_single_closed_traversal(
+        topology: &CallableTopology,
+        owner: DefId,
+        helper: DefId,
+        protocol: CallableEntrySignatureId,
+        primitive: crate::pcg::primitive::PrimitiveId,
+    ) {
+        let [invocation] = topology.traversal_invocations() else {
+            panic!("expected exactly one traversal invocation");
+        };
+        assert_eq!(invocation.owner_definition, owner);
+        assert_eq!(invocation.primitive, primitive);
+        assert_eq!(invocation.callable_protocol, protocol);
+        assert_eq!(invocation.callback_component_path.as_ref(), [0]);
+        assert_eq!(
+            invocation.candidates,
+            CallableCandidateKnowledge::Closed {
+                candidates: Box::new([TraversalCandidateArm {
+                    ordinal: 0,
+                    definition: helper,
+                }]),
+            }
+        );
     }
 
     #[test]
@@ -2623,22 +4342,13 @@ mod tests {
             DefinitionKind::Function,
             root,
         );
-        let (callback_protocol, i64_object) = declare_shared_i64_protocol(&mut module, &[owner]);
-        let callable_object = module
-            .callable_signatures
-            .objects
-            .push(SemanticObject::Callable(callback_protocol));
-        let traversal_source = module
-            .callable_signatures
-            .objects
-            .push(SemanticObject::Product(smallvec::smallvec![
-                callable_object,
-                i64_object,
-            ]));
-        module.node_semantic_signatures[traversal] = Some(SemanticMorphismSignature {
-            source: traversal_source,
-            target: i64_object,
-        });
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let callback_protocol = declare_protocol(&mut module, i64_object, i64_object);
+        let traversal_source =
+            annotate_traversal(&mut module, traversal, callback_protocol, i64_object);
+        let owner_protocol = declare_protocol(&mut module, traversal_source, i64_object);
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(i64_object);
 
         let topology = build_topology(&module).unwrap();
         assert_eq!(topology.traversal_invocations().len(), 2);
@@ -2651,7 +4361,8 @@ mod tests {
             crate::pcg::primitive::PrimitiveId::VectorMap
         );
         assert_eq!(invocation.callable_protocol, callback_protocol);
-        assert_eq!(invocation.closed_candidates, None);
+        assert_eq!(invocation.callback_component_path.as_ref(), [0]);
+        assert_eq!(invocation.candidates, CallableCandidateKnowledge::Open);
         assert_eq!(
             topology.traversal_invocations()[1]
                 .structural_occurrence
@@ -2661,6 +4372,1068 @@ mod tests {
         assert_eq!(
             topology.recursion_sccs()[topology.scc_for_definition(owner).unwrap()].completeness,
             CallTopologyCompleteness::ContainsOpenIndirect,
+        );
+    }
+
+    #[test]
+    fn option_map_curry_callback_is_a_closed_singleton() {
+        let (module, owner, helper, protocol) =
+            closed_traversal_fixture(crate::pcg::primitive::PrimitiveId::OptionMap, false);
+        let topology = build_topology(&module).unwrap();
+        assert_single_closed_traversal(
+            &topology,
+            owner,
+            helper,
+            protocol,
+            crate::pcg::primitive::PrimitiveId::OptionMap,
+        );
+        assert_eq!(
+            topology.recursion_sccs()[topology.scc_for_definition(owner).unwrap()].completeness,
+            CallTopologyCompleteness::Closed,
+        );
+    }
+
+    #[test]
+    fn vector_map_curry_callback_is_a_closed_singleton() {
+        let (module, owner, helper, protocol) =
+            closed_traversal_fixture(crate::pcg::primitive::PrimitiveId::VectorMap, false);
+        let topology = build_topology(&module).unwrap();
+        assert_single_closed_traversal(
+            &topology,
+            owner,
+            helper,
+            protocol,
+            crate::pcg::primitive::PrimitiveId::VectorMap,
+        );
+    }
+
+    #[test]
+    fn traversal_candidate_authority_is_stable_under_arena_noise() {
+        let (first_module, first_owner, first_helper, _) = closed_traversal_fixture_with_noise(
+            crate::pcg::primitive::PrimitiveId::VectorMap,
+            false,
+            0,
+        );
+        let (second_module, second_owner, second_helper, _) = closed_traversal_fixture_with_noise(
+            crate::pcg::primitive::PrimitiveId::VectorMap,
+            false,
+            17,
+        );
+        let first = build_topology(&first_module).unwrap();
+        let second = build_topology(&second_module).unwrap();
+        assert_eq!(first.canonical_bytes(), second.canonical_bytes());
+        assert_eq!(first.fingerprint(), second.fingerprint());
+        assert_eq!(
+            first
+                .canonical_definition_identity(first_helper)
+                .unwrap()
+                .canonical_bytes(),
+            second
+                .canonical_definition_identity(second_helper)
+                .unwrap()
+                .canonical_bytes(),
+        );
+        assert_eq!(
+            first.recursion_sccs()[first.scc_for_definition(first_owner).unwrap()].completeness,
+            second.recursion_sccs()[second.scc_for_definition(second_owner).unwrap()].completeness,
+        );
+        assert_ne!(
+            first.traversal_invocations()[0].primitive_node,
+            second.traversal_invocations()[0].primitive_node,
+        );
+    }
+
+    #[test]
+    fn traversal_callback_edge_participates_in_recursive_scc() {
+        for primitive in [
+            crate::pcg::primitive::PrimitiveId::OptionMap,
+            crate::pcg::primitive::PrimitiveId::VectorMap,
+        ] {
+            let (module, owner, helper, protocol) = closed_traversal_fixture(primitive, true);
+            let topology = build_topology(&module).unwrap();
+            assert_single_closed_traversal(&topology, owner, helper, protocol, primitive);
+            let owner_scc = topology.scc_for_definition(owner).unwrap();
+            assert_eq!(owner_scc, topology.scc_for_definition(helper).unwrap());
+            let component = &topology.recursion_sccs()[owner_scc];
+            assert!(component.recursive);
+            assert_eq!(component.completeness, CallTopologyCompleteness::Closed);
+        }
+    }
+
+    #[test]
+    fn closed_branch_candidates_are_deduplicated_and_canonically_ordered() {
+        let (module, owner, allocated, protocol) = multi_candidate_traversal_fixture(false, false);
+        let topology = build_topology(&module).unwrap();
+        let [invocation] = topology.traversal_invocations() else {
+            panic!("expected one traversal invocation");
+        };
+        let CallableCandidateKnowledge::Closed { candidates } = &invocation.candidates else {
+            panic!("closed branch must publish a finite exhaustive set");
+        };
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].ordinal, 0);
+        assert_eq!(candidates[1].ordinal, 1);
+        let first_identity = topology
+            .canonical_definition_identity(candidates[0].definition)
+            .unwrap()
+            .canonical_bytes();
+        let second_identity = topology
+            .canonical_definition_identity(candidates[1].definition)
+            .unwrap()
+            .canonical_bytes();
+        assert!(first_identity < second_identity);
+        assert_eq!(candidates[0].definition, allocated[1]);
+        assert_eq!(candidates[1].definition, allocated[0]);
+        assert_eq!(invocation.owner_definition, owner);
+        assert_eq!(invocation.callable_protocol, protocol);
+        assert_ne!(
+            topology.scc_for_definition(owner),
+            topology.scc_for_definition(allocated[0]),
+        );
+        assert_ne!(
+            topology.scc_for_definition(owner),
+            topology.scc_for_definition(allocated[1]),
+        );
+
+        let (duplicate_module, _, duplicate_allocated, _) =
+            multi_candidate_traversal_fixture(true, false);
+        let duplicate_topology = build_topology(&duplicate_module).unwrap();
+        let CallableCandidateKnowledge::Closed { candidates } =
+            &duplicate_topology.traversal_invocations()[0].candidates
+        else {
+            panic!("duplicate branch remains closed");
+        };
+        assert_eq!(
+            candidates.as_ref(),
+            [TraversalCandidateArm {
+                ordinal: 0,
+                definition: duplicate_allocated[0],
+            }]
+        );
+    }
+
+    #[test]
+    fn mixed_internal_and_external_candidates_keep_exact_scc_relations() {
+        let (module, owner, [internal, external], _) =
+            multi_candidate_traversal_fixture(false, true);
+        let topology = build_topology(&module).unwrap();
+        let CallableCandidateKnowledge::Closed { candidates } =
+            &topology.traversal_invocations()[0].candidates
+        else {
+            panic!("mixed candidate set must remain closed");
+        };
+        assert_eq!(candidates.len(), 2);
+        assert!(candidates.iter().any(|arm| arm.definition == internal));
+        assert!(candidates.iter().any(|arm| arm.definition == external));
+        assert_eq!(
+            topology.scc_for_definition(owner),
+            topology.scc_for_definition(internal),
+        );
+        assert_ne!(
+            topology.scc_for_definition(owner),
+            topology.scc_for_definition(external),
+        );
+    }
+
+    #[test]
+    fn callable_parameter_remains_open_without_a_fabricated_target() {
+        let (module, owner, callback_protocol) = open_parameter_traversal_fixture();
+        let topology = build_topology(&module).unwrap();
+        let [invocation] = topology.traversal_invocations() else {
+            panic!("expected one traversal invocation");
+        };
+        assert_eq!(invocation.owner_definition, owner);
+        assert_eq!(invocation.callable_protocol, callback_protocol);
+        assert_eq!(invocation.candidates, CallableCandidateKnowledge::Open);
+        let owner_scc = topology.scc_for_definition(owner).unwrap();
+        assert_eq!(
+            topology.recursion_sccs()[owner_scc].members.as_ref(),
+            [owner]
+        );
+        assert_eq!(
+            topology.recursion_sccs()[owner_scc].completeness,
+            CallTopologyCompleteness::ContainsOpenIndirect,
+        );
+    }
+
+    #[test]
+    fn static_callback_is_a_closed_singleton() {
+        let mut graph = MonoCatGraph::new();
+        let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let alternative_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let static_callback = graph.add_node(
+            MonoCatNode::CatConstant("static.callback".into()),
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let traversal_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: static_callback,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::OptionMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: traversal_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "static.callback.target",
+            DefinitionKind::Function,
+            helper_root,
+        );
+        let alternative = add_definition(
+            &mut module,
+            "static.callback.alternative",
+            DefinitionKind::Function,
+            alternative_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "static.callback.owner",
+            DefinitionKind::Function,
+            root,
+        );
+        let (protocol, i64_object) =
+            declare_shared_i64_protocol(&mut module, &[helper, alternative, owner]);
+        module.static_definition_targets[static_callback] = Some(helper);
+        annotate_callable(&mut module, static_callback, protocol, i64_object);
+        annotate_traversal(&mut module, traversal, protocol, i64_object);
+
+        let topology = build_topology(&module).unwrap();
+        assert_single_closed_traversal(
+            &topology,
+            owner,
+            helper,
+            protocol,
+            crate::pcg::primitive::PrimitiveId::OptionMap,
+        );
+
+        let mut changed = module.clone();
+        changed.static_definition_targets[static_callback] = Some(alternative);
+        let changed_topology = build_topology(&changed).unwrap();
+        assert_ne!(
+            topology.canonical_bytes(),
+            changed_topology.canonical_bytes()
+        );
+        assert!(matches!(
+            changed_topology.traversal_invocations()[0].candidates,
+            CallableCandidateKnowledge::Closed { ref candidates }
+                if candidates.as_ref() == [TraversalCandidateArm {
+                    ordinal: 0,
+                    definition: alternative,
+                }]
+        ));
+    }
+
+    #[test]
+    fn current_closure_callback_is_a_closed_recursive_singleton() {
+        let mut graph = MonoCatGraph::new();
+        let current = graph.add_node(MonoCatNode::CatCurrentClosure, SourceAnchor::Synthetic);
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let traversal_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: current,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::OptionMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let helper_root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: traversal_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let fix = graph.add_node(
+            MonoCatNode::CatFix {
+                func: DefId::new(0),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "current-callback.helper",
+            DefinitionKind::Closure,
+            helper_root,
+        );
+        let wrapper = add_definition(
+            &mut module,
+            "current-callback.wrapper",
+            DefinitionKind::Function,
+            fix,
+        );
+        let (protocol, i64_object) = declare_shared_i64_protocol(&mut module, &[helper, wrapper]);
+        annotate_callable(&mut module, current, protocol, i64_object);
+        annotate_callable(&mut module, fix, protocol, i64_object);
+        annotate_traversal(&mut module, traversal, protocol, i64_object);
+
+        let topology = build_topology(&module).unwrap();
+        assert_single_closed_traversal(
+            &topology,
+            helper,
+            helper,
+            protocol,
+            crate::pcg::primitive::PrimitiveId::OptionMap,
+        );
+        let scc = &topology.recursion_sccs()[topology.scc_for_definition(helper).unwrap()];
+        assert!(scc.recursive);
+        assert_eq!(scc.completeness, CallTopologyCompleteness::Closed);
+    }
+
+    #[test]
+    fn closed_and_open_branch_join_is_open() {
+        let mut graph = MonoCatGraph::new();
+        let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let closed_callback = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec::smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let open_callback = graph.add_node(MonoCatNode::CatFst, SourceAnchor::Synthetic);
+        let condition = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let choice = graph.add_node(
+            MonoCatNode::CatSelect {
+                cond: condition,
+                then_branch: closed_callback,
+                else_branch: open_callback,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::Synthetic);
+        let traversal_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: choice,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::VectorMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: traversal_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "closed-open.helper",
+            DefinitionKind::Closure,
+            helper_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "closed-open.owner",
+            DefinitionKind::Function,
+            root,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let callback_protocol = declare_protocol(&mut module, i64_object, i64_object);
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(callback_protocol));
+        let owner_domain = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec::smallvec![
+                callable_object,
+                i64_object,
+            ]));
+        let owner_protocol = declare_protocol(&mut module, owner_domain, i64_object);
+        module.callable_signatures.by_definition[helper] = Some(callback_protocol);
+        module.callable_signatures.outputs_by_definition[helper] = Some(i64_object);
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(i64_object);
+        annotate_callable(
+            &mut module,
+            closed_callback,
+            callback_protocol,
+            owner_domain,
+        );
+        annotate_traversal(&mut module, traversal, callback_protocol, i64_object);
+
+        let topology = build_topology(&module).unwrap();
+        assert_eq!(
+            topology.traversal_invocations()[0].candidates,
+            CallableCandidateKnowledge::Open
+        );
+        assert_eq!(
+            topology.recursion_sccs()[topology.scc_for_definition(owner).unwrap()].completeness,
+            CallTopologyCompleteness::ContainsOpenIndirect,
+        );
+    }
+
+    #[test]
+    fn shared_traversal_node_keeps_occurrence_specific_candidate_flow() {
+        let mut graph = MonoCatGraph::new();
+        let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let closed_callback = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec::smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let open_callback = graph.add_node(MonoCatNode::CatFst, SourceAnchor::Synthetic);
+        let argument = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::Synthetic);
+        let closed_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: closed_callback,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let open_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: open_callback,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::VectorMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let closed_occurrence = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: closed_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let open_occurrence = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: open_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: closed_occurrence,
+                right: open_occurrence,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "shared-occurrence.helper",
+            DefinitionKind::Closure,
+            helper_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "shared-occurrence.owner",
+            DefinitionKind::Function,
+            root,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let callback_protocol = declare_protocol(&mut module, i64_object, i64_object);
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(callback_protocol));
+        let owner_domain = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec::smallvec![
+                callable_object,
+                i64_object,
+            ]));
+        let owner_protocol = declare_protocol(&mut module, owner_domain, i64_object);
+        module.callable_signatures.by_definition[helper] = Some(callback_protocol);
+        module.callable_signatures.outputs_by_definition[helper] = Some(i64_object);
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(i64_object);
+        annotate_callable(
+            &mut module,
+            closed_callback,
+            callback_protocol,
+            owner_domain,
+        );
+        annotate_traversal(&mut module, traversal, callback_protocol, i64_object);
+
+        let topology = build_topology(&module).unwrap();
+        let [left, right] = topology.traversal_invocations() else {
+            panic!("shared node must publish two structural occurrences");
+        };
+        assert_eq!(left.primitive_node, right.primitive_node);
+        assert_ne!(left.structural_occurrence, right.structural_occurrence);
+        assert!(matches!(
+            left.candidates,
+            CallableCandidateKnowledge::Closed { ref candidates }
+                if candidates.as_ref() == [TraversalCandidateArm {
+                    ordinal: 0,
+                    definition: helper,
+                }]
+        ));
+        assert_eq!(right.candidates, CallableCandidateKnowledge::Open);
+    }
+
+    #[test]
+    fn callable_invocation_result_remains_open_without_result_flow_authority() {
+        let mut graph = MonoCatGraph::new();
+        let producer = graph.add_node(MonoCatNode::CatFst, SourceAnchor::Synthetic);
+        let argument = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::Synthetic);
+        let invocation = graph.add_node(
+            MonoCatNode::CatEval {
+                closure: producer,
+                arguments: smallvec::smallvec![argument],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: invocation,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::OptionMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: traversal_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let owner = add_definition(
+            &mut module,
+            "traversal.invocation-result",
+            DefinitionKind::Function,
+            root,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let callback_protocol = declare_protocol(&mut module, i64_object, i64_object);
+        let callback_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(callback_protocol));
+        let producer_protocol = declare_protocol(&mut module, i64_object, callback_object);
+        let producer_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(producer_protocol));
+        let owner_domain = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec::smallvec![
+                producer_object,
+                i64_object,
+            ]));
+        let owner_protocol = declare_protocol(&mut module, owner_domain, i64_object);
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(i64_object);
+        module.node_semantic_signatures[producer] = Some(SemanticMorphismSignature {
+            source: owner_domain,
+            target: producer_object,
+        });
+        module.node_semantic_signatures[invocation] = Some(SemanticMorphismSignature {
+            source: owner_domain,
+            target: callback_object,
+        });
+        annotate_traversal(&mut module, traversal, callback_protocol, i64_object);
+
+        let topology = build_topology(&module).unwrap();
+        assert_eq!(
+            topology.traversal_invocations()[0].candidates,
+            CallableCandidateKnowledge::Open
+        );
+        assert!(topology.call_sites().values().any(|site| matches!(
+            site.edge,
+            CallableEdge::Indirect {
+                protocol,
+                closed_candidates: None,
+            } if protocol == producer_protocol
+        )));
+    }
+
+    #[test]
+    fn iterate_preserves_capture_candidates_but_opens_evolving_state() {
+        let mut closed_graph = MonoCatGraph::new();
+        let helper_root = closed_graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let callback = closed_graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec::smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let state = closed_graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let initial = closed_graph.add_node(
+            MonoCatNode::CatFanout {
+                left: callback,
+                right: state,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = closed_graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::VectorMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let iterate = closed_graph.add_node(
+            MonoCatNode::CatIterate {
+                step: traversal,
+                capture_components: 1,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let closed_root = closed_graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: iterate,
+                inner: initial,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut closed_module = MonoCatModule::new(closed_graph);
+        let helper = add_definition(
+            &mut closed_module,
+            "iterate.capture.helper",
+            DefinitionKind::Closure,
+            helper_root,
+        );
+        let owner = add_definition(
+            &mut closed_module,
+            "iterate.capture.owner",
+            DefinitionKind::Function,
+            closed_root,
+        );
+        let (protocol, i64_object) =
+            declare_shared_i64_protocol(&mut closed_module, &[helper, owner]);
+        annotate_callable(&mut closed_module, callback, protocol, i64_object);
+        annotate_traversal(&mut closed_module, traversal, protocol, i64_object);
+        let closed_topology = build_topology(&closed_module).unwrap();
+        assert!(matches!(
+            closed_topology.traversal_invocations()[0].candidates,
+            CallableCandidateKnowledge::Closed { ref candidates }
+                if candidates.as_ref() == [TraversalCandidateArm {
+                    ordinal: 0,
+                    definition: helper,
+                }]
+        ));
+
+        let mut open_graph = MonoCatGraph::new();
+        let open_traversal = open_graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::VectorMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let open_iterate = open_graph.add_node(
+            MonoCatNode::CatIterate {
+                step: open_traversal,
+                capture_components: 0,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut open_module = MonoCatModule::new(open_graph);
+        let open_owner = add_definition(
+            &mut open_module,
+            "iterate.state.owner",
+            DefinitionKind::Function,
+            open_iterate,
+        );
+        let open_i64 = open_module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::I64);
+        let open_callback = declare_protocol(&mut open_module, open_i64, open_i64);
+        let open_source =
+            annotate_traversal(&mut open_module, open_traversal, open_callback, open_i64);
+        let open_owner_protocol = declare_protocol(&mut open_module, open_source, open_i64);
+        open_module.callable_signatures.by_definition[open_owner] = Some(open_owner_protocol);
+        open_module.callable_signatures.outputs_by_definition[open_owner] = Some(open_i64);
+        let open_topology = build_topology(&open_module).unwrap();
+        assert_eq!(
+            open_topology.traversal_invocations()[0].candidates,
+            CallableCandidateKnowledge::Open
+        );
+    }
+
+    #[test]
+    fn candidate_join_rejects_snapshot_local_protocol_mismatch() {
+        let mut graph = MonoCatGraph::new();
+        let first_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let second_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let first_callback = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec::smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let second_callback = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(1),
+                captures: smallvec::smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let condition = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let choice = graph.add_node(
+            MonoCatNode::CatSelect {
+                cond: condition,
+                then_branch: first_callback,
+                else_branch: second_callback,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: choice,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::OptionMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let first = add_definition(
+            &mut module,
+            "protocol-mismatch.first",
+            DefinitionKind::Closure,
+            first_root,
+        );
+        let second = add_definition(
+            &mut module,
+            "protocol-mismatch.second",
+            DefinitionKind::Closure,
+            second_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "protocol-mismatch.owner",
+            DefinitionKind::Function,
+            root,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let first_protocol = declare_protocol(&mut module, i64_object, i64_object);
+        let second_protocol = declare_protocol(&mut module, i64_object, i64_object);
+        module.callable_signatures.by_definition[first] = Some(first_protocol);
+        module.callable_signatures.outputs_by_definition[first] = Some(i64_object);
+        module.callable_signatures.by_definition[second] = Some(second_protocol);
+        module.callable_signatures.outputs_by_definition[second] = Some(i64_object);
+        module.callable_signatures.by_definition[owner] = Some(first_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(i64_object);
+        annotate_callable(&mut module, first_callback, first_protocol, i64_object);
+        annotate_callable(&mut module, second_callback, second_protocol, i64_object);
+        annotate_traversal(&mut module, traversal, first_protocol, i64_object);
+
+        assert!(matches!(
+            build_topology(&module),
+            Err(CallableMaterializationError::CandidateFlowProtocolMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn v4_header_and_private_no_flow_state_are_fail_closed() {
+        let (module, owner, callback_protocol) = open_parameter_traversal_fixture();
+        let topology = build_topology(&module).unwrap();
+        assert!(
+            topology
+                .canonical_bytes()
+                .starts_with(CALLABLE_TOPOLOGY_V4_HEADER)
+        );
+        assert!(
+            !topology
+                .canonical_bytes()
+                .starts_with(b"LOOM\0CALLABLE_TOPOLOGY\0V3")
+        );
+
+        let unresolved = CandidateFlowTree::Callable {
+            protocol: callback_protocol,
+            knowledge: CandidateKnowledgeState::NoFlowYet,
+        };
+        let identities = CanonicalIdentityPrepass {
+            protocol_identities: BTreeMap::new(),
+            definition_identities: BTreeMap::new(),
+        };
+        assert!(matches!(
+            canonical_candidate_knowledge(
+                &module,
+                &identities,
+                owner,
+                &[],
+                callback_protocol,
+                &unresolved,
+            ),
+            Err(CallableMaterializationError::CandidateFlowUnresolved { .. })
+        ));
+    }
+
+    #[test]
+    fn candidate_flow_resource_counters_accept_limit_and_reject_one_over() {
+        let mut coordinate_budget = CandidateFlowBudget {
+            coordinates: MAX_CANDIDATE_FLOW_COORDINATES - 1,
+            ..CandidateFlowBudget::default()
+        };
+        coordinate_budget.add_coordinate().unwrap();
+        assert!(matches!(
+            coordinate_budget.add_coordinate(),
+            Err(CallableMaterializationError::CandidateFlowCoordinateBudgetExceeded { .. })
+        ));
+
+        let mut work_budget = CandidateFlowBudget {
+            worklist_steps: MAX_CANDIDATE_FLOW_WORKLIST_STEPS - 1,
+            ..CandidateFlowBudget::default()
+        };
+        work_budget.step().unwrap();
+        assert!(matches!(
+            work_budget.step(),
+            Err(CallableMaterializationError::CandidateFlowWorkBudgetExceeded { .. })
+        ));
+
+        let mut membership_budget = CandidateFlowBudget {
+            memberships: MAX_CANDIDATE_MEMBERSHIPS - 1,
+            ..CandidateFlowBudget::default()
+        };
+        membership_budget.record_memberships(1).unwrap();
+        assert!(matches!(
+            membership_budget.record_memberships(1),
+            Err(CallableMaterializationError::CandidateMembershipBudgetExceeded { .. })
+        ));
+
+        let mut union_budget = CandidateFlowBudget {
+            union_insertions: MAX_CANDIDATE_UNION_INSERTIONS - 1,
+            ..CandidateFlowBudget::default()
+        };
+        union_budget.record_union_attempt().unwrap();
+        assert!(matches!(
+            union_budget.record_union_attempt(),
+            Err(CallableMaterializationError::CandidateUnionBudgetExceeded { .. })
+        ));
+
+        let protocol = CallableEntrySignatureId::new(0);
+        let left = CandidateFlowTree::Callable {
+            protocol,
+            knowledge: CandidateKnowledgeState::Closed(
+                (0..(MAX_CANDIDATES_PER_SET / 2)).map(DefId::new).collect(),
+            ),
+        };
+        let right_at_limit = CandidateFlowTree::Callable {
+            protocol,
+            knowledge: CandidateKnowledgeState::Closed(
+                ((MAX_CANDIDATES_PER_SET / 2)..MAX_CANDIDATES_PER_SET)
+                    .map(DefId::new)
+                    .collect(),
+            ),
+        };
+        let mut at_limit_budget = CandidateFlowBudget::default();
+        let at_limit = join_candidate_flows(
+            DefId::new(0),
+            &[],
+            &left,
+            &right_at_limit,
+            &mut at_limit_budget,
+        )
+        .unwrap();
+        assert!(matches!(
+            at_limit,
+            CandidateFlowTree::Callable {
+                knowledge: CandidateKnowledgeState::Closed(ref candidates),
+                ..
+            } if candidates.len() == MAX_CANDIDATES_PER_SET
+        ));
+        let right_one_over = CandidateFlowTree::Callable {
+            protocol,
+            knowledge: CandidateKnowledgeState::Closed(
+                ((MAX_CANDIDATES_PER_SET / 2)..=MAX_CANDIDATES_PER_SET)
+                    .map(DefId::new)
+                    .collect(),
+            ),
+        };
+        let mut one_over_budget = CandidateFlowBudget::default();
+        assert!(matches!(
+            join_candidate_flows(
+                DefId::new(0),
+                &[],
+                &left,
+                &right_one_over,
+                &mut one_over_budget,
+            ),
+            Err(CallableMaterializationError::CandidateSetBudgetExceeded { .. })
+        ));
+    }
+
+    #[test]
+    fn sum_injection_and_case_keep_unproved_alternatives_open() {
+        let mut graph = MonoCatGraph::new();
+        let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let callback = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec::smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let injected = graph.add_node(MonoCatNode::CatInl, SourceAnchor::Synthetic);
+        let left = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let right = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let case = graph.add_node(
+            MonoCatNode::CatCase { left, right },
+            SourceAnchor::Synthetic,
+        );
+        let choice = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: case,
+                inner: injected,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let produced_callback = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: choice,
+                inner: callback,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: produced_callback,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::OptionMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "sum-case.helper",
+            DefinitionKind::Closure,
+            helper_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "sum-case.owner",
+            DefinitionKind::Function,
+            root,
+        );
+        let (protocol, i64_object) = declare_shared_i64_protocol(&mut module, &[helper, owner]);
+        annotate_callable(&mut module, callback, protocol, i64_object);
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(protocol));
+        let sum_object =
+            module
+                .callable_signatures
+                .objects
+                .push(SemanticObject::Sum(smallvec::smallvec![
+                    callable_object,
+                    callable_object,
+                ]));
+        module.node_semantic_signatures[injected] = Some(SemanticMorphismSignature {
+            source: callable_object,
+            target: sum_object,
+        });
+        annotate_traversal(&mut module, traversal, protocol, i64_object);
+
+        let topology = build_topology(&module).unwrap();
+        assert_eq!(
+            topology.traversal_invocations()[0].candidates,
+            CallableCandidateKnowledge::Open
+        );
+    }
+
+    #[test]
+    fn long_structural_chain_is_processed_without_recursive_stack_use() {
+        let mut graph = MonoCatGraph::new();
+        let mut root = graph.add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
+        for ordinal in 0..4_096 {
+            root = graph.add_node(
+                MonoCatNode::Metadata {
+                    target: root,
+                    key: "stack-safe".into(),
+                    value: ordinal.to_string(),
+                },
+                SourceAnchor::Synthetic,
+            );
+        }
+        let mut module = MonoCatModule::new(graph);
+        let owner = add_definition(
+            &mut module,
+            "stack-safe-long-chain",
+            DefinitionKind::Function,
+            root,
+        );
+        declare_shared_i64_protocol(&mut module, &[owner]);
+        let topology = build_topology(&module).unwrap();
+        assert_eq!(
+            topology.structural_occurrences().at(owner, root).unwrap()[0].len(),
+            0
         );
     }
 
@@ -3638,6 +6411,23 @@ mod tests {
                 "production callable materialization regained heuristic capture authority: {forbidden}"
             );
         }
+        let production_source = materialization_source
+            .split("#[cfg(test)]\nmod tests")
+            .next()
+            .expect("production source prefix");
+        for forbidden in [
+            "compiler::effect_",
+            "representation_classifier",
+            "crate::lir",
+            "codegen::",
+            "target_layout",
+        ] {
+            assert!(
+                !production_source.contains(forbidden),
+                "candidate recovery imported prohibited downstream inference: {forbidden}"
+            );
+        }
+        assert!(production_source.contains("static_definition_targets"));
     }
 
     #[test]
@@ -3674,5 +6464,28 @@ mod tests {
             Err(CallableMaterializationError::CallableTopologyChanged)
         ));
         assert!(changed.callable_topology.is_some());
+    }
+
+    #[test]
+    fn forced_topology_fingerprint_collision_compares_complete_v4_bytes() {
+        let (mut module, _, _, _) =
+            closed_traversal_fixture(crate::pcg::primitive::PrimitiveId::VectorMap, false);
+        let reconstructed = build_topology(&module).unwrap();
+        let mut stored = reconstructed.clone();
+        let mut unequal_bytes = stored.canonical_bytes().to_vec();
+        let last = unequal_bytes
+            .last_mut()
+            .expect("nonempty V4 topology bytes");
+        *last ^= 0xff;
+        stored.force_collision_for_test(
+            reconstructed.fingerprint(),
+            unequal_bytes.into_boxed_slice(),
+        );
+        module.callable_topology = Some(stored);
+        assert!(matches!(
+            CallableMaterialization::verify_topology_preserved(&module),
+            Err(CallableMaterializationError::CallableTopologyChanged)
+        ));
+        assert!(module.callable_topology.is_some());
     }
 }

@@ -10,7 +10,9 @@ use crate::compiler::effect_audit::{
     ResourceObservation,
 };
 use crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram;
-use crate::pcg::callable_topology::{CallableEdge, CallableTopology, CallableTraversalInvocation};
+use crate::pcg::callable_topology::{
+    CallableCandidateKnowledge, CallableEdge, CallableTopology, CallableTraversalInvocation,
+};
 use crate::pcg::ids::{
     CallableCallSiteId, CallableEntrySignatureId, CallableIterationId, DefId, MonoCatId,
 };
@@ -630,7 +632,15 @@ fn traversal_call(
         occurrence: occurrence.clone(),
         primitive: authority.primitive,
         callable_protocol: authority.callable_protocol,
-        closed_candidates: authority.closed_candidates.clone(),
+        closed_candidates: match &authority.candidates {
+            CallableCandidateKnowledge::Closed { candidates } => Some(
+                candidates
+                    .iter()
+                    .map(|candidate| candidate.definition)
+                    .collect(),
+            ),
+            CallableCandidateKnowledge::Open => None,
+        },
     }
 }
 

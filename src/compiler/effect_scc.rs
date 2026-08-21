@@ -9,8 +9,8 @@
 use crate::compiler::effect_audit::OperationalSccFingerprint;
 use crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram;
 use crate::pcg::callable_topology::{
-    CallTopologyCompleteness, CallableEdge, CallableTopology, CanonicalCallableProtocolIdentity,
-    CanonicalDefinitionIdentity,
+    CallTopologyCompleteness, CallableCandidateKnowledge, CallableEdge, CallableTopology,
+    CanonicalCallableProtocolIdentity, CanonicalDefinitionIdentity,
 };
 use crate::pcg::ids::{CallableRecursionSccId, DefId};
 use crate::pcg::module::MonoCatModule;
@@ -390,9 +390,13 @@ fn build_authority(
             let Some(&source_member) = member_ordinal.get(&traversal.owner_definition) else {
                 continue;
             };
-            match &traversal.closed_candidates {
-                Some(candidates) => {
-                    let candidates = canonical_candidates(topology, candidates).map_err(|error| {
+            match &traversal.candidates {
+                CallableCandidateKnowledge::Closed { candidates } => {
+                    let definitions = candidates
+                        .iter()
+                        .map(|candidate| candidate.definition)
+                        .collect::<Vec<_>>();
+                    let candidates = canonical_candidates(topology, &definitions).map_err(|error| {
                         match error {
                             OperationalSccAuthorityError::ClosedCandidateMissingFromDependencyGraph =>
                                 OperationalSccAuthorityError::TraversalCandidateMissingFromDependencyGraph,
@@ -414,7 +418,7 @@ fn build_authority(
                         )?;
                     }
                 }
-                None => {
+                CallableCandidateKnowledge::Open => {
                     let protocol = topology
                         .canonical_protocol_identity(traversal.callable_protocol)
                         .ok_or(
