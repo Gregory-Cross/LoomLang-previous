@@ -234,6 +234,9 @@ completion, and invalid entry selection all fail with structured diagnostics.
 
 ## Deferred checkpoints
 
+- W1-CM-T: recover occurrence-sensitive traversal callback candidates before
+  SCC construction, then rebuild EA-2, EA-3B, and every affected EA-3C
+  equation/index/check coordinate;
 - EA-3D: `OptionMap`, `VectorMap`, traversal callback control, correlated
   rollback/publication behavior, and `Iterate`;
 - EA-3E: complete resolved-program validation, endpoint refinement, and final
@@ -243,3 +246,13 @@ completion, and invalid entry selection all fail with structured diagnostics.
   provenance for non-maximal protocol bounds. Until that provenance exists,
   production open protocols must use maximal unknown authority; exact bounds
   remain explicitly authorized fixtures/contracts.
+
+The current `Ea3cReadyOperationalProgram` is constructible only for programs
+without traversal or `Iterate`: the resolver aborts on both forms and the ready
+payload retains no EA-2 deferred-control structure. W1-CM-T therefore freezes a
+future sealed EA-3D preparation/coordinator route rather than pretending this
+artifact can be reopened. That route is owned by a downstream EffectAudit
+integration checkpoint after CallableMaterialization and EA-3B regeneration;
+it is not constructed inside W1-CM-T. The coordinator must enforce every
+EA-3C invariant atomically while EA-3D resolves control, and no raw EA-3A
+artifact may enter.

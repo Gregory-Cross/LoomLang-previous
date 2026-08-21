@@ -203,8 +203,9 @@ The recovered master-reference coverage is exact:
 | 9.14 Categorical structures | 3 | 3 |
 | **Total recovered rows** | **92** | **92** |
 
-The matrix does not change Wave order. W1-EA remains the next implementation
-program (continuing after its local-facts checkpoint), followed by W1-UL and
+The matrix does not change Wave order. Within Wave 1, W1-CM-T traversal
+candidate recovery is the immediate bounded prerequisite exposed by EA-3C-R1;
+W1-EA then resumes after its local-facts checkpoint, followed by W1-UL and
 W1-OPT. Generic recursion schemes remain planned first-class user/library
 capabilities in W7, enabled by W3 recursive-schema identity and W7
 fixed-constructor parameters. SIMD and research systems remain deferred and do

@@ -2,6 +2,12 @@
 
 Status: Wave 1 implementation contract derived from Loom target v0.3.2 and roadmap v0.2.2.
 
+The base W1-CM pass is implemented. Exact occurrence-sensitive traversal
+candidate recovery is the pending W1-CM-T amendment specified by
+`CALLABLE_MATERIALIZATION_W1_CM_T_TRAVERSAL_CANDIDATE_RECOVERY.md`; EA-3D is
+blocked until that amendment and the affected SCC authority are implemented
+and regenerated.
+
 ## Boundary
 
 `CallableMaterialization` consumes `SemanticallyTypedMonoCatProgram` and produces
@@ -76,6 +82,14 @@ EffectAudit may consume that authority but may not infer a callback protocol
 from traversal argument types. Open traversal invocations make their owning
 call SCC `ContainsOpenIndirect`.
 
+The current producer conservatively emits every traversal occurrence as open.
+W1-CM-T replaces that limitation with a separate occurrence-sensitive
+candidate-flow lattice, nonempty canonical closed sets, a cycle-safe
+pre-SCC definition-identity prepass, and candidate edges added before the one
+authoritative SCC construction. Candidate flow is reconstructed independently;
+it is never inferred from names, type similarity, representation, EffectAudit,
+or backend behavior.
+
 W1-CM does not derive a construction's final duplicable/discardable capability
 from its captures. W1-UL publishes `AuditedCallableUsageContract`, containing
 capture capabilities and effective usage/escape authority, and proves that the
@@ -129,9 +143,13 @@ Static dictionary selection and erased evidence are not dynamic lifecycle.
    through an exact binding/elaboration/monomorphization side table.
 4. Build logical captures and verify every capture path is complete.
 5. Preserve W1-SIG protocol identities and attach interface requirements.
-6. Build language-call SCCs, excluding runtime-control edges.
-7. Validate protocol/candidate/signature compatibility and recursion rules.
-8. Independently reconstruct all derived indexes before publication.
+6. Under W1-CM-T, reconstruct every reachable traversal occurrence as exact
+   Closed(nonempty) or conservative Open candidate knowledge.
+7. Build language-call SCCs once, including all closed traversal-candidate
+   edges and excluding runtime-control edges.
+8. Validate protocol/candidate/signature compatibility and recursion rules.
+9. Independently reconstruct all candidate flow and derived indexes before
+   publication.
 
 No downstream phase may rediscover direct/indirect targets or capture topology.
 
@@ -176,6 +194,12 @@ repeated structural occurrences of shared calls/constructions/iterations,
 missing capture authority, capture-ordinal collisions across source classes,
 structural protocol identity, derived-anchor arena independence, and bounded
 occurrence expansion.
+
+W1-CM-T adds closed OptionMap/VectorMap singleton and union cases, open joins,
+per-occurrence shared-node flow, canonical-identity ordering under arena
+perturbation, owner/callback SCC cycles, mixed internal/external candidates,
+empty-set rejection, and transactional candidate-flow budget failures. The
+derived W1-CM-T contract is the complete authority for those tests.
 
 Captured `Fix` and `Uncurry` are not claimed by the current node vocabulary:
 those forms carry no explicit environment source and therefore fail capture

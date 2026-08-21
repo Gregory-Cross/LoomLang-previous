@@ -1,6 +1,11 @@
 # W1-CM Final Authority Hardening
 
-Status: final bounded W1-CM checkpoint before W1-EA.
+Status: historical final-hardening checkpoint for the base W1-CM pass.
+
+The base authority remains valid, but its claim to be the final W1-CM boundary
+is superseded by the contract-only W1-CM-T traversal-candidate recovery
+checkpoint derived at EA-3C-R1. The historical validation record below is not
+rewritten as W1-CM-T implementation evidence.
 
 ## Corrections
 

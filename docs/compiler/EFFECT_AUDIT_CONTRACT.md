@@ -94,7 +94,9 @@ EffectAudit operational bound or produce a maximal unknown result. Missing
 bounds never imply purity or termination.
 
 EA-3 consumes W1-CM SCC membership and validates it; it does not rebuild a
-competing call graph. EA-3B canonicalizes that structural SCC authority. EA-3C
+competing call graph. W1-CM-T must recover occurrence-sensitive traversal
+candidate sets and add their concrete call edges before that membership is
+frozen. EA-3B canonicalizes the resulting structural SCC authority. EA-3C
 then consumes the published callee-first order and builds finite recursive
 member equations with explicit member-entry projections, direct external and
 protocol dependency manifests, and a finite may-failure index for every
@@ -103,7 +105,14 @@ through acyclic wrappers; they never treat a shallow recursive marker as exact
 may-failure authority. The equation
 arena remains exact ordered authority; the failure index does not replace it.
 Traversal/Iterate resolution and endpoint reachability land in their dedicated
-EA-3 checkpoints before EA-4 publication.
+EA-3 checkpoints before EA-4 publication. EA-3D consumes W1-CM-T candidates and
+regenerated EA-3B SCCs; it never infers callback targets or patches SCCs.
+Its preceding EffectAudit preparation boundary creates an artifact-bound
+builder from the exact materialized artifact and binds each operational bound's
+local protocol ID, caller-supplied originating complete canonical protocol
+identity, and maximum at insertion after complete-byte comparison with the
+artifact. A bare local ID or prebuilt raw bounds table is not production or
+cross-artifact authority.
 
 Direct and recursive calls use the target definition summary. Closed indirect
 calls use a conservative join over candidates. Open indirect protocols must

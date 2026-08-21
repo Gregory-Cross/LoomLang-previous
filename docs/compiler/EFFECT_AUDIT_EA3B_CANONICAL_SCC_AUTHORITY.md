@@ -131,7 +131,10 @@ any error.
   entries, resolved complete direct dependency manifests, all-definition
   may-failure indexes, projection-completeness authority, and a sealed
   EA-3C-ready typestate;
-- EA-3D: traversal/Iterate control resolution after occurrence-sensitive
-  traversal callback recovery;
+- W1-CM-T (next): occurrence-sensitive traversal callback recovery before SCC
+  construction, followed by a rebuild of this authority with exact closed
+  traversal kind in every candidate edge;
+- EA-3D: traversal/Iterate control resolution only after W1-CM-T and regenerated
+  EA-3B authority;
 - EA-3E: complete resolved-program validation and compatibility checks;
 - EA-4: final canonical operational summaries and sealed EffectAudit output.

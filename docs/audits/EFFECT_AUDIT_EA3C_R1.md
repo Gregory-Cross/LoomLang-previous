@@ -2,9 +2,14 @@
 
 ## Checkpoint
 
+- Frozen authority commit: `c4b85ae1687da9d5bc6b63c95f377fab33258dbd`
+  (`Correct EffectAudit recursive authority`)
+- Freeze tag: `loom-v0.3.2-ea3c-r1`
 - Superseded checkpoint: `0a5d594` (`Resolve finite EffectAudit recursive equations`)
 - Authority retained: finite recursive member equations and explicit member-entry coordinates
 - Scope: bounded correctness repair only; no traversal recovery, `Iterate`, endpoint authority, EA-3D, or EA-4 publication
+- Next checkpoint: W1-CM-T contract review, then traversal candidate recovery
+- EA-3D status: blocked until W1-CM-T and regenerated traversal-aware SCC authority
 
 ## Corrected authority
 

@@ -104,9 +104,12 @@ Current W1-CM records traversal callbacks occurrence-by-occurrence and includes
 closed traversal candidates in SCC adjacency when present. Its current
 producer, however, deliberately emits traversal candidate sets as open because
 occurrence-sensitive callback value-flow recovery has not been implemented.
-Therefore the proposed closed traversal-cycle fixture cannot yet be constructed
-honestly. That recovery and its OptionMap/VectorMap recursion tests are a
-mandatory W1-CM prerequisite for EA-3D; EA-3A does not invent targets.
+W1-CM-T is the bounded contract and implementation checkpoint that must recover
+that authority. Its OptionMap/VectorMap candidate edges must enter adjacency
+before SCC construction, after which EA-3B and every dependent EA artifact are
+rebuilt. Until that succeeds, the proposed closed traversal-cycle fixture
+cannot be constructed honestly and EA-3D remains blocked. EA-3A does not invent
+targets.
 
 ## Endpoint and fatal-control boundary
 
@@ -131,7 +134,9 @@ error, never a Loom failure.
 - EA-3B: canonical SCC records, condensation dependencies, and collision-checked
   SCC fingerprints;
 - EA-3C: finite recursive member equations and recursive operational results;
-- EA-3D: OptionMap, VectorMap, and Iterate control resolution;
+- W1-CM-T: occurrence-sensitive traversal candidate recovery and pre-SCC call
+  edges, followed by dependent authority regeneration;
+- EA-3D: OptionMap, VectorMap, and Iterate control resolution after W1-CM-T;
 - EA-3E: completeness, legacy effect compatibility, and resolved-program
   validation;
 - EA-4: final canonical summaries and sealed `EffectAuditedMonoCatProgram`.
