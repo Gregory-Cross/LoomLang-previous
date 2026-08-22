@@ -128,3 +128,8 @@ W1-CM-T-R2 is the final W1-CM-T freeze. This checkpoint did not begin:
 - EffectAudit preparation/coordinator or topology-bound operational bounds;
 - EA-3D, EA-3E, or EA-4;
 - usage/linearity, representation, ownership, LIR, runtime, or backend work.
+
+Final verification after the audit was committed produced no output from
+`git status --porcelain=v1`: the `codex/w1-cm-t-r2` worktree is clean. The R2
+commits remain ordinary descendants of the required `36fa4bae` starting
+authority, with no reset, rebase, or forced push.
