@@ -1,10 +1,17 @@
 # W1-CM-T: Traversal Candidate Recovery
 
-Status: proposed Wave-1 implementation contract; production implementation is
-blocked until adversarial review accepts this document.
+Status: implemented, validated, and frozen at W1-CM-T-R2.
 
 Starting authority: `c4b85ae1687da9d5bc6b63c95f377fab33258dbd`
 (`Correct EffectAudit recursive authority`, frozen as EA-3C-R1).
+
+Implementation lineage:
+
+- `48c58e3` — initial traversal-candidate implementation;
+- `36fa4bae56e0ad9bc0c1afb44a1e5b27cb0a42f8` — R1 semantic and
+  authority hardening; and
+- `6e20246cb9f58c736fab4b2fd744a2100ce2e5a1` — R2 lifecycle,
+  inference, and resource hardening.
 
 Parent authority: `CALLABLE_MATERIALIZATION_CONTRACT.md`, Loom target v0.3.2,
 and roadmap v0.2.2.
@@ -521,6 +528,10 @@ The default physical analysis limits are:
 | Definitions / SCC construction vertices | 16,384 |
 | SCC construction edges | 262,144 |
 | Canonical identity derivation work steps | 1,048,576 |
+| Candidate/semantic temporary flow-tree lifecycle depth | 256 |
+| Capture semantic-flow convergence work steps | 1,048,576 |
+| Signature-sparse semantic-flow inference depth | 64 |
+| Signature-sparse semantic-flow inference work steps | 1,048,576 |
 | Semantic product/sum/callable nesting depth | 256 |
 | Semantic shape/identity work steps | 1,048,576 |
 
@@ -530,19 +541,28 @@ structured compiler-analysis diagnostic, never a Loom status or semantic
 failure.
 
 Occurrence collection, candidate-tree joins/opening, semantic-flow tree
-construction/comparison, candidate propagation, and SCC construction must be
-stack-safe iterative algorithms. Recursive protocol/object identity encoding
-is permitted only behind the checked semantic-depth ceiling and must check that
-ceiling before each recursive descent. Structural occurrence counting is an O(1)
-checked monotone increment, not a repeated sum over all accumulated paths.
+construction/comparison, candidate propagation, and SCC construction use
+stack-safe iterative algorithms. The transaction-local candidate and semantic
+flow representations remain recursively owned, so every production constructor,
+clone/equality boundary, occurrence-state store, replacement, and merge is
+guarded by the 256-level lifecycle ceiling. Their ordinary success and error
+destruction paths therefore have bounded native-stack depth. Signature-sparse
+`infer_flow` recursion is independently limited to 64 levels and 1,048,576 work
+steps. Recursive protocol/object identity encoding is permitted only behind the
+checked semantic-depth ceiling and must check that ceiling before each recursive
+descent. Structural occurrence counting is an O(1) checked monotone increment,
+not a repeated sum over all accumulated paths.
 Every path ordinal appended, cloned, or retained consumes the cumulative
 structural-path budget, so a deep shared DAG cannot create unbounded quadratic
 path storage below the occurrence count. The global membership and
 union-insertion counters similarly bound copying and union work across all
 intermediate states; the per-set limit alone is insufficient.
-Each limit has at-limit and one-over-limit tests. A long-chain graph/SCC test
-must terminate with valid authority or a structured limit diagnostic, never a
-process stack overflow.
+Applicable counters and ceilings have deterministic boundary tests. The flow
+lifecycle crucible performs construction, clone, equality, join, leaf opening,
+occurrence-slot merge/replacement, success destruction, and error destruction
+on a 512 KiB thread stack without `ManuallyDrop` or `mem::forget`. A long-chain
+graph/SCC test must terminate with valid authority or a structured limit
+diagnostic, never a process stack overflow.
 
 No partially populated candidate table, traversal record, call graph, SCC,
 index, canonical byte stream, or successor typestate may escape. Failure leaves
@@ -808,6 +828,18 @@ coordinator entry is a structured invalid-authority error.
     return a structured limit diagnostic without stack overflow.
 35. Aggregate candidate memberships and union insertions are bounded even when
     every individual set and coordinate count remains below its own limit.
+36. Candidate and semantic flow values clone, compare, join/open, merge, and
+    drop normally on a 512 KiB thread stack at the configured lifecycle bound;
+    one-over construction fails with the exact structured diagnostic.
+37. Signature-sparse semantic-flow inference returns its exact configured depth
+    diagnostic before exhausting the bounded test thread's native stack.
+38. Capture-flow convergence accepts its exact configured work limit and rejects
+    one step over without publishing partial topology.
+39. Capture merge propagates `SemanticShapeDepthExceeded` rather than replacing
+    it with `InconsistentCaptureSemanticFlow`.
+40. A complete `build_topology` fixture carries elaboration-issued lexical zero
+    and environment zero through published construction authority and derives
+    their distinct Bool and I64 semantic flows without namespace substitution.
 
 The separate downstream EffectAudit preparation checkpoint must prove that a
 complete EA-2 scan constructs sealed prepared inputs for both traversal and
