@@ -37,6 +37,10 @@ const MAX_SCC_VERTICES: usize = 16_384;
 const MAX_SCC_EDGES: usize = 262_144;
 const MAX_IDENTITY_DEFINITIONS: usize = 16_384;
 const MAX_IDENTITY_WORK_STEPS: usize = 1_048_576;
+const MAX_FLOW_TREE_LIFECYCLE_DEPTH: usize = 256;
+const MAX_CAPTURE_FLOW_WORK_STEPS: usize = 1_048_576;
+const MAX_SEMANTIC_FLOW_INFERENCE_DEPTH: usize = 64;
+const MAX_SEMANTIC_FLOW_INFERENCE_WORK_STEPS: usize = 1_048_576;
 const MAX_SEMANTIC_SHAPE_DEPTH: usize = 256;
 const MAX_SEMANTIC_SHAPE_WORK_STEPS: usize = 1_048_576;
 const CALLABLE_TOPOLOGY_V4_HEADER: &[u8] = b"LOOM\0CALLABLE_TOPOLOGY\0V4";
@@ -145,6 +149,8 @@ pub enum CallableMaterializationError {
     CandidateFlowCoordinateBudgetExceeded { budget: usize },
     #[error("candidate-flow analysis exceeded the configured work budget of {budget}")]
     CandidateFlowWorkBudgetExceeded { budget: usize },
+    #[error("candidate-flow tree exceeded the configured lifecycle depth of {budget}")]
+    CandidateFlowDepthExceeded { budget: usize },
     #[error("one closed traversal candidate set exceeded the configured budget of {budget}")]
     CandidateSetBudgetExceeded { budget: usize },
     #[error("candidate-flow memberships exceeded the configured budget of {budget}")]
@@ -169,6 +175,12 @@ pub enum CallableMaterializationError {
     SemanticShapeDepthExceeded { budget: usize },
     #[error("semantic shape analysis exceeded the configured work budget of {budget}")]
     SemanticShapeWorkBudgetExceeded { budget: usize },
+    #[error("capture semantic-flow analysis exceeded the configured work budget of {budget}")]
+    CaptureFlowWorkBudgetExceeded { budget: usize },
+    #[error("semantic-flow inference exceeded the configured depth budget of {budget}")]
+    SemanticFlowInferenceDepthExceeded { budget: usize },
+    #[error("semantic-flow inference exceeded the configured work budget of {budget}")]
+    SemanticFlowInferenceWorkBudgetExceeded { budget: usize },
     #[error("callable candidate flow at {path:?} in {definition:?} remained unresolved")]
     CandidateFlowUnresolved { definition: DefId, path: Box<[u16]> },
     #[error("callable candidate flow at {path:?} in {definition:?} has incompatible shape")]
@@ -1009,15 +1021,14 @@ fn infer_argument_object(
         Some(captures) if !captures.is_empty() => {
             let mut fields = vec![SemanticFlowTree::Unknown];
             fields.extend(captures.iter().cloned());
-            SemanticFlowTree::left_associated(fields)
+            SemanticFlowTree::left_associated(fields)?
         }
         _ => SemanticFlowTree::Unknown,
     };
     let mut input = vec![environment];
     input.extend(definition_parameter_flows(module, definition, domain)?);
-    let input = SemanticFlowTree::left_associated(input);
-    let mut visiting = BTreeSet::new();
-    let output = infer_flow(module, definition, node, &input, &mut visiting)?;
+    let input = SemanticFlowTree::left_associated(input)?;
+    let output = infer_flow(module, definition, node, &input)?;
     Ok(output.object())
 }
 
@@ -1055,7 +1066,10 @@ impl CandidateFlowTree {
         object: crate::pcg::ids::SemanticObjectId,
     ) -> Result<Self, CallableMaterializationError> {
         enum Frame {
-            Visit(crate::pcg::ids::SemanticObjectId),
+            Visit {
+                object: crate::pcg::ids::SemanticObjectId,
+                depth: usize,
+            },
             FinishProduct {
                 object: crate::pcg::ids::SemanticObjectId,
                 fields: usize,
@@ -1066,7 +1080,7 @@ impl CandidateFlowTree {
             },
         }
 
-        let mut pending = vec![Frame::Visit(object)];
+        let mut pending = vec![Frame::Visit { object, depth: 0 }];
         let mut active = BTreeSet::new();
         let mut results = Vec::<CandidateFlowTree>::new();
         let mut work = 0usize;
@@ -1084,7 +1098,16 @@ impl CandidateFlowTree {
                 );
             }
             match frame {
-                Frame::Visit(object) => match module.callable_signatures.objects.get(object) {
+                Frame::Visit { object, depth } => match module
+                    .callable_signatures
+                    .objects
+                    .get(object)
+                {
+                    _ if depth > MAX_FLOW_TREE_LIFECYCLE_DEPTH => {
+                        return Err(CallableMaterializationError::CandidateFlowDepthExceeded {
+                            budget: MAX_FLOW_TREE_LIFECYCLE_DEPTH,
+                        });
+                    }
                     Some(SemanticObject::Callable(protocol)) => {
                         ensure_protocol(module, *protocol)?;
                         results.push(Self::Callable {
@@ -1104,7 +1127,15 @@ impl CandidateFlowTree {
                             object,
                             fields: fields.len(),
                         });
-                        pending.extend(fields.iter().rev().copied().map(Frame::Visit));
+                        let child_depth = depth.checked_add(1).ok_or(
+                            CallableMaterializationError::CandidateFlowDepthExceeded {
+                                budget: MAX_FLOW_TREE_LIFECYCLE_DEPTH,
+                            },
+                        )?;
+                        pending.extend(fields.iter().rev().copied().map(|object| Frame::Visit {
+                            object,
+                            depth: child_depth,
+                        }));
                     }
                     Some(SemanticObject::Sum(fields)) => {
                         if !active.insert(object) {
@@ -1118,7 +1149,15 @@ impl CandidateFlowTree {
                             object,
                             fields: fields.len(),
                         });
-                        pending.extend(fields.iter().rev().copied().map(Frame::Visit));
+                        let child_depth = depth.checked_add(1).ok_or(
+                            CallableMaterializationError::CandidateFlowDepthExceeded {
+                                budget: MAX_FLOW_TREE_LIFECYCLE_DEPTH,
+                            },
+                        )?;
+                        pending.extend(fields.iter().rev().copied().map(|object| Frame::Visit {
+                            object,
+                            depth: child_depth,
+                        }));
                     }
                     Some(SemanticObject::Unit | SemanticObject::I64 | SemanticObject::Bool) => {
                         results.push(Self::NonCallable);
@@ -1145,10 +1184,10 @@ impl CandidateFlowTree {
                 }
             }
         }
-        match results.as_slice() {
-            [result] => Ok(result.clone()),
-            _ => Err(CallableMaterializationError::RecursiveCandidateSemanticShape { object }),
+        if results.len() != 1 {
+            return Err(CallableMaterializationError::RecursiveCandidateSemanticShape { object });
         }
+        Ok(results.pop().expect("one validated candidate-flow result"))
     }
 
     fn closed(protocol: CallableEntrySignatureId, definition: DefId) -> Self {
@@ -1156,6 +1195,17 @@ impl CandidateFlowTree {
             protocol,
             knowledge: CandidateKnowledgeState::Closed(BTreeSet::from([definition])),
         }
+    }
+
+    fn product(fields: Vec<Self>) -> Result<Self, CallableMaterializationError> {
+        for field in &fields {
+            if candidate_flow_depth(field)? >= MAX_FLOW_TREE_LIFECYCLE_DEPTH {
+                return Err(CallableMaterializationError::CandidateFlowDepthExceeded {
+                    budget: MAX_FLOW_TREE_LIFECYCLE_DEPTH,
+                });
+            }
+        }
+        Ok(Self::Product(fields.into_boxed_slice()))
     }
 
     fn product_fields(&self) -> Option<&[Self]> {
@@ -1176,6 +1226,7 @@ impl CandidateFlowTree {
         &self,
         budget: &mut CandidateFlowBudget,
     ) -> Result<Self, CallableMaterializationError> {
+        ensure_candidate_flow_lifecycle_depth(self)?;
         enum Frame<'a> {
             Visit(&'a CandidateFlowTree),
             FinishProduct(usize),
@@ -1238,6 +1289,7 @@ impl CandidateFlowTree {
         definition: DefId,
         path: &[u16],
     ) -> Result<Self, CallableMaterializationError> {
+        ensure_candidate_flow_lifecycle_depth(self)?;
         if !matches!(self, Self::Product(_)) {
             return Err(CallableMaterializationError::CandidateFlowShapeMismatch {
                 definition,
@@ -1294,6 +1346,37 @@ impl CandidateFlowTree {
         }
         Ok(results.pop().expect("one validated product result"))
     }
+}
+
+fn ensure_candidate_flow_lifecycle_depth(
+    flow: &CandidateFlowTree,
+) -> Result<(), CallableMaterializationError> {
+    candidate_flow_depth(flow).map(|_| ())
+}
+
+fn candidate_flow_depth(flow: &CandidateFlowTree) -> Result<usize, CallableMaterializationError> {
+    let mut maximum = 0usize;
+    let mut pending = vec![(flow, 0usize)];
+    while let Some((flow, depth)) = pending.pop() {
+        if depth > MAX_FLOW_TREE_LIFECYCLE_DEPTH {
+            return Err(CallableMaterializationError::CandidateFlowDepthExceeded {
+                budget: MAX_FLOW_TREE_LIFECYCLE_DEPTH,
+            });
+        }
+        maximum = maximum.max(depth);
+        let child_depth = depth.checked_add(1).ok_or(
+            CallableMaterializationError::CandidateFlowDepthExceeded {
+                budget: MAX_FLOW_TREE_LIFECYCLE_DEPTH,
+            },
+        )?;
+        match flow {
+            CandidateFlowTree::Product(fields) | CandidateFlowTree::Sum(fields) => {
+                pending.extend(fields.iter().map(|field| (field, child_depth)));
+            }
+            CandidateFlowTree::NonCallable | CandidateFlowTree::Callable { .. } => {}
+        }
+    }
+    Ok(maximum)
 }
 
 #[derive(Default)]
@@ -1379,6 +1462,8 @@ fn join_candidate_flows(
     right: &CandidateFlowTree,
     budget: &mut CandidateFlowBudget,
 ) -> Result<CandidateFlowTree, CallableMaterializationError> {
+    ensure_candidate_flow_lifecycle_depth(left)?;
+    ensure_candidate_flow_lifecycle_depth(right)?;
     enum Frame<'a> {
         Visit(&'a CandidateFlowTree, &'a CandidateFlowTree),
         FinishProduct(usize),
@@ -1546,6 +1631,10 @@ fn merge_candidate_slot(
     incoming: CandidateFlowTree,
     budget: &mut CandidateFlowBudget,
 ) -> Result<bool, CallableMaterializationError> {
+    ensure_candidate_flow_lifecycle_depth(&incoming)?;
+    if let Some(existing) = slot.as_ref() {
+        ensure_candidate_flow_lifecycle_depth(existing)?;
+    }
     if slot.is_none() {
         let (coordinates, _) = candidate_flow_counts(&incoming)?;
         budget.add_coordinates(coordinates)?;
@@ -1848,7 +1937,7 @@ fn recover_traversal_candidates(
                                 .and_then(|state| state.output.clone()),
                         ) {
                             (Some(left), Some(right)) => {
-                                Some(CandidateFlowTree::Product(Box::new([left, right])))
+                                Some(CandidateFlowTree::product(vec![left, right])?)
                             }
                             _ => None,
                         }
@@ -1884,6 +1973,11 @@ fn recover_traversal_candidates(
                         };
                         let selected =
                             usize::from(matches!(module.graph.nodes[node], MonoCatNode::CatInr));
+                        if candidate_flow_depth(&input)? >= MAX_FLOW_TREE_LIFECYCLE_DEPTH {
+                            return Err(CallableMaterializationError::CandidateFlowDepthExceeded {
+                                budget: MAX_FLOW_TREE_LIFECYCLE_DEPTH,
+                            });
+                        }
                         let field = fields.get_mut(selected).ok_or(
                             CallableMaterializationError::CandidateFlowShapeMismatch {
                                 definition,
@@ -2206,14 +2300,27 @@ impl SemanticFlowTree {
         Ok(results.pop().expect("one validated semantic-flow result"))
     }
 
-    fn left_associated(values: Vec<Self>) -> Self {
+    fn left_associated(values: Vec<Self>) -> Result<Self, CallableMaterializationError> {
         let mut values = values.into_iter();
         let Some(first) = values.next() else {
-            return Self::StructuralProduct(Box::new([]));
+            return Ok(Self::StructuralProduct(Box::new([])));
         };
-        values.fold(first, |left, right| {
-            Self::StructuralProduct(Box::new([left, right]))
+        ensure_semantic_flow_lifecycle_depth(&first)?;
+        values.try_fold(first, |left, right| {
+            Self::structural_product(vec![left, right])
         })
+    }
+
+    fn structural_product(fields: Vec<Self>) -> Result<Self, CallableMaterializationError> {
+        for field in &fields {
+            let depth = semantic_flow_depth(field)?;
+            if depth >= MAX_SEMANTIC_SHAPE_DEPTH {
+                return Err(CallableMaterializationError::SemanticShapeDepthExceeded {
+                    budget: MAX_SEMANTIC_SHAPE_DEPTH,
+                });
+            }
+        }
+        Ok(Self::StructuralProduct(fields.into_boxed_slice()))
     }
 
     fn object(&self) -> Option<crate::pcg::ids::SemanticObjectId> {
@@ -2230,6 +2337,38 @@ impl SemanticFlowTree {
             _ => None,
         }
     }
+}
+
+fn semantic_flow_depth(flow: &SemanticFlowTree) -> Result<usize, CallableMaterializationError> {
+    let mut maximum = 0usize;
+    let mut pending = vec![(flow, 0usize)];
+    while let Some((flow, depth)) = pending.pop() {
+        if depth > MAX_SEMANTIC_SHAPE_DEPTH {
+            return Err(CallableMaterializationError::SemanticShapeDepthExceeded {
+                budget: MAX_SEMANTIC_SHAPE_DEPTH,
+            });
+        }
+        maximum = maximum.max(depth);
+        let child_depth = depth.checked_add(1).ok_or(
+            CallableMaterializationError::SemanticShapeDepthExceeded {
+                budget: MAX_SEMANTIC_SHAPE_DEPTH,
+            },
+        )?;
+        match flow {
+            SemanticFlowTree::Object { fields, .. }
+            | SemanticFlowTree::StructuralProduct(fields) => {
+                pending.extend(fields.iter().map(|field| (field, child_depth)));
+            }
+            SemanticFlowTree::Unknown => {}
+        }
+    }
+    Ok(maximum)
+}
+
+fn ensure_semantic_flow_lifecycle_depth(
+    flow: &SemanticFlowTree,
+) -> Result<(), CallableMaterializationError> {
+    semantic_flow_depth(flow).map(|_| ())
 }
 
 fn definition_parameter_flows(
@@ -2279,6 +2418,39 @@ fn definition_parameter_flows(
     }
 }
 
+struct CaptureFlowBudget {
+    steps: usize,
+    limit: usize,
+}
+
+impl Default for CaptureFlowBudget {
+    fn default() -> Self {
+        Self {
+            steps: 0,
+            limit: MAX_CAPTURE_FLOW_WORK_STEPS,
+        }
+    }
+}
+
+impl CaptureFlowBudget {
+    #[cfg(test)]
+    fn with_limit(limit: usize) -> Self {
+        Self { steps: 0, limit }
+    }
+
+    fn record_work(&mut self) -> Result<(), CallableMaterializationError> {
+        self.steps = self.steps.checked_add(1).ok_or(
+            CallableMaterializationError::CaptureFlowWorkBudgetExceeded { budget: self.limit },
+        )?;
+        if self.steps > self.limit {
+            return Err(
+                CallableMaterializationError::CaptureFlowWorkBudgetExceeded { budget: self.limit },
+            );
+        }
+        Ok(())
+    }
+}
+
 fn build_capture_inputs(
     module: &MonoCatModule,
     constructions: &PrimaryMap<CallableConstructionId, CallableConstruction>,
@@ -2286,10 +2458,12 @@ fn build_capture_inputs(
     let mut capture_inputs: BTreeMap<DefId, Vec<SemanticFlowTree>> = BTreeMap::new();
     let mut converged = false;
     let mut changed_helpers = BTreeSet::new();
+    let mut budget = CaptureFlowBudget::default();
     for _ in 0..=module.definitions.len() {
         let mut changed = false;
         changed_helpers.clear();
         for (_, construction) in constructions.iter() {
+            budget.record_work()?;
             let capture_count = construction.ordered_logical_captures.len();
             if capture_count == 0 {
                 continue;
@@ -2341,19 +2515,22 @@ fn build_capture_inputs(
                 .collect::<Vec<_>>();
             match capture_inputs.get(&construction.helper_definition) {
                 Some(existing) => {
-                    let (merged, refined) = merge_semantic_flows(module, existing, &captures)
+                    budget.record_work()?;
+                    let (merged, refined) = merge_semantic_flows(module, existing, &captures)?
                         .ok_or(
                             CallableMaterializationError::InconsistentCaptureSemanticFlow {
                                 helper: construction.helper_definition,
                             },
                         )?;
                     if refined {
+                        budget.record_work()?;
                         capture_inputs.insert(construction.helper_definition, merged);
                         changed = true;
                         changed_helpers.insert(construction.helper_definition);
                     }
                 }
                 None => {
+                    budget.record_work()?;
                     capture_inputs.insert(construction.helper_definition, captures);
                     changed = true;
                     changed_helpers.insert(construction.helper_definition);
@@ -2377,9 +2554,9 @@ fn merge_semantic_flows(
     module: &MonoCatModule,
     left: &[SemanticFlowTree],
     right: &[SemanticFlowTree],
-) -> Option<(Vec<SemanticFlowTree>, bool)> {
+) -> Result<Option<(Vec<SemanticFlowTree>, bool)>, CallableMaterializationError> {
     if left.len() != right.len() {
-        return None;
+        return Ok(None);
     }
     let mut refined = false;
     let mut merged = Vec::with_capacity(left.len());
@@ -2394,14 +2571,14 @@ fn merge_semantic_flows(
             }
             (left, SemanticFlowTree::Unknown) => merged.push(left.clone()),
             (left, right) => {
-                if !semantic_flow_trees_equal(module, left, right).ok()? {
-                    return None;
+                if !semantic_flow_trees_equal(module, left, right)? {
+                    return Ok(None);
                 }
                 merged.push(left.clone());
             }
         }
     }
-    Some((merged, refined))
+    Ok(Some((merged, refined)))
 }
 
 fn validate_reachable_node_profile(
@@ -2440,13 +2617,71 @@ fn validate_reachable_node_profile(
     }
 }
 
+#[derive(Default)]
+struct SemanticFlowInferenceBudget {
+    steps: usize,
+}
+
+impl SemanticFlowInferenceBudget {
+    fn record(&mut self, depth: usize) -> Result<(), CallableMaterializationError> {
+        if depth > MAX_SEMANTIC_FLOW_INFERENCE_DEPTH {
+            return Err(
+                CallableMaterializationError::SemanticFlowInferenceDepthExceeded {
+                    budget: MAX_SEMANTIC_FLOW_INFERENCE_DEPTH,
+                },
+            );
+        }
+        self.steps = self.steps.checked_add(1).ok_or(
+            CallableMaterializationError::SemanticFlowInferenceWorkBudgetExceeded {
+                budget: MAX_SEMANTIC_FLOW_INFERENCE_WORK_STEPS,
+            },
+        )?;
+        if self.steps > MAX_SEMANTIC_FLOW_INFERENCE_WORK_STEPS {
+            return Err(
+                CallableMaterializationError::SemanticFlowInferenceWorkBudgetExceeded {
+                    budget: MAX_SEMANTIC_FLOW_INFERENCE_WORK_STEPS,
+                },
+            );
+        }
+        Ok(())
+    }
+}
+
 fn infer_flow(
     module: &MonoCatModule,
     definition: DefId,
     node: MonoCatId,
     input: &SemanticFlowTree,
-    visiting: &mut BTreeSet<MonoCatId>,
 ) -> Result<SemanticFlowTree, CallableMaterializationError> {
+    ensure_semantic_flow_lifecycle_depth(input)?;
+    let mut visiting = BTreeSet::new();
+    let mut budget = SemanticFlowInferenceBudget::default();
+    infer_flow_at_depth(
+        module,
+        definition,
+        node,
+        input,
+        &mut visiting,
+        &mut budget,
+        0,
+    )
+}
+
+fn infer_flow_at_depth(
+    module: &MonoCatModule,
+    definition: DefId,
+    node: MonoCatId,
+    input: &SemanticFlowTree,
+    visiting: &mut BTreeSet<MonoCatId>,
+    budget: &mut SemanticFlowInferenceBudget,
+    depth: usize,
+) -> Result<SemanticFlowTree, CallableMaterializationError> {
+    budget.record(depth)?;
+    let child_depth = depth.checked_add(1).ok_or(
+        CallableMaterializationError::SemanticFlowInferenceDepthExceeded {
+            budget: MAX_SEMANTIC_FLOW_INFERENCE_DEPTH,
+        },
+    )?;
     if let Some(object) = semantic_target_for_node(module, node) {
         return SemanticFlowTree::from_object(module, object);
     }
@@ -2471,13 +2706,45 @@ fn infer_flow(
             .cloned()
             .unwrap_or(SemanticFlowTree::Unknown),
         MonoCatNode::CatCompose { outer, inner } => {
-            let intermediate = infer_flow(module, definition, *inner, input, visiting)?;
-            infer_flow(module, definition, *outer, &intermediate, visiting)?
+            let intermediate = infer_flow_at_depth(
+                module,
+                definition,
+                *inner,
+                input,
+                visiting,
+                budget,
+                child_depth,
+            )?;
+            infer_flow_at_depth(
+                module,
+                definition,
+                *outer,
+                &intermediate,
+                visiting,
+                budget,
+                child_depth,
+            )?
         }
-        MonoCatNode::CatFanout { left, right } => SemanticFlowTree::StructuralProduct(Box::new([
-            infer_flow(module, definition, *left, input, visiting)?,
-            infer_flow(module, definition, *right, input, visiting)?,
-        ])),
+        MonoCatNode::CatFanout { left, right } => SemanticFlowTree::structural_product(vec![
+            infer_flow_at_depth(
+                module,
+                definition,
+                *left,
+                input,
+                visiting,
+                budget,
+                child_depth,
+            )?,
+            infer_flow_at_depth(
+                module,
+                definition,
+                *right,
+                input,
+                visiting,
+                budget,
+                child_depth,
+            )?,
+        ])?,
         MonoCatNode::CatIf {
             then_branch,
             else_branch,
@@ -2488,8 +2755,24 @@ fn infer_flow(
             else_branch,
             ..
         } => {
-            let then_output = infer_flow(module, definition, *then_branch, input, visiting)?;
-            let else_output = infer_flow(module, definition, *else_branch, input, visiting)?;
+            let then_output = infer_flow_at_depth(
+                module,
+                definition,
+                *then_branch,
+                input,
+                visiting,
+                budget,
+                child_depth,
+            )?;
+            let else_output = infer_flow_at_depth(
+                module,
+                definition,
+                *else_branch,
+                input,
+                visiting,
+                budget,
+                child_depth,
+            )?;
             if semantic_flow_trees_equal(module, &then_output, &else_output)? {
                 then_output
             } else {
@@ -2497,7 +2780,15 @@ fn infer_flow(
             }
         }
         MonoCatNode::Metadata { target, .. } | MonoCatNode::RcInc { value: target, .. } => {
-            infer_flow(module, definition, *target, input, visiting)?
+            infer_flow_at_depth(
+                module,
+                definition,
+                *target,
+                input,
+                visiting,
+                budget,
+                child_depth,
+            )?
         }
         MonoCatNode::CatConstant(value) if value.parse::<i64>().is_ok() => {
             find_object(module, |object| matches!(object, SemanticObject::I64))
@@ -2549,6 +2840,8 @@ fn semantic_flow_trees_equal(
     left: &SemanticFlowTree,
     right: &SemanticFlowTree,
 ) -> Result<bool, CallableMaterializationError> {
+    ensure_semantic_flow_lifecycle_depth(left)?;
+    ensure_semantic_flow_lifecycle_depth(right)?;
     let mut pending = vec![(left, right)];
     let mut work = 0usize;
     while let Some((left, right)) = pending.pop() {
@@ -5701,22 +5994,173 @@ mod tests {
     }
 
     #[test]
-    fn deeply_nested_candidate_and_semantic_shapes_are_stack_safe() {
-        let protocol = CallableEntrySignatureId::new(0);
-        let mut left = CandidateFlowTree::closed(protocol, DefId::new(0));
-        let mut right = CandidateFlowTree::closed(protocol, DefId::new(1));
-        for _ in 0..4096 {
-            left = CandidateFlowTree::Product(Box::new([left]));
-            right = CandidateFlowTree::Product(Box::new([right]));
+    fn production_topology_preserves_equal_ordinal_capture_namespaces() {
+        let mut graph = MonoCatGraph::new();
+        let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let owner_curry = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec::smallvec![BoundId::new(1), BoundId::new(2)],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let source_curry = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(1),
+                captures: smallvec::smallvec![BoundId::new(0)],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "namespace.helper",
+            DefinitionKind::Closure,
+            helper_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "namespace.owner",
+            DefinitionKind::Closure,
+            owner_curry,
+        );
+        let source = add_definition(
+            &mut module,
+            "namespace.source",
+            DefinitionKind::Function,
+            source_curry,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let bool_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Bool);
+        let helper_protocol = declare_protocol(&mut module, bool_object, bool_object);
+        let owner_protocol = declare_protocol(&mut module, bool_object, bool_object);
+        let source_protocol = declare_protocol(&mut module, i64_object, i64_object);
+        for (definition, protocol, output) in [
+            (helper, helper_protocol, bool_object),
+            (owner, owner_protocol, bool_object),
+            (source, source_protocol, i64_object),
+        ] {
+            module.callable_signatures.by_definition[definition] = Some(protocol);
+            module.callable_signatures.outputs_by_definition[definition] = Some(output);
         }
-        let left = std::mem::ManuallyDrop::new(left);
-        let right = std::mem::ManuallyDrop::new(right);
-        let mut budget = CandidateFlowBudget::default();
-        let joined = join_candidate_flows(DefId::new(0), &[], &left, &right, &mut budget).unwrap();
-        let joined = std::mem::ManuallyDrop::new(joined);
-        let opened = joined.open_callable_leaves(&mut budget).unwrap();
-        std::mem::forget(opened);
+        annotate_callable(&mut module, owner_curry, helper_protocol, bool_object);
+        annotate_callable(&mut module, source_curry, owner_protocol, i64_object);
+        module.capture_source_authorities.insert(
+            (source_curry, BoundId::new(0)),
+            CaptureSourceAuthority::LocalLexicalBinder { lexical_ordinal: 0 },
+        );
+        module.capture_source_authorities.insert(
+            (owner_curry, BoundId::new(1)),
+            CaptureSourceAuthority::LocalLexicalBinder { lexical_ordinal: 0 },
+        );
+        module.capture_source_authorities.insert(
+            (owner_curry, BoundId::new(2)),
+            CaptureSourceAuthority::CurrentEnvironmentSlot { capture_ordinal: 0 },
+        );
 
+        let topology = build_topology(&module).unwrap();
+        let owner_construction = topology
+            .constructions()
+            .values()
+            .find(|construction| construction.helper_definition == helper)
+            .unwrap();
+        assert_eq!(
+            owner_construction
+                .ordered_logical_captures
+                .iter()
+                .map(|capture| capture.source)
+                .collect::<Vec<_>>(),
+            [
+                CaptureSource::LocalLexicalBinder { lexical_ordinal: 0 },
+                CaptureSource::CurrentEnvironmentSlot { capture_ordinal: 0 },
+            ]
+        );
+        let flows = build_capture_inputs(&module, topology.constructions()).unwrap();
+        assert_eq!(flows[&helper][0].object(), Some(bool_object));
+        assert_eq!(flows[&helper][1].object(), Some(i64_object));
+        assert!(
+            !semantic_flow_trees_equal(&module, &flows[&helper][0], &flows[&helper][1]).unwrap()
+        );
+    }
+
+    #[test]
+    fn candidate_and_semantic_flow_lifecycles_are_bounded_on_a_small_stack() {
+        std::thread::Builder::new()
+            .name("bounded-flow-lifecycle".into())
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut module = MonoCatModule::new(MonoCatGraph::new());
+                let leaf = module.callable_signatures.objects.push(SemanticObject::I64);
+                let protocol = declare_protocol(&mut module, leaf, leaf);
+                let callable = module
+                    .callable_signatures
+                    .objects
+                    .push(SemanticObject::Callable(protocol));
+                let mut nested = callable;
+                for _ in 0..MAX_FLOW_TREE_LIFECYCLE_DEPTH {
+                    nested = module
+                        .callable_signatures
+                        .objects
+                        .push(SemanticObject::Product(smallvec::smallvec![nested]));
+                }
+
+                let left = CandidateFlowTree::from_object_open(&module, nested).unwrap();
+                let right = left.clone();
+                let mut budget = CandidateFlowBudget::default();
+                let joined =
+                    join_candidate_flows(DefId::new(0), &[], &left, &right, &mut budget).unwrap();
+                let opened = joined.open_callable_leaves(&mut budget).unwrap();
+                let mut slot = Some(left);
+                assert!(
+                    !merge_candidate_slot(DefId::new(0), &[], &mut slot, opened, &mut budget,)
+                        .unwrap()
+                );
+
+                let mut semantic_nested = callable;
+                for _ in 0..192 {
+                    semantic_nested =
+                        module
+                            .callable_signatures
+                            .objects
+                            .push(SemanticObject::Product(smallvec::smallvec![
+                                semantic_nested
+                            ]));
+                }
+                let semantic = SemanticFlowTree::from_object(&module, semantic_nested).unwrap();
+                let semantic_clone = semantic.clone();
+                assert!(semantic_flow_trees_equal(&module, &semantic, &semantic_clone).unwrap());
+                let associated = SemanticFlowTree::left_associated(
+                    (0..MAX_FLOW_TREE_LIFECYCLE_DEPTH)
+                        .map(|_| SemanticFlowTree::Unknown)
+                        .collect(),
+                )
+                .unwrap();
+                assert!(semantic_flow_depth(&associated).unwrap() < MAX_SEMANTIC_SHAPE_DEPTH);
+
+                let mut over_limit = callable;
+                for _ in 0..=MAX_FLOW_TREE_LIFECYCLE_DEPTH {
+                    over_limit = module
+                        .callable_signatures
+                        .objects
+                        .push(SemanticObject::Product(smallvec::smallvec![over_limit]));
+                }
+                assert_eq!(
+                    CandidateFlowTree::from_object_open(&module, over_limit).unwrap_err(),
+                    CallableMaterializationError::CandidateFlowDepthExceeded {
+                        budget: MAX_FLOW_TREE_LIFECYCLE_DEPTH,
+                    }
+                );
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn semantic_shape_depth_limit_is_structured() {
         let mut module = MonoCatModule::new(MonoCatGraph::new());
         let leaf = module.callable_signatures.objects.push(SemanticObject::I64);
         let mut nested = leaf;
@@ -5732,6 +6176,72 @@ mod tests {
                 budget: MAX_SEMANTIC_SHAPE_DEPTH
             })
         ));
+    }
+
+    #[test]
+    fn capture_flow_budget_accepts_limit_and_rejects_one_over() {
+        let mut budget = CaptureFlowBudget::with_limit(3);
+        budget.record_work().unwrap();
+        budget.record_work().unwrap();
+        budget.record_work().unwrap();
+        assert_eq!(
+            budget.record_work().unwrap_err(),
+            CallableMaterializationError::CaptureFlowWorkBudgetExceeded { budget: 3 }
+        );
+    }
+
+    #[test]
+    fn capture_merge_preserves_semantic_shape_depth_error() {
+        let module = MonoCatModule::new(MonoCatGraph::new());
+        let mut left = SemanticFlowTree::Unknown;
+        let mut right = SemanticFlowTree::Unknown;
+        for _ in 0..=MAX_SEMANTIC_SHAPE_DEPTH {
+            left = SemanticFlowTree::StructuralProduct(Box::new([left]));
+            right = SemanticFlowTree::StructuralProduct(Box::new([right]));
+        }
+        assert_eq!(
+            merge_semantic_flows(&module, &[left], &[right]).unwrap_err(),
+            CallableMaterializationError::SemanticShapeDepthExceeded {
+                budget: MAX_SEMANTIC_SHAPE_DEPTH,
+            }
+        );
+    }
+
+    #[test]
+    fn signature_sparse_flow_inference_has_a_checked_depth_limit() {
+        std::thread::Builder::new()
+            .name("bounded-flow-inference".into())
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut graph = MonoCatGraph::new();
+                let mut root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+                for ordinal in 0..=MAX_SEMANTIC_FLOW_INFERENCE_DEPTH {
+                    root = graph.add_node(
+                        MonoCatNode::Metadata {
+                            target: root,
+                            key: "bounded-inference".into(),
+                            value: ordinal.to_string(),
+                        },
+                        SourceAnchor::Synthetic,
+                    );
+                }
+                let mut module = MonoCatModule::new(graph);
+                let definition = add_definition(
+                    &mut module,
+                    "bounded-inference",
+                    DefinitionKind::Function,
+                    root,
+                );
+                assert_eq!(
+                    infer_flow(&module, definition, root, &SemanticFlowTree::Unknown).unwrap_err(),
+                    CallableMaterializationError::SemanticFlowInferenceDepthExceeded {
+                        budget: MAX_SEMANTIC_FLOW_INFERENCE_DEPTH,
+                    }
+                );
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]
