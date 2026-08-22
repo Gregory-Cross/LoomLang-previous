@@ -283,7 +283,7 @@ Candidate transfer is exhaustive over the current `MonoCatNode` vocabulary:
 | `CatCurrentClosure` | Closed singleton only in the validated current-helper context. |
 | `CatEval` | Analyze the closure and every argument with the same parent input for nested traversal consumers. A callable result is Open because this milestone has no interprocedural result-candidate contract. |
 | `CatApplyStatic` / `CatTailRec` | Analyze the argument with the parent input where one exists. A callable result is Open because W1-CM-T defines no result-candidate authority. |
-| `CatIterate` | Preserve the exact step occurrence authority. Candidate analysis enters `step` with the exact capture-prefix flow projected from the input. Every callable leaf in the evolving state suffix is Open unless a separately sealed recurrence summary proves otherwise; W1-CM-T defines no such summary. The exact initial state is not authority for later iterations and cannot make a state-derived callback Closed. Analyze nested traversal consumers against this conservative tree. A callable result without separate authority is Open. No recurrence is resolved here. |
+| `CatIterate` | Preserve the exact step occurrence authority. `capture_components` counts the flattened logical leaves of the input product, in left-to-right association-preserving order; it does not count immediate product fields or physical machine components. Candidate analysis enters `step` with that exact flattened capture prefix. Every callable leaf in the evolving state suffix is Open unless a separately sealed recurrence summary proves otherwise; W1-CM-T defines no such summary. The exact initial state is not authority for later iterations and cannot make a state-derived callback Closed. Analyze nested traversal consumers against this conservative tree. A callable result without separate authority is Open. No recurrence is resolved here. |
 | `CatCaptureAccess` | Resolve the exact capture namespace and component projections as specified below; missing authority is an error. |
 | `RcInc` | Preserve the candidate flow of `value`; analyze any cascade for nested consumers but do not treat it as the result. |
 | `Drop` | Analyze children for nested consumers; do not propagate ownership-consumed `value` as a callable result. Any callable result demanded by a legal signature is conservatively Open. |
@@ -305,6 +305,19 @@ The selected flow then follows the complete component projection path and is
 joined into that helper capture slot. A definition-global flattened ordinal
 heuristic is prohibited. Capture worklist convergence is validated separately
 for every helper slot.
+
+The namespaces are disjoint in resolution as well as encoding. Lexical ordinal
+zero is resolved only against the construction occurrence's lexical/parameter
+flow; environment ordinal zero is resolved only against the owner closure's
+capture flow. Missing environment authority remains `Unknown`/Open where the
+phase permits conservative knowledge and otherwise fails closed. Equal numeric
+ordinals never authorize cross-namespace substitution.
+
+The current W1-CM-T profile does not publish an occurrence-local candidate-value
+binding across a separate generated-helper boundary. A callable capture whose
+exact cross-helper value cannot be reconstructed therefore remains Open. This
+is an explicit conservative profile, not exact cross-helper candidate recovery;
+no candidate is inferred from type, name, or matching capture ordinal.
 
 ## 7. Candidate-flow algorithm
 
@@ -353,6 +366,10 @@ The prepass preserves the current identity algorithm byte-for-byte:
 - duplicate complete identity bytes fail closed; and
 - generated-origin dependency cycles with no resolvable origin continue to
   fail closed rather than acquiring allocation-order identity.
+
+Definition identity construction checks the definition ceiling before key
+derivation and uses a checked deterministic work budget for protocol records,
+construction origins, definition visits, and generated-origin resolution.
 
 Both candidate sorting and the final encoder consume the same prepass output.
 Independent validation recomputes it. This staging breaks the otherwise
@@ -503,14 +520,20 @@ The default physical analysis limits are:
 | Canonical topology bytes | 64 MiB |
 | Definitions / SCC construction vertices | 16,384 |
 | SCC construction edges | 262,144 |
+| Canonical identity derivation work steps | 1,048,576 |
+| Semantic product/sum/callable nesting depth | 256 |
+| Semantic shape/identity work steps | 1,048,576 |
 
 All counters and byte arithmetic use checked operations. Limits are compiler
 resource policy and do not enter semantic identity. Budget exhaustion is a
 structured compiler-analysis diagnostic, never a Loom status or semantic
 failure.
 
-Occurrence collection, candidate propagation, and SCC construction must be
-stack-safe iterative algorithms. Structural occurrence counting is an O(1)
+Occurrence collection, candidate-tree joins/opening, semantic-flow tree
+construction/comparison, candidate propagation, and SCC construction must be
+stack-safe iterative algorithms. Recursive protocol/object identity encoding
+is permitted only behind the checked semantic-depth ceiling and must check that
+ceiling before each recursive descent. Structural occurrence counting is an O(1)
 checked monotone increment, not a repeated sum over all accumulated paths.
 Every path ordinal appended, cloned, or retained consumes the cumulative
 structural-path budget, so a deep shared DAG cannot create unbounded quadratic

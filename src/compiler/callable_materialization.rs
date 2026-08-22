@@ -35,6 +35,10 @@ const MAX_CANDIDATE_EDGES: usize = 262_144;
 const MAX_CANONICAL_TOPOLOGY_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SCC_VERTICES: usize = 16_384;
 const MAX_SCC_EDGES: usize = 262_144;
+const MAX_IDENTITY_DEFINITIONS: usize = 16_384;
+const MAX_IDENTITY_WORK_STEPS: usize = 1_048_576;
+const MAX_SEMANTIC_SHAPE_DEPTH: usize = 256;
+const MAX_SEMANTIC_SHAPE_WORK_STEPS: usize = 1_048_576;
 const CALLABLE_TOPOLOGY_V4_HEADER: &[u8] = b"LOOM\0CALLABLE_TOPOLOGY\0V4";
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -153,6 +157,18 @@ pub enum CallableMaterializationError {
     SccVertexBudgetExceeded { budget: usize },
     #[error("callable SCC edges exceeded the configured budget of {budget}")]
     SccEdgeBudgetExceeded { budget: usize },
+    #[error(
+        "canonical definition identities exceeded the configured definition budget of {budget}"
+    )]
+    IdentityDefinitionBudgetExceeded { budget: usize },
+    #[error(
+        "canonical definition identity derivation exceeded the configured work budget of {budget}"
+    )]
+    IdentityWorkBudgetExceeded { budget: usize },
+    #[error("semantic shape exceeded the configured depth budget of {budget}")]
+    SemanticShapeDepthExceeded { budget: usize },
+    #[error("semantic shape analysis exceeded the configured work budget of {budget}")]
+    SemanticShapeWorkBudgetExceeded { budget: usize },
     #[error("callable candidate flow at {path:?} in {definition:?} remained unresolved")]
     CandidateFlowUnresolved { definition: DefId, path: Box<[u16]> },
     #[error("callable candidate flow at {path:?} in {definition:?} has incompatible shape")]
@@ -228,6 +244,13 @@ impl CallableMaterialization {
 fn build_topology(
     module: &MonoCatModule,
 ) -> Result<CallableTopology, CallableMaterializationError> {
+    if module.definitions.len() > MAX_IDENTITY_DEFINITIONS {
+        return Err(
+            CallableMaterializationError::IdentityDefinitionBudgetExceeded {
+                budget: MAX_IDENTITY_DEFINITIONS,
+            },
+        );
+    }
     let reachable = reachable_nodes(module)?;
     let recursive_candidate_helpers = reachable
         .iter()
@@ -1135,35 +1158,141 @@ impl CandidateFlowTree {
         }
     }
 
-    fn fields(&self) -> Option<&[Self]> {
+    fn product_fields(&self) -> Option<&[Self]> {
         match self {
-            Self::Product(fields) | Self::Sum(fields) => Some(fields),
-            Self::NonCallable | Self::Callable { .. } => None,
+            Self::Product(fields) => Some(fields),
+            Self::NonCallable | Self::Callable { .. } | Self::Sum(_) => None,
         }
     }
 
-    fn open_callable_leaves(&self) -> Self {
+    fn sum_fields(&self) -> Option<&[Self]> {
         match self {
-            Self::Callable { protocol, .. } => Self::Callable {
-                protocol: *protocol,
-                knowledge: CandidateKnowledgeState::Open,
-            },
-            Self::Product(fields) => Self::Product(
-                fields
-                    .iter()
-                    .map(Self::open_callable_leaves)
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice(),
-            ),
-            Self::Sum(fields) => Self::Sum(
-                fields
-                    .iter()
-                    .map(Self::open_callable_leaves)
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice(),
-            ),
-            Self::NonCallable => Self::NonCallable,
+            Self::Sum(fields) => Some(fields),
+            Self::NonCallable | Self::Callable { .. } | Self::Product(_) => None,
         }
+    }
+
+    fn open_callable_leaves(
+        &self,
+        budget: &mut CandidateFlowBudget,
+    ) -> Result<Self, CallableMaterializationError> {
+        enum Frame<'a> {
+            Visit(&'a CandidateFlowTree),
+            FinishProduct(usize),
+            FinishSum(usize),
+        }
+        let mut pending = vec![Frame::Visit(self)];
+        let mut results = Vec::new();
+        while let Some(frame) = pending.pop() {
+            budget.step()?;
+            match frame {
+                Frame::Visit(Self::Callable { protocol, .. }) => {
+                    results.push(Self::Callable {
+                        protocol: *protocol,
+                        knowledge: CandidateKnowledgeState::Open,
+                    });
+                }
+                Frame::Visit(Self::Product(fields)) => {
+                    pending.push(Frame::FinishProduct(fields.len()));
+                    pending.extend(fields.iter().rev().map(Frame::Visit));
+                }
+                Frame::Visit(Self::Sum(fields)) => {
+                    pending.push(Frame::FinishSum(fields.len()));
+                    pending.extend(fields.iter().rev().map(Frame::Visit));
+                }
+                Frame::Visit(Self::NonCallable) => results.push(Self::NonCallable),
+                Frame::FinishProduct(count) => {
+                    let start = results
+                        .len()
+                        .checked_sub(count)
+                        .ok_or(CallableMaterializationError::InconsistentDerivedTopologyIndex)?;
+                    let fields = results
+                        .drain(start..)
+                        .collect::<Vec<_>>()
+                        .into_boxed_slice();
+                    results.push(Self::Product(fields));
+                }
+                Frame::FinishSum(count) => {
+                    let start = results
+                        .len()
+                        .checked_sub(count)
+                        .ok_or(CallableMaterializationError::InconsistentDerivedTopologyIndex)?;
+                    let fields = results
+                        .drain(start..)
+                        .collect::<Vec<_>>()
+                        .into_boxed_slice();
+                    results.push(Self::Sum(fields));
+                }
+            }
+        }
+        if results.len() != 1 {
+            return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex);
+        }
+        Ok(results.pop().expect("one validated candidate-flow result"))
+    }
+
+    fn open_flattened_product_suffix(
+        &self,
+        capture_components: usize,
+        budget: &mut CandidateFlowBudget,
+        definition: DefId,
+        path: &[u16],
+    ) -> Result<Self, CallableMaterializationError> {
+        if !matches!(self, Self::Product(_)) {
+            return Err(CallableMaterializationError::CandidateFlowShapeMismatch {
+                definition,
+                path: path.into(),
+            });
+        }
+        enum Frame<'a> {
+            Visit(&'a CandidateFlowTree),
+            FinishProduct(usize),
+        }
+        let mut pending = vec![Frame::Visit(self)];
+        let mut results = Vec::new();
+        let mut leaf_index = 0usize;
+        while let Some(frame) = pending.pop() {
+            budget.step()?;
+            match frame {
+                Frame::Visit(Self::Product(fields)) => {
+                    pending.push(Frame::FinishProduct(fields.len()));
+                    pending.extend(fields.iter().rev().map(Frame::Visit));
+                }
+                Frame::Visit(leaf) => {
+                    let exact = leaf_index < capture_components;
+                    leaf_index = leaf_index.checked_add(1).ok_or(
+                        CallableMaterializationError::CandidateFlowCoordinateBudgetExceeded {
+                            budget: MAX_CANDIDATE_FLOW_COORDINATES,
+                        },
+                    )?;
+                    results.push(if exact {
+                        leaf.clone()
+                    } else {
+                        leaf.open_callable_leaves(budget)?
+                    });
+                }
+                Frame::FinishProduct(count) => {
+                    let start = results.len().checked_sub(count).ok_or(
+                        CallableMaterializationError::CandidateFlowShapeMismatch {
+                            definition,
+                            path: path.into(),
+                        },
+                    )?;
+                    let fields = results
+                        .drain(start..)
+                        .collect::<Vec<_>>()
+                        .into_boxed_slice();
+                    results.push(Self::Product(fields));
+                }
+            }
+        }
+        if leaf_index <= capture_components || results.len() != 1 {
+            return Err(CallableMaterializationError::CandidateFlowShapeMismatch {
+                definition,
+                path: path.into(),
+            });
+        }
+        Ok(results.pop().expect("one validated product result"))
     }
 }
 
@@ -1250,85 +1379,122 @@ fn join_candidate_flows(
     right: &CandidateFlowTree,
     budget: &mut CandidateFlowBudget,
 ) -> Result<CandidateFlowTree, CallableMaterializationError> {
-    match (left, right) {
-        (CandidateFlowTree::NonCallable, CandidateFlowTree::NonCallable) => {
-            Ok(CandidateFlowTree::NonCallable)
-        }
-        (
-            CandidateFlowTree::Callable {
-                protocol: left_protocol,
-                knowledge: left_knowledge,
-            },
-            CandidateFlowTree::Callable {
-                protocol: right_protocol,
-                knowledge: right_knowledge,
-            },
-        ) => {
-            if left_protocol != right_protocol {
-                return Err(
-                    CallableMaterializationError::CandidateFlowProtocolMismatch {
-                        definition,
-                        path: path.into(),
-                    },
+    enum Frame<'a> {
+        Visit(&'a CandidateFlowTree, &'a CandidateFlowTree),
+        FinishProduct(usize),
+        FinishSum(usize),
+    }
+    let mut pending = vec![Frame::Visit(left, right)];
+    let mut results = Vec::new();
+    while let Some(frame) = pending.pop() {
+        budget.step()?;
+        match frame {
+            Frame::Visit(CandidateFlowTree::NonCallable, CandidateFlowTree::NonCallable) => {
+                results.push(CandidateFlowTree::NonCallable);
+            }
+            Frame::Visit(
+                CandidateFlowTree::Callable {
+                    protocol: left_protocol,
+                    knowledge: left_knowledge,
+                },
+                CandidateFlowTree::Callable {
+                    protocol: right_protocol,
+                    knowledge: right_knowledge,
+                },
+            ) => {
+                if left_protocol != right_protocol {
+                    return Err(
+                        CallableMaterializationError::CandidateFlowProtocolMismatch {
+                            definition,
+                            path: path.into(),
+                        },
+                    );
+                }
+                let knowledge = match (left_knowledge, right_knowledge) {
+                    (CandidateKnowledgeState::Open, _) | (_, CandidateKnowledgeState::Open) => {
+                        CandidateKnowledgeState::Open
+                    }
+                    (CandidateKnowledgeState::NoFlowYet, right) => right.clone(),
+                    (left, CandidateKnowledgeState::NoFlowYet) => left.clone(),
+                    (
+                        CandidateKnowledgeState::Closed(left),
+                        CandidateKnowledgeState::Closed(right),
+                    ) => {
+                        let mut union = left.clone();
+                        for candidate in right {
+                            budget.record_union_attempt()?;
+                            union.insert(*candidate);
+                        }
+                        if union.len() > MAX_CANDIDATES_PER_SET {
+                            return Err(CallableMaterializationError::CandidateSetBudgetExceeded {
+                                budget: MAX_CANDIDATES_PER_SET,
+                            });
+                        }
+                        budget.record_memberships(union.len())?;
+                        CandidateKnowledgeState::Closed(union)
+                    }
+                };
+                results.push(CandidateFlowTree::Callable {
+                    protocol: *left_protocol,
+                    knowledge,
+                });
+            }
+            Frame::Visit(CandidateFlowTree::Product(left), CandidateFlowTree::Product(right))
+                if left.len() == right.len() =>
+            {
+                pending.push(Frame::FinishProduct(left.len()));
+                pending.extend(
+                    left.iter()
+                        .zip(right.iter())
+                        .rev()
+                        .map(|(left, right)| Frame::Visit(left, right)),
                 );
             }
-            let knowledge = match (left_knowledge, right_knowledge) {
-                (CandidateKnowledgeState::Open, _) | (_, CandidateKnowledgeState::Open) => {
-                    CandidateKnowledgeState::Open
-                }
-                (CandidateKnowledgeState::NoFlowYet, right) => right.clone(),
-                (left, CandidateKnowledgeState::NoFlowYet) => left.clone(),
-                (CandidateKnowledgeState::Closed(left), CandidateKnowledgeState::Closed(right)) => {
-                    let mut union = left.clone();
-                    for candidate in right {
-                        budget.record_union_attempt()?;
-                        union.insert(*candidate);
-                    }
-                    if union.len() > MAX_CANDIDATES_PER_SET {
-                        return Err(CallableMaterializationError::CandidateSetBudgetExceeded {
-                            budget: MAX_CANDIDATES_PER_SET,
-                        });
-                    }
-                    budget.record_memberships(union.len())?;
-                    CandidateKnowledgeState::Closed(union)
-                }
-            };
-            Ok(CandidateFlowTree::Callable {
-                protocol: *left_protocol,
-                knowledge,
-            })
+            Frame::Visit(CandidateFlowTree::Sum(left), CandidateFlowTree::Sum(right))
+                if left.len() == right.len() =>
+            {
+                pending.push(Frame::FinishSum(left.len()));
+                pending.extend(
+                    left.iter()
+                        .zip(right.iter())
+                        .rev()
+                        .map(|(left, right)| Frame::Visit(left, right)),
+                );
+            }
+            Frame::Visit(_, _) => {
+                return Err(CallableMaterializationError::CandidateFlowShapeMismatch {
+                    definition,
+                    path: path.into(),
+                });
+            }
+            Frame::FinishProduct(count) => {
+                let start = results
+                    .len()
+                    .checked_sub(count)
+                    .ok_or(CallableMaterializationError::InconsistentDerivedTopologyIndex)?;
+                let fields = results
+                    .drain(start..)
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice();
+                results.push(CandidateFlowTree::Product(fields));
+            }
+            Frame::FinishSum(count) => {
+                let start = results
+                    .len()
+                    .checked_sub(count)
+                    .ok_or(CallableMaterializationError::InconsistentDerivedTopologyIndex)?;
+                let fields = results
+                    .drain(start..)
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice();
+                results.push(CandidateFlowTree::Sum(fields));
+            }
         }
-        (CandidateFlowTree::Product(left), CandidateFlowTree::Product(right))
-            if left.len() == right.len() =>
-        {
-            Ok(CandidateFlowTree::Product(
-                left.iter()
-                    .zip(right.iter())
-                    .map(|(left, right)| {
-                        join_candidate_flows(definition, path, left, right, budget)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?
-                    .into_boxed_slice(),
-            ))
-        }
-        (CandidateFlowTree::Sum(left), CandidateFlowTree::Sum(right))
-            if left.len() == right.len() =>
-        {
-            Ok(CandidateFlowTree::Sum(
-                left.iter()
-                    .zip(right.iter())
-                    .map(|(left, right)| {
-                        join_candidate_flows(definition, path, left, right, budget)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?
-                    .into_boxed_slice(),
-            ))
-        }
-        _ => Err(CallableMaterializationError::CandidateFlowShapeMismatch {
-            definition,
-            path: path.into(),
-        }),
     }
+    if results.len() != 1 {
+        return Err(CallableMaterializationError::InconsistentDerivedTopologyIndex);
+    }
+    Ok(results.pop().expect("one validated joined candidate flow"))
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1689,7 +1855,7 @@ fn recover_traversal_candidates(
                     }
                     MonoCatNode::CatFst => Some(
                         input
-                            .fields()
+                            .product_fields()
                             .and_then(|fields| fields.first())
                             .cloned()
                             .ok_or(CallableMaterializationError::CandidateFlowShapeMismatch {
@@ -1699,7 +1865,7 @@ fn recover_traversal_candidates(
                     ),
                     MonoCatNode::CatSnd => Some(
                         input
-                            .fields()
+                            .product_fields()
                             .and_then(|fields| fields.get(1))
                             .cloned()
                             .ok_or(CallableMaterializationError::CandidateFlowShapeMismatch {
@@ -1728,19 +1894,19 @@ fn recover_traversal_candidates(
                         Some(target)
                     }
                     MonoCatNode::CatCase { .. } => {
-                        let alternatives = match &input {
-                            CandidateFlowTree::Sum(fields) if fields.len() >= 2 => {
-                                [fields[0].clone(), fields[1].clone()]
-                            }
-                            _ => {
-                                return Err(
-                                    CallableMaterializationError::CandidateFlowShapeMismatch {
-                                        definition,
-                                        path: path.clone().into_boxed_slice(),
-                                    },
-                                );
-                            }
+                        let fields = input.sum_fields().ok_or(
+                            CallableMaterializationError::CandidateFlowShapeMismatch {
+                                definition,
+                                path: path.clone().into_boxed_slice(),
+                            },
+                        )?;
+                        let [left_alternative, right_alternative] = fields else {
+                            return Err(CallableMaterializationError::CandidateFlowShapeMismatch {
+                                definition,
+                                path: path.clone().into_boxed_slice(),
+                            });
                         };
+                        let alternatives = [left_alternative.clone(), right_alternative.clone()];
                         let left_path = append_occurrence(&path, 0)?;
                         let right_path = append_occurrence(&path, 1)?;
                         assign_input!(left_path.clone(), alternatives[0].clone());
@@ -1796,16 +1962,19 @@ fn recover_traversal_candidates(
                         ) =>
                     {
                         let protocol = traversal_callable_protocol(module, definition, node)?;
-                        let source = input
-                            .fields()
-                            .and_then(|fields| fields.first())
-                            .cloned()
-                            .ok_or(
-                                CallableMaterializationError::MissingTraversalCallableInput {
-                                    definition,
-                                    node,
-                                },
-                            )?;
+                        let fields = input.product_fields().ok_or(
+                            CallableMaterializationError::MissingTraversalCallableInput {
+                                definition,
+                                node,
+                            },
+                        )?;
+                        let [source, _argument] = fields else {
+                            return Err(CallableMaterializationError::CandidateFlowShapeMismatch {
+                                definition,
+                                path: path.clone().into_boxed_slice(),
+                            });
+                        };
+                        let source = source.clone();
                         let candidates = canonical_candidate_knowledge(
                             module, identities, definition, &path, protocol, &source,
                         )?;
@@ -1854,23 +2023,12 @@ fn recover_traversal_candidates(
                     MonoCatNode::CatIterate {
                         capture_components, ..
                     } => {
-                        let step_input = match &input {
-                            CandidateFlowTree::Product(fields) => CandidateFlowTree::Product(
-                                fields
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(index, field)| {
-                                        if index < usize::from(*capture_components) {
-                                            field.clone()
-                                        } else {
-                                            field.open_callable_leaves()
-                                        }
-                                    })
-                                    .collect::<Vec<_>>()
-                                    .into_boxed_slice(),
-                            ),
-                            other => other.open_callable_leaves(),
-                        };
+                        let step_input = input.open_flattened_product_suffix(
+                            usize::from(*capture_components),
+                            &mut budget,
+                            definition,
+                            &path,
+                        )?;
                         assign_input!(append_occurrence(&path, 0)?, step_input);
                         Some(candidate_target_flow(module, node)?)
                     }
@@ -1880,7 +2038,7 @@ fn recover_traversal_candidates(
                         states
                             .get(&env_path)
                             .and_then(|state| state.output.as_ref())
-                            .and_then(CandidateFlowTree::fields)
+                            .and_then(CandidateFlowTree::product_fields)
                             .and_then(|fields| fields.get(*capture_index))
                             .cloned()
                     }
@@ -1944,7 +2102,10 @@ fn recover_traversal_candidates(
             CallableCandidateKnowledge::Closed { candidates } => candidates.len(),
             CallableCandidateKnowledge::Open => 0,
         })
-        .sum::<usize>();
+        .try_fold(0usize, |total, count| total.checked_add(count))
+        .ok_or(CallableMaterializationError::CandidateEdgeBudgetExceeded {
+            budget: MAX_CANDIDATE_EDGES,
+        })?;
     if candidate_edges > MAX_CANDIDATE_EDGES {
         return Err(CallableMaterializationError::CandidateEdgeBudgetExceeded {
             budget: MAX_CANDIDATE_EDGES,
@@ -1958,19 +2119,91 @@ impl SemanticFlowTree {
         module: &MonoCatModule,
         object: crate::pcg::ids::SemanticObjectId,
     ) -> Result<Self, CallableMaterializationError> {
-        let fields = match module.callable_signatures.objects.get(object) {
-            Some(SemanticObject::Product(fields)) => fields
-                .iter()
-                .map(|field| Self::from_object(module, *field))
-                .collect::<Result<Vec<_>, _>>()?
-                .into_boxed_slice(),
-            Some(_) => Box::new([]),
-            None => return Err(CallableMaterializationError::MissingSemanticObject(object)),
-        };
-        Ok(Self::Object {
-            identity: object,
-            fields,
-        })
+        enum Frame {
+            Visit {
+                object: crate::pcg::ids::SemanticObjectId,
+                depth: usize,
+            },
+            Finish {
+                object: crate::pcg::ids::SemanticObjectId,
+                fields: usize,
+            },
+        }
+        let mut pending = vec![Frame::Visit { object, depth: 0 }];
+        let mut active = BTreeSet::new();
+        let mut results = Vec::new();
+        let mut work = 0usize;
+        while let Some(frame) = pending.pop() {
+            work = work.checked_add(1).ok_or(
+                CallableMaterializationError::SemanticShapeWorkBudgetExceeded {
+                    budget: MAX_SEMANTIC_SHAPE_WORK_STEPS,
+                },
+            )?;
+            if work > MAX_SEMANTIC_SHAPE_WORK_STEPS {
+                return Err(
+                    CallableMaterializationError::SemanticShapeWorkBudgetExceeded {
+                        budget: MAX_SEMANTIC_SHAPE_WORK_STEPS,
+                    },
+                );
+            }
+            match frame {
+                Frame::Visit { object, depth } => {
+                    if depth > MAX_SEMANTIC_SHAPE_DEPTH {
+                        return Err(CallableMaterializationError::SemanticShapeDepthExceeded {
+                            budget: MAX_SEMANTIC_SHAPE_DEPTH,
+                        });
+                    }
+                    match module.callable_signatures.objects.get(object) {
+                        Some(SemanticObject::Product(fields)) => {
+                            if !active.insert(object) {
+                                return Err(
+                                    CallableMaterializationError::RecursiveCandidateSemanticShape {
+                                        object,
+                                    },
+                                );
+                            }
+                            pending.push(Frame::Finish {
+                                object,
+                                fields: fields.len(),
+                            });
+                            pending.extend(fields.iter().rev().copied().map(|object| {
+                                Frame::Visit {
+                                    object,
+                                    depth: depth + 1,
+                                }
+                            }));
+                        }
+                        Some(_) => results.push(Self::Object {
+                            identity: object,
+                            fields: Box::new([]),
+                        }),
+                        None => {
+                            return Err(CallableMaterializationError::MissingSemanticObject(
+                                object,
+                            ));
+                        }
+                    }
+                }
+                Frame::Finish { object, fields } => {
+                    let start = results.len().checked_sub(fields).ok_or(
+                        CallableMaterializationError::RecursiveCandidateSemanticShape { object },
+                    )?;
+                    active.remove(&object);
+                    let fields = results
+                        .drain(start..)
+                        .collect::<Vec<_>>()
+                        .into_boxed_slice();
+                    results.push(Self::Object {
+                        identity: object,
+                        fields,
+                    });
+                }
+            }
+        }
+        if results.len() != 1 {
+            return Err(CallableMaterializationError::RecursiveCandidateSemanticShape { object });
+        }
+        Ok(results.pop().expect("one validated semantic-flow result"))
     }
 
     fn left_associated(values: Vec<Self>) -> Self {
@@ -1990,7 +2223,7 @@ impl SemanticFlowTree {
         }
     }
 
-    fn fields(&self) -> Option<&[Self]> {
+    fn product_fields(&self) -> Option<&[Self]> {
         match self {
             Self::Object { fields, .. } if !fields.is_empty() => Some(fields),
             Self::StructuralProduct(fields) if !fields.is_empty() => Some(fields),
@@ -2061,16 +2294,17 @@ fn build_capture_inputs(
             if capture_count == 0 {
                 continue;
             }
-            let mut owner_inputs = Vec::new();
-            if module.definitions[construction.owner_definition].kind == DefinitionKind::Closure {
-                match capture_inputs.get(&construction.owner_definition) {
-                    Some(captures) if !captures.is_empty() => {
-                        owner_inputs.extend(captures.iter().cloned())
-                    }
-                    _ => {}
-                }
-            }
-            if let Some(owner_protocol) = module
+            let environment_inputs = if module.definitions[construction.owner_definition].kind
+                == DefinitionKind::Closure
+            {
+                capture_inputs
+                    .get(&construction.owner_definition)
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let lexical_inputs = if let Some(owner_protocol) = module
                 .callable_signatures
                 .by_definition
                 .get(construction.owner_definition)
@@ -2082,26 +2316,27 @@ fn build_capture_inputs(
                     .semantic(owner_protocol)
                     .map_err(|_| CallableMaterializationError::MissingProtocol(owner_protocol))?
                     .domain;
-                owner_inputs.extend(definition_parameter_flows(
-                    module,
-                    construction.owner_definition,
-                    domain,
-                )?);
-            }
+                definition_parameter_flows(module, construction.owner_definition, domain)?
+            } else {
+                Vec::new()
+            };
             let captures = construction
                 .ordered_logical_captures
                 .iter()
                 .map(|capture| {
-                    let source_ordinal = match capture.source {
-                        CaptureSource::LocalLexicalBinder { lexical_ordinal } => lexical_ordinal,
+                    let selected = match capture.source {
+                        CaptureSource::LocalLexicalBinder { lexical_ordinal } => {
+                            usize::try_from(lexical_ordinal)
+                                .ok()
+                                .and_then(|index| lexical_inputs.get(index))
+                        }
                         CaptureSource::CurrentEnvironmentSlot { capture_ordinal } => {
-                            capture_ordinal
+                            usize::try_from(capture_ordinal)
+                                .ok()
+                                .and_then(|index| environment_inputs.get(index))
                         }
                     };
-                    owner_inputs
-                        .get(source_ordinal as usize)
-                        .cloned()
-                        .unwrap_or(SemanticFlowTree::Unknown)
+                    selected.cloned().unwrap_or(SemanticFlowTree::Unknown)
                 })
                 .collect::<Vec<_>>();
             match capture_inputs.get(&construction.helper_definition) {
@@ -2226,12 +2461,12 @@ fn infer_flow(
     let output = match value {
         MonoCatNode::CatIdentity => input.clone(),
         MonoCatNode::CatFst => input
-            .fields()
+            .product_fields()
             .and_then(|fields| fields.first())
             .cloned()
             .unwrap_or(SemanticFlowTree::Unknown),
         MonoCatNode::CatSnd => input
-            .fields()
+            .product_fields()
             .and_then(|fields| fields.last())
             .cloned()
             .unwrap_or(SemanticFlowTree::Unknown),
@@ -2314,42 +2549,47 @@ fn semantic_flow_trees_equal(
     left: &SemanticFlowTree,
     right: &SemanticFlowTree,
 ) -> Result<bool, CallableMaterializationError> {
-    match (left, right) {
-        (SemanticFlowTree::Unknown, SemanticFlowTree::Unknown) => Ok(true),
-        (
-            SemanticFlowTree::Object {
-                identity: left_identity,
-                fields: left_fields,
+    let mut pending = vec![(left, right)];
+    let mut work = 0usize;
+    while let Some((left, right)) = pending.pop() {
+        work = work.checked_add(1).ok_or(
+            CallableMaterializationError::SemanticShapeWorkBudgetExceeded {
+                budget: MAX_SEMANTIC_SHAPE_WORK_STEPS,
             },
-            SemanticFlowTree::Object {
-                identity: right_identity,
-                fields: right_fields,
-            },
-        ) => {
-            if !semantic_objects_equal(module, *left_identity, *right_identity)?
-                || left_fields.len() != right_fields.len()
+        )?;
+        if work > MAX_SEMANTIC_SHAPE_WORK_STEPS {
+            return Err(
+                CallableMaterializationError::SemanticShapeWorkBudgetExceeded {
+                    budget: MAX_SEMANTIC_SHAPE_WORK_STEPS,
+                },
+            );
+        }
+        match (left, right) {
+            (SemanticFlowTree::Unknown, SemanticFlowTree::Unknown) => {}
+            (
+                SemanticFlowTree::Object {
+                    identity: left_identity,
+                    fields: left_fields,
+                },
+                SemanticFlowTree::Object {
+                    identity: right_identity,
+                    fields: right_fields,
+                },
+            ) if left_fields.len() == right_fields.len()
+                && semantic_objects_equal(module, *left_identity, *right_identity)? =>
             {
-                return Ok(false);
+                pending.extend(left_fields.iter().zip(right_fields.iter()));
             }
-            for (left, right) in left_fields.iter().zip(right_fields.iter()) {
-                if !semantic_flow_trees_equal(module, left, right)? {
-                    return Ok(false);
-                }
+            (
+                SemanticFlowTree::StructuralProduct(left),
+                SemanticFlowTree::StructuralProduct(right),
+            ) if left.len() == right.len() => {
+                pending.extend(left.iter().zip(right.iter()));
             }
-            Ok(true)
+            _ => return Ok(false),
         }
-        (SemanticFlowTree::StructuralProduct(left), SemanticFlowTree::StructuralProduct(right))
-            if left.len() == right.len() =>
-        {
-            for (left, right) in left.iter().zip(right.iter()) {
-                if !semantic_flow_trees_equal(module, left, right)? {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
-        }
-        _ => Ok(false),
     }
+    Ok(true)
 }
 
 fn semantic_target_for_node(
@@ -2368,6 +2608,20 @@ fn semantic_objects_equal(
     left: crate::pcg::ids::SemanticObjectId,
     right: crate::pcg::ids::SemanticObjectId,
 ) -> Result<bool, CallableMaterializationError> {
+    semantic_objects_equal_at_depth(module, left, right, 0)
+}
+
+fn semantic_objects_equal_at_depth(
+    module: &MonoCatModule,
+    left: crate::pcg::ids::SemanticObjectId,
+    right: crate::pcg::ids::SemanticObjectId,
+    depth: usize,
+) -> Result<bool, CallableMaterializationError> {
+    if depth > MAX_SEMANTIC_SHAPE_DEPTH {
+        return Err(CallableMaterializationError::SemanticShapeDepthExceeded {
+            budget: MAX_SEMANTIC_SHAPE_DEPTH,
+        });
+    }
     let left_value = module
         .callable_signatures
         .objects
@@ -2382,16 +2636,16 @@ fn semantic_objects_equal(
         (SemanticObject::Unit, SemanticObject::Unit)
         | (SemanticObject::I64, SemanticObject::I64)
         | (SemanticObject::Bool, SemanticObject::Bool) => Ok(true),
-        (SemanticObject::Callable(left), SemanticObject::Callable(right)) => {
-            Ok(protocols_semantically_equal(module, *left, *right)?)
-        }
+        (SemanticObject::Callable(left), SemanticObject::Callable(right)) => Ok(
+            protocols_semantically_equal_at_depth(module, *left, *right, depth + 1)?,
+        ),
         (SemanticObject::Product(left), SemanticObject::Product(right))
         | (SemanticObject::Sum(left), SemanticObject::Sum(right)) => {
             if left.len() != right.len() {
                 return Ok(false);
             }
             for (left, right) in left.iter().zip(right) {
-                if !semantic_objects_equal(module, *left, *right)? {
+                if !semantic_objects_equal_at_depth(module, *left, *right, depth + 1)? {
                     return Ok(false);
                 }
             }
@@ -2401,11 +2655,17 @@ fn semantic_objects_equal(
     }
 }
 
-fn protocols_semantically_equal(
+fn protocols_semantically_equal_at_depth(
     module: &MonoCatModule,
     left: CallableEntrySignatureId,
     right: CallableEntrySignatureId,
+    depth: usize,
 ) -> Result<bool, CallableMaterializationError> {
+    if depth > MAX_SEMANTIC_SHAPE_DEPTH {
+        return Err(CallableMaterializationError::SemanticShapeDepthExceeded {
+            budget: MAX_SEMANTIC_SHAPE_DEPTH,
+        });
+    }
     let left_semantic = module
         .callable_signatures
         .semantic(left)
@@ -2418,8 +2678,18 @@ fn protocols_semantically_equal(
         left_semantic.parameter_ownership == right_semantic.parameter_ownership
             && left_semantic.result_ownership == right_semantic.result_ownership
             && left_semantic.effects == right_semantic.effects
-            && semantic_objects_equal(module, left_semantic.domain, right_semantic.domain)?
-            && semantic_objects_equal(module, left_semantic.codomain, right_semantic.codomain)?,
+            && semantic_objects_equal_at_depth(
+                module,
+                left_semantic.domain,
+                right_semantic.domain,
+                depth + 1,
+            )?
+            && semantic_objects_equal_at_depth(
+                module,
+                left_semantic.codomain,
+                right_semantic.codomain,
+                depth + 1,
+            )?,
     )
 }
 
@@ -2790,7 +3060,13 @@ fn build_sccs(
         }
     }
 
-    let edge_count = adjacency.values().map(BTreeSet::len).sum::<usize>();
+    let edge_count = adjacency
+        .values()
+        .map(BTreeSet::len)
+        .try_fold(0usize, |total, count| total.checked_add(count))
+        .ok_or(CallableMaterializationError::SccEdgeBudgetExceeded {
+            budget: MAX_SCC_EDGES,
+        })?;
     if edge_count > MAX_SCC_EDGES {
         return Err(CallableMaterializationError::SccEdgeBudgetExceeded {
             budget: MAX_SCC_EDGES,
@@ -2941,6 +3217,23 @@ fn canonical_write_bytes(
     Ok(())
 }
 
+fn record_identity_work(
+    work: &mut usize,
+    amount: usize,
+) -> Result<(), CallableMaterializationError> {
+    *work = (*work).checked_add(amount).ok_or(
+        CallableMaterializationError::IdentityWorkBudgetExceeded {
+            budget: MAX_IDENTITY_WORK_STEPS,
+        },
+    )?;
+    if *work > MAX_IDENTITY_WORK_STEPS {
+        return Err(CallableMaterializationError::IdentityWorkBudgetExceeded {
+            budget: MAX_IDENTITY_WORK_STEPS,
+        });
+    }
+    Ok(())
+}
+
 fn ownership_tag(value: crate::pcg::callable_signature::OwnershipConvention) -> u8 {
     match value {
         crate::pcg::callable_signature::OwnershipConvention::Trivial => 0x01,
@@ -2955,11 +3248,34 @@ fn encode_protocol_identity(
     protocol: CallableEntrySignatureId,
     protocol_stack: &mut Vec<CallableEntrySignatureId>,
     object_stack: &mut Vec<crate::pcg::ids::SemanticObjectId>,
+    work: &mut usize,
 ) -> Result<Vec<u8>, CallableMaterializationError> {
+    *work = (*work).checked_add(1).ok_or(
+        CallableMaterializationError::SemanticShapeWorkBudgetExceeded {
+            budget: MAX_SEMANTIC_SHAPE_WORK_STEPS,
+        },
+    )?;
+    if *work > MAX_SEMANTIC_SHAPE_WORK_STEPS {
+        return Err(
+            CallableMaterializationError::SemanticShapeWorkBudgetExceeded {
+                budget: MAX_SEMANTIC_SHAPE_WORK_STEPS,
+            },
+        );
+    }
     if let Some(position) = protocol_stack.iter().position(|entry| *entry == protocol) {
         let mut bytes = vec![0xff];
         canonical_write_len(&mut bytes, position)?;
         return Ok(bytes);
+    }
+    let depth = protocol_stack.len().checked_add(object_stack.len()).ok_or(
+        CallableMaterializationError::SemanticShapeDepthExceeded {
+            budget: MAX_SEMANTIC_SHAPE_DEPTH,
+        },
+    )?;
+    if depth >= MAX_SEMANTIC_SHAPE_DEPTH {
+        return Err(CallableMaterializationError::SemanticShapeDepthExceeded {
+            budget: MAX_SEMANTIC_SHAPE_DEPTH,
+        });
     }
     protocol_stack.push(protocol);
     let semantic = module
@@ -2973,8 +3289,15 @@ fn encode_protocol_identity(
         Some(crate::pcg::callable_signature::EffectSignature::Pure) => bytes.push(0),
         None => return Err(CallableMaterializationError::MissingProtocol(protocol)),
     }
-    let domain = encode_object_identity(module, semantic.domain, protocol_stack, object_stack)?;
-    let codomain = encode_object_identity(module, semantic.codomain, protocol_stack, object_stack)?;
+    let domain =
+        encode_object_identity(module, semantic.domain, protocol_stack, object_stack, work)?;
+    let codomain = encode_object_identity(
+        module,
+        semantic.codomain,
+        protocol_stack,
+        object_stack,
+        work,
+    )?;
     canonical_write_bytes(&mut bytes, &domain)?;
     canonical_write_bytes(&mut bytes, &codomain)?;
     protocol_stack.pop();
@@ -2986,11 +3309,34 @@ fn encode_object_identity(
     object: crate::pcg::ids::SemanticObjectId,
     protocol_stack: &mut Vec<CallableEntrySignatureId>,
     object_stack: &mut Vec<crate::pcg::ids::SemanticObjectId>,
+    work: &mut usize,
 ) -> Result<Vec<u8>, CallableMaterializationError> {
+    *work = (*work).checked_add(1).ok_or(
+        CallableMaterializationError::SemanticShapeWorkBudgetExceeded {
+            budget: MAX_SEMANTIC_SHAPE_WORK_STEPS,
+        },
+    )?;
+    if *work > MAX_SEMANTIC_SHAPE_WORK_STEPS {
+        return Err(
+            CallableMaterializationError::SemanticShapeWorkBudgetExceeded {
+                budget: MAX_SEMANTIC_SHAPE_WORK_STEPS,
+            },
+        );
+    }
     if let Some(position) = object_stack.iter().position(|entry| *entry == object) {
         let mut bytes = vec![0xfe];
         canonical_write_len(&mut bytes, position)?;
         return Ok(bytes);
+    }
+    let depth = protocol_stack.len().checked_add(object_stack.len()).ok_or(
+        CallableMaterializationError::SemanticShapeDepthExceeded {
+            budget: MAX_SEMANTIC_SHAPE_DEPTH,
+        },
+    )?;
+    if depth >= MAX_SEMANTIC_SHAPE_DEPTH {
+        return Err(CallableMaterializationError::SemanticShapeDepthExceeded {
+            budget: MAX_SEMANTIC_SHAPE_DEPTH,
+        });
     }
     object_stack.push(object);
     let mut bytes = Vec::new();
@@ -3001,7 +3347,7 @@ fn encode_object_identity(
         Some(SemanticObject::Callable(protocol)) => {
             bytes.push(3);
             let encoded =
-                encode_protocol_identity(module, *protocol, protocol_stack, object_stack)?;
+                encode_protocol_identity(module, *protocol, protocol_stack, object_stack, work)?;
             canonical_write_bytes(&mut bytes, &encoded)?;
         }
         Some(SemanticObject::Product(fields)) | Some(SemanticObject::Sum(fields)) => {
@@ -3017,7 +3363,8 @@ fn encode_object_identity(
             );
             canonical_write_len(&mut bytes, fields.len())?;
             for field in fields {
-                let encoded = encode_object_identity(module, *field, protocol_stack, object_stack)?;
+                let encoded =
+                    encode_object_identity(module, *field, protocol_stack, object_stack, work)?;
                 canonical_write_bytes(&mut bytes, &encoded)?;
             }
         }
@@ -3033,12 +3380,28 @@ fn derive_canonical_identities(
     constructions: &PrimaryMap<CallableConstructionId, CallableConstruction>,
     occurrence_paths: &BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>,
 ) -> Result<CanonicalIdentityPrepass, CallableMaterializationError> {
+    if module.definitions.len() > MAX_IDENTITY_DEFINITIONS {
+        return Err(
+            CallableMaterializationError::IdentityDefinitionBudgetExceeded {
+                budget: MAX_IDENTITY_DEFINITIONS,
+            },
+        );
+    }
+    let mut identity_work = 0usize;
     let mut protocol_identities = BTreeMap::new();
     for (protocol, requirement) in protocols.iter() {
+        record_identity_work(&mut identity_work, 1)?;
         let Some(requirement) = requirement else {
             continue;
         };
-        let mut key = encode_protocol_identity(module, protocol, &mut Vec::new(), &mut Vec::new())?;
+        let mut semantic_work = 0usize;
+        let mut key = encode_protocol_identity(
+            module,
+            protocol,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut semantic_work,
+        )?;
         key.extend_from_slice(&[
             match requirement.invocation_multiplicity {
                 InvocationMultiplicity::AtMostOnce => 0x01,
@@ -3084,6 +3447,7 @@ fn derive_canonical_identities(
     };
     let mut origins = BTreeMap::<DefId, Vec<&CallableConstruction>>::new();
     for construction in constructions.values() {
+        record_identity_work(&mut identity_work, 1)?;
         if construction.kind != CallableConstructionKind::CurrentClosure {
             origins
                 .entry(construction.helper_definition)
@@ -3094,6 +3458,7 @@ fn derive_canonical_identities(
 
     let mut definition_identities = BTreeMap::new();
     for (definition, data) in module.definitions.iter() {
+        record_identity_work(&mut identity_work, 1)?;
         if data.kind == DefinitionKind::Closure {
             continue;
         }
@@ -3134,6 +3499,7 @@ fn derive_canonical_identities(
     while !unresolved.is_empty() {
         let mut resolved_this_round = Vec::new();
         for definition in unresolved.iter().copied() {
+            record_identity_work(&mut identity_work, 1)?;
             let Some(construction_origins) = origins.get(&definition) else {
                 continue;
             };
@@ -3146,6 +3512,7 @@ fn derive_canonical_identities(
             let data = &module.definitions[definition];
             let mut origin_records = Vec::new();
             for origin in construction_origins {
+                record_identity_work(&mut identity_work, 1)?;
                 let mut record = Vec::new();
                 canonical_write_bytes(
                     &mut record,
@@ -3235,97 +3602,21 @@ fn encode_topology(
         bytes.extend_from_slice(value);
         Ok(())
     }
-    fn ownership_tag(value: crate::pcg::callable_signature::OwnershipConvention) -> u8 {
-        match value {
-            crate::pcg::callable_signature::OwnershipConvention::Trivial => 0x01,
-            crate::pcg::callable_signature::OwnershipConvention::Borrowed => 0x02,
-            crate::pcg::callable_signature::OwnershipConvention::Consumed => 0x03,
-            crate::pcg::callable_signature::OwnershipConvention::Produced => 0x04,
-        }
-    }
-
-    fn encode_protocol(
-        module: &MonoCatModule,
-        protocol: CallableEntrySignatureId,
-        protocol_stack: &mut Vec<CallableEntrySignatureId>,
-        object_stack: &mut Vec<crate::pcg::ids::SemanticObjectId>,
-    ) -> Result<Vec<u8>, CallableMaterializationError> {
-        if let Some(position) = protocol_stack.iter().position(|entry| *entry == protocol) {
-            let mut bytes = vec![0xff];
-            write_len(&mut bytes, position)?;
-            return Ok(bytes);
-        }
-        protocol_stack.push(protocol);
-        let semantic = module
-            .callable_signatures
-            .semantic(protocol)
-            .map_err(|_| CallableMaterializationError::MissingProtocol(protocol))?;
-        let mut bytes = vec![0x10];
-        bytes.push(ownership_tag(semantic.parameter_ownership));
-        bytes.push(ownership_tag(semantic.result_ownership));
-        match module.callable_signatures.effects.get(semantic.effects) {
-            Some(crate::pcg::callable_signature::EffectSignature::Pure) => bytes.push(0),
-            None => return Err(CallableMaterializationError::MissingProtocol(protocol)),
-        }
-        let domain = encode_object(module, semantic.domain, protocol_stack, object_stack)?;
-        let codomain = encode_object(module, semantic.codomain, protocol_stack, object_stack)?;
-        write_bytes(&mut bytes, &domain)?;
-        write_bytes(&mut bytes, &codomain)?;
-        protocol_stack.pop();
-        Ok(bytes)
-    }
-
-    fn encode_object(
-        module: &MonoCatModule,
-        object: crate::pcg::ids::SemanticObjectId,
-        protocol_stack: &mut Vec<CallableEntrySignatureId>,
-        object_stack: &mut Vec<crate::pcg::ids::SemanticObjectId>,
-    ) -> Result<Vec<u8>, CallableMaterializationError> {
-        if let Some(position) = object_stack.iter().position(|entry| *entry == object) {
-            let mut bytes = vec![0xfe];
-            write_len(&mut bytes, position)?;
-            return Ok(bytes);
-        }
-        object_stack.push(object);
-        let mut bytes = Vec::new();
-        match module.callable_signatures.objects.get(object) {
-            Some(SemanticObject::Unit) => bytes.push(0),
-            Some(SemanticObject::I64) => bytes.push(1),
-            Some(SemanticObject::Bool) => bytes.push(2),
-            Some(SemanticObject::Callable(protocol)) => {
-                bytes.push(3);
-                let encoded = encode_protocol(module, *protocol, protocol_stack, object_stack)?;
-                write_bytes(&mut bytes, &encoded)?;
-            }
-            Some(SemanticObject::Product(fields)) | Some(SemanticObject::Sum(fields)) => {
-                bytes.push(
-                    if matches!(
-                        module.callable_signatures.objects.get(object),
-                        Some(SemanticObject::Product(_))
-                    ) {
-                        4
-                    } else {
-                        5
-                    },
-                );
-                write_len(&mut bytes, fields.len())?;
-                for field in fields {
-                    let encoded = encode_object(module, *field, protocol_stack, object_stack)?;
-                    write_bytes(&mut bytes, &encoded)?;
-                }
-            }
-            None => return Err(CallableMaterializationError::MissingSemanticObject(object)),
-        }
-        object_stack.pop();
-        Ok(bytes)
-    }
-
+    let mut legacy_identity_work = 0usize;
     let mut protocol_keys = BTreeMap::new();
     for (protocol, requirement) in protocols.iter() {
+        record_identity_work(&mut legacy_identity_work, 1)?;
         let Some(requirement) = requirement else {
             continue;
         };
-        let mut key = encode_protocol(module, protocol, &mut Vec::new(), &mut Vec::new())?;
+        let mut semantic_work = 0usize;
+        let mut key = encode_protocol_identity(
+            module,
+            protocol,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut semantic_work,
+        )?;
         key.extend_from_slice(&[
             match requirement.invocation_multiplicity {
                 InvocationMultiplicity::AtMostOnce => 0x01,
@@ -3412,6 +3703,7 @@ fn encode_topology(
     };
     let mut origins = BTreeMap::<DefId, Vec<&CallableConstruction>>::new();
     for construction in constructions.values() {
+        record_identity_work(&mut legacy_identity_work, 1)?;
         if construction.kind != CallableConstructionKind::CurrentClosure {
             origins
                 .entry(construction.helper_definition)
@@ -3422,6 +3714,7 @@ fn encode_topology(
 
     let mut definition_keys = BTreeMap::new();
     for (definition, data) in module.definitions.iter() {
+        record_identity_work(&mut legacy_identity_work, 1)?;
         if data.kind == DefinitionKind::Closure {
             continue;
         }
@@ -3462,6 +3755,7 @@ fn encode_topology(
     while !unresolved.is_empty() {
         let mut resolved_this_round = Vec::new();
         for definition in unresolved.iter().copied() {
+            record_identity_work(&mut legacy_identity_work, 1)?;
             let Some(construction_origins) = origins.get(&definition) else {
                 continue;
             };
@@ -3474,6 +3768,7 @@ fn encode_topology(
             let data = &module.definitions[definition];
             let mut origin_records = Vec::new();
             for origin in construction_origins {
+                record_identity_work(&mut legacy_identity_work, 1)?;
                 let mut record = Vec::new();
                 write_bytes(&mut record, &definition_keys[&origin.owner_definition])?;
                 let path = identity_paths
@@ -5315,6 +5610,546 @@ mod tests {
     }
 
     #[test]
+    fn capture_source_namespaces_with_equal_ordinals_resolve_distinct_flows() {
+        let mut graph = MonoCatGraph::new();
+        let source_node = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let owner_node = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let helper_node = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let mut module = MonoCatModule::new(graph);
+        let source = add_definition(
+            &mut module,
+            "namespace.source",
+            DefinitionKind::Function,
+            source_node,
+        );
+        let owner = add_definition(
+            &mut module,
+            "namespace.owner",
+            DefinitionKind::Closure,
+            owner_node,
+        );
+        let helper = add_definition(
+            &mut module,
+            "namespace.helper",
+            DefinitionKind::Closure,
+            helper_node,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let bool_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Bool);
+        let source_protocol = declare_protocol(&mut module, i64_object, i64_object);
+        let owner_protocol = declare_protocol(&mut module, bool_object, bool_object);
+        let helper_protocol = declare_protocol(&mut module, bool_object, bool_object);
+        module.callable_signatures.by_definition[source] = Some(source_protocol);
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.by_definition[helper] = Some(helper_protocol);
+
+        let logical_capture = |owner_definition, source_binder, source| LogicalCapturePath {
+            owner_definition,
+            source_binder,
+            source,
+            projections: Box::new([]),
+            mode: CaptureModeRequirement::ByValue,
+        };
+        let mut constructions = PrimaryMap::new();
+        constructions.push(CallableConstruction {
+            owner_definition: source,
+            value_node: source_node,
+            helper_definition: owner,
+            protocol: owner_protocol,
+            kind: CallableConstructionKind::Curry,
+            ordered_logical_captures: Box::new([logical_capture(
+                source,
+                crate::pcg::ids::BoundId::new(0),
+                CaptureSource::LocalLexicalBinder { lexical_ordinal: 0 },
+            )]),
+        });
+        constructions.push(CallableConstruction {
+            owner_definition: owner,
+            value_node: owner_node,
+            helper_definition: helper,
+            protocol: helper_protocol,
+            kind: CallableConstructionKind::Curry,
+            ordered_logical_captures: Box::new([
+                logical_capture(
+                    owner,
+                    crate::pcg::ids::BoundId::new(1),
+                    CaptureSource::LocalLexicalBinder { lexical_ordinal: 0 },
+                ),
+                logical_capture(
+                    owner,
+                    crate::pcg::ids::BoundId::new(2),
+                    CaptureSource::CurrentEnvironmentSlot { capture_ordinal: 0 },
+                ),
+            ]),
+        });
+
+        let flows = build_capture_inputs(&module, &constructions).unwrap();
+        assert_eq!(flows[&owner][0].object(), Some(i64_object));
+        assert_eq!(flows[&helper][0].object(), Some(bool_object));
+        assert_eq!(flows[&helper][1].object(), Some(i64_object));
+        assert!(
+            !semantic_flow_trees_equal(&module, &flows[&helper][0], &flows[&helper][1]).unwrap()
+        );
+
+        constructions[CallableConstructionId::new(1)].ordered_logical_captures[1].source =
+            CaptureSource::CurrentEnvironmentSlot { capture_ordinal: 1 };
+        let unavailable = build_capture_inputs(&module, &constructions).unwrap();
+        assert!(matches!(unavailable[&helper][1], SemanticFlowTree::Unknown));
+    }
+
+    #[test]
+    fn deeply_nested_candidate_and_semantic_shapes_are_stack_safe() {
+        let protocol = CallableEntrySignatureId::new(0);
+        let mut left = CandidateFlowTree::closed(protocol, DefId::new(0));
+        let mut right = CandidateFlowTree::closed(protocol, DefId::new(1));
+        for _ in 0..4096 {
+            left = CandidateFlowTree::Product(Box::new([left]));
+            right = CandidateFlowTree::Product(Box::new([right]));
+        }
+        let left = std::mem::ManuallyDrop::new(left);
+        let right = std::mem::ManuallyDrop::new(right);
+        let mut budget = CandidateFlowBudget::default();
+        let joined = join_candidate_flows(DefId::new(0), &[], &left, &right, &mut budget).unwrap();
+        let joined = std::mem::ManuallyDrop::new(joined);
+        let opened = joined.open_callable_leaves(&mut budget).unwrap();
+        std::mem::forget(opened);
+
+        let mut module = MonoCatModule::new(MonoCatGraph::new());
+        let leaf = module.callable_signatures.objects.push(SemanticObject::I64);
+        let mut nested = leaf;
+        for _ in 0..=MAX_SEMANTIC_SHAPE_DEPTH {
+            nested = module
+                .callable_signatures
+                .objects
+                .push(SemanticObject::Product(smallvec::smallvec![nested]));
+        }
+        assert!(matches!(
+            SemanticFlowTree::from_object(&module, nested),
+            Err(CallableMaterializationError::SemanticShapeDepthExceeded {
+                budget: MAX_SEMANTIC_SHAPE_DEPTH
+            })
+        ));
+    }
+
+    #[test]
+    fn iterate_uses_flattened_logical_capture_prefix_without_state_aliasing() {
+        fn compose(graph: &mut MonoCatGraph, outer: MonoCatId, inner: MonoCatId) -> MonoCatId {
+            graph.add_node(
+                MonoCatNode::CatCompose { outer, inner },
+                SourceAnchor::Synthetic,
+            )
+        }
+        fn project_tail(graph: &mut MonoCatGraph, depth: usize, take_first: bool) -> MonoCatId {
+            let mut projection = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::Synthetic);
+            for _ in 1..depth {
+                let snd = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::Synthetic);
+                projection = compose(graph, snd, projection);
+            }
+            if take_first {
+                let fst = graph.add_node(MonoCatNode::CatFst, SourceAnchor::Synthetic);
+                projection = compose(graph, fst, projection);
+            }
+            projection
+        }
+
+        let mut graph = MonoCatGraph::new();
+        let helper_roots =
+            [0, 1, 2].map(|_| graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic));
+        let callbacks = [0, 1, 2].map(|index| {
+            graph.add_node(
+                MonoCatNode::CatCurry {
+                    func: DefId::new(index),
+                    captures: smallvec::smallvec![],
+                },
+                SourceAnchor::Synthetic,
+            )
+        });
+        let scalar = graph.add_node(
+            MonoCatNode::CatConstant("1".into()),
+            SourceAnchor::Synthetic,
+        );
+        let state_pair = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: callbacks[2],
+                right: scalar,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let second_capture_and_state = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: callbacks[1],
+                right: state_pair,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let initial = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: callbacks[0],
+                right: second_capture_and_state,
+            },
+            SourceAnchor::Synthetic,
+        );
+
+        let capture_callback = project_tail(&mut graph, 1, true);
+        let state_callback = project_tail(&mut graph, 2, true);
+        let argument_for_capture = project_tail(&mut graph, 3, false);
+        let argument_for_state = project_tail(&mut graph, 3, false);
+        let capture_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: capture_callback,
+                right: argument_for_capture,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let state_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: state_callback,
+                right: argument_for_state,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let capture_traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::OptionMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let state_traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::VectorMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let capture_application = compose(&mut graph, capture_traversal, capture_input);
+        let state_application = compose(&mut graph, state_traversal, state_input);
+        let step = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: capture_application,
+                right: state_application,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let iterate = graph.add_node(
+            MonoCatNode::CatIterate {
+                step,
+                capture_components: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = compose(&mut graph, iterate, initial);
+        let mut module = MonoCatModule::new(graph);
+        let helpers = helper_roots.map(|root| {
+            add_definition(
+                &mut module,
+                "iterate.nested.helper",
+                DefinitionKind::Closure,
+                root,
+            )
+        });
+        let owner = add_definition(
+            &mut module,
+            "iterate.nested.owner",
+            DefinitionKind::Function,
+            root,
+        );
+        let (protocol, i64_object) =
+            declare_shared_i64_protocol(&mut module, &[helpers[0], helpers[1], helpers[2], owner]);
+        for callback in callbacks {
+            annotate_callable(&mut module, callback, protocol, i64_object);
+        }
+        module.node_semantic_signatures[scalar] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: i64_object,
+        });
+        annotate_traversal(&mut module, capture_traversal, protocol, i64_object);
+        annotate_traversal(&mut module, state_traversal, protocol, i64_object);
+
+        let topology = build_topology(&module).unwrap();
+        let capture = topology
+            .traversal_invocations()
+            .iter()
+            .find(|invocation| {
+                invocation.primitive == crate::pcg::primitive::PrimitiveId::OptionMap
+            })
+            .unwrap();
+        let state = topology
+            .traversal_invocations()
+            .iter()
+            .find(|invocation| {
+                invocation.primitive == crate::pcg::primitive::PrimitiveId::VectorMap
+            })
+            .unwrap();
+        assert!(matches!(
+            capture.candidates,
+            CallableCandidateKnowledge::Closed { ref candidates }
+                if candidates.as_ref() == [TraversalCandidateArm {
+                    ordinal: 0,
+                    definition: helpers[1],
+                }]
+        ));
+        assert_eq!(state.candidates, CallableCandidateKnowledge::Open);
+    }
+
+    #[test]
+    fn malformed_shape_sensitive_nodes_fail_closed() {
+        let mut graph = MonoCatGraph::new();
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::OptionMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let fst = graph.add_node(MonoCatNode::CatFst, SourceAnchor::Synthetic);
+        let root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: fst,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let owner = add_definition(
+            &mut module,
+            "malformed.product-projection",
+            DefinitionKind::Function,
+            root,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let callback_protocol = declare_protocol(&mut module, i64_object, i64_object);
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(callback_protocol));
+        let malformed_sum =
+            module
+                .callable_signatures
+                .objects
+                .push(SemanticObject::Sum(smallvec::smallvec![
+                    callable_object,
+                    i64_object
+                ]));
+        let owner_protocol = declare_protocol(&mut module, malformed_sum, i64_object);
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(i64_object);
+        annotate_traversal(&mut module, traversal, callback_protocol, i64_object);
+        assert!(matches!(
+            build_topology(&module),
+            Err(CallableMaterializationError::CandidateFlowShapeMismatch { .. })
+        ));
+
+        let mut traversal_graph = MonoCatGraph::new();
+        let malformed_traversal = traversal_graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::VectorMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut traversal_module = MonoCatModule::new(traversal_graph);
+        let traversal_owner = add_definition(
+            &mut traversal_module,
+            "malformed.traversal-input",
+            DefinitionKind::Function,
+            malformed_traversal,
+        );
+        let traversal_i64 = traversal_module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::I64);
+        let traversal_protocol =
+            declare_protocol(&mut traversal_module, traversal_i64, traversal_i64);
+        let traversal_callable = traversal_module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(traversal_protocol));
+        let three_fields =
+            traversal_module
+                .callable_signatures
+                .objects
+                .push(SemanticObject::Product(smallvec::smallvec![
+                    traversal_callable,
+                    traversal_i64,
+                    traversal_i64,
+                ]));
+        let traversal_owner_protocol =
+            declare_protocol(&mut traversal_module, three_fields, traversal_i64);
+        traversal_module.callable_signatures.by_definition[traversal_owner] =
+            Some(traversal_owner_protocol);
+        traversal_module.callable_signatures.outputs_by_definition[traversal_owner] =
+            Some(traversal_i64);
+        traversal_module.node_semantic_signatures[malformed_traversal] =
+            Some(SemanticMorphismSignature {
+                source: three_fields,
+                target: traversal_i64,
+            });
+        let traversal_error = build_topology(&traversal_module).unwrap_err();
+        assert!(
+            matches!(
+                traversal_error,
+                CallableMaterializationError::CandidateFlowShapeMismatch { .. }
+                    | CallableMaterializationError::MissingTraversalCallableInput { .. }
+            ),
+            "unexpected traversal shape error: {traversal_error:?}"
+        );
+
+        let mut case_graph = MonoCatGraph::new();
+        let case_traversal = case_graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::OptionMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let case_right = case_graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let malformed_case = case_graph.add_node(
+            MonoCatNode::CatCase {
+                left: case_traversal,
+                right: case_right,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut case_module = MonoCatModule::new(case_graph);
+        let case_owner = add_definition(
+            &mut case_module,
+            "malformed.case-input",
+            DefinitionKind::Function,
+            malformed_case,
+        );
+        let case_i64 = case_module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::I64);
+        let case_callback = declare_protocol(&mut case_module, case_i64, case_i64);
+        let case_callable = case_module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(case_callback));
+        let traversal_pair = case_module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec::smallvec![
+                case_callable,
+                case_i64,
+            ]));
+        let three_alternatives = case_module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Sum(smallvec::smallvec![
+                traversal_pair,
+                traversal_pair,
+                case_i64,
+            ]));
+        let case_owner_protocol = declare_protocol(&mut case_module, three_alternatives, case_i64);
+        case_module.callable_signatures.by_definition[case_owner] = Some(case_owner_protocol);
+        case_module.callable_signatures.outputs_by_definition[case_owner] = Some(case_i64);
+        annotate_traversal(&mut case_module, case_traversal, case_callback, case_i64);
+        assert!(matches!(
+            build_topology(&case_module),
+            Err(CallableMaterializationError::CandidateFlowShapeMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn identity_work_accounting_accepts_limit_and_rejects_overflow() {
+        let mut work = 0usize;
+        record_identity_work(&mut work, MAX_IDENTITY_WORK_STEPS).unwrap();
+        assert!(matches!(
+            record_identity_work(&mut work, 1),
+            Err(CallableMaterializationError::IdentityWorkBudgetExceeded {
+                budget: MAX_IDENTITY_WORK_STEPS
+            })
+        ));
+    }
+
+    #[test]
+    fn generated_identity_chains_are_bounded_and_origin_cycles_fail_closed() {
+        const CHAIN: usize = 256;
+        let mut graph = MonoCatGraph::new();
+        let mut roots = Vec::new();
+        for helper in 1..=CHAIN {
+            roots.push(graph.add_node(
+                MonoCatNode::CatCurry {
+                    func: DefId::new(helper),
+                    captures: smallvec::smallvec![],
+                },
+                SourceAnchor::Synthetic,
+            ));
+        }
+        roots.push(graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic));
+        let mut module = MonoCatModule::new(graph);
+        let source = add_definition(
+            &mut module,
+            "identity-chain.source",
+            DefinitionKind::Function,
+            roots[0],
+        );
+        let mut helpers = Vec::new();
+        for index in 0..CHAIN {
+            helpers.push(add_definition(
+                &mut module,
+                "identity-chain.helper",
+                DefinitionKind::Closure,
+                roots[index + 1],
+            ));
+        }
+        let mut definitions = Vec::with_capacity(CHAIN + 1);
+        definitions.push(source);
+        definitions.extend(helpers.iter().copied());
+        let (protocol, i64_object) = declare_shared_i64_protocol(&mut module, &definitions);
+        for root in roots.iter().take(CHAIN) {
+            annotate_callable(&mut module, *root, protocol, i64_object);
+        }
+        let topology = build_topology(&module).unwrap();
+        assert!(definitions.iter().all(|definition| {
+            topology
+                .canonical_definition_identity(*definition)
+                .is_some()
+        }));
+
+        let mut cycle_graph = MonoCatGraph::new();
+        let first_root = cycle_graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(1),
+                captures: smallvec::smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let second_root = cycle_graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec::smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut cycle = MonoCatModule::new(cycle_graph);
+        let first = add_definition(
+            &mut cycle,
+            "identity-cycle.first",
+            DefinitionKind::Closure,
+            first_root,
+        );
+        let second = add_definition(
+            &mut cycle,
+            "identity-cycle.second",
+            DefinitionKind::Closure,
+            second_root,
+        );
+        let (cycle_protocol, cycle_i64) = declare_shared_i64_protocol(&mut cycle, &[first, second]);
+        annotate_callable(&mut cycle, first_root, cycle_protocol, cycle_i64);
+        annotate_callable(&mut cycle, second_root, cycle_protocol, cycle_i64);
+        assert!(matches!(
+            build_topology(&cycle),
+            Err(CallableMaterializationError::MissingGeneratedDefinitionOrigin { .. })
+        ));
+    }
+
+    #[test]
     fn sum_injection_and_case_keep_unproved_alternatives_open() {
         let mut graph = MonoCatGraph::new();
         let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
@@ -5500,13 +6335,19 @@ mod tests {
 
         let right = SemanticFlowTree::from_object(&module, right_associated).unwrap();
         let left = SemanticFlowTree::from_object(&module, left_associated).unwrap();
-        assert_eq!(right.fields().unwrap()[0].object(), Some(i64_object));
-        assert_eq!(right.fields().unwrap()[1].object(), Some(right_tail));
-        assert_eq!(left.fields().unwrap()[0].object(), Some(left_head));
-        assert_eq!(left.fields().unwrap()[1].object(), Some(unit));
+        assert_eq!(
+            right.product_fields().unwrap()[0].object(),
+            Some(i64_object)
+        );
+        assert_eq!(
+            right.product_fields().unwrap()[1].object(),
+            Some(right_tail)
+        );
+        assert_eq!(left.product_fields().unwrap()[0].object(), Some(left_head));
+        assert_eq!(left.product_fields().unwrap()[1].object(), Some(unit));
         let unit_flow = SemanticFlowTree::from_object(&module, unit).unwrap();
         assert_eq!(unit_flow.object(), Some(unit));
-        assert!(unit_flow.fields().is_none());
+        assert!(unit_flow.product_fields().is_none());
     }
 
     #[test]
