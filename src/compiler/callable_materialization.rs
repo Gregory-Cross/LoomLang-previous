@@ -41,7 +41,7 @@ const MAX_FLOW_TREE_LIFECYCLE_DEPTH: usize = 256;
 const MAX_CAPTURE_FLOW_WORK_STEPS: usize = 1_048_576;
 const MAX_SEMANTIC_FLOW_INFERENCE_DEPTH: usize = 64;
 const MAX_SEMANTIC_FLOW_INFERENCE_WORK_STEPS: usize = 1_048_576;
-const MAX_SEMANTIC_SHAPE_DEPTH: usize = 256;
+const MAX_SEMANTIC_SHAPE_DEPTH: usize = MAX_FLOW_TREE_LIFECYCLE_DEPTH;
 const MAX_SEMANTIC_SHAPE_WORK_STEPS: usize = 1_048_576;
 const CALLABLE_TOPOLOGY_V4_HEADER: &[u8] = b"LOOM\0CALLABLE_TOPOLOGY\0V4";
 
@@ -256,6 +256,14 @@ impl CallableMaterialization {
 fn build_topology(
     module: &MonoCatModule,
 ) -> Result<CallableTopology, CallableMaterializationError> {
+    let mut capture_budget = CaptureFlowBudget::default();
+    build_topology_with_capture_budget(module, &mut capture_budget)
+}
+
+fn build_topology_with_capture_budget(
+    module: &MonoCatModule,
+    capture_budget: &mut CaptureFlowBudget,
+) -> Result<CallableTopology, CallableMaterializationError> {
     if module.definitions.len() > MAX_IDENTITY_DEFINITIONS {
         return Err(
             CallableMaterializationError::IdentityDefinitionBudgetExceeded {
@@ -449,7 +457,7 @@ fn build_topology(
     let mut call_by_site = BTreeMap::new();
     let occurrence_paths = collect_occurrence_paths(module)?;
     let mut inferred_value_protocols = BTreeMap::new();
-    let capture_inputs = build_capture_inputs(module, &constructions)?;
+    let capture_inputs = build_capture_inputs_with_budget(module, &constructions, capture_budget)?;
     for (owner, nodes) in &reachable {
         for node in nodes {
             let value = &module.graph.nodes[*node];
@@ -2451,14 +2459,23 @@ impl CaptureFlowBudget {
     }
 }
 
+#[cfg(test)]
 fn build_capture_inputs(
     module: &MonoCatModule,
     constructions: &PrimaryMap<CallableConstructionId, CallableConstruction>,
 ) -> Result<BTreeMap<DefId, Vec<SemanticFlowTree>>, CallableMaterializationError> {
+    let mut budget = CaptureFlowBudget::default();
+    build_capture_inputs_with_budget(module, constructions, &mut budget)
+}
+
+fn build_capture_inputs_with_budget(
+    module: &MonoCatModule,
+    constructions: &PrimaryMap<CallableConstructionId, CallableConstruction>,
+    budget: &mut CaptureFlowBudget,
+) -> Result<BTreeMap<DefId, Vec<SemanticFlowTree>>, CallableMaterializationError> {
     let mut capture_inputs: BTreeMap<DefId, Vec<SemanticFlowTree>> = BTreeMap::new();
     let mut converged = false;
     let mut changed_helpers = BTreeSet::new();
-    let mut budget = CaptureFlowBudget::default();
     for _ in 0..=module.definitions.len() {
         let mut changed = false;
         changed_helpers.clear();
@@ -2617,12 +2634,26 @@ fn validate_reachable_node_profile(
     }
 }
 
-#[derive(Default)]
 struct SemanticFlowInferenceBudget {
     steps: usize,
+    limit: usize,
+}
+
+impl Default for SemanticFlowInferenceBudget {
+    fn default() -> Self {
+        Self {
+            steps: 0,
+            limit: MAX_SEMANTIC_FLOW_INFERENCE_WORK_STEPS,
+        }
+    }
 }
 
 impl SemanticFlowInferenceBudget {
+    #[cfg(test)]
+    fn with_limit(limit: usize) -> Self {
+        Self { steps: 0, limit }
+    }
+
     fn record(&mut self, depth: usize) -> Result<(), CallableMaterializationError> {
         if depth > MAX_SEMANTIC_FLOW_INFERENCE_DEPTH {
             return Err(
@@ -2633,13 +2664,13 @@ impl SemanticFlowInferenceBudget {
         }
         self.steps = self.steps.checked_add(1).ok_or(
             CallableMaterializationError::SemanticFlowInferenceWorkBudgetExceeded {
-                budget: MAX_SEMANTIC_FLOW_INFERENCE_WORK_STEPS,
+                budget: self.limit,
             },
         )?;
-        if self.steps > MAX_SEMANTIC_FLOW_INFERENCE_WORK_STEPS {
+        if self.steps > self.limit {
             return Err(
                 CallableMaterializationError::SemanticFlowInferenceWorkBudgetExceeded {
-                    budget: MAX_SEMANTIC_FLOW_INFERENCE_WORK_STEPS,
+                    budget: self.limit,
                 },
             );
         }
@@ -2653,18 +2684,20 @@ fn infer_flow(
     node: MonoCatId,
     input: &SemanticFlowTree,
 ) -> Result<SemanticFlowTree, CallableMaterializationError> {
+    let mut budget = SemanticFlowInferenceBudget::default();
+    infer_flow_with_budget(module, definition, node, input, &mut budget)
+}
+
+fn infer_flow_with_budget(
+    module: &MonoCatModule,
+    definition: DefId,
+    node: MonoCatId,
+    input: &SemanticFlowTree,
+    budget: &mut SemanticFlowInferenceBudget,
+) -> Result<SemanticFlowTree, CallableMaterializationError> {
     ensure_semantic_flow_lifecycle_depth(input)?;
     let mut visiting = BTreeSet::new();
-    let mut budget = SemanticFlowInferenceBudget::default();
-    infer_flow_at_depth(
-        module,
-        definition,
-        node,
-        input,
-        &mut visiting,
-        &mut budget,
-        0,
-    )
+    infer_flow_at_depth(module, definition, node, input, &mut visiting, budget, 0)
 }
 
 fn infer_flow_at_depth(
@@ -6061,7 +6094,23 @@ mod tests {
             CaptureSourceAuthority::CurrentEnvironmentSlot { capture_ordinal: 0 },
         );
 
-        let topology = build_topology(&module).unwrap();
+        let mut measured_budget = CaptureFlowBudget::default();
+        let topology = build_topology_with_capture_budget(&module, &mut measured_budget).unwrap();
+        let charged_steps = measured_budget.steps;
+        assert!(charged_steps > 0);
+        let mut exact_budget = CaptureFlowBudget::with_limit(charged_steps);
+        let exact_topology =
+            build_topology_with_capture_budget(&module, &mut exact_budget).unwrap();
+        assert_eq!(exact_budget.steps, charged_steps);
+        assert_eq!(exact_topology.canonical_bytes(), topology.canonical_bytes());
+        let mut one_under_budget = CaptureFlowBudget::with_limit(charged_steps - 1);
+        assert_eq!(
+            build_topology_with_capture_budget(&module, &mut one_under_budget).unwrap_err(),
+            CallableMaterializationError::CaptureFlowWorkBudgetExceeded {
+                budget: charged_steps - 1,
+            }
+        );
+        assert!(module.callable_topology.is_none());
         let owner_construction = topology
             .constructions()
             .values()
@@ -6119,19 +6168,36 @@ mod tests {
                         .unwrap()
                 );
 
-                let mut semantic_nested = callable;
-                for _ in 0..192 {
-                    semantic_nested =
-                        module
-                            .callable_signatures
-                            .objects
-                            .push(SemanticObject::Product(smallvec::smallvec![
-                                semantic_nested
-                            ]));
-                }
-                let semantic = SemanticFlowTree::from_object(&module, semantic_nested).unwrap();
+                let semantic = (0..MAX_SEMANTIC_SHAPE_DEPTH)
+                    .try_fold(SemanticFlowTree::Unknown, |nested, _| {
+                        SemanticFlowTree::structural_product(vec![nested])
+                    })
+                    .unwrap();
+                assert_eq!(
+                    semantic_flow_depth(&semantic).unwrap(),
+                    MAX_SEMANTIC_SHAPE_DEPTH
+                );
                 let semantic_clone = semantic.clone();
                 assert!(semantic_flow_trees_equal(&module, &semantic, &semantic_clone).unwrap());
+                let (semantic_merged, refined) =
+                    merge_semantic_flows(&module, &[semantic.clone()], &[semantic_clone.clone()])
+                        .unwrap()
+                        .unwrap();
+                assert!(!refined);
+                assert!(
+                    semantic_flow_trees_equal(&module, &semantic, &semantic_merged[0]).unwrap()
+                );
+                let (semantic_replaced, refined) = merge_semantic_flows(
+                    &module,
+                    &[SemanticFlowTree::Unknown],
+                    &[semantic_merged[0].clone()],
+                )
+                .unwrap()
+                .unwrap();
+                assert!(refined);
+                assert!(
+                    semantic_flow_trees_equal(&module, &semantic, &semantic_replaced[0]).unwrap()
+                );
                 let associated = SemanticFlowTree::left_associated(
                     (0..MAX_FLOW_TREE_LIFECYCLE_DEPTH)
                         .map(|_| SemanticFlowTree::Unknown)
@@ -6176,18 +6242,6 @@ mod tests {
                 budget: MAX_SEMANTIC_SHAPE_DEPTH
             })
         ));
-    }
-
-    #[test]
-    fn capture_flow_budget_accepts_limit_and_rejects_one_over() {
-        let mut budget = CaptureFlowBudget::with_limit(3);
-        budget.record_work().unwrap();
-        budget.record_work().unwrap();
-        budget.record_work().unwrap();
-        assert_eq!(
-            budget.record_work().unwrap_err(),
-            CallableMaterializationError::CaptureFlowWorkBudgetExceeded { budget: 3 }
-        );
     }
 
     #[test]
@@ -6242,6 +6296,45 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    #[test]
+    fn signature_sparse_flow_inference_work_budget_is_exact() {
+        let mut graph = MonoCatGraph::new();
+        let left = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let right = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let root = graph.add_node(
+            MonoCatNode::CatFanout { left, right },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let definition = add_definition(
+            &mut module,
+            "bounded-inference-work",
+            DefinitionKind::Function,
+            root,
+        );
+        let input = SemanticFlowTree::Unknown;
+        let mut measured_budget = SemanticFlowInferenceBudget::default();
+        let expected =
+            infer_flow_with_budget(&module, definition, root, &input, &mut measured_budget)
+                .unwrap();
+        assert_eq!(measured_budget.steps, 3);
+        assert!(matches!(expected, SemanticFlowTree::StructuralProduct(_)));
+
+        let mut exact_budget = SemanticFlowInferenceBudget::with_limit(measured_budget.steps);
+        let exact =
+            infer_flow_with_budget(&module, definition, root, &input, &mut exact_budget).unwrap();
+        assert!(semantic_flow_trees_equal(&module, &exact, &expected).unwrap());
+        let one_under = measured_budget.steps - 1;
+        let mut one_under_budget = SemanticFlowInferenceBudget::with_limit(one_under);
+        assert_eq!(
+            infer_flow_with_budget(&module, definition, root, &input, &mut one_under_budget,)
+                .unwrap_err(),
+            CallableMaterializationError::SemanticFlowInferenceWorkBudgetExceeded {
+                budget: one_under,
+            }
+        );
     }
 
     #[test]

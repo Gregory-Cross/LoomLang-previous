@@ -556,6 +556,7 @@ fn check_manifest(root: &Path) -> Result<Vec<String>, Vec<String>> {
     let mut warnings = Vec::new();
     check_target_authority(root, &mut errors);
     check_architecture_decisions(root, &mut errors);
+    check_conformance_matrix(root, &mut errors);
     let mut requirement_ids = BTreeSet::new();
     let mut deprecated = BTreeSet::new();
 
@@ -697,6 +698,117 @@ fn check_manifest(root: &Path) -> Result<Vec<String>, Vec<String>> {
     } else {
         Err(errors)
     }
+}
+
+fn check_conformance_matrix(root: &Path, errors: &mut Vec<String>) {
+    let matrix_path = root.join("docs/audits/LANGUAGE_COMPILER_CONFORMANCE_MATRIX.tsv");
+    let digest_path = root.join("docs/spec/LOOM_TARGET_REQUIREMENT_DIGESTS_v0.3.2.tsv");
+    let matrix = match fs::read_to_string(&matrix_path) {
+        Ok(text) => text,
+        Err(error) => {
+            errors.push(format!("{}: {error}", matrix_path.display()));
+            return;
+        }
+    };
+    let digests = match fs::read_to_string(&digest_path) {
+        Ok(text) => text,
+        Err(error) => {
+            errors.push(format!("{}: {error}", digest_path.display()));
+            return;
+        }
+    };
+    validate_conformance_matrix(
+        &matrix,
+        &matrix_path,
+        &digests,
+        &digest_path,
+        errors,
+    );
+}
+
+fn validate_conformance_matrix(
+    matrix: &str,
+    matrix_path: &Path,
+    digests: &str,
+    digest_path: &Path,
+    errors: &mut Vec<String>,
+) {
+    let matrix_keys = parse_requirement_tsv_keys(matrix, matrix_path, errors);
+    let expected_keys = parse_requirement_tsv_keys(digests, digest_path, errors);
+    for (version, requirement) in expected_keys.difference(&matrix_keys) {
+        errors.push(format!(
+            "conformance matrix is missing requirement key `({version}, {requirement})`"
+        ));
+    }
+    for (version, requirement) in matrix_keys.difference(&expected_keys) {
+        errors.push(format!(
+            "conformance matrix contains unexpected requirement key `({version}, {requirement})`"
+        ));
+    }
+}
+
+fn parse_requirement_tsv_keys(
+    text: &str,
+    path: &Path,
+    errors: &mut Vec<String>,
+) -> BTreeSet<(String, String)> {
+    let mut lines = text.lines();
+    let Some(header) = lines.next() else {
+        errors.push(format!("{} is empty", path.display()));
+        return BTreeSet::new();
+    };
+    let columns = header.split('\t').collect::<Vec<_>>();
+    let Some(version_column) = columns
+        .iter()
+        .position(|column| *column == "specification_version")
+    else {
+        errors.push(format!(
+            "{} has no `specification_version` column",
+            path.display()
+        ));
+        return BTreeSet::new();
+    };
+    let Some(requirement_column) = columns
+        .iter()
+        .position(|column| *column == "requirement_id")
+    else {
+        errors.push(format!("{} has no `requirement_id` column", path.display()));
+        return BTreeSet::new();
+    };
+    let required_columns = version_column.max(requirement_column) + 1;
+    let mut keys = BTreeSet::new();
+    for (offset, line) in lines.enumerate() {
+        let line_number = offset + 2;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let fields = line.split('\t').collect::<Vec<_>>();
+        if fields.len() < required_columns {
+            errors.push(format!(
+                "{}:{line_number} has {} columns; at least {required_columns} are required",
+                path.display(),
+                fields.len()
+            ));
+            continue;
+        }
+        let version = fields[version_column].trim();
+        let requirement = fields[requirement_column].trim();
+        if version.is_empty() || requirement.is_empty() {
+            errors.push(format!(
+                "{}:{line_number} has an empty conformance requirement key",
+                path.display()
+            ));
+            continue;
+        }
+        let key = (version.to_owned(), requirement.to_owned());
+        if !keys.insert(key.clone()) {
+            errors.push(format!(
+                "{}:{line_number} duplicates conformance requirement key `({}, {})`",
+                path.display(), key.0, key.1
+            ));
+        }
+    }
+    keys
 }
 
 fn check_target_authority(root: &Path, errors: &mut Vec<String>) {
@@ -1192,6 +1304,31 @@ mod tests {
             sha256_hex(b""),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
+    }
+
+    #[test]
+    fn conformance_matrix_rejects_duplicate_version_requirement_keys() {
+        let fixture = concat!(
+            "specification_version\trequirement_id\ttitle\n",
+            "0.3.2\tTARGET-PIPE-007\tCurrent row\n",
+            "0.3.2\tTARGET-PIPE-007\tSuperseded duplicate\n",
+        );
+        let expected = concat!(
+            "specification_version\trequirement_id\ttitle\n",
+            "0.3.2\tTARGET-PIPE-007\tExpected row\n",
+        );
+        let mut errors = Vec::new();
+        validate_conformance_matrix(
+            fixture,
+            Path::new("duplicate-conformance-fixture.tsv"),
+            expected,
+            Path::new("expected-requirements-fixture.tsv"),
+            &mut errors,
+        );
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains(
+            "duplicates conformance requirement key `(0.3.2, TARGET-PIPE-007)`"
+        ));
     }
 
     #[test]

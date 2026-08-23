@@ -832,9 +832,12 @@ coordinator entry is a structured invalid-authority error.
     drop normally on a 512 KiB thread stack at the configured lifecycle bound;
     one-over construction fails with the exact structured diagnostic.
 37. Signature-sparse semantic-flow inference returns its exact configured depth
-    diagnostic before exhausting the bounded test thread's native stack.
-38. Capture-flow convergence accepts its exact configured work limit and rejects
-    one step over without publishing partial topology.
+    diagnostic before exhausting the bounded test thread's native stack, and a
+    shallow production inference fixture succeeds at its exact charged work
+    limit and returns `SemanticFlowInferenceWorkBudgetExceeded` one step below.
+38. A real converging capture-flow fixture measures charge `N`, succeeds with a
+    test limit of `N`, and returns `CaptureFlowWorkBudgetExceeded` with limit
+    `N - 1` without publishing partial topology.
 39. Capture merge propagates `SemanticShapeDepthExceeded` rather than replacing
     it with `InconsistentCaptureSemanticFlow`.
 40. A complete `build_topology` fixture carries elaboration-issued lexical zero
@@ -875,8 +878,10 @@ downstream EffectAudit preparation checkpoint are separately reviewable
 successors and must finish before EA-3D. Future EA-3D acceptance gates are not
 W1-CM-T exit conditions.
 
-This contract checkpoint stops before production code. No normative
-architecture decision is intentionally left open. Exact private collection
-types, module placement, and whether a sealed prepared artifact owns or
-`Arc`-shares immutable inputs are nonsemantic implementation details, provided
-the construction authority and atomicity rules above remain enforceable.
+This contract is implemented and frozen at W1-CM-T-R2. The checkpoint stops
+before traversal-kind-aware EA-3B V2, EffectAudit preparation/coordinator work,
+topology-bound operational bounds, and EA-3D production code. No normative
+W1-CM-T decision remains open. Exact private collection types, module placement,
+and whether a sealed prepared artifact owns or `Arc`-shares immutable inputs are
+nonsemantic implementation details, provided the construction authority and
+atomicity rules above remain enforceable.
