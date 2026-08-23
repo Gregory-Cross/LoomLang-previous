@@ -391,6 +391,45 @@ impl CallableTopology {
     }
 
     #[cfg(test)]
+    pub(crate) fn reverse_first_closed_traversal_candidates_for_test(&mut self) -> bool {
+        let Some(invocation) = self.traversal_invocations.first_mut() else {
+            return false;
+        };
+        let CallableCandidateKnowledge::Closed { candidates } = &mut invocation.candidates else {
+            return false;
+        };
+        candidates.reverse();
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn change_first_traversal_ordinal_for_test(&mut self) -> bool {
+        let Some(invocation) = self.traversal_invocations.first_mut() else {
+            return false;
+        };
+        let CallableCandidateKnowledge::Closed { candidates } = &mut invocation.candidates else {
+            return false;
+        };
+        let Some(first) = candidates.first_mut() else {
+            return false;
+        };
+        first.ordinal = first.ordinal.saturating_add(1);
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn flip_first_scc_completeness_for_test(&mut self) -> bool {
+        let Some((_, scc)) = self.recursion_sccs.iter_mut().next() else {
+            return false;
+        };
+        scc.completeness = match scc.completeness {
+            CallTopologyCompleteness::Closed => CallTopologyCompleteness::ContainsOpenIndirect,
+            CallTopologyCompleteness::ContainsOpenIndirect => CallTopologyCompleteness::Closed,
+        };
+        true
+    }
+
+    #[cfg(test)]
     pub(crate) fn force_collision_for_test(
         &mut self,
         fingerprint: CallableTopologyFingerprint,

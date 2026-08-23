@@ -96,7 +96,9 @@ bounds never imply purity or termination.
 EA-3 consumes W1-CM SCC membership and validates it; it does not rebuild a
 competing call graph. W1-CM-T must recover occurrence-sensitive traversal
 candidate sets and add their concrete call edges before that membership is
-frozen. EA-3B canonicalizes the resulting structural SCC authority. EA-3C
+frozen. EA-3B V2 canonicalizes the resulting structural SCC authority, binds
+it to the complete W1-CM V4 topology bytes, and preserves the exact OptionMap
+or VectorMap kind on every closed traversal edge. EA-3C
 then consumes the published callee-first order and builds finite recursive
 member equations with explicit member-entry projections, direct external and
 protocol dependency manifests, and a finite may-failure index for every

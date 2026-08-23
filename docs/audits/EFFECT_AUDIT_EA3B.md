@@ -1,5 +1,9 @@
 # EffectAudit EA-3B Canonical SCC Authority Audit
 
+> Historical V1 audit. Superseded for W1-CM-T-R2 artifacts by
+> `EFFECT_AUDIT_EA3B_V2.md`; historical evidence below is intentionally
+> preserved.
+
 ## Checkpoint
 
 - Starting authority: `b6fc6ef` (`Add scoped EffectAudit call resolution`)

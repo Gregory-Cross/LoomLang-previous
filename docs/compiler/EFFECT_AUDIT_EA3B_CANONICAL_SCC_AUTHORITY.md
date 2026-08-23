@@ -1,5 +1,9 @@
 # EffectAudit EA-3B: Canonical SCC Authority
 
+> Historical V1 checkpoint. Superseded for W1-CM-T-R2 artifacts by
+> `EFFECT_AUDIT_EA3B_V2_CANONICAL_SCC_AUTHORITY.md`. Preserve this body as the
+> V1 implementation record; do not use it as current production authority.
+
 Status: implemented Wave-1 checkpoint
 
 Authority: `EFFECT_AUDIT_CONTRACT.md`
