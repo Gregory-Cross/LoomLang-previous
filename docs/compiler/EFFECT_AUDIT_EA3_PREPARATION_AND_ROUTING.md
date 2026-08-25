@@ -1,12 +1,18 @@
 # EffectAudit EA-3P: Preparation, Topology-Bound Bounds, and Full-Structure Routing
 
-Status: C1-corrected implementation contract; production implementation not started
+Status: EA-3P-C2 frozen contract; bounded EA-3P-A authority implemented
 
 Initial contract authority: `9421f889e126a1c36f0312b8e0022e04ab27eeb5`
+
+Final contract authority: `8b24722d997c0a88773f07fd90d3524049e04d37`
+
+EA-3P-A implementation: `7f647c1`, `3c3d50c`
 
 Implemented upstream authority: `cbfb3350025490afd21f3750637b9cbc84bcd7d7`
 
 Starting freeze tag: `loom-v0.3.2-ea3b-v2`
+
+EA-3P-C2 freeze tag: `loom-v0.3.2-ea3p-contract-c2`
 
 ## 1. Purpose and boundary
 

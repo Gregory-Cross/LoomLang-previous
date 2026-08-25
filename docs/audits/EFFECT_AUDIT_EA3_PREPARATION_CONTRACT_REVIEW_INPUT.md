@@ -1,12 +1,16 @@
 # EA-3P Preparation Contract Review Input
 
-Status: EA-3P-C1 documentation-only adversarial review package
+Status: archived EA-3P-C2 review input; bounded EA-3P-A authority implemented
 
 Initial contract authority: `9421f889e126a1c36f0312b8e0022e04ab27eeb5`
 
+Final contract authority: `8b24722d997c0a88773f07fd90d3524049e04d37`
+
+EA-3P-A implementation: `7f647c1`, `3c3d50c`
+
 Implemented upstream authority: `cbfb3350025490afd21f3750637b9cbc84bcd7d7`
 
-Freeze tag: `loom-v0.3.2-ea3b-v2`
+Freeze tag: `loom-v0.3.2-ea3p-contract-c2`
 
 Normative contract:
 `docs/compiler/EFFECT_AUDIT_EA3_PREPARATION_AND_ROUTING.md`

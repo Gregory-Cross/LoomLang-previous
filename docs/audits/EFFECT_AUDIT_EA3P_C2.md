@@ -1,6 +1,11 @@
 # EffectAudit EA-3P-C2 Contract Reconciliation
 
-Status: documentation/conformance correction complete; production implementation not started
+Status: contract reconciliation complete; bounded EA-3P-A authority implemented
+
+EA-3P-A implementation: `7f647c165009fac2bcdb324acafed3038a95dbf5`,
+`3c3d50cdc68e83cb46243fbb6373108d7aab5cc9`
+
+EA-3P-A conformance: `docs/audits/EFFECT_AUDIT_EA3P_A.md`
 
 Starting authority: `55491ecd1a0c1593e0b2c21fb039eccee62fb932`
 

@@ -5,10 +5,9 @@
 //! not resolve a program, select an EA-2 route, or publish an audited artifact.
 
 use crate::compiler::effect_audit::{
-    EffectAudit, FailureAndTotalitySummary, LocalNodeSemanticsRule, LocalOperationalFacts,
-    OperationalComposition, OperationalSummary, OrderedFailureExpr, RecoverableFailureIdentity,
-    ResourceObservation, ResourceObservationExpr, SemanticEffectExpr, SemanticEffectIdentity,
-    Totality,
+    EffectAudit, LocalNodeSemanticsRule, LocalOperationalFacts, OperationalComposition,
+    OperationalSummary, OrderedFailureExpr, RecoverableFailureIdentity, ResourceObservation,
+    ResourceObservationExpr, SemanticEffectExpr, SemanticEffectIdentity, Totality,
 };
 use crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram;
 use crate::pcg::callable_topology::{
@@ -1439,6 +1438,7 @@ fn collision_checked_equal(
 mod tests {
     use super::*;
     use crate::compiler::callable_materialization::CallableMaterialization;
+    use crate::compiler::effect_audit::FailureAndTotalitySummary;
     use crate::compiler::mono_cat_phase::{
         EvidenceErasedMonoCatProgram, MonomorphizedMonoCatProgram,
     };
@@ -2231,7 +2231,7 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
-                let depth = 128;
+                let depth = OperationalEncodingLimits::default().max_expression_depth;
                 let mut effect = SemanticEffectExpr::Empty;
                 for _ in 1..depth {
                     effect = SemanticEffectExpr::Repeat(Box::new(effect));
