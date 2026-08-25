@@ -10,12 +10,22 @@ use crate::compiler::effect_audit::{
     ResourceObservation, ResourceObservationExpr, SemanticEffectExpr, SemanticEffectIdentity,
     Totality,
 };
+use crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram;
+use crate::pcg::callable_topology::{
+    CallableTopology, CallableTopologyFingerprint, CanonicalCallableProtocolIdentity,
+};
+use crate::pcg::ids::CallableEntrySignatureId;
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::primitive::PrimitiveId;
+use cranelift_entity::EntityRef;
+use std::collections::{BTreeMap, BTreeSet};
 
 const PRIMITIVE_REGISTRY_DOMAIN: &[u8] = b"loom.effect-audit.ea1.primitive-registry.v1";
 const NODE_PROFILE_DOMAIN: &[u8] = b"loom.effect-audit.ea1.node-profile.v1";
 const SUMMARY_SCHEMA_DOMAIN: &[u8] = b"loom.effect-audit.operational-summary-schema.v1";
+const CLAIM_ORIGIN_SCHEMA_DOMAIN: &[u8] = b"loom.effect-audit.bound-claim-origin-schema.v1";
+const CLAIM_ORIGIN_DOMAIN: &[u8] = b"loom.effect-audit.bound-claim-origin.v1";
+const SEALED_BOUNDS_DOMAIN: &[u8] = b"loom.effect-audit.topology-bound-contracts.v1";
 const IDENTITY_VERSION: u16 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -37,6 +47,110 @@ pub(crate) struct LocalNodeSemanticsProfileIdentity {
 pub(crate) struct OperationalSummarySchemaIdentity {
     canonical_bytes: Box<[u8]>,
     fingerprint: OperationalAuthorityFingerprint,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OperationalBoundClaimOriginSchemaIdentity {
+    canonical_bytes: Box<[u8]>,
+    fingerprint: OperationalAuthorityFingerprint,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OperationalBoundClaimOriginKind {
+    DeclaredProtocolContract,
+    VerifiedCertificate,
+    TrustedPrimitiveContract(PrimitiveId),
+    ImportedVerifiedContract,
+    ExplicitAdmission,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OperationalBoundClaimOrigin {
+    kind: OperationalBoundClaimOriginKind,
+    canonical_bytes: Box<[u8]>,
+    fingerprint: OperationalAuthorityFingerprint,
+    related_protocol: CanonicalCallableProtocolIdentity,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TopologyBoundProtocolRef {
+    local: CallableEntrySignatureId,
+    canonical: CanonicalCallableProtocolIdentity,
+    topology_ordinal: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TopologyBoundOperationalBoundId(u32);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TopologyBoundOperationalBoundRecord {
+    protocol: TopologyBoundProtocolRef,
+    contract: CanonicalOperationalSummary,
+    origin: OperationalBoundClaimOrigin,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OperationalBoundProfileIdentity {
+    ExactOrMaximalUnknownV1,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct EffectAuditPreparationBudgets {
+    pub expression: OperationalEncodingLimits,
+    pub max_origin_bytes: usize,
+    pub max_records: usize,
+    pub max_aggregate_canonical_bytes: usize,
+    pub max_lookup_work: usize,
+    pub max_imported_bytes: usize,
+}
+
+impl Default for EffectAuditPreparationBudgets {
+    fn default() -> Self {
+        Self {
+            expression: OperationalEncodingLimits::default(),
+            max_origin_bytes: 4_096,
+            max_records: 4_096,
+            max_aggregate_canonical_bytes: 4 << 20,
+            max_lookup_work: 16_384,
+            max_imported_bytes: 8 << 20,
+        }
+    }
+}
+
+pub(crate) struct EffectAuditPreparationSession {
+    source: CallableMaterializedMonoCatProgram,
+    ea1: SealedEa1LocalOperationalSemanticsAuthority,
+    summary_schema: OperationalSummarySchemaIdentity,
+    origin_schema: OperationalBoundClaimOriginSchemaIdentity,
+    profile: OperationalBoundProfileIdentity,
+    budgets: EffectAuditPreparationBudgets,
+    staged_records: Vec<TopologyBoundOperationalBoundRecord>,
+    failed_explicit_attempts: BTreeSet<u32>,
+    sealed: Option<SealedTopologyBoundOperationalContracts>,
+}
+
+pub(crate) struct TopologyBoundOperationalBoundsBuilder<'session> {
+    session: &'session mut EffectAuditPreparationSession,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SealedTopologyBoundOperationalContracts {
+    source_topology_bytes: Box<[u8]>,
+    source_topology_fingerprint: CallableTopologyFingerprint,
+    ea1: SealedEa1LocalOperationalSemanticsAuthority,
+    summary_schema: OperationalSummarySchemaIdentity,
+    origin_schema: OperationalBoundClaimOriginSchemaIdentity,
+    profile: OperationalBoundProfileIdentity,
+    records: Box<[TopologyBoundOperationalBoundRecord]>,
+    by_local: BTreeMap<u32, TopologyBoundOperationalBoundId>,
+    canonical_bytes: Box<[u8]>,
+    fingerprint: OperationalAuthorityFingerprint,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ResolvedOpenProtocolAuthority {
+    ExplicitBound(TopologyBoundOperationalBoundId),
+    MaximalUnknown { protocol: TopologyBoundProtocolRef },
 }
 
 #[derive(Clone, Debug)]
@@ -88,6 +202,46 @@ pub(crate) enum EffectPreparationError {
     RecursiveSccNotAdmissible,
     #[error("the operational claim is weaker than its observed summary")]
     OperationalClaimExceeded,
+    #[error("callable materialization topology failed independent reconstruction: {0}")]
+    TopologyReconstruction(String),
+    #[error("stored callable topology bytes or fingerprint do not match reconstruction")]
+    TopologyAuthorityMismatch,
+    #[error("callable protocol {0} has no canonical topology identity")]
+    MissingCanonicalProtocol(u32),
+    #[error("supplied canonical protocol identity does not match local protocol {0}")]
+    ProtocolCoordinateMismatch(u32),
+    #[error("canonical protocol identity resolves to no local protocol")]
+    CanonicalProtocolNotFound,
+    #[error("canonical protocol identity resolves to multiple local protocols")]
+    AmbiguousCanonicalProtocol,
+    #[error("the claim origin does not authorize this protocol")]
+    ClaimOriginProtocolMismatch,
+    #[error("claim-origin canonical bytes exceed limit {limit}")]
+    ClaimOriginBudgetExceeded { limit: usize },
+    #[error("claim-origin schema does not match the current preparation session")]
+    ClaimOriginSchemaMismatch,
+    #[error("protocol {0} already has an identical explicit operational bound")]
+    DuplicateOperationalBound(u32),
+    #[error("protocol {0} has a conflicting explicit operational bound or origin")]
+    ConflictingOperationalBound(u32),
+    #[error("operational-bound record count exceeds limit {limit}")]
+    RecordBudgetExceeded { limit: usize },
+    #[error("aggregate operational-bound canonical bytes exceed limit {limit}")]
+    AggregateCanonicalBudgetExceeded { limit: usize },
+    #[error("canonical protocol lookup work exceeds limit {limit}")]
+    LookupBudgetExceeded { limit: usize },
+    #[error("imported operational-bound bytes exceed limit {limit}")]
+    ImportedByteBudgetExceeded { limit: usize },
+    #[error("a failed explicit insertion cannot be reinterpreted as an absent bound")]
+    RejectedExplicitInsertion(u32),
+    #[error("the preparation session has already sealed its bound snapshot")]
+    SessionAlreadySealed,
+    #[error("the preparation session has not sealed its bound snapshot")]
+    SnapshotNotSealed,
+    #[error("matching sealed-bound digest names unequal canonical bytes")]
+    SealedBoundsDigestCollision,
+    #[error("imported sealed-bound authority does not match this preparation session")]
+    ImportedAuthorityMismatch,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,10 +258,14 @@ pub(crate) enum OperationalBoundProfileV1 {
 
 impl PrimitiveOperationalRegistryIdentity {
     fn reconstruct() -> Result<Self, EffectPreparationError> {
+        Self::reconstruct_from(PrimitiveId::ALL)
+    }
+
+    fn reconstruct_from(entries: &[PrimitiveId]) -> Result<Self, EffectPreparationError> {
         let mut seen = std::collections::BTreeSet::new();
         let mut bytes = authority_header(PRIMITIVE_REGISTRY_DOMAIN);
-        put_len(&mut bytes, PrimitiveId::ALL.len());
-        for primitive in PrimitiveId::ALL.iter().copied() {
+        put_len(&mut bytes, entries.len());
+        for primitive in entries.iter().copied() {
             if !seen.insert(primitive) {
                 return Err(EffectPreparationError::DuplicatePrimitive(primitive));
             }
@@ -148,10 +306,16 @@ impl PrimitiveOperationalRegistryIdentity {
 
 impl LocalNodeSemanticsProfileIdentity {
     fn reconstruct() -> Result<Self, EffectPreparationError> {
+        Self::reconstruct_from(LocalNodeSemanticsRule::ALL)
+    }
+
+    fn reconstruct_from(
+        entries: &[LocalNodeSemanticsRule],
+    ) -> Result<Self, EffectPreparationError> {
         let mut seen = std::collections::BTreeSet::new();
         let mut bytes = authority_header(NODE_PROFILE_DOMAIN);
-        put_len(&mut bytes, LocalNodeSemanticsRule::ALL.len());
-        for rule in LocalNodeSemanticsRule::ALL.iter().copied() {
+        put_len(&mut bytes, entries.len());
+        for rule in entries.iter().copied() {
             if !seen.insert(rule) {
                 return Err(EffectPreparationError::DuplicateNodeRule(rule));
             }
@@ -193,6 +357,537 @@ impl OperationalSummarySchemaIdentity {
             canonical_bytes,
             fingerprint,
         }
+    }
+}
+
+impl OperationalBoundClaimOriginSchemaIdentity {
+    fn current() -> Self {
+        let mut bytes = authority_header(CLAIM_ORIGIN_SCHEMA_DOMAIN);
+        bytes.extend_from_slice(
+            b"declared;verified-certificate;trusted-primitive;imported-verified;admission",
+        );
+        let canonical_bytes = bytes.into_boxed_slice();
+        let fingerprint = stable_fingerprint(CLAIM_ORIGIN_SCHEMA_DOMAIN, &canonical_bytes);
+        Self {
+            canonical_bytes,
+            fingerprint,
+        }
+    }
+}
+
+impl OperationalBoundClaimOrigin {
+    fn from_sealed_source(
+        kind: OperationalBoundClaimOriginKind,
+        related_protocol: &CanonicalCallableProtocolIdentity,
+        max_bytes: usize,
+    ) -> Result<Self, EffectPreparationError> {
+        let mut bytes = authority_header(CLAIM_ORIGIN_DOMAIN);
+        match kind {
+            OperationalBoundClaimOriginKind::DeclaredProtocolContract => bytes.push(0x01),
+            OperationalBoundClaimOriginKind::VerifiedCertificate => bytes.push(0x02),
+            OperationalBoundClaimOriginKind::TrustedPrimitiveContract(primitive) => {
+                bytes.push(0x03);
+                bytes.push(primitive_tag(primitive));
+            }
+            OperationalBoundClaimOriginKind::ImportedVerifiedContract => bytes.push(0x04),
+            OperationalBoundClaimOriginKind::ExplicitAdmission => bytes.push(0x05),
+        }
+        if bytes.len() > max_bytes {
+            return Err(EffectPreparationError::ClaimOriginBudgetExceeded { limit: max_bytes });
+        }
+        let canonical_bytes = bytes.into_boxed_slice();
+        let fingerprint = stable_fingerprint(CLAIM_ORIGIN_DOMAIN, &canonical_bytes);
+        Ok(Self {
+            kind,
+            canonical_bytes,
+            fingerprint,
+            related_protocol: related_protocol.clone(),
+        })
+    }
+
+    fn validates_relation(&self, protocol: &TopologyBoundProtocolRef) -> bool {
+        self.related_protocol == protocol.canonical
+    }
+}
+
+impl EffectAuditPreparationSession {
+    pub(crate) fn begin(
+        source: CallableMaterializedMonoCatProgram,
+        budgets: EffectAuditPreparationBudgets,
+    ) -> Result<Self, EffectPreparationError> {
+        let topology = source.callable_topology();
+        let reconstructed = crate::compiler::callable_materialization::CallableMaterialization::verify_topology_preserved(
+            source.module(),
+        )
+        .map_err(|error| EffectPreparationError::TopologyReconstruction(error.to_string()))?;
+        if topology.fingerprint() != reconstructed.fingerprint()
+            || topology.canonical_bytes() != reconstructed.canonical_bytes()
+        {
+            return Err(EffectPreparationError::TopologyAuthorityMismatch);
+        }
+        let ea1 = SealedEa1LocalOperationalSemanticsAuthority::reconstruct()?;
+        ea1.validate_against_executable()?;
+        Ok(Self {
+            source,
+            ea1,
+            summary_schema: OperationalSummarySchemaIdentity::current(),
+            origin_schema: OperationalBoundClaimOriginSchemaIdentity::current(),
+            profile: OperationalBoundProfileIdentity::ExactOrMaximalUnknownV1,
+            budgets,
+            staged_records: Vec::new(),
+            failed_explicit_attempts: BTreeSet::new(),
+            sealed: None,
+        })
+    }
+
+    pub(crate) fn bounds_builder(&mut self) -> TopologyBoundOperationalBoundsBuilder<'_> {
+        TopologyBoundOperationalBoundsBuilder { session: self }
+    }
+
+    pub(crate) fn bind_protocol(
+        &self,
+        local: CallableEntrySignatureId,
+        supplied_canonical: &CanonicalCallableProtocolIdentity,
+    ) -> Result<TopologyBoundProtocolRef, EffectPreparationError> {
+        bind_protocol(self.source.callable_topology(), local, supplied_canonical)
+    }
+
+    pub(crate) fn bind_unique_canonical_protocol(
+        &self,
+        canonical: &CanonicalCallableProtocolIdentity,
+    ) -> Result<TopologyBoundProtocolRef, EffectPreparationError> {
+        let topology = self.source.callable_topology();
+        let mut found = None;
+        let mut work = 0usize;
+        for (ordinal, (local, candidate)) in topology.canonical_protocol_identities().enumerate() {
+            work = work.saturating_add(1);
+            if work > self.budgets.max_lookup_work {
+                return Err(EffectPreparationError::LookupBudgetExceeded {
+                    limit: self.budgets.max_lookup_work,
+                });
+            }
+            if candidate == canonical {
+                if found.is_some() {
+                    return Err(EffectPreparationError::AmbiguousCanonicalProtocol);
+                }
+                found = Some(TopologyBoundProtocolRef {
+                    local,
+                    canonical: candidate.clone(),
+                    topology_ordinal: u32::try_from(ordinal).map_err(|_| {
+                        EffectPreparationError::LookupBudgetExceeded {
+                            limit: self.budgets.max_lookup_work,
+                        }
+                    })?,
+                });
+            }
+        }
+        found.ok_or(EffectPreparationError::CanonicalProtocolNotFound)
+    }
+
+    pub(crate) fn seal_bounds(
+        &mut self,
+    ) -> Result<&SealedTopologyBoundOperationalContracts, EffectPreparationError> {
+        if self.sealed.is_some() {
+            return Err(EffectPreparationError::SessionAlreadySealed);
+        }
+        if let Some(local) = self.failed_explicit_attempts.iter().next().copied() {
+            return Err(EffectPreparationError::RejectedExplicitInsertion(local));
+        }
+
+        let topology = self.source.callable_topology();
+        let mut records = self.staged_records.clone();
+        records.sort_by(|left, right| {
+            left.protocol
+                .canonical
+                .canonical_bytes()
+                .cmp(right.protocol.canonical.canonical_bytes())
+                .then_with(|| {
+                    left.protocol
+                        .topology_ordinal
+                        .cmp(&right.protocol.topology_ordinal)
+                })
+        });
+        let canonical_bytes = encode_sealed_bounds(
+            topology,
+            &self.ea1,
+            &self.summary_schema,
+            &self.origin_schema,
+            self.profile,
+            &records,
+            self.budgets.max_aggregate_canonical_bytes,
+        )?;
+        let fingerprint = stable_fingerprint(SEALED_BOUNDS_DOMAIN, &canonical_bytes);
+        let mut by_local = BTreeMap::new();
+        for (ordinal, record) in records.iter().enumerate() {
+            let id = TopologyBoundOperationalBoundId(u32::try_from(ordinal).map_err(|_| {
+                EffectPreparationError::RecordBudgetExceeded {
+                    limit: self.budgets.max_records,
+                }
+            })?);
+            by_local.insert(record.protocol.local.index() as u32, id);
+        }
+        self.sealed = Some(SealedTopologyBoundOperationalContracts {
+            source_topology_bytes: topology.canonical_bytes().into(),
+            source_topology_fingerprint: topology.fingerprint(),
+            ea1: self.ea1.clone(),
+            summary_schema: self.summary_schema.clone(),
+            origin_schema: self.origin_schema.clone(),
+            profile: self.profile,
+            records: records.into_boxed_slice(),
+            by_local,
+            canonical_bytes,
+            fingerprint,
+        });
+        Ok(self.sealed.as_ref().expect("snapshot was just installed"))
+    }
+
+    pub(crate) fn lookup_bound_authority(
+        &self,
+        local: CallableEntrySignatureId,
+    ) -> Result<ResolvedOpenProtocolAuthority, EffectPreparationError> {
+        let local_key = local.index() as u32;
+        if self.failed_explicit_attempts.contains(&local_key) {
+            return Err(EffectPreparationError::RejectedExplicitInsertion(local_key));
+        }
+        let sealed = self
+            .sealed
+            .as_ref()
+            .ok_or(EffectPreparationError::SnapshotNotSealed)?;
+        if let Some(id) = sealed.by_local.get(&local_key) {
+            return Ok(ResolvedOpenProtocolAuthority::ExplicitBound(*id));
+        }
+        let canonical = self
+            .source
+            .callable_topology()
+            .canonical_protocol_identity(local)
+            .ok_or(EffectPreparationError::MissingCanonicalProtocol(local_key))?;
+        Ok(ResolvedOpenProtocolAuthority::MaximalUnknown {
+            protocol: self.bind_protocol(local, canonical)?,
+        })
+    }
+
+    pub(crate) fn validate_imported_snapshot(
+        &self,
+        imported: &SealedTopologyBoundOperationalContracts,
+    ) -> Result<(), EffectPreparationError> {
+        if imported.canonical_bytes.len() > self.budgets.max_imported_bytes {
+            return Err(EffectPreparationError::ImportedByteBudgetExceeded {
+                limit: self.budgets.max_imported_bytes,
+            });
+        }
+        let topology = self.source.callable_topology();
+        validate_authority_header(
+            &imported.ea1.primitive_registry.canonical_bytes,
+            PRIMITIVE_REGISTRY_DOMAIN,
+        )?;
+        validate_authority_header(
+            &imported.ea1.node_profile.canonical_bytes,
+            NODE_PROFILE_DOMAIN,
+        )?;
+        validate_authority_header(
+            &imported.summary_schema.canonical_bytes,
+            SUMMARY_SCHEMA_DOMAIN,
+        )?;
+        validate_authority_header(
+            &imported.origin_schema.canonical_bytes,
+            CLAIM_ORIGIN_SCHEMA_DOMAIN,
+        )?;
+        if imported.origin_schema != self.origin_schema {
+            return Err(EffectPreparationError::ClaimOriginSchemaMismatch);
+        }
+        if imported.source_topology_fingerprint != topology.fingerprint()
+            || imported.source_topology_bytes.as_ref() != topology.canonical_bytes()
+            || !imported
+                .ea1
+                .primitive_registry
+                .collision_checked_equal(&self.ea1.primitive_registry)?
+            || !imported
+                .ea1
+                .node_profile
+                .collision_checked_equal(&self.ea1.node_profile)?
+            || imported.summary_schema != self.summary_schema
+            || imported.origin_schema != self.origin_schema
+            || imported.profile != self.profile
+        {
+            return Err(EffectPreparationError::ImportedAuthorityMismatch);
+        }
+        if imported.records.len() > self.budgets.max_records {
+            return Err(EffectPreparationError::RecordBudgetExceeded {
+                limit: self.budgets.max_records,
+            });
+        }
+        let mut reconstructed_records = Vec::with_capacity(imported.records.len());
+        for record in imported.records.iter() {
+            let protocol =
+                bind_protocol(topology, record.protocol.local, &record.protocol.canonical)?;
+            if protocol.topology_ordinal != record.protocol.topology_ordinal {
+                return Err(EffectPreparationError::ImportedAuthorityMismatch);
+            }
+            let contract = CanonicalOperationalSummary::explicit_contract(
+                record.contract.summary(),
+                self.budgets.expression,
+            )?;
+            if contract.canonical_bytes != record.contract.canonical_bytes
+                || contract.fingerprint != record.contract.fingerprint
+            {
+                return Err(EffectPreparationError::ImportedAuthorityMismatch);
+            }
+            let origin = OperationalBoundClaimOrigin::from_sealed_source(
+                record.origin.kind,
+                &protocol.canonical,
+                self.budgets.max_origin_bytes,
+            )?;
+            if origin != record.origin || !origin.validates_relation(&protocol) {
+                return Err(EffectPreparationError::ImportedAuthorityMismatch);
+            }
+            reconstructed_records.push(TopologyBoundOperationalBoundRecord {
+                protocol,
+                contract,
+                origin,
+            });
+        }
+        reconstructed_records.sort_by(|left, right| {
+            left.protocol
+                .canonical
+                .canonical_bytes()
+                .cmp(right.protocol.canonical.canonical_bytes())
+                .then_with(|| {
+                    left.protocol
+                        .topology_ordinal
+                        .cmp(&right.protocol.topology_ordinal)
+                })
+        });
+        if reconstructed_records.as_slice() != imported.records.as_ref() {
+            return Err(EffectPreparationError::ImportedAuthorityMismatch);
+        }
+        let reconstructed_bytes = encode_sealed_bounds(
+            topology,
+            &self.ea1,
+            &self.summary_schema,
+            &self.origin_schema,
+            self.profile,
+            &reconstructed_records,
+            self.budgets.max_aggregate_canonical_bytes,
+        )?;
+        let expected = stable_fingerprint(SEALED_BOUNDS_DOMAIN, &reconstructed_bytes);
+        if expected == imported.fingerprint && reconstructed_bytes != imported.canonical_bytes {
+            return Err(EffectPreparationError::SealedBoundsDigestCollision);
+        }
+        if expected != imported.fingerprint || reconstructed_bytes != imported.canonical_bytes {
+            return Err(EffectPreparationError::ImportedAuthorityMismatch);
+        }
+        let reconstructed_by_local = reconstructed_records
+            .iter()
+            .enumerate()
+            .map(|(ordinal, record)| {
+                (
+                    record.protocol.local.index() as u32,
+                    TopologyBoundOperationalBoundId(ordinal as u32),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        if reconstructed_by_local != imported.by_local {
+            return Err(EffectPreparationError::ImportedAuthorityMismatch);
+        }
+        Ok(())
+    }
+}
+
+impl TopologyBoundOperationalBoundsBuilder<'_> {
+    pub(crate) fn insert_declared_contract(
+        &mut self,
+        local: CallableEntrySignatureId,
+        supplied_canonical: &CanonicalCallableProtocolIdentity,
+        summary: &OperationalSummary,
+    ) -> Result<TopologyBoundOperationalBoundId, EffectPreparationError> {
+        self.insert(
+            local,
+            supplied_canonical,
+            summary,
+            OperationalBoundClaimOriginKind::DeclaredProtocolContract,
+        )
+    }
+
+    pub(crate) fn insert(
+        &mut self,
+        local: CallableEntrySignatureId,
+        supplied_canonical: &CanonicalCallableProtocolIdentity,
+        summary: &OperationalSummary,
+        origin_kind: OperationalBoundClaimOriginKind,
+    ) -> Result<TopologyBoundOperationalBoundId, EffectPreparationError> {
+        let local_key = local.index() as u32;
+        let result = self.prepare_record(local, supplied_canonical, summary, origin_kind);
+        let record = match result {
+            Ok(record) => record,
+            Err(error) => {
+                self.session.failed_explicit_attempts.insert(local_key);
+                return Err(error);
+            }
+        };
+
+        if let Some((_, previous)) = self
+            .session
+            .staged_records
+            .iter()
+            .enumerate()
+            .find(|(_, previous)| previous.protocol.local == local)
+        {
+            self.session.failed_explicit_attempts.insert(local_key);
+            if previous == &record {
+                return Err(EffectPreparationError::DuplicateOperationalBound(local_key));
+            }
+            return Err(EffectPreparationError::ConflictingOperationalBound(
+                local_key,
+            ));
+        }
+        if self.session.staged_records.len() >= self.session.budgets.max_records {
+            self.session.failed_explicit_attempts.insert(local_key);
+            return Err(EffectPreparationError::RecordBudgetExceeded {
+                limit: self.session.budgets.max_records,
+            });
+        }
+        let id = TopologyBoundOperationalBoundId(
+            u32::try_from(self.session.staged_records.len()).map_err(|_| {
+                EffectPreparationError::RecordBudgetExceeded {
+                    limit: self.session.budgets.max_records,
+                }
+            })?,
+        );
+        self.session.staged_records.push(record);
+        self.session.failed_explicit_attempts.remove(&local_key);
+        Ok(id)
+    }
+
+    fn prepare_record(
+        &self,
+        local: CallableEntrySignatureId,
+        supplied_canonical: &CanonicalCallableProtocolIdentity,
+        summary: &OperationalSummary,
+        origin_kind: OperationalBoundClaimOriginKind,
+    ) -> Result<TopologyBoundOperationalBoundRecord, EffectPreparationError> {
+        if self.session.sealed.is_some() {
+            return Err(EffectPreparationError::SessionAlreadySealed);
+        }
+        let protocol = bind_protocol(
+            self.session.source.callable_topology(),
+            local,
+            supplied_canonical,
+        )?;
+        let origin = OperationalBoundClaimOrigin::from_sealed_source(
+            origin_kind,
+            &protocol.canonical,
+            self.session.budgets.max_origin_bytes,
+        )?;
+        if !origin.validates_relation(&protocol) {
+            return Err(EffectPreparationError::ClaimOriginProtocolMismatch);
+        }
+        let contract = CanonicalOperationalSummary::explicit_contract(
+            summary,
+            self.session.budgets.expression,
+        )?;
+        let projected = self
+            .session
+            .staged_records
+            .iter()
+            .map(record_canonical_size)
+            .sum::<usize>()
+            .saturating_add(record_canonical_size_parts(&protocol, &contract, &origin));
+        if projected > self.session.budgets.max_aggregate_canonical_bytes {
+            return Err(EffectPreparationError::AggregateCanonicalBudgetExceeded {
+                limit: self.session.budgets.max_aggregate_canonical_bytes,
+            });
+        }
+        Ok(TopologyBoundOperationalBoundRecord {
+            protocol,
+            contract,
+            origin,
+        })
+    }
+}
+
+fn bind_protocol(
+    topology: &CallableTopology,
+    local: CallableEntrySignatureId,
+    supplied_canonical: &CanonicalCallableProtocolIdentity,
+) -> Result<TopologyBoundProtocolRef, EffectPreparationError> {
+    let local_key = local.index() as u32;
+    let actual = topology
+        .canonical_protocol_identity(local)
+        .ok_or(EffectPreparationError::MissingCanonicalProtocol(local_key))?;
+    if actual != supplied_canonical {
+        return Err(EffectPreparationError::ProtocolCoordinateMismatch(
+            local_key,
+        ));
+    }
+    let ordinal = topology
+        .canonical_protocol_identities()
+        .position(|(candidate, _)| candidate == local)
+        .ok_or(EffectPreparationError::MissingCanonicalProtocol(local_key))?;
+    Ok(TopologyBoundProtocolRef {
+        local,
+        canonical: actual.clone(),
+        topology_ordinal: u32::try_from(ordinal)
+            .map_err(|_| EffectPreparationError::MissingCanonicalProtocol(local_key))?,
+    })
+}
+
+fn encode_sealed_bounds(
+    topology: &CallableTopology,
+    ea1: &SealedEa1LocalOperationalSemanticsAuthority,
+    summary_schema: &OperationalSummarySchemaIdentity,
+    origin_schema: &OperationalBoundClaimOriginSchemaIdentity,
+    profile: OperationalBoundProfileIdentity,
+    records: &[TopologyBoundOperationalBoundRecord],
+    max_bytes: usize,
+) -> Result<Box<[u8]>, EffectPreparationError> {
+    let mut bytes = authority_header(SEALED_BOUNDS_DOMAIN);
+    put_bytes(&mut bytes, topology.canonical_bytes());
+    put_fingerprint(&mut bytes, topology.fingerprint().0);
+    put_bytes(&mut bytes, &ea1.primitive_registry.canonical_bytes);
+    put_bytes(&mut bytes, &ea1.node_profile.canonical_bytes);
+    put_bytes(&mut bytes, &summary_schema.canonical_bytes);
+    put_bytes(&mut bytes, &origin_schema.canonical_bytes);
+    bytes.push(match profile {
+        OperationalBoundProfileIdentity::ExactOrMaximalUnknownV1 => 0x01,
+    });
+    put_len(&mut bytes, records.len());
+    for record in records {
+        bytes.push(0xc1);
+        bytes.extend_from_slice(&record.protocol.topology_ordinal.to_le_bytes());
+        put_bytes(&mut bytes, record.protocol.canonical.canonical_bytes());
+        put_bytes(&mut bytes, &record.contract.canonical_bytes);
+        put_bytes(&mut bytes, &record.origin.canonical_bytes);
+        bytes.push(0x1c);
+        if bytes.len() > max_bytes {
+            return Err(EffectPreparationError::AggregateCanonicalBudgetExceeded {
+                limit: max_bytes,
+            });
+        }
+    }
+    Ok(bytes.into_boxed_slice())
+}
+
+fn record_canonical_size(record: &TopologyBoundOperationalBoundRecord) -> usize {
+    record_canonical_size_parts(&record.protocol, &record.contract, &record.origin)
+}
+
+fn record_canonical_size_parts(
+    protocol: &TopologyBoundProtocolRef,
+    contract: &CanonicalOperationalSummary,
+    origin: &OperationalBoundClaimOrigin,
+) -> usize {
+    2 + 4
+        + 8
+        + protocol.canonical.canonical_bytes().len()
+        + 8
+        + contract.canonical_bytes.len()
+        + 8
+        + origin.canonical_bytes.len()
+}
+
+fn put_fingerprint(bytes: &mut Vec<u8>, lanes: [u64; 4]) {
+    for lane in lanes {
+        bytes.extend_from_slice(&lane.to_le_bytes());
     }
 }
 
@@ -292,6 +987,36 @@ fn authority_header(domain: &[u8]) -> Vec<u8> {
     put_bytes(&mut bytes, domain);
     bytes.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
     bytes
+}
+
+fn validate_authority_header(
+    bytes: &[u8],
+    expected_domain: &[u8],
+) -> Result<(), EffectPreparationError> {
+    let domain_len = bytes
+        .get(..8)
+        .and_then(|encoded| encoded.try_into().ok())
+        .map(u64::from_le_bytes)
+        .and_then(|len| usize::try_from(len).ok())
+        .ok_or(EffectPreparationError::AuthorityVersionMismatch)?;
+    let domain_end = 8usize
+        .checked_add(domain_len)
+        .ok_or(EffectPreparationError::AuthorityVersionMismatch)?;
+    let version_end = domain_end
+        .checked_add(2)
+        .ok_or(EffectPreparationError::AuthorityVersionMismatch)?;
+    if bytes.get(8..domain_end) != Some(expected_domain) {
+        return Err(EffectPreparationError::AuthorityVersionMismatch);
+    }
+    let version = bytes
+        .get(domain_end..version_end)
+        .and_then(|encoded| encoded.try_into().ok())
+        .map(u16::from_le_bytes)
+        .ok_or(EffectPreparationError::AuthorityVersionMismatch)?;
+    if version != IDENTITY_VERSION {
+        return Err(EffectPreparationError::AuthorityVersionMismatch);
+    }
+    Ok(())
 }
 
 fn primitive_tag(primitive: PrimitiveId) -> u8 {
@@ -713,6 +1438,15 @@ fn collision_checked_equal(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compiler::callable_materialization::CallableMaterialization;
+    use crate::compiler::mono_cat_phase::{
+        EvidenceErasedMonoCatProgram, MonomorphizedMonoCatProgram,
+    };
+    use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+    use crate::pcg::ids::{BoundId, DefId, EvidenceId, MonoCatId};
+    use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
+    use crate::structure_graph::StructureGraph;
+    use smallvec::smallvec;
 
     fn partial(failure: OrderedFailureExpr) -> OperationalSummary {
         OperationalSummary {
@@ -723,6 +1457,84 @@ mod tests {
             },
             resources: ResourceObservationExpr::Empty,
         }
+    }
+
+    fn materialized_primitive_program() -> CallableMaterializedMonoCatProgram {
+        let mut graph = MonoCatGraph::new();
+        let root = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::I64AddChecked,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(root);
+        let mut module = MonoCatModule::new(graph);
+        let definition = module.definitions.push(MonoCatDefinition {
+            name: "ea3p_fixture.add".to_owned(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 2,
+            root,
+            signature: None,
+            provenance: SourceAnchor::Synthetic,
+        });
+        module.exports.push(definition);
+        module.entry_point = Some(definition);
+        let monomorphized = MonomorphizedMonoCatProgram::from_parts(module, StructureGraph::new());
+        let erased = EvidenceErasedMonoCatProgram::validate(monomorphized).unwrap();
+        let typed = crate::compiler::semantic_signature::derive(erased).unwrap();
+        CallableMaterialization::run(typed).unwrap()
+    }
+
+    fn materialized_two_protocol_program() -> CallableMaterializedMonoCatProgram {
+        let mut graph = MonoCatGraph::new();
+        let add = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::I64AddChecked,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let not = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::BoolNot,
+                arity: 1,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(add);
+        graph.mark_as_root(not);
+        let mut module = MonoCatModule::new(graph);
+        for (name, root, parameter_count) in
+            [("ea3p_fixture.add", add, 2), ("ea3p_fixture.not", not, 1)]
+        {
+            let definition = module.definitions.push(MonoCatDefinition {
+                name: name.to_owned(),
+                kind: DefinitionKind::Function,
+                user_parameter_count: parameter_count,
+                root,
+                signature: None,
+                provenance: SourceAnchor::Synthetic,
+            });
+            module.exports.push(definition);
+        }
+        let erased = EvidenceErasedMonoCatProgram::validate(
+            MonomorphizedMonoCatProgram::from_parts(module, StructureGraph::new()),
+        )
+        .unwrap();
+        CallableMaterialization::run(crate::compiler::semantic_signature::derive(erased).unwrap())
+            .unwrap()
+    }
+
+    fn first_protocol(
+        program: &CallableMaterializedMonoCatProgram,
+    ) -> (CallableEntrySignatureId, CanonicalCallableProtocolIdentity) {
+        program
+            .callable_topology()
+            .canonical_protocol_identities()
+            .next()
+            .map(|(local, canonical)| (local, canonical.clone()))
+            .expect("fixture publishes one callable protocol")
     }
 
     #[test]
@@ -736,6 +1548,186 @@ mod tests {
     }
 
     #[test]
+    fn ea1_reconstruction_rejects_omissions_and_duplicates() {
+        assert_eq!(
+            PrimitiveOperationalRegistryIdentity::reconstruct_from(&PrimitiveId::ALL[..26]),
+            Err(EffectPreparationError::MissingPrimitive(
+                PrimitiveId::VectorMap
+            ))
+        );
+        let mut primitives = PrimitiveId::ALL.to_vec();
+        primitives.push(PrimitiveId::BoolNot);
+        assert_eq!(
+            PrimitiveOperationalRegistryIdentity::reconstruct_from(&primitives),
+            Err(EffectPreparationError::DuplicatePrimitive(
+                PrimitiveId::BoolNot
+            ))
+        );
+        assert_eq!(
+            LocalNodeSemanticsProfileIdentity::reconstruct_from(&LocalNodeSemanticsRule::ALL[..25]),
+            Err(EffectPreparationError::MissingNodeRule(
+                LocalNodeSemanticsRule::Metadata
+            ))
+        );
+        let mut rules = LocalNodeSemanticsRule::ALL.to_vec();
+        rules.push(LocalNodeSemanticsRule::Identity);
+        assert_eq!(
+            LocalNodeSemanticsProfileIdentity::reconstruct_from(&rules),
+            Err(EffectPreparationError::DuplicateNodeRule(
+                LocalNodeSemanticsRule::Identity
+            ))
+        );
+    }
+
+    #[test]
+    fn executable_node_dispatch_covers_every_rule_once() {
+        let node = MonoCatId::new(0);
+        let definition = DefId::new(0);
+        let representatives = vec![
+            MonoCatNode::CatIdentity,
+            MonoCatNode::CatCompose {
+                outer: node,
+                inner: node,
+            },
+            MonoCatNode::CatFanout {
+                left: node,
+                right: node,
+            },
+            MonoCatNode::CatFst,
+            MonoCatNode::CatSnd,
+            MonoCatNode::CatUnit,
+            MonoCatNode::CatInl,
+            MonoCatNode::CatInr,
+            MonoCatNode::CatCase {
+                left: node,
+                right: node,
+            },
+            MonoCatNode::CatSelect {
+                cond: node,
+                then_branch: node,
+                else_branch: node,
+            },
+            MonoCatNode::CatIf {
+                cond: node,
+                then_branch: node,
+                else_branch: node,
+            },
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::BoolNot,
+                arity: 1,
+            },
+            MonoCatNode::CatEvidenceOperation {
+                evidence: EvidenceId::new(0),
+                operation: 0,
+            },
+            MonoCatNode::CatConstant("0".to_owned()),
+            MonoCatNode::CatCurry {
+                func: definition,
+                captures: smallvec![],
+            },
+            MonoCatNode::CatUncurry { func: definition },
+            MonoCatNode::CatEval {
+                closure: node,
+                arguments: smallvec![],
+            },
+            MonoCatNode::CatApplyStatic {
+                callee: definition,
+                args: node,
+            },
+            MonoCatNode::CatFix { func: definition },
+            MonoCatNode::CatCurrentClosure,
+            MonoCatNode::CatTailRec { func: definition },
+            MonoCatNode::CatIterate {
+                step: node,
+                capture_components: 0,
+            },
+            MonoCatNode::CatCaptureAccess {
+                env: node,
+                capture_index: 0,
+            },
+            MonoCatNode::Drop {
+                value: node,
+                cascade: None,
+            },
+            MonoCatNode::RcInc {
+                value: node,
+                cascade: None,
+            },
+            MonoCatNode::Metadata {
+                target: node,
+                key: String::new(),
+                value: String::new(),
+            },
+        ];
+        let actual = representatives
+            .iter()
+            .map(LocalNodeSemanticsRule::for_node)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            actual,
+            LocalNodeSemanticsRule::ALL.iter().copied().collect()
+        );
+    }
+
+    #[test]
+    fn primitive_delegation_and_parameterized_rules_remain_coherent() {
+        let checked = EffectAudit::local_facts(&MonoCatNode::CatPrimitive {
+            primitive: PrimitiveId::I64AddChecked,
+            arity: 2,
+        })
+        .unwrap();
+        assert_eq!(checked.intrinsic.failure.totality, Totality::StatusPartial);
+        let ordinary = EffectAudit::local_facts(&MonoCatNode::CatPrimitive {
+            primitive: PrimitiveId::BoolAnd,
+            arity: 2,
+        })
+        .unwrap();
+        assert_eq!(
+            ordinary.intrinsic,
+            OperationalSummary::total_and_observation_free()
+        );
+        let option_map = EffectAudit::local_facts(&MonoCatNode::CatPrimitive {
+            primitive: PrimitiveId::OptionMap,
+            arity: 2,
+        })
+        .unwrap();
+        assert_eq!(
+            option_map.composition,
+            OperationalComposition::OptionTraversal
+        );
+        let vector_map = EffectAudit::local_facts(&MonoCatNode::CatPrimitive {
+            primitive: PrimitiveId::VectorMap,
+            arity: 2,
+        })
+        .unwrap();
+        assert_eq!(
+            vector_map.composition,
+            OperationalComposition::VectorTraversal
+        );
+        assert_ne!(
+            vector_map.intrinsic,
+            OperationalSummary::total_and_observation_free()
+        );
+
+        let empty_curry = MonoCatNode::CatCurry {
+            func: DefId::new(0),
+            captures: smallvec![],
+        };
+        let captured_curry = MonoCatNode::CatCurry {
+            func: DefId::new(0),
+            captures: smallvec![BoundId::new(7), BoundId::new(11)],
+        };
+        assert_eq!(
+            LocalNodeSemanticsRule::for_node(&empty_curry),
+            LocalNodeSemanticsRule::for_node(&captured_curry)
+        );
+        assert_ne!(
+            EffectAudit::local_facts(&empty_curry).unwrap(),
+            EffectAudit::local_facts(&captured_curry).unwrap()
+        );
+    }
+
+    #[test]
     fn ea1_digest_collision_is_not_identity() {
         let left = PrimitiveOperationalRegistryIdentity::from_bytes(Box::from([1]));
         let mut right = PrimitiveOperationalRegistryIdentity::from_bytes(Box::from([2]));
@@ -743,6 +1735,23 @@ mod tests {
         assert_eq!(
             left.collision_checked_equal(&right),
             Err(EffectPreparationError::CanonicalDigestCollision)
+        );
+    }
+
+    #[test]
+    fn authority_version_and_domain_are_checked_explicitly() {
+        let authority = PrimitiveOperationalRegistryIdentity::reconstruct().unwrap();
+        validate_authority_header(&authority.canonical_bytes, PRIMITIVE_REGISTRY_DOMAIN).unwrap();
+        let mut wrong_version = authority.canonical_bytes.to_vec();
+        let version_offset = 8 + PRIMITIVE_REGISTRY_DOMAIN.len();
+        wrong_version[version_offset] = 2;
+        assert_eq!(
+            validate_authority_header(&wrong_version, PRIMITIVE_REGISTRY_DOMAIN),
+            Err(EffectPreparationError::AuthorityVersionMismatch)
+        );
+        assert_eq!(
+            validate_authority_header(&authority.canonical_bytes, NODE_PROFILE_DOMAIN),
+            Err(EffectPreparationError::AuthorityVersionMismatch)
         );
     }
 
@@ -837,6 +1846,93 @@ mod tests {
     }
 
     #[test]
+    fn totality_profile_matches_the_complete_v1_matrix() {
+        let totalities = [
+            Totality::ProvenTotal,
+            Totality::StatusPartial,
+            Totality::GeneralRecursive,
+            Totality::Unknown,
+        ];
+        for claim in totalities {
+            for observed in totalities {
+                let mut claimed = OperationalSummary::total_and_observation_free();
+                claimed.failure.totality = claim;
+                let mut actual = OperationalSummary::total_and_observation_free();
+                actual.failure.totality = observed;
+                let expected = match claim {
+                    Totality::Unknown => true,
+                    Totality::ProvenTotal => observed == Totality::ProvenTotal,
+                    Totality::StatusPartial => {
+                        matches!(observed, Totality::ProvenTotal | Totality::StatusPartial)
+                    }
+                    Totality::GeneralRecursive => !matches!(observed, Totality::Unknown),
+                };
+                assert_eq!(
+                    OperationalBoundProfileV1::ExactOrMaximalUnknown
+                        .accepts(&claimed, &actual)
+                        .is_ok(),
+                    expected,
+                    "claim={claim:?}, observed={observed:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn general_summary_schema_encodes_every_recursive_variant_without_normalization() {
+        let scc = crate::compiler::effect_audit::OperationalSccFingerprint([1, 2, 3, 4]);
+        let summary = OperationalSummary {
+            effects: SemanticEffectExpr::Choice(Box::new([
+                SemanticEffectExpr::Event(SemanticEffectIdentity::StandardOutputWrite),
+                SemanticEffectExpr::Seq(Box::new([
+                    SemanticEffectExpr::Repeat(Box::new(SemanticEffectExpr::Empty)),
+                    SemanticEffectExpr::RecursiveScc {
+                        scc,
+                        body: Box::new(SemanticEffectExpr::UnknownOrdered),
+                    },
+                ])),
+            ])),
+            failure: FailureAndTotalitySummary {
+                totality: Totality::GeneralRecursive,
+                ordered_failures: OrderedFailureExpr::Choice(Box::new([
+                    OrderedFailureExpr::PrioritizedCases(Box::new([
+                        RecoverableFailureIdentity::IntegerDivisionByZero,
+                        RecoverableFailureIdentity::IntegerOverflow,
+                    ])),
+                    OrderedFailureExpr::Repeat(Box::new(OrderedFailureExpr::RecursiveScc {
+                        scc,
+                        body: Box::new(OrderedFailureExpr::UnknownOrdered),
+                    })),
+                ])),
+            },
+            resources: ResourceObservationExpr::Choice(Box::new([
+                ResourceObservationExpr::Observe(
+                    ResourceObservation::CallableEnvironmentConstruction { capture_count: 3 },
+                ),
+                ResourceObservationExpr::Seq(Box::new([
+                    ResourceObservationExpr::Repeat(Box::new(ResourceObservationExpr::Empty)),
+                    ResourceObservationExpr::RecursiveScc {
+                        scc,
+                        body: Box::new(ResourceObservationExpr::UnknownOrdered),
+                    },
+                ])),
+            ])),
+        };
+        let mut first = Vec::new();
+        encode_summary(&summary, &mut first, OperationalEncodingLimits::default()).unwrap();
+        let mut second = Vec::new();
+        encode_summary(&summary, &mut second, OperationalEncodingLimits::default()).unwrap();
+        assert_eq!(first, second);
+        assert!(matches!(
+            CanonicalOperationalSummary::explicit_contract(
+                &summary,
+                OperationalEncodingLimits::default()
+            ),
+            Err(EffectPreparationError::RecursiveSccNotAdmissible)
+        ));
+    }
+
+    #[test]
     fn depth_and_node_budgets_fail_closed() {
         let summary = OperationalSummary {
             effects: SemanticEffectExpr::Repeat(Box::new(SemanticEffectExpr::Repeat(Box::new(
@@ -865,5 +1961,380 @@ mod tests {
         let right = OperationalSummarySchemaIdentity::current();
         assert_eq!(left, right);
         assert!(left.canonical_bytes.windows(2).any(|bytes| bytes == [1, 0]));
+    }
+
+    #[test]
+    fn session_binds_both_protocol_coordinates_and_seals_explicit_authority() {
+        let program = materialized_primitive_program();
+        let (local, canonical) = first_protocol(&program);
+        let mut session =
+            EffectAuditPreparationSession::begin(program, EffectAuditPreparationBudgets::default())
+                .unwrap();
+        let bound = session.bind_protocol(local, &canonical).unwrap();
+        assert_eq!(bound.local, local);
+        assert_eq!(bound.canonical, canonical);
+        assert_eq!(
+            bound,
+            session.bind_unique_canonical_protocol(&canonical).unwrap()
+        );
+
+        session
+            .bounds_builder()
+            .insert_declared_contract(
+                local,
+                &canonical,
+                &OperationalSummary::total_and_observation_free(),
+            )
+            .unwrap();
+        assert_eq!(session.seal_bounds().unwrap().records.len(), 1);
+        assert!(matches!(
+            session.lookup_bound_authority(local).unwrap(),
+            ResolvedOpenProtocolAuthority::ExplicitBound(_)
+        ));
+    }
+
+    #[test]
+    fn wrong_protocol_coordinate_fails_without_a_record_or_unknown_fallback() {
+        let program = materialized_primitive_program();
+        let (local, _) = first_protocol(&program);
+        let wrong = CanonicalCallableProtocolIdentity::new(Box::from([0xff]));
+        let mut session =
+            EffectAuditPreparationSession::begin(program, EffectAuditPreparationBudgets::default())
+                .unwrap();
+        assert_eq!(
+            session.bounds_builder().insert_declared_contract(
+                local,
+                &wrong,
+                &OperationalSummary::total_and_observation_free(),
+            ),
+            Err(EffectPreparationError::ProtocolCoordinateMismatch(
+                local.index() as u32
+            ))
+        );
+        assert!(session.staged_records.is_empty());
+        assert!(matches!(
+            session.seal_bounds(),
+            Err(EffectPreparationError::RejectedExplicitInsertion(_))
+        ));
+    }
+
+    #[test]
+    fn absent_contract_is_maximal_unknown_only_after_successful_sealing() {
+        let program = materialized_primitive_program();
+        let (local, canonical) = first_protocol(&program);
+        let mut session =
+            EffectAuditPreparationSession::begin(program, EffectAuditPreparationBudgets::default())
+                .unwrap();
+        session.seal_bounds().unwrap();
+        assert_eq!(
+            session.lookup_bound_authority(local).unwrap(),
+            ResolvedOpenProtocolAuthority::MaximalUnknown {
+                protocol: session.bind_protocol(local, &canonical).unwrap()
+            }
+        );
+    }
+
+    #[test]
+    fn snapshot_identity_is_independent_of_contract_insertion_order() {
+        fn sealed_bytes(reverse: bool) -> Box<[u8]> {
+            let program = materialized_two_protocol_program();
+            let mut protocols = program
+                .callable_topology()
+                .canonical_protocol_identities()
+                .map(|(local, canonical)| (local, canonical.clone()))
+                .collect::<Vec<_>>();
+            assert_eq!(protocols.len(), 2);
+            if reverse {
+                protocols.reverse();
+            }
+            let mut session = EffectAuditPreparationSession::begin(
+                program,
+                EffectAuditPreparationBudgets::default(),
+            )
+            .unwrap();
+            for (local, canonical) in protocols {
+                session
+                    .bounds_builder()
+                    .insert_declared_contract(
+                        local,
+                        &canonical,
+                        &OperationalSummary::total_and_observation_free(),
+                    )
+                    .unwrap();
+            }
+            session.seal_bounds().unwrap().canonical_bytes.clone()
+        }
+        assert_eq!(sealed_bytes(false), sealed_bytes(true));
+    }
+
+    #[test]
+    fn canonical_only_lookup_fails_closed_when_no_protocol_matches() {
+        let program = materialized_primitive_program();
+        let session =
+            EffectAuditPreparationSession::begin(program, EffectAuditPreparationBudgets::default())
+                .unwrap();
+        assert_eq!(
+            session.bind_unique_canonical_protocol(&CanonicalCallableProtocolIdentity::new(
+                Box::from([0x99])
+            )),
+            Err(EffectPreparationError::CanonicalProtocolNotFound)
+        );
+    }
+
+    #[test]
+    fn duplicate_and_conflicting_insertions_fail_closed() {
+        let program = materialized_primitive_program();
+        let (local, canonical) = first_protocol(&program);
+        let mut session =
+            EffectAuditPreparationSession::begin(program, EffectAuditPreparationBudgets::default())
+                .unwrap();
+        let summary = OperationalSummary::total_and_observation_free();
+        session
+            .bounds_builder()
+            .insert_declared_contract(local, &canonical, &summary)
+            .unwrap();
+        assert_eq!(
+            session
+                .bounds_builder()
+                .insert_declared_contract(local, &canonical, &summary),
+            Err(EffectPreparationError::DuplicateOperationalBound(
+                local.index() as u32
+            ))
+        );
+        assert_eq!(session.staged_records.len(), 1);
+
+        let program = materialized_primitive_program();
+        let (local, canonical) = first_protocol(&program);
+        let mut session =
+            EffectAuditPreparationSession::begin(program, EffectAuditPreparationBudgets::default())
+                .unwrap();
+        session
+            .bounds_builder()
+            .insert_declared_contract(local, &canonical, &summary)
+            .unwrap();
+        assert_eq!(
+            session.bounds_builder().insert(
+                local,
+                &canonical,
+                &summary,
+                OperationalBoundClaimOriginKind::VerifiedCertificate,
+            ),
+            Err(EffectPreparationError::ConflictingOperationalBound(
+                local.index() as u32
+            ))
+        );
+        assert_eq!(session.staged_records.len(), 1);
+    }
+
+    #[test]
+    fn record_budget_failure_is_transactional() {
+        let program = materialized_primitive_program();
+        let (local, canonical) = first_protocol(&program);
+        let mut session = EffectAuditPreparationSession::begin(
+            program,
+            EffectAuditPreparationBudgets {
+                max_records: 0,
+                ..EffectAuditPreparationBudgets::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            session.bounds_builder().insert_declared_contract(
+                local,
+                &canonical,
+                &OperationalSummary::total_and_observation_free(),
+            ),
+            Err(EffectPreparationError::RecordBudgetExceeded { limit: 0 })
+        );
+        assert!(session.staged_records.is_empty());
+    }
+
+    #[test]
+    fn every_sealed_origin_kind_has_domain_separated_stable_identity() {
+        let program = materialized_primitive_program();
+        let (_, canonical) = first_protocol(&program);
+        let kinds = [
+            OperationalBoundClaimOriginKind::DeclaredProtocolContract,
+            OperationalBoundClaimOriginKind::VerifiedCertificate,
+            OperationalBoundClaimOriginKind::TrustedPrimitiveContract(PrimitiveId::BoolAnd),
+            OperationalBoundClaimOriginKind::ImportedVerifiedContract,
+            OperationalBoundClaimOriginKind::ExplicitAdmission,
+        ];
+        let origins = kinds
+            .into_iter()
+            .map(|kind| {
+                OperationalBoundClaimOrigin::from_sealed_source(kind, &canonical, 4_096).unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            origins
+                .iter()
+                .map(|origin| origin.canonical_bytes.as_ref())
+                .collect::<BTreeSet<_>>()
+                .len(),
+            origins.len()
+        );
+        assert!(origins.iter().all(|origin| {
+            origin
+                .canonical_bytes
+                .windows(4)
+                .all(|window| window != [0xde, 0xad, 0xbe, 0xef])
+        }));
+    }
+
+    #[test]
+    fn cross_artifact_local_id_does_not_override_canonical_identity() {
+        let first = materialized_primitive_program();
+        let (local, canonical) = first_protocol(&first);
+
+        let mut graph = MonoCatGraph::new();
+        let root = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::BoolNot,
+                arity: 1,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(root);
+        let mut module = MonoCatModule::new(graph);
+        let definition = module.definitions.push(MonoCatDefinition {
+            name: "ea3p_fixture.not".to_owned(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 1,
+            root,
+            signature: None,
+            provenance: SourceAnchor::Synthetic,
+        });
+        module.exports.push(definition);
+        let erased = EvidenceErasedMonoCatProgram::validate(
+            MonomorphizedMonoCatProgram::from_parts(module, StructureGraph::new()),
+        )
+        .unwrap();
+        let second = CallableMaterialization::run(
+            crate::compiler::semantic_signature::derive(erased).unwrap(),
+        )
+        .unwrap();
+        let (second_local, second_canonical) = first_protocol(&second);
+        assert_eq!(local.index(), second_local.index());
+        assert_ne!(canonical, second_canonical);
+        let session =
+            EffectAuditPreparationSession::begin(second, EffectAuditPreparationBudgets::default())
+                .unwrap();
+        assert!(matches!(
+            session.bind_protocol(second_local, &canonical),
+            Err(EffectPreparationError::ProtocolCoordinateMismatch(_))
+        ));
+    }
+
+    #[test]
+    fn bounded_expression_lifecycle_is_stack_safe_at_the_configured_ceiling() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let depth = 128;
+                let mut effect = SemanticEffectExpr::Empty;
+                for _ in 1..depth {
+                    effect = SemanticEffectExpr::Repeat(Box::new(effect));
+                }
+                let summary = OperationalSummary {
+                    effects: effect,
+                    ..OperationalSummary::total_and_observation_free()
+                };
+                let limits = OperationalEncodingLimits {
+                    max_expression_depth: depth,
+                    ..OperationalEncodingLimits::default()
+                };
+                let canonical =
+                    CanonicalOperationalSummary::explicit_contract(&summary, limits).unwrap();
+                let cloned = canonical.clone();
+                assert_eq!(canonical, cloned);
+
+                let mut too_deep = summary;
+                too_deep.effects = SemanticEffectExpr::Repeat(Box::new(too_deep.effects));
+                assert!(matches!(
+                    CanonicalOperationalSummary::explicit_contract(&too_deep, limits),
+                    Err(EffectPreparationError::ExpressionDepthExceeded { .. })
+                ));
+                drop(too_deep);
+                drop(cloned);
+                drop(canonical);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn imported_snapshot_requires_exact_topology_and_authorities() {
+        let first_program = materialized_primitive_program();
+        let (local, canonical) = first_protocol(&first_program);
+        let mut first = EffectAuditPreparationSession::begin(
+            first_program,
+            EffectAuditPreparationBudgets::default(),
+        )
+        .unwrap();
+        first
+            .bounds_builder()
+            .insert_declared_contract(
+                local,
+                &canonical,
+                &OperationalSummary::total_and_observation_free(),
+            )
+            .unwrap();
+        first.seal_bounds().unwrap();
+        let imported = first.sealed.as_ref().unwrap().clone();
+
+        let second_program = materialized_primitive_program();
+        let second = EffectAuditPreparationSession::begin(
+            second_program,
+            EffectAuditPreparationBudgets::default(),
+        )
+        .unwrap();
+        second.validate_imported_snapshot(&imported).unwrap();
+
+        let mut tampered = imported;
+        tampered.summary_schema.canonical_bytes[0] ^= 1;
+        assert_eq!(
+            second.validate_imported_snapshot(&tampered),
+            Err(EffectPreparationError::AuthorityVersionMismatch)
+        );
+
+        let mut wrong_origin_schema = first.sealed.as_ref().unwrap().clone();
+        let last = wrong_origin_schema.origin_schema.canonical_bytes.len() - 1;
+        wrong_origin_schema.origin_schema.canonical_bytes[last] ^= 1;
+        wrong_origin_schema.origin_schema.fingerprint = stable_fingerprint(
+            CLAIM_ORIGIN_SCHEMA_DOMAIN,
+            &wrong_origin_schema.origin_schema.canonical_bytes,
+        );
+        assert_eq!(
+            second.validate_imported_snapshot(&wrong_origin_schema),
+            Err(EffectPreparationError::ClaimOriginSchemaMismatch)
+        );
+
+        let mut collision = first.sealed.as_ref().unwrap().clone();
+        let last = collision.canonical_bytes.len() - 1;
+        collision.canonical_bytes[last] ^= 1;
+        assert_eq!(
+            second.validate_imported_snapshot(&collision),
+            Err(EffectPreparationError::SealedBoundsDigestCollision)
+        );
+    }
+
+    #[test]
+    fn architecture_exposes_no_raw_or_resolver_bypass() {
+        let source = include_str!("effect_preparation.rs");
+        for forbidden in [
+            concat!("pub struct Ea3", "ResolutionOutcome"),
+            concat!("pub struct Ea3d", "PreparedOperationalProgram"),
+            concat!("pub fn res", "olve("),
+            concat!("from_legacy", "_bounds"),
+            concat!("from_raw", "_parts"),
+            concat!("impl Serialize for EffectAudit", "PreparationSession"),
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "forbidden EA-3P-A API: {forbidden}"
+            );
+        }
     }
 }

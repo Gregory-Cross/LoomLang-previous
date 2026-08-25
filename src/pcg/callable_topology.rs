@@ -382,6 +382,17 @@ impl CallableTopology {
             .and_then(Option::as_ref)
     }
 
+    /// Iterates every published local/canonical protocol pair. Consumers must
+    /// retain both coordinates: the local ID selects within this exact
+    /// topology while the canonical bytes provide stable semantic authority.
+    pub(crate) fn canonical_protocol_identities(
+        &self,
+    ) -> impl Iterator<Item = (CallableEntrySignatureId, &CanonicalCallableProtocolIdentity)> {
+        self.canonical_protocol_identities
+            .iter()
+            .filter_map(|(local, identity)| identity.as_ref().map(|identity| (local, identity)))
+    }
+
     pub fn canonical_bytes(&self) -> &[u8] {
         &self.canonical_bytes
     }
