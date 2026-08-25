@@ -156,6 +156,136 @@ pub enum OperationalComposition {
     OwnershipBookkeeping,
 }
 
+/// Stable EA-1 rule identity for every structural MonoCat node kind.
+///
+/// This describes the executable rule, not an arena node instance. Parameter
+/// values (for example a Curry capture count or an Iterate step) are validated
+/// by the rule when [`EffectAudit::local_facts`] executes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum LocalNodeSemanticsRule {
+    Identity,
+    Compose,
+    Fanout,
+    Fst,
+    Snd,
+    Unit,
+    Inl,
+    Inr,
+    Case,
+    Select,
+    If,
+    Primitive,
+    EvidenceOperation,
+    Constant,
+    Curry,
+    Uncurry,
+    Eval,
+    ApplyStatic,
+    Fix,
+    CurrentClosure,
+    TailRec,
+    Iterate,
+    CaptureAccess,
+    Drop,
+    RcInc,
+    Metadata,
+}
+
+impl LocalNodeSemanticsRule {
+    pub(crate) const ALL: &'static [Self] = &[
+        Self::Identity,
+        Self::Compose,
+        Self::Fanout,
+        Self::Fst,
+        Self::Snd,
+        Self::Unit,
+        Self::Inl,
+        Self::Inr,
+        Self::Case,
+        Self::Select,
+        Self::If,
+        Self::Primitive,
+        Self::EvidenceOperation,
+        Self::Constant,
+        Self::Curry,
+        Self::Uncurry,
+        Self::Eval,
+        Self::ApplyStatic,
+        Self::Fix,
+        Self::CurrentClosure,
+        Self::TailRec,
+        Self::Iterate,
+        Self::CaptureAccess,
+        Self::Drop,
+        Self::RcInc,
+        Self::Metadata,
+    ];
+
+    /// Exhaustive executable dispatch. Adding a MonoCat variant must select a
+    /// rule before the compiler can build.
+    pub(crate) fn for_node(node: &MonoCatNode) -> Self {
+        match node {
+            MonoCatNode::CatIdentity => Self::Identity,
+            MonoCatNode::CatCompose { .. } => Self::Compose,
+            MonoCatNode::CatFanout { .. } => Self::Fanout,
+            MonoCatNode::CatFst => Self::Fst,
+            MonoCatNode::CatSnd => Self::Snd,
+            MonoCatNode::CatUnit => Self::Unit,
+            MonoCatNode::CatInl => Self::Inl,
+            MonoCatNode::CatInr => Self::Inr,
+            MonoCatNode::CatCase { .. } => Self::Case,
+            MonoCatNode::CatSelect { .. } => Self::Select,
+            MonoCatNode::CatIf { .. } => Self::If,
+            MonoCatNode::CatPrimitive { .. } => Self::Primitive,
+            MonoCatNode::CatEvidenceOperation { .. } => Self::EvidenceOperation,
+            MonoCatNode::CatConstant(_) => Self::Constant,
+            MonoCatNode::CatCurry { .. } => Self::Curry,
+            MonoCatNode::CatUncurry { .. } => Self::Uncurry,
+            MonoCatNode::CatEval { .. } => Self::Eval,
+            MonoCatNode::CatApplyStatic { .. } => Self::ApplyStatic,
+            MonoCatNode::CatFix { .. } => Self::Fix,
+            MonoCatNode::CatCurrentClosure => Self::CurrentClosure,
+            MonoCatNode::CatTailRec { .. } => Self::TailRec,
+            MonoCatNode::CatIterate { .. } => Self::Iterate,
+            MonoCatNode::CatCaptureAccess { .. } => Self::CaptureAccess,
+            MonoCatNode::Drop { .. } => Self::Drop,
+            MonoCatNode::RcInc { .. } => Self::RcInc,
+            MonoCatNode::Metadata { .. } => Self::Metadata,
+        }
+    }
+
+    pub(crate) const fn canonical_tag(self) -> u8 {
+        match self {
+            Self::Identity => 0x01,
+            Self::Compose => 0x02,
+            Self::Fanout => 0x03,
+            Self::Fst => 0x04,
+            Self::Snd => 0x05,
+            Self::Unit => 0x06,
+            Self::Inl => 0x07,
+            Self::Inr => 0x08,
+            Self::Case => 0x09,
+            Self::Select => 0x0a,
+            Self::If => 0x0b,
+            Self::Primitive => 0x0c,
+            Self::EvidenceOperation => 0x0d,
+            Self::Constant => 0x0e,
+            Self::Curry => 0x0f,
+            Self::Uncurry => 0x10,
+            Self::Eval => 0x11,
+            Self::ApplyStatic => 0x12,
+            Self::Fix => 0x13,
+            Self::CurrentClosure => 0x14,
+            Self::TailRec => 0x15,
+            Self::Iterate => 0x16,
+            Self::CaptureAccess => 0x17,
+            Self::Drop => 0x18,
+            Self::RcInc => 0x19,
+            Self::Metadata => 0x1a,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LocalOperationalFacts {
     pub intrinsic: OperationalSummary,
@@ -189,39 +319,48 @@ impl EffectAudit {
         node: &MonoCatNode,
     ) -> Result<LocalOperationalFacts, LocalOperationalFactError> {
         let empty = OperationalSummary::total_and_observation_free;
-        let facts = match node {
-            MonoCatNode::CatIdentity
-            | MonoCatNode::CatFst
-            | MonoCatNode::CatSnd
-            | MonoCatNode::CatUnit
-            | MonoCatNode::CatInl
-            | MonoCatNode::CatInr
-            | MonoCatNode::CatConstant(_)
-            | MonoCatNode::CatCurrentClosure => LocalOperationalFacts {
+        let rule = LocalNodeSemanticsRule::for_node(node);
+        let facts = match rule {
+            LocalNodeSemanticsRule::Identity
+            | LocalNodeSemanticsRule::Fst
+            | LocalNodeSemanticsRule::Snd
+            | LocalNodeSemanticsRule::Unit
+            | LocalNodeSemanticsRule::Inl
+            | LocalNodeSemanticsRule::Inr
+            | LocalNodeSemanticsRule::Constant
+            | LocalNodeSemanticsRule::CurrentClosure => LocalOperationalFacts {
                 intrinsic: empty(),
                 composition: OperationalComposition::Leaf,
             },
-            MonoCatNode::CatCompose { .. } => LocalOperationalFacts {
+            LocalNodeSemanticsRule::Compose => LocalOperationalFacts {
                 intrinsic: empty(),
                 composition: OperationalComposition::InnerThenOuter,
             },
-            MonoCatNode::CatFanout { .. } => LocalOperationalFacts {
+            LocalNodeSemanticsRule::Fanout => LocalOperationalFacts {
                 intrinsic: empty(),
                 composition: OperationalComposition::LeftThenRight,
             },
-            MonoCatNode::CatCase { .. } => LocalOperationalFacts {
+            LocalNodeSemanticsRule::Case => LocalOperationalFacts {
                 intrinsic: empty(),
                 composition: OperationalComposition::SelectedBranch,
             },
-            MonoCatNode::CatSelect { .. } | MonoCatNode::CatIf { .. } => LocalOperationalFacts {
+            LocalNodeSemanticsRule::Select | LocalNodeSemanticsRule::If => LocalOperationalFacts {
                 intrinsic: empty(),
                 composition: OperationalComposition::ConditionThenSelectedBranch,
             },
-            MonoCatNode::CatPrimitive { primitive, arity } => primitive_facts(*primitive, *arity)?,
-            MonoCatNode::CatEvidenceOperation { .. } => {
+            LocalNodeSemanticsRule::Primitive => {
+                let MonoCatNode::CatPrimitive { primitive, arity } = node else {
+                    unreachable!("rule selection is exhaustive")
+                };
+                primitive_facts(*primitive, *arity)?
+            }
+            LocalNodeSemanticsRule::EvidenceOperation => {
                 return Err(LocalOperationalFactError::StaticEvidenceSurvived);
             }
-            MonoCatNode::CatCurry { captures, .. } => {
+            LocalNodeSemanticsRule::Curry => {
+                let MonoCatNode::CatCurry { captures, .. } = node else {
+                    unreachable!("rule selection is exhaustive")
+                };
                 let capture_count = u32::try_from(captures.len()).map_err(|_| {
                     LocalOperationalFactError::CaptureCountOverflow {
                         actual: captures.len(),
@@ -242,31 +381,31 @@ impl EffectAudit {
                     composition: OperationalComposition::CallableConstruction,
                 }
             }
-            MonoCatNode::CatUncurry { .. } => LocalOperationalFacts {
+            LocalNodeSemanticsRule::Uncurry => LocalOperationalFacts {
                 intrinsic: empty(),
                 composition: OperationalComposition::CallableConstruction,
             },
-            MonoCatNode::CatEval { .. } => LocalOperationalFacts {
+            LocalNodeSemanticsRule::Eval => LocalOperationalFacts {
                 intrinsic: empty(),
                 composition: OperationalComposition::EvaluateClosureAndArgumentsThenIndirectCall,
             },
-            MonoCatNode::CatApplyStatic { .. } => LocalOperationalFacts {
+            LocalNodeSemanticsRule::ApplyStatic => LocalOperationalFacts {
                 intrinsic: empty(),
                 composition: OperationalComposition::EvaluateArgumentsThenDirectCall,
             },
-            MonoCatNode::CatFix { .. } => LocalOperationalFacts {
+            LocalNodeSemanticsRule::Fix => LocalOperationalFacts {
                 intrinsic: empty(),
                 composition: OperationalComposition::RecursiveCallableConstruction,
             },
-            MonoCatNode::CatTailRec { .. } => LocalOperationalFacts {
+            LocalNodeSemanticsRule::TailRec => LocalOperationalFacts {
                 intrinsic: empty(),
                 composition: OperationalComposition::TailCall,
             },
-            MonoCatNode::CatIterate { .. } => LocalOperationalFacts {
+            LocalNodeSemanticsRule::Iterate => LocalOperationalFacts {
                 intrinsic: empty(),
                 composition: OperationalComposition::RepeatStep,
             },
-            MonoCatNode::CatCaptureAccess { .. } | MonoCatNode::Metadata { .. } => {
+            LocalNodeSemanticsRule::CaptureAccess | LocalNodeSemanticsRule::Metadata => {
                 LocalOperationalFacts {
                     intrinsic: empty(),
                     composition: OperationalComposition::TransparentChild,
@@ -276,7 +415,7 @@ impl EffectAudit {
             // semantic effects or recoverable program failures.  Observable
             // external finalization requires a separate resource identity;
             // it must never be inferred from the presence of these nodes.
-            MonoCatNode::Drop { .. } | MonoCatNode::RcInc { .. } => LocalOperationalFacts {
+            LocalNodeSemanticsRule::Drop | LocalNodeSemanticsRule::RcInc => LocalOperationalFacts {
                 intrinsic: empty(),
                 composition: OperationalComposition::OwnershipBookkeeping,
             },

@@ -22,6 +22,7 @@ pub mod certified_matroid;
 pub mod closure_plan;
 pub mod dictionary;
 pub mod effect_audit;
+pub(crate) mod effect_preparation;
 pub mod effect_resolution;
 pub mod effect_scc;
 pub mod effect_structure;
