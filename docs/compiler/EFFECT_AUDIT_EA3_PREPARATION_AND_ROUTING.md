@@ -30,7 +30,7 @@ EA-3D-ready authority.
 EA-3P owns:
 
 - an exact-artifact preparation session;
-- the sealed production EA-1 registry selection;
+- the sealed complete EA-1 local-semantics authority selection;
 - topology-bound operational-bound construction;
 - complete fresh EA-2 construction;
 - fresh EA-3B V2 construction and witness validation;
@@ -104,7 +104,8 @@ The inseparable production source unit is:
 ```text
 exact CallableMaterializedMonoCatProgram instance
 + exact complete W1-CM-T V4 topology bytes
-+ fresh EA-2 structure from that instance and the sealed EA-1 registry
++ fresh EA-2 structure from that instance and the sealed complete EA-1
+  local-semantics authority
 + fresh EA-3B V2 authority whose witness equals those complete bytes
 + bounds sealed inside that preparation session
 ```
@@ -115,30 +116,55 @@ raw resolved program, or raw `ProtocolOperationalBounds`. Private fixture
 constructors must be `#[cfg(test)]` and visibly named as unchecked fixture
 support.
 
-## 3. EA-1 registry authority
+## 3. Complete EA-1 local-semantics authority
 
-EA-3P does not accept caller-authored primitive operational facts. Production
-preparation uses exactly one frozen, versioned primitive registry authority:
+EA-3P does not accept caller-authored local operational facts. Production
+preparation uses exactly one frozen paired authority:
 
 ```text
-SealedPrimitiveOperationalRegistry {
-    version,
-    complete deterministic canonical registry bytes,
-    collision-checked fingerprint,
+SealedEa1LocalOperationalSemanticsAuthority {
+    primitive_registry_identity: PrimitiveOperationalRegistryIdentity {
+        version,
+        complete deterministic canonical registry bytes,
+        collision-checked fingerprint,
+    },
+    local_node_semantics_profile_identity: LocalNodeSemanticsProfileIdentity {
+        version,
+        complete deterministic canonical rule bytes,
+        collision-checked fingerprint,
+    },
 }
 ```
 
-The existing exhaustive `EffectAudit::local_facts` match may implement this
-registry, but EA-3P must bind a declared version and validate that every current
-`PrimitiveId` has exactly one entry. EA-2 is built with that same authority.
-Tests may inject a private fixture registry; a general production constructor
-may not accept a mutable, partial, or caller-selected table.
+The primitive registry covers every current `PrimitiveId` exactly once. The
+local-node profile exhaustively binds the derivation rule for every current
+`MonoCatNode` kind, including:
 
-Registry identity requires both its version and complete bytes; a manually
-maintained version label or matching fingerprint alone is insufficient.
-Changing either production registry content or version invalidates and
-rebuilds EA-2 and every dependent EA artifact. Registry identity contains no
-target, layout, ABI, arena, or physical-runtime fact.
+- intrinsic `LocalOperationalFacts`;
+- `OperationalComposition` disposition;
+- static-evidence rejection;
+- call and callable-construction classification;
+- `RcInc`/`Drop` ownership-bookkeeping classification;
+- traversal and `Iterate` structural disposition; and
+- interpretation of node-dependent parameters such as capture counts.
+
+The profile identifies rules, not every allocated node instance. It is fixed
+compiler authority, never caller configuration. The existing exhaustive
+`EffectAudit::local_facts` match may implement both parts, but construction
+must reject an omitted current node/primitive kind, a duplicate disposition,
+noncanonical bytes, or a fingerprint collision with unequal complete bytes.
+
+EA-2 is built with this exact paired authority. Tests may inject visibly
+fixture-only authority; a general production constructor may not accept a
+mutable, partial, or caller-selected table or semantics profile.
+
+Both identities require version plus complete canonical bytes; a manually
+maintained label or matching fingerprint alone is insufficient. Their exact
+canonical grammars must be explicit and must not derive authority from Rust
+`Eq`, enum declaration order, allocation order, or map iteration order.
+Changing either component invalidates and rebuilds EA-2 and every dependent EA
+artifact. Complete EA-1 identity contains no target, layout, ABI, arena, or
+physical-runtime fact.
 
 ## 4. Topology-bound operational contracts
 
@@ -210,10 +236,30 @@ policy. Exact enum spelling is nonsemantic. The origin's versioned canonical
 identity survives into EA-4.
 
 EA-3P validates origin shape, canonical encoding, version/schema, protocol
-relation, and session binding. It does not prove the claim. EA-4 remains the
-sole proof-provenance and discharge authority. A caller-authored record without
-a stable claim origin is fixture-only or degrades to maximal unknown; it cannot
-enter the explicit production table.
+relation, and session binding. The stable origin identity contains source,
+evidence, contract, or admission-policy authority and excludes local protocol,
+definition, node, SCC/member, session-token, pointer, and process identities.
+Session binding is a separately validated relation between that stable origin
+and the current `TopologyBoundProtocolRef`; it does not make origin identity
+snapshot-local.
+
+EA-3P does not prove the claim. EA-4 remains the sole proof-provenance and
+discharge authority. Production behavior is exact:
+
+```text
+no explicit insertion for a protocol
+    -> MaximalUnknown
+    -> no record and no synthetic bound ID
+
+attempted explicit insertion with missing, malformed, noncanonical, wrongly
+versioned, protocol-incompatible, or foreign-session claim origin
+    -> structured error
+    -> no stored record
+    -> no fallback to MaximalUnknown
+```
+
+Fixture-only constructors may represent malformed records for rejection tests;
+they cannot enter production authority.
 
 ### 4.2 `OperationalBoundProfileV1`
 
@@ -292,7 +338,7 @@ Every sealed snapshot retains:
 
 ```text
 exact preparation coordinate domain
-complete primitive registry identity
+complete paired EA-1 local-semantics authority identity
 OperationalBoundProfileV1 identity
 operational-summary schema identity
 claim-origin schema identity
@@ -303,9 +349,16 @@ The operational-summary schema identifies the versioned grammar and canonical
 encoding of `SemanticEffectExpr`, `OrderedFailureExpr`, `Totality`,
 `FailureAndTotalitySummary`, `ResourceObservationExpr`, and
 `OperationalSummary`. Imported records enter only through the checked builder
-and are rejected when protocol identity, registry complete content, profile,
-summary schema, claim-origin schema/version, or origin relation differs. Equal
-registry fingerprints with unequal complete bytes are rejected.
+and are rejected when protocol identity, primitive registry content, local-node
+semantics profile, bound profile, summary schema, claim-origin schema/version,
+or origin relation differs. Equal primitive or node-profile fingerprints with
+unequal complete bytes are rejected.
+
+The canonical encodings for the paired EA-1 authority, `OperationalSummary`,
+`OperationalBoundProfileV1`, `OperationalBoundClaimOrigin`, claim-origin
+schema, and sealed bounds snapshot must be explicit and versioned. Derived Rust
+equality, enum declaration order, allocation order, and incidental collection
+iteration are never persistent authority.
 
 Deserialization or a raw table cannot mint topology-bound authority.
 
@@ -337,7 +390,8 @@ wrapped after construction and relabeled topology-bound.
 `resolve()` performs these stages in one private transaction:
 
 1. validate the owned materialized artifact and complete V4 topology;
-2. seal the production EA-1 registry version;
+2. seal the complete production EA-1 primitive and local-node semantics
+   authority;
 3. finalize the session-owned bounds snapshot;
 4. build the complete EA-2 `StructuralOperationalProgram`;
 5. build EA-3B `CanonicalSccOperationalAuthorityV2` from the same program;
@@ -443,8 +497,8 @@ authority disagreement is an error; EA-3P never edits W1-CM V4 or EA-3B V2.
 
 Only an empty complete control inventory authorizes Route A. The coordinator
 then invokes a private/refactored EA-3C entry using the already built EA-2,
-EA-3B V2, exact source domain, sealed EA-1 authority, and exact session-owned
-bounds snapshot.
+EA-3B V2, exact source domain, sealed complete EA-1 local-semantics authority,
+and exact session-owned bounds snapshot.
 
 EA-3C rebuilds all definitions, finite equations, summaries, direct dependency
 manifests, may-failure indexes, readiness authority, and pending obligations. It
@@ -474,15 +528,16 @@ Its private construction binds:
 
 - the owned exact `CallableMaterializedMonoCatProgram` coordinate domain;
 - complete W1-CM-T V4 topology bytes;
-- sealed EA-1 registry authority;
+- sealed complete EA-1 local-semantics authority;
 - complete fresh EA-2 structure;
 - complete validated control inventory;
 - fresh EA-3B V2 authority and exact topology witness; and
 - the same sealed session-owned bounds snapshot.
 
-That snapshot retains the exact registry, profile, operational-summary schema,
-claim-origin schema, explicit protocol references, claimed contracts, and
-claim origins needed by the future atomic EA-3C/EA-3D transaction.
+That snapshot retains the exact primitive registry, local-node semantics
+profile, bound profile, operational-summary schema, claim-origin schema,
+explicit protocol references, claimed contracts, and claim origins needed by
+the future atomic EA-3C/EA-3D transaction.
 
 Route B performs zero EA-3C resolution work. The coordinator completes the
 scan before any EA-3C invocation and, when control exists, never invokes EA-3C.
@@ -601,6 +656,9 @@ The implementation must distinguish at least:
 - `PreparationCoordinateDomainMismatch`;
 - `PrimitiveRegistryAuthorityMismatch`;
 - `PrimitiveRegistryContentMismatch`;
+- `LocalNodeSemanticsProfileMismatch`;
+- `IncompleteLocalNodeSemanticsProfile`;
+- `DuplicateLocalNodeDisposition`;
 - `TopologyBoundProtocolIdentityMismatch`;
 - `LocalProtocolCoordinateMismatch`;
 - `MissingTopologyProtocol`;
@@ -692,8 +750,8 @@ programmatically distinguishable.
 41. Fault injection after bounds, EA-2, EA-3B, scan, comparison, EA-3C, and
     prepared sealing exposes no partial result.
 42. Arena/local-ID perturbation cannot authorize cross-artifact substitution.
-43. The sealed production primitive registry rejects omission, duplication,
-    and version mismatch.
+43. The sealed production EA-1 authority rejects primitive or local-node kind
+    omission, duplication, and version mismatch.
 44. The dynamic-dictionary lifecycle firewall remains unchanged.
 45. Distinct local protocol IDs with equal canonical bytes and no explicit
     contracts remain distinct maximal-unknown authorities.
@@ -703,28 +761,38 @@ programmatically distinguishable.
     `UnknownOrdered` maximal case and rejects every non-equal non-maximal case.
 48. Every `Totality` pair is accepted or rejected according to the frozen V1
     ordering while ordered failure remains an independent dimension.
-49. A production explicit contract without a stable claim origin is rejected
-    or remains maximal unknown and never enters the explicit table.
+49. Every attempted production explicit insertion with missing, malformed,
+    noncanonical, wrongly versioned, protocol-incompatible, or foreign-session
+    claim origin is rejected with no record and no maximal-unknown fallback.
 50. Every applicable explicit open contract in Route A produces an
     `OpenProtocolProvenance` obligation.
 51. Recursive/equation-dependent known candidates produce
     `KnownCandidateConformance` with current summary, equation, member, and
     occurrence coordinates.
-52. Imported contracts are rejected independently for registry version,
-    registry complete-content collision, bound-profile identity, summary-
-    schema identity, and claim-origin schema/version mismatch.
+52. Imported contracts are rejected independently for primitive-registry
+    version/content, local-node profile version/content, bound-profile
+    identity, summary-schema identity, and claim-origin schema/version
+    mismatch.
 53. Malformed or noncanonical claimed contracts are rejected.
 54. Compile-fail or architecture guards prove session cloning, builder escape,
     detached finalization, and foreign bound-handle use are impossible or
     explicitly rejected.
-55. Route B retains registry, profile, schemas, explicit records, origins, and
-    controls while creating no pending list.
+55. Route B retains the paired EA-1 authority, bound profile, schemas, explicit
+    records, origins, and controls while creating no pending list.
 56. Private inventory validation rejects a correct structural path paired with
     the wrong local primitive, traversal site, iteration site, or step node.
 57. No production W1-UL or later-phase constructor accepts an EA-3
     intermediate output.
 58. The private coordinate-domain capability is absent from canonical bytes
     and cannot be reconstructed from any serialized or caller-provided value.
+59. Equal primitive registry authority with unequal local-node semantics
+    profile authority is rejected.
+60. A local-node semantics profile version mismatch is rejected.
+61. Equal local-node profile fingerprints with unequal complete bytes are
+    rejected as a collision.
+62. A profile omitting any current `MonoCatNode` kind is rejected.
+63. A profile containing duplicate disposition authority for one node kind is
+    rejected.
 
 ## 13. Profile assumptions and future revisions
 

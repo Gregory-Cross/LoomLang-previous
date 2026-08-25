@@ -29,7 +29,7 @@ inventory is known.
 | --- | --- | --- |
 | Callable-materialized typestate | Implemented/frozen | `src/compiler/mono_cat_phase.rs:188` |
 | W1-CM-T V4 complete topology | Implemented/frozen | `src/pcg/callable_topology.rs:245`; `src/compiler/callable_materialization.rs` |
-| EA-1 exhaustive local facts | Implemented | `src/compiler/effect_audit.rs:181`, `:188` |
+| EA-1 exhaustive primitive and node-local facts | Implemented | `src/compiler/effect_audit.rs:181`, `:188`; `src/compiler/effect_structure.rs:275` |
 | EA-2 occurrence structure | Implemented | `src/compiler/effect_structure.rs:153`, `:206`, `:209` |
 | EA-3B V2 source-bound SCC authority | Implemented/frozen | `src/compiler/effect_scc.rs:198`, `:204`, `:219`, `:271`, `:294` |
 | Corrected traversal-free EA-3C | Implemented, production entry requires repair | `src/compiler/effect_resolution.rs:294`, `:312`, `:543`, `:562` |
@@ -86,6 +86,13 @@ effect, ordered-failure, and resource expressions accept `UnknownOrdered` or
 require exact equality; totality uses the conservative
 `ProvenTotal < StatusPartial < GeneralRecursive < Unknown` acceptance order.
 C1 freezes that narrow rule and does not infer a richer lattice.
+
+EA-1 local meaning is broader than primitive facts. `EffectAudit::local_facts`
+also assigns intrinsic facts and `OperationalComposition` dispositions to
+composition, branching, calls, callable construction, ownership bookkeeping,
+traversal, `Iterate`, and evidence rejection. EA-2 copies that local authority
+at every occurrence and validates it against structural shape. C2 therefore
+binds the complete node-rule profile as well as the primitive registry.
 
 ## Implemented source authority worth preserving
 
@@ -162,7 +169,7 @@ EffectAuditPreparationSession owns program instance
     |
     +-- reads complete V4 topology bytes
     +-- resolves local + complete protocol identities during bound insertion
-    +-- obtains sealed production EA-1 registry
+    +-- obtains sealed complete EA-1 local-semantics authority
     +-- binds bound profile, summary schema, and claim-origin schema
     +-- builds complete EA-2
     +-- builds EA-3B V2
@@ -245,29 +252,40 @@ lattice, set inclusion, heuristic weakening, or cost meaning is claimed.
 Every explicit production record carries a versioned canonical
 `OperationalBoundClaimOrigin` that survives into EA-4. EA-3P validates its
 presence, shape, schema, protocol relation, and session binding but does not
-prove it. Missing provenance makes a record fixture-only or maximal unknown.
+prove it. An attempted production insertion with missing or invalid provenance
+is a structured error. It stores nothing and never silently becomes maximal
+unknown. Maximal unknown arises only when no explicit insertion was attempted.
 
-The sealed snapshot binds the exact coordinate domain, complete primitive
-registry identity, V1 profile identity, operational-summary schema identity,
-claim-origin schema identity, and explicit records. Imported records must
-match every authority by complete bytes where bytes are authoritative.
+The stable claim-origin identity excludes artifact-local protocol, definition,
+node, SCC/member, session, pointer, and process identities. Session binding is
+a separately validated relation to the current `TopologyBoundProtocolRef`.
 
-## Registry model
+The sealed snapshot binds the exact coordinate domain, complete paired EA-1
+local-semantics identity, V1 profile identity, operational-summary schema
+identity, claim-origin schema identity, and explicit records. Imported records
+must match every authority by complete bytes where bytes are authoritative.
+
+## Complete EA-1 local-semantics model
 
 Current EA-1 is an exhaustive match in `EffectAudit::local_facts`; it is not a
-caller-provided table. EA-3P formalizes that production behavior as one sealed,
-versioned primitive operational registry authority. Its identity includes
-complete deterministic canonical registry bytes and a collision-checked
-fingerprint, not a version label alone. A general constructor may not accept a
-mutable or partial replacement.
+caller-provided table. EA-3P formalizes that behavior as one paired authority:
 
-Reviewers should decide whether the cleanest implementation is:
+```text
+SealedEa1LocalOperationalSemanticsAuthority
+    = complete PrimitiveId registry identity
+    + exhaustive MonoCatNode local-semantics profile identity
+```
 
-1. a zero-sized production registry capability whose version and full
-   completeness are statically fixed; or
-2. a sealed deterministic registry value validated once per session.
+The node profile binds intrinsic facts, `OperationalComposition`, evidence
+rejection, callable construction, `RcInc`/`Drop` bookkeeping, traversal,
+`Iterate`, and node-dependent parameter interpretation for every current node
+kind. Both identities contain explicit versions, complete canonical bytes, and
+collision-checked fingerprints. A version label or digest alone is not enough.
 
-This choice is nonsemantic if both enforce the same versioned complete facts.
+This is fixed compiler meaning, not caller configuration. The implementation
+may use a zero-sized production capability or sealed deterministic value; that
+choice is nonsemantic if omission, duplication, version mismatch, and complete-
+byte collision are rejected.
 
 ## Complete inventory model
 
@@ -312,9 +330,9 @@ fn resolve(session: EffectAuditPreparationSession)
     -> Result<Ea3ResolutionOutcome, EffectAuditPreparationError>
 {
     let source = session.validate_owned_source()?;
-    let registry = session.seal_production_registry()?;
+    let ea1 = session.seal_complete_ea1_local_semantics()?;
     let bounds = session.finish_bounds()?;
-    let ea2 = build_complete_ea2(&source, &registry)?;
+    let ea2 = build_complete_ea2(&source, &ea1)?;
     let ea3b = build_ea3b_v2(&source)?;
     ea3b.validate_source_complete_bytes(&source)?;
 
@@ -324,12 +342,12 @@ fn resolve(session: EffectAuditPreparationSession)
 
     if inventory.is_empty() {
         let ready = resolve_ea3c_from_prepared_authority(
-            source, registry, bounds, ea2, ea3b,
+            source, ea1, bounds, ea2, ea3b,
         )?;
         Ok(Ea3ResolutionOutcome::Complete(ready))
     } else {
         let prepared = seal_ea3d_prepared(
-            source, registry, bounds, ea2, ea3b, inventory,
+            source, ea1, bounds, ea2, ea3b, inventory,
         )?;
         Ok(Ea3ResolutionOutcome::RequiresControlResolution(prepared))
     }
@@ -366,9 +384,9 @@ OpenProtocolProvenance
 Complete acyclic candidates are compared immediately. Recursive or equation-
 dependent candidates use the first obligation; applicable explicit open
 contracts use the second. Route B creates neither, but retains the exact
-registry, profile, schemas, records, origins, and controls needed by the future
-atomic transaction. Missing bounds create no synthetic record. EA-4 remains
-the only discharge and final proof-provenance authority.
+paired EA-1 authority, bound profile, schemas, records, origins, and controls
+needed by the future atomic transaction. Missing bounds create no synthetic
+record. EA-4 remains the only discharge and final proof-provenance authority.
 
 ## Provisional-authority firewall
 
@@ -410,7 +428,7 @@ fixture-only modules and should prove that Route B cannot call the EA-3C entry.
 
 ## Diagnostics and adversarial focus
 
-The normative document lists the required distinct diagnostic classes and 58
+The normative document lists the required distinct diagnostic classes and 63
 crucibles. Review should especially attack:
 
 - equal canonical bytes with independent local arenas;
@@ -422,6 +440,9 @@ crucibles. Review should especially attack:
 - a claimed contract containing foreign local coordinates;
 - registry/profile/summary-schema/claim-origin version substitution;
 - explicit open contracts with missing or mismatched provenance;
+- attempted malformed provenance silently becoming maximal unknown;
+- equal primitive registry authority paired with unequal node semantics;
+- omitted, duplicate, wrongly versioned, or collision-forced node rules;
 - closed traversal arms split differently across internal/external records;
 - open traversal accompanied by a concrete target;
 - shared traversal and loop nodes at multiple paths;
@@ -439,7 +460,7 @@ contract if all normative properties remain true:
 - `Arc<[u8]>` versus owned immutable topology-byte storage;
 - dense vector versus ordered map for private inventory construction;
 - exact error enum spelling;
-- registry zero-sized capability versus sealed deterministic value; and
+- complete EA-1 zero-sized capability versus sealed deterministic value; and
 - private helper names/module placement.
 
 ## Explicitly unresolved downstream work
@@ -461,7 +482,7 @@ NO-GO
 
 Do not recommend starting EA-3P implementation unless the owning-session
 boundary, local-plus-canonical protocol references, V1 comparison profile,
-claim provenance, interpretation-bound snapshot, complete occurrence scan,
-separate traversal and `Iterate` relations, Route-B EA-3C non-invocation,
-provisional-authority firewall, and current-artifact obligation policy are all
-unambiguous.
+strict claim-provenance rejection, complete EA-1 local-semantics identity,
+interpretation-bound snapshot, complete occurrence scan, separate traversal
+and `Iterate` relations, Route-B EA-3C non-invocation, provisional-authority
+firewall, and current-artifact obligation policy are all unambiguous.
