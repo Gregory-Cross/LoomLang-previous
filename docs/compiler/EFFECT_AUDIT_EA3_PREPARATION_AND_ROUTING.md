@@ -1,8 +1,10 @@
 # EffectAudit EA-3P: Preparation, Topology-Bound Bounds, and Full-Structure Routing
 
-Status: frozen implementation contract; production implementation not started
+Status: C1-corrected implementation contract; production implementation not started
 
-Starting authority: `cbfb3350025490afd21f3750637b9cbc84bcd7d7`
+Initial contract authority: `9421f889e126a1c36f0312b8e0022e04ab27eeb5`
+
+Implemented upstream authority: `cbfb3350025490afd21f3750637b9cbc84bcd7d7`
 
 Starting freeze tag: `loom-v0.3.2-ea3b-v2`
 
@@ -75,6 +77,13 @@ pub enum Ea3ResolutionOutcome {
 
 Exact spelling may differ. The authority properties may not.
 
+`EffectAuditPreparationSession` is not `Clone`, not `Copy`, and not
+serializable as authority. `TopologyBoundOperationalBoundsBuilder` cannot
+outlive its session, expose detached mutable staging, or finalize an
+independently movable production snapshot. `TopologyBoundOperationalBoundId`
+is an opaque session-local handle; no production API accepts it without the
+owning sealed snapshot, and it is excluded from canonical semantic identity.
+
 The session owns the exact `CallableMaterializedMonoCatProgram`. Bound staging
 is internal session state; the builder may borrow that state but cannot create a
 freely re-pairable production snapshot. `resolve()` consumes the session and
@@ -86,7 +95,9 @@ an unforgeable private capability, or an equivalent move-only construction.
 That mechanism is nonsemantic. It must reject a snapshot made for artifact A
 when offered to artifact B even if A and B have equal canonical topology bytes.
 Complete bytes prove content equality; the session proves the snapshot-local
-coordinate domain.
+coordinate domain. The private capability moves into exactly one selected
+output. A caller cannot create it, and it cannot be reconstructed from bytes,
+pointer identity, randomness, caller-provided values, or local integer IDs.
 
 The inseparable production source unit is:
 
@@ -111,8 +122,9 @@ preparation uses exactly one frozen, versioned primitive registry authority:
 
 ```text
 SealedPrimitiveOperationalRegistry {
-    version identity,
-    complete deterministic registry authority,
+    version,
+    complete deterministic canonical registry bytes,
+    collision-checked fingerprint,
 }
 ```
 
@@ -122,19 +134,35 @@ registry, but EA-3P must bind a declared version and validate that every current
 Tests may inject a private fixture registry; a general production constructor
 may not accept a mutable, partial, or caller-selected table.
 
-Changing the production primitive registry version invalidates and rebuilds
-EA-2 and every dependent EA artifact. Registry identity contains no target,
-layout, ABI, arena, or physical-runtime fact.
+Registry identity requires both its version and complete bytes; a manually
+maintained version label or matching fingerprint alone is insufficient.
+Changing either production registry content or version invalidates and
+rebuilds EA-2 and every dependent EA artifact. Registry identity contains no
+target, layout, ABI, arena, or physical-runtime fact.
 
-## 4. Topology-bound operational bounds
+## 4. Topology-bound operational contracts
 
-The session exposes a bounded builder for explicit open-protocol maxima. Every
-insertion supplies:
+The exact current-artifact protocol authority is:
+
+```rust
+pub struct TopologyBoundProtocolRef {
+    pub local: CallableEntrySignatureId,
+    pub canonical: CanonicalCallableProtocolIdentity,
+}
+```
+
+The local ID identifies one declaration in the session coordinate domain. The
+complete canonical bytes verify stable content. Neither substitutes for the
+other. Distinct local protocols remain distinct even when their canonical
+bytes are equal.
+
+The session exposes a bounded builder for explicit open-protocol contracts.
+Every production insertion supplies:
 
 ```text
-snapshot-local CallableEntrySignatureId
-caller's originating complete CanonicalCallableProtocolIdentity
-OperationalSummary maximum
+TopologyBoundProtocolRef
+claimed OperationalSummary contract
+OperationalBoundClaimOrigin
 ```
 
 The builder must, before insertion:
@@ -142,9 +170,13 @@ The builder must, before insertion:
 1. resolve the local protocol in the session's exact materialized artifact;
 2. obtain its complete canonical protocol identity;
 3. compare supplied and resolved complete identity bytes;
-4. validate the maximum as canonical, finite compiler data;
-5. reject foreign local operational coordinates; and
-6. store a sealed record only after all checks succeed.
+4. validate the claimed contract under `OperationalBoundProfileV1` and the
+   current operational-summary schema;
+5. validate claim-origin presence, schema/version, canonical encoding,
+   protocol relation, and current-artifact binding;
+6. reject foreign local operational coordinates; and
+7. store a sealed record retaining the exact `TopologyBoundProtocolRef`,
+   claimed contract, and claim origin only after all checks succeed.
 
 A configuration keyed only by complete canonical identity may be resolved only
 when that identity selects exactly one local protocol in the session. A digest
@@ -161,32 +193,127 @@ different second insertion      -> ConflictingOperationalBound
 Identical duplicates are not silently coalesced. This exposes accidental
 configuration layering and keeps one originating declaration per bound.
 
-Imported records enter only through the same checked insertion path and must
-carry their complete originating protocol identity. Deserialization or a raw
-table cannot mint topology-bound authority.
+### 4.1 Claim-origin authority
 
-### 4.1 Missing bounds remain absence
+Every explicit production contract carries stable provenance equivalent to:
 
-Missing explicit bounds retain maximal conservative unknown semantics, but do
-not synthesize a bound record or `TopologyBoundOperationalBoundId`:
+```rust
+pub struct OperationalBoundClaimOrigin {
+    pub canonical_identity: CanonicalOperationalBoundOriginIdentity,
+    pub kind: OperationalBoundOriginKind,
+}
+```
+
+Kinds may include declared protocol contracts, verified semantic evidence,
+trusted primitive contracts, imported contracts, or a versioned admission
+policy. Exact enum spelling is nonsemantic. The origin's versioned canonical
+identity survives into EA-4.
+
+EA-3P validates origin shape, canonical encoding, version/schema, protocol
+relation, and session binding. It does not prove the claim. EA-4 remains the
+sole proof-provenance and discharge authority. A caller-authored record without
+a stable claim origin is fixture-only or degrades to maximal unknown; it cannot
+enter the explicit production table.
+
+### 4.2 `OperationalBoundProfileV1`
+
+The current profile is named and fixed:
+
+```text
+OperationalBoundProfileV1 = ExactOrMaximalUnknown
+```
+
+Candidate behavior is within a claimed contract exactly when every independent
+dimension passes:
+
+```text
+SemanticEffectExpr:
+    claimed UnknownOrdered accepts any actual expression
+    otherwise require complete canonical equality
+
+OrderedFailureExpr:
+    claimed UnknownOrdered accepts any actual expression
+    otherwise require complete canonical equality
+
+ResourceObservationExpr:
+    claimed UnknownOrdered accepts any actual expression
+    otherwise require complete canonical equality
+
+Totality:
+    claimed Unknown accepts every actual totality
+    claimed ProvenTotal accepts ProvenTotal only
+    claimed StatusPartial accepts ProvenTotal or StatusPartial
+    claimed GeneralRecursive accepts ProvenTotal, StatusPartial, or
+        GeneralRecursive
+```
+
+Recoverable failure and termination remain independent dimensions. V1 claims
+no general effect/resource lattice, set inclusion, prefix/subsequence order,
+heuristic weakening, or target-cost meaning.
+
+Candidate handling is:
+
+```text
+complete acyclic candidate
+    -> compare immediately under OperationalBoundProfileV1
+
+recursive/equation-dependent candidate
+    -> create a pending equation-aware KnownCandidateConformance obligation
+
+open protocol with an explicit contract
+    -> preserve a provisional claim and OpenProtocolProvenance obligation
+
+missing explicit contract
+    -> maximal unknown, no record, no synthetic ID, no bound obligation
+```
+
+### 4.3 Missing contracts remain absence
+
+Missing explicit contracts retain maximal conservative unknown semantics, but
+do not synthesize a record or `TopologyBoundOperationalBoundId`:
 
 ```rust
 enum ResolvedOpenProtocolAuthority {
     ExplicitBound(TopologyBoundOperationalBoundId),
     MaximalUnknown {
-        protocol: CanonicalCallableProtocolIdentity,
+        protocol: TopologyBoundProtocolRef,
     },
 }
 ```
 
-Pending checks may reference an explicit record only. Maximal unknown retains
-the exact protocol identity and occurrence relation without pretending a bound
-was declared.
+Every explicit record also retains its exact `TopologyBoundProtocolRef`.
+Pending obligations may reference an explicit record only. Two distinct local
+protocol IDs with equal canonical bytes therefore remain two distinct maximal-
+unknown authorities and cannot collapse or substitute.
 
-### 4.2 Operational-maximum coordinate firewall
+### 4.4 Sealed snapshot interpretation identity
 
-An operational maximum may contain semantic effect, failure/totality, and
-resource authority. It may not contain or derive authority from:
+Every sealed snapshot retains:
+
+```text
+exact preparation coordinate domain
+complete primitive registry identity
+OperationalBoundProfileV1 identity
+operational-summary schema identity
+claim-origin schema identity
+explicit records
+```
+
+The operational-summary schema identifies the versioned grammar and canonical
+encoding of `SemanticEffectExpr`, `OrderedFailureExpr`, `Totality`,
+`FailureAndTotalitySummary`, `ResourceObservationExpr`, and
+`OperationalSummary`. Imported records enter only through the checked builder
+and are rejected when protocol identity, registry complete content, profile,
+summary schema, claim-origin schema/version, or origin relation differs. Equal
+registry fingerprints with unequal complete bytes are rejected.
+
+Deserialization or a raw table cannot mint topology-bound authority.
+
+### 4.5 Claimed-contract coordinate firewall
+
+A claimed operational contract may contain semantic effect,
+failure/totality, and resource authority. It may not contain or derive
+authority from:
 
 - a definition-summary ID;
 - an equation-set ID;
@@ -197,8 +324,9 @@ resource authority. It may not contain or derive authority from:
 - a raw pointer or process-local identity.
 
 If recursive behavior cannot be expressed without foreign coordinates, use
-maximal unknown. Topology binding prevents cross-artifact substitution; it is
-not EA-4 proof provenance and does not discharge a pending obligation.
+maximal unknown. Topology binding prevents cross-artifact substitution; claim
+origin preserves provisional provenance; neither discharges an EA-4
+obligation.
 
 The existing `ProtocolOperationalBounds` may remain fixture/legacy data, but
 its public `new`/`insert` route is not production authority. It cannot be
@@ -238,6 +366,8 @@ Each traversal entry retains:
 
 - owner definition;
 - exact EA-2 structural occurrence path;
+- snapshot-local traversal primitive `MonoCatId`;
+- exact W1 traversal-site coordinate;
 - traversal kind (`OptionMap` or `VectorMap`);
 - exact stored callback-component path;
 - local and complete canonical callable protocol identity;
@@ -274,8 +404,10 @@ Each `Iterate` entry retains:
 
 - owner definition;
 - exact EA-2 structural occurrence path;
-- W1-CM `CallableIteration` site;
-- exact local loop node and step coordinate;
+- snapshot-local `Iterate` `MonoCatId`;
+- exact W1-CM `CallableIterationId` and record;
+- exact step `MonoCatId` and step occurrence path relative to the `Iterate`
+  occurrence;
 - exact capture-component count; and
 - the complete EA-2 structural step expression.
 
@@ -287,6 +419,10 @@ distinct occurrences.
 traversals inside its step already participate in ordinary EA-3B authority.
 The inventory validates the loop occurrence against W1-CM iteration authority,
 not against an invented SCC control edge.
+
+These local node/site coordinates are query authority inside the preparation
+session. They are validated against stable structural authority but never
+enter persistent canonical identity.
 
 ### 6.3 Independent relational validation
 
@@ -311,7 +447,7 @@ EA-3B V2, exact source domain, sealed EA-1 authority, and exact session-owned
 bounds snapshot.
 
 EA-3C rebuilds all definitions, finite equations, summaries, direct dependency
-manifests, may-failure indexes, readiness authority, and pending checks. It
+manifests, may-failure indexes, readiness authority, and pending obligations. It
 does not reuse old EA-3B V1 records, old summaries/equations, old pending
 records, or coincidentally equal arena IDs.
 
@@ -344,6 +480,10 @@ Its private construction binds:
 - fresh EA-3B V2 authority and exact topology witness; and
 - the same sealed session-owned bounds snapshot.
 
+That snapshot retains the exact registry, profile, operational-summary schema,
+claim-origin schema, explicit protocol references, claimed contracts, and
+claim origins needed by the future atomic EA-3C/EA-3D transaction.
+
 Route B performs zero EA-3C resolution work. The coordinator completes the
 scan before any EA-3C invocation and, when control exists, never invokes EA-3C.
 It creates no acyclic summaries, partial SCC equations, preliminary
@@ -353,10 +493,33 @@ The prepared artifact makes no claim that traversal behavior, `Iterate`
 recurrence, termination, endpoint facts, recursive equations, EA-3C readiness,
 pending discharge, or EA-3D readiness exists.
 
-## 9. Pending operational-bound checks
+## 9. Pending operational-bound obligations
 
 Pending records are current-artifact relational obligations, not stable
-cross-generation identities.
+cross-generation identities. They have two distinct forms:
+
+```rust
+enum PendingOperationalBoundObligation {
+    KnownCandidateConformance {
+        candidate_summary: DefinitionOperationalSummaryId,
+        explicit_bound: TopologyBoundOperationalBoundId,
+        equation_set: Option<OperationalSccEquationSetId>,
+        entry_member: Option<u32>,
+        originating_occurrence: InvocationRegionIdentity,
+    },
+    OpenProtocolProvenance {
+        protocol: TopologyBoundProtocolRef,
+        explicit_bound: TopologyBoundOperationalBoundId,
+        claim_origin: OperationalBoundClaimOrigin,
+        originating_occurrence: InvocationRegionIdentity,
+    },
+}
+```
+
+Exact field spelling may differ. `KnownCandidateConformance` binds current
+summary/equation/member authority where required. `OpenProtocolProvenance`
+binds the exact local-plus-canonical protocol reference and stable claim
+origin; it does not pretend that an open candidate set was enumerated.
 
 ```text
 unchanged artifact/pass-through
@@ -368,7 +531,11 @@ rebuilt W1-CM/EA authority
 ```
 
 Never copy or translate an old pending record by numeric coordinate. Fresh
-EA-3C output creates checks only after every current-artifact referent exists:
+Route A output creates obligations only after every current-artifact referent
+exists. A complete acyclic known candidate is compared immediately; a
+recursive/equation-dependent known candidate produces
+`KnownCandidateConformance`. Every applicable explicit open contract produces
+`OpenProtocolProvenance`.
 
 ```text
 candidate summary
@@ -376,6 +543,13 @@ candidate summary
 + current equation set
 + current entry member
 + originating invocation/control occurrence
+
+or
+
+exact TopologyBoundProtocolRef
++ exact explicit topology-bound record
++ stable claim origin
++ originating open occurrence
 ```
 
 Maximal unknown has no synthetic bound ID and therefore cannot appear as an
@@ -383,6 +557,19 @@ explicit-bound referent. The control-bearing prepared route carries the
 authority required for the future combined transaction to create fresh checks;
 it carries no partially generated list. EA-4 alone discharges obligations and
 owns final proof provenance.
+
+## 9.1 Provisional-authority firewall
+
+Every explicit operational contract remains a provisional claim until EA-4
+discharges all applicable obligations. `Ea3cReadyOperationalProgram`,
+`Ea3dPreparedOperationalProgram`, and the future
+`Ea3dReadyOperationalProgram` are internal EffectAudit authorities only.
+
+No production constructor for UsageLinearityAudit, target signing,
+optimization, representation classification, ownership elaboration, LIR,
+runtime, or backend work may accept one of those intermediate types. Only the
+eventual sealed `EffectAuditedMonoCatProgram` may cross the complete
+EffectAudit boundary.
 
 ## 10. Transactionality and budgets
 
@@ -413,15 +600,22 @@ The implementation must distinguish at least:
 - `TopologyWitnessMismatch`;
 - `PreparationCoordinateDomainMismatch`;
 - `PrimitiveRegistryAuthorityMismatch`;
+- `PrimitiveRegistryContentMismatch`;
 - `TopologyBoundProtocolIdentityMismatch`;
+- `LocalProtocolCoordinateMismatch`;
 - `MissingTopologyProtocol`;
 - `AmbiguousCanonicalProtocolIdentity`;
 - `BareProtocolIdNotProductionAuthority`;
 - `RawOperationalBoundsNotProductionAuthority`;
 - `DuplicateOperationalBound`;
 - `ConflictingOperationalBound`;
+- `OperationalBoundProfileMismatch`;
+- `OperationalSummarySchemaMismatch`;
+- `MissingOperationalBoundClaimOrigin`;
+- `OperationalBoundClaimOriginMismatch`;
 - `MalformedOperationalMaximum`;
 - `ForeignOperationalCoordinate`;
+- `ForeignSessionBoundHandle`;
 - `Ea2TopologyMismatch`;
 - `Ea3bTopologyMismatch`;
 - `MissingControlOccurrence` and `ExtraControlOccurrence`;
@@ -433,6 +627,7 @@ The implementation must distinguish at least:
 - `MissingIterationAuthority` and `ExtraIterationAuthority`;
 - `IterateStepMismatch`;
 - `IterateCaptureCountMismatch`;
+- `OpenProtocolProvenanceObligationMissing`;
 - `InvalidResolutionRoute`;
 - `PreparationBudgetExceeded`; and
 - `PartialPreparationPublicationAttempted`.
@@ -477,7 +672,8 @@ programmatically distinguishable.
 29. Missing bound remains maximal unknown with no synthetic bound ID.
 30. Identical duplicate and conflicting duplicate bounds produce distinct
     diagnostics.
-31. Imported bound records pass through complete-identity comparison.
+31. Imported bound records pass through protocol, registry, profile, summary-
+    schema, and claim-origin complete-identity comparison.
 32. Foreign summary, equation, member, expression, or SCC coordinates in a
     maximum are rejected.
 33. Route A and Route B retain the exact same sealed bounds snapshot that
@@ -487,7 +683,8 @@ programmatically distinguishable.
 35. Route B retains no partial equations, summaries, may-failure index, or
     pending records.
 36. Old pending records are never copied to rebuilt authority.
-37. Route A generates fresh pending records relationally.
+37. Route A generates fresh candidate-conformance and open-protocol provenance
+    obligations relationally.
 38. Complete topology bytes, not a fingerprint alone, authorize pairing.
 39. Catch-first-error routing is prohibited by an architecture guard.
 40. Every resource limit passes at the limit and fails transactionally at one
@@ -498,6 +695,36 @@ programmatically distinguishable.
 43. The sealed production primitive registry rejects omission, duplication,
     and version mismatch.
 44. The dynamic-dictionary lifecycle firewall remains unchanged.
+45. Distinct local protocol IDs with equal canonical bytes and no explicit
+    contracts remain distinct maximal-unknown authorities.
+46. An explicit record whose local and canonical protocol coordinates do not
+    resolve to the same declaration is rejected.
+47. `OperationalBoundProfileV1` accepts exact equality and each
+    `UnknownOrdered` maximal case and rejects every non-equal non-maximal case.
+48. Every `Totality` pair is accepted or rejected according to the frozen V1
+    ordering while ordered failure remains an independent dimension.
+49. A production explicit contract without a stable claim origin is rejected
+    or remains maximal unknown and never enters the explicit table.
+50. Every applicable explicit open contract in Route A produces an
+    `OpenProtocolProvenance` obligation.
+51. Recursive/equation-dependent known candidates produce
+    `KnownCandidateConformance` with current summary, equation, member, and
+    occurrence coordinates.
+52. Imported contracts are rejected independently for registry version,
+    registry complete-content collision, bound-profile identity, summary-
+    schema identity, and claim-origin schema/version mismatch.
+53. Malformed or noncanonical claimed contracts are rejected.
+54. Compile-fail or architecture guards prove session cloning, builder escape,
+    detached finalization, and foreign bound-handle use are impossible or
+    explicitly rejected.
+55. Route B retains registry, profile, schemas, explicit records, origins, and
+    controls while creating no pending list.
+56. Private inventory validation rejects a correct structural path paired with
+    the wrong local primitive, traversal site, iteration site, or step node.
+57. No production W1-UL or later-phase constructor accepts an EA-3
+    intermediate output.
+58. The private coordinate-domain capability is absent from canonical bytes
+    and cannot be reconstructed from any serialized or caller-provided value.
 
 ## 13. Profile assumptions and future revisions
 
@@ -526,11 +753,13 @@ EA-3P does not add:
 
 The EA-3P implementation may begin only after adversarial review freezes this
 contract. Implementation is complete only when it enforces exact session-owned
-pairing, sealed EA-1 authority, topology-bound bounds, complete EA-2 scanning,
-independent traversal/`Iterate` validation, honest route selection, fresh
-control-free EA-3C construction, sealed control-bearing preparation, current-
-artifact pending policy, transactional limits, diagnostics, and all required
-crucibles.
+pairing, local-plus-canonical protocol references, sealed complete-content
+EA-1 authority, V1 contract-comparison semantics, provenance-bearing explicit
+contracts, registry/profile/schema-bound snapshots, topology-bound bounds,
+complete EA-2 scanning, independent traversal/`Iterate` validation, honest
+route selection, fresh control-free EA-3C construction, sealed control-bearing
+preparation, both current-artifact obligation forms, the provisional-authority
+firewall, transactional limits, diagnostics, and all required crucibles.
 
 This document freezes the contract only. It creates no production proof type
 and authorizes no downstream phase.

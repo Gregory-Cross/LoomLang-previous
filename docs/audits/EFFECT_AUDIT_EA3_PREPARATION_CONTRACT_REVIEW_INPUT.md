@@ -1,8 +1,10 @@
 # EA-3P Preparation Contract Review Input
 
-Status: documentation-only adversarial review package
+Status: EA-3P-C1 documentation-only adversarial review package
 
-Repository authority: `cbfb3350025490afd21f3750637b9cbc84bcd7d7`
+Initial contract authority: `9421f889e126a1c36f0312b8e0022e04ab27eeb5`
+
+Implemented upstream authority: `cbfb3350025490afd21f3750637b9cbc84bcd7d7`
 
 Freeze tag: `loom-v0.3.2-ea3b-v2`
 
@@ -11,9 +13,10 @@ Normative contract:
 
 ## Review question
 
-Does the proposed EA-3P boundary make exact-artifact preparation,
-topology-bound open-protocol bounds, complete control discovery, and route
-selection unforgeable without starting traversal or `Iterate` resolution?
+Does the corrected EA-3P boundary make exact-artifact preparation,
+local-plus-canonical protocol authority, provenance-bearing V1 operational
+contracts, complete control discovery, and route selection unforgeable without
+starting traversal or `Iterate` resolution?
 
 The requested review should look for authority substitution, partial
 publication, stale local coordinates, incomplete occurrence scanning, false
@@ -77,6 +80,13 @@ Traversal and `Iterate` return the first deferred error at
 `src/compiler/effect_resolution.rs:1426-1434`. Catching that error therefore
 cannot prove a complete control inventory.
 
+The current comparison helper at
+`src/compiler/effect_resolution.rs:2266-2303` supplies the bounded V1 evidence:
+effect, ordered-failure, and resource expressions accept `UnknownOrdered` or
+require exact equality; totality uses the conservative
+`ProvenTotal < StatusPartial < GeneralRecursive < Unknown` acceptance order.
+C1 freezes that narrow rule and does not infer a richer lattice.
+
 ## Implemented source authority worth preserving
 
 `CallableTopology` already exposes complete canonical topology bytes and
@@ -133,10 +143,17 @@ The builder writes only session-owned staging state. There is no public API
 that accepts a detached bounds snapshot plus another program. `resolve()`
 accepts no raw subordinate artifact.
 
+The session is non-`Clone`, non-`Copy`, and nonserializable as authority. The
+builder cannot outlive its session, detach staging, or finalize independently.
+Bound IDs are opaque session-local handles accepted only with their owning
+snapshot. The private coordinate-domain capability moves into one output and
+is excluded from canonical identity.
+
 The exact Rust mechanism for the session-local coordinate domain is open and
 nonsemantic. Acceptable mechanisms include a builder lifetime or private
 move-only capability. Raw pointers, pointer identity, random values used as
-semantic identity, or caller-provided tokens are not acceptable.
+semantic identity, serialized bytes, local integers, or caller-provided tokens
+are not acceptable.
 
 ## Exact authority pairing model
 
@@ -144,8 +161,9 @@ semantic identity, or caller-provided tokens are not acceptable.
 EffectAuditPreparationSession owns program instance
     |
     +-- reads complete V4 topology bytes
-    +-- resolves complete protocol identities during bound insertion
+    +-- resolves local + complete protocol identities during bound insertion
     +-- obtains sealed production EA-1 registry
+    +-- binds bound profile, summary schema, and claim-origin schema
     +-- builds complete EA-2
     +-- builds EA-3B V2
     +-- checks EA-3B complete source witness
@@ -159,15 +177,29 @@ their local `DefId`, `MonoCatId`, protocol, iteration, and SCC coordinates
 belong to different domains. Complete-byte equality is necessary for semantic
 content equality; session ownership is necessary for local-coordinate pairing.
 
-## Bounds-binding model
+## Protocol and contract-binding model
+
+One exact protocol reference is:
+
+```rust
+TopologyBoundProtocolRef {
+    local: CallableEntrySignatureId,
+    canonical: CanonicalCallableProtocolIdentity,
+}
+```
+
+Both fields remain authoritative. Equal canonical bytes do not merge distinct
+local protocol declarations.
 
 One insertion is:
 
 ```text
-(local protocol ID, supplied complete canonical protocol identity, maximum)
+(TopologyBoundProtocolRef, claimed contract, stable claim origin)
     -> resolve local protocol inside owned program
     -> compare complete identity bytes
-    -> validate maximum coordinate firewall
+    -> validate OperationalBoundProfileV1 and summary schema
+    -> validate origin presence, version, encoding, and protocol relation
+    -> validate claimed-contract coordinate firewall
     -> reject duplicate/conflict
     -> seal in session
 ```
@@ -177,23 +209,57 @@ Strict duplicate policy:
 | Case | Result |
 | --- | --- |
 | First insertion | accepted |
-| Same protocol, equal maximum | `DuplicateOperationalBound` |
-| Same protocol, unequal maximum | `ConflictingOperationalBound` |
+| Same protocol, equal contract | `DuplicateOperationalBound` |
+| Same protocol, unequal contract or origin | `ConflictingOperationalBound` |
 
 A missing bound remains an explicit `MaximalUnknown` resolution state and does
-not allocate a fake bound ID. This matters because only declared records may
-be referenced by later pending checks.
+not allocate a fake bound ID. It retains the exact local-plus-canonical
+protocol reference. This matters because only declared records may be
+referenced by later pending obligations.
 
-Operational maxima contain semantic effect/failure/resource authority only.
+Claimed contracts contain semantic effect/failure/resource authority only.
 They reject summary, equation, resolved-expression, member, local SCC,
 target/layout/ABI, and physical-runtime coordinates.
+
+### Frozen comparison profile
+
+`OperationalBoundProfileV1` is `ExactOrMaximalUnknown`:
+
+```text
+effects, ordered failures, resources:
+    claimed UnknownOrdered accepts any actual expression
+    otherwise complete canonical equality is required
+
+totality:
+    Unknown accepts all
+    ProvenTotal accepts ProvenTotal
+    StatusPartial accepts ProvenTotal or StatusPartial
+    GeneralRecursive accepts ProvenTotal, StatusPartial, or GeneralRecursive
+```
+
+Failure expression and totality remain independent. No general subsumption
+lattice, set inclusion, heuristic weakening, or cost meaning is claimed.
+
+### Claim provenance and snapshot interpretation
+
+Every explicit production record carries a versioned canonical
+`OperationalBoundClaimOrigin` that survives into EA-4. EA-3P validates its
+presence, shape, schema, protocol relation, and session binding but does not
+prove it. Missing provenance makes a record fixture-only or maximal unknown.
+
+The sealed snapshot binds the exact coordinate domain, complete primitive
+registry identity, V1 profile identity, operational-summary schema identity,
+claim-origin schema identity, and explicit records. Imported records must
+match every authority by complete bytes where bytes are authoritative.
 
 ## Registry model
 
 Current EA-1 is an exhaustive match in `EffectAudit::local_facts`; it is not a
 caller-provided table. EA-3P formalizes that production behavior as one sealed,
-versioned primitive operational registry authority. A general constructor may
-not accept a mutable or partial replacement.
+versioned primitive operational registry authority. Its identity includes
+complete deterministic canonical registry bytes and a collision-checked
+fingerprint, not a version label alone. A general constructor may not accept a
+mutable or partial replacement.
 
 Reviewers should decide whether the cleanest implementation is:
 
@@ -220,6 +286,9 @@ For `C` closed arms, the internal and external sets are disjoint and their
 union is exactly dense global ordinals `0..|C|`. Open traversal has no concrete
 arms and exactly one typed open dependency. Kind, owner, occurrence path,
 callback-component path, protocol, target, SCC, and member are exact.
+Private records also retain and validate the traversal primitive `MonoCatId`
+and exact W1 traversal-site coordinate. These local query IDs never enter
+persistent canonical identity.
 
 `Iterate` validation is separate:
 
@@ -232,6 +301,9 @@ EA-2 Iterate occurrence
 The loop construct itself does not require a fabricated EA-3B edge. Calls and
 traversals inside the step already participate in EA-3B authority. Shared loop
 nodes expand by structural occurrence and are not deduplicated by node ID.
+Each private record retains the `Iterate` `MonoCatId`, W1
+`CallableIterationId`, step `MonoCatId`, and step occurrence path relative to
+the loop occurrence.
 
 ## Route-selection pseudocode
 
@@ -268,16 +340,43 @@ The pseudocode is ordering authority, not a demand for those helper names.
 Most importantly, EA-3C is called only after the complete inventory validates
 and only when that inventory is empty.
 
-## Pending-check rebuild model
+## Pending-obligation rebuild model
 
 Existing `PendingOperationalBoundCheck` records contain current-arena summary,
 bound, equation, and member coordinates (`src/compiler/effect_resolution.rs:
 255-261`). They are not cross-generation identity.
 
 Fresh Route A records are created after current summaries/equations exist and
-resolve relationally to the exact explicit bound and originating occurrence.
-Route B creates none. Missing bounds create no synthetic record. EA-4 remains
+have two forms:
+
+```text
+KnownCandidateConformance
+    -> current candidate summary
+    -> exact explicit bound
+    -> current equation/member authority where required
+    -> originating occurrence
+
+OpenProtocolProvenance
+    -> exact TopologyBoundProtocolRef
+    -> exact explicit bound
+    -> stable claim origin
+    -> originating open occurrence
+```
+
+Complete acyclic candidates are compared immediately. Recursive or equation-
+dependent candidates use the first obligation; applicable explicit open
+contracts use the second. Route B creates neither, but retains the exact
+registry, profile, schemas, records, origins, and controls needed by the future
+atomic transaction. Missing bounds create no synthetic record. EA-4 remains
 the only discharge and final proof-provenance authority.
+
+## Provisional-authority firewall
+
+`Ea3cReadyOperationalProgram`, `Ea3dPreparedOperationalProgram`, and future
+`Ea3dReadyOperationalProgram` are internal EffectAudit authority. No W1-UL,
+target, optimization, representation, ownership, LIR, runtime, or backend
+production constructor may accept them. Only sealed
+`EffectAuditedMonoCatProgram` may cross the complete audit boundary.
 
 ## Transaction model
 
@@ -311,19 +410,24 @@ fixture-only modules and should prove that Route B cannot call the EA-3C entry.
 
 ## Diagnostics and adversarial focus
 
-The normative document lists the required distinct diagnostic classes and 44
+The normative document lists the required distinct diagnostic classes and 58
 crucibles. Review should especially attack:
 
 - equal canonical bytes with independent local arenas;
 - equal digests with unequal bytes;
 - same local protocol ID with different canonical identities;
+- distinct local protocol IDs with equal canonical identities;
+- local/canonical protocol-pair mismatch;
 - duplicate bound layering;
-- a maximum containing foreign local coordinates;
+- a claimed contract containing foreign local coordinates;
+- registry/profile/summary-schema/claim-origin version substitution;
+- explicit open contracts with missing or mismatched provenance;
 - closed traversal arms split differently across internal/external records;
 - open traversal accompanied by a concrete target;
 - shared traversal and loop nodes at multiple paths;
 - a late final-definition control occurrence;
 - Route B accidentally beginning EA-3C; and
+- downstream consumption of provisional EA-3 authority; and
 - failure after every private transaction stage.
 
 ## Nonsemantic implementation choices
@@ -356,6 +460,8 @@ NO-GO
 ```
 
 Do not recommend starting EA-3P implementation unless the owning-session
-boundary, topology-bound bounds, complete occurrence scan, separate traversal
-and `Iterate` relations, Route-B EA-3C non-invocation, and current-artifact
-pending policy are all unambiguous.
+boundary, local-plus-canonical protocol references, V1 comparison profile,
+claim provenance, interpretation-bound snapshot, complete occurrence scan,
+separate traversal and `Iterate` relations, Route-B EA-3C non-invocation,
+provisional-authority firewall, and current-artifact obligation policy are all
+unambiguous.
