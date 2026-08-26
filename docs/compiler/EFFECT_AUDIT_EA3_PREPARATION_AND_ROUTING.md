@@ -1,6 +1,6 @@
 # EffectAudit EA-3P: Preparation, Topology-Bound Bounds, and Full-Structure Routing
 
-Status: EA-3P-C implementation complete; final conformance validation pending
+Status: EA-3P implementation and conformance complete; stopped before EA-3D
 
 Initial contract authority: `9421f889e126a1c36f0312b8e0022e04ab27eeb5`
 
@@ -13,6 +13,10 @@ EA-3P-A conformance: `4248b52`
 EA-3P-B implementation: `e36ca13`, `8a6ca75`
 
 EA-3P-C implementation: `0a0dbfb`
+
+EA-3P-C authority record: `7f57ce8`
+
+EA-3P-C conformance: `docs/audits/EFFECT_AUDIT_EA3P_C.md`
 
 Implemented upstream authority: `cbfb3350025490afd21f3750637b9cbc84bcd7d7`
 
