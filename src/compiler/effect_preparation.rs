@@ -3820,9 +3820,13 @@ mod tests {
     fn control_free_preparation_binds_fresh_ea2_ea3b_and_the_exact_snapshot() {
         let source = materialized_primitive_program();
         let expected_topology = source.callable_topology().canonical_bytes().to_vec();
-        let session =
+        let mut session =
             EffectAuditPreparationSession::begin(source, EffectAuditPreparationBudgets::default())
                 .unwrap();
+        let (expected_snapshot_bytes, expected_snapshot_fingerprint) = {
+            let sealed = session.seal_bounds().unwrap();
+            (sealed.canonical_bytes.clone(), sealed.fingerprint)
+        };
         let route = session
             .prepare_control_route(Ea3pControlPreparationBudgets::default())
             .unwrap();
@@ -3842,6 +3846,14 @@ mod tests {
         assert_eq!(
             prepared.common.bounds.source_topology_bytes.as_ref(),
             expected_topology
+        );
+        assert_eq!(
+            prepared.common.bounds.canonical_bytes,
+            expected_snapshot_bytes
+        );
+        assert_eq!(
+            prepared.common.bounds.fingerprint,
+            expected_snapshot_fingerprint
         );
         assert!(
             prepared
@@ -3926,11 +3938,15 @@ mod tests {
     #[test]
     fn closed_option_and_vector_traversals_select_control_without_ea3c() {
         for primitive in [PrimitiveId::OptionMap, PrimitiveId::VectorMap] {
-            let session = EffectAuditPreparationSession::begin(
+            let mut session = EffectAuditPreparationSession::begin(
                 materialized_closed_traversal_program(primitive),
                 EffectAuditPreparationBudgets::default(),
             )
             .unwrap();
+            let (expected_snapshot_bytes, expected_snapshot_fingerprint) = {
+                let sealed = session.seal_bounds().unwrap();
+                (sealed.canonical_bytes.clone(), sealed.fingerprint)
+            };
             let route = session
                 .prepare_control_route(Ea3pControlPreparationBudgets::default())
                 .unwrap();
@@ -3939,6 +3955,14 @@ mod tests {
             };
             assert_eq!(prepared.inventory.traversals.len(), 1);
             assert!(prepared.inventory.iterations.is_empty());
+            assert_eq!(
+                prepared.common.bounds.canonical_bytes,
+                expected_snapshot_bytes
+            );
+            assert_eq!(
+                prepared.common.bounds.fingerprint,
+                expected_snapshot_fingerprint
+            );
             let traversal = &prepared.inventory.traversals[0];
             assert_eq!(
                 traversal.kind,
@@ -4123,6 +4147,46 @@ mod tests {
             EffectPreparationError::TraversalAuthorityMismatch
         );
 
+        let mut missing = scan_control_occurrences(
+            &source,
+            &structural,
+            Ea3pControlPreparationBudgets::default(),
+        )
+        .unwrap();
+        missing.traversals.clear();
+        assert_eq!(
+            build_and_validate_control_inventory(
+                &source,
+                &structural,
+                &scc,
+                missing,
+                Ea3pControlPreparationBudgets::default(),
+                None,
+            )
+            .unwrap_err(),
+            EffectPreparationError::TraversalOccurrenceSetMismatch
+        );
+
+        let mut duplicate = scan_control_occurrences(
+            &source,
+            &structural,
+            Ea3pControlPreparationBudgets::default(),
+        )
+        .unwrap();
+        duplicate.traversals.push(duplicate.traversals[0].clone());
+        assert_eq!(
+            build_and_validate_control_inventory(
+                &source,
+                &structural,
+                &scc,
+                duplicate,
+                Ea3pControlPreparationBudgets::default(),
+                None,
+            )
+            .unwrap_err(),
+            EffectPreparationError::TraversalOccurrenceSetMismatch
+        );
+
         let iterate_source = materialized_iterate_program(false);
         let structural = StructuralEffectAudit::build_with_authority(
             &iterate_source,
@@ -4144,6 +4208,46 @@ mod tests {
                 &structural,
                 &scc,
                 raw,
+                Ea3pControlPreparationBudgets::default(),
+                None,
+            )
+            .unwrap_err(),
+            EffectPreparationError::IterationAuthorityMismatch
+        );
+
+        let mut missing = scan_control_occurrences(
+            &iterate_source,
+            &structural,
+            Ea3pControlPreparationBudgets::default(),
+        )
+        .unwrap();
+        missing.iterations.clear();
+        assert_eq!(
+            build_and_validate_control_inventory(
+                &iterate_source,
+                &structural,
+                &scc,
+                missing,
+                Ea3pControlPreparationBudgets::default(),
+                None,
+            )
+            .unwrap_err(),
+            EffectPreparationError::IterationOccurrenceSetMismatch
+        );
+
+        let mut wrong_step = scan_control_occurrences(
+            &iterate_source,
+            &structural,
+            Ea3pControlPreparationBudgets::default(),
+        )
+        .unwrap();
+        wrong_step.iterations[0].step.node = wrong_step.iterations[0].occurrence.node;
+        assert_eq!(
+            build_and_validate_control_inventory(
+                &iterate_source,
+                &structural,
+                &scc,
+                wrong_step,
                 Ea3pControlPreparationBudgets::default(),
                 None,
             )
@@ -4205,6 +4309,8 @@ mod tests {
             DEPTH_LIMIT
         );
         let exact = materialized_deep_metadata_program(DEPTH_LIMIT);
+        let fail_after_ea2 = materialized_deep_metadata_program(DEPTH_LIMIT);
+        let path_over = materialized_deep_metadata_program(16);
         let one_over = materialized_deep_metadata_program(DEPTH_LIMIT + 1);
         std::thread::Builder::new()
             .stack_size(512 * 1024)
@@ -4242,6 +4348,39 @@ mod tests {
                 assert_eq!(root, &cloned_root);
                 drop(cloned_root);
                 drop(prepared);
+
+                let session = EffectAuditPreparationSession::begin(
+                    fail_after_ea2,
+                    EffectAuditPreparationBudgets::default(),
+                )
+                .unwrap();
+                assert_eq!(
+                    session
+                        .prepare_control_route_with_failure_for_test(
+                            Ea3pControlPreparationBudgets::default(),
+                            Ea3pControlPreparationStage::Ea2Construction,
+                        )
+                        .unwrap_err(),
+                    EffectPreparationError::InjectedControlPreparationFailure(
+                        Ea3pControlPreparationStage::Ea2Construction
+                    )
+                );
+
+                let session = EffectAuditPreparationSession::begin(
+                    path_over,
+                    EffectAuditPreparationBudgets::default(),
+                )
+                .unwrap();
+                let mut budgets = Ea3pControlPreparationBudgets::default();
+                budgets.structural.maximum_path_ordinals = 119;
+                assert_eq!(
+                    session.prepare_control_route(budgets).unwrap_err(),
+                    EffectPreparationError::StructuralOperational(
+                        StructuralOperationalError::OperationalPathOrdinalBudgetExceeded {
+                            budget: 119,
+                        }
+                    )
+                );
 
                 let session = EffectAuditPreparationSession::begin(
                     one_over,
@@ -4494,5 +4633,16 @@ mod tests {
                 "EA-3P-B route prematurely contains {forbidden} authority"
             );
         }
+
+        let iteration_start = production
+            .find("struct PreparedIterationOccurrence")
+            .expect("prepared Iterate occurrence schema");
+        let iteration_end = production[iteration_start..]
+            .find("struct CompleteControlInventory")
+            .map(|offset| iteration_start + offset)
+            .expect("end of prepared Iterate occurrence schema");
+        let iteration_schema = &production[iteration_start..iteration_end];
+        assert!(!iteration_schema.contains("OperationalOccurrenceExpr"));
+        assert!(!iteration_schema.contains("OperationalStructureExpr"));
     }
 }
