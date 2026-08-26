@@ -9,6 +9,7 @@ use crate::compiler::effect_audit::{
     EffectAudit, LocalOperationalFactError, LocalOperationalFacts, OperationalComposition,
     ResourceObservation,
 };
+use crate::compiler::effect_preparation::SealedEa1LocalOperationalSemanticsAuthority;
 use crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram;
 use crate::pcg::callable_topology::{
     CallableCandidateKnowledge, CallableEdge, CallableTopology, CallableTraversalInvocation,
@@ -22,6 +23,30 @@ use crate::pcg::primitive::PrimitiveId;
 use cranelift_entity::SecondaryMap;
 
 const MAX_OPERATIONAL_OCCURRENCES: usize = 65_536;
+const MAX_EA2_RECURSIVE_LIFECYCLE_DEPTH: usize = 64;
+
+/// Deterministic EA-2 lifecycle limits. The recursively owned EA-2 tree is
+/// deliberately retained for the current checkpoint, so depth is checked
+/// before a child tree is constructed and bounds every recursive clone,
+/// comparison, validation, and ordinary drop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StructuralOperationalLimits {
+    pub maximum_occurrences: usize,
+    pub maximum_depth: usize,
+    pub maximum_path_ordinals: usize,
+    pub maximum_construction_work: usize,
+}
+
+impl Default for StructuralOperationalLimits {
+    fn default() -> Self {
+        Self {
+            maximum_occurrences: MAX_OPERATIONAL_OCCURRENCES,
+            maximum_depth: MAX_EA2_RECURSIVE_LIFECYCLE_DEPTH,
+            maximum_path_ordinals: 4 * MAX_OPERATIONAL_OCCURRENCES,
+            maximum_construction_work: 4 * MAX_OPERATIONAL_OCCURRENCES,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OperationalOccurrenceKey {
@@ -153,6 +178,9 @@ pub struct OperationalOccurrenceExpr {
 pub struct StructuralOperationalProgram {
     by_definition: SecondaryMap<DefId, Option<OperationalOccurrenceExpr>>,
     occurrence_count: usize,
+    maximum_depth: usize,
+    path_ordinal_count: usize,
+    construction_work: usize,
 }
 
 impl StructuralOperationalProgram {
@@ -162,6 +190,18 @@ impl StructuralOperationalProgram {
 
     pub fn occurrence_count(&self) -> usize {
         self.occurrence_count
+    }
+
+    pub(crate) fn maximum_depth(&self) -> usize {
+        self.maximum_depth
+    }
+
+    pub(crate) fn path_ordinal_count(&self) -> usize {
+        self.path_ordinal_count
+    }
+
+    pub(crate) fn construction_work(&self) -> usize {
+        self.construction_work
     }
 }
 
@@ -199,6 +239,14 @@ pub enum StructuralOperationalError {
     },
     #[error("operational occurrence expansion exceeded the configured budget of {budget}")]
     OperationalOccurrenceBudgetExceeded { budget: usize },
+    #[error("operational structure depth {actual} exceeds the configured budget of {budget}")]
+    OperationalDepthBudgetExceeded { actual: usize, budget: usize },
+    #[error("operational structural paths exceed the configured ordinal budget of {budget}")]
+    OperationalPathOrdinalBudgetExceeded { budget: usize },
+    #[error("operational construction work exceeds the configured budget of {budget}")]
+    OperationalConstructionWorkBudgetExceeded { budget: usize },
+    #[error("the paired EA-1 authority does not match executable local semantics")]
+    Ea1AuthorityMismatch,
     #[error(transparent)]
     LocalFacts(#[from] LocalOperationalFactError),
 }
@@ -209,10 +257,27 @@ impl StructuralEffectAudit {
     pub fn build(
         program: &CallableMaterializedMonoCatProgram,
     ) -> Result<StructuralOperationalProgram, StructuralOperationalError> {
-        build_structural_program(
+        build_structural_program_with(
             program.module(),
             program.callable_topology(),
-            MAX_OPERATIONAL_OCCURRENCES,
+            StructuralOperationalLimits::default(),
+            EffectAudit::local_facts,
+        )
+    }
+
+    pub(crate) fn build_with_authority(
+        program: &CallableMaterializedMonoCatProgram,
+        authority: &SealedEa1LocalOperationalSemanticsAuthority,
+        limits: StructuralOperationalLimits,
+    ) -> Result<StructuralOperationalProgram, StructuralOperationalError> {
+        authority
+            .validate_against_executable()
+            .map_err(|_| StructuralOperationalError::Ea1AuthorityMismatch)?;
+        build_structural_program_with(
+            program.module(),
+            program.callable_topology(),
+            limits,
+            |node| authority.derive_local_facts(node),
         )
     }
 }
@@ -222,77 +287,274 @@ fn build_structural_program(
     topology: &CallableTopology,
     budget: usize,
 ) -> Result<StructuralOperationalProgram, StructuralOperationalError> {
+    build_structural_program_with(
+        module,
+        topology,
+        StructuralOperationalLimits {
+            maximum_occurrences: budget,
+            ..StructuralOperationalLimits::default()
+        },
+        EffectAudit::local_facts,
+    )
+}
+
+fn build_structural_program_with(
+    module: &MonoCatModule,
+    topology: &CallableTopology,
+    limits: StructuralOperationalLimits,
+    derive_local_facts: impl Fn(
+        &MonoCatNode,
+    ) -> Result<LocalOperationalFacts, LocalOperationalFactError>
+    + Copy,
+) -> Result<StructuralOperationalProgram, StructuralOperationalError> {
     let mut by_definition = SecondaryMap::new();
     let mut occurrence_count = 0usize;
+    let mut maximum_depth = 0usize;
+    let mut path_ordinal_count = 0usize;
+    let mut construction_work = 0usize;
     for (definition, data) in module.definitions.iter() {
-        let root = build_occurrence(
+        let root = build_occurrence_iterative(
             module,
             topology,
             definition,
             data.root,
             Box::new([]),
-            budget,
+            1,
+            limits,
             &mut occurrence_count,
+            &mut maximum_depth,
+            &mut path_ordinal_count,
+            &mut construction_work,
+            derive_local_facts,
         )?;
         by_definition[definition] = Some(root);
     }
     Ok(StructuralOperationalProgram {
         by_definition,
         occurrence_count,
+        maximum_depth,
+        path_ordinal_count,
+        construction_work,
     })
 }
 
-#[cfg(test)]
-pub(crate) fn build_structural_program_for_test(
-    module: &MonoCatModule,
-    topology: &CallableTopology,
-) -> Result<StructuralOperationalProgram, StructuralOperationalError> {
-    build_structural_program(module, topology, MAX_OPERATIONAL_OCCURRENCES)
+#[derive(Clone, Copy)]
+struct OperationalChildSpec {
+    node: MonoCatId,
+    edge: u16,
+}
+
+enum PendingOperationalStructure {
+    Leaf,
+    Seq,
+    Choice {
+        region: StructuralRegionIdentity,
+        arms: Box<[OperationalArmIdentity]>,
+    },
+    ConditionThenChoice {
+        region: StructuralRegionIdentity,
+        arms: Box<[OperationalArmIdentity]>,
+    },
+    EvaluateThenCall {
+        call: SymbolicCallRef,
+    },
+    Traversal(TraversalStructure),
+    Iterate {
+        occurrence: OperationalOccurrenceKey,
+        iteration: CallableIterationId,
+    },
+}
+
+struct PendingOperationalOccurrence {
+    occurrence: OperationalOccurrenceKey,
+    node: MonoCatId,
+    local: LocalOperationalFacts,
+    structure: PendingOperationalStructure,
+}
+
+enum OperationalBuildTask {
+    Enter {
+        node: MonoCatId,
+        path: Box<[u16]>,
+        depth: usize,
+    },
+    Finish {
+        pending: PendingOperationalOccurrence,
+        child_count: usize,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_occurrence(
+fn build_occurrence_iterative(
     module: &MonoCatModule,
     topology: &CallableTopology,
     definition: DefId,
     node: MonoCatId,
     path: Box<[u16]>,
-    budget: usize,
+    depth: usize,
+    limits: StructuralOperationalLimits,
     occurrence_count: &mut usize,
+    maximum_depth: &mut usize,
+    path_ordinal_count: &mut usize,
+    construction_work: &mut usize,
+    derive_local_facts: impl Fn(
+        &MonoCatNode,
+    ) -> Result<LocalOperationalFacts, LocalOperationalFactError>
+    + Copy,
 ) -> Result<OperationalOccurrenceExpr, StructuralOperationalError> {
-    *occurrence_count = occurrence_count
-        .checked_add(1)
-        .ok_or(StructuralOperationalError::OperationalOccurrenceBudgetExceeded { budget })?;
-    if *occurrence_count > budget {
-        return Err(StructuralOperationalError::OperationalOccurrenceBudgetExceeded { budget });
+    let mut tasks = vec![OperationalBuildTask::Enter { node, path, depth }];
+    let mut completed = Vec::new();
+    while let Some(task) = tasks.pop() {
+        match task {
+            OperationalBuildTask::Enter { node, path, depth } => {
+                account_occurrence(
+                    depth,
+                    path.len(),
+                    limits,
+                    occurrence_count,
+                    maximum_depth,
+                    path_ordinal_count,
+                    construction_work,
+                )?;
+                validate_occurrence(topology, definition, node, &path)?;
+                let value = module
+                    .graph
+                    .nodes
+                    .get(node)
+                    .ok_or(StructuralOperationalError::MissingNode { definition, node })?;
+                let local = derive_local_facts(value)?;
+                let occurrence = OperationalOccurrenceKey {
+                    owner_definition: definition,
+                    structural_path: path.clone(),
+                };
+                let (structure, children) =
+                    plan_occurrence(topology, definition, node, value, &local, &occurrence)?;
+                let child_count = children.len();
+                tasks.push(OperationalBuildTask::Finish {
+                    pending: PendingOperationalOccurrence {
+                        occurrence,
+                        node,
+                        local,
+                        structure,
+                    },
+                    child_count,
+                });
+                let child_depth = depth.checked_add(1).ok_or(
+                    StructuralOperationalError::OperationalDepthBudgetExceeded {
+                        actual: usize::MAX,
+                        budget: limits.maximum_depth,
+                    },
+                )?;
+                if child_count > 0 && child_depth > limits.maximum_depth {
+                    return Err(StructuralOperationalError::OperationalDepthBudgetExceeded {
+                        actual: child_depth,
+                        budget: limits.maximum_depth,
+                    });
+                }
+                for child in children.iter().rev() {
+                    tasks.push(OperationalBuildTask::Enter {
+                        node: child.node,
+                        path: extend_path(&path, child.edge),
+                        depth: child_depth,
+                    });
+                }
+            }
+            OperationalBuildTask::Finish {
+                pending,
+                child_count,
+            } => {
+                if completed.len() < child_count {
+                    return Err(StructuralOperationalError::MalformedBranchOccurrence {
+                        node: pending.node,
+                    });
+                }
+                let children = completed.split_off(completed.len() - child_count);
+                let structure =
+                    finish_occurrence_structure(pending.node, pending.structure, children)?;
+                completed.push(OperationalOccurrenceExpr {
+                    occurrence: pending.occurrence,
+                    node: pending.node,
+                    local: pending.local,
+                    structure,
+                });
+            }
+        }
     }
-    validate_occurrence(topology, definition, node, &path)?;
-    let value = module
-        .graph
-        .nodes
-        .get(node)
-        .ok_or(StructuralOperationalError::MissingNode { definition, node })?;
-    let local = EffectAudit::local_facts(value)?;
-    let occurrence = OperationalOccurrenceKey {
-        owner_definition: definition,
-        structural_path: path.clone(),
-    };
-    let child = |child_node: MonoCatId,
-                 child_index: u16,
-                 count: &mut usize|
-     -> Result<OperationalOccurrenceExpr, StructuralOperationalError> {
-        build_occurrence(
-            module,
-            topology,
-            definition,
-            child_node,
-            extend_path(&path, child_index),
-            budget,
-            count,
-        )
-    };
+    if completed.len() != 1 {
+        return Err(StructuralOperationalError::MalformedBranchOccurrence { node });
+    }
+    completed
+        .pop()
+        .ok_or(StructuralOperationalError::MalformedBranchOccurrence { node })
+}
 
-    let structure = match value {
+#[allow(clippy::too_many_arguments)]
+fn account_occurrence(
+    depth: usize,
+    path_len: usize,
+    limits: StructuralOperationalLimits,
+    occurrence_count: &mut usize,
+    maximum_depth: &mut usize,
+    path_ordinal_count: &mut usize,
+    construction_work: &mut usize,
+) -> Result<(), StructuralOperationalError> {
+    if depth > limits.maximum_depth {
+        return Err(StructuralOperationalError::OperationalDepthBudgetExceeded {
+            actual: depth,
+            budget: limits.maximum_depth,
+        });
+    }
+    *occurrence_count = occurrence_count.checked_add(1).ok_or(
+        StructuralOperationalError::OperationalOccurrenceBudgetExceeded {
+            budget: limits.maximum_occurrences,
+        },
+    )?;
+    if *occurrence_count > limits.maximum_occurrences {
+        return Err(
+            StructuralOperationalError::OperationalOccurrenceBudgetExceeded {
+                budget: limits.maximum_occurrences,
+            },
+        );
+    }
+    *maximum_depth = (*maximum_depth).max(depth);
+    *path_ordinal_count = path_ordinal_count.checked_add(path_len).ok_or(
+        StructuralOperationalError::OperationalPathOrdinalBudgetExceeded {
+            budget: limits.maximum_path_ordinals,
+        },
+    )?;
+    if *path_ordinal_count > limits.maximum_path_ordinals {
+        return Err(
+            StructuralOperationalError::OperationalPathOrdinalBudgetExceeded {
+                budget: limits.maximum_path_ordinals,
+            },
+        );
+    }
+    *construction_work = construction_work.checked_add(1).ok_or(
+        StructuralOperationalError::OperationalConstructionWorkBudgetExceeded {
+            budget: limits.maximum_construction_work,
+        },
+    )?;
+    if *construction_work > limits.maximum_construction_work {
+        return Err(
+            StructuralOperationalError::OperationalConstructionWorkBudgetExceeded {
+                budget: limits.maximum_construction_work,
+            },
+        );
+    }
+    Ok(())
+}
+
+fn plan_occurrence(
+    topology: &CallableTopology,
+    definition: DefId,
+    node: MonoCatId,
+    value: &MonoCatNode,
+    local: &LocalOperationalFacts,
+    occurrence: &OperationalOccurrenceKey,
+) -> Result<(PendingOperationalStructure, Box<[OperationalChildSpec]>), StructuralOperationalError>
+{
+    let child = |node, edge| OperationalChildSpec { node, edge };
+    let planned: (PendingOperationalStructure, Box<[OperationalChildSpec]>) = match value {
         MonoCatNode::CatIdentity
         | MonoCatNode::CatFst
         | MonoCatNode::CatSnd
@@ -302,16 +564,24 @@ fn build_occurrence(
         | MonoCatNode::CatConstant(_)
         | MonoCatNode::CatCurrentClosure => {
             require_composition(node, local.composition, OperationalComposition::Leaf)?;
-            OperationalStructureExpr::Leaf
+            (PendingOperationalStructure::Leaf, Box::new([]))
         }
         MonoCatNode::CatPrimitive { primitive, .. }
             if matches!(primitive, PrimitiveId::OptionMap | PrimitiveId::VectorMap) =>
         {
-            traversal_structure(topology, definition, node, &occurrence, *primitive, &local)?
+            let OperationalStructureExpr::Traversal(structure) =
+                traversal_structure(topology, definition, node, occurrence, *primitive, local)?
+            else {
+                unreachable!("traversal helper returns traversal structure")
+            };
+            (
+                PendingOperationalStructure::Traversal(structure),
+                Box::new([]),
+            )
         }
         MonoCatNode::CatPrimitive { .. } => {
             require_composition(node, local.composition, OperationalComposition::Leaf)?;
-            OperationalStructureExpr::Leaf
+            (PendingOperationalStructure::Leaf, Box::new([]))
         }
         MonoCatNode::CatCompose { outer, inner } => {
             require_composition(
@@ -319,12 +589,9 @@ fn build_occurrence(
                 local.composition,
                 OperationalComposition::InnerThenOuter,
             )?;
-            OperationalStructureExpr::Seq(
-                [
-                    child(*inner, 1, occurrence_count)?,
-                    child(*outer, 0, occurrence_count)?,
-                ]
-                .into(),
+            (
+                PendingOperationalStructure::Seq,
+                Box::new([child(*inner, 1), child(*outer, 0)]),
             )
         }
         MonoCatNode::CatFanout { left, right } => {
@@ -333,12 +600,9 @@ fn build_occurrence(
                 local.composition,
                 OperationalComposition::LeftThenRight,
             )?;
-            OperationalStructureExpr::Seq(
-                [
-                    child(*left, 0, occurrence_count)?,
-                    child(*right, 1, occurrence_count)?,
-                ]
-                .into(),
+            (
+                PendingOperationalStructure::Seq,
+                Box::new([child(*left, 0), child(*right, 1)]),
             )
         }
         MonoCatNode::CatCase { left, right } => {
@@ -347,21 +611,16 @@ fn build_occurrence(
                 local.composition,
                 OperationalComposition::SelectedBranch,
             )?;
-            let region = region(&occurrence, StructuralRegionKind::Case);
-            OperationalStructureExpr::Choice {
-                region,
-                arms: [
-                    OperationalArm {
-                        identity: OperationalArmIdentity::CaseLeft,
-                        body: Box::new(child(*left, 0, occurrence_count)?),
-                    },
-                    OperationalArm {
-                        identity: OperationalArmIdentity::CaseRight,
-                        body: Box::new(child(*right, 1, occurrence_count)?),
-                    },
-                ]
-                .into(),
-            }
+            (
+                PendingOperationalStructure::Choice {
+                    region: region(occurrence, StructuralRegionKind::Case),
+                    arms: Box::new([
+                        OperationalArmIdentity::CaseLeft,
+                        OperationalArmIdentity::CaseRight,
+                    ]),
+                },
+                Box::new([child(*left, 0), child(*right, 1)]),
+            )
         }
         MonoCatNode::CatSelect {
             cond,
@@ -378,23 +637,20 @@ fn build_occurrence(
                 local.composition,
                 OperationalComposition::ConditionThenSelectedBranch,
             )?;
-            let condition = child(*cond, 0, occurrence_count)?;
-            let region = region(&occurrence, StructuralRegionKind::Decision);
-            OperationalStructureExpr::ConditionThenChoice {
-                condition: Box::new(condition),
-                region,
-                arms: [
-                    OperationalArm {
-                        identity: OperationalArmIdentity::DecisionTrue,
-                        body: Box::new(child(*then_branch, 1, occurrence_count)?),
-                    },
-                    OperationalArm {
-                        identity: OperationalArmIdentity::DecisionFalse,
-                        body: Box::new(child(*else_branch, 2, occurrence_count)?),
-                    },
-                ]
-                .into(),
-            }
+            (
+                PendingOperationalStructure::ConditionThenChoice {
+                    region: region(occurrence, StructuralRegionKind::Decision),
+                    arms: Box::new([
+                        OperationalArmIdentity::DecisionTrue,
+                        OperationalArmIdentity::DecisionFalse,
+                    ]),
+                },
+                Box::new([
+                    child(*cond, 0),
+                    child(*then_branch, 1),
+                    child(*else_branch, 2),
+                ]),
+            )
         }
         MonoCatNode::CatEvidenceOperation { .. } => unreachable!("EA-1 rejects static evidence"),
         MonoCatNode::CatCurry { .. } | MonoCatNode::CatUncurry { .. } => {
@@ -403,7 +659,7 @@ fn build_occurrence(
                 local.composition,
                 OperationalComposition::CallableConstruction,
             )?;
-            OperationalStructureExpr::Leaf
+            (PendingOperationalStructure::Leaf, Box::new([]))
         }
         MonoCatNode::CatFix { .. } => {
             require_composition(
@@ -411,7 +667,7 @@ fn build_occurrence(
                 local.composition,
                 OperationalComposition::RecursiveCallableConstruction,
             )?;
-            OperationalStructureExpr::Leaf
+            (PendingOperationalStructure::Leaf, Box::new([]))
         }
         MonoCatNode::CatEval { closure, arguments } => {
             require_composition(
@@ -419,16 +675,18 @@ fn build_occurrence(
                 local.composition,
                 OperationalComposition::EvaluateClosureAndArgumentsThenIndirectCall,
             )?;
-            let mut evaluated = vec![child(*closure, 0, occurrence_count)?];
+            let mut children = vec![child(*closure, 0)];
             for (index, argument) in arguments.iter().enumerate() {
-                let child_index = u16::try_from(index + 1)
+                let edge = u16::try_from(index + 1)
                     .map_err(|_| StructuralOperationalError::MalformedBranchOccurrence { node })?;
-                evaluated.push(child(*argument, child_index, occurrence_count)?);
+                children.push(child(*argument, edge));
             }
-            OperationalStructureExpr::EvaluateThenCall {
-                evaluated: evaluated.into_boxed_slice(),
-                call: symbolic_call(topology, definition, node, &occurrence)?,
-            }
+            (
+                PendingOperationalStructure::EvaluateThenCall {
+                    call: symbolic_call(topology, definition, node, occurrence)?,
+                },
+                children.into_boxed_slice(),
+            )
         }
         MonoCatNode::CatApplyStatic { args, .. } => {
             require_composition(
@@ -436,17 +694,21 @@ fn build_occurrence(
                 local.composition,
                 OperationalComposition::EvaluateArgumentsThenDirectCall,
             )?;
-            OperationalStructureExpr::EvaluateThenCall {
-                evaluated: Box::new([child(*args, 0, occurrence_count)?]),
-                call: symbolic_call(topology, definition, node, &occurrence)?,
-            }
+            (
+                PendingOperationalStructure::EvaluateThenCall {
+                    call: symbolic_call(topology, definition, node, occurrence)?,
+                },
+                Box::new([child(*args, 0)]),
+            )
         }
         MonoCatNode::CatTailRec { .. } => {
             require_composition(node, local.composition, OperationalComposition::TailCall)?;
-            OperationalStructureExpr::EvaluateThenCall {
-                evaluated: Box::new([]),
-                call: symbolic_call(topology, definition, node, &occurrence)?,
-            }
+            (
+                PendingOperationalStructure::EvaluateThenCall {
+                    call: symbolic_call(topology, definition, node, occurrence)?,
+                },
+                Box::new([]),
+            )
         }
         MonoCatNode::CatIterate {
             step,
@@ -464,11 +726,13 @@ fn build_occurrence(
             {
                 return Err(StructuralOperationalError::IterationOccurrenceMismatch { node });
             }
-            OperationalStructureExpr::Iterate {
-                occurrence: occurrence.clone(),
-                iteration,
-                step: Box::new(child(*step, 0, occurrence_count)?),
-            }
+            (
+                PendingOperationalStructure::Iterate {
+                    occurrence: occurrence.clone(),
+                    iteration,
+                },
+                Box::new([child(*step, 0)]),
+            )
         }
         MonoCatNode::CatCaptureAccess { env, .. } => {
             require_composition(
@@ -476,7 +740,7 @@ fn build_occurrence(
                 local.composition,
                 OperationalComposition::TransparentChild,
             )?;
-            OperationalStructureExpr::Seq([child(*env, 0, occurrence_count)?].into())
+            (PendingOperationalStructure::Seq, Box::new([child(*env, 0)]))
         }
         MonoCatNode::Metadata { target, .. } => {
             require_composition(
@@ -484,7 +748,10 @@ fn build_occurrence(
                 local.composition,
                 OperationalComposition::TransparentChild,
             )?;
-            OperationalStructureExpr::Seq([child(*target, 0, occurrence_count)?].into())
+            (
+                PendingOperationalStructure::Seq,
+                Box::new([child(*target, 0)]),
+            )
         }
         MonoCatNode::Drop { value, cascade } | MonoCatNode::RcInc { value, cascade } => {
             require_composition(
@@ -492,20 +759,112 @@ fn build_occurrence(
                 local.composition,
                 OperationalComposition::OwnershipBookkeeping,
             )?;
-            let mut evaluated = vec![child(*value, 0, occurrence_count)?];
+            let mut children = vec![child(*value, 0)];
             if let Some(cascade) = cascade {
-                evaluated.push(child(*cascade, 1, occurrence_count)?);
+                children.push(child(*cascade, 1));
             }
-            OperationalStructureExpr::Seq(evaluated.into_boxed_slice())
+            (
+                PendingOperationalStructure::Seq,
+                children.into_boxed_slice(),
+            )
         }
     };
+    Ok(planned)
+}
 
-    Ok(OperationalOccurrenceExpr {
-        occurrence,
-        node,
-        local,
-        structure,
+fn finish_occurrence_structure(
+    node: MonoCatId,
+    pending: PendingOperationalStructure,
+    children: Vec<OperationalOccurrenceExpr>,
+) -> Result<OperationalStructureExpr, StructuralOperationalError> {
+    Ok(match pending {
+        PendingOperationalStructure::Leaf => {
+            if !children.is_empty() {
+                return Err(StructuralOperationalError::MalformedBranchOccurrence { node });
+            }
+            OperationalStructureExpr::Leaf
+        }
+        PendingOperationalStructure::Seq => {
+            OperationalStructureExpr::Seq(children.into_boxed_slice())
+        }
+        PendingOperationalStructure::Choice { region, arms } => {
+            if arms.len() != children.len() {
+                return Err(StructuralOperationalError::MalformedBranchOccurrence { node });
+            }
+            OperationalStructureExpr::Choice {
+                region,
+                arms: arms
+                    .into_vec()
+                    .into_iter()
+                    .zip(children)
+                    .map(|(identity, body)| OperationalArm {
+                        identity,
+                        body: Box::new(body),
+                    })
+                    .collect(),
+            }
+        }
+        PendingOperationalStructure::ConditionThenChoice { region, arms } => {
+            let mut children = children.into_iter();
+            let condition = children
+                .next()
+                .ok_or(StructuralOperationalError::MalformedBranchOccurrence { node })?;
+            let bodies = children.collect::<Vec<_>>();
+            if arms.len() != bodies.len() {
+                return Err(StructuralOperationalError::MalformedBranchOccurrence { node });
+            }
+            OperationalStructureExpr::ConditionThenChoice {
+                condition: Box::new(condition),
+                region,
+                arms: arms
+                    .into_vec()
+                    .into_iter()
+                    .zip(bodies)
+                    .map(|(identity, body)| OperationalArm {
+                        identity,
+                        body: Box::new(body),
+                    })
+                    .collect(),
+            }
+        }
+        PendingOperationalStructure::EvaluateThenCall { call } => {
+            OperationalStructureExpr::EvaluateThenCall {
+                evaluated: children.into_boxed_slice(),
+                call,
+            }
+        }
+        PendingOperationalStructure::Traversal(structure) => {
+            if !children.is_empty() {
+                return Err(StructuralOperationalError::MalformedBranchOccurrence { node });
+            }
+            OperationalStructureExpr::Traversal(structure)
+        }
+        PendingOperationalStructure::Iterate {
+            occurrence,
+            iteration,
+        } => {
+            let mut children = children.into_iter();
+            let Some(step) = children.next() else {
+                return Err(StructuralOperationalError::MalformedBranchOccurrence { node });
+            };
+            if children.next().is_some() {
+                return Err(StructuralOperationalError::MalformedBranchOccurrence { node });
+            }
+            OperationalStructureExpr::Iterate {
+                occurrence,
+                iteration,
+                step: Box::new(step),
+            }
+        }
     })
+}
+
+#[cfg(test)]
+pub(crate) fn build_structural_program_for_test(
+    module: &MonoCatModule,
+    topology: &CallableTopology,
+) -> Result<StructuralOperationalProgram, StructuralOperationalError> {
+    build_structural_program(module, topology, MAX_OPERATIONAL_OCCURRENCES)
 }
 
 fn validate_occurrence(

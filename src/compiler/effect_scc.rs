@@ -1102,6 +1102,22 @@ pub(crate) fn reverse_resolution_order_for_test(authority: &mut CanonicalSccOper
 }
 
 #[cfg(test)]
+pub(crate) fn tamper_source_topology_bytes_for_test(
+    authority: &mut CanonicalSccOperationalAuthorityV2,
+) {
+    let mut bytes = authority.source_topology.canonical_bytes.to_vec();
+    bytes.push(0xEA);
+    authority.source_topology.canonical_bytes = bytes.into_boxed_slice();
+}
+
+#[cfg(test)]
+pub(crate) fn tamper_source_topology_fingerprint_for_test(
+    authority: &mut CanonicalSccOperationalAuthorityV2,
+) {
+    authority.source_topology.fingerprint.0[0] ^= 1;
+}
+
+#[cfg(test)]
 pub(crate) fn tamper_first_member_identity_for_test(
     authority: &mut CanonicalSccOperationalAuthority,
     scc: OperationalSccId,

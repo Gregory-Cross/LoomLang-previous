@@ -9,11 +9,22 @@ use crate::compiler::effect_audit::{
     OperationalSummary, OrderedFailureExpr, RecoverableFailureIdentity, ResourceObservation,
     ResourceObservationExpr, SemanticEffectExpr, SemanticEffectIdentity, Totality,
 };
+use crate::compiler::effect_scc::{
+    CanonicalCallEdgeKind, CanonicalSccOperationalAuthorityV2, CanonicalTraversalKind,
+    OpenDependencyKind, OperationalSccAuthorityError, OperationalSccAuthorityLimits,
+    OperationalSccId,
+};
+use crate::compiler::effect_structure::{
+    OperationalOccurrenceKey, OperationalStructureExpr, StructuralEffectAudit,
+    StructuralOperationalError, StructuralOperationalLimits, StructuralOperationalProgram,
+    TraversalStructure,
+};
 use crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram;
 use crate::pcg::callable_topology::{
-    CallableTopology, CallableTopologyFingerprint, CanonicalCallableProtocolIdentity,
+    CallableCandidateKnowledge, CallableIteration, CallableTopology, CallableTopologyFingerprint,
+    CallableTraversalInvocation, CanonicalCallableProtocolIdentity, CanonicalDefinitionIdentity,
 };
-use crate::pcg::ids::CallableEntrySignatureId;
+use crate::pcg::ids::{CallableEntrySignatureId, CallableIterationId, MonoCatId};
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::primitive::PrimitiveId;
 use cranelift_entity::EntityRef;
@@ -103,6 +114,35 @@ pub(crate) struct EffectAuditPreparationBudgets {
     pub max_imported_bytes: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Ea3pControlPreparationBudgets {
+    pub structural: StructuralOperationalLimits,
+    pub scc: OperationalSccAuthorityLimits,
+    pub max_control_inventory_entries: usize,
+    pub max_inventory_path_ordinals: usize,
+    pub max_traversal_relation_work: usize,
+    pub max_iteration_relation_work: usize,
+    pub max_candidate_arm_relation_work: usize,
+    pub max_scc_witness_bytes: usize,
+    pub max_aggregate_preparation_work: usize,
+}
+
+impl Default for Ea3pControlPreparationBudgets {
+    fn default() -> Self {
+        Self {
+            structural: StructuralOperationalLimits::default(),
+            scc: OperationalSccAuthorityLimits::default(),
+            max_control_inventory_entries: 65_536,
+            max_inventory_path_ordinals: 4 * 65_536,
+            max_traversal_relation_work: 262_144,
+            max_iteration_relation_work: 262_144,
+            max_candidate_arm_relation_work: 262_144,
+            max_scc_witness_bytes: 64 * 1024 * 1024,
+            max_aggregate_preparation_work: 1_048_576,
+        }
+    }
+}
+
 impl Default for EffectAuditPreparationBudgets {
     fn default() -> Self {
         Self {
@@ -126,6 +166,107 @@ pub(crate) struct EffectAuditPreparationSession {
     staged_records: Vec<TopologyBoundOperationalBoundRecord>,
     failed_explicit_attempts: BTreeSet<u32>,
     sealed: Option<SealedTopologyBoundOperationalContracts>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Ea2OccurrenceRef {
+    occurrence: OperationalOccurrenceKey,
+    node: MonoCatId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PreparedTraversalKind {
+    OptionMap,
+    VectorMap,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PreparedTraversalArmResolution {
+    Internal {
+        edge_ordinal: u32,
+        target_scc: OperationalSccId,
+        target_member: u32,
+    },
+    External {
+        edge_ordinal: u32,
+        target_scc: OperationalSccId,
+        target: CanonicalDefinitionIdentity,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PreparedTraversalArm {
+    ordinal: u32,
+    candidate: CanonicalDefinitionIdentity,
+    resolution: PreparedTraversalArmResolution,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PreparedTraversalDisposition {
+    Closed(Box<[PreparedTraversalArm]>),
+    Open { dependency_ordinal: u32 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PreparedTraversalOccurrence {
+    occurrence: Ea2OccurrenceRef,
+    traversal_site_ordinal: u32,
+    kind: PreparedTraversalKind,
+    callback_component_path: Box<[u16]>,
+    protocol: TopologyBoundProtocolRef,
+    source_scc: OperationalSccId,
+    source_member: u32,
+    disposition: PreparedTraversalDisposition,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PreparedIterationOccurrence {
+    occurrence: Ea2OccurrenceRef,
+    iteration: CallableIterationId,
+    step: Ea2OccurrenceRef,
+    relative_step_path: Box<[u16]>,
+    capture_components: u16,
+}
+
+#[derive(Debug)]
+struct CompleteControlInventory {
+    traversals: Box<[PreparedTraversalOccurrence]>,
+    iterations: Box<[PreparedIterationOccurrence]>,
+    retained_path_ordinals: usize,
+}
+
+#[derive(Debug)]
+struct Ea3pStructuralAuthority {
+    program: StructuralOperationalProgram,
+    ea1: SealedEa1LocalOperationalSemanticsAuthority,
+    source_topology_bytes: Box<[u8]>,
+    source_topology_fingerprint: CallableTopologyFingerprint,
+}
+
+#[derive(Debug)]
+struct Ea3pPreparedCommon {
+    source: CallableMaterializedMonoCatProgram,
+    structural: Ea3pStructuralAuthority,
+    scc: CanonicalSccOperationalAuthorityV2,
+    bounds: SealedTopologyBoundOperationalContracts,
+}
+
+#[derive(Debug)]
+pub(crate) struct Ea3pControlFreePrepared {
+    common: Ea3pPreparedCommon,
+    empty_inventory: CompleteControlInventory,
+}
+
+#[derive(Debug)]
+pub(crate) struct Ea3dPreparedOperationalProgram {
+    common: Ea3pPreparedCommon,
+    inventory: CompleteControlInventory,
+}
+
+#[derive(Debug)]
+pub(crate) enum Ea3pPreparedControlRoute {
+    ControlFree(Ea3pControlFreePrepared),
+    RequiresControl(Ea3dPreparedOperationalProgram),
 }
 
 pub(crate) struct TopologyBoundOperationalBoundsBuilder<'session> {
@@ -241,6 +382,59 @@ pub(crate) enum EffectPreparationError {
     SealedBoundsDigestCollision,
     #[error("imported sealed-bound authority does not match this preparation session")]
     ImportedAuthorityMismatch,
+    #[error(transparent)]
+    StructuralOperational(#[from] StructuralOperationalError),
+    #[error(transparent)]
+    CanonicalSccOperational(#[from] OperationalSccAuthorityError),
+    #[error("EA-3P preparation requires a sealed topology-bound bounds snapshot")]
+    BoundsSnapshotMissing,
+    #[error("EA-3B V2 source witness exceeds byte budget {limit}")]
+    SccWitnessByteBudgetExceeded { limit: usize },
+    #[error("EA-3P control inventory exceeds entry budget {limit}")]
+    ControlInventoryBudgetExceeded { limit: usize },
+    #[error("EA-3P retained control paths exceed ordinal budget {limit}")]
+    ControlPathOrdinalBudgetExceeded { limit: usize },
+    #[error("EA-3P traversal relation exceeds work budget {limit}")]
+    TraversalRelationWorkBudgetExceeded { limit: usize },
+    #[error("EA-3P Iterate relation exceeds work budget {limit}")]
+    IterationRelationWorkBudgetExceeded { limit: usize },
+    #[error("EA-3P candidate-arm relation exceeds work budget {limit}")]
+    CandidateArmRelationWorkBudgetExceeded { limit: usize },
+    #[error("EA-3P aggregate preparation exceeds work budget {limit}")]
+    AggregatePreparationWorkBudgetExceeded { limit: usize },
+    #[error("control inventory contains a duplicate occurrence")]
+    DuplicateControlOccurrence,
+    #[error("EA-2 traversal occurrences and W1-CM traversal authority disagree")]
+    TraversalOccurrenceSetMismatch,
+    #[error("EA-2 traversal occurrence has no exact W1-CM traversal record")]
+    MissingTraversalRelation,
+    #[error("EA-2 traversal occurrence disagrees with W1-CM node, kind, path, or protocol")]
+    TraversalAuthorityMismatch,
+    #[error("EA-3B traversal-arm authority is incomplete, overlapping, or mismatched")]
+    TraversalArmRelationMismatch,
+    #[error("EA-3B open traversal dependency is missing, duplicated, or mismatched")]
+    OpenTraversalRelationMismatch,
+    #[error("EA-2 Iterate occurrences and W1-CM iteration authority disagree")]
+    IterationOccurrenceSetMismatch,
+    #[error("EA-2 Iterate occurrence has no exact W1-CM iteration site")]
+    MissingIterationRelation,
+    #[error("EA-2 Iterate nesting, step, or capture authority is mismatched")]
+    IterationAuthorityMismatch,
+    #[error("EA-3P stage failure injected after {0:?}")]
+    InjectedControlPreparationFailure(Ea3pControlPreparationStage),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ea3pControlPreparationStage {
+    BoundsFinalization,
+    Ea2Construction,
+    Ea3bConstruction,
+    TopologyWitnessComparison,
+    CompleteControlScan,
+    TraversalRelationValidation,
+    IterationRelationValidation,
+    ControlFreeSealing,
+    ControlBearingSealing,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -690,6 +884,862 @@ impl EffectAuditPreparationSession {
         }
         Ok(())
     }
+
+    pub(crate) fn prepare_control_route(
+        self,
+        budgets: Ea3pControlPreparationBudgets,
+    ) -> Result<Ea3pPreparedControlRoute, EffectPreparationError> {
+        self.prepare_control_route_internal(budgets, None)
+    }
+
+    fn prepare_control_route_internal(
+        mut self,
+        budgets: Ea3pControlPreparationBudgets,
+        injected_failure: Option<Ea3pControlPreparationStage>,
+    ) -> Result<Ea3pPreparedControlRoute, EffectPreparationError> {
+        if self.sealed.is_none() {
+            self.seal_bounds()?;
+        }
+        fail_after(
+            injected_failure,
+            Ea3pControlPreparationStage::BoundsFinalization,
+        )?;
+
+        let structural_program = StructuralEffectAudit::build_with_authority(
+            &self.source,
+            &self.ea1,
+            budgets.structural,
+        )?;
+        fail_after(
+            injected_failure,
+            Ea3pControlPreparationStage::Ea2Construction,
+        )?;
+
+        let scc = CanonicalSccOperationalAuthorityV2::build_with_limits(&self.source, budgets.scc)?;
+        fail_after(
+            injected_failure,
+            Ea3pControlPreparationStage::Ea3bConstruction,
+        )?;
+        if scc.source_topology_bytes().len() > budgets.max_scc_witness_bytes {
+            return Err(EffectPreparationError::SccWitnessByteBudgetExceeded {
+                limit: budgets.max_scc_witness_bytes,
+            });
+        }
+        scc.validate_source(&self.source)?;
+        scc.validate_against(&self.source)?;
+        if scc.source_topology_bytes() != self.source.callable_topology().canonical_bytes()
+            || scc.source_topology_fingerprint() != self.source.callable_topology().fingerprint()
+        {
+            return Err(EffectPreparationError::TopologyAuthorityMismatch);
+        }
+        fail_after(
+            injected_failure,
+            Ea3pControlPreparationStage::TopologyWitnessComparison,
+        )?;
+
+        let raw = scan_control_occurrences(&self.source, &structural_program, budgets)?;
+        fail_after(
+            injected_failure,
+            Ea3pControlPreparationStage::CompleteControlScan,
+        )?;
+        let inventory = build_and_validate_control_inventory(
+            &self.source,
+            &structural_program,
+            &scc,
+            raw,
+            budgets,
+            injected_failure,
+        )?;
+
+        let bounds = self
+            .sealed
+            .take()
+            .ok_or(EffectPreparationError::BoundsSnapshotMissing)?;
+        let structural = Ea3pStructuralAuthority {
+            program: structural_program,
+            ea1: self.ea1,
+            source_topology_bytes: self.source.callable_topology().canonical_bytes().into(),
+            source_topology_fingerprint: self.source.callable_topology().fingerprint(),
+        };
+        let common = Ea3pPreparedCommon {
+            source: self.source,
+            structural,
+            scc,
+            bounds,
+        };
+        if common.structural.source_topology_bytes.as_ref()
+            != common.source.callable_topology().canonical_bytes()
+            || common.structural.source_topology_fingerprint
+                != common.source.callable_topology().fingerprint()
+        {
+            return Err(EffectPreparationError::TopologyAuthorityMismatch);
+        }
+        if inventory.retained_path_ordinals > budgets.max_inventory_path_ordinals {
+            return Err(EffectPreparationError::ControlPathOrdinalBudgetExceeded {
+                limit: budgets.max_inventory_path_ordinals,
+            });
+        }
+        if inventory.traversals.is_empty() && inventory.iterations.is_empty() {
+            fail_after(
+                injected_failure,
+                Ea3pControlPreparationStage::ControlFreeSealing,
+            )?;
+            Ok(Ea3pPreparedControlRoute::ControlFree(
+                Ea3pControlFreePrepared {
+                    common,
+                    empty_inventory: inventory,
+                },
+            ))
+        } else {
+            fail_after(
+                injected_failure,
+                Ea3pControlPreparationStage::ControlBearingSealing,
+            )?;
+            Ok(Ea3pPreparedControlRoute::RequiresControl(
+                Ea3dPreparedOperationalProgram { common, inventory },
+            ))
+        }
+    }
+
+    #[cfg(test)]
+    fn prepare_control_route_with_failure_for_test(
+        self,
+        budgets: Ea3pControlPreparationBudgets,
+        stage: Ea3pControlPreparationStage,
+    ) -> Result<Ea3pPreparedControlRoute, EffectPreparationError> {
+        self.prepare_control_route_internal(budgets, Some(stage))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RawTraversalOccurrence {
+    occurrence: Ea2OccurrenceRef,
+    kind: PreparedTraversalKind,
+    protocol: CallableEntrySignatureId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RawIterationOccurrence {
+    occurrence: Ea2OccurrenceRef,
+    iteration: CallableIterationId,
+    step: Ea2OccurrenceRef,
+}
+
+#[derive(Debug)]
+struct RawControlInventory {
+    traversals: Vec<RawTraversalOccurrence>,
+    iterations: Vec<RawIterationOccurrence>,
+}
+
+fn scan_control_occurrences(
+    source: &CallableMaterializedMonoCatProgram,
+    structural: &StructuralOperationalProgram,
+    budgets: Ea3pControlPreparationBudgets,
+) -> Result<RawControlInventory, EffectPreparationError> {
+    let mut traversals = Vec::new();
+    let mut iterations = Vec::new();
+    let mut aggregate_work = structural
+        .construction_work()
+        .checked_add(structural.path_ordinal_count())
+        .ok_or(
+            EffectPreparationError::AggregatePreparationWorkBudgetExceeded {
+                limit: budgets.max_aggregate_preparation_work,
+            },
+        )?;
+    if aggregate_work > budgets.max_aggregate_preparation_work {
+        return Err(
+            EffectPreparationError::AggregatePreparationWorkBudgetExceeded {
+                limit: budgets.max_aggregate_preparation_work,
+            },
+        );
+    }
+
+    for definition in source.module().definitions.keys() {
+        let root = structural
+            .definition(definition)
+            .ok_or(StructuralOperationalError::MissingDefinition(definition))?;
+        let mut stack = vec![root];
+        while let Some(occurrence) = stack.pop() {
+            aggregate_work =
+                checked_work(aggregate_work, 1, budgets.max_aggregate_preparation_work)?;
+            let reference = Ea2OccurrenceRef {
+                occurrence: occurrence.occurrence.clone(),
+                node: occurrence.node,
+            };
+            match &occurrence.structure {
+                OperationalStructureExpr::Leaf => {}
+                OperationalStructureExpr::Seq(children) => {
+                    stack.extend(children.iter().rev());
+                }
+                OperationalStructureExpr::Choice { arms, .. } => {
+                    stack.extend(arms.iter().rev().map(|arm| arm.body.as_ref()));
+                }
+                OperationalStructureExpr::ConditionThenChoice {
+                    condition, arms, ..
+                } => {
+                    stack.extend(arms.iter().rev().map(|arm| arm.body.as_ref()));
+                    stack.push(condition);
+                }
+                OperationalStructureExpr::EvaluateThenCall { evaluated, .. } => {
+                    stack.extend(evaluated.iter().rev());
+                }
+                OperationalStructureExpr::Traversal(structure) => {
+                    let (kind, protocol) = match structure {
+                        TraversalStructure::OptionMap { callback, .. } => {
+                            (PreparedTraversalKind::OptionMap, callback.callable_protocol)
+                        }
+                        TraversalStructure::VectorMap { callback, .. } => {
+                            (PreparedTraversalKind::VectorMap, callback.callable_protocol)
+                        }
+                    };
+                    traversals.push(RawTraversalOccurrence {
+                        occurrence: reference,
+                        kind,
+                        protocol,
+                    });
+                }
+                OperationalStructureExpr::Iterate {
+                    iteration, step, ..
+                } => {
+                    iterations.push(RawIterationOccurrence {
+                        occurrence: reference,
+                        iteration: *iteration,
+                        step: Ea2OccurrenceRef {
+                            occurrence: step.occurrence.clone(),
+                            node: step.node,
+                        },
+                    });
+                    stack.push(step);
+                }
+            }
+            let entries = traversals.len().checked_add(iterations.len()).ok_or(
+                EffectPreparationError::ControlInventoryBudgetExceeded {
+                    limit: budgets.max_control_inventory_entries,
+                },
+            )?;
+            if entries > budgets.max_control_inventory_entries {
+                return Err(EffectPreparationError::ControlInventoryBudgetExceeded {
+                    limit: budgets.max_control_inventory_entries,
+                });
+            }
+        }
+    }
+    traversals.sort_by(|left, right| left.occurrence.cmp(&right.occurrence));
+    iterations.sort_by(|left, right| left.occurrence.cmp(&right.occurrence));
+    if traversals
+        .windows(2)
+        .any(|pair| pair[0].occurrence == pair[1].occurrence)
+        || iterations
+            .windows(2)
+            .any(|pair| pair[0].occurrence == pair[1].occurrence)
+    {
+        return Err(EffectPreparationError::DuplicateControlOccurrence);
+    }
+    Ok(RawControlInventory {
+        traversals,
+        iterations,
+    })
+}
+
+fn build_and_validate_control_inventory(
+    source: &CallableMaterializedMonoCatProgram,
+    structural: &StructuralOperationalProgram,
+    scc: &CanonicalSccOperationalAuthorityV2,
+    raw: RawControlInventory,
+    budgets: Ea3pControlPreparationBudgets,
+    injected_failure: Option<Ea3pControlPreparationStage>,
+) -> Result<CompleteControlInventory, EffectPreparationError> {
+    let topology = source.callable_topology();
+    let raw_traversal_keys = raw
+        .traversals
+        .iter()
+        .map(|entry| entry.occurrence.clone())
+        .collect::<BTreeSet<_>>();
+    let w1_traversal_keys = topology
+        .traversal_invocations()
+        .iter()
+        .map(|entry| Ea2OccurrenceRef {
+            occurrence: OperationalOccurrenceKey {
+                owner_definition: entry.owner_definition,
+                structural_path: entry.structural_occurrence.clone(),
+            },
+            node: entry.primitive_node,
+        })
+        .collect::<BTreeSet<_>>();
+    if raw_traversal_keys != w1_traversal_keys
+        || raw_traversal_keys.len() != raw.traversals.len()
+        || w1_traversal_keys.len() != topology.traversal_invocations().len()
+    {
+        return Err(EffectPreparationError::TraversalOccurrenceSetMismatch);
+    }
+
+    let mut traversal_work = 0usize;
+    let mut arm_work = 0usize;
+    let mut retained_path_ordinals = 0usize;
+    let mut traversals = Vec::with_capacity(raw.traversals.len());
+    for raw_entry in &raw.traversals {
+        traversal_work = checked_traversal_work(traversal_work, 1, budgets)?;
+        let matches = topology
+            .traversal_invocations()
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                entry.owner_definition == raw_entry.occurrence.occurrence.owner_definition
+                    && entry.primitive_node == raw_entry.occurrence.node
+                    && entry.structural_occurrence
+                        == raw_entry.occurrence.occurrence.structural_path
+            })
+            .collect::<Vec<_>>();
+        let [(site_ordinal, w1)] = matches.as_slice() else {
+            return Err(EffectPreparationError::MissingTraversalRelation);
+        };
+        let expected_kind = prepared_traversal_kind(w1)?;
+        if expected_kind != raw_entry.kind || w1.callable_protocol != raw_entry.protocol {
+            return Err(EffectPreparationError::TraversalAuthorityMismatch);
+        }
+        let canonical_protocol = topology
+            .canonical_protocol_identity(w1.callable_protocol)
+            .ok_or(EffectPreparationError::MissingCanonicalProtocol(
+                w1.callable_protocol.index() as u32,
+            ))?;
+        let protocol = bind_protocol(topology, w1.callable_protocol, canonical_protocol)?;
+        let source_scc = scc
+            .for_definition(w1.owner_definition)
+            .ok_or(EffectPreparationError::TraversalArmRelationMismatch)?;
+        let source_record = scc
+            .record(source_scc)
+            .ok_or(EffectPreparationError::TraversalArmRelationMismatch)?;
+        let source_identity = topology
+            .canonical_definition_identity(w1.owner_definition)
+            .ok_or(EffectPreparationError::TraversalArmRelationMismatch)?;
+        let source_member = source_record
+            .members
+            .iter()
+            .find(|member| &member.definition == source_identity)
+            .map(|member| member.ordinal)
+            .ok_or(EffectPreparationError::TraversalArmRelationMismatch)?;
+        let disposition = prepare_traversal_disposition(
+            source,
+            scc,
+            source_scc,
+            source_member,
+            w1,
+            &mut traversal_work,
+            &mut arm_work,
+            budgets,
+        )?;
+        retained_path_ordinals = checked_path_ordinals(
+            retained_path_ordinals,
+            raw_entry
+                .occurrence
+                .occurrence
+                .structural_path
+                .len()
+                .checked_add(w1.callback_component_path.len())
+                .ok_or(EffectPreparationError::ControlPathOrdinalBudgetExceeded {
+                    limit: budgets.max_inventory_path_ordinals,
+                })?,
+            budgets,
+        )?;
+        traversals.push(PreparedTraversalOccurrence {
+            occurrence: raw_entry.occurrence.clone(),
+            traversal_site_ordinal: u32::try_from(*site_ordinal).map_err(|_| {
+                EffectPreparationError::ControlInventoryBudgetExceeded {
+                    limit: budgets.max_control_inventory_entries,
+                }
+            })?,
+            kind: expected_kind,
+            callback_component_path: w1.callback_component_path.clone(),
+            protocol,
+            source_scc,
+            source_member,
+            disposition,
+        });
+    }
+    fail_after(
+        injected_failure,
+        Ea3pControlPreparationStage::TraversalRelationValidation,
+    )?;
+
+    let mut iteration_work = 0usize;
+    let raw_iteration_sites = raw
+        .iterations
+        .iter()
+        .map(|entry| {
+            (
+                entry.occurrence.occurrence.owner_definition,
+                entry.occurrence.node,
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    let w1_iteration_sites = topology
+        .iterations()
+        .values()
+        .map(|entry| (entry.owner_definition, entry.node))
+        .collect::<BTreeSet<_>>();
+    if raw_iteration_sites != w1_iteration_sites {
+        return Err(EffectPreparationError::IterationOccurrenceSetMismatch);
+    }
+    let mut iterations = Vec::with_capacity(raw.iterations.len());
+    for raw_entry in &raw.iterations {
+        iteration_work = checked_iteration_work(iteration_work, 1, budgets)?;
+        let w1_id = topology
+            .iteration_at(
+                raw_entry.occurrence.occurrence.owner_definition,
+                raw_entry.occurrence.node,
+            )
+            .ok_or(EffectPreparationError::MissingIterationRelation)?;
+        if w1_id != raw_entry.iteration {
+            return Err(EffectPreparationError::IterationAuthorityMismatch);
+        }
+        let w1 = topology
+            .iterations()
+            .get(w1_id)
+            .ok_or(EffectPreparationError::MissingIterationRelation)?;
+        validate_iteration_relation(raw_entry, w1)?;
+        let relative = raw_entry
+            .step
+            .occurrence
+            .structural_path
+            .strip_prefix(raw_entry.occurrence.occurrence.structural_path.as_ref())
+            .ok_or(EffectPreparationError::IterationAuthorityMismatch)?;
+        if relative.is_empty() {
+            return Err(EffectPreparationError::IterationAuthorityMismatch);
+        }
+        retained_path_ordinals = checked_path_ordinals(
+            retained_path_ordinals,
+            raw_entry
+                .occurrence
+                .occurrence
+                .structural_path
+                .len()
+                .checked_add(raw_entry.step.occurrence.structural_path.len())
+                .and_then(|value| value.checked_add(relative.len()))
+                .ok_or(EffectPreparationError::ControlPathOrdinalBudgetExceeded {
+                    limit: budgets.max_inventory_path_ordinals,
+                })?,
+            budgets,
+        )?;
+        iterations.push(PreparedIterationOccurrence {
+            occurrence: raw_entry.occurrence.clone(),
+            iteration: w1_id,
+            step: raw_entry.step.clone(),
+            relative_step_path: relative.into(),
+            capture_components: w1.capture_components,
+        });
+    }
+    for (_, w1) in topology.iterations().iter() {
+        iteration_work = checked_iteration_work(iteration_work, 1, budgets)?;
+        if !raw.iterations.iter().any(|entry| {
+            entry.occurrence.occurrence.owner_definition == w1.owner_definition
+                && entry.occurrence.node == w1.node
+        }) {
+            return Err(EffectPreparationError::IterationOccurrenceSetMismatch);
+        }
+    }
+    fail_after(
+        injected_failure,
+        Ea3pControlPreparationStage::IterationRelationValidation,
+    )?;
+
+    // Independent publication check: rescan EA-2 and compare complete expected
+    // occurrence keys in both directions rather than trusting the inventory.
+    let reconstructed = scan_control_occurrences(source, structural, budgets)?;
+    if reconstructed.traversals != raw.traversals
+        || reconstructed.iterations != raw.iterations
+        || traversals
+            .iter()
+            .map(|entry| entry.occurrence.clone())
+            .collect::<BTreeSet<_>>()
+            != raw_traversal_keys
+        || iterations
+            .iter()
+            .map(|entry| entry.occurrence.clone())
+            .collect::<BTreeSet<_>>()
+            != raw
+                .iterations
+                .iter()
+                .map(|entry| entry.occurrence.clone())
+                .collect()
+    {
+        return Err(EffectPreparationError::DuplicateControlOccurrence);
+    }
+
+    let aggregate = checked_work(
+        structural.construction_work(),
+        structural.path_ordinal_count(),
+        budgets.max_aggregate_preparation_work,
+    )?;
+    let aggregate = checked_work(
+        aggregate,
+        structural.occurrence_count(),
+        budgets.max_aggregate_preparation_work,
+    )?;
+    let aggregate = checked_work(
+        aggregate,
+        traversal_work,
+        budgets.max_aggregate_preparation_work,
+    )?;
+    let aggregate = checked_work(
+        aggregate,
+        iteration_work,
+        budgets.max_aggregate_preparation_work,
+    )?;
+    let aggregate = checked_work(aggregate, arm_work, budgets.max_aggregate_preparation_work)?;
+    let aggregate = checked_work(
+        aggregate,
+        retained_path_ordinals,
+        budgets.max_aggregate_preparation_work,
+    )?;
+    let _aggregate = checked_work(
+        aggregate,
+        scc.source_topology_bytes().len(),
+        budgets.max_aggregate_preparation_work,
+    )?;
+
+    Ok(CompleteControlInventory {
+        traversals: traversals.into_boxed_slice(),
+        iterations: iterations.into_boxed_slice(),
+        retained_path_ordinals,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_traversal_disposition(
+    source: &CallableMaterializedMonoCatProgram,
+    scc: &CanonicalSccOperationalAuthorityV2,
+    source_scc: OperationalSccId,
+    source_member: u32,
+    w1: &CallableTraversalInvocation,
+    traversal_work: &mut usize,
+    arm_work: &mut usize,
+    budgets: Ea3pControlPreparationBudgets,
+) -> Result<PreparedTraversalDisposition, EffectPreparationError> {
+    let topology = source.callable_topology();
+    let record = scc
+        .record(source_scc)
+        .ok_or(EffectPreparationError::TraversalArmRelationMismatch)?;
+    let scc_kind = match prepared_traversal_kind(w1)? {
+        PreparedTraversalKind::OptionMap => CanonicalTraversalKind::OptionMap,
+        PreparedTraversalKind::VectorMap => CanonicalTraversalKind::VectorMap,
+    };
+    let invocation_matches = |path: &[u16], callback: &[u16]| {
+        path == w1.structural_occurrence.as_ref() && callback == w1.callback_component_path.as_ref()
+    };
+    let relevant_internal = record
+        .internal_edges
+        .iter()
+        .enumerate()
+        .filter(|(_, edge)| {
+            edge.source_member == source_member
+                && invocation_matches(
+                    &edge.invocation.path,
+                    &edge.invocation.callback_component_path,
+                )
+                && matches!(
+                    edge.edge_kind,
+                    CanonicalCallEdgeKind::ClosedTraversalCandidate { .. }
+                )
+        })
+        .collect::<Vec<_>>();
+    let relevant_external = record
+        .external_dependencies
+        .iter()
+        .enumerate()
+        .filter(|(_, edge)| {
+            edge.source_member == source_member
+                && invocation_matches(
+                    &edge.invocation.path,
+                    &edge.invocation.callback_component_path,
+                )
+                && matches!(
+                    edge.edge_kind,
+                    CanonicalCallEdgeKind::ClosedTraversalCandidate { .. }
+                )
+        })
+        .collect::<Vec<_>>();
+    let relevant_open = record
+        .open_dependencies
+        .iter()
+        .enumerate()
+        .filter(|(_, dependency)| {
+            dependency.source_member == source_member
+                && invocation_matches(
+                    &dependency.invocation.path,
+                    &dependency.invocation.callback_component_path,
+                )
+                && matches!(
+                    dependency.kind,
+                    OpenDependencyKind::OptionTraversalCallback
+                        | OpenDependencyKind::VectorTraversalCallback
+                )
+        })
+        .collect::<Vec<_>>();
+    *traversal_work = checked_traversal_work(
+        *traversal_work,
+        relevant_internal
+            .len()
+            .checked_add(relevant_external.len())
+            .and_then(|value| value.checked_add(relevant_open.len()))
+            .ok_or(
+                EffectPreparationError::TraversalRelationWorkBudgetExceeded {
+                    limit: budgets.max_traversal_relation_work,
+                },
+            )?,
+        budgets,
+    )?;
+
+    match &w1.candidates {
+        CallableCandidateKnowledge::Open => {
+            if !relevant_internal.is_empty()
+                || !relevant_external.is_empty()
+                || relevant_open.len() != 1
+            {
+                return Err(EffectPreparationError::OpenTraversalRelationMismatch);
+            }
+            let (ordinal, dependency) = relevant_open[0];
+            let expected_kind = match scc_kind {
+                CanonicalTraversalKind::OptionMap => OpenDependencyKind::OptionTraversalCallback,
+                CanonicalTraversalKind::VectorMap => OpenDependencyKind::VectorTraversalCallback,
+            };
+            let canonical_protocol = topology
+                .canonical_protocol_identity(w1.callable_protocol)
+                .ok_or(EffectPreparationError::OpenTraversalRelationMismatch)?;
+            if dependency.kind != expected_kind || &dependency.protocol != canonical_protocol {
+                return Err(EffectPreparationError::OpenTraversalRelationMismatch);
+            }
+            Ok(PreparedTraversalDisposition::Open {
+                dependency_ordinal: u32::try_from(ordinal)
+                    .map_err(|_| EffectPreparationError::OpenTraversalRelationMismatch)?,
+            })
+        }
+        CallableCandidateKnowledge::Closed { candidates } => {
+            if !relevant_open.is_empty()
+                || relevant_internal.len() + relevant_external.len() != candidates.len()
+            {
+                return Err(EffectPreparationError::TraversalArmRelationMismatch);
+            }
+            let mut arms = Vec::with_capacity(candidates.len());
+            let mut seen = BTreeSet::new();
+            for (expected_ordinal, candidate) in candidates.iter().enumerate() {
+                *arm_work = checked_arm_work(*arm_work, 1, budgets)?;
+                if candidate.ordinal != expected_ordinal as u32 || !seen.insert(candidate.ordinal) {
+                    return Err(EffectPreparationError::TraversalArmRelationMismatch);
+                }
+                if source
+                    .module()
+                    .callable_signatures
+                    .by_definition
+                    .get(candidate.definition)
+                    .and_then(|entry| *entry)
+                    != Some(w1.callable_protocol)
+                {
+                    return Err(EffectPreparationError::TraversalArmRelationMismatch);
+                }
+                let candidate_identity = topology
+                    .canonical_definition_identity(candidate.definition)
+                    .cloned()
+                    .ok_or(EffectPreparationError::TraversalArmRelationMismatch)?;
+                let target_scc = scc
+                    .for_definition(candidate.definition)
+                    .ok_or(EffectPreparationError::TraversalArmRelationMismatch)?;
+                let target_record = scc
+                    .record(target_scc)
+                    .ok_or(EffectPreparationError::TraversalArmRelationMismatch)?;
+                let target_member = target_record
+                    .members
+                    .iter()
+                    .find(|member| member.definition == candidate_identity)
+                    .map(|member| member.ordinal)
+                    .ok_or(EffectPreparationError::TraversalArmRelationMismatch)?;
+
+                let internal = relevant_internal
+                    .iter()
+                    .filter(|(_, edge)| {
+                        edge.edge_kind
+                            == CanonicalCallEdgeKind::ClosedTraversalCandidate { kind: scc_kind }
+                            && edge.dispatch_arm == Some(candidate.ordinal)
+                            && edge.target_member == target_member
+                    })
+                    .collect::<Vec<_>>();
+                let external = relevant_external
+                    .iter()
+                    .filter(|(_, edge)| {
+                        edge.edge_kind
+                            == CanonicalCallEdgeKind::ClosedTraversalCandidate { kind: scc_kind }
+                            && edge.dispatch_arm == Some(candidate.ordinal)
+                            && edge.target == candidate_identity
+                    })
+                    .collect::<Vec<_>>();
+                let resolution = match (internal.as_slice(), external.as_slice()) {
+                    ([(edge_ordinal, _)], []) if target_scc == source_scc => {
+                        PreparedTraversalArmResolution::Internal {
+                            edge_ordinal: u32::try_from(*edge_ordinal).map_err(|_| {
+                                EffectPreparationError::TraversalArmRelationMismatch
+                            })?,
+                            target_scc,
+                            target_member,
+                        }
+                    }
+                    ([], [(edge_ordinal, _)]) if target_scc != source_scc => {
+                        PreparedTraversalArmResolution::External {
+                            edge_ordinal: u32::try_from(*edge_ordinal).map_err(|_| {
+                                EffectPreparationError::TraversalArmRelationMismatch
+                            })?,
+                            target_scc,
+                            target: candidate_identity.clone(),
+                        }
+                    }
+                    _ => return Err(EffectPreparationError::TraversalArmRelationMismatch),
+                };
+                arms.push(PreparedTraversalArm {
+                    ordinal: candidate.ordinal,
+                    candidate: candidate_identity,
+                    resolution,
+                });
+            }
+            if seen.len() != candidates.len() {
+                return Err(EffectPreparationError::TraversalArmRelationMismatch);
+            }
+            Ok(PreparedTraversalDisposition::Closed(
+                arms.into_boxed_slice(),
+            ))
+        }
+    }
+}
+
+fn validate_iteration_relation(
+    raw: &RawIterationOccurrence,
+    w1: &CallableIteration,
+) -> Result<(), EffectPreparationError> {
+    if w1.owner_definition != raw.occurrence.occurrence.owner_definition
+        || w1.node != raw.occurrence.node
+        || w1.step != raw.step.node
+        || raw.step.occurrence.owner_definition != w1.owner_definition
+        || !raw
+            .step
+            .occurrence
+            .structural_path
+            .starts_with(raw.occurrence.occurrence.structural_path.as_ref())
+    {
+        return Err(EffectPreparationError::IterationAuthorityMismatch);
+    }
+    Ok(())
+}
+
+fn prepared_traversal_kind(
+    invocation: &CallableTraversalInvocation,
+) -> Result<PreparedTraversalKind, EffectPreparationError> {
+    match invocation.primitive {
+        PrimitiveId::OptionMap => Ok(PreparedTraversalKind::OptionMap),
+        PrimitiveId::VectorMap => Ok(PreparedTraversalKind::VectorMap),
+        _ => Err(EffectPreparationError::TraversalAuthorityMismatch),
+    }
+}
+
+fn checked_work(
+    current: usize,
+    added: usize,
+    limit: usize,
+) -> Result<usize, EffectPreparationError> {
+    let next = current
+        .checked_add(added)
+        .ok_or(EffectPreparationError::AggregatePreparationWorkBudgetExceeded { limit })?;
+    if next > limit {
+        return Err(EffectPreparationError::AggregatePreparationWorkBudgetExceeded { limit });
+    }
+    Ok(next)
+}
+
+fn checked_traversal_work(
+    current: usize,
+    added: usize,
+    budgets: Ea3pControlPreparationBudgets,
+) -> Result<usize, EffectPreparationError> {
+    let next = current.checked_add(added).ok_or(
+        EffectPreparationError::TraversalRelationWorkBudgetExceeded {
+            limit: budgets.max_traversal_relation_work,
+        },
+    )?;
+    if next > budgets.max_traversal_relation_work {
+        return Err(
+            EffectPreparationError::TraversalRelationWorkBudgetExceeded {
+                limit: budgets.max_traversal_relation_work,
+            },
+        );
+    }
+    Ok(next)
+}
+
+fn checked_iteration_work(
+    current: usize,
+    added: usize,
+    budgets: Ea3pControlPreparationBudgets,
+) -> Result<usize, EffectPreparationError> {
+    let next = current.checked_add(added).ok_or(
+        EffectPreparationError::IterationRelationWorkBudgetExceeded {
+            limit: budgets.max_iteration_relation_work,
+        },
+    )?;
+    if next > budgets.max_iteration_relation_work {
+        return Err(
+            EffectPreparationError::IterationRelationWorkBudgetExceeded {
+                limit: budgets.max_iteration_relation_work,
+            },
+        );
+    }
+    Ok(next)
+}
+
+fn checked_arm_work(
+    current: usize,
+    added: usize,
+    budgets: Ea3pControlPreparationBudgets,
+) -> Result<usize, EffectPreparationError> {
+    let next = current.checked_add(added).ok_or(
+        EffectPreparationError::CandidateArmRelationWorkBudgetExceeded {
+            limit: budgets.max_candidate_arm_relation_work,
+        },
+    )?;
+    if next > budgets.max_candidate_arm_relation_work {
+        return Err(
+            EffectPreparationError::CandidateArmRelationWorkBudgetExceeded {
+                limit: budgets.max_candidate_arm_relation_work,
+            },
+        );
+    }
+    Ok(next)
+}
+
+fn checked_path_ordinals(
+    current: usize,
+    added: usize,
+    budgets: Ea3pControlPreparationBudgets,
+) -> Result<usize, EffectPreparationError> {
+    let next = current.checked_add(added).ok_or(
+        EffectPreparationError::ControlPathOrdinalBudgetExceeded {
+            limit: budgets.max_inventory_path_ordinals,
+        },
+    )?;
+    if next > budgets.max_inventory_path_ordinals {
+        return Err(EffectPreparationError::ControlPathOrdinalBudgetExceeded {
+            limit: budgets.max_inventory_path_ordinals,
+        });
+    }
+    Ok(next)
+}
+
+fn fail_after(
+    injected: Option<Ea3pControlPreparationStage>,
+    stage: Ea3pControlPreparationStage,
+) -> Result<(), EffectPreparationError> {
+    if injected == Some(stage) {
+        Err(EffectPreparationError::InjectedControlPreparationFailure(
+            stage,
+        ))
+    } else {
+        Ok(())
+    }
 }
 
 impl TopologyBoundOperationalBoundsBuilder<'_> {
@@ -918,6 +1968,17 @@ impl SealedEa1LocalOperationalSemanticsAuthority {
             return Err(EffectPreparationError::ExecutableRuleIdentityDrift);
         }
         Ok(())
+    }
+
+    /// Derives one occurrence's local facts through the same exhaustive
+    /// executable dispatch represented by this sealed authority. Callers must
+    /// validate the complete paired authority before beginning a transaction.
+    pub(crate) fn derive_local_facts(
+        &self,
+        node: &MonoCatNode,
+    ) -> Result<LocalOperationalFacts, crate::compiler::effect_audit::LocalOperationalFactError>
+    {
+        EffectAudit::local_facts(node)
     }
 }
 
@@ -1443,7 +2504,10 @@ mod tests {
         EvidenceErasedMonoCatProgram, MonomorphizedMonoCatProgram,
     };
     use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
-    use crate::pcg::ids::{BoundId, DefId, EvidenceId, MonoCatId};
+    use crate::pcg::callable_signature::{
+        CallableEntrySignature, OwnershipConvention, SemanticMorphismSignature, SemanticObject,
+    };
+    use crate::pcg::ids::{BoundId, DefId, EvidenceId, MonoCatId, SemanticObjectId};
     use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
     use crate::structure_graph::StructureGraph;
     use smallvec::smallvec;
@@ -1524,6 +2588,438 @@ mod tests {
         .unwrap();
         CallableMaterialization::run(crate::compiler::semantic_signature::derive(erased).unwrap())
             .unwrap()
+    }
+
+    fn materialize_module(module: MonoCatModule) -> CallableMaterializedMonoCatProgram {
+        let erased = EvidenceErasedMonoCatProgram::validate(
+            MonomorphizedMonoCatProgram::from_parts(module, StructureGraph::new()),
+        )
+        .unwrap();
+        CallableMaterialization::run(crate::compiler::semantic_signature::derive(erased).unwrap())
+            .unwrap()
+    }
+
+    fn add_fixture_definition(
+        module: &mut MonoCatModule,
+        name: &str,
+        kind: DefinitionKind,
+        root: MonoCatId,
+    ) -> DefId {
+        module.definitions.push(MonoCatDefinition {
+            name: name.to_owned(),
+            kind,
+            user_parameter_count: 1,
+            root,
+            signature: None,
+            provenance: SourceAnchor::Synthetic,
+        })
+    }
+
+    fn declare_i64_protocol(
+        module: &mut MonoCatModule,
+        definitions: &[DefId],
+    ) -> (CallableEntrySignatureId, SemanticObjectId) {
+        let object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: object,
+            codomain: object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        for definition in definitions {
+            module.callable_signatures.by_definition[*definition] = Some(protocol);
+            module.callable_signatures.outputs_by_definition[*definition] = Some(object);
+        }
+        (protocol, object)
+    }
+
+    fn annotate_callable(
+        module: &mut MonoCatModule,
+        node: MonoCatId,
+        protocol: CallableEntrySignatureId,
+        source: SemanticObjectId,
+    ) {
+        let target = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(protocol));
+        module.node_semantic_signatures[node] = Some(SemanticMorphismSignature { source, target });
+    }
+
+    fn annotate_traversal(
+        module: &mut MonoCatModule,
+        node: MonoCatId,
+        protocol: CallableEntrySignatureId,
+        value_object: SemanticObjectId,
+    ) -> SemanticObjectId {
+        let callable = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(protocol));
+        let source = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![callable, value_object]));
+        module.node_semantic_signatures[node] = Some(SemanticMorphismSignature {
+            source,
+            target: value_object,
+        });
+        source
+    }
+
+    fn materialized_closed_traversal_program(
+        primitive: PrimitiveId,
+    ) -> CallableMaterializedMonoCatProgram {
+        let mut graph = MonoCatGraph::new();
+        let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let callback = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let traversal_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: callback,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive,
+                arity: primitive.semantic_arity(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let owner_root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: traversal_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(helper_root);
+        graph.mark_as_root(owner_root);
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_fixture_definition(
+            &mut module,
+            "ea3p-b.traversal.helper",
+            DefinitionKind::Closure,
+            helper_root,
+        );
+        let owner = add_fixture_definition(
+            &mut module,
+            "ea3p-b.traversal.owner",
+            DefinitionKind::Function,
+            owner_root,
+        );
+        module.exports.extend([helper, owner]);
+        module.entry_point = Some(owner);
+        let (protocol, object) = declare_i64_protocol(&mut module, &[helper, owner]);
+        annotate_callable(&mut module, callback, protocol, object);
+        let _ = annotate_traversal(&mut module, traversal, protocol, object);
+        crate::compiler::callable_materialization::publish_pretyped_fixture_for_effect_audit(module)
+            .unwrap()
+    }
+
+    fn materialized_open_traversal_program(
+        primitive: PrimitiveId,
+    ) -> CallableMaterializedMonoCatProgram {
+        let mut graph = MonoCatGraph::new();
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive,
+                arity: primitive.semantic_arity(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(traversal);
+        let mut module = MonoCatModule::new(graph);
+        let owner = add_fixture_definition(
+            &mut module,
+            "ea3p-b.traversal.open",
+            DefinitionKind::Function,
+            traversal,
+        );
+        module.exports.push(owner);
+        module.entry_point = Some(owner);
+        let value_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let callback_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: value_object,
+            codomain: value_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let traversal_source =
+            annotate_traversal(&mut module, traversal, callback_protocol, value_object);
+        let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: traversal_source,
+            codomain: value_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(value_object);
+        crate::compiler::callable_materialization::publish_pretyped_fixture_for_effect_audit(module)
+            .unwrap()
+    }
+
+    fn materialized_shared_closed_traversal_program(
+        primitive: PrimitiveId,
+    ) -> CallableMaterializedMonoCatProgram {
+        let mut graph = MonoCatGraph::new();
+        let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let callback = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let traversal_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: callback,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive,
+                arity: primitive.semantic_arity(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let application = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: traversal_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let owner_root = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: application,
+                right: application,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(helper_root);
+        graph.mark_as_root(owner_root);
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_fixture_definition(
+            &mut module,
+            "ea3p-b.traversal.shared.helper",
+            DefinitionKind::Closure,
+            helper_root,
+        );
+        let owner = add_fixture_definition(
+            &mut module,
+            "ea3p-b.traversal.shared.owner",
+            DefinitionKind::Function,
+            owner_root,
+        );
+        module.exports.extend([helper, owner]);
+        module.entry_point = Some(owner);
+        let (protocol, object) = declare_i64_protocol(&mut module, &[helper, owner]);
+        annotate_callable(&mut module, callback, protocol, object);
+        let _ = annotate_traversal(&mut module, traversal, protocol, object);
+        crate::compiler::callable_materialization::publish_pretyped_fixture_for_effect_audit(module)
+            .unwrap()
+    }
+
+    fn materialized_traversal_and_iterate_program() -> CallableMaterializedMonoCatProgram {
+        let mut graph = MonoCatGraph::new();
+        let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let callback = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let traversal_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: callback,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::OptionMap,
+                arity: PrimitiveId::OptionMap.semantic_arity(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let application = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: traversal_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let step = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let iterate = graph.add_node(
+            MonoCatNode::CatIterate {
+                step,
+                capture_components: 0,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(helper_root);
+        graph.mark_as_root(application);
+        graph.mark_as_root(iterate);
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_fixture_definition(
+            &mut module,
+            "ea3p-b.mixed.helper",
+            DefinitionKind::Closure,
+            helper_root,
+        );
+        let traversal_owner = add_fixture_definition(
+            &mut module,
+            "ea3p-b.mixed.traversal-owner",
+            DefinitionKind::Function,
+            application,
+        );
+        let iterate_owner = add_fixture_definition(
+            &mut module,
+            "ea3p-b.mixed.iterate-owner",
+            DefinitionKind::Function,
+            iterate,
+        );
+        module
+            .exports
+            .extend([helper, traversal_owner, iterate_owner]);
+        module.entry_point = Some(traversal_owner);
+        let (protocol, object) =
+            declare_i64_protocol(&mut module, &[helper, traversal_owner, iterate_owner]);
+        annotate_callable(&mut module, callback, protocol, object);
+        let _ = annotate_traversal(&mut module, traversal, protocol, object);
+        crate::compiler::callable_materialization::publish_pretyped_fixture_for_effect_audit(module)
+            .unwrap()
+    }
+
+    fn materialized_static_call_program(recursive: bool) -> CallableMaterializedMonoCatProgram {
+        let mut graph = MonoCatGraph::new();
+        let callee_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let call = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(0),
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(callee_root);
+        graph.mark_as_root(call);
+        let mut module = MonoCatModule::new(graph);
+        if recursive {
+            let owner = add_fixture_definition(
+                &mut module,
+                "ea3p-b.direct.recursive",
+                DefinitionKind::Function,
+                call,
+            );
+            module.exports.push(owner);
+            module.entry_point = Some(owner);
+        } else {
+            let callee = add_fixture_definition(
+                &mut module,
+                "ea3p-b.direct.callee",
+                DefinitionKind::Function,
+                callee_root,
+            );
+            let owner = add_fixture_definition(
+                &mut module,
+                "ea3p-b.direct.owner",
+                DefinitionKind::Function,
+                call,
+            );
+            module.exports.extend([callee, owner]);
+            module.entry_point = Some(owner);
+        }
+        crate::compiler::callable_materialization::publish_pretyped_fixture_for_effect_audit(module)
+            .unwrap()
+    }
+
+    fn materialized_empty_program() -> CallableMaterializedMonoCatProgram {
+        crate::compiler::callable_materialization::publish_pretyped_fixture_for_effect_audit(
+            MonoCatModule::new(MonoCatGraph::new()),
+        )
+        .unwrap()
+    }
+
+    fn materialized_iterate_program(shared: bool) -> CallableMaterializedMonoCatProgram {
+        let mut graph = MonoCatGraph::new();
+        let step = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let iterate = graph.add_node(
+            MonoCatNode::CatIterate {
+                step,
+                capture_components: 0,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = if shared {
+            graph.add_node(
+                MonoCatNode::CatFanout {
+                    left: iterate,
+                    right: iterate,
+                },
+                SourceAnchor::Synthetic,
+            )
+        } else {
+            iterate
+        };
+        graph.mark_as_root(root);
+        let mut module = MonoCatModule::new(graph);
+        let definition = add_fixture_definition(
+            &mut module,
+            "ea3p-b.iterate",
+            DefinitionKind::Function,
+            root,
+        );
+        module.exports.push(definition);
+        module.entry_point = Some(definition);
+        crate::compiler::callable_materialization::publish_pretyped_fixture_for_effect_audit(module)
+            .unwrap()
+    }
+
+    fn materialized_deep_metadata_program(depth: usize) -> CallableMaterializedMonoCatProgram {
+        let mut graph = MonoCatGraph::new();
+        let mut root = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::BoolNot,
+                arity: PrimitiveId::BoolNot.semantic_arity(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        for ordinal in 0..depth.saturating_sub(1) {
+            root = graph.add_node(
+                MonoCatNode::Metadata {
+                    target: root,
+                    key: "depth".to_owned(),
+                    value: ordinal.to_string(),
+                },
+                SourceAnchor::Synthetic,
+            );
+        }
+        graph.mark_as_root(root);
+        let mut module = MonoCatModule::new(graph);
+        let definition =
+            add_fixture_definition(&mut module, "ea3p-b.deep", DefinitionKind::Function, root);
+        module.exports.push(definition);
+        module.entry_point = Some(definition);
+        materialize_module(module)
     }
 
     fn first_protocol(
@@ -2321,8 +3817,627 @@ mod tests {
     }
 
     #[test]
+    fn control_free_preparation_binds_fresh_ea2_ea3b_and_the_exact_snapshot() {
+        let source = materialized_primitive_program();
+        let expected_topology = source.callable_topology().canonical_bytes().to_vec();
+        let session =
+            EffectAuditPreparationSession::begin(source, EffectAuditPreparationBudgets::default())
+                .unwrap();
+        let route = session
+            .prepare_control_route(Ea3pControlPreparationBudgets::default())
+            .unwrap();
+        let Ea3pPreparedControlRoute::ControlFree(prepared) = route else {
+            panic!("primitive fixture must be control-free");
+        };
+        assert!(prepared.empty_inventory.traversals.is_empty());
+        assert!(prepared.empty_inventory.iterations.is_empty());
+        assert_eq!(
+            prepared.common.structural.source_topology_bytes.as_ref(),
+            expected_topology
+        );
+        assert_eq!(
+            prepared.common.scc.source_topology_bytes(),
+            expected_topology
+        );
+        assert_eq!(
+            prepared.common.bounds.source_topology_bytes.as_ref(),
+            expected_topology
+        );
+        assert!(
+            prepared
+                .common
+                .structural
+                .ea1
+                .primitive_registry
+                .collision_checked_equal(&prepared.common.bounds.ea1.primitive_registry)
+                .unwrap()
+        );
+        assert!(
+            prepared
+                .common
+                .structural
+                .ea1
+                .node_profile
+                .collision_checked_equal(&prepared.common.bounds.ea1.node_profile)
+                .unwrap()
+        );
+        assert_eq!(prepared.common.structural.program.occurrence_count(), 1);
+    }
+
+    #[test]
+    fn fresh_ea2_rejects_a_mismatched_paired_node_profile() {
+        let source = materialized_primitive_program();
+        let mut session =
+            EffectAuditPreparationSession::begin(source, EffectAuditPreparationBudgets::default())
+                .unwrap();
+        session.ea1.node_profile.canonical_bytes[0] ^= 1;
+        assert_eq!(
+            session
+                .prepare_control_route(Ea3pControlPreparationBudgets::default())
+                .unwrap_err(),
+            EffectPreparationError::StructuralOperational(
+                StructuralOperationalError::Ea1AuthorityMismatch
+            )
+        );
+    }
+
+    #[test]
+    fn fresh_ea3b_rejects_unequal_source_bytes_even_with_equal_fingerprint() {
+        let source = materialized_primitive_program();
+        let mut bytes_tampered = CanonicalSccOperationalAuthorityV2::build(&source).unwrap();
+        crate::compiler::effect_scc::tamper_source_topology_bytes_for_test(&mut bytes_tampered);
+        assert_eq!(
+            bytes_tampered.validate_source(&source).unwrap_err(),
+            OperationalSccAuthorityError::SourceTopologyMismatch
+        );
+
+        let mut fingerprint_tampered = CanonicalSccOperationalAuthorityV2::build(&source).unwrap();
+        crate::compiler::effect_scc::tamper_source_topology_fingerprint_for_test(
+            &mut fingerprint_tampered,
+        );
+        assert_eq!(
+            fingerprint_tampered.validate_source(&source).unwrap_err(),
+            OperationalSccAuthorityError::SourceTopologyMismatch
+        );
+    }
+
+    #[test]
+    fn empty_direct_and_recursive_traversal_free_programs_are_control_free() {
+        for source in [
+            materialized_empty_program(),
+            materialized_static_call_program(false),
+            materialized_static_call_program(true),
+        ] {
+            let route = EffectAuditPreparationSession::begin(
+                source,
+                EffectAuditPreparationBudgets::default(),
+            )
+            .unwrap()
+            .prepare_control_route(Ea3pControlPreparationBudgets::default())
+            .unwrap();
+            let Ea3pPreparedControlRoute::ControlFree(prepared) = route else {
+                panic!("traversal-free fixture must remain control-free");
+            };
+            assert!(prepared.empty_inventory.traversals.is_empty());
+            assert!(prepared.empty_inventory.iterations.is_empty());
+        }
+    }
+
+    #[test]
+    fn closed_option_and_vector_traversals_select_control_without_ea3c() {
+        for primitive in [PrimitiveId::OptionMap, PrimitiveId::VectorMap] {
+            let session = EffectAuditPreparationSession::begin(
+                materialized_closed_traversal_program(primitive),
+                EffectAuditPreparationBudgets::default(),
+            )
+            .unwrap();
+            let route = session
+                .prepare_control_route(Ea3pControlPreparationBudgets::default())
+                .unwrap();
+            let Ea3pPreparedControlRoute::RequiresControl(prepared) = route else {
+                panic!("traversal fixture must require control resolution");
+            };
+            assert_eq!(prepared.inventory.traversals.len(), 1);
+            assert!(prepared.inventory.iterations.is_empty());
+            let traversal = &prepared.inventory.traversals[0];
+            assert_eq!(
+                traversal.kind,
+                match primitive {
+                    PrimitiveId::OptionMap => PreparedTraversalKind::OptionMap,
+                    PrimitiveId::VectorMap => PreparedTraversalKind::VectorMap,
+                    _ => unreachable!(),
+                }
+            );
+            let PreparedTraversalDisposition::Closed(arms) = &traversal.disposition else {
+                panic!("fixture must have closed W1 candidate authority");
+            };
+            assert_eq!(arms.len(), 1);
+            assert_eq!(arms[0].ordinal, 0);
+            assert_eq!(prepared.common.structural.program.occurrence_count(), 6);
+        }
+    }
+
+    #[test]
+    fn open_option_and_vector_traversals_select_typed_open_control() {
+        for primitive in [PrimitiveId::OptionMap, PrimitiveId::VectorMap] {
+            let route = EffectAuditPreparationSession::begin(
+                materialized_open_traversal_program(primitive),
+                EffectAuditPreparationBudgets::default(),
+            )
+            .unwrap()
+            .prepare_control_route(Ea3pControlPreparationBudgets::default())
+            .unwrap();
+            let Ea3pPreparedControlRoute::RequiresControl(prepared) = route else {
+                panic!("open traversal must select the private control route");
+            };
+            let [traversal] = prepared.inventory.traversals.as_ref() else {
+                panic!("expected one complete traversal occurrence");
+            };
+            assert!(matches!(
+                traversal.disposition,
+                PreparedTraversalDisposition::Open { .. }
+            ));
+            assert_eq!(
+                traversal.kind,
+                match primitive {
+                    PrimitiveId::OptionMap => PreparedTraversalKind::OptionMap,
+                    PrimitiveId::VectorMap => PreparedTraversalKind::VectorMap,
+                    _ => unreachable!(),
+                }
+            );
+            assert!(prepared.inventory.iterations.is_empty());
+        }
+    }
+
+    #[test]
+    fn one_shared_traversal_node_produces_two_occurrence_records() {
+        let source = materialized_shared_closed_traversal_program(PrimitiveId::OptionMap);
+        assert_eq!(source.callable_topology().traversal_invocations().len(), 2);
+        let route =
+            EffectAuditPreparationSession::begin(source, EffectAuditPreparationBudgets::default())
+                .unwrap()
+                .prepare_control_route(Ea3pControlPreparationBudgets::default())
+                .unwrap();
+        let Ea3pPreparedControlRoute::RequiresControl(prepared) = route else {
+            panic!("shared traversal must select the private control route");
+        };
+        assert_eq!(prepared.inventory.traversals.len(), 2);
+        assert_eq!(
+            prepared.inventory.traversals[0].occurrence.node,
+            prepared.inventory.traversals[1].occurrence.node
+        );
+        assert_ne!(
+            prepared.inventory.traversals[0]
+                .occurrence
+                .occurrence
+                .structural_path,
+            prepared.inventory.traversals[1]
+                .occurrence
+                .occurrence
+                .structural_path
+        );
+    }
+
+    #[test]
+    fn traversal_and_iterate_are_both_inventoried_before_route_selection() {
+        let route = EffectAuditPreparationSession::begin(
+            materialized_traversal_and_iterate_program(),
+            EffectAuditPreparationBudgets::default(),
+        )
+        .unwrap()
+        .prepare_control_route(Ea3pControlPreparationBudgets::default())
+        .unwrap();
+        let Ea3pPreparedControlRoute::RequiresControl(prepared) = route else {
+            panic!("mixed control fixture must select the private control route");
+        };
+        assert_eq!(prepared.inventory.traversals.len(), 1);
+        assert_eq!(prepared.inventory.iterations.len(), 1);
+        assert!(matches!(
+            prepared.inventory.traversals[0].disposition,
+            PreparedTraversalDisposition::Closed(_)
+        ));
+        assert_eq!(
+            prepared.inventory.iterations[0].relative_step_path.as_ref(),
+            [0]
+        );
+    }
+
+    #[test]
+    fn one_iteration_site_expands_to_two_occurrence_records() {
+        let session = EffectAuditPreparationSession::begin(
+            materialized_iterate_program(true),
+            EffectAuditPreparationBudgets::default(),
+        )
+        .unwrap();
+        let route = session
+            .prepare_control_route(Ea3pControlPreparationBudgets::default())
+            .unwrap();
+        let Ea3pPreparedControlRoute::RequiresControl(prepared) = route else {
+            panic!("Iterate fixture must require control resolution");
+        };
+        assert_eq!(
+            prepared
+                .common
+                .source
+                .callable_topology()
+                .iterations()
+                .len(),
+            1
+        );
+        assert_eq!(prepared.inventory.iterations.len(), 2);
+        assert_eq!(
+            prepared.inventory.iterations[0].iteration,
+            prepared.inventory.iterations[1].iteration
+        );
+        assert_ne!(
+            prepared.inventory.iterations[0]
+                .occurrence
+                .occurrence
+                .structural_path,
+            prepared.inventory.iterations[1]
+                .occurrence
+                .occurrence
+                .structural_path
+        );
+        for iteration in &prepared.inventory.iterations {
+            assert_eq!(iteration.relative_step_path.as_ref(), [0]);
+            assert_eq!(iteration.capture_components, 0);
+            assert!(
+                iteration
+                    .step
+                    .occurrence
+                    .structural_path
+                    .starts_with(iteration.occurrence.occurrence.structural_path.as_ref())
+            );
+        }
+    }
+
+    #[test]
+    fn traversal_and_iteration_relations_fail_closed_when_drafts_are_tampered() {
+        let source = materialized_closed_traversal_program(PrimitiveId::OptionMap);
+        let ea1 = SealedEa1LocalOperationalSemanticsAuthority::reconstruct().unwrap();
+        let structural = StructuralEffectAudit::build_with_authority(
+            &source,
+            &ea1,
+            StructuralOperationalLimits::default(),
+        )
+        .unwrap();
+        let scc = CanonicalSccOperationalAuthorityV2::build(&source).unwrap();
+        let mut raw = scan_control_occurrences(
+            &source,
+            &structural,
+            Ea3pControlPreparationBudgets::default(),
+        )
+        .unwrap();
+        raw.traversals[0].kind = PreparedTraversalKind::VectorMap;
+        assert_eq!(
+            build_and_validate_control_inventory(
+                &source,
+                &structural,
+                &scc,
+                raw,
+                Ea3pControlPreparationBudgets::default(),
+                None,
+            )
+            .unwrap_err(),
+            EffectPreparationError::TraversalAuthorityMismatch
+        );
+
+        let iterate_source = materialized_iterate_program(false);
+        let structural = StructuralEffectAudit::build_with_authority(
+            &iterate_source,
+            &ea1,
+            StructuralOperationalLimits::default(),
+        )
+        .unwrap();
+        let scc = CanonicalSccOperationalAuthorityV2::build(&iterate_source).unwrap();
+        let mut raw = scan_control_occurrences(
+            &iterate_source,
+            &structural,
+            Ea3pControlPreparationBudgets::default(),
+        )
+        .unwrap();
+        raw.iterations[0].step.occurrence.structural_path = Box::new([]);
+        assert_eq!(
+            build_and_validate_control_inventory(
+                &iterate_source,
+                &structural,
+                &scc,
+                raw,
+                Ea3pControlPreparationBudgets::default(),
+                None,
+            )
+            .unwrap_err(),
+            EffectPreparationError::IterationAuthorityMismatch
+        );
+    }
+
+    #[test]
+    fn every_private_preparation_stage_fails_transactionally() {
+        for stage in [
+            Ea3pControlPreparationStage::BoundsFinalization,
+            Ea3pControlPreparationStage::Ea2Construction,
+            Ea3pControlPreparationStage::Ea3bConstruction,
+            Ea3pControlPreparationStage::TopologyWitnessComparison,
+            Ea3pControlPreparationStage::CompleteControlScan,
+            Ea3pControlPreparationStage::TraversalRelationValidation,
+            Ea3pControlPreparationStage::IterationRelationValidation,
+            Ea3pControlPreparationStage::ControlFreeSealing,
+        ] {
+            let session = EffectAuditPreparationSession::begin(
+                materialized_primitive_program(),
+                EffectAuditPreparationBudgets::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                session
+                    .prepare_control_route_with_failure_for_test(
+                        Ea3pControlPreparationBudgets::default(),
+                        stage,
+                    )
+                    .unwrap_err(),
+                EffectPreparationError::InjectedControlPreparationFailure(stage)
+            );
+        }
+        let session = EffectAuditPreparationSession::begin(
+            materialized_closed_traversal_program(PrimitiveId::OptionMap),
+            EffectAuditPreparationBudgets::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            session
+                .prepare_control_route_with_failure_for_test(
+                    Ea3pControlPreparationBudgets::default(),
+                    Ea3pControlPreparationStage::ControlBearingSealing,
+                )
+                .unwrap_err(),
+            EffectPreparationError::InjectedControlPreparationFailure(
+                Ea3pControlPreparationStage::ControlBearingSealing
+            )
+        );
+    }
+
+    #[test]
+    fn ea2_lifecycle_is_bounded_before_recursive_tree_construction() {
+        const DEPTH_LIMIT: usize = 64;
+        assert_eq!(
+            StructuralOperationalLimits::default().maximum_depth,
+            DEPTH_LIMIT
+        );
+        let exact = materialized_deep_metadata_program(DEPTH_LIMIT);
+        let one_over = materialized_deep_metadata_program(DEPTH_LIMIT + 1);
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(move || {
+                let session = EffectAuditPreparationSession::begin(
+                    exact,
+                    EffectAuditPreparationBudgets::default(),
+                )
+                .unwrap();
+                let mut budgets = Ea3pControlPreparationBudgets::default();
+                budgets.structural.maximum_depth = DEPTH_LIMIT;
+                let route = session.prepare_control_route(budgets).unwrap();
+                let Ea3pPreparedControlRoute::ControlFree(prepared) = route else {
+                    panic!("metadata chain must remain control-free");
+                };
+                assert_eq!(
+                    prepared.common.structural.program.maximum_depth(),
+                    DEPTH_LIMIT
+                );
+                let definition = prepared
+                    .common
+                    .source
+                    .module()
+                    .definitions
+                    .keys()
+                    .next()
+                    .expect("deep fixture definition");
+                let root = prepared
+                    .common
+                    .structural
+                    .program
+                    .definition(definition)
+                    .expect("deep fixture EA-2 root");
+                let cloned_root = root.clone();
+                assert_eq!(root, &cloned_root);
+                drop(cloned_root);
+                drop(prepared);
+
+                let session = EffectAuditPreparationSession::begin(
+                    one_over,
+                    EffectAuditPreparationBudgets::default(),
+                )
+                .unwrap();
+                let mut budgets = Ea3pControlPreparationBudgets::default();
+                budgets.structural.maximum_depth = DEPTH_LIMIT;
+                assert_eq!(
+                    session.prepare_control_route(budgets).unwrap_err(),
+                    EffectPreparationError::StructuralOperational(
+                        StructuralOperationalError::OperationalDepthBudgetExceeded {
+                            actual: DEPTH_LIMIT + 1,
+                            budget: DEPTH_LIMIT,
+                        }
+                    )
+                );
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn new_control_preparation_budgets_fail_at_the_boundary() {
+        let source = materialized_closed_traversal_program(PrimitiveId::OptionMap);
+        let mut budgets = Ea3pControlPreparationBudgets::default();
+        budgets.max_control_inventory_entries = 0;
+        let session =
+            EffectAuditPreparationSession::begin(source, EffectAuditPreparationBudgets::default())
+                .unwrap();
+        assert_eq!(
+            session.prepare_control_route(budgets).unwrap_err(),
+            EffectPreparationError::ControlInventoryBudgetExceeded { limit: 0 }
+        );
+
+        let source = materialized_closed_traversal_program(PrimitiveId::OptionMap);
+        let mut budgets = Ea3pControlPreparationBudgets::default();
+        budgets.max_candidate_arm_relation_work = 0;
+        let session =
+            EffectAuditPreparationSession::begin(source, EffectAuditPreparationBudgets::default())
+                .unwrap();
+        assert_eq!(
+            session.prepare_control_route(budgets).unwrap_err(),
+            EffectPreparationError::CandidateArmRelationWorkBudgetExceeded { limit: 0 }
+        );
+    }
+
+    #[test]
+    fn control_preparation_limits_accept_the_exact_boundary_and_reject_one_less() {
+        let source = materialized_closed_traversal_program(PrimitiveId::OptionMap);
+        let ea1 = SealedEa1LocalOperationalSemanticsAuthority::reconstruct().unwrap();
+        let structural = StructuralEffectAudit::build_with_authority(
+            &source,
+            &ea1,
+            StructuralOperationalLimits::default(),
+        )
+        .unwrap();
+        let scc_bytes = CanonicalSccOperationalAuthorityV2::build(&source)
+            .unwrap()
+            .source_topology_bytes()
+            .len();
+        let traversal_work = 2usize;
+        let arm_work = 1usize;
+        let retained_paths = 2usize;
+        let aggregate = structural
+            .construction_work()
+            .checked_add(structural.path_ordinal_count())
+            .and_then(|value| value.checked_add(structural.occurrence_count()))
+            .and_then(|value| value.checked_add(traversal_work))
+            .and_then(|value| value.checked_add(arm_work))
+            .and_then(|value| value.checked_add(retained_paths))
+            .and_then(|value| value.checked_add(scc_bytes))
+            .unwrap();
+
+        let exact = Ea3pControlPreparationBudgets {
+            max_control_inventory_entries: 1,
+            max_inventory_path_ordinals: retained_paths,
+            max_traversal_relation_work: traversal_work,
+            max_candidate_arm_relation_work: arm_work,
+            max_scc_witness_bytes: scc_bytes,
+            max_aggregate_preparation_work: aggregate,
+            ..Ea3pControlPreparationBudgets::default()
+        };
+        assert!(
+            EffectAuditPreparationSession::begin(
+                materialized_closed_traversal_program(PrimitiveId::OptionMap),
+                EffectAuditPreparationBudgets::default(),
+            )
+            .unwrap()
+            .prepare_control_route(exact)
+            .is_ok()
+        );
+
+        for (budgets, expected) in [
+            (
+                Ea3pControlPreparationBudgets {
+                    max_control_inventory_entries: 0,
+                    ..Ea3pControlPreparationBudgets::default()
+                },
+                EffectPreparationError::ControlInventoryBudgetExceeded { limit: 0 },
+            ),
+            (
+                Ea3pControlPreparationBudgets {
+                    max_inventory_path_ordinals: retained_paths - 1,
+                    ..Ea3pControlPreparationBudgets::default()
+                },
+                EffectPreparationError::ControlPathOrdinalBudgetExceeded {
+                    limit: retained_paths - 1,
+                },
+            ),
+            (
+                Ea3pControlPreparationBudgets {
+                    max_traversal_relation_work: traversal_work - 1,
+                    ..Ea3pControlPreparationBudgets::default()
+                },
+                EffectPreparationError::TraversalRelationWorkBudgetExceeded {
+                    limit: traversal_work - 1,
+                },
+            ),
+            (
+                Ea3pControlPreparationBudgets {
+                    max_candidate_arm_relation_work: arm_work - 1,
+                    ..Ea3pControlPreparationBudgets::default()
+                },
+                EffectPreparationError::CandidateArmRelationWorkBudgetExceeded {
+                    limit: arm_work - 1,
+                },
+            ),
+            (
+                Ea3pControlPreparationBudgets {
+                    max_scc_witness_bytes: scc_bytes - 1,
+                    ..Ea3pControlPreparationBudgets::default()
+                },
+                EffectPreparationError::SccWitnessByteBudgetExceeded {
+                    limit: scc_bytes - 1,
+                },
+            ),
+            (
+                Ea3pControlPreparationBudgets {
+                    max_aggregate_preparation_work: aggregate - 1,
+                    ..Ea3pControlPreparationBudgets::default()
+                },
+                EffectPreparationError::AggregatePreparationWorkBudgetExceeded {
+                    limit: aggregate - 1,
+                },
+            ),
+        ] {
+            assert_eq!(
+                EffectAuditPreparationSession::begin(
+                    materialized_closed_traversal_program(PrimitiveId::OptionMap),
+                    EffectAuditPreparationBudgets::default(),
+                )
+                .unwrap()
+                .prepare_control_route(budgets)
+                .unwrap_err(),
+                expected
+            );
+        }
+
+        let exact_iteration = Ea3pControlPreparationBudgets {
+            max_iteration_relation_work: 2,
+            ..Ea3pControlPreparationBudgets::default()
+        };
+        assert!(
+            EffectAuditPreparationSession::begin(
+                materialized_iterate_program(false),
+                EffectAuditPreparationBudgets::default(),
+            )
+            .unwrap()
+            .prepare_control_route(exact_iteration)
+            .is_ok()
+        );
+        let one_less = Ea3pControlPreparationBudgets {
+            max_iteration_relation_work: 1,
+            ..Ea3pControlPreparationBudgets::default()
+        };
+        assert_eq!(
+            EffectAuditPreparationSession::begin(
+                materialized_iterate_program(false),
+                EffectAuditPreparationBudgets::default(),
+            )
+            .unwrap()
+            .prepare_control_route(one_less)
+            .unwrap_err(),
+            EffectPreparationError::IterationRelationWorkBudgetExceeded { limit: 1 }
+        );
+    }
+
+    #[test]
     fn architecture_exposes_no_raw_or_resolver_bypass() {
         let source = include_str!("effect_preparation.rs");
+        let production = source
+            .split("#[cfg(test)]\nmod tests")
+            .next()
+            .expect("production source prefix");
         for forbidden in [
             concat!("pub struct Ea3", "ResolutionOutcome"),
             concat!("pub struct Ea3d", "PreparedOperationalProgram"),
@@ -2330,10 +4445,53 @@ mod tests {
             concat!("from_legacy", "_bounds"),
             concat!("from_raw", "_parts"),
             concat!("impl Serialize for EffectAudit", "PreparationSession"),
+            concat!("OperationalBoundClaimOrigin::", "new"),
+            concat!("impl Clone for Ea3p", "ControlFreePrepared"),
+            concat!("impl Clone for Ea3d", "PreparedOperationalProgram"),
+            concat!("RecursiveCallable", "Resolution::resolve"),
+            concat!("TraversalResolution", "Deferred"),
+            concat!("IterateResolution", "Deferred"),
         ] {
             assert!(
                 !source.contains(forbidden),
-                "forbidden EA-3P-A API: {forbidden}"
+                "forbidden EA-3P preparation API: {forbidden}"
+            );
+        }
+        assert!(!source.contains("#[derive(Clone)]\npub(crate) struct Ea3pControlFreePrepared"));
+        assert!(
+            !source.contains("#[derive(Clone)]\npub(crate) struct Ea3dPreparedOperationalProgram")
+        );
+        assert!(!production.contains("effect_resolution::"));
+        assert!(!production.contains("Ea3ResolutionOutcome"));
+        assert!(
+            !production.contains(
+                "pub(crate) fn prepare_control_route(\n        self,\n        structural"
+            )
+        );
+        assert!(
+            !production
+                .contains("pub(crate) fn prepare_control_route(\n        self,\n        scc")
+        );
+
+        let route_start = production
+            .find("struct Ea3pPreparedCommon")
+            .expect("private prepared route definitions");
+        let route_end = production[route_start..]
+            .find("pub(crate) struct TopologyBoundOperationalBoundsBuilder")
+            .map(|offset| route_start + offset)
+            .expect("end of private prepared route definitions");
+        let routes = &production[route_start..route_end];
+        for forbidden in [
+            "summary",
+            "equation",
+            "may_failure",
+            "readiness",
+            "pending",
+            "resolved_arena",
+        ] {
+            assert!(
+                !routes.contains(forbidden),
+                "EA-3P-B route prematurely contains {forbidden} authority"
             );
         }
     }

@@ -688,6 +688,22 @@ pub(crate) fn build_topology_for_test(
     build_topology(module)
 }
 
+/// Explicit fixture-only boundary for tests that exercise post-semantic
+/// authority with hand-authored semantic signature tables. Production code
+/// must enter through [`CallableMaterialization::run`].
+#[cfg(test)]
+pub(crate) fn publish_pretyped_fixture_for_effect_audit(
+    mut module: MonoCatModule,
+) -> Result<CallableMaterializedMonoCatProgram, CallableMaterializationError> {
+    let topology = build_topology(&module)?;
+    module.callable_topology = Some(topology);
+    Ok(CallableMaterializedMonoCatProgram::publish_materialized(
+        module,
+        crate::structure_graph::StructureGraph::new(),
+        CallableMaterializationCertificate::new(),
+    ))
+}
+
 fn reachable_nodes(
     module: &MonoCatModule,
 ) -> Result<Vec<(DefId, Vec<MonoCatId>)>, CallableMaterializationError> {
