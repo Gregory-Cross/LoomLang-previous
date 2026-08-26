@@ -1,12 +1,16 @@
 # EffectAudit EA-3P: Preparation, Topology-Bound Bounds, and Full-Structure Routing
 
-Status: EA-3P-C2 frozen contract; bounded EA-3P-A authority implemented
+Status: EA-3P-C2 frozen contract; bounded EA-3P-A and EA-3P-B implemented; EA-3P-C pending
 
 Initial contract authority: `9421f889e126a1c36f0312b8e0022e04ab27eeb5`
 
 Final contract authority: `8b24722d997c0a88773f07fd90d3524049e04d37`
 
 EA-3P-A implementation: `7f647c1`, `3c3d50c`
+
+EA-3P-A conformance: `4248b52`
+
+EA-3P-B implementation: `e36ca13`, `8a6ca75`
 
 Implemented upstream authority: `cbfb3350025490afd21f3750637b9cbc84bcd7d7`
 

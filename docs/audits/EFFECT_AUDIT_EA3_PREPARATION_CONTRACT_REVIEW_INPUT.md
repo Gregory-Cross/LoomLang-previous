@@ -1,6 +1,6 @@
 # EA-3P Preparation Contract Review Input
 
-Status: archived EA-3P-C2 review input; bounded EA-3P-A authority implemented
+Status: archived EA-3P-C2 review input; bounded EA-3P-A and EA-3P-B implemented; EA-3P-C pending
 
 Initial contract authority: `9421f889e126a1c36f0312b8e0022e04ab27eeb5`
 
@@ -8,12 +8,20 @@ Final contract authority: `8b24722d997c0a88773f07fd90d3524049e04d37`
 
 EA-3P-A implementation: `7f647c1`, `3c3d50c`
 
+EA-3P-A conformance: `4248b52`
+
+EA-3P-B implementation: `e36ca13`, `8a6ca75`
+
 Implemented upstream authority: `cbfb3350025490afd21f3750637b9cbc84bcd7d7`
 
 Freeze tag: `loom-v0.3.2-ea3p-contract-c2`
 
 Normative contract:
 `docs/compiler/EFFECT_AUDIT_EA3_PREPARATION_AND_ROUTING.md`
+
+This file preserves the frozen C2 review question and historical preimplementation
+source seam below. Current EA-3P-B implementation evidence is recorded in
+`docs/audits/EFFECT_AUDIT_EA3P_B.md`; the frozen normative body was not reopened.
 
 ## Review question
 
