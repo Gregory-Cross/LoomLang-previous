@@ -12,6 +12,11 @@ use crate::compiler::effect_audit::{
     FailureAndTotalitySummary, LocalOperationalFacts, OperationalSummary, OrderedFailureExpr,
     ResourceObservationExpr, SemanticEffectExpr, Totality,
 };
+use crate::compiler::effect_preparation::{
+    Ea3pControlFreePrepared, ResolvedOpenProtocolAuthority,
+    SealedTopologyBoundOperationalContracts, TopologyBoundOperationalBoundId,
+    TopologyBoundProtocolRef,
+};
 use crate::compiler::effect_scc::{
     CanonicalCallEdgeKind, CanonicalSccOperationalAuthority, OpenDependencyKind,
     OperationalSccAuthorityError, OperationalSccId,
@@ -135,6 +140,7 @@ pub struct ResolvedOperationalArm {
 pub enum ResolvedInvocationTarget {
     Definition(DefinitionOperationalSummaryId),
     ProtocolBound(ProtocolOperationalBoundId),
+    TopologyBound(TopologyBoundOperationalBoundId),
     UnknownOpenProtocol(CallableEntrySignatureId),
 }
 
@@ -243,6 +249,7 @@ pub struct ProtocolOperationalDependency {
     pub kind: OpenDependencyKind,
     pub protocol: CanonicalCallableProtocolIdentity,
     pub bound: Option<ProtocolOperationalBoundId>,
+    pub(crate) topology_bound: Option<TopologyBoundOperationalBoundId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -258,6 +265,23 @@ pub struct PendingOperationalBoundCheck {
     pub protocol: CanonicalCallableProtocolIdentity,
     pub bound: ProtocolOperationalBoundId,
     pub required_equation_entries: Box<[OperationalEquationEntry]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PendingOperationalBoundObligation {
+    KnownCandidateConformance {
+        candidate: CanonicalDefinitionIdentity,
+        candidate_summary: DefinitionOperationalSummaryId,
+        explicit_bound: TopologyBoundOperationalBoundId,
+        required_equation_entries: Box<[OperationalEquationEntry]>,
+        originating_invocation: InvocationRegionIdentity,
+    },
+    OpenProtocolProvenance {
+        protocol: TopologyBoundProtocolRef,
+        explicit_bound: TopologyBoundOperationalBoundId,
+        claim_origin: Box<[u8]>,
+        originating_invocation: InvocationRegionIdentity,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -290,6 +314,32 @@ pub enum RecursiveOperationalResolutionResource {
     ProtocolDependencies,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PreparedEa3cResolutionLimits {
+    pub recursive: RecursiveOperationalResolutionLimits,
+    pub maximum_pending_obligations: usize,
+    pub maximum_validation_work: usize,
+    pub maximum_aggregate_work: usize,
+}
+
+impl Default for PreparedEa3cResolutionLimits {
+    fn default() -> Self {
+        Self {
+            recursive: RecursiveOperationalResolutionLimits::default(),
+            maximum_pending_obligations: 262_144,
+            maximum_validation_work: 1_048_576,
+            maximum_aggregate_work: 2_097_152,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreparedEa3cResolutionResource {
+    PendingObligations,
+    ValidationWork,
+    AggregateWork,
+}
+
 #[derive(Clone, Debug)]
 pub struct RecursivelyResolvedOperationalProgram {
     arena: PrimaryMap<ResolvedOperationalExprId, ResolvedOperationalExprNode>,
@@ -304,12 +354,19 @@ pub struct RecursivelyResolvedOperationalProgram {
     protocol_dependencies: Box<[ProtocolOperationalDependency]>,
     definition_may_failure_indexes: SecondaryMap<DefId, Option<DefinitionMayFailureIndex>>,
     pending_operational_bound_checks: Box<[PendingOperationalBoundCheck]>,
+    pending_operational_bound_obligations: Box<[PendingOperationalBoundObligation]>,
 }
 
 pub type CallResolvedOperationalProgram = RecursivelyResolvedOperationalProgram;
 
 #[derive(Clone, Debug)]
-pub struct Ea3cReadyOperationalProgram {
+pub struct LegacyEa3cFixtureProgram {
+    resolved: RecursivelyResolvedOperationalProgram,
+}
+
+#[derive(Debug)]
+pub(crate) struct Ea3cReadyOperationalProgram {
+    prepared: Ea3pControlFreePrepared,
     resolved: RecursivelyResolvedOperationalProgram,
 }
 
@@ -397,6 +454,12 @@ impl RecursivelyResolvedOperationalProgram {
         &self.pending_operational_bound_checks
     }
 
+    pub(crate) fn pending_operational_bound_obligations(
+        &self,
+    ) -> &[PendingOperationalBoundObligation] {
+        &self.pending_operational_bound_obligations
+    }
+
     pub fn summary_root(
         &self,
         summary: DefinitionOperationalSummaryId,
@@ -417,7 +480,7 @@ impl RecursivelyResolvedOperationalProgram {
     }
 }
 
-impl Ea3cReadyOperationalProgram {
+impl LegacyEa3cFixtureProgram {
     pub fn resolved(&self) -> &RecursivelyResolvedOperationalProgram {
         &self.resolved
     }
@@ -428,6 +491,54 @@ impl Ea3cReadyOperationalProgram {
             .as_ref()
             .expect("EA-3C-ready construction validates SCC authority")
     }
+}
+
+impl Ea3cReadyOperationalProgram {
+    pub(crate) fn resolved(&self) -> &RecursivelyResolvedOperationalProgram {
+        &self.resolved
+    }
+
+    pub(crate) fn prepared_source(&self) -> &CallableMaterializedMonoCatProgram {
+        self.prepared.source()
+    }
+
+    pub(crate) fn scc_authority(&self) -> &CanonicalSccOperationalAuthority {
+        self.prepared.scc()
+    }
+
+    pub(crate) fn definition_summary_count(&self) -> usize {
+        self.resolved.summaries.len()
+    }
+
+    pub(crate) fn equation_set_count(&self) -> usize {
+        self.resolved.equation_sets.len()
+    }
+
+    pub(crate) fn pending_obligation_counts(&self) -> (usize, usize) {
+        self.resolved
+            .pending_operational_bound_obligations
+            .iter()
+            .fold(
+                (0usize, 0usize),
+                |(known, open), obligation| match obligation {
+                    PendingOperationalBoundObligation::KnownCandidateConformance { .. } => {
+                        (known + 1, open)
+                    }
+                    PendingOperationalBoundObligation::OpenProtocolProvenance { .. } => {
+                        (known, open + 1)
+                    }
+                },
+            )
+    }
+
+    pub(crate) fn bounds_finalization_count(&self) -> u8 {
+        self.prepared.bounds().finalization_count()
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn prepared_ea3c_invocation_count_for_test() -> usize {
+    PREPARED_EA3C_INVOCATIONS.with(std::cell::Cell::get)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -536,6 +647,19 @@ pub enum CallableResolutionError {
     PartialSccPublicationAttempted,
     #[error("EA-3C readiness validation failed")]
     Ea3cReadinessIncomplete,
+    #[error("prepared control-free authority contradicts retained EA-2, W1-CM, or EA-3B authority")]
+    PreparedControlFreedomViolation,
+    #[error("a prepared operational-bound obligation is incomplete or relationally mismatched")]
+    PendingOperationalBoundObligationMismatch,
+    #[error("a prepared operational-bound obligation is duplicated")]
+    DuplicatePendingOperationalBoundObligation,
+    #[error("EA-3C prepared-resolution failure injected after resolved authority construction")]
+    InjectedPreparedResolutionFailure,
+    #[error("prepared EA-3C exceeded {resource:?} budget {budget}")]
+    PreparedResolutionBudgetExceeded {
+        resource: PreparedEa3cResolutionResource,
+        budget: usize,
+    },
 }
 
 pub struct CallableResolution;
@@ -562,7 +686,7 @@ impl RecursiveCallableResolution {
     pub fn resolve(
         program: &CallableMaterializedMonoCatProgram,
         bounds: &ProtocolOperationalBounds,
-    ) -> Result<Ea3cReadyOperationalProgram, CallableResolutionError> {
+    ) -> Result<LegacyEa3cFixtureProgram, CallableResolutionError> {
         Self::resolve_with_limits(
             program,
             bounds,
@@ -574,7 +698,7 @@ impl RecursiveCallableResolution {
         program: &CallableMaterializedMonoCatProgram,
         bounds: &ProtocolOperationalBounds,
         limits: RecursiveOperationalResolutionLimits,
-    ) -> Result<Ea3cReadyOperationalProgram, CallableResolutionError> {
+    ) -> Result<LegacyEa3cFixtureProgram, CallableResolutionError> {
         let structural = StructuralEffectAudit::build(program)?;
         let authority = CanonicalSccOperationalAuthority::build(program)?;
         let resolved = resolve_recursive_program(
@@ -589,6 +713,93 @@ impl RecursiveCallableResolution {
     }
 }
 
+/// Sole production EA-3C publication route. It consumes the sealed control-free
+/// preparation object and never rebuilds EA-2, EA-3B, topology, or bounds.
+pub(crate) fn resolve_ea3c_from_prepared(
+    prepared: Ea3pControlFreePrepared,
+) -> Result<Ea3cReadyOperationalProgram, CallableResolutionError> {
+    resolve_ea3c_from_prepared_internal(prepared, PreparedEa3cResolutionLimits::default(), false)
+}
+
+fn resolve_ea3c_from_prepared_internal(
+    prepared: Ea3pControlFreePrepared,
+    limits: PreparedEa3cResolutionLimits,
+    fail_after_resolution: bool,
+) -> Result<Ea3cReadyOperationalProgram, CallableResolutionError> {
+    prepared
+        .validate_control_freedom()
+        .map_err(|_| CallableResolutionError::PreparedControlFreedomViolation)?;
+    prepared
+        .bounds()
+        .validate_source(prepared.source())
+        .map_err(|_| CallableResolutionError::ProtocolBoundIdentityMismatch)?;
+    prepared.scc().validate_source(prepared.source())?;
+    prepared.scc().validate_against(prepared.source())?;
+
+    #[cfg(test)]
+    PREPARED_EA3C_INVOCATIONS.with(|count| count.set(count.get() + 1));
+
+    let resolved = resolve_recursive_program_with_bounds(
+        prepared.source().module(),
+        prepared.source().callable_topology(),
+        prepared.structural(),
+        ResolverBounds::Prepared(prepared.bounds()),
+        ProtocolOperationalBounds::new(),
+        prepared.scc().clone(),
+        limits.recursive,
+    )?;
+    let pending_count = resolved.pending_operational_bound_obligations.len();
+    if pending_count > limits.maximum_pending_obligations {
+        return Err(CallableResolutionError::PreparedResolutionBudgetExceeded {
+            resource: PreparedEa3cResolutionResource::PendingObligations,
+            budget: limits.maximum_pending_obligations,
+        });
+    }
+    let aggregate_work = resolved
+        .arena
+        .len()
+        .checked_add(resolved.summaries.len())
+        .and_then(|work| work.checked_add(resolved.equation_sets.len()))
+        .and_then(|work| work.checked_add(pending_count))
+        .ok_or(CallableResolutionError::PreparedResolutionBudgetExceeded {
+            resource: PreparedEa3cResolutionResource::AggregateWork,
+            budget: limits.maximum_aggregate_work,
+        })?;
+    if aggregate_work > limits.maximum_aggregate_work {
+        return Err(CallableResolutionError::PreparedResolutionBudgetExceeded {
+            resource: PreparedEa3cResolutionResource::AggregateWork,
+            budget: limits.maximum_aggregate_work,
+        });
+    }
+    if fail_after_resolution {
+        return Err(CallableResolutionError::InjectedPreparedResolutionFailure);
+    }
+    validate_prepared_ea3c_ready(&prepared, &resolved, limits.maximum_validation_work)?;
+    Ok(Ea3cReadyOperationalProgram { prepared, resolved })
+}
+
+#[cfg(test)]
+pub(crate) fn resolve_ea3c_from_prepared_with_late_failure_for_test(
+    prepared: Ea3pControlFreePrepared,
+) -> Result<Ea3cReadyOperationalProgram, CallableResolutionError> {
+    resolve_ea3c_from_prepared_internal(prepared, PreparedEa3cResolutionLimits::default(), true)
+}
+
+#[cfg(test)]
+pub(crate) fn resolve_ea3c_from_prepared_with_limits_for_test(
+    prepared: Ea3pControlFreePrepared,
+    limits: PreparedEa3cResolutionLimits,
+) -> Result<Ea3cReadyOperationalProgram, CallableResolutionError> {
+    resolve_ea3c_from_prepared_internal(prepared, limits, false)
+}
+
+#[cfg(test)]
+thread_local! {
+    static PREPARED_EA3C_INVOCATIONS: std::cell::Cell<usize> = const {
+        std::cell::Cell::new(0)
+    };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DefinitionResolutionState {
     Resolving,
@@ -599,7 +810,7 @@ struct Resolver<'a> {
     module: &'a MonoCatModule,
     topology: &'a CallableTopology,
     structural: &'a StructuralOperationalProgram,
-    bounds: &'a ProtocolOperationalBounds,
+    bounds: ResolverBounds<'a>,
     arena: PrimaryMap<ResolvedOperationalExprId, ResolvedOperationalExprNode>,
     projected: SecondaryMap<ResolvedOperationalExprId, Option<OperationalProjection>>,
     summaries: PrimaryMap<DefinitionOperationalSummaryId, DefinitionOperationalSummary>,
@@ -615,16 +826,163 @@ struct Resolver<'a> {
     protocol_dependencies: Vec<ProtocolOperationalDependency>,
     definition_may_failure_indexes: SecondaryMap<DefId, Option<DefinitionMayFailureIndex>>,
     pending_operational_bound_checks: Vec<PendingOperationalBoundCheck>,
+    pending_operational_bound_obligations: Vec<PendingOperationalBoundObligation>,
     recursive_limits: RecursiveOperationalResolutionLimits,
     recursive_reference_count: usize,
     equation_member_count: usize,
-    deferred_candidate_contracts: Vec<(DefId, CallableEntrySignatureId)>,
+    deferred_candidate_contracts: Vec<DeferredCandidateContract>,
+}
+
+#[derive(Clone, Copy)]
+enum ResolverBounds<'a> {
+    Legacy(&'a ProtocolOperationalBounds),
+    Prepared(&'a SealedTopologyBoundOperationalContracts),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResolverBoundId {
+    Legacy(ProtocolOperationalBoundId),
+    Prepared(TopologyBoundOperationalBoundId),
+}
+
+#[derive(Clone)]
+struct ResolverBoundRecord {
+    id: ResolverBoundId,
+    protocol: CallableEntrySignatureId,
+    canonical_protocol: CanonicalCallableProtocolIdentity,
+    maximum: OperationalSummary,
+    origin: Option<Box<[u8]>>,
+    prepared_protocol: Option<TopologyBoundProtocolRef>,
+}
+
+#[derive(Clone)]
+struct DeferredCandidateContract {
+    candidate: DefId,
+    protocol: CallableEntrySignatureId,
+    originating_invocation: InvocationRegionIdentity,
 }
 
 #[derive(Clone, Debug)]
 struct ActiveScc {
     scc: OperationalSccId,
     members: BTreeMap<DefId, u32>,
+}
+
+impl ResolverBounds<'_> {
+    fn get(
+        self,
+        topology: &CallableTopology,
+        protocol: CallableEntrySignatureId,
+    ) -> Result<Option<ResolverBoundRecord>, CallableResolutionError> {
+        let canonical_protocol = topology
+            .canonical_protocol_identity(protocol)
+            .ok_or(CallableResolutionError::UnknownCallableProtocol(protocol))?
+            .clone();
+        match self {
+            ResolverBounds::Legacy(bounds) => {
+                let Some((id, record)) = bounds.get(protocol) else {
+                    return Ok(None);
+                };
+                if record.protocol != protocol {
+                    return Err(CallableResolutionError::ProtocolBoundIdentityMismatch);
+                }
+                Ok(Some(ResolverBoundRecord {
+                    id: ResolverBoundId::Legacy(id),
+                    protocol,
+                    canonical_protocol,
+                    maximum: record.maximum.clone(),
+                    origin: None,
+                    prepared_protocol: None,
+                }))
+            }
+            ResolverBounds::Prepared(bounds) => {
+                let ordinal = topology
+                    .canonical_protocol_identities()
+                    .enumerate()
+                    .find_map(|(ordinal, (local, _))| (local == protocol).then_some(ordinal))
+                    .ok_or(CallableResolutionError::UnknownCallableProtocol(protocol))?;
+                let ordinal = u32::try_from(ordinal)
+                    .map_err(|_| CallableResolutionError::UnknownCallableProtocol(protocol))?;
+                match bounds
+                    .lookup_with_canonical(protocol, &canonical_protocol, ordinal)
+                    .map_err(|_| CallableResolutionError::ProtocolBoundIdentityMismatch)?
+                {
+                    ResolvedOpenProtocolAuthority::ExplicitBound(id) => {
+                        let record = bounds
+                            .record(id)
+                            .ok_or(CallableResolutionError::ProtocolBoundIdentityMismatch)?;
+                        Ok(Some(ResolverBoundRecord {
+                            id: ResolverBoundId::Prepared(id),
+                            protocol,
+                            canonical_protocol,
+                            maximum: record.contract().summary().clone(),
+                            origin: Some(record.origin().canonical_bytes().into()),
+                            prepared_protocol: Some(record.protocol().clone()),
+                        }))
+                    }
+                    ResolvedOpenProtocolAuthority::MaximalUnknown {
+                        protocol: authority,
+                    } => {
+                        if authority.local() != protocol
+                            || authority.canonical() != &canonical_protocol
+                        {
+                            return Err(CallableResolutionError::ProtocolBoundIdentityMismatch);
+                        }
+                        Ok(None)
+                    }
+                }
+            }
+        }
+    }
+
+    fn record(
+        self,
+        topology: &CallableTopology,
+        id: ResolverBoundId,
+    ) -> Result<ResolverBoundRecord, CallableResolutionError> {
+        match (self, id) {
+            (ResolverBounds::Legacy(bounds), ResolverBoundId::Legacy(id)) => {
+                let record = bounds
+                    .record(id)
+                    .ok_or(CallableResolutionError::MissingProtocolOperationalBoundRecord(id))?;
+                let canonical_protocol = topology
+                    .canonical_protocol_identity(record.protocol)
+                    .ok_or(CallableResolutionError::UnknownCallableProtocol(
+                        record.protocol,
+                    ))?
+                    .clone();
+                Ok(ResolverBoundRecord {
+                    id: ResolverBoundId::Legacy(id),
+                    protocol: record.protocol,
+                    canonical_protocol,
+                    maximum: record.maximum.clone(),
+                    origin: None,
+                    prepared_protocol: None,
+                })
+            }
+            (ResolverBounds::Prepared(bounds), ResolverBoundId::Prepared(id)) => {
+                let record = bounds
+                    .record(id)
+                    .ok_or(CallableResolutionError::ProtocolBoundIdentityMismatch)?;
+                Ok(ResolverBoundRecord {
+                    id: ResolverBoundId::Prepared(id),
+                    protocol: record.protocol().local(),
+                    canonical_protocol: record.protocol().canonical().clone(),
+                    maximum: record.contract().summary().clone(),
+                    origin: Some(record.origin().canonical_bytes().into()),
+                    prepared_protocol: Some(record.protocol().clone()),
+                })
+            }
+            _ => Err(CallableResolutionError::ProtocolBoundIdentityMismatch),
+        }
+    }
+}
+
+fn pending_obligation_cmp(
+    left: &PendingOperationalBoundObligation,
+    right: &PendingOperationalBoundObligation,
+) -> std::cmp::Ordering {
+    format!("{left:?}").cmp(&format!("{right:?}"))
 }
 
 fn resolve_program(
@@ -645,7 +1003,7 @@ fn resolve_program(
         module,
         topology,
         structural,
-        bounds,
+        bounds: ResolverBounds::Legacy(bounds),
         arena: PrimaryMap::new(),
         projected: SecondaryMap::new(),
         summaries: PrimaryMap::new(),
@@ -661,6 +1019,7 @@ fn resolve_program(
         protocol_dependencies: Vec::new(),
         definition_may_failure_indexes: SecondaryMap::new(),
         pending_operational_bound_checks: Vec::new(),
+        pending_operational_bound_obligations: Vec::new(),
         recursive_limits: RecursiveOperationalResolutionLimits {
             maximum_resolved_expressions: budget,
             ..RecursiveOperationalResolutionLimits::default()
@@ -687,6 +1046,9 @@ fn resolve_program(
         pending_operational_bound_checks: resolver
             .pending_operational_bound_checks
             .into_boxed_slice(),
+        pending_operational_bound_obligations: resolver
+            .pending_operational_bound_obligations
+            .into_boxed_slice(),
     })
 }
 
@@ -705,6 +1067,26 @@ fn resolve_recursive_program(
             ));
         }
     }
+    resolve_recursive_program_with_bounds(
+        module,
+        topology,
+        structural,
+        ResolverBounds::Legacy(bounds),
+        bounds.clone(),
+        authority,
+        limits,
+    )
+}
+
+fn resolve_recursive_program_with_bounds(
+    module: &MonoCatModule,
+    topology: &CallableTopology,
+    structural: &StructuralOperationalProgram,
+    bounds: ResolverBounds<'_>,
+    legacy_bounds: ProtocolOperationalBounds,
+    authority: CanonicalSccOperationalAuthority,
+    limits: RecursiveOperationalResolutionLimits,
+) -> Result<RecursivelyResolvedOperationalProgram, CallableResolutionError> {
     let (
         arena,
         summaries,
@@ -716,6 +1098,7 @@ fn resolve_recursive_program(
         mut protocol_dependencies,
         definition_may_failure_indexes,
         mut pending_operational_bound_checks,
+        mut pending_operational_bound_obligations,
     ) = {
         let mut resolver = Resolver {
             module,
@@ -737,6 +1120,7 @@ fn resolve_recursive_program(
             protocol_dependencies: Vec::new(),
             definition_may_failure_indexes: SecondaryMap::new(),
             pending_operational_bound_checks: Vec::new(),
+            pending_operational_bound_obligations: Vec::new(),
             recursive_limits: limits,
             recursive_reference_count: 0,
             equation_member_count: 0,
@@ -776,17 +1160,19 @@ fn resolve_recursive_program(
             resolver.protocol_dependencies,
             resolver.definition_may_failure_indexes,
             resolver.pending_operational_bound_checks,
+            resolver.pending_operational_bound_obligations,
         )
     };
     internal_dependencies.sort();
     external_dependencies.sort();
     protocol_dependencies.sort();
     pending_operational_bound_checks.sort();
+    pending_operational_bound_obligations.sort_by(pending_obligation_cmp);
     Ok(RecursivelyResolvedOperationalProgram {
         arena,
         summaries,
         by_definition,
-        bounds: bounds.clone(),
+        bounds: legacy_bounds,
         scc_authority: Some(authority),
         equation_sets,
         equation_set_by_scc,
@@ -795,6 +1181,8 @@ fn resolve_recursive_program(
         protocol_dependencies: protocol_dependencies.into_boxed_slice(),
         definition_may_failure_indexes,
         pending_operational_bound_checks: pending_operational_bound_checks.into_boxed_slice(),
+        pending_operational_bound_obligations: pending_operational_bound_obligations
+            .into_boxed_slice(),
     })
 }
 
@@ -802,7 +1190,7 @@ fn validate_ea3c_ready(
     module: &MonoCatModule,
     topology: &CallableTopology,
     resolved: RecursivelyResolvedOperationalProgram,
-) -> Result<Ea3cReadyOperationalProgram, CallableResolutionError> {
+) -> Result<LegacyEa3cFixtureProgram, CallableResolutionError> {
     let authority = resolved
         .scc_authority
         .as_ref()
@@ -870,7 +1258,291 @@ fn validate_ea3c_ready(
             }
         }
     }
-    Ok(Ea3cReadyOperationalProgram { resolved })
+    Ok(LegacyEa3cFixtureProgram { resolved })
+}
+
+fn validate_prepared_ea3c_ready(
+    prepared: &Ea3pControlFreePrepared,
+    resolved: &RecursivelyResolvedOperationalProgram,
+    maximum_validation_work: usize,
+) -> Result<(), CallableResolutionError> {
+    prepared
+        .validate_control_freedom()
+        .map_err(|_| CallableResolutionError::PreparedControlFreedomViolation)?;
+    let module = prepared.source().module();
+    let topology = prepared.source().callable_topology();
+    let authority = prepared.scc();
+    let pending_relational_work = resolved
+        .arena
+        .len()
+        .checked_add(topology.call_sites().len())
+        .and_then(|per_obligation| {
+            per_obligation.checked_mul(resolved.pending_operational_bound_obligations.len())
+        })
+        .ok_or(CallableResolutionError::PreparedResolutionBudgetExceeded {
+            resource: PreparedEa3cResolutionResource::ValidationWork,
+            budget: maximum_validation_work,
+        })?;
+    let equation_entry_work = resolved
+        .pending_operational_bound_obligations
+        .iter()
+        .try_fold(0usize, |work, obligation| {
+            let entries = match obligation {
+                PendingOperationalBoundObligation::KnownCandidateConformance {
+                    required_equation_entries,
+                    ..
+                } => required_equation_entries.len(),
+                PendingOperationalBoundObligation::OpenProtocolProvenance { .. } => 0,
+            };
+            work.checked_add(entries)
+        })
+        .ok_or(CallableResolutionError::PreparedResolutionBudgetExceeded {
+            resource: PreparedEa3cResolutionResource::ValidationWork,
+            budget: maximum_validation_work,
+        })?;
+    let validation_work = module
+        .definitions
+        .len()
+        .checked_add(pending_relational_work)
+        .and_then(|work| work.checked_add(equation_entry_work))
+        .ok_or(CallableResolutionError::PreparedResolutionBudgetExceeded {
+            resource: PreparedEa3cResolutionResource::ValidationWork,
+            budget: maximum_validation_work,
+        })?;
+    if validation_work > maximum_validation_work {
+        return Err(CallableResolutionError::PreparedResolutionBudgetExceeded {
+            resource: PreparedEa3cResolutionResource::ValidationWork,
+            budget: maximum_validation_work,
+        });
+    }
+    for definition in module.definitions.keys() {
+        let (summary_id, summary) = resolved
+            .summary_for_definition(definition)
+            .ok_or(CallableResolutionError::Ea3cReadinessIncomplete)?;
+        if summary.definition != definition
+            || resolved.summaries.get(summary_id).is_none()
+            || resolved.definition_may_failure_index(definition).is_none()
+            || authority.for_definition(definition).is_none()
+        {
+            return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+        }
+        if let DefinitionOperationalBody::RecursiveEntry {
+            scc,
+            equation_set,
+            entry_member,
+        } = summary.body
+            && (authority.for_definition(definition) != Some(scc)
+                || resolved
+                    .equation_sets
+                    .get(equation_set)
+                    .and_then(|set| set.members.get(entry_member as usize))
+                    .is_none_or(|member| member.definition != summary.identity))
+        {
+            return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+        }
+    }
+
+    let mut seen = Vec::<PendingOperationalBoundObligation>::new();
+    for pending in resolved.pending_operational_bound_obligations.iter() {
+        if seen.contains(pending) {
+            return Err(CallableResolutionError::DuplicatePendingOperationalBoundObligation);
+        }
+        seen.push(pending.clone());
+        match pending {
+            PendingOperationalBoundObligation::KnownCandidateConformance {
+                candidate,
+                candidate_summary,
+                explicit_bound,
+                required_equation_entries,
+                originating_invocation,
+            } => {
+                let summary = resolved
+                    .summary(*candidate_summary)
+                    .ok_or(CallableResolutionError::PendingOperationalBoundObligationMismatch)?;
+                let bound = prepared
+                    .bounds()
+                    .record(*explicit_bound)
+                    .ok_or(CallableResolutionError::PendingOperationalBoundObligationMismatch)?;
+                if &summary.identity != candidate
+                    || topology.canonical_definition_identity(summary.definition) != Some(candidate)
+                    || bound.protocol().canonical()
+                        != topology
+                            .canonical_protocol_identity(bound.protocol().local())
+                            .ok_or(
+                                CallableResolutionError::PendingOperationalBoundObligationMismatch,
+                            )?
+                    || !resolved_candidate_occurrence_matches(
+                        resolved,
+                        originating_invocation,
+                        candidate,
+                    )
+                    || !w1_candidate_occurrence_matches(
+                        topology,
+                        originating_invocation,
+                        candidate,
+                        bound.protocol().local(),
+                    )
+                {
+                    return Err(CallableResolutionError::PendingOperationalBoundObligationMismatch);
+                }
+                for entry in required_equation_entries.iter() {
+                    if resolved
+                        .equation_set(entry.equation_set)
+                        .and_then(|set| set.members.get(entry.entry_member as usize))
+                        .is_none()
+                    {
+                        return Err(
+                            CallableResolutionError::PendingOperationalBoundObligationMismatch,
+                        );
+                    }
+                }
+            }
+            PendingOperationalBoundObligation::OpenProtocolProvenance {
+                protocol,
+                explicit_bound,
+                claim_origin,
+                originating_invocation,
+            } => {
+                let bound = prepared
+                    .bounds()
+                    .record(*explicit_bound)
+                    .ok_or(CallableResolutionError::PendingOperationalBoundObligationMismatch)?;
+                if bound.protocol() != protocol
+                    || bound.origin().canonical_bytes() != claim_origin.as_ref()
+                    || !resolved_open_occurrence_matches(
+                        resolved,
+                        originating_invocation,
+                        *explicit_bound,
+                    )
+                    || !w1_open_occurrence_matches(
+                        topology,
+                        originating_invocation,
+                        protocol.local(),
+                    )
+                {
+                    return Err(CallableResolutionError::PendingOperationalBoundObligationMismatch);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn resolved_candidate_occurrence_matches(
+    resolved: &RecursivelyResolvedOperationalProgram,
+    invocation: &InvocationRegionIdentity,
+    candidate: &CanonicalDefinitionIdentity,
+) -> bool {
+    let Some(arm) = invocation.dispatch_arm else {
+        return false;
+    };
+    resolved.arena.values().any(|node| {
+        matches!(
+            node,
+            ResolvedOperationalExprNode::Choice {
+                region: ResolvedOperationalRegionIdentity::IndirectDispatch(occurrence),
+                arms,
+            } if occurrence.owner_definition == invocation.caller_definition
+                && occurrence.structural_path == invocation.call_occurrence_path
+                && arms.iter().any(|candidate_arm| matches!(
+                    &candidate_arm.identity,
+                    ResolvedOperationalArmIdentity::IndirectCandidate { ordinal, definition }
+                        if *ordinal == arm && definition == candidate
+                ))
+        )
+    })
+}
+
+fn resolved_open_occurrence_matches(
+    resolved: &RecursivelyResolvedOperationalProgram,
+    invocation: &InvocationRegionIdentity,
+    bound: TopologyBoundOperationalBoundId,
+) -> bool {
+    resolved.arena.values().any(|node| {
+        matches!(
+            node,
+            ResolvedOperationalExprNode::Invocation {
+                invocation: actual,
+                target: ResolvedInvocationTarget::TopologyBound(actual_bound),
+            } if actual == invocation && *actual_bound == bound
+        )
+    })
+}
+
+fn w1_candidate_occurrence_matches(
+    topology: &CallableTopology,
+    invocation: &InvocationRegionIdentity,
+    candidate: &CanonicalDefinitionIdentity,
+    protocol: CallableEntrySignatureId,
+) -> bool {
+    let Some(arm) = invocation.dispatch_arm else {
+        return false;
+    };
+    let mut matches = topology.call_sites().values().filter(|site| {
+        site.owner_definition == invocation.caller_definition
+            && topology
+                .structural_occurrences()
+                .at(site.owner_definition, site.node)
+                .is_some_and(|paths| {
+                    paths
+                        .iter()
+                        .any(|path| path.as_ref() == invocation.call_occurrence_path.as_ref())
+                })
+    });
+    let Some(site) = matches.next() else {
+        return false;
+    };
+    if matches.next().is_some() {
+        return false;
+    }
+    let CallableEdge::Indirect {
+        protocol: actual_protocol,
+        closed_candidates: Some(candidates),
+    } = &site.edge
+    else {
+        return false;
+    };
+    if *actual_protocol != protocol {
+        return false;
+    }
+    candidates
+        .get(arm as usize)
+        .and_then(|definition| topology.canonical_definition_identity(*definition))
+        == Some(candidate)
+}
+
+fn w1_open_occurrence_matches(
+    topology: &CallableTopology,
+    invocation: &InvocationRegionIdentity,
+    protocol: CallableEntrySignatureId,
+) -> bool {
+    if invocation.dispatch_arm.is_some() {
+        return false;
+    }
+    let mut matches = topology.call_sites().values().filter(|site| {
+        site.owner_definition == invocation.caller_definition
+            && topology
+                .structural_occurrences()
+                .at(site.owner_definition, site.node)
+                .is_some_and(|paths| {
+                    paths
+                        .iter()
+                        .any(|path| path.as_ref() == invocation.call_occurrence_path.as_ref())
+                })
+    });
+    let Some(site) = matches.next() else {
+        return false;
+    };
+    if matches.next().is_some() {
+        return false;
+    }
+    matches!(
+        &site.edge,
+        CallableEdge::Indirect {
+            protocol: actual,
+            closed_candidates: None,
+        } if *actual == protocol
+    )
 }
 
 impl Resolver<'_> {
@@ -1000,7 +1672,9 @@ impl Resolver<'_> {
                 self.states[*definition] = Some(DefinitionResolutionState::Resolved(summary));
             }
             let deferred_contracts = self.deferred_candidate_contracts[contract_start..].to_vec();
-            for (candidate, protocol) in deferred_contracts {
+            for deferred in deferred_contracts {
+                let candidate = deferred.candidate;
+                let protocol = deferred.protocol;
                 let summary = self
                     .by_definition
                     .get(candidate)
@@ -1009,11 +1683,17 @@ impl Resolver<'_> {
                         caller: candidate,
                         target: candidate,
                     })?;
-                let (bound_id, _) = self
+                let bound = self
                     .bounds
-                    .get(protocol)
+                    .get(self.topology, protocol)?
                     .ok_or(CallableResolutionError::ProtocolBoundIdentityMismatch)?;
-                self.validate_or_defer_candidate_bound(candidate, summary, protocol, bound_id)?;
+                self.validate_or_defer_candidate_bound(
+                    candidate,
+                    summary,
+                    protocol,
+                    bound,
+                    deferred.originating_invocation,
+                )?;
             }
             self.validate_scc_dependencies(scc, internal_start, external_start, protocol_start)?;
             self.compute_definition_may_failure_indexes(Some(scc), &roots)?;
@@ -1134,11 +1814,16 @@ impl Resolver<'_> {
             if let Some(bound) = dependency.bound {
                 let record = self
                     .bounds
-                    .record(bound)
-                    .ok_or(CallableResolutionError::MissingProtocolOperationalBoundRecord(bound))?;
-                if self.topology.canonical_protocol_identity(record.protocol)
-                    != Some(&dependency.protocol)
-                {
+                    .record(self.topology, ResolverBoundId::Legacy(bound))?;
+                if record.canonical_protocol != dependency.protocol {
+                    return Err(CallableResolutionError::ProtocolBoundIdentityMismatch);
+                }
+            }
+            if let Some(bound) = dependency.topology_bound {
+                let record = self
+                    .bounds
+                    .record(self.topology, ResolverBoundId::Prepared(bound))?;
+                if record.canonical_protocol != dependency.protocol {
                     return Err(CallableResolutionError::ProtocolBoundIdentityMismatch);
                 }
             }
@@ -1276,9 +1961,19 @@ impl Resolver<'_> {
                     *unknown |= index.contains_unknown;
                 }
                 ResolvedInvocationTarget::ProtocolBound(bound) => {
-                    let bound = self.bounds.record(*bound).ok_or(
-                        CallableResolutionError::MissingProtocolOperationalBoundRecord(*bound),
-                    )?;
+                    let bound = self
+                        .bounds
+                        .record(self.topology, ResolverBoundId::Legacy(*bound))?;
+                    collect_failure_expression(
+                        &bound.maximum.failure.ordered_failures,
+                        cases,
+                        unknown,
+                    );
+                }
+                ResolvedInvocationTarget::TopologyBound(bound) => {
+                    let bound = self
+                        .bounds
+                        .record(self.topology, ResolverBoundId::Prepared(*bound))?;
                     collect_failure_expression(
                         &bound.maximum.failure.ordered_failures,
                         cases,
@@ -1524,18 +2219,24 @@ impl Resolver<'_> {
                 closed_candidates: None,
             } => {
                 self.require_protocol(*protocol)?;
-                let bound = self.bounds.get(*protocol).map(|(id, _)| id);
+                let bound = self.bounds.get(self.topology, *protocol)?;
                 self.record_protocol_dependency(
                     owner,
                     &call.occurrence,
                     None,
                     *protocol,
                     OpenDependencyKind::IndirectCall,
-                    bound,
+                    bound.clone(),
                 )?;
-                let target = bound
-                    .map(ResolvedInvocationTarget::ProtocolBound)
-                    .unwrap_or(ResolvedInvocationTarget::UnknownOpenProtocol(*protocol));
+                let target = match bound.map(|record| record.id) {
+                    Some(ResolverBoundId::Legacy(id)) => {
+                        ResolvedInvocationTarget::ProtocolBound(id)
+                    }
+                    Some(ResolverBoundId::Prepared(id)) => {
+                        ResolvedInvocationTarget::TopologyBound(id)
+                    }
+                    None => ResolvedInvocationTarget::UnknownOpenProtocol(*protocol),
+                };
                 self.push(ResolvedOperationalExprNode::Invocation {
                     invocation: invocation_region(owner, &call.occurrence, None),
                     target,
@@ -1600,11 +2301,16 @@ impl Resolver<'_> {
                 CanonicalCallEdgeKind::ClosedIndirectCandidate,
                 Some(ordinal),
             )?;
-            if let Some((bound_id, _)) = self.bounds.get(protocol) {
+            if let Some(bound) = self.bounds.get(self.topology, protocol)? {
+                let originating_invocation = invocation_region(owner, occurrence, Some(ordinal));
                 if let Some(summary_id) = self.by_definition.get(candidate).and_then(|entry| *entry)
                 {
                     self.validate_or_defer_candidate_bound(
-                        candidate, summary_id, protocol, bound_id,
+                        candidate,
+                        summary_id,
+                        protocol,
+                        bound,
+                        originating_invocation,
                     )?;
                 } else if self
                     .active_scc
@@ -1612,7 +2318,11 @@ impl Resolver<'_> {
                     .is_some_and(|active| active.members.contains_key(&candidate))
                 {
                     self.deferred_candidate_contracts
-                        .push((candidate, protocol));
+                        .push(DeferredCandidateContract {
+                            candidate,
+                            protocol,
+                            originating_invocation,
+                        });
                 } else {
                     return Err(CallableResolutionError::UnresolvedExternalCallee {
                         caller: owner,
@@ -1639,16 +2349,13 @@ impl Resolver<'_> {
         candidate: DefId,
         candidate_summary: DefinitionOperationalSummaryId,
         protocol: CallableEntrySignatureId,
-        bound: ProtocolOperationalBoundId,
+        bound: ResolverBoundRecord,
+        originating_invocation: InvocationRegionIdentity,
     ) -> Result<(), CallableResolutionError> {
-        let bound_record = self
-            .bounds
-            .record(bound)
-            .ok_or(CallableResolutionError::MissingProtocolOperationalBoundRecord(bound))?;
-        if bound_record.protocol != protocol {
+        if bound.protocol != protocol {
             return Err(CallableResolutionError::ProtocolBoundIdentityMismatch);
         }
-        if is_maximal_unknown_summary(&bound_record.maximum) {
+        if is_maximal_unknown_summary(&bound.maximum) {
             return Ok(());
         }
         let summary = self
@@ -1659,26 +2366,74 @@ impl Resolver<'_> {
             OperationalProjectionCompleteness::RecursiveEquationBacked {
                 required_entries, ..
             } => {
-                let protocol_identity = self
-                    .topology
-                    .canonical_protocol_identity(protocol)
-                    .ok_or(CallableResolutionError::MissingProtocolOperationalDependency)?
-                    .clone();
-                let pending = PendingOperationalBoundCheck {
+                match bound.id {
+                    ResolverBoundId::Legacy(legacy_bound) => {
+                        let pending = PendingOperationalBoundCheck {
+                            candidate: summary.identity.clone(),
+                            candidate_summary,
+                            protocol: bound.canonical_protocol.clone(),
+                            bound: legacy_bound,
+                            required_equation_entries: required_entries.clone(),
+                        };
+                        if !self.pending_operational_bound_checks.contains(&pending) {
+                            self.pending_operational_bound_checks.push(pending);
+                        }
+                    }
+                    ResolverBoundId::Prepared(explicit_bound) => {
+                        let pending =
+                            PendingOperationalBoundObligation::KnownCandidateConformance {
+                                candidate: summary.identity.clone(),
+                                candidate_summary,
+                                explicit_bound,
+                                required_equation_entries: required_entries.clone(),
+                                originating_invocation,
+                            };
+                        if !self
+                            .pending_operational_bound_obligations
+                            .contains(&pending)
+                        {
+                            self.pending_operational_bound_obligations.push(pending);
+                        }
+                    }
+                }
+                Ok(())
+            }
+            OperationalProjectionCompleteness::ConservativeUnknown
+                if matches!(bound.id, ResolverBoundId::Prepared(_)) =>
+            {
+                let ResolverBoundId::Prepared(explicit_bound) = bound.id else {
+                    unreachable!()
+                };
+                let pending = PendingOperationalBoundObligation::KnownCandidateConformance {
                     candidate: summary.identity.clone(),
                     candidate_summary,
-                    protocol: protocol_identity,
-                    bound,
-                    required_equation_entries: required_entries.clone(),
+                    explicit_bound,
+                    required_equation_entries: Box::new([]),
+                    originating_invocation,
                 };
-                if !self.pending_operational_bound_checks.contains(&pending) {
-                    self.pending_operational_bound_checks.push(pending);
+                if !self
+                    .pending_operational_bound_obligations
+                    .contains(&pending)
+                {
+                    self.pending_operational_bound_obligations.push(pending);
                 }
                 Ok(())
             }
             OperationalProjectionCompleteness::ExactAcyclic
             | OperationalProjectionCompleteness::ConservativeUnknown => {
-                if summary_within_bound(&summary.operational, &bound_record.maximum) {
+                let accepted = match bound.id {
+                    ResolverBoundId::Prepared(_) => match self.bounds {
+                        ResolverBounds::Prepared(bounds) => bounds
+                            .profile()
+                            .accepts(&bound.maximum, &summary.operational)
+                            .is_ok(),
+                        ResolverBounds::Legacy(_) => false,
+                    },
+                    ResolverBoundId::Legacy(_) => {
+                        summary_within_bound(&summary.operational, &bound.maximum)
+                    }
+                };
+                if accepted {
                     Ok(())
                 } else {
                     Err(
@@ -1840,7 +2595,7 @@ impl Resolver<'_> {
         dispatch_arm: Option<u32>,
         protocol: CallableEntrySignatureId,
         kind: OpenDependencyKind,
-        bound: Option<ProtocolOperationalBoundId>,
+        bound: Option<ResolverBoundRecord>,
     ) -> Result<(), CallableResolutionError> {
         let Some((source_scc, source_member)) = self.active_source(owner)? else {
             return Ok(());
@@ -1851,8 +2606,9 @@ impl Resolver<'_> {
                 self.recursive_limits.maximum_protocol_dependencies,
             ));
         }
-        if let Some(bound_id) = bound
-            && self.bounds.record(bound_id).map(|record| record.protocol) != Some(protocol)
+        if bound
+            .as_ref()
+            .is_some_and(|record| record.protocol != protocol)
         {
             return Err(CallableResolutionError::ProtocolBoundIdentityMismatch);
         }
@@ -1861,6 +2617,37 @@ impl Resolver<'_> {
             .canonical_protocol_identity(protocol)
             .ok_or(CallableResolutionError::MissingProtocolOperationalDependency)?
             .clone();
+        let legacy_bound = bound.as_ref().and_then(|record| match record.id {
+            ResolverBoundId::Legacy(id) => Some(id),
+            ResolverBoundId::Prepared(_) => None,
+        });
+        let topology_bound = bound.as_ref().and_then(|record| match record.id {
+            ResolverBoundId::Prepared(id) => Some(id),
+            ResolverBoundId::Legacy(_) => None,
+        });
+        if let Some(record) = bound.as_ref()
+            && let ResolverBoundId::Prepared(explicit_bound) = record.id
+        {
+            let claim_origin = record
+                .origin
+                .clone()
+                .ok_or(CallableResolutionError::ProtocolBoundIdentityMismatch)?;
+            let pending = PendingOperationalBoundObligation::OpenProtocolProvenance {
+                protocol: record
+                    .prepared_protocol
+                    .clone()
+                    .ok_or(CallableResolutionError::ProtocolBoundIdentityMismatch)?,
+                explicit_bound,
+                claim_origin,
+                originating_invocation: invocation_region(owner, occurrence, dispatch_arm),
+            };
+            if !self
+                .pending_operational_bound_obligations
+                .contains(&pending)
+            {
+                self.pending_operational_bound_obligations.push(pending);
+            }
+        }
         self.protocol_dependencies
             .push(ProtocolOperationalDependency {
                 source_scc,
@@ -1868,7 +2655,8 @@ impl Resolver<'_> {
                 invocation: invocation_region(owner, occurrence, dispatch_arm),
                 kind,
                 protocol: protocol_identity,
-                bound,
+                bound: legacy_bound,
+                topology_bound,
             });
         Ok(())
     }
@@ -1969,12 +2757,15 @@ impl Resolver<'_> {
                 ResolvedInvocationTarget::ProtocolBound(bound) => OperationalProjection {
                     summary: self
                         .bounds
-                        .record(bound)
-                        .ok_or(
-                            CallableResolutionError::MissingProtocolOperationalBoundRecord(bound),
-                        )?
-                        .maximum
-                        .clone(),
+                        .record(self.topology, ResolverBoundId::Legacy(bound))?
+                        .maximum,
+                    completeness: OperationalProjectionCompleteness::ExactAcyclic,
+                },
+                ResolvedInvocationTarget::TopologyBound(bound) => OperationalProjection {
+                    summary: self
+                        .bounds
+                        .record(self.topology, ResolverBoundId::Prepared(bound))?
+                        .maximum,
                     completeness: OperationalProjectionCompleteness::ExactAcyclic,
                 },
                 ResolvedInvocationTarget::UnknownOpenProtocol(_) => OperationalProjection {
@@ -2302,8 +3093,14 @@ fn totality_within_bound(actual: Totality, bound: Totality) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compiler::callable_materialization::build_topology_for_test;
+    use crate::compiler::callable_materialization::{
+        build_topology_for_test, publish_pretyped_fixture_for_effect_audit,
+    };
     use crate::compiler::effect_audit::RecoverableFailureIdentity;
+    use crate::compiler::effect_preparation::{
+        Ea3ResolutionOutcome, Ea3pControlPreparationBudgets, Ea3pPreparedControlRoute,
+        EffectAuditPreparationBudgets, EffectAuditPreparationSession,
+    };
     use crate::compiler::effect_structure::build_structural_program_for_test;
     use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
     use crate::pcg::callable_signature::{
@@ -2384,6 +3181,10 @@ mod tests {
             protocol,
             maximum: OperationalSummary::total_and_observation_free(),
         }
+    }
+
+    fn materialize_test_module(module: MonoCatModule) -> CallableMaterializedMonoCatProgram {
+        publish_pretyped_fixture_for_effect_audit(module).unwrap()
     }
 
     fn checked_leaf(graph: &mut MonoCatGraph) -> MonoCatId {
@@ -2499,6 +3300,36 @@ mod tests {
         let (protocol, i64_object) = declare_i64_protocol(&mut module, &[caller]);
         annotate_callable(&mut module, closure, protocol, i64_object);
         (module, caller, protocol)
+    }
+
+    fn prepared_open() -> Ea3pControlFreePrepared {
+        let (module, _, protocol) = open_indirect_fixture();
+        let materialized = materialize_test_module(module);
+        let canonical = materialized
+            .callable_topology()
+            .canonical_protocol_identity(protocol)
+            .unwrap()
+            .clone();
+        let mut session = EffectAuditPreparationSession::begin(
+            materialized,
+            EffectAuditPreparationBudgets::default(),
+        )
+        .unwrap();
+        session
+            .bounds_builder()
+            .insert_declared_contract(
+                protocol,
+                &canonical,
+                &OperationalSummary::total_and_observation_free(),
+            )
+            .unwrap();
+        let Ea3pPreparedControlRoute::ControlFree(prepared) = session
+            .prepare_control_route(Ea3pControlPreparationBudgets::default())
+            .unwrap()
+        else {
+            panic!("open indirect fixture is control-free");
+        };
+        prepared
     }
 
     fn collect_invocations(
@@ -2639,7 +3470,7 @@ mod tests {
             module: &module,
             topology: &topology,
             structural: &structural,
-            bounds: &bounds,
+            bounds: ResolverBounds::Legacy(&bounds),
             arena: PrimaryMap::new(),
             projected: SecondaryMap::new(),
             summaries: PrimaryMap::new(),
@@ -2655,6 +3486,7 @@ mod tests {
             protocol_dependencies: Vec::new(),
             definition_may_failure_indexes: SecondaryMap::new(),
             pending_operational_bound_checks: Vec::new(),
+            pending_operational_bound_obligations: Vec::new(),
             recursive_limits: RecursiveOperationalResolutionLimits::default(),
             recursive_reference_count: 0,
             equation_member_count: 0,
@@ -2759,6 +3591,222 @@ mod tests {
     }
 
     #[test]
+    fn prepared_open_bound_publishes_occurrence_bound_provenance() {
+        let (module, _, protocol) = open_indirect_fixture();
+        let materialized = materialize_test_module(module);
+        let canonical = materialized
+            .callable_topology()
+            .canonical_protocol_identity(protocol)
+            .unwrap()
+            .clone();
+        let mut session = EffectAuditPreparationSession::begin(
+            materialized,
+            EffectAuditPreparationBudgets::default(),
+        )
+        .unwrap();
+        session
+            .bounds_builder()
+            .insert_declared_contract(
+                protocol,
+                &canonical,
+                &OperationalSummary::total_and_observation_free(),
+            )
+            .unwrap();
+        let outcome = session.resolve().unwrap();
+        let Ea3ResolutionOutcome::Complete(ready) = outcome else {
+            panic!("open indirect calls are control-free EA-3C inputs");
+        };
+        assert_eq!(ready.pending_obligation_counts(), (0, 1));
+        assert_eq!(
+            ready
+                .resolved()
+                .protocol_dependencies()
+                .iter()
+                .filter(|dependency| dependency.topology_bound.is_some())
+                .count(),
+            1
+        );
+        let [
+            PendingOperationalBoundObligation::OpenProtocolProvenance {
+                originating_invocation,
+                ..
+            },
+        ] = ready.resolved().pending_operational_bound_obligations()
+        else {
+            panic!("expected one fresh occurrence-bound provenance obligation");
+        };
+        assert!(originating_invocation.dispatch_arm.is_none());
+    }
+
+    #[test]
+    fn prepared_pending_budget_accepts_exact_charge_and_rejects_one_less() {
+        let exact = PreparedEa3cResolutionLimits {
+            maximum_pending_obligations: 1,
+            ..PreparedEa3cResolutionLimits::default()
+        };
+        assert!(resolve_ea3c_from_prepared_with_limits_for_test(prepared_open(), exact).is_ok());
+        let one_less = PreparedEa3cResolutionLimits {
+            maximum_pending_obligations: 0,
+            ..PreparedEa3cResolutionLimits::default()
+        };
+        assert_eq!(
+            resolve_ea3c_from_prepared_with_limits_for_test(prepared_open(), one_less).unwrap_err(),
+            CallableResolutionError::PreparedResolutionBudgetExceeded {
+                resource: PreparedEa3cResolutionResource::PendingObligations,
+                budget: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn prepared_resolution_budgets_cover_exact_validation_and_aggregate_work() {
+        let ready = resolve_ea3c_from_prepared(prepared_open()).unwrap();
+        let pending = ready.resolved.pending_operational_bound_obligations.len();
+        let validation_work = ready.prepared.source().module().definitions.len()
+            + (ready.resolved.arena.len()
+                + ready
+                    .prepared
+                    .source()
+                    .callable_topology()
+                    .call_sites()
+                    .len())
+                * pending;
+        let aggregate_work = ready.resolved.arena.len()
+            + ready.resolved.summaries.len()
+            + ready.resolved.equation_sets.len()
+            + pending;
+
+        assert!(
+            resolve_ea3c_from_prepared_with_limits_for_test(
+                prepared_open(),
+                PreparedEa3cResolutionLimits {
+                    maximum_validation_work: validation_work,
+                    maximum_aggregate_work: aggregate_work,
+                    ..PreparedEa3cResolutionLimits::default()
+                },
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            resolve_ea3c_from_prepared_with_limits_for_test(
+                prepared_open(),
+                PreparedEa3cResolutionLimits {
+                    maximum_validation_work: validation_work - 1,
+                    ..PreparedEa3cResolutionLimits::default()
+                },
+            )
+            .unwrap_err(),
+            CallableResolutionError::PreparedResolutionBudgetExceeded {
+                resource: PreparedEa3cResolutionResource::ValidationWork,
+                budget: validation_work - 1,
+            }
+        );
+        assert_eq!(
+            resolve_ea3c_from_prepared_with_limits_for_test(
+                prepared_open(),
+                PreparedEa3cResolutionLimits {
+                    maximum_aggregate_work: aggregate_work - 1,
+                    ..PreparedEa3cResolutionLimits::default()
+                },
+            )
+            .unwrap_err(),
+            CallableResolutionError::PreparedResolutionBudgetExceeded {
+                resource: PreparedEa3cResolutionResource::AggregateWork,
+                budget: aggregate_work - 1,
+            }
+        );
+    }
+
+    #[test]
+    fn prepared_ready_validation_rejects_tampered_and_duplicate_obligations() {
+        let mut tampered = resolve_ea3c_from_prepared(prepared_open()).unwrap();
+        let PendingOperationalBoundObligation::OpenProtocolProvenance { claim_origin, .. } =
+            &mut tampered.resolved.pending_operational_bound_obligations[0]
+        else {
+            panic!("expected open-protocol provenance");
+        };
+        *claim_origin = Box::from([0xff]);
+        assert_eq!(
+            validate_prepared_ea3c_ready(&tampered.prepared, &tampered.resolved, usize::MAX,)
+                .unwrap_err(),
+            CallableResolutionError::PendingOperationalBoundObligationMismatch
+        );
+
+        let mut duplicated = resolve_ea3c_from_prepared(prepared_open()).unwrap();
+        let mut obligations = duplicated
+            .resolved
+            .pending_operational_bound_obligations
+            .to_vec();
+        obligations.push(obligations[0].clone());
+        duplicated.resolved.pending_operational_bound_obligations = obligations.into_boxed_slice();
+        assert_eq!(
+            validate_prepared_ea3c_ready(&duplicated.prepared, &duplicated.resolved, usize::MAX,)
+                .unwrap_err(),
+            CallableResolutionError::DuplicatePendingOperationalBoundObligation
+        );
+    }
+
+    #[test]
+    fn prepared_complete_acyclic_candidate_is_checked_immediately() {
+        let (module, _, _, protocol) = closed_indirect_fixture(false);
+        let materialized = materialize_test_module(module);
+        let canonical = materialized
+            .callable_topology()
+            .canonical_protocol_identity(protocol)
+            .unwrap()
+            .clone();
+        let mut session = EffectAuditPreparationSession::begin(
+            materialized,
+            EffectAuditPreparationBudgets::default(),
+        )
+        .unwrap();
+        session
+            .bounds_builder()
+            .insert_declared_contract(
+                protocol,
+                &canonical,
+                &OperationalSummary::total_and_observation_free(),
+            )
+            .unwrap();
+        let Ea3ResolutionOutcome::Complete(ready) = session.resolve().unwrap() else {
+            panic!("ordinary closed indirect call must be control-free");
+        };
+        assert_eq!(ready.pending_obligation_counts(), (0, 0));
+    }
+
+    #[test]
+    fn prepared_acyclic_bound_violation_rejects_publication() {
+        let (module, _, _, protocol) = closed_indirect_fixture(true);
+        let materialized = materialize_test_module(module);
+        let canonical = materialized
+            .callable_topology()
+            .canonical_protocol_identity(protocol)
+            .unwrap()
+            .clone();
+        let mut session = EffectAuditPreparationSession::begin(
+            materialized,
+            EffectAuditPreparationBudgets::default(),
+        )
+        .unwrap();
+        session
+            .bounds_builder()
+            .insert_declared_contract(
+                protocol,
+                &canonical,
+                &OperationalSummary::total_and_observation_free(),
+            )
+            .unwrap();
+        assert!(matches!(
+            session.resolve(),
+            Err(
+                crate::compiler::effect_preparation::EffectPreparationError::PreparedEa3cResolution(
+                    _
+                )
+            )
+        ));
+    }
+
+    #[test]
     fn closed_candidate_that_exceeds_protocol_bound_fails_closed() {
         let (module, helper, _, protocol) = closed_indirect_fixture(true);
         let mut bounds = ProtocolOperationalBounds::new();
@@ -2822,7 +3870,7 @@ mod tests {
             module: &module,
             topology: &topology,
             structural: &structural,
-            bounds: &bounds,
+            bounds: ResolverBounds::Legacy(&bounds),
             arena: PrimaryMap::new(),
             projected: SecondaryMap::new(),
             summaries: PrimaryMap::new(),
@@ -2838,6 +3886,7 @@ mod tests {
             protocol_dependencies: Vec::new(),
             definition_may_failure_indexes: SecondaryMap::new(),
             pending_operational_bound_checks: Vec::new(),
+            pending_operational_bound_obligations: Vec::new(),
             recursive_limits: RecursiveOperationalResolutionLimits::default(),
             recursive_reference_count: 0,
             equation_member_count: 0,
@@ -2956,10 +4005,13 @@ mod tests {
 mod recursive_tests {
     use super::*;
     use crate::compiler::callable_materialization::{
-        CallableMaterialization, build_topology_for_test,
+        CallableMaterialization, build_topology_for_test, publish_pretyped_fixture_for_effect_audit,
     };
     use crate::compiler::effect_audit::{
         RecoverableFailureIdentity, ResourceObservation, SemanticEffectIdentity,
+    };
+    use crate::compiler::effect_preparation::{
+        Ea3ResolutionOutcome, EffectAuditPreparationBudgets, EffectAuditPreparationSession,
     };
     use crate::compiler::effect_scc::{
         build_authority_for_test, reverse_resolution_order_for_test,
@@ -3907,6 +4959,62 @@ mod recursive_tests {
                 .as_ref(),
             [RecoverableFailureIdentity::IntegerOverflow]
         );
+    }
+
+    #[test]
+    fn prepared_recursive_candidate_binds_current_equation_and_occurrence() {
+        let (module, callback, protocol) = recursive_candidate_with_other_member_failure();
+        let materialized = publish_pretyped_fixture_for_effect_audit(module).unwrap();
+        let canonical = materialized
+            .callable_topology()
+            .canonical_protocol_identity(protocol)
+            .unwrap()
+            .clone();
+        let expected_candidate = materialized
+            .callable_topology()
+            .canonical_definition_identity(callback)
+            .unwrap()
+            .clone();
+        let mut session = EffectAuditPreparationSession::begin(
+            materialized,
+            EffectAuditPreparationBudgets::default(),
+        )
+        .unwrap();
+        session
+            .bounds_builder()
+            .insert_declared_contract(
+                protocol,
+                &canonical,
+                &OperationalSummary::total_and_observation_free(),
+            )
+            .unwrap();
+        let Ea3ResolutionOutcome::Complete(ready) = session.resolve().unwrap() else {
+            panic!("closed recursive candidate remains on the control-free route");
+        };
+        assert_eq!(ready.pending_obligation_counts(), (1, 0));
+        let [
+            PendingOperationalBoundObligation::KnownCandidateConformance {
+                candidate,
+                candidate_summary,
+                required_equation_entries,
+                originating_invocation,
+                ..
+            },
+        ] = ready.resolved().pending_operational_bound_obligations()
+        else {
+            panic!("expected one current-artifact candidate obligation");
+        };
+        assert_eq!(candidate, &expected_candidate);
+        assert_eq!(
+            ready
+                .resolved()
+                .summary(*candidate_summary)
+                .unwrap()
+                .identity,
+            expected_candidate
+        );
+        assert!(!required_equation_entries.is_empty());
+        assert!(originating_invocation.dispatch_arm.is_some());
     }
 
     #[test]

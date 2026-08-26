@@ -89,11 +89,11 @@ pub(crate) struct TopologyBoundProtocolRef {
     topology_ordinal: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TopologyBoundOperationalBoundId(u32);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TopologyBoundOperationalBoundId(u32);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct TopologyBoundOperationalBoundRecord {
+pub(crate) struct TopologyBoundOperationalBoundRecord {
     protocol: TopologyBoundProtocolRef,
     contract: CanonicalOperationalSummary,
     origin: OperationalBoundClaimOrigin,
@@ -251,10 +251,25 @@ struct Ea3pPreparedCommon {
     bounds: SealedTopologyBoundOperationalContracts,
 }
 
+/// Unforgeable publication witness for the complete, bidirectionally checked
+/// absence of traversal and Iterate authority. Empty containers alone are not
+/// sufficient to construct this value.
+#[derive(Debug)]
+struct ControlFreedomWitness {
+    ea2_traversals: usize,
+    ea2_iterations: usize,
+    w1_traversals: usize,
+    w1_iterations: usize,
+    ea3b_traversal_internal: usize,
+    ea3b_traversal_external: usize,
+    ea3b_traversal_open: usize,
+}
+
 #[derive(Debug)]
 pub(crate) struct Ea3pControlFreePrepared {
     common: Ea3pPreparedCommon,
     empty_inventory: CompleteControlInventory,
+    control_freedom: ControlFreedomWitness,
 }
 
 #[derive(Debug)]
@@ -267,6 +282,15 @@ pub(crate) struct Ea3dPreparedOperationalProgram {
 pub(crate) enum Ea3pPreparedControlRoute {
     ControlFree(Ea3pControlFreePrepared),
     RequiresControl(Ea3dPreparedOperationalProgram),
+}
+
+/// Final provisional EA-3 preparation result. Neither variant crosses the
+/// complete EffectAudit boundary; only a future EffectAudited typestate may do
+/// so.
+#[derive(Debug)]
+pub(crate) enum Ea3ResolutionOutcome {
+    Complete(crate::compiler::effect_resolution::Ea3cReadyOperationalProgram),
+    RequiresControlResolution(Ea3dPreparedOperationalProgram),
 }
 
 pub(crate) struct TopologyBoundOperationalBoundsBuilder<'session> {
@@ -285,6 +309,7 @@ pub(crate) struct SealedTopologyBoundOperationalContracts {
     by_local: BTreeMap<u32, TopologyBoundOperationalBoundId>,
     canonical_bytes: Box<[u8]>,
     fingerprint: OperationalAuthorityFingerprint,
+    finalization_count: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -422,6 +447,10 @@ pub(crate) enum EffectPreparationError {
     IterationAuthorityMismatch,
     #[error("EA-3P stage failure injected after {0:?}")]
     InjectedControlPreparationFailure(Ea3pControlPreparationStage),
+    #[error("sealed EA-3P control-freedom authority contradicts its retained sources")]
+    PreparedControlFreedomViolation,
+    #[error("EA-3C prepared-authority resolution failed: {0}")]
+    PreparedEa3cResolution(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -730,6 +759,7 @@ impl EffectAuditPreparationSession {
             by_local,
             canonical_bytes,
             fingerprint,
+            finalization_count: 1,
         });
         Ok(self.sealed.as_ref().expect("snapshot was just installed"))
     }
@@ -980,6 +1010,12 @@ impl EffectAuditPreparationSession {
             });
         }
         if inventory.traversals.is_empty() && inventory.iterations.is_empty() {
+            let control_freedom = build_control_freedom_witness(
+                &common.source,
+                &common.structural.program,
+                &common.scc,
+                budgets,
+            )?;
             fail_after(
                 injected_failure,
                 Ea3pControlPreparationStage::ControlFreeSealing,
@@ -988,6 +1024,7 @@ impl EffectAuditPreparationSession {
                 Ea3pControlFreePrepared {
                     common,
                     empty_inventory: inventory,
+                    control_freedom,
                 },
             ))
         } else {
@@ -1001,6 +1038,25 @@ impl EffectAuditPreparationSession {
         }
     }
 
+    /// Completes the single owning EA-3P transition. EA-3P-B is the sole
+    /// snapshot-finalization owner; this method invokes it exactly once and
+    /// dispatches only on the sealed move-only route that it returns.
+    pub(crate) fn resolve(self) -> Result<Ea3ResolutionOutcome, EffectPreparationError> {
+        match self.prepare_control_route(Ea3pControlPreparationBudgets::default())? {
+            Ea3pPreparedControlRoute::ControlFree(prepared) => {
+                let ready =
+                    crate::compiler::effect_resolution::resolve_ea3c_from_prepared(prepared)
+                        .map_err(|error| {
+                            EffectPreparationError::PreparedEa3cResolution(error.to_string())
+                        })?;
+                Ok(Ea3ResolutionOutcome::Complete(ready))
+            }
+            Ea3pPreparedControlRoute::RequiresControl(prepared) => {
+                Ok(Ea3ResolutionOutcome::RequiresControlResolution(prepared))
+            }
+        }
+    }
+
     #[cfg(test)]
     fn prepare_control_route_with_failure_for_test(
         self,
@@ -1008,6 +1064,148 @@ impl EffectAuditPreparationSession {
         stage: Ea3pControlPreparationStage,
     ) -> Result<Ea3pPreparedControlRoute, EffectPreparationError> {
         self.prepare_control_route_internal(budgets, Some(stage))
+    }
+}
+
+fn build_control_freedom_witness(
+    source: &CallableMaterializedMonoCatProgram,
+    structural: &StructuralOperationalProgram,
+    scc: &CanonicalSccOperationalAuthorityV2,
+    budgets: Ea3pControlPreparationBudgets,
+) -> Result<ControlFreedomWitness, EffectPreparationError> {
+    let reconstructed = scan_control_occurrences(source, structural, budgets)?;
+    let topology = source.callable_topology();
+    let mut internal = 0usize;
+    let mut external = 0usize;
+    let mut open = 0usize;
+    for (_, record) in scc.records().iter() {
+        internal = internal
+            .checked_add(
+                record
+                    .internal_edges
+                    .iter()
+                    .filter(|edge| {
+                        matches!(
+                            edge.edge_kind,
+                            CanonicalCallEdgeKind::ClosedTraversalCandidate { .. }
+                        )
+                    })
+                    .count(),
+            )
+            .ok_or(EffectPreparationError::PreparedControlFreedomViolation)?;
+        external = external
+            .checked_add(
+                record
+                    .external_dependencies
+                    .iter()
+                    .filter(|edge| {
+                        matches!(
+                            edge.edge_kind,
+                            CanonicalCallEdgeKind::ClosedTraversalCandidate { .. }
+                        )
+                    })
+                    .count(),
+            )
+            .ok_or(EffectPreparationError::PreparedControlFreedomViolation)?;
+        open = open
+            .checked_add(
+                record
+                    .open_dependencies
+                    .iter()
+                    .filter(|dependency| {
+                        matches!(
+                            dependency.kind,
+                            OpenDependencyKind::OptionTraversalCallback
+                                | OpenDependencyKind::VectorTraversalCallback
+                        )
+                    })
+                    .count(),
+            )
+            .ok_or(EffectPreparationError::PreparedControlFreedomViolation)?;
+    }
+    let witness = ControlFreedomWitness {
+        ea2_traversals: reconstructed.traversals.len(),
+        ea2_iterations: reconstructed.iterations.len(),
+        w1_traversals: topology.traversal_invocations().len(),
+        w1_iterations: topology.iterations().len(),
+        ea3b_traversal_internal: internal,
+        ea3b_traversal_external: external,
+        ea3b_traversal_open: open,
+    };
+    if !witness.is_empty() {
+        return Err(EffectPreparationError::PreparedControlFreedomViolation);
+    }
+    Ok(witness)
+}
+
+impl ControlFreedomWitness {
+    fn is_empty(&self) -> bool {
+        self.ea2_traversals == 0
+            && self.ea2_iterations == 0
+            && self.w1_traversals == 0
+            && self.w1_iterations == 0
+            && self.ea3b_traversal_internal == 0
+            && self.ea3b_traversal_external == 0
+            && self.ea3b_traversal_open == 0
+    }
+}
+
+impl Ea3pControlFreePrepared {
+    pub(crate) fn source(&self) -> &CallableMaterializedMonoCatProgram {
+        &self.common.source
+    }
+
+    pub(crate) fn structural(&self) -> &StructuralOperationalProgram {
+        &self.common.structural.program
+    }
+
+    pub(crate) fn scc(&self) -> &CanonicalSccOperationalAuthorityV2 {
+        &self.common.scc
+    }
+
+    pub(crate) fn bounds(&self) -> &SealedTopologyBoundOperationalContracts {
+        &self.common.bounds
+    }
+
+    pub(crate) fn validate_control_freedom(&self) -> Result<(), EffectPreparationError> {
+        if !self.empty_inventory.traversals.is_empty()
+            || !self.empty_inventory.iterations.is_empty()
+            || !self.control_freedom.is_empty()
+            || self.common.structural.source_topology_bytes.as_ref()
+                != self.common.source.callable_topology().canonical_bytes()
+            || self.common.structural.source_topology_fingerprint
+                != self.common.source.callable_topology().fingerprint()
+            || self.common.scc.source_topology_bytes()
+                != self.common.source.callable_topology().canonical_bytes()
+            || self.common.scc.source_topology_fingerprint()
+                != self.common.source.callable_topology().fingerprint()
+        {
+            return Err(EffectPreparationError::PreparedControlFreedomViolation);
+        }
+        Ok(())
+    }
+}
+
+impl Ea3dPreparedOperationalProgram {
+    pub(crate) fn validate_sealed(&self) -> Result<(), EffectPreparationError> {
+        if self.inventory.traversals.is_empty() && self.inventory.iterations.is_empty() {
+            return Err(EffectPreparationError::PreparedControlFreedomViolation);
+        }
+        if self.common.scc.source_topology_bytes()
+            != self.common.source.callable_topology().canonical_bytes()
+            || self.common.scc.source_topology_fingerprint()
+                != self.common.source.callable_topology().fingerprint()
+        {
+            return Err(EffectPreparationError::TopologyAuthorityMismatch);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn control_counts(&self) -> (usize, usize) {
+        (
+            self.inventory.traversals.len(),
+            self.inventory.iterations.len(),
+        )
     }
 }
 
@@ -2038,6 +2236,100 @@ impl OperationalBoundProfileV1 {
             Ok(())
         } else {
             Err(EffectPreparationError::OperationalClaimExceeded)
+        }
+    }
+}
+
+impl TopologyBoundProtocolRef {
+    pub(crate) fn local(&self) -> CallableEntrySignatureId {
+        self.local
+    }
+
+    pub(crate) fn canonical(&self) -> &CanonicalCallableProtocolIdentity {
+        &self.canonical
+    }
+}
+
+impl TopologyBoundOperationalBoundRecord {
+    pub(crate) fn protocol(&self) -> &TopologyBoundProtocolRef {
+        &self.protocol
+    }
+
+    pub(crate) fn contract(&self) -> &CanonicalOperationalSummary {
+        &self.contract
+    }
+
+    pub(crate) fn origin(&self) -> &OperationalBoundClaimOrigin {
+        &self.origin
+    }
+}
+
+impl OperationalBoundClaimOrigin {
+    pub(crate) fn canonical_bytes(&self) -> &[u8] {
+        &self.canonical_bytes
+    }
+}
+
+impl SealedTopologyBoundOperationalContracts {
+    pub(crate) fn record(
+        &self,
+        id: TopologyBoundOperationalBoundId,
+    ) -> Option<&TopologyBoundOperationalBoundRecord> {
+        self.records.get(id.0 as usize)
+    }
+
+    pub(crate) fn profile(&self) -> OperationalBoundProfileV1 {
+        match self.profile {
+            OperationalBoundProfileIdentity::ExactOrMaximalUnknownV1 => {
+                OperationalBoundProfileV1::ExactOrMaximalUnknown
+            }
+        }
+    }
+
+    pub(crate) fn finalization_count(&self) -> u8 {
+        self.finalization_count
+    }
+
+    pub(crate) fn validate_source(
+        &self,
+        source: &CallableMaterializedMonoCatProgram,
+    ) -> Result<(), EffectPreparationError> {
+        if self.source_topology_bytes.as_ref() != source.callable_topology().canonical_bytes()
+            || self.source_topology_fingerprint != source.callable_topology().fingerprint()
+        {
+            return Err(EffectPreparationError::TopologyAuthorityMismatch);
+        }
+        self.ea1.validate_against_executable()?;
+        Ok(())
+    }
+
+    pub(crate) fn lookup_with_canonical(
+        &self,
+        local: CallableEntrySignatureId,
+        canonical: &CanonicalCallableProtocolIdentity,
+        topology_ordinal: u32,
+    ) -> Result<ResolvedOpenProtocolAuthority, EffectPreparationError> {
+        if let Some(id) = self.by_local.get(&(local.index() as u32)).copied() {
+            let record = self
+                .record(id)
+                .ok_or(EffectPreparationError::ImportedAuthorityMismatch)?;
+            if record.protocol.local != local
+                || &record.protocol.canonical != canonical
+                || record.protocol.topology_ordinal != topology_ordinal
+            {
+                return Err(EffectPreparationError::ProtocolCoordinateMismatch(
+                    local.index() as u32,
+                ));
+            }
+            Ok(ResolvedOpenProtocolAuthority::ExplicitBound(id))
+        } else {
+            Ok(ResolvedOpenProtocolAuthority::MaximalUnknown {
+                protocol: TopologyBoundProtocolRef {
+                    local,
+                    canonical: canonical.clone(),
+                    topology_ordinal,
+                },
+            })
         }
     }
 }
@@ -3936,6 +4228,99 @@ mod tests {
     }
 
     #[test]
+    fn ea3p_c_control_free_route_invokes_prepared_ea3c_once_and_publishes_complete() {
+        let before = crate::compiler::effect_resolution::prepared_ea3c_invocation_count_for_test();
+        for source in [
+            materialized_empty_program(),
+            materialized_static_call_program(false),
+            materialized_static_call_program(true),
+        ] {
+            let expected_definitions = source.module().definitions.len();
+            let outcome = EffectAuditPreparationSession::begin(
+                source,
+                EffectAuditPreparationBudgets::default(),
+            )
+            .unwrap()
+            .resolve()
+            .unwrap();
+            let Ea3ResolutionOutcome::Complete(ready) = outcome else {
+                panic!("control-free fixture must publish Complete");
+            };
+            assert_eq!(ready.definition_summary_count(), expected_definitions);
+            assert_eq!(ready.pending_obligation_counts(), (0, 0));
+            assert_eq!(ready.bounds_finalization_count(), 1);
+            assert_eq!(
+                ready
+                    .prepared_source()
+                    .callable_topology()
+                    .canonical_bytes(),
+                ready.scc_authority().source_topology_bytes()
+            );
+            if expected_definitions == 0 {
+                assert_eq!(ready.equation_set_count(), 0);
+            }
+        }
+        let after = crate::compiler::effect_resolution::prepared_ea3c_invocation_count_for_test();
+        assert_eq!(after - before, 3);
+    }
+
+    #[test]
+    fn ea3p_c_control_bearing_route_wraps_prepared_authority_without_ea3c() {
+        for source in [
+            materialized_closed_traversal_program(PrimitiveId::OptionMap),
+            materialized_open_traversal_program(PrimitiveId::VectorMap),
+            materialized_iterate_program(false),
+            materialized_traversal_and_iterate_program(),
+        ] {
+            let before =
+                crate::compiler::effect_resolution::prepared_ea3c_invocation_count_for_test();
+            let outcome = EffectAuditPreparationSession::begin(
+                source,
+                EffectAuditPreparationBudgets::default(),
+            )
+            .unwrap()
+            .resolve()
+            .unwrap();
+            let Ea3ResolutionOutcome::RequiresControlResolution(prepared) = outcome else {
+                panic!("control-bearing fixture must remain unresolved");
+            };
+            prepared.validate_sealed().unwrap();
+            let (traversals, iterations) = prepared.control_counts();
+            assert!(traversals > 0 || iterations > 0);
+            assert_eq!(
+                crate::compiler::effect_resolution::prepared_ea3c_invocation_count_for_test(),
+                before
+            );
+        }
+    }
+
+    #[test]
+    fn ea3p_c_provisional_authority_has_no_downstream_consumer() {
+        let later_phase_sources = [
+            include_str!("pipeline.rs"),
+            include_str!("representation_classifier.rs"),
+            include_str!("ssa_lowerer.rs"),
+            include_str!("mono_cat_phase.rs"),
+            include_str!("ownership.rs"),
+        ];
+        for source in later_phase_sources {
+            assert!(!source.contains("Ea3ResolutionOutcome"));
+            assert!(!source.contains("Ea3cReadyOperationalProgram"));
+            assert!(!source.contains("Ea3dPreparedOperationalProgram"));
+        }
+        let resolution = include_str!("effect_resolution.rs");
+        let production = resolution
+            .split("#[cfg(test)]\nmod tests")
+            .next()
+            .expect("production source prefix");
+        assert!(production.contains("resolve_ea3c_from_prepared"));
+        assert!(!production.contains(concat!(
+            "RecursiveCallable",
+            "Resolution::resolve(\n        prepared"
+        )));
+    }
+
+    #[test]
     fn closed_option_and_vector_traversals_select_control_without_ea3c() {
         for primitive in [PrimitiveId::OptionMap, PrimitiveId::VectorMap] {
             let mut session = EffectAuditPreparationSession::begin(
@@ -4405,6 +4790,50 @@ mod tests {
     }
 
     #[test]
+    fn ea3p_c_full_route_a_lifecycle_and_late_cleanup_are_bounded_stack_safe() {
+        const DEPTH_LIMIT: usize = 64;
+        let success = materialized_deep_metadata_program(DEPTH_LIMIT);
+        let late_failure = materialized_deep_metadata_program(DEPTH_LIMIT);
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(move || {
+                let outcome = EffectAuditPreparationSession::begin(
+                    success,
+                    EffectAuditPreparationBudgets::default(),
+                )
+                .unwrap()
+                .resolve()
+                .unwrap();
+                let Ea3ResolutionOutcome::Complete(ready) = outcome else {
+                    panic!("deep metadata chain must remain control-free");
+                };
+                assert_eq!(ready.definition_summary_count(), 1);
+                drop(ready);
+
+                let route = EffectAuditPreparationSession::begin(
+                    late_failure,
+                    EffectAuditPreparationBudgets::default(),
+                )
+                .unwrap()
+                .prepare_control_route(Ea3pControlPreparationBudgets::default())
+                .unwrap();
+                let Ea3pPreparedControlRoute::ControlFree(prepared) = route else {
+                    panic!("deep metadata chain must remain control-free");
+                };
+                assert_eq!(
+                    crate::compiler::effect_resolution::resolve_ea3c_from_prepared_with_late_failure_for_test(
+                        prepared,
+                    )
+                    .unwrap_err(),
+                    crate::compiler::effect_resolution::CallableResolutionError::InjectedPreparedResolutionFailure
+                );
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
     fn new_control_preparation_budgets_fail_at_the_boundary() {
         let source = materialized_closed_traversal_program(PrimitiveId::OptionMap);
         let mut budgets = Ea3pControlPreparationBudgets::default();
@@ -4600,8 +5029,9 @@ mod tests {
         assert!(
             !source.contains("#[derive(Clone)]\npub(crate) struct Ea3dPreparedOperationalProgram")
         );
-        assert!(!production.contains("effect_resolution::"));
-        assert!(!production.contains("Ea3ResolutionOutcome"));
+        assert!(production.contains("pub(crate) enum Ea3ResolutionOutcome"));
+        assert!(production.contains("resolve_ea3c_from_prepared"));
+        assert!(!production.contains(concat!("RecursiveCallable", "Resolution::resolve")));
         assert!(
             !production.contains(
                 "pub(crate) fn prepare_control_route(\n        self,\n        structural"
