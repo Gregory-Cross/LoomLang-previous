@@ -155,10 +155,13 @@ interpreter executes the resulting CFG; it has no independent CatIterate
 semantics. No dedicated native-JIT Iterate authority exists beyond lowering
 through validated LIR.
 
-Absent a sealed termination witness, every Iterate recurrence has
-`Totality::GeneralRecursive`. Finite compiler representation, a known initial
-state, resource neutrality, or the absence of a visible failure is not a
-termination proof.
+EA-3P contains no versioned Iterate termination-certificate registry, schema,
+identity, provenance, or validated prepared field. Consequently EA-3D V1
+accepts no termination certificate. Every Iterate recurrence contributes
+`Totality::GeneralRecursive`; EA-3D-A/B/C may not synthesize, import, infer, or
+search for termination evidence. Finite compiler representation, a known
+initial state, resource neutrality, or the absence of a visible failure is not
+a termination proof.
 
 ## 2. Exact phase boundary
 
@@ -184,7 +187,8 @@ EA-3D owns:
 
 - validation and wrapping of the already-complete pass-through route;
 - traversal callback substitution from exact W1/EA-3B authority;
-- finite OptionMap, VectorMap, and Iterate control authority;
+- finite compiler equation authority for OptionMap, VectorMap, and Iterate,
+  without conflating finite representation with runtime totality;
 - one combined control-bearing resolution transaction;
 - reuse of the EA-3C arena, equation, projection, dependency, may-failure, and
   readiness invariants;
@@ -192,7 +196,8 @@ EA-3D owns:
 - atomic publication of the EA-3D-ready provisional artifact.
 
 EA-3D does not own callback/protocol/call-graph/SCC discovery, candidate
-enumeration, modification of W1-CM V4 or EA-3B V2, termination proof,
+enumeration, modification of W1-CM V4 or EA-3B V2, termination proof or
+termination-certificate consumption,
 endpoint/nonreturning refinement, obligation discharge, final canonical
 operational identities, or any physical compiler phase.
 
@@ -321,7 +326,67 @@ Candidate behavior is referenced through definition summary IDs or exact
 equation/member coordinates. Candidate expression trees are never cloned into
 each occurrence.
 
-## 7. Callback substitution
+Control equations have an explicit recurrence class:
+
+```rust
+enum ControlRecurrenceKind {
+    FiniteCarrierTraversal,
+    PotentiallyUnboundedStateRecurrence,
+}
+```
+
+OptionMap and VectorMap use `FiniteCarrierTraversal`. CatIterate uses
+`PotentiallyUnboundedStateRecurrence`. A finite compiler equation proves
+neither runtime totality nor a recurrence class by itself. VectorMap is finite
+at runtime because the sealed current EA-2 authority traverses a finite vector
+carrier; its equation back-reference does not contribute `GeneralRecursive`.
+CatIterate may run without bound even though one finite equation represents it.
+
+All totality joins use the existing conservative order:
+
+```text
+Unknown > GeneralRecursive > StatusPartial > ProvenTotal
+```
+
+Before any equation body is filled, the transaction canonically orders the
+prepared control occurrences and reserves one typed
+`ResolvedControlEquationId` for each. Every reservation is filled exactly once
+with the expected occurrence and kind. Missing, duplicate, foreign, and
+wrong-kind fills fail closed. Projection begins only after the table is
+complete. Control equation IDs remain a distinct namespace from resolved
+expression IDs, callable equation-set IDs, and SCC IDs.
+
+## 7. Occurrence-bound callback binding and substitution
+
+One traversal occurrence produces one binding authority equivalent to:
+
+```rust
+struct ResolvedTraversalCallbackBinding {
+    occurrence: OperationalOccurrenceKey,
+    callback_component_path: Box<[u16]>,
+    protocol: TopologyBoundProtocolRef,
+    disposition: ResolvedTraversalCallbackDisposition,
+}
+
+enum ResolvedTraversalCallbackDisposition {
+    Closed(Box<[ResolvedTraversalCandidateArm]>),
+    OpenExplicit(TopologyBoundOperationalBoundId),
+    MaximalUnknown(TopologyBoundProtocolRef),
+}
+```
+
+The binding is selected once for one runtime traversal invocation. A closed
+set may be conservatively nonminimal, but one arm represents the actual
+callable value and remains invariant throughout that execution. OptionMap
+invokes that binding zero times on None or once on Some. VectorMap invokes the
+same binding zero or more times. Candidate selection is outside the recurrence
+or parameterizes it; it is never independently re-executed per element.
+
+Thus a two-candidate two-element VectorMap may conservatively describe `F,F`
+or `G,G`, but never fabricate `F,G` or `G,F` solely because both candidates
+appear in the upper-bound set. OpenExplicit and MaximalUnknown likewise create
+one occurrence-bound abstract callback reference reused throughout the
+traversal. Runtime repetition creates no additional selection or obligation.
 
 For every prepared closed arm, in exact W1 order:
 
@@ -374,13 +439,32 @@ shared resolver's existing local-fact rule. Callback success, failure,
 divergence, effects, and resources remain inside `OptionSome`. The None arm
 cannot acquire callback behavior through projection or conservative widening.
 
-## 9. VectorMap finite recurrence
-
-One VectorMap occurrence creates one finite control equation, independent of
-runtime vector length. Its authoritative shape is:
+OptionMap totality is the exclusive conservative join of a `ProvenTotal` None
+arm and the bound callback's Some-arm totality:
 
 ```text
-local allocation prefix;
+callback ProvenTotal       -> OptionMap ProvenTotal
+callback StatusPartial     -> OptionMap StatusPartial
+callback GeneralRecursive  -> OptionMap GeneralRecursive
+callback Unknown           -> OptionMap Unknown
+```
+
+For closed candidates, callback totality is their conservative join. An exact
+open bound supplies provisional totality authority. MaximalUnknown yields
+Unknown. This totality join does not move callback effects, failures, or
+resources out of Some.
+
+## 9. VectorMap finite recurrence
+
+One VectorMap occurrence creates one finite-carrier control equation,
+independent of runtime vector length. The callback binding is selected before
+entering the recurrence and parameterizes every element invocation. Its
+authoritative shape is:
+
+```text
+consume EA-1 VectorMap intrinsic once;
+bind callback once;
+VectorDestinationAllocationAttempt;
 choice {
     allocation_failure: terminate with known allocation failure;
     allocation_success: vector_loop_entry;
@@ -388,34 +472,70 @@ choice {
 
 vector_loop_entry = choice {
     exhausted: ResultPublication;
-    element: callback_dispatch; choice {
-        callback_success: vector_loop_entry;
-        callback_recoverable_failure:
+    element: InvokeTraversalCallback(binding) {
+        on_success: vector_loop_entry;
+        on_recoverable_failure:
             InitializedPrefixRollback; no publication;
-        callback_nonreturn:
+        on_nonreturn:
             no publication; no recoverable rollback claim;
-    }
+    };
 }
 ```
 
 This is a finite symbolic recurrence, not runtime unrolling. The empty vector
 selects `exhausted` before any callback. The recurrence retains source order.
-Known allocation and resource observations are referenced from EA-1/EA-2; they
-are not duplicated as unrelated facts.
+The typed `InvokeTraversalCallback` continuations are causally bound to the
+invocation outcome; callback failure is not a free nondeterministic choice
+after an unrelated expression.
 
-Unknown callback behavior is scoped at `callback_dispatch`. It cannot replace
-the allocation prefix or turn rollback/publication into unordered events.
+The EA-1 intrinsic is consumed exactly once inside this correlated equation:
+
+1. `VectorDestinationAllocationAttempt` precedes the allocation outcome;
+2. `AllocationFailure` occurs only in `allocation_failure`, with no callback,
+   initialized-prefix rollback, or publication;
+3. the local `StatusPartial` contribution is applied once;
+4. only `allocation_success` enters the callback recurrence;
+5. `InitializedPrefixRollback` follows only recoverable callback failure; and
+6. `ResultPublication` follows only exhausted successful traversal.
+
+The generic local-summary path must delegate to this equation or be bypassed
+for VectorMap. It may not emit a second independent intrinsic summary.
+Readiness reconstructs every intrinsic atom and proves exact-once consumption.
+
+Unknown callback behavior is scoped at the occurrence-bound callback binding's
+typed invocation. It cannot replace the allocation prefix or turn
+rollback/publication into unordered events.
+
+The finite carrier recurrence adds no `GeneralRecursive`. VectorMap totality is
+the conservative join of its one local `StatusPartial` contribution and the
+bound callback totality:
+
+```text
+callback ProvenTotal       -> VectorMap StatusPartial
+callback StatusPartial     -> VectorMap StatusPartial
+callback GeneralRecursive  -> VectorMap GeneralRecursive
+callback Unknown           -> VectorMap Unknown
+```
+
+Closed candidates are conservatively joined. OpenExplicit uses the exact
+provisional contract; MaximalUnknown yields Unknown. Repeated effects, failures,
+and resources remain in the finite equation and are neither reduced to one
+callback execution nor unrolled by vector length.
 
 ## 10. Iterate finite recurrence
 
-One structural Iterate occurrence creates one equation equivalent to:
+One structural Iterate occurrence creates one potentially unbounded state
+recurrence equivalent to:
 
 ```text
-iterate(captures, state) =
-    step(captures, state);
+C = invariant capture prefix
+S = loop-carried state
+
+iterate(C, S) =
+    step(C, S);
     choice {
         inl(result): exit(result);
-        inr(next_state): iterate(captures, next_state);
+        inr(next_state): iterate(C, next_state);
     }
 ```
 
@@ -424,17 +544,34 @@ Its identity retains owner definition, exact occurrence path, W1
 flattened capture-component count, capture-prefix authority, and evolving-state
 authority. Captures do not become state and state does not alias the captures.
 
-Calls and traversals inside the step are resolved once at their static
-occurrences. Runtime repetition creates no new expression, dependency, or
-obligation. Calls use existing W1/EA-3B call authority; Iterate itself is not a
-fabricated language-call edge or SCC member.
+Calls and traversals inside the step are represented once at their static
+occurrences. Every backedge nevertheless semantically re-executes the step,
+its nested calls, its nested traversals, and their effects, failures, and
+resources. They remain inside the recurrence and are never hoisted to a
+one-time prefix. Runtime repetition creates no new expression, dependency, or
+obligation; one static obligation may govern an operation executed repeatedly.
+Calls use existing W1/EA-3B authority; Iterate itself is not a fabricated
+language-call edge or SCC member.
 
-Termination remains `GeneralRecursive` unless the prepared artifact already
-contains a sealed, versioned termination authority accepted by this contract.
-EA-3D records such authority but does not synthesize it. Accepted authority is
-limited to a registered trusted primitive rule, verified semantic evidence,
-versioned structural theorem, exact finite static bound, or another sealed
-registered certificate.
+The recurrence contributes `GeneralRecursive`. Its totality is the
+conservative join with all step/control behavior:
+
+```text
+step ProvenTotal       -> Iterate GeneralRecursive
+step StatusPartial     -> Iterate GeneralRecursive
+step GeneralRecursive  -> Iterate GeneralRecursive
+step Unknown           -> Iterate Unknown
+```
+
+Recoverable failure remains independent from totality. A checked failure before
+the backedge remains visible beside GeneralRecursive or Unknown.
+
+EA-3D V1 accepts no termination authority and exposes no implementation seam
+for one. A future profile may consider trusted primitive rules, verified
+semantic evidence, versioned structural theorems, or exact finite static
+bounds only after reviewed upstream prepared-artifact authority, an explicit
+schema/version, canonical identity and provenance, exact-artifact binding,
+preparation validation, and a new contract revision exist.
 
 Effects, failures, and resources reachable before the backedge remain visible
 even when no return path is proven.
@@ -468,18 +605,96 @@ same production logic for:
 Definitions without control are resolved in the same transaction. A failure
 in any EA-3C or EA-3D invariant publishes nothing.
 
+### 12.1 Equation-aware summary completeness
+
+Control-bearing summaries extend the current projection-completeness authority
+with a canonical duplicate-free requirement list equivalent to:
+
+```rust
+enum OperationalEquationRequirement {
+    CallableMember {
+        equation_set: OperationalSccEquationSetId,
+        member: u32,
+    },
+    Control {
+        equation: ResolvedControlEquationId,
+    },
+}
+
+enum DefinitionOperationalSummaryCompleteness {
+    Complete,
+    EquationDependent {
+        required_equations: Box<[OperationalEquationRequirement]>,
+        contains_conservative_unknown: bool,
+    },
+    ConservativeUnknown,
+}
+```
+
+Equivalent separate `RequiresCallableEquationAuthority` and
+`RequiresControlEquationAuthority` states are valid only if their union is
+preserved when both apply. `Complete` means no unresolved callable or control
+equation dependency and all referenced candidate summaries are complete.
+Acyclic wrappers inherit every nested requirement. A shallow recursive or
+control marker is never complete authority for an exact nonmaximal bound.
+Requirement order is deterministic: callable requirements follow canonical
+EA-3B SCC/member order, followed by control requirements in canonical prepared
+occurrence order. Duplicate semantic coordinates are rejected rather than
+coalesced by snapshot-local numeric ID.
+
+### 12.2 Control dependency manifests
+
+Every traversal dependency record retains the full control tuple:
+
+```text
+source definition and source SCC/member
+exact structural occurrence
+control kind: OptionMap or VectorMap
+callback-component path
+candidate arm, when closed
+internal, external, or open disposition
+exact target member, definition, or protocol/bound
+```
+
+This tuple distinguishes traversal callbacks from direct and ordinary indirect
+calls even when nearby paths and targets coincide. Reconstruction compares it
+against exact EA-3B V2 traversal-kind and callback-path authority.
+
+### 12.3 May-failure indexing
+
+The all-definition may-failure index traverses control-equation references
+without unfolding runtime repetition. It preserves the union of known cases
+and the independent unknown flag. In particular:
+
+```text
+VectorMap allocation failure + maximal-unknown callback
+    -> known AllocationFailure, contains_unknown = true
+
+Iterate checked failure before backedge + unknown later step behavior
+    -> checked failure retained, contains_unknown = true
+```
+
+Arbitrary acyclic wrappers retain both dimensions. The index is derived from
+the shared control authority and cannot replace its causal ordering.
+
 ## 13. Pending operational-bound obligations
 
 All control-bearing-route obligations are reconstructed fresh.
 
 For a known candidate:
 
-- a complete exact summary is compared immediately under
-  `OperationalBoundProfileV1`; violation rejects the transaction;
+- only a `Complete` exact paired equation-aware summary is compared immediately
+  under `OperationalBoundProfileV1`; violation rejects the transaction;
 - an equation-dependent summary creates `KnownCandidateConformance` retaining
   the exact traversal occurrence, callback path, candidate arm, W1 candidate,
-  canonical definition identity, current summary, current equation set/member,
-  and exact explicit bound.
+  callback binding, canonical definition identity, current summary, every
+  required callable-member and control-equation coordinate, and the exact
+  explicit bound.
+
+A correct shallow projection with the wrong control equation, a correct
+control equation with the wrong occurrence, a correct summary with the wrong
+callback binding, or a correct callable member with the wrong control
+recurrence is invalid.
 
 For an open callback with an explicit record, EA-3D creates
 `OpenProtocolProvenance` retaining the exact traversal occurrence, callback
@@ -631,6 +846,57 @@ A fatal hardware fault is not modeled as recoverable transaction rollback.
 61. EA-3D publishes no endpoint/fatal refinement.
 62. EA-3D discharges no operational-bound obligation.
 
+### C1 callback-binding hardening
+
+63. Two-candidate VectorMap selects one arm for the whole recurrence.
+64. Candidate-specific ordered traces cannot alternate arms between elements.
+65. Mixed internal/external candidates retain one fixed runtime arm.
+66. OpenExplicit reuses one exact bound handle across every iteration.
+67. MaximalUnknown reuses one exact protocol binding across every iteration.
+68. Runtime repetition creates no additional selection or bound obligation.
+
+### C1 recurrence and totality hardening
+
+69. OptionMap with maximal-unknown callback is Unknown.
+70. VectorMap with proven-total callback is StatusPartial.
+71. VectorMap with GeneralRecursive callback is GeneralRecursive.
+72. VectorMap with unknown callback is Unknown while AllocationFailure remains
+    known.
+73. Pure Iterate without a certificate channel is GeneralRecursive.
+74. Iterate whose step is unknown remains Unknown.
+75. Checked failure before an Iterate backedge remains independently visible.
+
+### C1 VectorMap intrinsic correlation
+
+76. Exactly one allocation-attempt observation exists.
+77. AllocationFailure occurs only in its correlated failure arm.
+78. Allocation failure invokes no callback and performs no prefix rollback.
+79. Publication occurs only after exhausted success.
+80. Generic local projection cannot duplicate the VectorMap intrinsic summary.
+
+### C1 equation completeness
+
+81. A Complete paired control projection may compare immediately.
+82. A shallow control marker cannot authorize a nonmaximal bound.
+83. An acyclic wrapper preserves all control-equation requirements.
+84. One candidate may require both callable and control equations.
+85. Control-equation-coordinate tampering is rejected independently.
+86. A correct control equation with the wrong candidate is rejected.
+
+### C1 correlation and failure indexing
+
+87. Typed callback failure, not a free choice, selects rollback.
+88. Vector allocation failure plus unknown callback preserves known-plus-unknown.
+89. Iterate checked failure plus unknown step behavior preserves
+    known-plus-unknown.
+90. Effectful traversal nested in Iterate remains inside the recurring step.
+
+### C1 API and checkpoint boundaries
+
+91. EA-3D-A and EA-3D-B expose no partial production artifact.
+92. Ordinary unsupported traversal source-to-SSA lowering remains unsupported.
+93. Pass-through results remain content-identical after every C1 amendment.
+
 ## 17. Implementation sequencing
 
 Implementation is split into reviewable authority boundaries:
@@ -638,18 +904,25 @@ Implementation is split into reviewable authority boundaries:
 ```text
 EA-3D-A
     shared control-expression/equation authority
-    exact callback substitution
+    occurrence-bound callback binding and exact substitution
     OptionMap resolution
+    private machinery only; no production-ready typestate
 
 EA-3D-B
     VectorMap finite recurrence
     correlated allocation/failure/rollback/publication projections
+    private machinery only; no production-ready typestate
 
 EA-3D-C
     Iterate finite recurrence
     combined EA-3C invariant engine
     pass-through and control-bearing Ea3dReady publication
 ```
+
+Only EA-3D-C may publish `Ea3dReadyOperationalProgram`. EA-3D-A and EA-3D-B
+must not introduce `Ea3dAReady*`, `Ea3dBReady*`, or another partially resolved
+production artifact. Their private structures remain unreachable by later
+phases and are consumed by the final combined transaction.
 
 Each slice stops for review. A slice may refine private names, but cannot change
 the source-backed semantics, phase ownership, atomic transaction, obligation
@@ -658,7 +931,7 @@ EA-3D is not combined with EA-3E or EA-4.
 
 ## 18. Acceptance rule
 
-EA-3D is complete only when all 62 crucibles and inherited EA-3P/EA-3C tests
+EA-3D is complete only when all 93 crucibles and inherited EA-3P/EA-3C tests
 pass, independent reconstruction rejects every required tamper, all resource
 limits are exact, the bounded-stack lifecycle succeeds, and the result remains
 unconsumable by later compiler phases.

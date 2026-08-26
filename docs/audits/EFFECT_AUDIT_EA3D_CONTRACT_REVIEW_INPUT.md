@@ -4,7 +4,8 @@ Review target: `docs/compiler/EFFECT_AUDIT_EA3D_CONTROL_RESOLUTION.md`
 
 Source authority: `loom-v0.3.2-ea3p` / `83f6152`
 
-Checkpoint kind: documentation and design only
+Checkpoint kind: EA-3D-C1 bounded documentation correction; production code
+unchanged
 
 Requested decision: approve, request bounded contract correction, or identify
 a source contradiction that blocks EA-3D-A. Production EA-3D implementation is
@@ -48,6 +49,14 @@ Three bounded gaps are deliberately recorded:
 
 These are implementation incompleteness, not contradictory operational
 meanings. The proposed EA-3D contract does not claim to close them.
+
+The first adversarial review of `8294ec5` approved that source reconciliation
+and phase architecture but found four contract ambiguities. C1 freezes one
+callback binding per traversal execution, distinguishes finite-carrier from
+potentially unbounded recurrence, consumes VectorMap intrinsic facts exactly
+once in the correlated control frame, and carries control-equation coordinates
+through completeness and pending obligations. It also removes the nonexistent
+current Iterate termination-certificate route.
 
 ## 3. Current EA-3P publication entry
 
@@ -389,6 +398,19 @@ equation entries, protocol/bound, claim origin, and occurrence. EA-3D extends
 the originating coordinate with traversal callback path and arm where
 necessary; it does not weaken the relational checks or discharge the records.
 
+C1 requires a canonical duplicate-free union of typed equation requirements:
+
+```text
+CallableMember(equation set, member)
+Control(resolved control equation)
+```
+
+Immediate nonmaximal-bound comparison is legal only for a complete paired
+equation-aware summary. Acyclic wrappers inherit nested requirements. A
+control-bearing or mixed callable/control candidate creates fresh
+KnownCandidateConformance bound to every required coordinate and the exact
+occurrence-bound callback binding.
+
 ## 13. Existing budget and lifecycle authority
 
 Sources:
@@ -407,7 +429,7 @@ EA-3D adds independent control-specific limits and retains the 512 KiB
 accepted/late-failure lifecycle crucible. Budget exhaustion remains compiler
 failure.
 
-## 14. Proposed EA-3D authority
+## 14. Corrected proposed EA-3D authority
 
 The proposed contract adds one inseparably owned shared control-equation arena
 referenced from the existing resolved-expression arena. It does not create
@@ -427,6 +449,62 @@ coordinates, exact topology-bound records, or a scoped maximal unknown. The
 control-bearing route builds the current artifact in one combined EA-3C/EA-3D
 transaction. The complete route validates and wraps the existing EA-3C result
 without invoking EA-3C or creating control authority.
+
+### 14.1 One binding per traversal execution
+
+One `ResolvedTraversalCallbackBinding` retains occurrence, callback path,
+protocol, and Closed/OpenExplicit/MaximalUnknown disposition. The binding is
+selected once for a runtime traversal invocation. OptionMap invokes it zero or
+one time. VectorMap invokes the same selected binding zero or more times; the
+candidate arm cannot alternate between elements. Runtime repetition creates no
+new selection or obligation.
+
+### 14.2 Recurrence classes and totality
+
+```text
+FiniteCarrierTraversal
+    OptionMap, VectorMap
+
+PotentiallyUnboundedStateRecurrence
+    CatIterate
+```
+
+The conservative totality order is:
+
+```text
+Unknown > GeneralRecursive > StatusPartial > ProvenTotal
+```
+
+OptionMap joins ProvenTotal None with callback-bearing Some. VectorMap joins
+its exact-once StatusPartial allocation contribution with callback totality.
+The finite carrier equation does not add GeneralRecursive. Iterate contributes
+GeneralRecursive and joins it with step/control behavior, so an Unknown step
+remains Unknown. Failure cases remain independently visible.
+
+No Iterate termination authority exists in the prepared artifact. EA-3D V1
+accepts none and creates no certificate seam.
+
+### 14.3 Vector intrinsic and causal callback outcomes
+
+The VectorMap equation consumes `VectorDestinationAllocationAttempt`,
+`AllocationFailure`, and the local StatusPartial contribution exactly once.
+Allocation failure has no callback, rollback, or publication. Only successful
+allocation enters the callback recurrence. A typed callback invocation owns
+success, recoverable-failure, and nonreturn continuations; rollback is reachable
+only from recoverable callback failure, and publication only after exhausted
+success. The generic local projection cannot emit a second intrinsic summary.
+
+### 14.4 Equation construction and derived indexes
+
+Typed control IDs are reserved in canonical occurrence order, filled exactly
+once, and validated before projection. Direct manifests retain source
+definition/member, occurrence, control kind, callback path, arm, disposition,
+and exact target. May-failure indexing follows control equations without
+unrolling and preserves known cases plus an independent unknown flag.
+
+Static nested controls inside Iterate are represented once, but every backedge
+semantically re-executes the step and nested behavior. They are never hoisted
+out of the recurrence.
 
 ## 15. Adversarial questions
 
@@ -450,6 +528,13 @@ Reviewers should answer at least:
 13. Can any downstream phase accept `Ea3dReadyOperationalProgram`?
 14. Does any contract wording overclaim normal OptionMap/VectorMap lowering or
     multi-component Iterate result lowering?
+15. Can any closed VectorMap trace change callback arm between elements?
+16. Can generic local projection duplicate VectorMap allocation authority?
+17. Does every incomplete summary carry all callable and control coordinates?
+18. Does an Unknown Iterate step remain Unknown rather than GeneralRecursive?
+19. Can a callback failure outcome be selected without the typed invocation?
+20. Can a nested traversal effect be hoisted out of an Iterate recurrence?
+21. Do EA-3D-A or EA-3D-B expose any production-ready partial typestate?
 
 ## 16. Deferred work
 
@@ -464,9 +549,22 @@ EA-3D does not decide or implement:
 - general multi-component Iterate result lowering; or
 - integration of bounded native vector pilots into the language primitive.
 
+A future termination profile is also deferred. It requires reviewed upstream
+prepared-artifact changes, explicit versioned schema, canonical identity and
+provenance, exact-artifact binding, preparation validation, and a new contract
+revision.
+
 ## 17. Expected review outcome
 
-If approved, implementation begins with EA-3D-A only: shared control authority,
-exact callback substitution, and OptionMap resolution. EA-3D-B and EA-3D-C
-remain gated by review. Any concrete source evidence contradicting this package
-reopens the contract; speculative physical implementation preferences do not.
+If C1 is approved, implementation begins with EA-3D-A only: private shared
+control authority, occurrence-bound callback binding/substitution, and
+OptionMap resolution. It publishes no production-ready typestate. EA-3D-B and
+EA-3D-C remain gated by review; only C may publish
+`Ea3dReadyOperationalProgram`. Any concrete source evidence contradicting this
+package reopens the contract; speculative physical implementation preferences
+do not.
+
+The corrected contract contains 93 numbered mandatory crucibles. Items 63-93
+are the explicit C1 callback-binding, totality, Vector intrinsic,
+equation-completeness, causal-correlation, failure-index, and API-firewall
+expansion.
