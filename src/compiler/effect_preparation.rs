@@ -3023,6 +3023,17 @@ mod tests {
 
     pub(super) fn materialized_internal_closed_traversal_program()
     -> CallableMaterializedMonoCatProgram {
+        materialized_internal_closed_traversal_program_for(PrimitiveId::OptionMap)
+    }
+
+    pub(super) fn materialized_internal_closed_vector_traversal_program()
+    -> CallableMaterializedMonoCatProgram {
+        materialized_internal_closed_traversal_program_for(PrimitiveId::VectorMap)
+    }
+
+    fn materialized_internal_closed_traversal_program_for(
+        primitive: PrimitiveId,
+    ) -> CallableMaterializedMonoCatProgram {
         let mut graph = MonoCatGraph::new();
         let helper_argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
         let helper_root = graph.add_node(
@@ -3049,8 +3060,8 @@ mod tests {
         );
         let traversal = graph.add_node(
             MonoCatNode::CatPrimitive {
-                primitive: PrimitiveId::OptionMap,
-                arity: PrimitiveId::OptionMap.semantic_arity(),
+                primitive,
+                arity: primitive.semantic_arity(),
             },
             SourceAnchor::Synthetic,
         );
@@ -3189,6 +3200,100 @@ mod tests {
         module.entry_point = Some(owner);
         let (protocol, object) = declare_i64_protocol(&mut module, &[helper, owner]);
         annotate_callable(&mut module, callback, protocol, object);
+        let _ = annotate_traversal(&mut module, traversal, protocol, object);
+        crate::compiler::callable_materialization::publish_pretyped_fixture_for_effect_audit(module)
+            .unwrap()
+    }
+
+    pub(super) fn materialized_multi_candidate_vector_program(
+        first_calls_owner: bool,
+    ) -> CallableMaterializedMonoCatProgram {
+        let mut graph = MonoCatGraph::new();
+        let first_argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let first_root = if first_calls_owner {
+            graph.add_node(
+                MonoCatNode::CatApplyStatic {
+                    callee: DefId::new(2),
+                    args: first_argument,
+                },
+                SourceAnchor::Synthetic,
+            )
+        } else {
+            first_argument
+        };
+        let second_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let first_callback = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(1),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let second_callback = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let condition = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let choice = graph.add_node(
+            MonoCatNode::CatSelect {
+                cond: condition,
+                then_branch: first_callback,
+                else_branch: second_callback,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let traversal_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: choice,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::VectorMap,
+                arity: PrimitiveId::VectorMap.semantic_arity(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: traversal_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(first_root);
+        graph.mark_as_root(second_root);
+        graph.mark_as_root(root);
+        let mut module = MonoCatModule::new(graph);
+        let first = add_fixture_definition(
+            &mut module,
+            "z-ea3d-b-first",
+            DefinitionKind::Closure,
+            first_root,
+        );
+        let second = add_fixture_definition(
+            &mut module,
+            "a-ea3d-b-second",
+            DefinitionKind::Closure,
+            second_root,
+        );
+        let owner = add_fixture_definition(
+            &mut module,
+            "ea3d-b.vector.multi-owner",
+            DefinitionKind::Function,
+            root,
+        );
+        module.exports.extend([first, second, owner]);
+        module.entry_point = Some(owner);
+        let (protocol, object) = declare_i64_protocol(&mut module, &[first, second, owner]);
+        annotate_callable(&mut module, first_callback, protocol, object);
+        annotate_callable(&mut module, second_callback, protocol, object);
         let _ = annotate_traversal(&mut module, traversal, protocol, object);
         crate::compiler::callable_materialization::publish_pretyped_fixture_for_effect_audit(module)
             .unwrap()

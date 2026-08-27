@@ -1,9 +1,9 @@
-//! Private EA-3D-A control-equation authority.
+//! Private EA-3D-A/B control-equation authority.
 //!
 //! This module deliberately publishes no compiler typestate. It consumes the
 //! sealed control-bearing EA-3P route, retains that route for the lifetime of
-//! the transaction, and constructs only the OptionMap part of the future
-//! combined EA-3C/EA-3D authority.
+//! the transaction, and constructs only the OptionMap and finite-carrier
+//! VectorMap parts of the future combined EA-3C/EA-3D authority.
 
 #![allow(dead_code)]
 
@@ -13,8 +13,9 @@ use super::{
     ResolvedOpenProtocolAuthority, TopologyBoundOperationalBoundId, TopologyBoundProtocolRef,
 };
 use crate::compiler::effect_audit::{
-    FailureAndTotalitySummary, OperationalSummary, OrderedFailureExpr, ResourceObservationExpr,
-    SemanticEffectExpr, Totality,
+    FailureAndTotalitySummary, OperationalComposition, OperationalSummary, OrderedFailureExpr,
+    RecoverableFailureIdentity, ResourceObservation, ResourceObservationExpr, SemanticEffectExpr,
+    Totality,
 };
 use crate::compiler::effect_scc::{
     CanonicalCallEdgeKind, CanonicalTraversalKind, OpenDependencyKind, OperationalSccId,
@@ -25,6 +26,8 @@ use crate::compiler::effect_structure::{
 };
 use crate::pcg::callable_topology::{CallableCandidateKnowledge, CanonicalDefinitionIdentity};
 use crate::pcg::ids::{DefId, MonoCatId};
+use crate::pcg::mono_cat_node::MonoCatNode;
+use crate::pcg::primitive::PrimitiveId;
 use cranelift_entity::{EntityRef, PrimaryMap, entity_impl};
 use std::collections::BTreeMap;
 
@@ -86,6 +89,7 @@ struct ResolvedControlExpr {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ResolvedControlEquation {
     OptionMap(ResolvedOptionTraversal),
+    VectorMap(ResolvedVectorTraversalRecurrence),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +101,56 @@ struct ResolvedOptionTraversal {
     some_arm: OperationalArmIdentity,
     callback: ResolvedTraversalCallbackBindingId,
     some_callback_invocations: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResolvedVectorTraversalRecurrence {
+    coordinate: ResolvedControlCoordinate,
+    recurrence: ControlRecurrenceKind,
+    region: StructuralRegionIdentity,
+    allocation_failure: crate::compiler::effect_structure::TraversalOutcomeIdentity,
+    allocation_success: crate::compiler::effect_structure::TraversalOutcomeIdentity,
+    callback_failure: crate::compiler::effect_structure::TraversalOutcomeIdentity,
+    callback_success: crate::compiler::effect_structure::TraversalOutcomeIdentity,
+    callback_cardinality: CallbackCardinality,
+    callback: ResolvedTraversalCallbackBindingId,
+    intrinsic: ResolvedVectorMapIntrinsicConsumption,
+    exhausted_publication: ResourceObservation,
+    callback_invocation: ResolvedVectorCallbackInvocation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ResolvedVectorMapIntrinsicConsumption {
+    allocation_attempts: u8,
+    allocation_failure_cases: u8,
+    status_partial_contributions: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResolvedVectorCallbackInvocation {
+    binding: ResolvedTraversalCallbackBindingId,
+    on_success: ResolvedVectorCallbackSuccess,
+    on_recoverable_failure: ResolvedVectorCallbackRecoverableFailure,
+    on_nonreturn: ResolvedVectorCallbackNonreturn,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResolvedVectorCallbackSuccess {
+    outcome: crate::compiler::effect_structure::TraversalOutcomeIdentity,
+    recurrence_backedge: ResolvedControlEquationId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResolvedVectorCallbackRecoverableFailure {
+    outcome: crate::compiler::effect_structure::TraversalOutcomeIdentity,
+    rollback: ResourceObservation,
+    publication: Option<ResourceObservation>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ResolvedVectorCallbackNonreturn {
+    rollback: Option<ResourceObservation>,
+    publication: Option<ResourceObservation>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,12 +258,34 @@ struct ResolvedOptionProjection {
     completeness: DefinitionOperationalSummaryCompleteness,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResolvedVectorProjection {
+    equation: ResolvedControlEquationId,
+    effects_inside_recurrence: SemanticEffectExpr,
+    callback_resources_inside_recurrence: ResourceObservationExpr,
+    summary: OperationalSummary,
+    may_failure: ResolvedVectorMayFailureAuthority,
+    completeness: DefinitionOperationalSummaryCompleteness,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResolvedVectorMayFailureAuthority {
+    known_cases: Box<[RecoverableFailureIdentity]>,
+    contains_unknown: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ResolvedControlProjection {
+    OptionMap(ResolvedOptionProjection),
+    VectorMap(ResolvedVectorProjection),
+}
+
 #[derive(Debug)]
 struct ResolvedControlArena {
     expressions: PrimaryMap<ResolvedControlExprId, ResolvedControlExpr>,
     equations: PrimaryMap<ResolvedControlEquationId, ControlEquationReservation>,
     bindings: PrimaryMap<ResolvedTraversalCallbackBindingId, ResolvedTraversalCallbackBinding>,
-    projections: BTreeMap<ResolvedControlEquationId, ResolvedOptionProjection>,
+    projections: BTreeMap<ResolvedControlEquationId, ResolvedControlProjection>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,6 +299,14 @@ struct Ea3dControlResolutionLimits {
     max_option_projection_work: usize,
     max_completeness_requirements: usize,
     max_aggregate_work: usize,
+    max_vector_equations: usize,
+    max_finite_recurrence_references: usize,
+    max_callback_outcome_edges: usize,
+    max_intrinsic_atom_validation: usize,
+    max_vector_projection_work: usize,
+    max_may_failure_query_work: usize,
+    max_vector_reconstruction_work: usize,
+    max_vector_aggregate_work: usize,
 }
 
 impl Default for Ea3dControlResolutionLimits {
@@ -237,6 +321,14 @@ impl Default for Ea3dControlResolutionLimits {
             max_option_projection_work: 2_097_152,
             max_completeness_requirements: 262_144,
             max_aggregate_work: 4_194_304,
+            max_vector_equations: 16_384,
+            max_finite_recurrence_references: 262_144,
+            max_callback_outcome_edges: 262_144,
+            max_intrinsic_atom_validation: 262_144,
+            max_vector_projection_work: 2_097_152,
+            max_may_failure_query_work: 2_097_152,
+            max_vector_reconstruction_work: 2_097_152,
+            max_vector_aggregate_work: 4_194_304,
         }
     }
 }
@@ -252,6 +344,14 @@ struct Ea3dControlResolutionUsage {
     option_projection_work: usize,
     completeness_requirements: usize,
     aggregate_work: usize,
+    vector_equations: usize,
+    finite_recurrence_references: usize,
+    callback_outcome_edges: usize,
+    intrinsic_atom_validation: usize,
+    vector_projection_work: usize,
+    may_failure_query_work: usize,
+    vector_reconstruction_work: usize,
+    vector_aggregate_work: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -265,6 +365,14 @@ enum ControlResolutionResource {
     OptionProjectionWork,
     CompletenessRequirements,
     AggregateWork,
+    VectorEquations,
+    FiniteRecurrenceReferences,
+    CallbackOutcomeEdges,
+    IntrinsicAtomValidation,
+    VectorProjectionWork,
+    MayFailureQueryWork,
+    VectorReconstructionWork,
+    VectorAggregateWork,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -276,6 +384,14 @@ enum Ea3dAInjectedFailureStage {
     OptionProjection,
     CompletenessConstruction,
     PrivateTransactionValidation,
+    FirstVectorMapEquation,
+    VectorIntrinsicConsumption,
+    CallbackRecurrenceConstruction,
+    CausalOutcomeConstruction,
+    VectorProjection,
+    MayFailureGroundwork,
+    VectorReconstruction,
+    VectorPrivateFinalValidation,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -308,6 +424,14 @@ enum ControlResolutionError {
     NonCanonicalEquationRequirements,
     #[error("callback behavior provider rejected symbolic target")]
     CallbackBehaviorUnavailable,
+    #[error("VectorMap EA-1 intrinsic authority is missing, duplicated, or malformed")]
+    VectorIntrinsicAuthorityMismatch,
+    #[error("VectorMap finite recurrence relation is malformed")]
+    VectorRecurrenceMismatch,
+    #[error("VectorMap stored equation failed independent reconstruction")]
+    VectorReconstructionMismatch,
+    #[error("VectorMap may-failure authority is malformed")]
+    VectorMayFailureMismatch,
     #[error("EA-3D-A exceeded {resource:?} budget {limit}")]
     BudgetExceeded {
         resource: ControlResolutionResource,
@@ -373,6 +497,38 @@ impl BudgetMeter {
                 &mut self.usage.aggregate_work,
                 self.limits.max_aggregate_work,
             ),
+            ControlResolutionResource::VectorEquations => (
+                &mut self.usage.vector_equations,
+                self.limits.max_vector_equations,
+            ),
+            ControlResolutionResource::FiniteRecurrenceReferences => (
+                &mut self.usage.finite_recurrence_references,
+                self.limits.max_finite_recurrence_references,
+            ),
+            ControlResolutionResource::CallbackOutcomeEdges => (
+                &mut self.usage.callback_outcome_edges,
+                self.limits.max_callback_outcome_edges,
+            ),
+            ControlResolutionResource::IntrinsicAtomValidation => (
+                &mut self.usage.intrinsic_atom_validation,
+                self.limits.max_intrinsic_atom_validation,
+            ),
+            ControlResolutionResource::VectorProjectionWork => (
+                &mut self.usage.vector_projection_work,
+                self.limits.max_vector_projection_work,
+            ),
+            ControlResolutionResource::MayFailureQueryWork => (
+                &mut self.usage.may_failure_query_work,
+                self.limits.max_may_failure_query_work,
+            ),
+            ControlResolutionResource::VectorReconstructionWork => (
+                &mut self.usage.vector_reconstruction_work,
+                self.limits.max_vector_reconstruction_work,
+            ),
+            ControlResolutionResource::VectorAggregateWork => (
+                &mut self.usage.vector_aggregate_work,
+                self.limits.max_vector_aggregate_work,
+            ),
         };
         *counter = counter
             .checked_add(amount)
@@ -380,8 +536,24 @@ impl BudgetMeter {
         if *counter > limit {
             return Err(ControlResolutionError::BudgetExceeded { resource, limit });
         }
-        if resource != ControlResolutionResource::AggregateWork {
+        if !matches!(
+            resource,
+            ControlResolutionResource::AggregateWork
+                | ControlResolutionResource::VectorAggregateWork
+        ) {
             self.charge(ControlResolutionResource::AggregateWork, amount)?;
+        }
+        if matches!(
+            resource,
+            ControlResolutionResource::VectorEquations
+                | ControlResolutionResource::FiniteRecurrenceReferences
+                | ControlResolutionResource::CallbackOutcomeEdges
+                | ControlResolutionResource::IntrinsicAtomValidation
+                | ControlResolutionResource::VectorProjectionWork
+                | ControlResolutionResource::MayFailureQueryWork
+                | ControlResolutionResource::VectorReconstructionWork
+        ) {
+            self.charge(ControlResolutionResource::VectorAggregateWork, amount)?;
         }
         Ok(())
     }
@@ -564,7 +736,7 @@ impl ControlResolutionTransaction {
             if self
                 .arena
                 .projections
-                .insert(equation, projection)
+                .insert(equation, ResolvedControlProjection::OptionMap(projection))
                 .is_some()
             {
                 return Err(ControlResolutionError::DuplicateControlEquationFill);
@@ -576,6 +748,406 @@ impl ControlResolutionTransaction {
             Ea3dAInjectedFailureStage::PrivateTransactionValidation,
         )?;
         Ok(self)
+    }
+
+    fn resolve_vector_maps<P: SealedCallbackBehaviorProvider>(
+        mut self,
+        provider: &P,
+        injected: Option<Ea3dAInjectedFailureStage>,
+    ) -> Result<Self, ControlResolutionError> {
+        if !self.prepared.inventory.iterations.is_empty() {
+            return Err(ControlResolutionError::DeferredControlKind(
+                ResolvedControlKind::Iterate,
+            ));
+        }
+        if self
+            .prepared
+            .inventory
+            .traversals
+            .iter()
+            .any(|entry| entry.kind != PreparedTraversalKind::VectorMap)
+        {
+            return Err(ControlResolutionError::DeferredControlKind(
+                ResolvedControlKind::OptionMap,
+            ));
+        }
+
+        let traversals = self.prepared.inventory.traversals.to_vec();
+        for (ordinal, traversal) in traversals.iter().enumerate() {
+            let coordinate = Self::traversal_coordinate(traversal);
+            let equation = self
+                .by_coordinate
+                .get(&coordinate)
+                .copied()
+                .ok_or(ControlResolutionError::MissingControlEquation)?;
+            let binding = self.build_binding(traversal)?;
+            self.meter
+                .charge(ControlResolutionResource::CallbackBindings, 1)?;
+            let binding_id = self.arena.bindings.push(binding);
+            self.validate_binding_reconstruction(traversal, binding_id)?;
+
+            let vector =
+                self.build_vector_equation(traversal, equation, binding_id, true, injected)?;
+            self.fill_equation(equation, ResolvedControlEquation::VectorMap(vector))?;
+            self.meter
+                .charge(ControlResolutionResource::VectorEquations, 1)?;
+            if ordinal == 0 {
+                fail_after(injected, Ea3dAInjectedFailureStage::FirstVectorMapEquation)?;
+            }
+
+            let projection = self.project_vector(equation, binding_id, provider, injected)?;
+            self.validate_completeness(&projection.completeness)?;
+            if self
+                .arena
+                .projections
+                .insert(equation, ResolvedControlProjection::VectorMap(projection))
+                .is_some()
+            {
+                return Err(ControlResolutionError::DuplicateControlEquationFill);
+            }
+            self.validate_vector_reconstruction(traversal, equation, binding_id)?;
+            fail_after(injected, Ea3dAInjectedFailureStage::VectorReconstruction)?;
+        }
+        self.validate_private_complete()?;
+        fail_after(
+            injected,
+            Ea3dAInjectedFailureStage::VectorPrivateFinalValidation,
+        )?;
+        Ok(self)
+    }
+
+    fn build_vector_equation(
+        &mut self,
+        prepared: &super::PreparedTraversalOccurrence,
+        equation: ResolvedControlEquationId,
+        callback: ResolvedTraversalCallbackBindingId,
+        charge_authority: bool,
+        injected: Option<Ea3dAInjectedFailureStage>,
+    ) -> Result<ResolvedVectorTraversalRecurrence, ControlResolutionError> {
+        let expected = Self::traversal_coordinate(prepared);
+        if expected.kind != ResolvedControlKind::VectorMap {
+            return Err(ControlResolutionError::WrongControlEquationKind);
+        }
+        let root = self
+            .prepared
+            .common
+            .structural
+            .program
+            .definition(expected.occurrence.owner_definition)
+            .ok_or(ControlResolutionError::TraversalAuthorityMismatch)?;
+        let occurrence = find_occurrence(root, &expected.occurrence)
+            .ok_or(ControlResolutionError::TraversalAuthorityMismatch)?;
+        let OperationalStructureExpr::Traversal(TraversalStructure::VectorMap {
+            region,
+            allocation_failure,
+            allocation_success,
+            callback_failure,
+            callback_success,
+            callback: structural_callback,
+            callback_cardinality,
+            rollback_on_callback_failure,
+            publication_on_success,
+        }) = &occurrence.structure
+        else {
+            return Err(ControlResolutionError::TraversalAuthorityMismatch);
+        };
+        if occurrence.node != expected.node
+            || structural_callback.occurrence != expected.occurrence
+            || structural_callback.callable_protocol != prepared.protocol.local()
+            || structural_callback.closed_candidates.is_some()
+                != matches!(
+                    prepared.disposition,
+                    PreparedTraversalDisposition::Closed(_)
+                )
+            || *callback_cardinality != CallbackCardinality::RepeatZeroOrMore
+            || allocation_failure.region != *region
+            || allocation_success.region != *region
+            || callback_failure.region != *region
+            || callback_success.region != *region
+            || allocation_failure.outcome
+                != crate::compiler::effect_structure::TraversalOutcomeKind::AllocationFailure
+            || allocation_success.outcome
+                != crate::compiler::effect_structure::TraversalOutcomeKind::AllocationSuccess
+            || callback_failure.outcome
+                != crate::compiler::effect_structure::TraversalOutcomeKind::CallbackFailure
+            || callback_success.outcome
+                != crate::compiler::effect_structure::TraversalOutcomeKind::CallbackSuccess
+            || *rollback_on_callback_failure != ResourceObservation::InitializedPrefixRollback
+            || *publication_on_success != ResourceObservation::ResultPublication
+        {
+            return Err(ControlResolutionError::VectorRecurrenceMismatch);
+        }
+
+        let node = self
+            .prepared
+            .common
+            .source
+            .module()
+            .graph
+            .nodes
+            .get(expected.node)
+            .ok_or(ControlResolutionError::TraversalAuthorityMismatch)?;
+        if !matches!(
+            node,
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::VectorMap,
+                ..
+            }
+        ) {
+            return Err(ControlResolutionError::VectorIntrinsicAuthorityMismatch);
+        }
+        let facts = self
+            .prepared
+            .common
+            .structural
+            .ea1
+            .derive_local_facts(node)
+            .map_err(|_| ControlResolutionError::VectorIntrinsicAuthorityMismatch)?;
+        let intrinsic = validate_vector_intrinsic(&facts)?;
+        if charge_authority {
+            self.meter
+                .charge(ControlResolutionResource::IntrinsicAtomValidation, 3)?;
+            fail_after(
+                injected,
+                Ea3dAInjectedFailureStage::VectorIntrinsicConsumption,
+            )?;
+            self.meter
+                .charge(ControlResolutionResource::FiniteRecurrenceReferences, 2)?;
+            fail_after(
+                injected,
+                Ea3dAInjectedFailureStage::CallbackRecurrenceConstruction,
+            )?;
+            self.meter
+                .charge(ControlResolutionResource::CallbackOutcomeEdges, 3)?;
+            fail_after(
+                injected,
+                Ea3dAInjectedFailureStage::CausalOutcomeConstruction,
+            )?;
+        }
+
+        Ok(ResolvedVectorTraversalRecurrence {
+            coordinate: expected,
+            recurrence: ControlRecurrenceKind::FiniteCarrierTraversal,
+            region: region.clone(),
+            allocation_failure: allocation_failure.clone(),
+            allocation_success: allocation_success.clone(),
+            callback_failure: callback_failure.clone(),
+            callback_success: callback_success.clone(),
+            callback_cardinality: *callback_cardinality,
+            callback,
+            intrinsic,
+            exhausted_publication: *publication_on_success,
+            callback_invocation: ResolvedVectorCallbackInvocation {
+                binding: callback,
+                on_success: ResolvedVectorCallbackSuccess {
+                    outcome: callback_success.clone(),
+                    recurrence_backedge: equation,
+                },
+                on_recoverable_failure: ResolvedVectorCallbackRecoverableFailure {
+                    outcome: callback_failure.clone(),
+                    rollback: *rollback_on_callback_failure,
+                    publication: None,
+                },
+                on_nonreturn: ResolvedVectorCallbackNonreturn {
+                    rollback: None,
+                    publication: None,
+                },
+            },
+        })
+    }
+
+    fn project_vector<P: SealedCallbackBehaviorProvider>(
+        &mut self,
+        equation: ResolvedControlEquationId,
+        binding_id: ResolvedTraversalCallbackBindingId,
+        provider: &P,
+        injected: Option<Ea3dAInjectedFailureStage>,
+    ) -> Result<ResolvedVectorProjection, ControlResolutionError> {
+        self.meter
+            .charge(ControlResolutionResource::VectorProjectionWork, 1)?;
+        let binding = self
+            .arena
+            .bindings
+            .get(binding_id)
+            .ok_or(ControlResolutionError::ControlReferenceMismatch)?
+            .clone();
+        let callback = self.callback_behavior(&binding, provider)?;
+        let effects_inside_recurrence =
+            SemanticEffectExpr::Repeat(Box::new(callback.summary.effects.clone()));
+        let callback_resources_inside_recurrence =
+            ResourceObservationExpr::Repeat(Box::new(callback.summary.resources.clone()));
+        let summary = OperationalSummary {
+            effects: effects_inside_recurrence.clone(),
+            failure: FailureAndTotalitySummary {
+                totality: conservative_totality(
+                    Totality::StatusPartial,
+                    callback.summary.failure.totality,
+                ),
+                ordered_failures: OrderedFailureExpr::Choice(
+                    [
+                        OrderedFailureExpr::Case(RecoverableFailureIdentity::AllocationFailure),
+                        OrderedFailureExpr::Repeat(Box::new(
+                            callback.summary.failure.ordered_failures.clone(),
+                        )),
+                    ]
+                    .into(),
+                ),
+            },
+            resources: ResourceObservationExpr::Seq(
+                [
+                    ResourceObservationExpr::Observe(
+                        ResourceObservation::VectorDestinationAllocationAttempt,
+                    ),
+                    ResourceObservationExpr::Choice(
+                        [
+                            ResourceObservationExpr::Observe(
+                                ResourceObservation::AllocationFailure,
+                            ),
+                            ResourceObservationExpr::Seq(
+                                [
+                                    callback_resources_inside_recurrence.clone(),
+                                    ResourceObservationExpr::Choice(
+                                        [
+                                            ResourceObservationExpr::Observe(
+                                                ResourceObservation::ResultPublication,
+                                            ),
+                                            ResourceObservationExpr::Observe(
+                                                ResourceObservation::InitializedPrefixRollback,
+                                            ),
+                                            ResourceObservationExpr::Empty,
+                                        ]
+                                        .into(),
+                                    ),
+                                ]
+                                .into(),
+                            ),
+                        ]
+                        .into(),
+                    ),
+                ]
+                .into(),
+            ),
+        };
+        fail_after(injected, Ea3dAInjectedFailureStage::VectorProjection)?;
+        let may_failure = self.vector_may_failure(&callback.summary.failure.ordered_failures)?;
+        fail_after(injected, Ea3dAInjectedFailureStage::MayFailureGroundwork)?;
+        let completeness = self.paired_option_completeness(
+            equation,
+            callback.completeness,
+            self.arena
+                .equations
+                .get(equation)
+                .is_some_and(|reservation| reservation.body.is_some()),
+        )?;
+        Ok(ResolvedVectorProjection {
+            equation,
+            effects_inside_recurrence,
+            callback_resources_inside_recurrence,
+            summary,
+            may_failure,
+            completeness,
+        })
+    }
+
+    fn callback_behavior<P: SealedCallbackBehaviorProvider>(
+        &mut self,
+        binding: &ResolvedTraversalCallbackBinding,
+        provider: &P,
+    ) -> Result<CallbackBehavior, ControlResolutionError> {
+        match &binding.disposition {
+            ResolvedTraversalCallbackDisposition::Closed(arms) => {
+                let mut summaries = Vec::with_capacity(arms.len());
+                let mut completeness = Vec::with_capacity(arms.len());
+                for arm in arms.iter() {
+                    self.meter
+                        .charge(ControlResolutionResource::VectorProjectionWork, 1)?;
+                    let behavior = provider.behavior_for(arm)?;
+                    summaries.push(behavior.summary);
+                    completeness.push(behavior.completeness);
+                }
+                Ok(CallbackBehavior {
+                    summary: conservative_choice(&summaries),
+                    completeness: self.join_completeness(completeness)?,
+                })
+            }
+            ResolvedTraversalCallbackDisposition::OpenExplicit { bound, .. } => {
+                let record = self
+                    .prepared
+                    .common
+                    .bounds
+                    .record(*bound)
+                    .ok_or(ControlResolutionError::ForeignOperationalBound)?;
+                Ok(CallbackBehavior {
+                    summary: record.contract().summary().clone(),
+                    completeness: DefinitionOperationalSummaryCompleteness::Complete,
+                })
+            }
+            ResolvedTraversalCallbackDisposition::MaximalUnknown { .. } => Ok(CallbackBehavior {
+                summary: maximal_unknown_summary(),
+                completeness: DefinitionOperationalSummaryCompleteness::ConservativeUnknown,
+            }),
+        }
+    }
+
+    fn vector_may_failure(
+        &mut self,
+        callback: &OrderedFailureExpr,
+    ) -> Result<ResolvedVectorMayFailureAuthority, ControlResolutionError> {
+        let mut known_cases = vec![RecoverableFailureIdentity::AllocationFailure];
+        let mut contains_unknown = false;
+        let mut stack = vec![callback];
+        while let Some(current) = stack.pop() {
+            self.meter
+                .charge(ControlResolutionResource::MayFailureQueryWork, 1)?;
+            match current {
+                OrderedFailureExpr::Empty => {}
+                OrderedFailureExpr::Case(case) => {
+                    if !known_cases.contains(case) {
+                        known_cases.push(*case);
+                    }
+                }
+                OrderedFailureExpr::PrioritizedCases(cases) => {
+                    for case in cases.iter() {
+                        if !known_cases.contains(case) {
+                            known_cases.push(*case);
+                        }
+                    }
+                }
+                OrderedFailureExpr::Seq(children) | OrderedFailureExpr::Choice(children) => {
+                    stack.extend(children.iter().rev());
+                }
+                OrderedFailureExpr::Repeat(child)
+                | OrderedFailureExpr::RecursiveScc { body: child, .. } => stack.push(child),
+                OrderedFailureExpr::UnknownOrdered => contains_unknown = true,
+            }
+        }
+        Ok(ResolvedVectorMayFailureAuthority {
+            known_cases: known_cases.into_boxed_slice(),
+            contains_unknown,
+        })
+    }
+
+    fn validate_vector_reconstruction(
+        &mut self,
+        prepared: &super::PreparedTraversalOccurrence,
+        equation: ResolvedControlEquationId,
+        binding: ResolvedTraversalCallbackBindingId,
+    ) -> Result<(), ControlResolutionError> {
+        self.meter
+            .charge(ControlResolutionResource::VectorReconstructionWork, 1)?;
+        let stored = self
+            .arena
+            .equations
+            .get(equation)
+            .and_then(|reservation| reservation.body.clone())
+            .ok_or(ControlResolutionError::VectorReconstructionMismatch)?;
+        let reconstructed = ResolvedControlEquation::VectorMap(
+            self.build_vector_equation(prepared, equation, binding, false, None)?,
+        );
+        if stored != reconstructed {
+            return Err(ControlResolutionError::VectorReconstructionMismatch);
+        }
+        Ok(())
     }
 
     fn traversal_coordinate(
@@ -894,12 +1466,16 @@ impl ControlResolutionTransaction {
         }
         let actual_kind = match &body {
             ResolvedControlEquation::OptionMap(_) => ResolvedControlKind::OptionMap,
+            ResolvedControlEquation::VectorMap(_) => ResolvedControlKind::VectorMap,
         };
         if reservation.coordinate.kind != actual_kind {
             return Err(ControlResolutionError::WrongControlEquationKind);
         }
-        let ResolvedControlEquation::OptionMap(option) = &body;
-        if option.coordinate != reservation.coordinate {
+        let body_coordinate = match &body {
+            ResolvedControlEquation::OptionMap(option) => &option.coordinate,
+            ResolvedControlEquation::VectorMap(vector) => &vector.coordinate,
+        };
+        if body_coordinate != &reservation.coordinate {
             return Err(ControlResolutionError::ControlReferenceMismatch);
         }
         reservation.body = Some(body);
@@ -1121,28 +1697,185 @@ impl ControlResolutionTransaction {
                     .arena
                     .projections
                     .get(&equation)
-                    .is_none_or(|projection| projection.equation != equation)
+                    .is_none_or(|projection| match projection {
+                        ResolvedControlProjection::OptionMap(projection) => {
+                            projection.equation != equation
+                        }
+                        ResolvedControlProjection::VectorMap(projection) => {
+                            projection.equation != equation
+                        }
+                    })
             {
                 return Err(ControlResolutionError::ControlReferenceMismatch);
             }
-            let ResolvedControlEquation::OptionMap(option) =
-                reservation.body.as_ref().expect("checked above");
-            let binding = self
-                .arena
-                .bindings
-                .get(option.callback)
-                .ok_or(ControlResolutionError::ControlReferenceMismatch)?;
-            if option.coordinate != reservation.coordinate
-                || binding.coordinate != reservation.coordinate
-                || option.none_arm != OperationalArmIdentity::OptionNone
-                || option.some_arm != OperationalArmIdentity::OptionSome
-                || option.some_callback_invocations != 1
-            {
-                return Err(ControlResolutionError::ControlReferenceMismatch);
+            match reservation.body.as_ref().expect("checked above") {
+                ResolvedControlEquation::OptionMap(option) => {
+                    let binding = self
+                        .arena
+                        .bindings
+                        .get(option.callback)
+                        .ok_or(ControlResolutionError::ControlReferenceMismatch)?;
+                    if option.coordinate != reservation.coordinate
+                        || binding.coordinate != reservation.coordinate
+                        || option.none_arm != OperationalArmIdentity::OptionNone
+                        || option.some_arm != OperationalArmIdentity::OptionSome
+                        || option.some_callback_invocations != 1
+                        || !matches!(
+                            self.arena.projections.get(&equation),
+                            Some(ResolvedControlProjection::OptionMap(projection))
+                                if projection.equation == equation
+                        )
+                    {
+                        return Err(ControlResolutionError::ControlReferenceMismatch);
+                    }
+                }
+                ResolvedControlEquation::VectorMap(vector) => {
+                    let binding = self
+                        .arena
+                        .bindings
+                        .get(vector.callback)
+                        .ok_or(ControlResolutionError::ControlReferenceMismatch)?;
+                    let projection = match self.arena.projections.get(&equation) {
+                        Some(ResolvedControlProjection::VectorMap(projection))
+                            if projection.equation == equation =>
+                        {
+                            projection
+                        }
+                        _ => return Err(ControlResolutionError::VectorRecurrenceMismatch),
+                    };
+                    let reconstructed_may_failure = reconstruct_vector_may_failure(
+                        &projection.summary.failure.ordered_failures,
+                    );
+                    if projection.may_failure != reconstructed_may_failure {
+                        return Err(ControlResolutionError::VectorMayFailureMismatch);
+                    }
+                    if vector.coordinate != reservation.coordinate
+                        || binding.coordinate != reservation.coordinate
+                        || vector.recurrence != ControlRecurrenceKind::FiniteCarrierTraversal
+                        || vector.callback_cardinality != CallbackCardinality::RepeatZeroOrMore
+                        || vector.allocation_failure.region != vector.region
+                        || vector.allocation_success.region != vector.region
+                        || vector.callback_failure.region != vector.region
+                        || vector.callback_success.region != vector.region
+                        || vector.allocation_failure.outcome
+                            != crate::compiler::effect_structure::TraversalOutcomeKind::AllocationFailure
+                        || vector.allocation_success.outcome
+                            != crate::compiler::effect_structure::TraversalOutcomeKind::AllocationSuccess
+                        || vector.callback_failure.outcome
+                            != crate::compiler::effect_structure::TraversalOutcomeKind::CallbackFailure
+                        || vector.callback_success.outcome
+                            != crate::compiler::effect_structure::TraversalOutcomeKind::CallbackSuccess
+                        || vector.callback_invocation.binding != vector.callback
+                        || vector.callback_invocation.on_success.outcome
+                            != vector.callback_success
+                        || vector.callback_invocation.on_success.recurrence_backedge != equation
+                        || vector
+                            .callback_invocation
+                            .on_recoverable_failure
+                            .outcome
+                            != vector.callback_failure
+                        || vector.callback_invocation.on_recoverable_failure.rollback
+                            != ResourceObservation::InitializedPrefixRollback
+                        || vector
+                            .callback_invocation
+                            .on_recoverable_failure
+                            .publication
+                            .is_some()
+                        || vector.callback_invocation.on_nonreturn.rollback.is_some()
+                        || vector
+                            .callback_invocation
+                            .on_nonreturn
+                            .publication
+                            .is_some()
+                        || vector.exhausted_publication != ResourceObservation::ResultPublication
+                        || vector.intrinsic
+                            != (ResolvedVectorMapIntrinsicConsumption {
+                                allocation_attempts: 1,
+                                allocation_failure_cases: 1,
+                                status_partial_contributions: 1,
+                            })
+                        || projection.may_failure.known_cases.first()
+                            != Some(&RecoverableFailureIdentity::AllocationFailure)
+                    {
+                        return Err(ControlResolutionError::VectorRecurrenceMismatch);
+                    }
+                }
             }
         }
         Ok(())
     }
+}
+
+fn reconstruct_vector_may_failure(
+    failures: &OrderedFailureExpr,
+) -> ResolvedVectorMayFailureAuthority {
+    let mut known_cases = Vec::new();
+    let mut contains_unknown = false;
+    let mut stack = vec![failures];
+    while let Some(current) = stack.pop() {
+        match current {
+            OrderedFailureExpr::Empty => {}
+            OrderedFailureExpr::Case(case) => {
+                if !known_cases.contains(case) {
+                    known_cases.push(*case);
+                }
+            }
+            OrderedFailureExpr::PrioritizedCases(cases) => {
+                for case in cases.iter() {
+                    if !known_cases.contains(case) {
+                        known_cases.push(*case);
+                    }
+                }
+            }
+            OrderedFailureExpr::Seq(children) | OrderedFailureExpr::Choice(children) => {
+                stack.extend(children.iter().rev());
+            }
+            OrderedFailureExpr::Repeat(child)
+            | OrderedFailureExpr::RecursiveScc { body: child, .. } => stack.push(child),
+            OrderedFailureExpr::UnknownOrdered => contains_unknown = true,
+        }
+    }
+    ResolvedVectorMayFailureAuthority {
+        known_cases: known_cases.into_boxed_slice(),
+        contains_unknown,
+    }
+}
+
+fn validate_vector_intrinsic(
+    facts: &crate::compiler::effect_audit::LocalOperationalFacts,
+) -> Result<ResolvedVectorMapIntrinsicConsumption, ControlResolutionError> {
+    let expected = OperationalSummary {
+        effects: SemanticEffectExpr::Empty,
+        failure: FailureAndTotalitySummary {
+            totality: Totality::StatusPartial,
+            ordered_failures: OrderedFailureExpr::PrioritizedCases(
+                [RecoverableFailureIdentity::AllocationFailure].into(),
+            ),
+        },
+        resources: ResourceObservationExpr::Seq(
+            [
+                ResourceObservationExpr::Observe(
+                    ResourceObservation::VectorDestinationAllocationAttempt,
+                ),
+                ResourceObservationExpr::Choice(
+                    [
+                        ResourceObservationExpr::Observe(ResourceObservation::AllocationFailure),
+                        ResourceObservationExpr::Empty,
+                    ]
+                    .into(),
+                ),
+            ]
+            .into(),
+        ),
+    };
+    if facts.composition != OperationalComposition::VectorTraversal || facts.intrinsic != expected {
+        return Err(ControlResolutionError::VectorIntrinsicAuthorityMismatch);
+    }
+    Ok(ResolvedVectorMapIntrinsicConsumption {
+        allocation_attempts: 1,
+        allocation_failure_cases: 1,
+        status_partial_contributions: 1,
+    })
 }
 
 fn find_occurrence<'a>(
@@ -1304,6 +2037,21 @@ mod tests {
         }
     }
 
+    fn provider_pair(first: Totality, second: Totality) -> TestBehaviorProvider {
+        TestBehaviorProvider {
+            by_ordinal: vec![
+                CallbackBehavior {
+                    summary: summary(first),
+                    completeness: DefinitionOperationalSummaryCompleteness::Complete,
+                },
+                CallbackBehavior {
+                    summary: summary(second),
+                    completeness: DefinitionOperationalSummaryCompleteness::Complete,
+                },
+            ],
+        }
+    }
+
     fn prepared_closed(primitive: PrimitiveId) -> Ea3dPreparedOperationalProgram {
         prepared_from(super::super::tests::materialized_closed_traversal_program(
             primitive,
@@ -1318,9 +2066,29 @@ mod tests {
         )
     }
 
+    fn prepared_shared_vector() -> Ea3dPreparedOperationalProgram {
+        prepared_from(
+            super::super::tests::materialized_shared_closed_traversal_program(
+                PrimitiveId::VectorMap,
+            ),
+        )
+    }
+
     fn prepared_open(explicit: Option<&OperationalSummary>) -> Ea3dPreparedOperationalProgram {
-        let source =
-            super::super::tests::materialized_open_traversal_program(PrimitiveId::OptionMap);
+        prepared_open_for(PrimitiveId::OptionMap, explicit)
+    }
+
+    fn prepared_open_vector(
+        explicit: Option<&OperationalSummary>,
+    ) -> Ea3dPreparedOperationalProgram {
+        prepared_open_for(PrimitiveId::VectorMap, explicit)
+    }
+
+    fn prepared_open_for(
+        primitive: PrimitiveId,
+        explicit: Option<&OperationalSummary>,
+    ) -> Ea3dPreparedOperationalProgram {
+        let source = super::super::tests::materialized_open_traversal_program(primitive);
         let traversal = source.callable_topology().traversal_invocations()[0].clone();
         let canonical = source
             .callable_topology()
@@ -1371,9 +2139,32 @@ mod tests {
             .unwrap()
     }
 
+    fn resolved_vector(totality: Totality) -> ControlResolutionTransaction {
+        begin(prepared_closed(PrimitiveId::VectorMap))
+            .resolve_vector_maps(&provider(totality), None)
+            .unwrap()
+    }
+
     fn only_projection(transaction: &ControlResolutionTransaction) -> &ResolvedOptionProjection {
         assert_eq!(transaction.arena.projections.len(), 1);
-        transaction.arena.projections.values().next().unwrap()
+        let ResolvedControlProjection::OptionMap(projection) =
+            transaction.arena.projections.values().next().unwrap()
+        else {
+            panic!("expected OptionMap projection")
+        };
+        projection
+    }
+
+    fn only_vector_projection(
+        transaction: &ControlResolutionTransaction,
+    ) -> &ResolvedVectorProjection {
+        assert_eq!(transaction.arena.projections.len(), 1);
+        let ResolvedControlProjection::VectorMap(projection) =
+            transaction.arena.projections.values().next().unwrap()
+        else {
+            panic!("expected VectorMap projection")
+        };
+        projection
     }
 
     fn only_binding(
@@ -1391,6 +2182,22 @@ mod tests {
             .next()
             .and_then(|reservation| reservation.body.clone())
             .unwrap()
+    }
+
+    fn only_vector_body(
+        transaction: &ControlResolutionTransaction,
+    ) -> &ResolvedVectorTraversalRecurrence {
+        let body = transaction
+            .arena
+            .equations
+            .values()
+            .next()
+            .and_then(|reservation| reservation.body.as_ref())
+            .unwrap();
+        let ResolvedControlEquation::VectorMap(vector) = body else {
+            panic!("expected VectorMap equation")
+        };
+        vector
     }
 
     #[test]
@@ -1746,7 +2553,9 @@ mod tests {
             only_binding(&transaction).disposition,
             ResolvedTraversalCallbackDisposition::Closed(_)
         ));
-        let ResolvedControlEquation::OptionMap(option) = only_option_body(&transaction);
+        let ResolvedControlEquation::OptionMap(option) = only_option_body(&transaction) else {
+            panic!("expected OptionMap equation")
+        };
         assert_eq!(option.callback, ResolvedTraversalCallbackBindingId::new(0));
     }
 
@@ -1804,6 +2613,7 @@ mod tests {
                 ResolvedControlEquation::OptionMap(option) => {
                     option.region.occurrence.structural_path.clone()
                 }
+                ResolvedControlEquation::VectorMap(_) => panic!("expected OptionMap equation"),
             })
             .collect::<BTreeSet<_>>();
         assert_eq!(regions.len(), 2);
@@ -2053,6 +2863,14 @@ mod tests {
             ControlResolutionResource::OptionProjectionWork,
             ControlResolutionResource::CompletenessRequirements,
             ControlResolutionResource::AggregateWork,
+            ControlResolutionResource::VectorEquations,
+            ControlResolutionResource::FiniteRecurrenceReferences,
+            ControlResolutionResource::CallbackOutcomeEdges,
+            ControlResolutionResource::IntrinsicAtomValidation,
+            ControlResolutionResource::VectorProjectionWork,
+            ControlResolutionResource::MayFailureQueryWork,
+            ControlResolutionResource::VectorReconstructionWork,
+            ControlResolutionResource::VectorAggregateWork,
         ];
         for resource in resources {
             let mut limits = Ea3dControlResolutionLimits::default();
@@ -2073,6 +2891,28 @@ mod tests {
                     limits.max_completeness_requirements = 1
                 }
                 ControlResolutionResource::AggregateWork => limits.max_aggregate_work = 1,
+                ControlResolutionResource::VectorEquations => limits.max_vector_equations = 1,
+                ControlResolutionResource::FiniteRecurrenceReferences => {
+                    limits.max_finite_recurrence_references = 1
+                }
+                ControlResolutionResource::CallbackOutcomeEdges => {
+                    limits.max_callback_outcome_edges = 1
+                }
+                ControlResolutionResource::IntrinsicAtomValidation => {
+                    limits.max_intrinsic_atom_validation = 1
+                }
+                ControlResolutionResource::VectorProjectionWork => {
+                    limits.max_vector_projection_work = 1
+                }
+                ControlResolutionResource::MayFailureQueryWork => {
+                    limits.max_may_failure_query_work = 1
+                }
+                ControlResolutionResource::VectorReconstructionWork => {
+                    limits.max_vector_reconstruction_work = 1
+                }
+                ControlResolutionResource::VectorAggregateWork => {
+                    limits.max_vector_aggregate_work = 1
+                }
             }
             let mut meter = BudgetMeter::new(limits);
             assert!(meter.charge(resource, 1).is_ok());
@@ -2244,5 +3084,1012 @@ mod tests {
             ),
             Err(ControlResolutionError::BindingReconstructionMismatch)
         );
+    }
+
+    #[test]
+    fn vector_01_allocation_attempt_is_consumed_exactly_once() {
+        let transaction = resolved_vector(Totality::ProvenTotal);
+        assert_eq!(
+            only_vector_body(&transaction).intrinsic.allocation_attempts,
+            1
+        );
+    }
+
+    #[test]
+    fn vector_02_allocation_failure_is_confined_to_failure_outcome() {
+        let transaction = resolved_vector(Totality::ProvenTotal);
+        let vector = only_vector_body(&transaction);
+        assert_eq!(
+            vector.allocation_failure.outcome,
+            crate::compiler::effect_structure::TraversalOutcomeKind::AllocationFailure
+        );
+        assert_ne!(vector.allocation_failure, vector.allocation_success);
+    }
+
+    #[test]
+    fn vector_03_allocation_failure_invokes_no_callback() {
+        let transaction = resolved_vector(Totality::ProvenTotal);
+        let vector = only_vector_body(&transaction);
+        assert_ne!(
+            vector.allocation_failure,
+            vector.callback_invocation.on_success.outcome
+        );
+        assert_ne!(
+            vector.allocation_failure,
+            vector.callback_invocation.on_recoverable_failure.outcome
+        );
+    }
+
+    #[test]
+    fn vector_04_allocation_failure_has_no_rollback() {
+        let transaction = resolved_vector(Totality::ProvenTotal);
+        let vector = only_vector_body(&transaction);
+        assert_eq!(
+            vector.callback_invocation.on_recoverable_failure.rollback,
+            ResourceObservation::InitializedPrefixRollback
+        );
+        assert_ne!(vector.allocation_failure, vector.callback_failure);
+    }
+
+    #[test]
+    fn vector_05_allocation_failure_has_no_publication() {
+        let transaction = resolved_vector(Totality::ProvenTotal);
+        let vector = only_vector_body(&transaction);
+        assert_eq!(
+            vector.exhausted_publication,
+            ResourceObservation::ResultPublication
+        );
+        assert_ne!(vector.allocation_failure, vector.allocation_success);
+    }
+
+    #[test]
+    fn vector_06_only_allocation_success_enters_recurrence() {
+        let transaction = resolved_vector(Totality::ProvenTotal);
+        let vector = only_vector_body(&transaction);
+        assert_eq!(vector.allocation_success.region, vector.region);
+        assert_eq!(
+            vector.callback_invocation.on_success.recurrence_backedge,
+            ResolvedControlEquationId::new(0)
+        );
+    }
+
+    #[test]
+    fn vector_07_empty_exhausted_success_publishes_without_callback() {
+        let transaction = resolved_vector(Totality::ProvenTotal);
+        let vector = only_vector_body(&transaction);
+        assert_eq!(
+            vector.exhausted_publication,
+            ResourceObservation::ResultPublication
+        );
+        assert_eq!(
+            vector.callback_cardinality,
+            CallbackCardinality::RepeatZeroOrMore
+        );
+    }
+
+    #[test]
+    fn vector_08_publication_is_only_the_exhausted_continuation() {
+        let transaction = resolved_vector(Totality::ProvenTotal);
+        let vector = only_vector_body(&transaction);
+        assert_eq!(
+            vector.exhausted_publication,
+            ResourceObservation::ResultPublication
+        );
+        assert!(
+            vector
+                .callback_invocation
+                .on_recoverable_failure
+                .publication
+                .is_none()
+        );
+        assert!(
+            vector
+                .callback_invocation
+                .on_nonreturn
+                .publication
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn vector_09_recoverable_callback_failure_rolls_back_prefix() {
+        let transaction = resolved_vector(Totality::StatusPartial);
+        assert_eq!(
+            only_vector_body(&transaction)
+                .callback_invocation
+                .on_recoverable_failure
+                .rollback,
+            ResourceObservation::InitializedPrefixRollback
+        );
+    }
+
+    #[test]
+    fn vector_10_recoverable_callback_failure_does_not_publish() {
+        let transaction = resolved_vector(Totality::StatusPartial);
+        assert!(
+            only_vector_body(&transaction)
+                .callback_invocation
+                .on_recoverable_failure
+                .publication
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn vector_11_callback_nonreturn_publishes_nothing() {
+        let transaction = resolved_vector(Totality::GeneralRecursive);
+        assert!(
+            only_vector_body(&transaction)
+                .callback_invocation
+                .on_nonreturn
+                .publication
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn vector_12_callback_nonreturn_promises_no_recoverable_rollback() {
+        let transaction = resolved_vector(Totality::GeneralRecursive);
+        assert!(
+            only_vector_body(&transaction)
+                .callback_invocation
+                .on_nonreturn
+                .rollback
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn vector_13_generic_projection_cannot_duplicate_intrinsic_authority() {
+        let transaction = resolved_vector(Totality::ProvenTotal);
+        assert_eq!(
+            only_vector_body(&transaction).intrinsic,
+            ResolvedVectorMapIntrinsicConsumption {
+                allocation_attempts: 1,
+                allocation_failure_cases: 1,
+                status_partial_contributions: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn vector_14_closed_binding_is_reused_across_iterations() {
+        let transaction = resolved_vector(Totality::ProvenTotal);
+        let vector = only_vector_body(&transaction);
+        assert_eq!(vector.callback, vector.callback_invocation.binding);
+        assert_eq!(transaction.arena.bindings.len(), 1);
+    }
+
+    #[test]
+    fn vector_15_two_candidate_binding_cannot_alternate_between_elements() {
+        let transaction = begin(prepared_from(
+            super::super::tests::materialized_multi_candidate_vector_program(false),
+        ))
+        .resolve_vector_maps(
+            &provider_pair(Totality::ProvenTotal, Totality::StatusPartial),
+            None,
+        )
+        .unwrap();
+        let binding = only_binding(&transaction);
+        assert_eq!(
+            binding.scope,
+            TraversalBindingScope::PerDynamicTraversalEntry
+        );
+        let ResolvedTraversalCallbackDisposition::Closed(arms) = &binding.disposition else {
+            panic!("expected closed")
+        };
+        assert_eq!(arms.len(), 2);
+        assert_eq!(
+            only_vector_body(&transaction).callback_invocation.binding,
+            ResolvedTraversalCallbackBindingId::new(0)
+        );
+    }
+
+    #[test]
+    fn vector_16_mixed_targets_still_use_one_selected_binding() {
+        let transaction = begin(prepared_from(
+            super::super::tests::materialized_multi_candidate_vector_program(true),
+        ))
+        .resolve_vector_maps(
+            &provider_pair(Totality::ProvenTotal, Totality::StatusPartial),
+            None,
+        )
+        .unwrap();
+        let vector = only_vector_body(&transaction);
+        assert_eq!(vector.callback, vector.callback_invocation.binding);
+        let ResolvedTraversalCallbackDisposition::Closed(arms) =
+            &only_binding(&transaction).disposition
+        else {
+            panic!("expected closed")
+        };
+        assert!(arms.iter().any(|arm| matches!(
+            arm.target,
+            ResolvedTraversalSymbolicTarget::RecursiveMember { .. }
+        )));
+        assert!(arms.iter().any(|arm| matches!(
+            arm.target,
+            ResolvedTraversalSymbolicTarget::ExternalDefinition { .. }
+        )));
+    }
+
+    #[test]
+    fn vector_17_open_explicit_reuses_exact_bound() {
+        let contract = summary(Totality::StatusPartial);
+        let transaction = begin(prepared_open_vector(Some(&contract)))
+            .resolve_vector_maps(&provider(Totality::ProvenTotal), None)
+            .unwrap();
+        let ResolvedTraversalCallbackDisposition::OpenExplicit { bound, .. } =
+            &only_binding(&transaction).disposition
+        else {
+            panic!("expected explicit bound")
+        };
+        assert!(transaction.prepared.common.bounds.record(*bound).is_some());
+        assert_eq!(transaction.arena.bindings.len(), 1);
+    }
+
+    #[test]
+    fn vector_18_maximal_unknown_reuses_exact_protocol() {
+        let transaction = begin(prepared_open_vector(None))
+            .resolve_vector_maps(&provider(Totality::ProvenTotal), None)
+            .unwrap();
+        let ResolvedTraversalCallbackDisposition::MaximalUnknown { protocol } =
+            &only_binding(&transaction).disposition
+        else {
+            panic!("expected maximal unknown")
+        };
+        assert_eq!(protocol, &only_binding(&transaction).protocol);
+    }
+
+    #[test]
+    fn vector_19_runtime_repetition_creates_no_additional_selection() {
+        let transaction = resolved_vector(Totality::ProvenTotal);
+        assert_eq!(transaction.arena.bindings.len(), 1);
+        assert_eq!(transaction.arena.equations.len(), 1);
+    }
+
+    #[test]
+    fn vector_20_runtime_repetition_creates_no_static_obligation() {
+        let transaction = resolved_vector(Totality::ProvenTotal);
+        assert_eq!(
+            only_vector_projection(&transaction).completeness,
+            DefinitionOperationalSummaryCompleteness::Complete
+        );
+    }
+
+    #[test]
+    fn vector_21_later_dynamic_entry_may_select_another_arm() {
+        assert_eq!(
+            only_binding(&resolved_vector(Totality::ProvenTotal)).scope,
+            TraversalBindingScope::PerDynamicTraversalEntry
+        );
+    }
+
+    #[test]
+    fn vector_22_binding_selection_adds_no_event() {
+        let transaction = resolved_vector(Totality::ProvenTotal);
+        let projection = only_vector_projection(&transaction);
+        assert!(matches!(
+            projection.effects_inside_recurrence,
+            SemanticEffectExpr::Repeat(_)
+        ));
+        assert_eq!(transaction.arena.bindings.len(), 1);
+    }
+
+    #[test]
+    fn vector_23_total_callback_maps_to_status_partial() {
+        assert_eq!(
+            only_vector_projection(&resolved_vector(Totality::ProvenTotal))
+                .summary
+                .failure
+                .totality,
+            Totality::StatusPartial
+        );
+    }
+
+    #[test]
+    fn vector_24_partial_callback_maps_to_status_partial() {
+        assert_eq!(
+            only_vector_projection(&resolved_vector(Totality::StatusPartial))
+                .summary
+                .failure
+                .totality,
+            Totality::StatusPartial
+        );
+    }
+
+    #[test]
+    fn vector_25_recursive_callback_maps_to_general_recursive() {
+        assert_eq!(
+            only_vector_projection(&resolved_vector(Totality::GeneralRecursive))
+                .summary
+                .failure
+                .totality,
+            Totality::GeneralRecursive
+        );
+    }
+
+    #[test]
+    fn vector_26_unknown_callback_maps_to_unknown() {
+        let transaction = begin(prepared_open_vector(None))
+            .resolve_vector_maps(&provider(Totality::ProvenTotal), None)
+            .unwrap();
+        assert_eq!(
+            only_vector_projection(&transaction)
+                .summary
+                .failure
+                .totality,
+            Totality::Unknown
+        );
+    }
+
+    #[test]
+    fn vector_27_allocation_failure_remains_known_with_unknown_callback() {
+        let transaction = begin(prepared_open_vector(None))
+            .resolve_vector_maps(&provider(Totality::ProvenTotal), None)
+            .unwrap();
+        let failures = &only_vector_projection(&transaction).may_failure;
+        assert_eq!(
+            failures.known_cases.first(),
+            Some(&RecoverableFailureIdentity::AllocationFailure)
+        );
+        assert!(failures.contains_unknown);
+    }
+
+    #[test]
+    fn vector_28_unknown_callback_cannot_erase_allocation_prefix() {
+        let transaction = begin(prepared_open_vector(None))
+            .resolve_vector_maps(&provider(Totality::ProvenTotal), None)
+            .unwrap();
+        let ResourceObservationExpr::Seq(frame) =
+            &only_vector_projection(&transaction).summary.resources
+        else {
+            panic!("expected ordered VectorMap frame")
+        };
+        assert_eq!(
+            frame.first(),
+            Some(&ResourceObservationExpr::Observe(
+                ResourceObservation::VectorDestinationAllocationAttempt
+            ))
+        );
+    }
+
+    #[test]
+    fn vector_29_callback_effects_stay_inside_recurrence() {
+        assert!(matches!(
+            only_vector_projection(&resolved_vector(Totality::ProvenTotal))
+                .effects_inside_recurrence,
+            SemanticEffectExpr::Repeat(_)
+        ));
+    }
+
+    #[test]
+    fn vector_30_callback_resources_stay_inside_recurrence() {
+        assert!(matches!(
+            only_vector_projection(&resolved_vector(Totality::ProvenTotal))
+                .callback_resources_inside_recurrence,
+            ResourceObservationExpr::Repeat(_)
+        ));
+    }
+
+    #[test]
+    fn vector_31_failure_and_totality_are_independent() {
+        let behavior = CallbackBehavior {
+            summary: OperationalSummary {
+                effects: SemanticEffectExpr::Empty,
+                failure: FailureAndTotalitySummary {
+                    totality: Totality::GeneralRecursive,
+                    ordered_failures: OrderedFailureExpr::Empty,
+                },
+                resources: ResourceObservationExpr::Empty,
+            },
+            completeness: DefinitionOperationalSummaryCompleteness::Complete,
+        };
+        let transaction = begin(prepared_closed(PrimitiveId::VectorMap))
+            .resolve_vector_maps(
+                &TestBehaviorProvider {
+                    by_ordinal: vec![behavior],
+                },
+                None,
+            )
+            .unwrap();
+        let projection = only_vector_projection(&transaction);
+        assert_eq!(
+            projection.summary.failure.totality,
+            Totality::GeneralRecursive
+        );
+        assert_eq!(
+            projection.may_failure.known_cases.as_ref(),
+            [RecoverableFailureIdentity::AllocationFailure]
+        );
+    }
+
+    #[test]
+    fn vector_32_closed_summary_join_retains_binding_authority() {
+        let transaction = begin(prepared_from(
+            super::super::tests::materialized_multi_candidate_vector_program(false),
+        ))
+        .resolve_vector_maps(
+            &provider_pair(Totality::ProvenTotal, Totality::GeneralRecursive),
+            None,
+        )
+        .unwrap();
+        let ResolvedTraversalCallbackDisposition::Closed(arms) =
+            &only_binding(&transaction).disposition
+        else {
+            panic!("expected closed")
+        };
+        assert_eq!(arms.len(), 2);
+        assert_eq!(
+            only_vector_body(&transaction).callback,
+            ResolvedTraversalCallbackBindingId::new(0)
+        );
+        assert_eq!(
+            only_vector_projection(&transaction)
+                .summary
+                .failure
+                .totality,
+            Totality::GeneralRecursive
+        );
+    }
+
+    #[test]
+    fn vector_33_runtime_length_never_changes_equation_count() {
+        let transaction = resolved_vector(Totality::ProvenTotal);
+        assert_eq!(transaction.arena.equations.len(), 1);
+        assert_eq!(transaction.arena.expressions.len(), 1);
+    }
+
+    #[test]
+    fn vector_34_shared_node_at_two_paths_creates_two_equations() {
+        let transaction = begin(prepared_shared_vector())
+            .resolve_vector_maps(&provider(Totality::ProvenTotal), None)
+            .unwrap();
+        assert_eq!(transaction.arena.equations.len(), 2);
+        assert_eq!(transaction.arena.bindings.len(), 2);
+    }
+
+    #[test]
+    fn vector_35_recurrence_is_finite_carrier() {
+        assert_eq!(
+            only_vector_body(&resolved_vector(Totality::ProvenTotal)).recurrence,
+            ControlRecurrenceKind::FiniteCarrierTraversal
+        );
+    }
+
+    #[test]
+    fn vector_36_backedge_targets_its_own_recurrence() {
+        let transaction = resolved_vector(Totality::ProvenTotal);
+        assert_eq!(
+            only_vector_body(&transaction)
+                .callback_invocation
+                .on_success
+                .recurrence_backedge,
+            ResolvedControlEquationId::new(0)
+        );
+    }
+
+    #[test]
+    fn vector_37_wrong_outcome_to_invocation_relation_is_rejected() {
+        let mut transaction = resolved_vector(Totality::ProvenTotal);
+        let equation = ResolvedControlEquationId::new(0);
+        let ResolvedControlEquation::VectorMap(vector) =
+            transaction.arena.equations[equation].body.as_mut().unwrap()
+        else {
+            panic!("expected vector")
+        };
+        vector.callback_invocation.on_success.outcome = vector.callback_failure.clone();
+        assert_eq!(
+            transaction.validate_private_complete(),
+            Err(ControlResolutionError::VectorRecurrenceMismatch)
+        );
+    }
+
+    #[test]
+    fn vector_38_wrong_ea2_outcome_identity_is_rejected() {
+        let mut transaction = resolved_vector(Totality::ProvenTotal);
+        let prepared = transaction.prepared.inventory.traversals[0].clone();
+        let equation = ResolvedControlEquationId::new(0);
+        let ResolvedControlEquation::VectorMap(vector) =
+            transaction.arena.equations[equation].body.as_mut().unwrap()
+        else {
+            panic!("expected vector")
+        };
+        vector.allocation_failure = vector.allocation_success.clone();
+        assert_eq!(
+            transaction.validate_vector_reconstruction(
+                &prepared,
+                equation,
+                ResolvedTraversalCallbackBindingId::new(0)
+            ),
+            Err(ControlResolutionError::VectorReconstructionMismatch)
+        );
+    }
+
+    #[test]
+    fn vector_39_wrong_rollback_identity_is_rejected() {
+        let mut transaction = resolved_vector(Totality::ProvenTotal);
+        let equation = ResolvedControlEquationId::new(0);
+        let ResolvedControlEquation::VectorMap(vector) =
+            transaction.arena.equations[equation].body.as_mut().unwrap()
+        else {
+            panic!("expected vector")
+        };
+        vector.callback_invocation.on_recoverable_failure.rollback =
+            ResourceObservation::ResultPublication;
+        assert_eq!(
+            transaction.validate_private_complete(),
+            Err(ControlResolutionError::VectorRecurrenceMismatch)
+        );
+    }
+
+    #[test]
+    fn vector_40_wrong_publication_identity_is_rejected() {
+        let mut transaction = resolved_vector(Totality::ProvenTotal);
+        let equation = ResolvedControlEquationId::new(0);
+        let ResolvedControlEquation::VectorMap(vector) =
+            transaction.arena.equations[equation].body.as_mut().unwrap()
+        else {
+            panic!("expected vector")
+        };
+        vector.exhausted_publication = ResourceObservation::InitializedPrefixRollback;
+        assert_eq!(
+            transaction.validate_private_complete(),
+            Err(ControlResolutionError::VectorRecurrenceMismatch)
+        );
+    }
+
+    #[test]
+    fn vector_41_wrong_binding_is_rejected() {
+        let mut transaction = resolved_vector(Totality::ProvenTotal);
+        let equation = ResolvedControlEquationId::new(0);
+        let ResolvedControlEquation::VectorMap(vector) =
+            transaction.arena.equations[equation].body.as_mut().unwrap()
+        else {
+            panic!("expected vector")
+        };
+        vector.callback = ResolvedTraversalCallbackBindingId::new(99);
+        assert_eq!(
+            transaction.validate_private_complete(),
+            Err(ControlResolutionError::ControlReferenceMismatch)
+        );
+    }
+
+    #[test]
+    fn vector_42_stored_equation_tamper_fails_reconstruction() {
+        let mut transaction = resolved_vector(Totality::ProvenTotal);
+        let prepared = transaction.prepared.inventory.traversals[0].clone();
+        let equation = ResolvedControlEquationId::new(0);
+        let ResolvedControlEquation::VectorMap(vector) =
+            transaction.arena.equations[equation].body.as_mut().unwrap()
+        else {
+            panic!("expected vector")
+        };
+        vector.callback_cardinality = CallbackCardinality::AtMostOnce;
+        assert_eq!(
+            transaction.validate_vector_reconstruction(
+                &prepared,
+                equation,
+                ResolvedTraversalCallbackBindingId::new(0)
+            ),
+            Err(ControlResolutionError::VectorReconstructionMismatch)
+        );
+    }
+
+    #[test]
+    fn vector_43_callback_cycle_remains_finite_symbolic_authority() {
+        let transaction = begin(prepared_from(
+            super::super::tests::materialized_internal_closed_vector_traversal_program(),
+        ))
+        .resolve_vector_maps(&provider(Totality::GeneralRecursive), None)
+        .unwrap();
+        assert_eq!(
+            only_vector_body(&transaction).recurrence,
+            ControlRecurrenceKind::FiniteCarrierTraversal
+        );
+        let ResolvedTraversalCallbackDisposition::Closed(arms) =
+            &only_binding(&transaction).disposition
+        else {
+            panic!("expected closed")
+        };
+        assert!(matches!(
+            arms[0].target,
+            ResolvedTraversalSymbolicTarget::RecursiveMember { .. }
+        ));
+    }
+
+    #[test]
+    fn vector_44_candidate_and_scc_authority_is_only_consumed() {
+        let source = include_str!("effect_control.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!source.contains("CanonicalSccOperationalAuthorityV2::build"));
+        assert!(!source.contains("CallableMaterialization::run"));
+    }
+
+    #[test]
+    fn vector_45_complete_callback_and_filled_equation_can_be_complete() {
+        assert_eq!(
+            only_vector_projection(&resolved_vector(Totality::ProvenTotal)).completeness,
+            DefinitionOperationalSummaryCompleteness::Complete
+        );
+    }
+
+    #[test]
+    fn vector_46_unfilled_equation_retains_control_requirement() {
+        let mut transaction = begin(prepared_closed(PrimitiveId::VectorMap));
+        let completeness = transaction
+            .paired_option_completeness(
+                ResolvedControlEquationId::new(0),
+                DefinitionOperationalSummaryCompleteness::Complete,
+                false,
+            )
+            .unwrap();
+        assert!(matches!(
+            completeness,
+            DefinitionOperationalSummaryCompleteness::EquationDependent { .. }
+        ));
+    }
+
+    #[test]
+    fn vector_47_recursive_callback_retains_callable_member_requirement() {
+        let requirement = OperationalEquationRequirement::CallableMember {
+            scc_identity: b"recursive".to_vec().into(),
+            member: 0,
+        };
+        let behavior = CallbackBehavior {
+            summary: summary(Totality::GeneralRecursive),
+            completeness: DefinitionOperationalSummaryCompleteness::EquationDependent {
+                required_equations: [requirement.clone()].into(),
+                contains_conservative_unknown: false,
+            },
+        };
+        let transaction = begin(prepared_closed(PrimitiveId::VectorMap))
+            .resolve_vector_maps(
+                &TestBehaviorProvider {
+                    by_ordinal: vec![behavior],
+                },
+                None,
+            )
+            .unwrap();
+        let DefinitionOperationalSummaryCompleteness::EquationDependent {
+            required_equations, ..
+        } = &only_vector_projection(&transaction).completeness
+        else {
+            panic!("expected requirement")
+        };
+        assert_eq!(required_equations.as_ref(), [requirement]);
+    }
+
+    #[test]
+    fn vector_48_mixed_callable_and_control_requirements_survive() {
+        let prepared = prepared_closed(PrimitiveId::VectorMap);
+        let occurrence = prepared.inventory.traversals[0]
+            .occurrence
+            .occurrence
+            .clone();
+        let requirements = [
+            OperationalEquationRequirement::CallableMember {
+                scc_identity: b"recursive".to_vec().into(),
+                member: 0,
+            },
+            OperationalEquationRequirement::Control {
+                occurrence,
+                equation: ResolvedControlEquationId::new(0),
+            },
+        ];
+        let behavior = CallbackBehavior {
+            summary: summary(Totality::GeneralRecursive),
+            completeness: DefinitionOperationalSummaryCompleteness::EquationDependent {
+                required_equations: requirements.clone().into(),
+                contains_conservative_unknown: false,
+            },
+        };
+        let transaction = begin(prepared)
+            .resolve_vector_maps(
+                &TestBehaviorProvider {
+                    by_ordinal: vec![behavior],
+                },
+                None,
+            )
+            .unwrap();
+        let DefinitionOperationalSummaryCompleteness::EquationDependent {
+            required_equations, ..
+        } = &only_vector_projection(&transaction).completeness
+        else {
+            panic!("expected requirements")
+        };
+        assert_eq!(required_equations.len(), 2);
+    }
+
+    #[test]
+    fn vector_49_acyclic_wrapper_preserves_nested_requirements() {
+        let mut transaction = begin(prepared_closed(PrimitiveId::VectorMap));
+        let requirement = OperationalEquationRequirement::CallableMember {
+            scc_identity: b"wrapped".to_vec().into(),
+            member: 2,
+        };
+        let completeness = transaction
+            .join_completeness(vec![
+                DefinitionOperationalSummaryCompleteness::EquationDependent {
+                    required_equations: [requirement.clone()].into(),
+                    contains_conservative_unknown: false,
+                },
+            ])
+            .unwrap();
+        let DefinitionOperationalSummaryCompleteness::EquationDependent {
+            required_equations, ..
+        } = completeness
+        else {
+            panic!("expected requirements")
+        };
+        assert_eq!(required_equations.as_ref(), [requirement]);
+    }
+
+    #[test]
+    fn vector_50_maximal_unknown_remains_conservative() {
+        let transaction = begin(prepared_open_vector(None))
+            .resolve_vector_maps(&provider(Totality::ProvenTotal), None)
+            .unwrap();
+        assert_eq!(
+            only_vector_projection(&transaction).completeness,
+            DefinitionOperationalSummaryCompleteness::ConservativeUnknown
+        );
+    }
+
+    #[test]
+    fn vector_51_duplicate_requirements_are_rejected() {
+        let transaction = begin(prepared_closed(PrimitiveId::VectorMap));
+        let requirement = OperationalEquationRequirement::CallableMember {
+            scc_identity: b"duplicate".to_vec().into(),
+            member: 0,
+        };
+        let duplicate = DefinitionOperationalSummaryCompleteness::EquationDependent {
+            required_equations: [requirement.clone(), requirement].into(),
+            contains_conservative_unknown: false,
+        };
+        assert_eq!(
+            transaction.validate_completeness(&duplicate),
+            Err(ControlResolutionError::NonCanonicalEquationRequirements)
+        );
+    }
+
+    #[test]
+    fn vector_52_allocation_failure_plus_unknown_is_known_plus_unknown() {
+        let transaction = begin(prepared_open_vector(None))
+            .resolve_vector_maps(&provider(Totality::ProvenTotal), None)
+            .unwrap();
+        assert_eq!(
+            only_vector_projection(&transaction).may_failure,
+            ResolvedVectorMayFailureAuthority {
+                known_cases: [RecoverableFailureIdentity::AllocationFailure].into(),
+                contains_unknown: true,
+            }
+        );
+    }
+
+    #[test]
+    fn vector_may_failure_tamper_is_rejected_by_independent_reconstruction() {
+        let mut transaction = resolved_vector(Totality::ProvenTotal);
+        let equation = ResolvedControlEquationId::new(0);
+        let Some(ResolvedControlProjection::VectorMap(projection)) =
+            transaction.arena.projections.get_mut(&equation)
+        else {
+            panic!("expected vector projection")
+        };
+        projection.may_failure.contains_unknown = true;
+        assert_eq!(
+            transaction.validate_private_complete(),
+            Err(ControlResolutionError::VectorMayFailureMismatch)
+        );
+    }
+
+    #[test]
+    fn vector_53_each_b_specific_budget_is_exact() {
+        let measured = resolved_vector(Totality::ProvenTotal).meter.usage;
+        let resources = [
+            (
+                ControlResolutionResource::VectorEquations,
+                measured.vector_equations,
+            ),
+            (
+                ControlResolutionResource::FiniteRecurrenceReferences,
+                measured.finite_recurrence_references,
+            ),
+            (
+                ControlResolutionResource::CallbackOutcomeEdges,
+                measured.callback_outcome_edges,
+            ),
+            (
+                ControlResolutionResource::IntrinsicAtomValidation,
+                measured.intrinsic_atom_validation,
+            ),
+            (
+                ControlResolutionResource::VectorProjectionWork,
+                measured.vector_projection_work,
+            ),
+            (
+                ControlResolutionResource::MayFailureQueryWork,
+                measured.may_failure_query_work,
+            ),
+            (
+                ControlResolutionResource::VectorReconstructionWork,
+                measured.vector_reconstruction_work,
+            ),
+            (
+                ControlResolutionResource::VectorAggregateWork,
+                measured.vector_aggregate_work,
+            ),
+        ];
+        for (resource, amount) in resources {
+            assert!(amount > 0);
+            let set_limit = |limits: &mut Ea3dControlResolutionLimits, value| match resource {
+                ControlResolutionResource::VectorEquations => limits.max_vector_equations = value,
+                ControlResolutionResource::FiniteRecurrenceReferences => {
+                    limits.max_finite_recurrence_references = value
+                }
+                ControlResolutionResource::CallbackOutcomeEdges => {
+                    limits.max_callback_outcome_edges = value
+                }
+                ControlResolutionResource::IntrinsicAtomValidation => {
+                    limits.max_intrinsic_atom_validation = value
+                }
+                ControlResolutionResource::VectorProjectionWork => {
+                    limits.max_vector_projection_work = value
+                }
+                ControlResolutionResource::MayFailureQueryWork => {
+                    limits.max_may_failure_query_work = value
+                }
+                ControlResolutionResource::VectorReconstructionWork => {
+                    limits.max_vector_reconstruction_work = value
+                }
+                ControlResolutionResource::VectorAggregateWork => {
+                    limits.max_vector_aggregate_work = value
+                }
+                _ => unreachable!(),
+            };
+            let mut exact = Ea3dControlResolutionLimits::default();
+            set_limit(&mut exact, amount);
+            assert!(
+                ControlResolutionTransaction::begin(
+                    prepared_closed(PrimitiveId::VectorMap),
+                    exact,
+                    None,
+                )
+                .unwrap()
+                .resolve_vector_maps(&provider(Totality::ProvenTotal), None)
+                .is_ok()
+            );
+            let mut below = Ea3dControlResolutionLimits::default();
+            set_limit(&mut below, amount - 1);
+            let error = ControlResolutionTransaction::begin(
+                prepared_closed(PrimitiveId::VectorMap),
+                below,
+                None,
+            )
+            .unwrap()
+            .resolve_vector_maps(&provider(Totality::ProvenTotal), None)
+            .unwrap_err();
+            assert!(matches!(
+                error,
+                ControlResolutionError::BudgetExceeded { resource: actual, .. }
+                    if actual == resource
+            ));
+        }
+    }
+
+    #[test]
+    fn vector_54_every_b_injected_failure_publishes_no_object() {
+        let stages = [
+            Ea3dAInjectedFailureStage::FirstVectorMapEquation,
+            Ea3dAInjectedFailureStage::VectorIntrinsicConsumption,
+            Ea3dAInjectedFailureStage::CallbackRecurrenceConstruction,
+            Ea3dAInjectedFailureStage::CausalOutcomeConstruction,
+            Ea3dAInjectedFailureStage::VectorProjection,
+            Ea3dAInjectedFailureStage::MayFailureGroundwork,
+            Ea3dAInjectedFailureStage::VectorReconstruction,
+            Ea3dAInjectedFailureStage::VectorPrivateFinalValidation,
+        ];
+        for stage in stages {
+            let result = begin(prepared_closed(PrimitiveId::VectorMap))
+                .resolve_vector_maps(&provider(Totality::ProvenTotal), Some(stage));
+            assert!(matches!(
+                result,
+                Err(ControlResolutionError::InjectedFailure(actual)) if actual == stage
+            ));
+        }
+    }
+
+    #[test]
+    fn vector_55_deep_finite_recurrence_drops_on_512k_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| drop(resolved_vector(Totality::ProvenTotal)))
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn vector_56_late_failure_cleans_up_on_512k_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let result = begin(prepared_shared_vector()).resolve_vector_maps(
+                    &provider(Totality::ProvenTotal),
+                    Some(Ea3dAInjectedFailureStage::VectorPrivateFinalValidation),
+                );
+                assert!(result.is_err());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn vector_57_no_ready_program_is_constructed() {
+        let source = include_str!("effect_control.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!source.contains("struct Ea3dReadyOperationalProgram"));
+    }
+
+    #[test]
+    fn vector_58_no_partial_b_ready_typestate_exists() {
+        let source = include_str!("effect_control.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!source.contains("struct Ea3dBReady"));
+    }
+
+    #[test]
+    fn vector_59_preparation_resolve_remains_unchanged() {
+        let source = include_str!("effect_preparation.rs");
+        assert!(source.contains("Ok(Ea3ResolutionOutcome::RequiresControlResolution(prepared))"));
+        assert!(!source.contains("effect_control::ControlResolutionTransaction"));
+    }
+
+    #[test]
+    fn vector_60_no_production_callback_provider_exists() {
+        let source = include_str!("effect_control.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert_eq!(
+            source
+                .matches("impl SealedCallbackBehaviorProvider")
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn vector_61_normal_collection_lowering_remains_unsupported() {
+        let lowering = include_str!("ssa_lowerer.rs");
+        assert!(!lowering.contains("PrimitiveId::VectorMap =>"));
+    }
+
+    #[test]
+    fn vector_62_no_physical_vector_authority_enters_control_equation() {
+        let source = include_str!("effect_control.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!source.contains("PhysicalComponent"));
+        assert!(!source.contains("VectorElementLayout"));
+        assert!(!source.contains("NativeVector"));
+    }
+
+    #[test]
+    fn vector_63_dynamic_dictionary_lifecycle_remains_fail_closed() {
+        let provider = TestBehaviorProvider {
+            by_ordinal: Vec::new(),
+        };
+        let error = begin(prepared_closed(PrimitiveId::VectorMap))
+            .resolve_vector_maps(&provider, None)
+            .unwrap_err();
+        assert_eq!(error, ControlResolutionError::CallbackBehaviorUnavailable);
     }
 }
