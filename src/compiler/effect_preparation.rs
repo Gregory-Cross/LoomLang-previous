@@ -30,6 +30,9 @@ use crate::pcg::primitive::PrimitiveId;
 use cranelift_entity::EntityRef;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "effect_control.rs"]
+mod effect_control;
+
 const PRIMITIVE_REGISTRY_DOMAIN: &[u8] = b"loom.effect-audit.ea1.primitive-registry.v1";
 const NODE_PROFILE_DOMAIN: &[u8] = b"loom.effect-audit.ea1.node-profile.v1";
 const SUMMARY_SCHEMA_DOMAIN: &[u8] = b"loom.effect-audit.operational-summary-schema.v1";
@@ -2960,7 +2963,7 @@ mod tests {
         source
     }
 
-    fn materialized_closed_traversal_program(
+    pub(super) fn materialized_closed_traversal_program(
         primitive: PrimitiveId,
     ) -> CallableMaterializedMonoCatProgram {
         let mut graph = MonoCatGraph::new();
@@ -3018,7 +3021,71 @@ mod tests {
             .unwrap()
     }
 
-    fn materialized_open_traversal_program(
+    pub(super) fn materialized_internal_closed_traversal_program()
+    -> CallableMaterializedMonoCatProgram {
+        let mut graph = MonoCatGraph::new();
+        let helper_argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let helper_root = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(1),
+                args: helper_argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let callback = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let traversal_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: callback,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::OptionMap,
+                arity: PrimitiveId::OptionMap.semantic_arity(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let owner_root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: traversal_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(helper_root);
+        graph.mark_as_root(owner_root);
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_fixture_definition(
+            &mut module,
+            "ea3d-a.traversal.internal-helper",
+            DefinitionKind::Closure,
+            helper_root,
+        );
+        let owner = add_fixture_definition(
+            &mut module,
+            "ea3d-a.traversal.internal-owner",
+            DefinitionKind::Function,
+            owner_root,
+        );
+        module.exports.extend([helper, owner]);
+        module.entry_point = Some(owner);
+        let (protocol, object) = declare_i64_protocol(&mut module, &[helper, owner]);
+        annotate_callable(&mut module, callback, protocol, object);
+        let _ = annotate_traversal(&mut module, traversal, protocol, object);
+        crate::compiler::callable_materialization::publish_pretyped_fixture_for_effect_audit(module)
+            .unwrap()
+    }
+
+    pub(super) fn materialized_open_traversal_program(
         primitive: PrimitiveId,
     ) -> CallableMaterializedMonoCatProgram {
         let mut graph = MonoCatGraph::new();
@@ -3062,7 +3129,7 @@ mod tests {
             .unwrap()
     }
 
-    fn materialized_shared_closed_traversal_program(
+    pub(super) fn materialized_shared_closed_traversal_program(
         primitive: PrimitiveId,
     ) -> CallableMaterializedMonoCatProgram {
         let mut graph = MonoCatGraph::new();
@@ -3127,7 +3194,8 @@ mod tests {
             .unwrap()
     }
 
-    fn materialized_traversal_and_iterate_program() -> CallableMaterializedMonoCatProgram {
+    pub(super) fn materialized_traversal_and_iterate_program() -> CallableMaterializedMonoCatProgram
+    {
         let mut graph = MonoCatGraph::new();
         let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
         let callback = graph.add_node(
@@ -3251,7 +3319,7 @@ mod tests {
         .unwrap()
     }
 
-    fn materialized_iterate_program(shared: bool) -> CallableMaterializedMonoCatProgram {
+    pub(super) fn materialized_iterate_program(shared: bool) -> CallableMaterializedMonoCatProgram {
         let mut graph = MonoCatGraph::new();
         let step = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
         let iterate = graph.add_node(
