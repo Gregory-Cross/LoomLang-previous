@@ -1,6 +1,6 @@
 # EffectAudit EA-3D: Traversal and Iterate Control Resolution
 
-Status: contract checkpoint; production implementation not started
+Status: implemented provisional authority; stopped before EA-3E and EA-4
 
 Starting authority: `loom-v0.3.2-ea3p` / `83f6152`
 
@@ -10,6 +10,13 @@ authority, and the single-finalized topology-bound operational-contract
 snapshot retained by EA-3P
 
 Output: one internal provisional `Ea3dReadyOperationalProgram`
+
+Implementation lineage:
+
+- EA-3D-A private OptionMap authority: `8ba662c`;
+- EA-3D-B private VectorMap authority: `08d28db`, conformed and tagged at
+  `6c8d546` / `loom-v0.3.2-ea3d-b`; and
+- EA-3D-C combined resolver and provisional ready authority: `1aad407`.
 
 This document is normative for EA-3D implementation. It does not amend the
 frozen EA-3P route-selection contract and does not authorize EA-3E, EA-4, or
@@ -936,5 +943,7 @@ pass, independent reconstruction rejects every required tamper, all resource
 limits are exact, the bounded-stack lifecycle succeeds, and the result remains
 unconsumable by later compiler phases.
 
-Until then `TARGET-PIPE-008` remains `PARTIAL_CURRENT_IMPLEMENTATION` and this
-document is contract authority only.
+The 93 crucibles and inherited EA-3P/EA-3C gates now pass for the provisional
+EA-3D boundary. `TARGET-PIPE-008` remains `PARTIAL_CURRENT_IMPLEMENTATION`
+because EA-3E endpoint refinement, EA-4 obligation discharge, and publication
+of `EffectAuditedMonoCatProgram` remain incomplete.
