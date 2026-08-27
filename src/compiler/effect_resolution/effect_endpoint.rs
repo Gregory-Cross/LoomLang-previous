@@ -13,6 +13,7 @@ const SEMANTIC_ATOM_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.semantic-atom";
 const CONCLUSION_KEY_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.conclusion-key";
 const SUPPORT_EDGE_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.support-edge";
 const SUPPORT_GRAPH_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.support-graph";
+const SOURCE_BINDING_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.source-binding";
 const IDENTITY_VERSION: u16 = 1;
 
 const FACT_ALGEBRA_SCHEMA: &[u8] = b"ea3e.fact-algebra.v1";
@@ -1404,6 +1405,678 @@ fn outcome_children(expression: &EndpointOutcomeExpr) -> Vec<EndpointOutcomeExpr
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ea3dRouteIdentity {
+    PassThrough,
+    ControlBearing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Ea3dSemanticSnapshot {
+    route: Ea3dRouteIdentity,
+    source_topology_bytes: Box<[u8]>,
+    source_definition_identities: Box<[Box<[u8]>]>,
+    source_node_count: usize,
+    structural_definitions: Box<
+        [(
+            crate::pcg::ids::DefId,
+            crate::compiler::effect_structure::OperationalOccurrenceExpr,
+        )],
+    >,
+    structural_occurrence_count: usize,
+    structural_maximum_depth: usize,
+    structural_path_ordinal_count: usize,
+    structural_construction_work: usize,
+    scc_records: Box<
+        [(
+            crate::compiler::effect_scc::OperationalSccId,
+            crate::compiler::effect_scc::CanonicalOperationalSccRecord,
+        )],
+    >,
+    scc_condensation_dependencies:
+        Box<[crate::compiler::effect_scc::CanonicalCondensationDependency]>,
+    scc_resolution_order: Box<[crate::compiler::effect_scc::OperationalSccId]>,
+    resolved_expressions: Box<
+        [(
+            super::ResolvedOperationalExprId,
+            super::ResolvedOperationalExprNode,
+        )],
+    >,
+    definition_summaries: Box<
+        [(
+            super::DefinitionOperationalSummaryId,
+            super::DefinitionOperationalSummary,
+        )],
+    >,
+    summaries_by_definition: Box<
+        [(
+            crate::pcg::ids::DefId,
+            Option<super::DefinitionOperationalSummaryId>,
+        )],
+    >,
+    protocol_bounds: Box<
+        [(
+            super::ProtocolOperationalBoundId,
+            super::ProtocolOperationalBound,
+        )],
+    >,
+    protocol_bounds_by_protocol: Box<
+        [(
+            crate::pcg::ids::CallableEntrySignatureId,
+            Option<super::ProtocolOperationalBoundId>,
+        )],
+    >,
+    equation_sets: Box<
+        [(
+            super::OperationalSccEquationSetId,
+            super::OperationalSccEquationSet,
+        )],
+    >,
+    equation_sets_by_scc: Box<
+        [(
+            crate::compiler::effect_scc::OperationalSccId,
+            Option<super::OperationalSccEquationSetId>,
+        )],
+    >,
+    internal_dependencies: Box<[super::InternalOperationalDependency]>,
+    external_dependencies: Box<[super::ExternalOperationalDependency]>,
+    protocol_dependencies: Box<[super::ProtocolOperationalDependency]>,
+    may_failure_by_definition: Box<
+        [(
+            crate::pcg::ids::DefId,
+            Option<super::DefinitionMayFailureIndex>,
+        )],
+    >,
+    pending_bound_checks: Box<[super::PendingOperationalBoundCheck]>,
+    pending_bound_obligations: Box<[super::PendingOperationalBoundObligation]>,
+    control_dependencies:
+        Box<[crate::compiler::effect_preparation::effect_control::CurrentControlManifest]>,
+    bounds_finalization_count: u8,
+    readiness_definition_summaries: usize,
+    readiness_control_equations: usize,
+    readiness_pending_obligations: usize,
+}
+
+#[derive(Clone, Debug)]
+struct EndpointSourceBinding {
+    identity: EndpointSourceAuthorityIdentity,
+    snapshot: Ea3dSemanticSnapshot,
+}
+
+impl EndpointSourceBinding {
+    fn capture(
+        source: &super::Ea3dReadyOperationalProgram,
+        meter: &mut EndpointBudgetMeter,
+    ) -> Result<Self, EndpointAnalysisError> {
+        validate_retained_ea3d(source, meter)?;
+        let snapshot = reconstruct_ea3d_snapshot(source, meter)?;
+        let identity = source_identity(&snapshot)?;
+        Ok(Self { identity, snapshot })
+    }
+
+    fn validate(
+        &self,
+        source: &super::Ea3dReadyOperationalProgram,
+        meter: &mut EndpointBudgetMeter,
+    ) -> Result<(), EndpointAnalysisError> {
+        validate_retained_ea3d(source, meter)?;
+        let reconstructed = reconstruct_ea3d_snapshot(source, meter)?;
+        let reconstructed_identity = source_identity(&reconstructed)?;
+        if !collision_checked_equal(
+            self.identity.fingerprint(),
+            self.identity.canonical_bytes(),
+            reconstructed_identity.fingerprint(),
+            reconstructed_identity.canonical_bytes(),
+        )? || self.snapshot != reconstructed
+        {
+            return Err(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch);
+        }
+        Ok(())
+    }
+}
+
+fn source_identity(
+    snapshot: &Ea3dSemanticSnapshot,
+) -> Result<EndpointSourceAuthorityIdentity, EndpointAnalysisError> {
+    let mut bytes = Vec::new();
+    put_bytes(&mut bytes, SOURCE_BINDING_DOMAIN)?;
+    bytes.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+    bytes.push(match snapshot.route {
+        Ea3dRouteIdentity::PassThrough => 0x01,
+        Ea3dRouteIdentity::ControlBearing => 0x02,
+    });
+    put_bytes(&mut bytes, &snapshot.source_topology_bytes)?;
+    put_len(&mut bytes, snapshot.source_definition_identities.len())?;
+    for identity in snapshot.source_definition_identities.iter() {
+        put_bytes(&mut bytes, identity)?;
+    }
+    put_len(&mut bytes, snapshot.resolved_expressions.len())?;
+    put_len(&mut bytes, snapshot.definition_summaries.len())?;
+    put_len(&mut bytes, snapshot.equation_sets.len())?;
+    put_len(&mut bytes, snapshot.control_dependencies.len())?;
+    put_len(&mut bytes, snapshot.pending_bound_obligations.len())?;
+    EndpointSourceAuthorityIdentity::from_payload(&bytes)
+}
+
+fn validate_retained_ea3d(
+    source: &super::Ea3dReadyOperationalProgram,
+    meter: &mut EndpointBudgetMeter,
+) -> Result<(), EndpointAnalysisError> {
+    meter.charge(EndpointResource::ExactProductionIdentityWork, 1)?;
+    match &source.authority {
+        super::Ea3dResolvedAuthority::PassThrough(ready) => {
+            if !source.is_pass_through() {
+                return Err(EndpointAnalysisError::Ea3dRouteMismatch);
+            }
+            ready
+                .prepared
+                .validate_control_freedom()
+                .map_err(|_| EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?;
+            ready
+                .prepared
+                .bounds()
+                .validate_source(ready.prepared.source())
+                .map_err(|_| EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?;
+            ready
+                .prepared
+                .scc()
+                .validate_against(ready.prepared.source())
+                .map_err(|_| EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?;
+        }
+        super::Ea3dResolvedAuthority::ControlBearing(ready) => {
+            if source.is_pass_through() {
+                return Err(EndpointAnalysisError::Ea3dRouteMismatch);
+            }
+            ready
+                .control
+                .bounds()
+                .validate_source(ready.control.source())
+                .map_err(|_| EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?;
+            ready
+                .control
+                .scc()
+                .validate_against(ready.control.source())
+                .map_err(|_| EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?;
+            for manifest in ready.resolved.control_dependencies.iter() {
+                meter.charge(EndpointResource::ExactProductionIdentityWork, 1)?;
+                if ready
+                    .control
+                    .current_control_manifest(manifest.equation())
+                    .as_ref()
+                    != Ok(manifest)
+                {
+                    return Err(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch);
+                }
+            }
+        }
+    }
+    let resolved = source.resolved();
+    if resolved.scc_authority.is_none()
+        || source.definition_summary_count() != resolved.summaries.len()
+        || source.control_equation_count() != resolved.control_dependencies.len()
+        || source.pending_obligation_count() != resolved.pending_operational_bound_obligations.len()
+        || source.control_dependency_count() != resolved.control_dependencies.len()
+    {
+        return Err(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch);
+    }
+    Ok(())
+}
+
+fn reconstruct_ea3d_snapshot(
+    source: &super::Ea3dReadyOperationalProgram,
+    meter: &mut EndpointBudgetMeter,
+) -> Result<Ea3dSemanticSnapshot, EndpointAnalysisError> {
+    let (route, materialized, structural, scc, bounds_finalization_count) = match &source.authority
+    {
+        super::Ea3dResolvedAuthority::PassThrough(ready) => (
+            Ea3dRouteIdentity::PassThrough,
+            ready.prepared.source(),
+            ready.prepared.structural(),
+            ready.prepared.scc(),
+            ready.prepared.bounds().finalization_count(),
+        ),
+        super::Ea3dResolvedAuthority::ControlBearing(ready) => (
+            Ea3dRouteIdentity::ControlBearing,
+            ready.control.source(),
+            ready.control.structural(),
+            ready.control.scc(),
+            ready.control.bounds().finalization_count(),
+        ),
+    };
+    let module = materialized.module();
+    let topology = materialized.callable_topology();
+    let mut definition_identities = Vec::with_capacity(module.definitions.len());
+    let mut structural_definitions = Vec::with_capacity(module.definitions.len());
+    for (definition, _) in module.definitions.iter() {
+        meter.charge(EndpointResource::ExactProductionIdentityWork, 1)?;
+        let identity = topology
+            .canonical_definition_identity(definition)
+            .ok_or(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?;
+        definition_identities.push(identity.canonical_bytes().into());
+        structural_definitions.push((
+            definition,
+            structural
+                .definition(definition)
+                .cloned()
+                .ok_or(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?,
+        ));
+    }
+    let resolved = source.resolved();
+    let resolved_scc = resolved
+        .scc_authority
+        .as_ref()
+        .ok_or(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?;
+    if resolved_scc.source_topology_bytes() != scc.source_topology_bytes()
+        || resolved_scc.records().len() != scc.records().len()
+        || resolved_scc
+            .records()
+            .iter()
+            .zip(scc.records().iter())
+            .any(|(left, right)| left != right)
+    {
+        return Err(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch);
+    }
+    let work = resolved
+        .arena
+        .len()
+        .checked_add(resolved.summaries.len())
+        .and_then(|value| value.checked_add(resolved.equation_sets.len()))
+        .and_then(|value| value.checked_add(resolved.internal_dependencies.len()))
+        .and_then(|value| value.checked_add(resolved.external_dependencies.len()))
+        .and_then(|value| value.checked_add(resolved.protocol_dependencies.len()))
+        .and_then(|value| value.checked_add(resolved.pending_operational_bound_checks.len()))
+        .and_then(|value| value.checked_add(resolved.pending_operational_bound_obligations.len()))
+        .and_then(|value| value.checked_add(resolved.control_dependencies.len()))
+        .ok_or(EndpointAnalysisError::BudgetArithmeticOverflow(
+            EndpointResource::ExactProductionIdentityWork,
+        ))?;
+    meter.charge(EndpointResource::ExactProductionIdentityWork, work)?;
+    Ok(Ea3dSemanticSnapshot {
+        route,
+        source_topology_bytes: topology.canonical_bytes().into(),
+        source_definition_identities: definition_identities.into_boxed_slice(),
+        source_node_count: module.graph.nodes.len(),
+        structural_definitions: structural_definitions.into_boxed_slice(),
+        structural_occurrence_count: structural.occurrence_count(),
+        structural_maximum_depth: structural.maximum_depth(),
+        structural_path_ordinal_count: structural.path_ordinal_count(),
+        structural_construction_work: structural.construction_work(),
+        scc_records: scc
+            .records()
+            .iter()
+            .map(|(id, value)| (id, value.clone()))
+            .collect(),
+        scc_condensation_dependencies: scc.condensation_dependencies().into(),
+        scc_resolution_order: scc.sink_first_resolution_order().into(),
+        resolved_expressions: resolved
+            .arena
+            .iter()
+            .map(|(id, value)| (id, value.clone()))
+            .collect(),
+        definition_summaries: resolved
+            .summaries
+            .iter()
+            .map(|(id, value)| (id, value.clone()))
+            .collect(),
+        summaries_by_definition: resolved
+            .by_definition
+            .iter()
+            .map(|(id, value)| (id, *value))
+            .collect(),
+        protocol_bounds: resolved
+            .bounds
+            .records
+            .iter()
+            .map(|(id, value)| (id, value.clone()))
+            .collect(),
+        protocol_bounds_by_protocol: resolved
+            .bounds
+            .by_protocol
+            .iter()
+            .map(|(id, value)| (id, *value))
+            .collect(),
+        equation_sets: resolved
+            .equation_sets
+            .iter()
+            .map(|(id, value)| (id, value.clone()))
+            .collect(),
+        equation_sets_by_scc: resolved
+            .equation_set_by_scc
+            .iter()
+            .map(|(id, value)| (id, *value))
+            .collect(),
+        internal_dependencies: resolved.internal_dependencies.clone(),
+        external_dependencies: resolved.external_dependencies.clone(),
+        protocol_dependencies: resolved.protocol_dependencies.clone(),
+        may_failure_by_definition: resolved
+            .definition_may_failure_indexes
+            .iter()
+            .map(|(id, value)| (id, value.clone()))
+            .collect(),
+        pending_bound_checks: resolved.pending_operational_bound_checks.clone(),
+        pending_bound_obligations: resolved.pending_operational_bound_obligations.clone(),
+        control_dependencies: resolved.control_dependencies.clone(),
+        bounds_finalization_count,
+        readiness_definition_summaries: source.definition_summary_count(),
+        readiness_control_equations: source.control_equation_count(),
+        readiness_pending_obligations: source.pending_obligation_count(),
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ProductionEndpointCoordinateKind {
+    Definition,
+    ResolvedExpression,
+    ControlEquation,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ConservativeEndpointCoordinate {
+    kind: ProductionEndpointCoordinateKind,
+    current_artifact_ordinal: usize,
+    stable: StableEndpointCoordinate,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EndpointFactRecord {
+    coordinate: ConservativeEndpointCoordinate,
+    reachability: ReachabilityFact,
+    continuation: ContinuationFact,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EndpointFactTable {
+    records: Box<[EndpointFactRecord]>,
+}
+
+impl EndpointFactTable {
+    fn conservative(
+        coordinates: &[ConservativeEndpointCoordinate],
+        meter: &mut EndpointBudgetMeter,
+    ) -> Result<Self, EndpointAnalysisError> {
+        meter.charge(EndpointResource::ReachabilityRecords, coordinates.len())?;
+        meter.charge(EndpointResource::ContinuationRecords, coordinates.len())?;
+        let records = coordinates
+            .iter()
+            .cloned()
+            .map(|coordinate| EndpointFactRecord {
+                coordinate,
+                reachability: ReachabilityFact::Unknown,
+                continuation: ContinuationFact::Unknown,
+            })
+            .collect::<Vec<_>>();
+        let table = Self {
+            records: records.into_boxed_slice(),
+        };
+        table.validate(coordinates)?;
+        Ok(table)
+    }
+
+    fn validate(
+        &self,
+        coordinates: &[ConservativeEndpointCoordinate],
+    ) -> Result<(), EndpointAnalysisError> {
+        if self.records.len() != coordinates.len()
+            || self
+                .records
+                .iter()
+                .zip(coordinates)
+                .any(|(record, expected)| {
+                    record.coordinate != *expected
+                        || record.reachability != ReachabilityFact::Unknown
+                        || record.continuation != ContinuationFact::Unknown
+                })
+        {
+            return Err(EndpointAnalysisError::ConservativeFactReconstructionMismatch);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EndpointOutcomeRoot {
+    coordinate: ConservativeEndpointCoordinate,
+    expression: EndpointOutcomeExprId,
+}
+
+fn conservative_outcomes(
+    coordinates: &[ConservativeEndpointCoordinate],
+    meter: &mut EndpointBudgetMeter,
+) -> Result<(EndpointOutcomeArena, Box<[EndpointOutcomeRoot]>), EndpointAnalysisError> {
+    let mut arena = EndpointOutcomeArena::default();
+    let mut roots = Vec::with_capacity(coordinates.len());
+    for coordinate in coordinates.iter().cloned() {
+        let expression = arena.push(EndpointOutcomeExpr::Unknown, meter)?;
+        roots.push(EndpointOutcomeRoot {
+            coordinate,
+            expression,
+        });
+    }
+    arena.validate(None, meter)?;
+    Ok((arena, roots.into_boxed_slice()))
+}
+
+fn production_coordinates(
+    binding: &EndpointSourceBinding,
+) -> Result<Box<[ConservativeEndpointCoordinate]>, EndpointAnalysisError> {
+    let mut coordinates = Vec::new();
+    for ordinal in 0..binding.snapshot.source_definition_identities.len() {
+        coordinates.push(production_coordinate(
+            binding,
+            ProductionEndpointCoordinateKind::Definition,
+            ordinal,
+        )?);
+    }
+    for ordinal in 0..binding.snapshot.resolved_expressions.len() {
+        coordinates.push(production_coordinate(
+            binding,
+            ProductionEndpointCoordinateKind::ResolvedExpression,
+            ordinal,
+        )?);
+    }
+    for ordinal in 0..binding.snapshot.control_dependencies.len() {
+        coordinates.push(production_coordinate(
+            binding,
+            ProductionEndpointCoordinateKind::ControlEquation,
+            ordinal,
+        )?);
+    }
+    Ok(coordinates.into_boxed_slice())
+}
+
+fn production_coordinate(
+    binding: &EndpointSourceBinding,
+    kind: ProductionEndpointCoordinateKind,
+    ordinal: usize,
+) -> Result<ConservativeEndpointCoordinate, EndpointAnalysisError> {
+    let mut bytes = Vec::new();
+    put_bytes(&mut bytes, binding.identity.canonical_bytes())?;
+    bytes.push(match kind {
+        ProductionEndpointCoordinateKind::Definition => 0x01,
+        ProductionEndpointCoordinateKind::ResolvedExpression => 0x02,
+        ProductionEndpointCoordinateKind::ControlEquation => 0x03,
+    });
+    put_len(&mut bytes, ordinal)?;
+    Ok(ConservativeEndpointCoordinate {
+        kind,
+        current_artifact_ordinal: ordinal,
+        stable: StableEndpointCoordinate::from_payload(&bytes)?,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EndpointRefinementFailureStage {
+    SourceValidation,
+    ProfileSealing,
+    WitnessCollection,
+    FactInitialization,
+    SupportConstruction,
+    ProofExtraction,
+    ProofInterning,
+    GlobalMinimization,
+    ProofValidation,
+    OutcomeConstruction,
+    ExactIdentityValidation,
+    FinalValidation,
+}
+
+#[derive(Debug)]
+struct EndpointRefinementTransaction {
+    source: super::Ea3dReadyOperationalProgram,
+    source_binding: EndpointSourceBinding,
+    profile: EndpointSemanticsProfileIdentity,
+    witnesses: EndpointWitnessRegistry,
+    coordinates: Box<[ConservativeEndpointCoordinate]>,
+    facts: EndpointFactTable,
+    support: EndpointSupportHypergraph,
+    proof: Option<EndpointProofArena>,
+    outcomes: EndpointOutcomeArena,
+    outcome_roots: Box<[EndpointOutcomeRoot]>,
+    pruned_regions: usize,
+    inapplicable_uses: usize,
+    meter: EndpointBudgetMeter,
+}
+
+impl EndpointRefinementTransaction {
+    fn production(
+        source: super::Ea3dReadyOperationalProgram,
+        budgets: EndpointAnalysisBudgets,
+    ) -> Result<Self, EndpointAnalysisError> {
+        Self::production_internal(source, budgets, None)
+    }
+
+    #[cfg(test)]
+    fn production_with_injected_failure(
+        source: super::Ea3dReadyOperationalProgram,
+        budgets: EndpointAnalysisBudgets,
+        failure: EndpointRefinementFailureStage,
+    ) -> Result<Self, EndpointAnalysisError> {
+        Self::production_internal(source, budgets, Some(failure))
+    }
+
+    fn production_internal(
+        source: super::Ea3dReadyOperationalProgram,
+        budgets: EndpointAnalysisBudgets,
+        injected: Option<EndpointRefinementFailureStage>,
+    ) -> Result<Self, EndpointAnalysisError> {
+        let mut meter = EndpointBudgetMeter::new(budgets);
+        let source_binding = EndpointSourceBinding::capture(&source, &mut meter)?;
+        fail_after(injected, EndpointRefinementFailureStage::SourceValidation)?;
+        let profile = EndpointSemanticsProfileIdentity::production_v1(&mut meter)?;
+        fail_after(injected, EndpointRefinementFailureStage::ProfileSealing)?;
+        let witnesses =
+            EndpointWitnessRegistry::production(profile.clone(), source_binding.identity.clone())?;
+        witnesses.validate()?;
+        meter.charge(EndpointResource::SourceWitnesses, witnesses.len())?;
+        fail_after(injected, EndpointRefinementFailureStage::WitnessCollection)?;
+        let coordinates = production_coordinates(&source_binding)?;
+        meter.charge(EndpointResource::ConclusionKeys, 0)?;
+        let facts = EndpointFactTable::conservative(&coordinates, &mut meter)?;
+        fail_after(injected, EndpointRefinementFailureStage::FactInitialization)?;
+        let support = EndpointSupportHypergraph::seal(
+            &profile,
+            &source_binding.identity,
+            &witnesses,
+            Vec::new(),
+            &mut meter,
+        )?;
+        fail_after(
+            injected,
+            EndpointRefinementFailureStage::SupportConstruction,
+        )?;
+
+        // Production V1 has no accepted witness producer and therefore takes
+        // this explicit zero-root path. These boundaries remain injectable so
+        // transaction cleanup is checked without executing fixture proof search.
+        if witnesses.len() != 0 || !support.edges.is_empty() {
+            return Err(EndpointAnalysisError::ProductionPositiveAuthority);
+        }
+        fail_after(injected, EndpointRefinementFailureStage::ProofExtraction)?;
+        let proof = None;
+        fail_after(injected, EndpointRefinementFailureStage::ProofInterning)?;
+        fail_after(injected, EndpointRefinementFailureStage::GlobalMinimization)?;
+        fail_after(injected, EndpointRefinementFailureStage::ProofValidation)?;
+
+        let (outcomes, outcome_roots) = conservative_outcomes(&coordinates, &mut meter)?;
+        fail_after(
+            injected,
+            EndpointRefinementFailureStage::OutcomeConstruction,
+        )?;
+        source_binding.validate(&source, &mut meter)?;
+        fail_after(
+            injected,
+            EndpointRefinementFailureStage::ExactIdentityValidation,
+        )?;
+        let transaction = Self {
+            source,
+            source_binding,
+            profile,
+            witnesses,
+            coordinates,
+            facts,
+            support,
+            proof,
+            outcomes,
+            outcome_roots,
+            pruned_regions: 0,
+            inapplicable_uses: 0,
+            meter,
+        };
+        transaction.validate_private()?;
+        fail_after(injected, EndpointRefinementFailureStage::FinalValidation)?;
+        Ok(transaction)
+    }
+
+    fn validate_private(&self) -> Result<(), EndpointAnalysisError> {
+        self.profile.validate_production()?;
+        self.witnesses.validate()?;
+        self.support.validate(
+            &self.profile,
+            &self.source_binding.identity,
+            &self.witnesses,
+        )?;
+        self.facts.validate(&self.coordinates)?;
+        self.outcomes.validate(
+            self.proof.as_ref(),
+            &mut EndpointBudgetMeter::new(EndpointAnalysisBudgets::default()),
+        )?;
+        self.source_binding.validate(
+            &self.source,
+            &mut EndpointBudgetMeter::new(EndpointAnalysisBudgets::default()),
+        )?;
+        if !self.support.edges.is_empty()
+            || self.proof.is_some()
+            || self.witnesses.len() != 0
+            || self.pruned_regions != 0
+            || self.inapplicable_uses != 0
+            || self.outcome_roots.len() != self.coordinates.len()
+            || self
+                .outcome_roots
+                .iter()
+                .zip(self.coordinates.iter())
+                .any(|(root, coordinate)| {
+                    root.coordinate != *coordinate
+                        || self.outcomes.records.get(root.expression)
+                            != Some(&EndpointOutcomeExpr::Unknown)
+                })
+        {
+            return Err(EndpointAnalysisError::ProductionPositiveAuthority);
+        }
+        Ok(())
+    }
+}
+
+fn fail_after(
+    injected: Option<EndpointRefinementFailureStage>,
+    stage: EndpointRefinementFailureStage,
+) -> Result<(), EndpointAnalysisError> {
+    if injected == Some(stage) {
+        Err(EndpointAnalysisError::InjectedFailure(stage))
+    } else {
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum EndpointResource {
     ProfileCanonicalBytes,
@@ -1640,6 +2313,16 @@ enum EndpointAnalysisError {
     MissingPredecessor,
     #[error("private Unresolved endpoint fact reached final validation")]
     UnresolvedFactAtValidation,
+    #[error("EA-3D route identity disagrees with its readiness witness")]
+    Ea3dRouteMismatch,
+    #[error("exact retained EA-3D semantic authority failed reconstruction")]
+    Ea3dSemanticReconstructionMismatch,
+    #[error("production endpoint analysis attempted to publish positive authority")]
+    ProductionPositiveAuthority,
+    #[error("conservative endpoint facts failed independent reconstruction")]
+    ConservativeFactReconstructionMismatch,
+    #[error("EA-3E-A failure injected after {0:?}")]
+    InjectedFailure(EndpointRefinementFailureStage),
     #[error("EA-3E {resource:?} exceeded budget {budget} at charge {attempted}")]
     BudgetExceeded {
         resource: EndpointResource,
@@ -1718,7 +2401,25 @@ fn collision_checked_equal(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compiler::callable_materialization::publish_pretyped_fixture_for_effect_audit;
+    use crate::compiler::effect_audit::OperationalSummary;
+    use crate::pcg::primitive::PrimitiveId;
     use cranelift_entity::EntityRef;
+
+    fn production_ready() -> super::super::Ea3dReadyOperationalProgram {
+        super::super::recursive_tests::resolve_ea3d_fixture(
+            super::super::recursive_tests::materialized_ea3d_identity_program(),
+        )
+        .unwrap()
+    }
+
+    fn production_transaction() -> EndpointRefinementTransaction {
+        EndpointRefinementTransaction::production(
+            production_ready(),
+            EndpointAnalysisBudgets::default(),
+        )
+        .unwrap()
+    }
 
     fn meter() -> EndpointBudgetMeter {
         EndpointBudgetMeter::new(EndpointAnalysisBudgets::default())
@@ -2743,4 +3444,504 @@ mod tests {
             .unwrap();
         thread.join().unwrap();
     }
+
+    #[test]
+    fn ea3e_a_047_production_direct_call_path_is_exactly_witness_free() {
+        let transaction = production_transaction();
+        assert_eq!(transaction.witnesses.len(), 0);
+        assert!(transaction.support.edges.is_empty());
+        assert!(transaction.proof.is_none());
+        transaction.validate_private().unwrap();
+    }
+
+    #[test]
+    fn ea3e_a_048_production_profile_is_retained_exactly() {
+        let transaction = production_transaction();
+        transaction.profile.validate_production().unwrap();
+        assert_eq!(transaction.profile.kind, EndpointProfileKind::ProductionV1);
+        assert_eq!(transaction.witnesses.profile, transaction.profile);
+    }
+
+    #[test]
+    fn ea3e_a_049_source_binding_reconstructs_complete_ea3d_content() {
+        let transaction = production_transaction();
+        transaction
+            .source_binding
+            .validate(&transaction.source, &mut meter())
+            .unwrap();
+        assert_eq!(
+            transaction
+                .source_binding
+                .snapshot
+                .readiness_definition_summaries,
+            transaction.source.definition_summary_count()
+        );
+    }
+
+    #[test]
+    fn ea3e_a_050_current_artifact_coordinates_are_deterministic_and_scoped() {
+        let left = production_transaction();
+        let right = production_transaction();
+        assert_eq!(left.coordinates, right.coordinates);
+        assert!(left.coordinates.windows(2).all(|pair| pair[0] != pair[1]));
+    }
+
+    #[test]
+    fn ea3e_a_051_production_reachability_and_continuation_are_conservative() {
+        let transaction = production_transaction();
+        assert!(transaction.facts.records.iter().all(|record| {
+            record.reachability == ReachabilityFact::Unknown
+                && record.continuation == ContinuationFact::Unknown
+        }));
+    }
+
+    #[test]
+    fn ea3e_a_052_production_endpoint_outcomes_are_conservative() {
+        let transaction = production_transaction();
+        assert!(transaction.outcome_roots.iter().all(|root| {
+            transaction.outcomes.records.get(root.expression) == Some(&EndpointOutcomeExpr::Unknown)
+        }));
+    }
+
+    #[test]
+    fn ea3e_a_053_production_support_graph_has_zero_positive_roots() {
+        let transaction = production_transaction();
+        assert_eq!(transaction.support.edges.len(), 0);
+        assert_eq!(
+            transaction.meter.usage(EndpointResource::SupportHyperedges),
+            0
+        );
+    }
+
+    #[test]
+    fn ea3e_a_054_production_proof_count_is_exactly_zero() {
+        let transaction = production_transaction();
+        assert!(transaction.proof.is_none());
+        assert_eq!(transaction.meter.usage(EndpointResource::ProofNodes), 0);
+        assert_eq!(
+            transaction
+                .meter
+                .usage(EndpointResource::GlobalMinimizationCombinations),
+            0
+        );
+    }
+
+    #[test]
+    fn ea3e_a_055_production_pruning_and_inapplicability_are_zero() {
+        let transaction = production_transaction();
+        assert_eq!(transaction.pruned_regions, 0);
+        assert_eq!(transaction.inapplicable_uses, 0);
+    }
+
+    #[test]
+    fn ea3e_a_056_tampered_source_snapshot_fails_closed() {
+        let mut transaction = production_transaction();
+        transaction.source_binding.snapshot.source_node_count += 1;
+        assert_eq!(
+            transaction.validate_private(),
+            Err(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)
+        );
+    }
+
+    #[test]
+    fn ea3e_a_057_tampered_conservative_fact_fails_closed() {
+        let mut transaction = production_transaction();
+        transaction.facts.records[0].reachability = ReachabilityFact::MayExecute;
+        assert_eq!(
+            transaction.validate_private(),
+            Err(EndpointAnalysisError::ConservativeFactReconstructionMismatch)
+        );
+    }
+
+    #[test]
+    fn ea3e_a_058_tampered_outcome_root_fails_closed() {
+        let mut transaction = production_transaction();
+        transaction.outcomes.records[transaction.outcome_roots[0].expression] =
+            EndpointOutcomeExpr::Empty;
+        assert_eq!(
+            transaction.validate_private(),
+            Err(EndpointAnalysisError::ProductionPositiveAuthority)
+        );
+    }
+
+    #[test]
+    fn ea3e_a_059_control_free_route_identity_is_retained() {
+        let transaction = production_transaction();
+        assert_eq!(
+            transaction.source_binding.snapshot.route,
+            Ea3dRouteIdentity::PassThrough
+        );
+        assert!(transaction.source.is_pass_through());
+    }
+
+    #[test]
+    fn ea3e_a_060_recursive_callable_equation_is_exactly_retained() {
+        let (module, _) = super::super::recursive_tests::self_recursive(None, false, 0);
+        let source = publish_pretyped_fixture_for_effect_audit(module).unwrap();
+        let ready = super::super::recursive_tests::resolve_ea3d_fixture(source).unwrap();
+        let transaction =
+            EndpointRefinementTransaction::production(ready, EndpointAnalysisBudgets::default())
+                .unwrap();
+        assert!(!transaction.source_binding.snapshot.equation_sets.is_empty());
+        transaction.validate_private().unwrap();
+    }
+
+    fn control_transaction(primitive: PrimitiveId) -> EndpointRefinementTransaction {
+        let source = super::super::recursive_tests::materialized_ea3d_traversal_program(primitive);
+        let ready = super::super::recursive_tests::resolve_ea3d_fixture(source).unwrap();
+        EndpointRefinementTransaction::production(ready, EndpointAnalysisBudgets::default())
+            .unwrap()
+    }
+
+    #[test]
+    fn ea3e_a_061_option_map_control_authority_is_exactly_retained() {
+        let transaction = control_transaction(PrimitiveId::OptionMap);
+        assert_eq!(
+            transaction.source_binding.snapshot.route,
+            Ea3dRouteIdentity::ControlBearing
+        );
+        assert_eq!(transaction.source.control_equation_count(), 1);
+        transaction.validate_private().unwrap();
+    }
+
+    #[test]
+    fn ea3e_a_062_vector_map_control_authority_is_exactly_retained() {
+        let transaction = control_transaction(PrimitiveId::VectorMap);
+        assert_eq!(transaction.source.control_equation_count(), 1);
+        assert_eq!(
+            transaction
+                .source_binding
+                .snapshot
+                .control_dependencies
+                .len(),
+            1
+        );
+        transaction.validate_private().unwrap();
+    }
+
+    #[test]
+    fn ea3e_a_063_iterate_control_authority_is_exactly_retained() {
+        let source = super::super::recursive_tests::materialized_ea3d_iterate_program(false);
+        let ready = super::super::recursive_tests::resolve_ea3d_fixture(source).unwrap();
+        let transaction =
+            EndpointRefinementTransaction::production(ready, EndpointAnalysisBudgets::default())
+                .unwrap();
+        assert_eq!(transaction.source.control_equation_count(), 1);
+        transaction.validate_private().unwrap();
+    }
+
+    fn open_transaction(explicit: bool) -> EndpointRefinementTransaction {
+        let (source, protocol, _) =
+            super::super::recursive_tests::materialized_ea3d_open_traversal_program(
+                PrimitiveId::VectorMap,
+            );
+        let bound = explicit.then(OperationalSummary::total_and_observation_free);
+        let outcome = super::super::recursive_tests::prepare_ea3d_outcome_with_bound(
+            source,
+            protocol,
+            bound.as_ref(),
+        );
+        let ready = super::super::resolve_ea3d_outcome(outcome).unwrap();
+        EndpointRefinementTransaction::production(ready, EndpointAnalysisBudgets::default())
+            .unwrap()
+    }
+
+    #[test]
+    fn ea3e_a_064_open_explicit_obligation_is_unchanged_and_applicable() {
+        let transaction = open_transaction(true);
+        assert_eq!(transaction.source.pending_obligation_count(), 1);
+        assert!(matches!(
+            transaction
+                .source_binding
+                .snapshot
+                .pending_bound_obligations
+                .as_ref(),
+            [super::super::PendingOperationalBoundObligation::OpenProtocolProvenance { .. }]
+        ));
+        assert_eq!(transaction.inapplicable_uses, 0);
+    }
+
+    #[test]
+    fn ea3e_a_065_maximal_unknown_retains_no_fabricated_obligation() {
+        let transaction = open_transaction(false);
+        assert_eq!(transaction.source.pending_obligation_count(), 0);
+        assert!(
+            transaction
+                .source_binding
+                .snapshot
+                .pending_bound_obligations
+                .is_empty()
+        );
+        assert!(transaction.proof.is_none());
+    }
+
+    #[test]
+    fn ea3e_a_066_known_candidate_conformance_is_unchanged_and_applicable() {
+        let (source, protocol) =
+            super::super::recursive_tests::materialized_ea3d_recursive_traversal_candidate_program(
+            );
+        let bound = OperationalSummary::total_and_observation_free();
+        let outcome = super::super::recursive_tests::prepare_ea3d_outcome_with_bound(
+            source,
+            protocol,
+            Some(&bound),
+        );
+        let ready = super::super::resolve_ea3d_outcome(outcome).unwrap();
+        let transaction =
+            EndpointRefinementTransaction::production(ready, EndpointAnalysisBudgets::default())
+                .unwrap();
+        assert!(matches!(
+            transaction
+                .source_binding
+                .snapshot
+                .pending_bound_obligations
+                .as_ref(),
+            [super::super::PendingOperationalBoundObligation::KnownCandidateConformance { .. }]
+        ));
+        assert_eq!(transaction.inapplicable_uses, 0);
+    }
+
+    #[test]
+    fn ea3e_a_067_control_manifests_reconstruct_against_live_control_authority() {
+        let transaction = control_transaction(PrimitiveId::VectorMap);
+        transaction
+            .source_binding
+            .validate(&transaction.source, &mut meter())
+            .unwrap();
+        assert_eq!(
+            transaction.source.control_dependency_count(),
+            transaction
+                .source_binding
+                .snapshot
+                .control_dependencies
+                .len()
+        );
+    }
+
+    #[test]
+    fn ea3e_a_068_all_existing_pending_obligations_remain_byte_for_byte_equal() {
+        let transaction = open_transaction(true);
+        assert_eq!(
+            transaction
+                .source_binding
+                .snapshot
+                .pending_bound_obligations
+                .as_ref(),
+            transaction
+                .source
+                .resolved()
+                .pending_operational_bound_obligations()
+        );
+    }
+
+    #[test]
+    fn ea3e_a_069_every_specific_budget_accepts_its_exact_limit() {
+        let defaults = EndpointAnalysisBudgets::default();
+        for resource in [
+            EndpointResource::ProfileCanonicalBytes,
+            EndpointResource::FixtureProducerRecords,
+            EndpointResource::SourceWitnesses,
+            EndpointResource::ConclusionKeys,
+            EndpointResource::SupportHyperedges,
+            EndpointResource::SupportPremiseEdges,
+            EndpointResource::SupportConstructionWork,
+            EndpointResource::SimpleProofExtractionWork,
+            EndpointResource::GlobalMinimizationCombinations,
+            EndpointResource::ProofNodes,
+            EndpointResource::ProofPremiseEdges,
+            EndpointResource::CanonicalProofBytes,
+            EndpointResource::ProofInterningWork,
+            EndpointResource::ProofReconstructionWork,
+            EndpointResource::ReachabilityRecords,
+            EndpointResource::ContinuationRecords,
+            EndpointResource::EndpointOutcomeRecords,
+            EndpointResource::ExactProductionIdentityWork,
+            EndpointResource::AggregateWork,
+        ] {
+            let mut meter = EndpointBudgetMeter::new(defaults);
+            meter.charge(resource, defaults.limit(resource)).unwrap();
+        }
+    }
+
+    #[test]
+    fn ea3e_a_070_every_specific_budget_fails_one_above_its_limit() {
+        let defaults = EndpointAnalysisBudgets::default();
+        for resource in [
+            EndpointResource::ProfileCanonicalBytes,
+            EndpointResource::FixtureProducerRecords,
+            EndpointResource::SourceWitnesses,
+            EndpointResource::ConclusionKeys,
+            EndpointResource::SupportHyperedges,
+            EndpointResource::SupportPremiseEdges,
+            EndpointResource::SupportConstructionWork,
+            EndpointResource::SimpleProofExtractionWork,
+            EndpointResource::GlobalMinimizationCombinations,
+            EndpointResource::ProofNodes,
+            EndpointResource::ProofPremiseEdges,
+            EndpointResource::CanonicalProofBytes,
+            EndpointResource::ProofInterningWork,
+            EndpointResource::ProofReconstructionWork,
+            EndpointResource::ReachabilityRecords,
+            EndpointResource::ContinuationRecords,
+            EndpointResource::EndpointOutcomeRecords,
+            EndpointResource::ExactProductionIdentityWork,
+            EndpointResource::AggregateWork,
+        ] {
+            let mut meter = EndpointBudgetMeter::new(defaults);
+            assert!(matches!(
+                meter.charge(resource, defaults.limit(resource) + 1),
+                Err(EndpointAnalysisError::BudgetExceeded {
+                    resource: rejected,
+                    ..
+                }) if rejected == resource
+            ));
+        }
+    }
+
+    #[test]
+    fn ea3e_a_071_production_source_identity_changes_with_exact_source_content() {
+        let direct = production_transaction();
+        let recursive = {
+            let (module, _) = super::super::recursive_tests::self_recursive(None, false, 0);
+            let ready = super::super::recursive_tests::resolve_ea3d_fixture(
+                publish_pretyped_fixture_for_effect_audit(module).unwrap(),
+            )
+            .unwrap();
+            EndpointRefinementTransaction::production(ready, EndpointAnalysisBudgets::default())
+                .unwrap()
+        };
+        assert_ne!(
+            direct.source_binding.identity.canonical_bytes(),
+            recursive.source_binding.identity.canonical_bytes()
+        );
+    }
+
+    #[test]
+    fn ea3e_a_072_production_zero_root_path_does_not_charge_proof_search() {
+        let transaction = production_transaction();
+        for resource in [
+            EndpointResource::SimpleProofExtractionWork,
+            EndpointResource::GlobalMinimizationCombinations,
+            EndpointResource::ProofNodes,
+            EndpointResource::ProofPremiseEdges,
+            EndpointResource::CanonicalProofBytes,
+            EndpointResource::ProofInterningWork,
+        ] {
+            assert_eq!(transaction.meter.usage(resource), 0);
+        }
+    }
+
+    #[test]
+    fn ea3e_a_073_production_transaction_drops_on_a_512_kib_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| drop(production_transaction()))
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn ea3e_a_074_late_failure_cleans_up_on_a_512_kib_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                assert!(matches!(
+                    EndpointRefinementTransaction::production_with_injected_failure(
+                        production_ready(),
+                        EndpointAnalysisBudgets::default(),
+                        EndpointRefinementFailureStage::ExactIdentityValidation,
+                    ),
+                    Err(EndpointAnalysisError::InjectedFailure(
+                        EndpointRefinementFailureStage::ExactIdentityValidation
+                    ))
+                ));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn ea3e_a_075_architecture_firewall_has_no_typestate_or_backend_dependency() {
+        let source = include_str!("effect_endpoint.rs");
+        for forbidden in [
+            ["pub struct ", "EndpointRefinementTransaction"].concat(),
+            ["Ea3e", "ReadyOperationalProgram"].concat(),
+            ["Ea3eA", "Ready"].concat(),
+            ["crate::", "lir"].concat(),
+            ["native", "_jit"].concat(),
+            ["runtime", "::"].concat(),
+            ["Compiler", "Pipeline"].concat(),
+        ] {
+            assert!(!source.contains(&forbidden), "found {forbidden}");
+        }
+    }
+
+    macro_rules! injected_failure_test {
+        ($name:ident, $stage:ident) => {
+            #[test]
+            fn $name() {
+                assert!(matches!(
+                    EndpointRefinementTransaction::production_with_injected_failure(
+                        production_ready(),
+                        EndpointAnalysisBudgets::default(),
+                        EndpointRefinementFailureStage::$stage,
+                    ),
+                    Err(EndpointAnalysisError::InjectedFailure(
+                        EndpointRefinementFailureStage::$stage
+                    ))
+                ));
+            }
+        };
+    }
+
+    injected_failure_test!(
+        ea3e_a_076_failure_after_source_validation_is_atomic,
+        SourceValidation
+    );
+    injected_failure_test!(
+        ea3e_a_077_failure_after_profile_sealing_is_atomic,
+        ProfileSealing
+    );
+    injected_failure_test!(
+        ea3e_a_078_failure_after_witness_collection_is_atomic,
+        WitnessCollection
+    );
+    injected_failure_test!(
+        ea3e_a_079_failure_after_fact_initialization_is_atomic,
+        FactInitialization
+    );
+    injected_failure_test!(
+        ea3e_a_080_failure_after_support_construction_is_atomic,
+        SupportConstruction
+    );
+    injected_failure_test!(
+        ea3e_a_081_failure_after_proof_extraction_boundary_is_atomic,
+        ProofExtraction
+    );
+    injected_failure_test!(
+        ea3e_a_082_failure_after_proof_interning_boundary_is_atomic,
+        ProofInterning
+    );
+    injected_failure_test!(
+        ea3e_a_083_failure_after_global_minimization_boundary_is_atomic,
+        GlobalMinimization
+    );
+    injected_failure_test!(
+        ea3e_a_084_failure_after_proof_validation_boundary_is_atomic,
+        ProofValidation
+    );
+    injected_failure_test!(
+        ea3e_a_085_failure_after_outcome_construction_is_atomic,
+        OutcomeConstruction
+    );
+    injected_failure_test!(
+        ea3e_a_086_failure_after_exact_identity_validation_is_atomic,
+        ExactIdentityValidation
+    );
+    injected_failure_test!(
+        ea3e_a_087_failure_after_private_final_validation_is_atomic,
+        FinalValidation
+    );
 }

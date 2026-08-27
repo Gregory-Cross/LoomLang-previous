@@ -5255,7 +5255,7 @@ mod recursive_tests {
         )
     }
 
-    fn self_recursive(
+    pub(super) fn self_recursive(
         prefix: Option<PrimitiveId>,
         duplicate_call: bool,
         noise: usize,
@@ -6965,7 +6965,7 @@ mod recursive_tests {
         );
     }
 
-    fn materialized_ea3d_identity_program() -> CallableMaterializedMonoCatProgram {
+    pub(super) fn materialized_ea3d_identity_program() -> CallableMaterializedMonoCatProgram {
         let mut graph = MonoCatGraph::new();
         let root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
         graph.mark_as_root(root);
@@ -6986,7 +6986,7 @@ mod recursive_tests {
         publish_pretyped_fixture_for_effect_audit(module).unwrap()
     }
 
-    fn materialized_ea3d_traversal_program(
+    pub(super) fn materialized_ea3d_traversal_program(
         primitive: PrimitiveId,
     ) -> CallableMaterializedMonoCatProgram {
         materialized_ea3d_traversal_program_with_callback(primitive, None)
@@ -7069,7 +7069,7 @@ mod recursive_tests {
         publish_pretyped_fixture_for_effect_audit(module).unwrap()
     }
 
-    fn materialized_ea3d_open_traversal_program(
+    pub(super) fn materialized_ea3d_open_traversal_program(
         primitive: PrimitiveId,
     ) -> (
         CallableMaterializedMonoCatProgram,
@@ -7130,7 +7130,7 @@ mod recursive_tests {
         )
     }
 
-    fn materialized_ea3d_recursive_traversal_candidate_program()
+    pub(super) fn materialized_ea3d_recursive_traversal_candidate_program()
     -> (CallableMaterializedMonoCatProgram, CallableEntrySignatureId) {
         let mut graph = MonoCatGraph::new();
         let recursive_argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
@@ -7207,7 +7207,7 @@ mod recursive_tests {
         )
     }
 
-    fn materialized_ea3d_iterate_program(
+    pub(super) fn materialized_ea3d_iterate_program(
         shared_occurrence: bool,
     ) -> CallableMaterializedMonoCatProgram {
         let mut graph = MonoCatGraph::new();
@@ -7416,7 +7416,7 @@ mod recursive_tests {
         )
     }
 
-    fn resolve_ea3d_fixture(
+    pub(super) fn resolve_ea3d_fixture(
         source: CallableMaterializedMonoCatProgram,
     ) -> Result<
         Ea3dReadyOperationalProgram,
@@ -7426,7 +7426,7 @@ mod recursive_tests {
             .resolve_ea3d()
     }
 
-    fn prepare_ea3d_outcome_with_bound(
+    pub(super) fn prepare_ea3d_outcome_with_bound(
         source: CallableMaterializedMonoCatProgram,
         protocol: CallableEntrySignatureId,
         bound: Option<&OperationalSummary>,
