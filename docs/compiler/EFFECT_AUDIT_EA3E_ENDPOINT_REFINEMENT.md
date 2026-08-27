@@ -2,6 +2,8 @@
 
 Status: frozen implementation contract; production implementation not started
 
+Contract correction: EA-3E-C2 finite endpoint-proof normal form
+
 Authority base: `loom-v0.3.2-ea3d` / `5da7b36ff82179f54d46bf8055b7f70155f7a8ef`
 
 Normative upstream contract: `docs/compiler/EFFECT_AUDIT_EA3D_CONTROL_RESOLUTION.md`
@@ -334,27 +336,144 @@ exact profile, and exact EA-3D source-artifact authority. Aggregate proofs MUST
 cover every non-unreachable alternative relevant to their universal
 conclusion.
 
-### 5.1 Bounded interned proof DAG
+### 5.1 Exact conclusion keys
+
+Every proof-bearing semantic fact has a proof-independent complete key
+equivalent to:
+
+```rust
+enum EndpointFactDomain {
+    Reachability,
+    Continuation,
+    EndpointOutcome,
+}
+
+struct EndpointConclusionKey {
+    domain: EndpointFactDomain,
+    conclusion_kind: EndpointConclusionKind,
+    occurrence_or_region: StableEndpointCoordinate,
+    outcome: Option<StableControlOutcomeIdentity>,
+}
+```
+
+The conclusion kind distinguishes at least proven unreachability, proven
+no-continuation, process-fatal outcome, and proven divergence. The coordinate
+is the complete current-artifact semantic occurrence/region coordinate; an
+outcome coordinate is present exactly when the conclusion is outcome-local.
+The owning proof arena inseparably binds the exact EA-3D source authority and
+endpoint profile.
+
+Conclusion-key canonical bytes exclude `EndpointProofId`, arena/allocation
+order, worklist order, pointers, digest-only identity, and physical compiler
+facts. Equal key digest with unequal complete key bytes fails closed.
+
+### 5.2 Finite support and simple proof derivations
 
 Proofs are immutable nodes in an interned DAG with typed IDs and canonical
-ordered premise IDs. Construction, cycle detection, root-set reconstruction,
-canonicalization, and validation are iterative. A proof cannot cite itself or
-a later cyclic component. A callable/control SCC cannot gain a positive fact
-from circular premises lacking a base witness.
+ordered premises. In addition to ordinary graph acyclicity, a valid proof is
+*simple*:
 
-Proof canonical bytes contain a domain/version tag, conclusion, occurrence,
-derivation tag, complete premise identities/content commitments, base roots,
-profile, and source authority. Equal digest with unequal complete bytes fails
-closed. Arena IDs, allocation order, and worklist order are excluded.
+> The same `EndpointConclusionKey` may occur at most once on any root-to-leaf
+> premise path.
 
-When several valid proofs establish the same conclusion, EA-3E selects the
-proof with lexicographically least complete canonical bytes after all valid
-candidates for that conclusion are enumerated. This frozen rule, rather than
-discovery order, determines the published `EndpointProofId`. The selected
-derived ID remains current-artifact authority; EA-4 owns final completed
-semantic identity.
+A derivation-rule instance that would reintroduce an ancestor conclusion key
+is a cyclic detour and creates no proof candidate, even when rooted in an
+accepted witness. Semantic facts may propagate through a callable/control SCC;
+the published justification may not keep circling the SCC.
 
-### 5.2 Production and fixture profiles
+EA-3E separates fact solving from proof expansion:
+
+1. solve the finite reachability, continuation, and outcome fact system over
+   exact occurrence/equation coordinates;
+2. construct a finite support hypergraph whose vertices are conclusion keys
+   and whose hyperedges are accepted derivation-rule instances;
+3. reject/exclude a support traversal that repeats a conclusion key on its
+   premise path;
+4. extract the minimum finite simple proof under Section 5.3;
+5. canonically intern and independently validate the selected rooted DAG.
+
+A support hyperedge records a semantic rule instance such as base witness,
+call propagation, control propagation, sequence suffix, choice
+no-continuation, or region unreachable. It records its conclusion key and
+complete ordered premise-key set; it does not use previously constructed proof
+nodes as its primary semantic domain. The support graph is finite because its
+keys and rule instances derive only from the bounded current artifact and
+accepted witness registry.
+
+Aggregate support edges have the full relevant arm set fixed by the fact
+algebra. Proof minimization may choose a smaller proof for each premise but
+MUST NOT omit an arm or other required alternative.
+
+An integrated worklist implementation is permitted only if it independently
+proves the same finite support and simple-proof normal form. A proof budget
+protects this finite analysis; it MUST NOT be used as the semantic answer to an
+infinite contract-authorized candidate family.
+
+### 5.3 Well-founded proof rank and canonical selection
+
+Proof rank is reconstructed exactly:
+
+```text
+BaseWitness:
+    derivation_height = 0
+
+DerivedProof:
+    derivation_height = 1 + max(premise derivation heights)
+```
+
+Every premise has strictly smaller height than its consumer. For each exact
+conclusion, select the minimum valid simple proof under:
+
+```text
+(
+    derivation_height,
+    canonical_proof_node_count,
+    complete_canonical_proof_bytes,
+)
+```
+
+`canonical_proof_node_count` is the number of distinct complete-content proof
+nodes reachable from the root after maximal interning by complete node
+content, including the root. Physical duplication, pointer sharing, insertion
+order, and arena IDs do not affect it.
+
+Canonical proof bytes contain a domain/version tag, conclusion key,
+derivation rule, complete ordered premise content commitments, accepted
+base-root set, exact profile, exact EA-3D source authority, derivation height,
+and canonical node count. Equal digest with unequal complete bytes fails
+closed.
+
+Selection considers all finite simple support candidates admitted by the
+current support hypergraph and frozen rank. Raw lexicographic bytes break only
+finite ties after the two natural-number measures. An implementation MAY use
+bounded dynamic programming, shortest-hyperpath extraction, or another
+algorithm that proves the same minimum; literal enumeration is not required.
+Worklist, allocation, interning, and initial subproof-sharing order have no
+authority. The selected `EndpointProofId` remains a current-artifact
+coordinate; EA-4 owns final completed semantic identity.
+
+### 5.4 Recursive examples
+
+For a two-member SCC `A <-> B` with an accepted base witness for conclusion
+`A`:
+
+```text
+BaseWitness(A)
+    -> valid finite proof for A
+
+CallPropagation(B requires A)
+    -> valid finite proof for B
+
+CallPropagation(A requires B)
+    -> not a new candidate for A on that premise path
+    -> repeated EndpointConclusionKey(A)
+```
+
+An aggregate that genuinely depends on several SCC members MAY contain each
+distinct conclusion key once on a path and MUST retain every required premise.
+A witness-free SCC still produces no positive fact.
+
+### 5.5 Production and fixture profiles
 
 `ProductionEndpointProfileV1` has canonical producer registry `[]` and a
 reconstructible accepted source-witness count of zero. Production entry accepts
@@ -367,7 +486,7 @@ cannot be deserialized or wrapped into production authority; and are rejected
 by production entry. Both profiles MAY use the same propagation engine, but
 their identities and accepted authorities never alias.
 
-### 5.3 Canonical witness rules and forbidden producers
+### 5.6 Canonical witness rules and forbidden producers
 
 Snapshot-local IDs may index a transaction but MUST NOT be stable identity.
 Canonical witness bytes include a domain/version tag, witness kind, stable
@@ -415,17 +534,22 @@ Construction proceeds transactionally:
    authority;
 5. solve predecessor, sequence, choice, callable, and control dependencies with
    the finite fact algebra in Section 4;
-6. construct, intern, and independently validate every derived proof;
-7. reconstruct summaries, indexes, bound uses, and obligation applicability;
-8. independently reconstruct all derived authority;
-9. atomically seal the provisional artifact.
+6. construct the finite semantic support hypergraph from accepted rule
+   instances;
+7. extract minimum simple proofs under the well-founded rank;
+8. intern and independently validate selected proof DAGs;
+9. reconstruct summaries, indexes, bound uses, and obligation applicability;
+10. independently reconstruct all derived authority;
+11. atomically seal the provisional artifact.
 
 The calculation MUST be iterative and stack-safe. Recursion alone cannot move
 a record to a positive state. A positive fixed-point result MUST have complete
 alternative coverage and trace through an acyclic proof DAG to at least one
 accepted base witness. Irreducible or mutually recursive topology is not a
 special source of truth. Semantic fact solving and canonical proof selection
-must be independent of worklist discovery order.
+must be independent of worklist discovery, allocation, interning, and physical
+subproof-sharing order. Witness-rooted cyclic detours create no support
+candidate.
 
 ### 7.1 Ordered sequence
 
@@ -648,8 +772,13 @@ authority, not caller-supplied derived views, and reconstructs:
 
 - the V1 profile canonical bytes and collision-checked identity;
 - the exact witness registry (empty in production V1);
+- every conclusion key and finite derivation-rule support hyperedge;
 - every interned proof node, premise edge, base-root set, canonical byte string,
-  collision check, cycle check, and selected-proof decision;
+  collision check, cycle/simple-path check, and selected-proof decision;
+- exact derivation heights and strictly smaller premise heights;
+- maximally interned canonical unique-node counts;
+- aggregate-premise coverage and the minimum selected rank;
+- proof that no smaller admissible simple support proof was omitted;
 - every reachability and continuation record;
 - every finite endpoint-outcome projection;
 - callable/control fixed-point results;
@@ -663,39 +792,47 @@ authority, not caller-supplied derived views, and reconstructs:
 - resource charges and readiness counts.
 
 It rejects missing, extra, duplicate, noncanonical, foreign-artifact, or
-inconsistent entries. No derived cache is trusted or repaired during loading.
+inconsistent entries, repeated conclusion keys on a premise path, incorrect
+height/count, cyclic-detour authority, incomplete aggregate premises,
+nonminimal selection, and order-dependent proof choice. No derived cache is
+trusted or repaired during loading.
 
 The readiness witness MUST record, at minimum, counts for base definitions,
-control equations, witnesses, proof nodes, proof edges, reachability records,
-continuation records, endpoint outcomes, refined summaries, may-failure
-indexes, explicit-bound declarations, explicit-bound uses, applicable pending
-obligations, inapplicable uses, and aggregate metered work. Counts are not
-semantic authority; reconstruction is.
+control equations, witnesses, conclusion keys, support hyperedges, proof nodes,
+proof edges, reachability records, continuation records, endpoint outcomes,
+refined summaries, may-failure indexes, explicit-bound declarations,
+explicit-bound uses, applicable pending obligations, inapplicable uses, and
+aggregate metered work. Counts are not semantic authority; reconstruction is.
 
 ## 11. Transactionality, budgets, and failure injection
 
 EA-3E defines independently checked limits for:
 
 1. source endpoint witnesses;
-2. proof nodes;
-3. proof premise edges;
-4. canonical proof bytes;
-5. proof interning work;
-6. proof reconstruction work;
-7. reachability records;
-8. continuation records;
-9. endpoint-outcome records;
-10. endpoint fixed-point work;
-11. sequence-pruning work;
-12. choice/region refinement work;
-13. callable/control equation references;
-14. refined projection work;
-15. refined may-failure work;
-16. explicit-bound declaration validation;
-17. explicit-bound use reconstruction;
-18. pending-obligation applicability records;
-19. readiness reconstruction;
-20. aggregate EA-3E work.
+2. endpoint conclusion keys;
+3. support hyperedges;
+4. support premise-key edges;
+5. support construction work;
+6. simple-proof extraction/minimization work;
+7. proof nodes;
+8. proof premise edges;
+9. canonical proof bytes;
+10. proof interning work;
+11. proof reconstruction work;
+12. reachability records;
+13. continuation records;
+14. endpoint-outcome records;
+15. endpoint fixed-point work;
+16. sequence-pruning work;
+17. choice/region refinement work;
+18. callable/control equation references;
+19. refined projection work;
+20. refined may-failure work;
+21. explicit-bound declaration validation;
+22. explicit-bound use reconstruction;
+23. pending-obligation applicability records;
+24. readiness reconstruction;
+25. aggregate EA-3E work.
 
 Each operation is charged before allocation or publication. Aggregate work is
 checked with overflow-safe arithmetic. Exhaustion is a structured compiler
@@ -706,13 +843,14 @@ destruction MUST be stack-safe at the 512 KiB test boundary. No recursive
 unfolding or recursively owned unbounded cleanup path is permitted.
 
 Test-only injection is required after input validation, profile sealing,
-witness collection, first proof interning, proof reconstruction, first barrier,
+witness collection, fact solving, support construction, first proof extraction,
+proof interning, proof reconstruction/minimality validation, first barrier,
 choice refinement, call propagation, control propagation, summary projection,
 may-failure indexing, declaration validation, bound-use reconstruction,
 obligation-applicability reconstruction, readiness validation, and final
 sealing. Every injected failure leaves the consumed input recoverable by
-ordinary ownership rules and publishes no partial overlay, witness, proof,
-projection, index, obligation set, or ready artifact.
+ordinary ownership rules and publishes no partial overlay, witness, support,
+proof, projection, index, obligation set, or ready artifact.
 
 ## 12. EA-4 firewall
 
@@ -929,6 +1067,21 @@ count is zero.
 110. Endpoint outcome projection cannot replace or mutate the base control
      graph.
 
+### C2 finite proof normal form
+
+111. A base witness inside a two-member recursive SCC yields a finite proof.
+112. One propagation around the SCC establishes the other member; a second
+     trip creates no candidate for the original conclusion.
+113. A stored proof with a repeated `EndpointConclusionKey` on one premise path
+     is rejected.
+114. Derivation heights reconstruct exactly and every premise has strictly
+     smaller height than its consumer.
+115. Different worklist, allocation, insertion, interning, and initially
+     duplicated-versus-shared equivalent-subproof arrangements select the same
+     minimum `(height, canonical unique-node count, canonical bytes)` proof.
+116. A longer witness-rooted cyclic detour cannot displace a direct or shorter
+     simple proof even when its raw byte prefix sorts earlier.
+
 ## 14. Implementation slices
 
 ### EA-3E-A — profile and conservative authority
@@ -938,7 +1091,8 @@ count is zero.
   identity;
 - define exact fact algebra, reachability/continuation records, and multi-path
   endpoint outcomes;
-- implement bounded interned proof DAG and fixture-only capability;
+- implement finite rule-support extraction, well-founded simple-proof
+  selection, bounded interned proof DAG, and fixture-only capability;
 - implement the exact-identity production path;
 - validate exact EA-3D retention and base coordinate domain;
 - do not publish `Ea3eReadyOperationalProgram`.

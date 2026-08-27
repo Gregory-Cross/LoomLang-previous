@@ -1,12 +1,12 @@
 # EA-3E Contract Adversarial Review Input
 
-Checkpoint: EA-3E-C1 endpoint fact/proof and bound-use contract correction
+Checkpoint: EA-3E-C2 finite endpoint-proof normal-form correction
 
 Repository: `C:\Users\gregg\Loom-release-repair`
 
 Authority commit and tag: `5da7b36ff82179f54d46bf8055b7f70155f7a8ef` / `loom-v0.3.2-ea3d`
 
-C1 starting contract commit: `b6d1d28c779e87e8320d531bdbc683c4df5bcc39`
+C1 final / C2 starting commit: `187fedd7535fefd7075ff897d131b81a5c886746`
 
 Production Rust changes in this checkpoint: none
 
@@ -328,7 +328,10 @@ representation, source names, and digest-only records.
 - exact current-artifact witness registry (empty in production V1);
 - separate source-witness IDs and derived-proof IDs;
 - exact flat must-analysis algebra with private `Unresolved` bottom;
-- bounded, interned, acyclic, canonical proof DAG;
+- proof-independent `EndpointConclusionKey` authority;
+- finite semantic support hypergraph and simple-proof restriction;
+- well-founded `(height, canonical unique-node count, bytes)` proof selection;
+- bounded, interned, acyclic, canonical selected-proof DAG;
 - separate reachability, continuation, and multi-path endpoint-outcome types;
 - immutable occurrence/equation overlay;
 - refined ordered projections and all-definition may-failure indexes;
@@ -387,16 +390,54 @@ grammar covers base witness, sequence suffix, choice no-continuation, region
 unreachable, call propagation, and control propagation.
 
 Every aggregate positive conclusion covers every relevant non-unreachable
-alternative and is rooted in one or more accepted source witnesses. Proofs are
-an interned immutable DAG with canonical ordered premises, cycle/base-root
-checks, complete-byte collision handling, iterative reconstruction, and
-independent resource limits. Circular SCC premises with no base witness cannot
-create authority.
+alternative and is rooted in one or more accepted source witnesses.
 
-Multiple valid proofs select the lexicographically least complete canonical
-bytes after candidate enumeration. Worklist order has no authority.
+### 8.3 C2 finite proof normal form
 
-### 8.3 Production versus fixture profiles
+Every proof-bearing fact has a complete proof-independent key:
+
+```text
+EndpointConclusionKey {
+    Reachability | Continuation | EndpointOutcome,
+    conclusion kind,
+    exact stable occurrence/region,
+    exact outcome when applicable,
+}
+```
+
+The same key may occur at most once on any root-to-leaf premise path. A
+propagation step that reintroduces an ancestor key is a cyclic detour and
+creates no candidate, even when witness-rooted.
+
+EA-3E first solves finite semantic facts, then constructs a finite support
+hypergraph of derivation-rule instances between conclusion keys. Support edges
+are rules such as base witness, call/control propagation, sequence suffix, or
+an aggregate with its complete fixed arm set. They are not expansions between
+previously created proof nodes.
+
+From that finite support authority, EA-3E extracts a simple proof and ranks it:
+
+```text
+BaseWitness height = 0
+Derived height = 1 + max(premise heights)
+
+selection rank = (
+    derivation height,
+    canonical unique-node count,
+    complete canonical proof bytes,
+)
+```
+
+Every premise has smaller height. The node count is the number of distinct
+complete-content nodes reachable after maximal content interning, independent
+of physical duplication/sharing. Bytes break only finite ties. Worklist,
+allocation, insertion, interning, and initial sharing order have no authority.
+
+Independent validation reconstructs key simplicity, exact heights/counts,
+accepted roots, full aggregate coverage, canonical ordering, and minimum rank,
+including proof that no shorter admissible support proof was omitted.
+
+### 8.4 Production versus fixture profiles
 
 `ProductionEndpointProfileV1` canonically declares an empty producer registry
 and reconstructs zero accepted source witnesses. Production entry accepts only
@@ -407,7 +448,7 @@ wrapped artifacts are structurally rejected by production entry. The profiles
 may share the propagation implementation but cannot share identity or
 authority.
 
-### 8.4 Multi-path endpoint outcomes
+### 8.5 Multi-path endpoint outcomes
 
 Endpoint outcomes form an occurrence/region-scoped derived expression with
 `Empty`, `Outcome`, `Seq`, ordered `Choice`, `Repeat`, callable/control equation
@@ -415,7 +456,7 @@ references, and `Unknown`. It remains a projection of EA-3D, never an
 independent graph. Fatal/divergence outcomes require proofs and remain distinct
 from recoverable failure and `Totality`.
 
-### 8.5 Exact production identity
+### 8.6 Exact production identity
 
 The empty production registry requires complete equality for ordered effects,
 recoverable failures, resources, `Totality`, completeness, all-definition
@@ -452,8 +493,9 @@ unsound.
 
 ## 10. Budgets, lifecycle, and atomicity
 
-The contract requires independent limits for source witnesses, proof nodes,
-premise edges, proof bytes, interning/reconstruction work, reachability,
+The contract requires independent limits for source witnesses, conclusion keys,
+support hyperedges/premises/construction, simple-proof minimization, proof
+nodes, premise edges, proof bytes, interning/reconstruction work, reachability,
 continuation, outcomes, fixed-point work, sequence/choice work, equation
 references, projections, may-failure, declaration validation, all actual bound
 uses, applicability, readiness, and aggregate work. Charging precedes
@@ -463,8 +505,9 @@ All traversal, fixed point, validation, canonicalization, and destruction must
 be iterative and pass deep accepted and late-failure cleanup crucibles on a
 512 KiB stack. Analysis exhaustion is a compiler error, not `LoomStatus`.
 
-Failure injection covers sixteen boundaries from input validation through
-proof interning/reconstruction and final sealing. No partial authority escapes.
+Failure injection covers nineteen boundaries from input validation through
+fact solving, support extraction, proof minimization/reconstruction, and final
+sealing. No partial authority escapes.
 
 ### 10.1 Future producer versioning
 
@@ -476,10 +519,10 @@ program-visible outcome is absent from current contract dimensions.
 
 ### 10.2 Revised crucible inventory
 
-The contract now requires 110 crucibles: the original 73 plus 37 exact C1
-cases covering fact/join tables, contradictions, proof derivation and cycles,
-fixture/production isolation, declaration/use cardinality, nine production
-identity carriers, and multi-path outcome reconstruction.
+The contract now requires 116 crucibles: the original 73, 37 C1 cases, and six
+C2 cases covering finite recursive support, repeated-key rejection, exact
+heights, and selection invariance under worklist/allocation/interning/sharing
+perturbations.
 
 ## 11. Current provisional-authority firewall
 
@@ -494,8 +537,9 @@ until slice C. EA-4 remains the only route to final EffectAudit authority.
 ## 12. Implementation sequence and review stops
 
 1. **EA-3E-A:** distinct profiles, empty production registry, exact fact
-   algebra, proof DAG, fixture capability, multi-path outcomes, and exact
-   production identity. Stop for review.
+   algebra, conclusion keys, finite support extraction, well-founded simple
+   proof DAG, fixture capability, multi-path outcomes, and exact production
+   identity. Stop for review.
 2. **EA-3E-B:** bounded sequence/choice/call/control propagation and refined
    projections/indexes. Stop for review.
 3. **EA-3E-C:** complete bound-use reconstruction, applicability, independent
@@ -511,20 +555,28 @@ Do not combine EA-3E-C with EA-4.
 3. Can a fixture profile, witness, or proof be substituted for production?
 4. Can callable/control fixed-point propagation generate a positive state
    without a base witness?
-5. Does every aggregate proof cover every relevant alternative?
-6. Does any choice join confuse unreachable with reachable fatal?
-7. Can callback-local nonreturn escape its outcome or traversal coordinate?
-8. Can exact EA-3D base authority be detached, cloned as proof, or mutated?
-9. Does complete bound-use enumeration cover immediate matches that have no old
+5. Is the support domain finite semantic rule instances rather than expanded
+   proof candidates?
+6. Can any root-to-leaf premise path repeat a conclusion key?
+7. Are height, maximally interned unique-node count, and canonical bytes
+   reconstructed and minimized in that order?
+8. Does physical sharing or worklist/allocation/interning order change the
+   selected proof?
+9. Does every aggregate proof cover every relevant alternative?
+10. Does any choice join confuse unreachable with reachable fatal?
+11. Can callback-local nonreturn escape its outcome or traversal coordinate?
+12. Can exact EA-3D base authority be detached, cloned as proof, or mutated?
+13. Does complete bound-use enumeration cover immediate matches that have no old
    pending record?
-10. Can an unused declaration fabricate a use or obligation?
-11. Is proof-backed inapplicability clearly distinct from EA-4 discharge?
-12. Are canonical identities independent of arena IDs, allocation order, map
+14. Can an unused declaration fabricate a use or obligation?
+15. Is proof-backed inapplicability clearly distinct from EA-4 discharge?
+16. Are canonical identities independent of arena IDs, allocation order, map
    iteration, target, ABI, representation, and physical pointers?
-13. Can a proof cycle, oversized DAG, or deep graph bypass a meter/stack bound?
-14. Can failure after a late refinement publish partial authority?
-15. Does production V1 preserve complete EA-3D semantic equality?
-16. Does any production pipeline consumer accept the provisional artifact?
+17. Can a support/proof cycle, oversized DAG, or deep graph bypass a meter/stack
+    bound?
+18. Can failure after a late refinement publish partial authority?
+19. Does production V1 preserve complete EA-3D semantic equality?
+20. Does any production pipeline consumer accept the provisional artifact?
 
 ## 14. Requested verdict vocabulary
 
