@@ -1,0 +1,1526 @@
+//! Private EA-3E-A endpoint-refinement machinery.
+//!
+//! This module deliberately publishes no compiler typestate. It provides the
+//! versioned profile, proof-free fact, finite support, and bounded proof
+//! authority that later EA-3E slices will consume behind this private module
+//! boundary.
+
+use cranelift_entity::{PrimaryMap, entity_impl};
+use std::collections::BTreeMap;
+
+const PROFILE_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.endpoint-profile";
+const SEMANTIC_ATOM_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.semantic-atom";
+const CONCLUSION_KEY_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.conclusion-key";
+const SUPPORT_EDGE_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.support-edge";
+const SUPPORT_GRAPH_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.support-graph";
+const IDENTITY_VERSION: u16 = 1;
+
+const FACT_ALGEBRA_SCHEMA: &[u8] = b"ea3e.fact-algebra.v1";
+const CONCLUSION_KEY_SCHEMA: &[u8] = b"ea3e.conclusion-key.payload-complete.v1";
+const SUPPORT_RULE_SCHEMA: &[u8] = b"ea3e.finite-support-hypergraph.v1";
+const PROOF_NORMAL_FORM_SCHEMA: &[u8] = b"ea3e.simple-proof.v1";
+const PROOF_RANK_SCHEMA: &[u8] = b"ea3e.proof-rank.global-root-dag.v1";
+const OUTCOME_SCHEMA: &[u8] = b"ea3e.endpoint-outcome.v1";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct EndpointFingerprint([u64; 4]);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct StableSemanticAtom {
+    canonical_bytes: Box<[u8]>,
+    fingerprint: EndpointFingerprint,
+}
+
+impl StableSemanticAtom {
+    fn new(kind: u8, payload: &[u8]) -> Result<Self, EndpointAnalysisError> {
+        let mut bytes = Vec::new();
+        put_bytes(&mut bytes, SEMANTIC_ATOM_DOMAIN)?;
+        bytes.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+        bytes.push(kind);
+        put_bytes(&mut bytes, payload)?;
+        let fingerprint = stable_fingerprint(SEMANTIC_ATOM_DOMAIN, &bytes);
+        Ok(Self {
+            canonical_bytes: bytes.into_boxed_slice(),
+            fingerprint,
+        })
+    }
+
+    fn canonical_bytes(&self) -> &[u8] {
+        &self.canonical_bytes
+    }
+}
+
+macro_rules! stable_atom_type {
+    ($name:ident, $kind:expr) => {
+        #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        struct $name(StableSemanticAtom);
+
+        impl $name {
+            fn from_payload(payload: &[u8]) -> Result<Self, EndpointAnalysisError> {
+                StableSemanticAtom::new($kind, payload).map(Self)
+            }
+
+            fn canonical_bytes(&self) -> &[u8] {
+                self.0.canonical_bytes()
+            }
+
+            fn fingerprint(&self) -> EndpointFingerprint {
+                self.0.fingerprint
+            }
+        }
+    };
+}
+
+stable_atom_type!(FatalEndpointIdentity, 0x01);
+stable_atom_type!(StableControlOutcomeIdentity, 0x02);
+stable_atom_type!(StableEndpointCoordinate, 0x03);
+stable_atom_type!(EndpointEvidenceOriginIdentity, 0x04);
+stable_atom_type!(EndpointSourceAuthorityIdentity, 0x05);
+
+#[cfg(test)]
+stable_atom_type!(FixtureEndpointProducerIdentity, 0x06);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EndpointProfileKind {
+    ProductionV1,
+    #[cfg(test)]
+    FixtureV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EndpointSemanticsProfileIdentity {
+    kind: EndpointProfileKind,
+    canonical_bytes: Box<[u8]>,
+    fingerprint: EndpointFingerprint,
+}
+
+impl EndpointSemanticsProfileIdentity {
+    fn production_v1(meter: &mut EndpointBudgetMeter) -> Result<Self, EndpointAnalysisError> {
+        let bytes = encode_profile(EndpointProfileKind::ProductionV1, &[])?;
+        meter.charge(EndpointResource::ProfileCanonicalBytes, bytes.len())?;
+        let identity = Self {
+            kind: EndpointProfileKind::ProductionV1,
+            fingerprint: stable_fingerprint(PROFILE_DOMAIN, &bytes),
+            canonical_bytes: bytes.into_boxed_slice(),
+        };
+        identity.validate_production()?;
+        Ok(identity)
+    }
+
+    #[cfg(test)]
+    fn fixture_v1(
+        _capability: UncheckedFixtureEndpointCapability,
+        mut producers: Vec<FixtureEndpointProducerIdentity>,
+        meter: &mut EndpointBudgetMeter,
+    ) -> Result<Self, EndpointAnalysisError> {
+        meter.charge(EndpointResource::FixtureProducerRecords, producers.len())?;
+        producers.sort_by(|left, right| left.canonical_bytes().cmp(right.canonical_bytes()));
+        if producers
+            .windows(2)
+            .any(|pair| pair[0].canonical_bytes() == pair[1].canonical_bytes())
+        {
+            return Err(EndpointAnalysisError::DuplicateFixtureProducer);
+        }
+        let producer_bytes = producers
+            .iter()
+            .map(|producer| producer.canonical_bytes())
+            .collect::<Vec<_>>();
+        let bytes = encode_profile(EndpointProfileKind::FixtureV1, &producer_bytes)?;
+        meter.charge(EndpointResource::ProfileCanonicalBytes, bytes.len())?;
+        Ok(Self {
+            kind: EndpointProfileKind::FixtureV1,
+            fingerprint: stable_fingerprint(PROFILE_DOMAIN, &bytes),
+            canonical_bytes: bytes.into_boxed_slice(),
+        })
+    }
+
+    fn validate_production(&self) -> Result<(), EndpointAnalysisError> {
+        if self.kind != EndpointProfileKind::ProductionV1 {
+            return Err(EndpointAnalysisError::FixtureProfileAtProductionBoundary);
+        }
+        let expected = encode_profile(EndpointProfileKind::ProductionV1, &[])?;
+        collision_checked_equal(
+            self.fingerprint,
+            &self.canonical_bytes,
+            stable_fingerprint(PROFILE_DOMAIN, &expected),
+            &expected,
+        )?
+        .then_some(())
+        .ok_or(EndpointAnalysisError::InvalidProductionProfile)
+    }
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+struct UncheckedFixtureEndpointCapability {
+    _sealed: (),
+}
+
+#[cfg(test)]
+impl UncheckedFixtureEndpointCapability {
+    fn for_test() -> Self {
+        Self { _sealed: () }
+    }
+}
+
+fn encode_profile(
+    kind: EndpointProfileKind,
+    producers: &[&[u8]],
+) -> Result<Vec<u8>, EndpointAnalysisError> {
+    let mut bytes = Vec::new();
+    put_bytes(&mut bytes, PROFILE_DOMAIN)?;
+    bytes.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+    bytes.push(match kind {
+        EndpointProfileKind::ProductionV1 => 0x01,
+        #[cfg(test)]
+        EndpointProfileKind::FixtureV1 => 0x02,
+    });
+    for schema in [
+        FACT_ALGEBRA_SCHEMA,
+        CONCLUSION_KEY_SCHEMA,
+        SUPPORT_RULE_SCHEMA,
+        PROOF_NORMAL_FORM_SCHEMA,
+        PROOF_RANK_SCHEMA,
+        OUTCOME_SCHEMA,
+    ] {
+        put_bytes(&mut bytes, schema)?;
+    }
+    put_len(&mut bytes, producers.len())?;
+    for producer in producers {
+        put_bytes(&mut bytes, producer)?;
+    }
+    Ok(bytes)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum EndpointFactDomain {
+    Reachability,
+    Continuation,
+    EndpointOutcome,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum EndpointConclusionSubject {
+    ProvenUnreachable,
+    ProvenNoContinuation,
+    ProcessFatal(FatalEndpointIdentity),
+    ProvenDivergence,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct EndpointConclusionKey {
+    domain: EndpointFactDomain,
+    subject: EndpointConclusionSubject,
+    occurrence_or_region: StableEndpointCoordinate,
+    control_outcome: Option<StableControlOutcomeIdentity>,
+}
+
+impl EndpointConclusionKey {
+    fn canonical_bytes(&self) -> Result<Box<[u8]>, EndpointAnalysisError> {
+        let mut bytes = Vec::new();
+        put_bytes(&mut bytes, CONCLUSION_KEY_DOMAIN)?;
+        bytes.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+        bytes.push(match self.domain {
+            EndpointFactDomain::Reachability => 0x01,
+            EndpointFactDomain::Continuation => 0x02,
+            EndpointFactDomain::EndpointOutcome => 0x03,
+        });
+        match &self.subject {
+            EndpointConclusionSubject::ProvenUnreachable => bytes.push(0x01),
+            EndpointConclusionSubject::ProvenNoContinuation => bytes.push(0x02),
+            EndpointConclusionSubject::ProcessFatal(fatal) => {
+                bytes.push(0x03);
+                put_bytes(&mut bytes, fatal.canonical_bytes())?;
+            }
+            EndpointConclusionSubject::ProvenDivergence => bytes.push(0x04),
+        }
+        put_bytes(&mut bytes, self.occurrence_or_region.canonical_bytes())?;
+        put_optional_bytes(
+            &mut bytes,
+            self.control_outcome
+                .as_ref()
+                .map(StableControlOutcomeIdentity::canonical_bytes),
+        )?;
+        Ok(bytes.into_boxed_slice())
+    }
+
+    fn fingerprint(&self) -> Result<EndpointFingerprint, EndpointAnalysisError> {
+        let bytes = self.canonical_bytes()?;
+        Ok(stable_fingerprint(CONCLUSION_KEY_DOMAIN, &bytes))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct EndpointWitnessId(u32);
+entity_impl!(EndpointWitnessId, "endpoint-witness");
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct EndpointProofId(u32);
+entity_impl!(EndpointProofId, "endpoint-proof");
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EndpointWitness {
+    conclusion: EndpointConclusionKey,
+    evidence_origin: EndpointEvidenceOriginIdentity,
+    evidence_bytes: Box<[u8]>,
+    source: EndpointSourceAuthorityIdentity,
+    profile_fingerprint: EndpointFingerprint,
+    profile_bytes: Box<[u8]>,
+}
+
+impl EndpointWitness {
+    fn canonical_bytes(&self) -> Result<Box<[u8]>, EndpointAnalysisError> {
+        let mut bytes = Vec::new();
+        put_bytes(&mut bytes, b"loom.effect-audit.ea3e.endpoint-witness")?;
+        bytes.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+        put_bytes(&mut bytes, &self.conclusion.canonical_bytes()?)?;
+        put_bytes(&mut bytes, self.evidence_origin.canonical_bytes())?;
+        put_bytes(&mut bytes, &self.evidence_bytes)?;
+        put_bytes(&mut bytes, self.source.canonical_bytes())?;
+        put_fingerprint(&mut bytes, self.profile_fingerprint);
+        put_bytes(&mut bytes, &self.profile_bytes)?;
+        Ok(bytes.into_boxed_slice())
+    }
+}
+
+#[derive(Clone, Debug)]
+struct EndpointWitnessRegistry {
+    profile: EndpointSemanticsProfileIdentity,
+    source: EndpointSourceAuthorityIdentity,
+    records: PrimaryMap<EndpointWitnessId, EndpointWitness>,
+    canonical_order: Box<[EndpointWitnessId]>,
+}
+
+impl EndpointWitnessRegistry {
+    fn production(
+        profile: EndpointSemanticsProfileIdentity,
+        source: EndpointSourceAuthorityIdentity,
+    ) -> Result<Self, EndpointAnalysisError> {
+        profile.validate_production()?;
+        Ok(Self {
+            profile,
+            source,
+            records: PrimaryMap::new(),
+            canonical_order: Box::new([]),
+        })
+    }
+
+    #[cfg(test)]
+    fn fixture(
+        profile: EndpointSemanticsProfileIdentity,
+        source: EndpointSourceAuthorityIdentity,
+        witnesses: Vec<EndpointWitness>,
+        meter: &mut EndpointBudgetMeter,
+    ) -> Result<Self, EndpointAnalysisError> {
+        if profile.kind != EndpointProfileKind::FixtureV1 {
+            return Err(EndpointAnalysisError::ProductionProfileAtFixtureBoundary);
+        }
+        meter.charge(EndpointResource::SourceWitnesses, witnesses.len())?;
+        let mut keyed = Vec::with_capacity(witnesses.len());
+        for witness in witnesses {
+            if witness.source != source
+                || witness.profile_fingerprint != profile.fingerprint
+                || witness.profile_bytes.as_ref() != profile.canonical_bytes.as_ref()
+            {
+                return Err(EndpointAnalysisError::ForeignWitnessAuthority);
+            }
+            keyed.push((witness.canonical_bytes()?, witness));
+        }
+        keyed.sort_by(|left, right| left.0.cmp(&right.0));
+        if keyed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(EndpointAnalysisError::DuplicateWitness);
+        }
+        let mut records = PrimaryMap::new();
+        let mut canonical_order = Vec::with_capacity(keyed.len());
+        for (_, witness) in keyed {
+            canonical_order.push(records.push(witness));
+        }
+        Ok(Self {
+            profile,
+            source,
+            records,
+            canonical_order: canonical_order.into_boxed_slice(),
+        })
+    }
+
+    fn get(&self, id: EndpointWitnessId) -> Option<&EndpointWitness> {
+        self.records.get(id)
+    }
+
+    fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    fn validate(&self) -> Result<(), EndpointAnalysisError> {
+        if self.profile.kind == EndpointProfileKind::ProductionV1 && !self.records.is_empty() {
+            return Err(EndpointAnalysisError::ProductionWitnessRegistryNotEmpty);
+        }
+        if self.canonical_order.len() != self.records.len() {
+            return Err(EndpointAnalysisError::WitnessRegistryMismatch);
+        }
+        let mut previous: Option<Box<[u8]>> = None;
+        for id in self.canonical_order.iter().copied() {
+            let witness = self
+                .records
+                .get(id)
+                .ok_or(EndpointAnalysisError::MissingWitness(id))?;
+            if witness.source != self.source
+                || witness.profile_fingerprint != self.profile.fingerprint
+                || witness.profile_bytes.as_ref() != self.profile.canonical_bytes.as_ref()
+            {
+                return Err(EndpointAnalysisError::ForeignWitnessAuthority);
+            }
+            let bytes = witness.canonical_bytes()?;
+            if previous
+                .as_deref()
+                .is_some_and(|value| value >= bytes.as_ref())
+            {
+                return Err(EndpointAnalysisError::WitnessRegistryMismatch);
+            }
+            previous = Some(bytes);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum WorkReachability {
+    Unresolved,
+    Unknown,
+    MayExecute,
+    ProvenUnreachable(EndpointProofId),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum WorkContinuation {
+    Unresolved,
+    Unknown,
+    MayContinue,
+    ProvenNoContinuation(EndpointProofId),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ReachabilityFact {
+    Unknown,
+    MayExecute,
+    ProvenUnreachable(EndpointProofId),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ContinuationFact {
+    Unknown,
+    MayContinue,
+    ProvenNoContinuation(EndpointProofId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PredecessorReachabilityDecision {
+    MayExecute,
+    Unknown,
+    RequiresAggregateUnreachable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SequenceReachabilityDecision {
+    MayExecute,
+    Unknown,
+    RequiresSuffixUnreachable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChoiceContinuationDecision {
+    MayContinue,
+    Unknown,
+    RequiresAggregateNoContinuation,
+    RequiresRegionUnreachable,
+}
+
+fn refine_reachability(
+    current: WorkReachability,
+    proposed: ReachabilityFact,
+) -> Result<WorkReachability, EndpointAnalysisError> {
+    match (current, proposed) {
+        (WorkReachability::Unresolved | WorkReachability::Unknown, ReachabilityFact::Unknown) => {
+            Ok(WorkReachability::Unknown)
+        }
+        (
+            WorkReachability::Unresolved | WorkReachability::Unknown,
+            ReachabilityFact::MayExecute,
+        ) => Ok(WorkReachability::MayExecute),
+        (
+            WorkReachability::Unresolved | WorkReachability::Unknown,
+            ReachabilityFact::ProvenUnreachable(proof),
+        ) => Ok(WorkReachability::ProvenUnreachable(proof)),
+        (WorkReachability::MayExecute, ReachabilityFact::MayExecute) => {
+            Ok(WorkReachability::MayExecute)
+        }
+        (
+            WorkReachability::ProvenUnreachable(current),
+            ReachabilityFact::ProvenUnreachable(proposed),
+        ) if current == proposed => Ok(WorkReachability::ProvenUnreachable(current)),
+        _ => Err(EndpointAnalysisError::ConflictingReachabilityFact),
+    }
+}
+
+fn refine_continuation(
+    current: WorkContinuation,
+    proposed: ContinuationFact,
+) -> Result<WorkContinuation, EndpointAnalysisError> {
+    match (current, proposed) {
+        (WorkContinuation::Unresolved | WorkContinuation::Unknown, ContinuationFact::Unknown) => {
+            Ok(WorkContinuation::Unknown)
+        }
+        (
+            WorkContinuation::Unresolved | WorkContinuation::Unknown,
+            ContinuationFact::MayContinue,
+        ) => Ok(WorkContinuation::MayContinue),
+        (
+            WorkContinuation::Unresolved | WorkContinuation::Unknown,
+            ContinuationFact::ProvenNoContinuation(proof),
+        ) => Ok(WorkContinuation::ProvenNoContinuation(proof)),
+        (WorkContinuation::MayContinue, ContinuationFact::MayContinue) => {
+            Ok(WorkContinuation::MayContinue)
+        }
+        (
+            WorkContinuation::ProvenNoContinuation(current),
+            ContinuationFact::ProvenNoContinuation(proposed),
+        ) if current == proposed => Ok(WorkContinuation::ProvenNoContinuation(current)),
+        _ => Err(EndpointAnalysisError::ConflictingContinuationFact),
+    }
+}
+
+fn predecessor_reachability(
+    incoming: &[(ReachabilityFact, ContinuationFact)],
+) -> Result<PredecessorReachabilityDecision, EndpointAnalysisError> {
+    if incoming.is_empty() {
+        return Err(EndpointAnalysisError::MissingPredecessor);
+    }
+    if incoming.iter().any(|(reachability, continuation)| {
+        matches!(reachability, ReachabilityFact::MayExecute)
+            && matches!(continuation, ContinuationFact::MayContinue)
+    }) {
+        return Ok(PredecessorReachabilityDecision::MayExecute);
+    }
+    if incoming.iter().any(|(reachability, continuation)| {
+        matches!(reachability, ReachabilityFact::Unknown)
+            || matches!(continuation, ContinuationFact::Unknown)
+    }) {
+        return Ok(PredecessorReachabilityDecision::Unknown);
+    }
+    Ok(PredecessorReachabilityDecision::RequiresAggregateUnreachable)
+}
+
+fn sequence_suffix_reachability(prefix: &ContinuationFact) -> SequenceReachabilityDecision {
+    match prefix {
+        ContinuationFact::MayContinue => SequenceReachabilityDecision::MayExecute,
+        ContinuationFact::Unknown => SequenceReachabilityDecision::Unknown,
+        ContinuationFact::ProvenNoContinuation(_) => {
+            SequenceReachabilityDecision::RequiresSuffixUnreachable
+        }
+    }
+}
+
+fn choice_continuation(
+    arms: &[(ReachabilityFact, ContinuationFact)],
+) -> ChoiceContinuationDecision {
+    let remaining = arms
+        .iter()
+        .filter(|(reachability, _)| !matches!(reachability, ReachabilityFact::ProvenUnreachable(_)))
+        .collect::<Vec<_>>();
+    if remaining.is_empty() {
+        return ChoiceContinuationDecision::RequiresRegionUnreachable;
+    }
+    if remaining
+        .iter()
+        .any(|(_, continuation)| matches!(continuation, ContinuationFact::MayContinue))
+    {
+        return ChoiceContinuationDecision::MayContinue;
+    }
+    if remaining.iter().any(|(reachability, continuation)| {
+        matches!(reachability, ReachabilityFact::Unknown)
+            || matches!(continuation, ContinuationFact::Unknown)
+    }) {
+        return ChoiceContinuationDecision::Unknown;
+    }
+    ChoiceContinuationDecision::RequiresAggregateNoContinuation
+}
+
+fn publish_reachability(
+    value: WorkReachability,
+) -> Result<ReachabilityFact, EndpointAnalysisError> {
+    match value {
+        WorkReachability::Unresolved => Err(EndpointAnalysisError::UnresolvedFactAtValidation),
+        WorkReachability::Unknown => Ok(ReachabilityFact::Unknown),
+        WorkReachability::MayExecute => Ok(ReachabilityFact::MayExecute),
+        WorkReachability::ProvenUnreachable(proof) => {
+            Ok(ReachabilityFact::ProvenUnreachable(proof))
+        }
+    }
+}
+
+fn publish_continuation(
+    value: WorkContinuation,
+) -> Result<ContinuationFact, EndpointAnalysisError> {
+    match value {
+        WorkContinuation::Unresolved => Err(EndpointAnalysisError::UnresolvedFactAtValidation),
+        WorkContinuation::Unknown => Ok(ContinuationFact::Unknown),
+        WorkContinuation::MayContinue => Ok(ContinuationFact::MayContinue),
+        WorkContinuation::ProvenNoContinuation(proof) => {
+            Ok(ContinuationFact::ProvenNoContinuation(proof))
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum EndpointDerivationRule {
+    BaseWitness(EndpointWitnessId),
+    SequenceSuffixUnreachable(StableEndpointCoordinate),
+    ChoiceNoContinuation(StableEndpointCoordinate),
+    RegionUnreachable(StableEndpointCoordinate),
+    CallPropagation(StableEndpointCoordinate),
+    ControlPropagation {
+        equation: StableEndpointCoordinate,
+        outcome: StableControlOutcomeIdentity,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EndpointSupportHyperedge {
+    conclusion: EndpointConclusionKey,
+    derivation: EndpointDerivationRule,
+    premises: Box<[EndpointConclusionKey]>,
+}
+
+impl EndpointSupportHyperedge {
+    fn canonical_bytes(
+        &self,
+        witnesses: &EndpointWitnessRegistry,
+    ) -> Result<Box<[u8]>, EndpointAnalysisError> {
+        let mut bytes = Vec::new();
+        put_bytes(&mut bytes, SUPPORT_EDGE_DOMAIN)?;
+        bytes.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+        put_bytes(&mut bytes, &self.conclusion.canonical_bytes()?)?;
+        encode_derivation(&mut bytes, &self.derivation, witnesses)?;
+        put_len(&mut bytes, self.premises.len())?;
+        for premise in self.premises.iter() {
+            put_bytes(&mut bytes, &premise.canonical_bytes()?)?;
+        }
+        Ok(bytes.into_boxed_slice())
+    }
+
+    fn validate(&self, witnesses: &EndpointWitnessRegistry) -> Result<(), EndpointAnalysisError> {
+        match &self.derivation {
+            EndpointDerivationRule::BaseWitness(witness) => {
+                if !self.premises.is_empty() {
+                    return Err(EndpointAnalysisError::SupportArityMismatch);
+                }
+                let witness = witnesses
+                    .get(*witness)
+                    .ok_or(EndpointAnalysisError::MissingWitness(*witness))?;
+                if witness.conclusion != self.conclusion {
+                    return Err(EndpointAnalysisError::WitnessConclusionMismatch);
+                }
+            }
+            EndpointDerivationRule::SequenceSuffixUnreachable(_)
+            | EndpointDerivationRule::CallPropagation(_)
+            | EndpointDerivationRule::ControlPropagation { .. } => {
+                if self.premises.len() != 1 {
+                    return Err(EndpointAnalysisError::SupportArityMismatch);
+                }
+            }
+            EndpointDerivationRule::ChoiceNoContinuation(_)
+            | EndpointDerivationRule::RegionUnreachable(_) => {
+                if self.premises.is_empty() {
+                    return Err(EndpointAnalysisError::IncompleteAggregateSupport);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+struct EndpointSupportHypergraph {
+    profile_fingerprint: EndpointFingerprint,
+    profile_bytes: Box<[u8]>,
+    source: EndpointSourceAuthorityIdentity,
+    edges: Box<[EndpointSupportHyperedge]>,
+    edge_bytes: Box<[Box<[u8]>]>,
+    canonical_bytes: Box<[u8]>,
+    fingerprint: EndpointFingerprint,
+}
+
+impl EndpointSupportHypergraph {
+    fn seal(
+        profile: &EndpointSemanticsProfileIdentity,
+        source: &EndpointSourceAuthorityIdentity,
+        witnesses: &EndpointWitnessRegistry,
+        edges: Vec<EndpointSupportHyperedge>,
+        meter: &mut EndpointBudgetMeter,
+    ) -> Result<Self, EndpointAnalysisError> {
+        if witnesses.profile.canonical_bytes != profile.canonical_bytes
+            || witnesses.profile.fingerprint != profile.fingerprint
+            || witnesses.source != *source
+        {
+            return Err(EndpointAnalysisError::ForeignSupportAuthority);
+        }
+        meter.charge(EndpointResource::SupportHyperedges, edges.len())?;
+        let mut keyed = Vec::with_capacity(edges.len());
+        for edge in edges {
+            edge.validate(witnesses)?;
+            meter.charge(EndpointResource::SupportPremiseEdges, edge.premises.len())?;
+            meter.charge(EndpointResource::SupportConstructionWork, 1)?;
+            keyed.push((edge.canonical_bytes(witnesses)?, edge));
+        }
+        keyed.sort_by(|left, right| left.0.cmp(&right.0));
+        if keyed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(EndpointAnalysisError::DuplicateSupportEdge);
+        }
+        let mut canonical = Vec::new();
+        put_bytes(&mut canonical, SUPPORT_GRAPH_DOMAIN)?;
+        canonical.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+        put_bytes(&mut canonical, &profile.canonical_bytes)?;
+        put_bytes(&mut canonical, source.canonical_bytes())?;
+        put_len(&mut canonical, keyed.len())?;
+        let mut sealed_edges = Vec::with_capacity(keyed.len());
+        let mut edge_bytes = Vec::with_capacity(keyed.len());
+        for (bytes, edge) in keyed {
+            put_bytes(&mut canonical, &bytes)?;
+            edge_bytes.push(bytes);
+            sealed_edges.push(edge);
+        }
+        let fingerprint = stable_fingerprint(SUPPORT_GRAPH_DOMAIN, &canonical);
+        Ok(Self {
+            profile_fingerprint: profile.fingerprint,
+            profile_bytes: profile.canonical_bytes.clone(),
+            source: source.clone(),
+            edges: sealed_edges.into_boxed_slice(),
+            edge_bytes: edge_bytes.into_boxed_slice(),
+            canonical_bytes: canonical.into_boxed_slice(),
+            fingerprint,
+        })
+    }
+
+    fn edges_for<'a>(
+        &'a self,
+        conclusion: &'a EndpointConclusionKey,
+    ) -> impl Iterator<Item = &'a EndpointSupportHyperedge> + 'a {
+        self.edges
+            .iter()
+            .filter(move |edge| &edge.conclusion == conclusion)
+    }
+
+    fn validate(
+        &self,
+        profile: &EndpointSemanticsProfileIdentity,
+        source: &EndpointSourceAuthorityIdentity,
+        witnesses: &EndpointWitnessRegistry,
+    ) -> Result<(), EndpointAnalysisError> {
+        let rebuilt = Self::seal(
+            profile,
+            source,
+            witnesses,
+            self.edges.to_vec(),
+            &mut EndpointBudgetMeter::new(EndpointAnalysisBudgets::default()),
+        )?;
+        if !collision_checked_equal(
+            self.fingerprint,
+            &self.canonical_bytes,
+            rebuilt.fingerprint,
+            &rebuilt.canonical_bytes,
+        )? || self.edge_bytes != rebuilt.edge_bytes
+            || self.profile_fingerprint != rebuilt.profile_fingerprint
+            || self.profile_bytes != rebuilt.profile_bytes
+            || self.source != rebuilt.source
+        {
+            return Err(EndpointAnalysisError::SupportReconstructionMismatch);
+        }
+        Ok(())
+    }
+}
+
+fn encode_derivation(
+    bytes: &mut Vec<u8>,
+    derivation: &EndpointDerivationRule,
+    witnesses: &EndpointWitnessRegistry,
+) -> Result<(), EndpointAnalysisError> {
+    match derivation {
+        EndpointDerivationRule::BaseWitness(id) => {
+            bytes.push(0x01);
+            let witness = witnesses
+                .get(*id)
+                .ok_or(EndpointAnalysisError::MissingWitness(*id))?;
+            put_bytes(bytes, &witness.canonical_bytes()?)?;
+        }
+        EndpointDerivationRule::SequenceSuffixUnreachable(coordinate) => {
+            bytes.push(0x02);
+            put_bytes(bytes, coordinate.canonical_bytes())?;
+        }
+        EndpointDerivationRule::ChoiceNoContinuation(coordinate) => {
+            bytes.push(0x03);
+            put_bytes(bytes, coordinate.canonical_bytes())?;
+        }
+        EndpointDerivationRule::RegionUnreachable(coordinate) => {
+            bytes.push(0x04);
+            put_bytes(bytes, coordinate.canonical_bytes())?;
+        }
+        EndpointDerivationRule::CallPropagation(coordinate) => {
+            bytes.push(0x05);
+            put_bytes(bytes, coordinate.canonical_bytes())?;
+        }
+        EndpointDerivationRule::ControlPropagation { equation, outcome } => {
+            bytes.push(0x06);
+            put_bytes(bytes, equation.canonical_bytes())?;
+            put_bytes(bytes, outcome.canonical_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum EndpointResource {
+    ProfileCanonicalBytes,
+    FixtureProducerRecords,
+    SourceWitnesses,
+    ConclusionKeys,
+    SupportHyperedges,
+    SupportPremiseEdges,
+    SupportConstructionWork,
+    SimpleProofExtractionWork,
+    GlobalMinimizationCombinations,
+    ProofNodes,
+    ProofPremiseEdges,
+    CanonicalProofBytes,
+    ProofInterningWork,
+    ProofReconstructionWork,
+    ReachabilityRecords,
+    ContinuationRecords,
+    EndpointOutcomeRecords,
+    ExactProductionIdentityWork,
+    AggregateWork,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct EndpointAnalysisBudgets {
+    profile_canonical_bytes: usize,
+    fixture_producer_records: usize,
+    source_witnesses: usize,
+    conclusion_keys: usize,
+    support_hyperedges: usize,
+    support_premise_edges: usize,
+    support_construction_work: usize,
+    simple_proof_extraction_work: usize,
+    global_minimization_combinations: usize,
+    proof_nodes: usize,
+    proof_premise_edges: usize,
+    canonical_proof_bytes: usize,
+    proof_interning_work: usize,
+    proof_reconstruction_work: usize,
+    reachability_records: usize,
+    continuation_records: usize,
+    endpoint_outcome_records: usize,
+    exact_production_identity_work: usize,
+    aggregate_work: usize,
+}
+
+impl Default for EndpointAnalysisBudgets {
+    fn default() -> Self {
+        Self {
+            profile_canonical_bytes: 65_536,
+            fixture_producer_records: 1_024,
+            source_witnesses: 4_096,
+            conclusion_keys: 65_536,
+            support_hyperedges: 262_144,
+            support_premise_edges: 1_048_576,
+            support_construction_work: 2_097_152,
+            simple_proof_extraction_work: 2_097_152,
+            global_minimization_combinations: 262_144,
+            proof_nodes: 262_144,
+            proof_premise_edges: 1_048_576,
+            canonical_proof_bytes: 16 * 1024 * 1024,
+            proof_interning_work: 2_097_152,
+            proof_reconstruction_work: 2_097_152,
+            reachability_records: 65_536,
+            continuation_records: 65_536,
+            endpoint_outcome_records: 262_144,
+            exact_production_identity_work: 2_097_152,
+            aggregate_work: 8_388_608,
+        }
+    }
+}
+
+impl EndpointAnalysisBudgets {
+    fn limit(self, resource: EndpointResource) -> usize {
+        match resource {
+            EndpointResource::ProfileCanonicalBytes => self.profile_canonical_bytes,
+            EndpointResource::FixtureProducerRecords => self.fixture_producer_records,
+            EndpointResource::SourceWitnesses => self.source_witnesses,
+            EndpointResource::ConclusionKeys => self.conclusion_keys,
+            EndpointResource::SupportHyperedges => self.support_hyperedges,
+            EndpointResource::SupportPremiseEdges => self.support_premise_edges,
+            EndpointResource::SupportConstructionWork => self.support_construction_work,
+            EndpointResource::SimpleProofExtractionWork => self.simple_proof_extraction_work,
+            EndpointResource::GlobalMinimizationCombinations => {
+                self.global_minimization_combinations
+            }
+            EndpointResource::ProofNodes => self.proof_nodes,
+            EndpointResource::ProofPremiseEdges => self.proof_premise_edges,
+            EndpointResource::CanonicalProofBytes => self.canonical_proof_bytes,
+            EndpointResource::ProofInterningWork => self.proof_interning_work,
+            EndpointResource::ProofReconstructionWork => self.proof_reconstruction_work,
+            EndpointResource::ReachabilityRecords => self.reachability_records,
+            EndpointResource::ContinuationRecords => self.continuation_records,
+            EndpointResource::EndpointOutcomeRecords => self.endpoint_outcome_records,
+            EndpointResource::ExactProductionIdentityWork => self.exact_production_identity_work,
+            EndpointResource::AggregateWork => self.aggregate_work,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct EndpointBudgetMeter {
+    budgets: EndpointAnalysisBudgets,
+    usage: BTreeMap<EndpointResource, usize>,
+}
+
+impl EndpointBudgetMeter {
+    fn new(budgets: EndpointAnalysisBudgets) -> Self {
+        Self {
+            budgets,
+            usage: BTreeMap::new(),
+        }
+    }
+
+    fn charge(
+        &mut self,
+        resource: EndpointResource,
+        amount: usize,
+    ) -> Result<(), EndpointAnalysisError> {
+        let used = self.usage.entry(resource).or_default();
+        let next = used
+            .checked_add(amount)
+            .ok_or(EndpointAnalysisError::BudgetArithmeticOverflow(resource))?;
+        let budget = self.budgets.limit(resource);
+        if next > budget {
+            return Err(EndpointAnalysisError::BudgetExceeded {
+                resource,
+                budget,
+                attempted: next,
+            });
+        }
+        *used = next;
+        let aggregate = self
+            .usage
+            .get(&EndpointResource::AggregateWork)
+            .copied()
+            .unwrap_or(0)
+            .checked_add(amount)
+            .ok_or(EndpointAnalysisError::BudgetArithmeticOverflow(
+                EndpointResource::AggregateWork,
+            ))?;
+        if resource != EndpointResource::AggregateWork && aggregate > self.budgets.aggregate_work {
+            return Err(EndpointAnalysisError::BudgetExceeded {
+                resource: EndpointResource::AggregateWork,
+                budget: self.budgets.aggregate_work,
+                attempted: aggregate,
+            });
+        }
+        if resource != EndpointResource::AggregateWork {
+            self.usage
+                .insert(EndpointResource::AggregateWork, aggregate);
+        }
+        Ok(())
+    }
+
+    fn usage(&self, resource: EndpointResource) -> usize {
+        self.usage.get(&resource).copied().unwrap_or(0)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+enum EndpointAnalysisError {
+    #[error("EA-3E canonical length exceeds u64")]
+    CanonicalLengthOverflow,
+    #[error("EA-3E canonical digest collision with unequal complete bytes")]
+    CanonicalDigestCollision,
+    #[error("invalid production endpoint profile")]
+    InvalidProductionProfile,
+    #[error("fixture endpoint profile reached the production boundary")]
+    FixtureProfileAtProductionBoundary,
+    #[error("production endpoint profile reached the fixture boundary")]
+    ProductionProfileAtFixtureBoundary,
+    #[error("duplicate fixture endpoint producer")]
+    DuplicateFixtureProducer,
+    #[error("production endpoint witness registry is not empty")]
+    ProductionWitnessRegistryNotEmpty,
+    #[error("endpoint witness registry is noncanonical or incomplete")]
+    WitnessRegistryMismatch,
+    #[error("duplicate endpoint witness")]
+    DuplicateWitness,
+    #[error("endpoint witness is bound to foreign profile or source authority")]
+    ForeignWitnessAuthority,
+    #[error("missing endpoint witness {0:?}")]
+    MissingWitness(EndpointWitnessId),
+    #[error("endpoint support authority is bound to foreign profile or source")]
+    ForeignSupportAuthority,
+    #[error("endpoint witness conclusion does not match base support conclusion")]
+    WitnessConclusionMismatch,
+    #[error("endpoint support rule has the wrong premise arity")]
+    SupportArityMismatch,
+    #[error("aggregate endpoint support omits all required premises")]
+    IncompleteAggregateSupport,
+    #[error("duplicate endpoint support hyperedge")]
+    DuplicateSupportEdge,
+    #[error("endpoint support graph failed independent reconstruction")]
+    SupportReconstructionMismatch,
+    #[error("conflicting reachability facts")]
+    ConflictingReachabilityFact,
+    #[error("conflicting continuation facts")]
+    ConflictingContinuationFact,
+    #[error("non-entry endpoint coordinate has no predecessor")]
+    MissingPredecessor,
+    #[error("private Unresolved endpoint fact reached final validation")]
+    UnresolvedFactAtValidation,
+    #[error("EA-3E {resource:?} exceeded budget {budget} at charge {attempted}")]
+    BudgetExceeded {
+        resource: EndpointResource,
+        budget: usize,
+        attempted: usize,
+    },
+    #[error("EA-3E {0:?} budget arithmetic overflow")]
+    BudgetArithmeticOverflow(EndpointResource),
+}
+
+fn put_len(bytes: &mut Vec<u8>, value: usize) -> Result<(), EndpointAnalysisError> {
+    let value = u64::try_from(value).map_err(|_| EndpointAnalysisError::CanonicalLengthOverflow)?;
+    bytes.extend_from_slice(&value.to_le_bytes());
+    Ok(())
+}
+
+fn put_bytes(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), EndpointAnalysisError> {
+    put_len(bytes, value.len())?;
+    bytes.extend_from_slice(value);
+    Ok(())
+}
+
+fn put_optional_bytes(
+    bytes: &mut Vec<u8>,
+    value: Option<&[u8]>,
+) -> Result<(), EndpointAnalysisError> {
+    match value {
+        None => bytes.push(0x00),
+        Some(value) => {
+            bytes.push(0x01);
+            put_bytes(bytes, value)?;
+        }
+    }
+    Ok(())
+}
+
+fn put_fingerprint(bytes: &mut Vec<u8>, fingerprint: EndpointFingerprint) {
+    for lane in fingerprint.0 {
+        bytes.extend_from_slice(&lane.to_le_bytes());
+    }
+}
+
+fn stable_fingerprint(domain: &[u8], bytes: &[u8]) -> EndpointFingerprint {
+    const OFFSETS: [u64; 4] = [
+        0xcbf29ce484222325,
+        0x84222325cbf29ce4,
+        0x9e3779b185ebca87,
+        0xd6e8feb86659fd93,
+    ];
+    const PRIME: u64 = 0x100000001b3;
+    let mut lanes = OFFSETS;
+    for (index, byte) in domain.iter().chain(bytes).enumerate() {
+        for (lane_index, lane) in lanes.iter_mut().enumerate() {
+            *lane ^= u64::from(*byte).wrapping_add((index as u64) << (lane_index + 1));
+            *lane = lane.wrapping_mul(PRIME);
+        }
+    }
+    EndpointFingerprint(lanes)
+}
+
+fn collision_checked_equal(
+    left_fingerprint: EndpointFingerprint,
+    left_bytes: &[u8],
+    right_fingerprint: EndpointFingerprint,
+    right_bytes: &[u8],
+) -> Result<bool, EndpointAnalysisError> {
+    if left_fingerprint != right_fingerprint {
+        return Ok(false);
+    }
+    if left_bytes != right_bytes {
+        return Err(EndpointAnalysisError::CanonicalDigestCollision);
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cranelift_entity::EntityRef;
+
+    fn meter() -> EndpointBudgetMeter {
+        EndpointBudgetMeter::new(EndpointAnalysisBudgets::default())
+    }
+
+    fn coordinate(name: &str) -> StableEndpointCoordinate {
+        StableEndpointCoordinate::from_payload(name.as_bytes()).unwrap()
+    }
+
+    fn source(name: &str) -> EndpointSourceAuthorityIdentity {
+        EndpointSourceAuthorityIdentity::from_payload(name.as_bytes()).unwrap()
+    }
+
+    fn unreachable(name: &str) -> EndpointConclusionKey {
+        EndpointConclusionKey {
+            domain: EndpointFactDomain::Reachability,
+            subject: EndpointConclusionSubject::ProvenUnreachable,
+            occurrence_or_region: coordinate(name),
+            control_outcome: None,
+        }
+    }
+
+    fn no_continuation(name: &str) -> EndpointConclusionKey {
+        EndpointConclusionKey {
+            domain: EndpointFactDomain::Continuation,
+            subject: EndpointConclusionSubject::ProvenNoContinuation,
+            occurrence_or_region: coordinate(name),
+            control_outcome: None,
+        }
+    }
+
+    fn fixture_profile_and_registry(
+        conclusions: &[EndpointConclusionKey],
+    ) -> (
+        EndpointSemanticsProfileIdentity,
+        EndpointSourceAuthorityIdentity,
+        EndpointWitnessRegistry,
+    ) {
+        let mut meter = meter();
+        let producer = FixtureEndpointProducerIdentity::from_payload(b"fixture.producer").unwrap();
+        let profile = EndpointSemanticsProfileIdentity::fixture_v1(
+            UncheckedFixtureEndpointCapability::for_test(),
+            vec![producer],
+            &mut meter,
+        )
+        .unwrap();
+        let source = source("fixture.source");
+        let witnesses = conclusions
+            .iter()
+            .enumerate()
+            .map(|(ordinal, conclusion)| EndpointWitness {
+                conclusion: conclusion.clone(),
+                evidence_origin: EndpointEvidenceOriginIdentity::from_payload(
+                    format!("origin.{ordinal}").as_bytes(),
+                )
+                .unwrap(),
+                evidence_bytes: format!("evidence.{ordinal}")
+                    .into_bytes()
+                    .into_boxed_slice(),
+                source: source.clone(),
+                profile_fingerprint: profile.fingerprint,
+                profile_bytes: profile.canonical_bytes.clone(),
+            })
+            .collect();
+        let registry = EndpointWitnessRegistry::fixture(
+            profile.clone(),
+            source.clone(),
+            witnesses,
+            &mut meter,
+        )
+        .unwrap();
+        (profile, source, registry)
+    }
+
+    #[test]
+    fn ea3e_a_001_production_profile_bytes_are_deterministic_and_versioned() {
+        let first = EndpointSemanticsProfileIdentity::production_v1(&mut meter()).unwrap();
+        let second = EndpointSemanticsProfileIdentity::production_v1(&mut meter()).unwrap();
+        assert_eq!(first, second);
+        assert!(
+            first
+                .canonical_bytes
+                .windows(2)
+                .any(|window| { window == IDENTITY_VERSION.to_le_bytes().as_slice() })
+        );
+    }
+
+    #[test]
+    fn ea3e_a_002_production_registry_is_exactly_empty() {
+        let profile = EndpointSemanticsProfileIdentity::production_v1(&mut meter()).unwrap();
+        let registry = EndpointWitnessRegistry::production(profile, source("production")).unwrap();
+        assert_eq!(registry.len(), 0);
+        registry.validate().unwrap();
+    }
+
+    #[test]
+    fn ea3e_a_003_fixture_profile_is_distinct() {
+        let production = EndpointSemanticsProfileIdentity::production_v1(&mut meter()).unwrap();
+        let (fixture, _, _) = fixture_profile_and_registry(&[unreachable("root")]);
+        assert_ne!(production.canonical_bytes, fixture.canonical_bytes);
+        assert_ne!(production.fingerprint, fixture.fingerprint);
+    }
+
+    #[test]
+    fn ea3e_a_004_fixture_producer_set_is_canonical() {
+        let mut left_meter = meter();
+        let mut right_meter = meter();
+        let a = FixtureEndpointProducerIdentity::from_payload(b"a").unwrap();
+        let b = FixtureEndpointProducerIdentity::from_payload(b"b").unwrap();
+        let left = EndpointSemanticsProfileIdentity::fixture_v1(
+            UncheckedFixtureEndpointCapability::for_test(),
+            vec![a.clone(), b.clone()],
+            &mut left_meter,
+        )
+        .unwrap();
+        let right = EndpointSemanticsProfileIdentity::fixture_v1(
+            UncheckedFixtureEndpointCapability::for_test(),
+            vec![b, a],
+            &mut right_meter,
+        )
+        .unwrap();
+        assert_eq!(left, right);
+    }
+
+    #[test]
+    fn ea3e_a_005_duplicate_fixture_producer_is_rejected() {
+        let producer = FixtureEndpointProducerIdentity::from_payload(b"duplicate").unwrap();
+        assert!(matches!(
+            EndpointSemanticsProfileIdentity::fixture_v1(
+                UncheckedFixtureEndpointCapability::for_test(),
+                vec![producer.clone(), producer],
+                &mut meter(),
+            ),
+            Err(EndpointAnalysisError::DuplicateFixtureProducer)
+        ));
+    }
+
+    #[test]
+    fn ea3e_a_006_fixture_profile_cannot_enter_production() {
+        let (profile, _, _) = fixture_profile_and_registry(&[unreachable("root")]);
+        assert_eq!(
+            profile.validate_production(),
+            Err(EndpointAnalysisError::FixtureProfileAtProductionBoundary)
+        );
+    }
+
+    #[test]
+    fn ea3e_a_007_collision_with_unequal_profile_bytes_fails_closed() {
+        let fingerprint = EndpointFingerprint([7; 4]);
+        assert_eq!(
+            collision_checked_equal(fingerprint, b"left", fingerprint, b"right"),
+            Err(EndpointAnalysisError::CanonicalDigestCollision)
+        );
+    }
+
+    #[test]
+    fn ea3e_a_008_foreign_witness_source_is_rejected() {
+        let (profile, fixture_source, registry) =
+            fixture_profile_and_registry(&[unreachable("root")]);
+        let witness = registry.records[EndpointWitnessId::new(0)].clone();
+        assert!(matches!(
+            EndpointWitnessRegistry::fixture(profile, source("other"), vec![witness], &mut meter(),),
+            Err(EndpointAnalysisError::ForeignWitnessAuthority)
+        ));
+        assert_eq!(
+            fixture_source.canonical_bytes(),
+            source("fixture.source").canonical_bytes()
+        );
+    }
+
+    #[test]
+    fn ea3e_a_009_duplicate_witness_is_rejected() {
+        let (profile, source, registry) = fixture_profile_and_registry(&[unreachable("root")]);
+        let witness = registry.records[EndpointWitnessId::new(0)].clone();
+        assert!(matches!(
+            EndpointWitnessRegistry::fixture(
+                profile,
+                source,
+                vec![witness.clone(), witness],
+                &mut meter(),
+            ),
+            Err(EndpointAnalysisError::DuplicateWitness)
+        ));
+    }
+
+    #[test]
+    fn ea3e_a_010_distinct_fatal_payloads_have_distinct_keys() {
+        let make = |payload: &[u8]| EndpointConclusionKey {
+            domain: EndpointFactDomain::EndpointOutcome,
+            subject: EndpointConclusionSubject::ProcessFatal(
+                FatalEndpointIdentity::from_payload(payload).unwrap(),
+            ),
+            occurrence_or_region: coordinate("same"),
+            control_outcome: Some(
+                StableControlOutcomeIdentity::from_payload(b"same-outcome").unwrap(),
+            ),
+        };
+        let left = make(b"fatal-a");
+        let right = make(b"fatal-b");
+        assert_ne!(
+            left.canonical_bytes().unwrap(),
+            right.canonical_bytes().unwrap()
+        );
+        assert_ne!(left.fingerprint().unwrap(), right.fingerprint().unwrap());
+    }
+
+    #[test]
+    fn ea3e_a_011_same_fatal_payload_and_coordinate_reconstructs_same_key() {
+        let key = EndpointConclusionKey {
+            domain: EndpointFactDomain::EndpointOutcome,
+            subject: EndpointConclusionSubject::ProcessFatal(
+                FatalEndpointIdentity::from_payload(b"fatal").unwrap(),
+            ),
+            occurrence_or_region: coordinate("same"),
+            control_outcome: None,
+        };
+        assert_eq!(
+            key.canonical_bytes().unwrap(),
+            key.clone().canonical_bytes().unwrap()
+        );
+    }
+
+    #[test]
+    fn ea3e_a_012_control_outcome_changes_conclusion_key() {
+        let mut left = unreachable("same");
+        let mut right = left.clone();
+        left.control_outcome = Some(StableControlOutcomeIdentity::from_payload(b"a").unwrap());
+        right.control_outcome = Some(StableControlOutcomeIdentity::from_payload(b"b").unwrap());
+        assert_ne!(
+            left.canonical_bytes().unwrap(),
+            right.canonical_bytes().unwrap()
+        );
+    }
+
+    #[test]
+    fn ea3e_a_013_reachability_transitions_are_fail_closed() {
+        let proof = EndpointProofId::new(0);
+        assert_eq!(
+            refine_reachability(WorkReachability::Unresolved, ReachabilityFact::MayExecute),
+            Ok(WorkReachability::MayExecute)
+        );
+        assert_eq!(
+            refine_reachability(
+                WorkReachability::MayExecute,
+                ReachabilityFact::ProvenUnreachable(proof),
+            ),
+            Err(EndpointAnalysisError::ConflictingReachabilityFact)
+        );
+        assert_eq!(
+            refine_reachability(
+                WorkReachability::ProvenUnreachable(proof),
+                ReachabilityFact::ProvenUnreachable(proof),
+            ),
+            Ok(WorkReachability::ProvenUnreachable(proof))
+        );
+    }
+
+    #[test]
+    fn ea3e_a_014_continuation_transitions_are_fail_closed() {
+        let proof = EndpointProofId::new(0);
+        assert_eq!(
+            refine_continuation(WorkContinuation::Unresolved, ContinuationFact::MayContinue),
+            Ok(WorkContinuation::MayContinue)
+        );
+        assert_eq!(
+            refine_continuation(
+                WorkContinuation::MayContinue,
+                ContinuationFact::ProvenNoContinuation(proof),
+            ),
+            Err(EndpointAnalysisError::ConflictingContinuationFact)
+        );
+    }
+
+    #[test]
+    fn ea3e_a_015_unresolved_facts_cannot_publish() {
+        assert_eq!(
+            publish_reachability(WorkReachability::Unresolved),
+            Err(EndpointAnalysisError::UnresolvedFactAtValidation)
+        );
+        assert_eq!(
+            publish_continuation(WorkContinuation::Unresolved),
+            Err(EndpointAnalysisError::UnresolvedFactAtValidation)
+        );
+    }
+
+    #[test]
+    fn ea3e_a_016_predecessor_may_execute_wins() {
+        assert_eq!(
+            predecessor_reachability(&[(
+                ReachabilityFact::MayExecute,
+                ContinuationFact::MayContinue,
+            )]),
+            Ok(PredecessorReachabilityDecision::MayExecute)
+        );
+    }
+
+    #[test]
+    fn ea3e_a_017_predecessor_unknown_is_conservative() {
+        assert_eq!(
+            predecessor_reachability(&[(
+                ReachabilityFact::Unknown,
+                ContinuationFact::ProvenNoContinuation(EndpointProofId::new(0)),
+            )]),
+            Ok(PredecessorReachabilityDecision::Unknown)
+        );
+    }
+
+    #[test]
+    fn ea3e_a_018_no_predecessor_is_topology_contradiction() {
+        assert_eq!(
+            predecessor_reachability(&[]),
+            Err(EndpointAnalysisError::MissingPredecessor)
+        );
+    }
+
+    #[test]
+    fn ea3e_a_019_sequence_transfer_is_exhaustive() {
+        assert_eq!(
+            sequence_suffix_reachability(&ContinuationFact::MayContinue),
+            SequenceReachabilityDecision::MayExecute
+        );
+        assert_eq!(
+            sequence_suffix_reachability(&ContinuationFact::Unknown),
+            SequenceReachabilityDecision::Unknown
+        );
+        assert_eq!(
+            sequence_suffix_reachability(&ContinuationFact::ProvenNoContinuation(
+                EndpointProofId::new(0),
+            )),
+            SequenceReachabilityDecision::RequiresSuffixUnreachable
+        );
+    }
+
+    #[test]
+    fn ea3e_a_020_choice_excludes_only_proven_unreachable() {
+        let proof = EndpointProofId::new(0);
+        assert_eq!(
+            choice_continuation(&[
+                (
+                    ReachabilityFact::ProvenUnreachable(proof),
+                    ContinuationFact::MayContinue,
+                ),
+                (ReachabilityFact::MayExecute, ContinuationFact::Unknown),
+            ]),
+            ChoiceContinuationDecision::Unknown
+        );
+    }
+
+    #[test]
+    fn ea3e_a_021_empty_remaining_choice_requires_region_unreachable() {
+        let proof = EndpointProofId::new(0);
+        assert_eq!(
+            choice_continuation(&[(
+                ReachabilityFact::ProvenUnreachable(proof),
+                ContinuationFact::Unknown,
+            )]),
+            ChoiceContinuationDecision::RequiresRegionUnreachable
+        );
+    }
+
+    #[test]
+    fn ea3e_a_022_all_noncontinuing_choice_requires_aggregate() {
+        let proof = EndpointProofId::new(0);
+        assert_eq!(
+            choice_continuation(&[(
+                ReachabilityFact::MayExecute,
+                ContinuationFact::ProvenNoContinuation(proof),
+            )]),
+            ChoiceContinuationDecision::RequiresAggregateNoContinuation
+        );
+    }
+
+    #[test]
+    fn ea3e_a_023_support_edges_are_canonical_under_insertion_order() {
+        let a = unreachable("a");
+        let b = unreachable("b");
+        let root = no_continuation("root");
+        let (profile, source, registry) = fixture_profile_and_registry(&[a.clone(), b.clone()]);
+        let edge_a = EndpointSupportHyperedge {
+            conclusion: a,
+            derivation: EndpointDerivationRule::BaseWitness(EndpointWitnessId::new(0)),
+            premises: Box::new([]),
+        };
+        let edge_b = EndpointSupportHyperedge {
+            conclusion: b,
+            derivation: EndpointDerivationRule::BaseWitness(EndpointWitnessId::new(1)),
+            premises: Box::new([]),
+        };
+        let aggregate = EndpointSupportHyperedge {
+            conclusion: root,
+            derivation: EndpointDerivationRule::ChoiceNoContinuation(coordinate("region")),
+            premises: Box::new([]),
+        };
+        assert_eq!(
+            aggregate.validate(&registry),
+            Err(EndpointAnalysisError::IncompleteAggregateSupport)
+        );
+        let left = EndpointSupportHypergraph::seal(
+            &profile,
+            &source,
+            &registry,
+            vec![edge_a.clone(), edge_b.clone()],
+            &mut meter(),
+        )
+        .unwrap();
+        let right = EndpointSupportHypergraph::seal(
+            &profile,
+            &source,
+            &registry,
+            vec![edge_b, edge_a],
+            &mut meter(),
+        )
+        .unwrap();
+        assert_eq!(left.canonical_bytes, right.canonical_bytes);
+        left.validate(&profile, &source, &registry).unwrap();
+    }
+
+    #[test]
+    fn ea3e_a_024_duplicate_support_edge_is_rejected() {
+        let conclusion = unreachable("root");
+        let (profile, source, registry) = fixture_profile_and_registry(&[conclusion.clone()]);
+        let edge = EndpointSupportHyperedge {
+            conclusion,
+            derivation: EndpointDerivationRule::BaseWitness(EndpointWitnessId::new(0)),
+            premises: Box::new([]),
+        };
+        assert!(matches!(
+            EndpointSupportHypergraph::seal(
+                &profile,
+                &source,
+                &registry,
+                vec![edge.clone(), edge],
+                &mut meter(),
+            ),
+            Err(EndpointAnalysisError::DuplicateSupportEdge)
+        ));
+    }
+
+    #[test]
+    fn ea3e_a_025_support_budget_is_charged_before_publication() {
+        let conclusion = unreachable("root");
+        let (profile, source, registry) = fixture_profile_and_registry(&[conclusion.clone()]);
+        let edge = EndpointSupportHyperedge {
+            conclusion,
+            derivation: EndpointDerivationRule::BaseWitness(EndpointWitnessId::new(0)),
+            premises: Box::new([]),
+        };
+        let mut budgets = EndpointAnalysisBudgets::default();
+        budgets.support_hyperedges = 0;
+        assert!(matches!(
+            EndpointSupportHypergraph::seal(
+                &profile,
+                &source,
+                &registry,
+                vec![edge],
+                &mut EndpointBudgetMeter::new(budgets),
+            ),
+            Err(EndpointAnalysisError::BudgetExceeded {
+                resource: EndpointResource::SupportHyperedges,
+                ..
+            })
+        ));
+    }
+}

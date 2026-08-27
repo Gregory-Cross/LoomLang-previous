@@ -45,6 +45,9 @@ use crate::pcg::module::MonoCatModule;
 use cranelift_entity::{PrimaryMap, SecondaryMap, entity_impl};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[allow(dead_code)]
+mod effect_endpoint;
+
 const MAX_RESOLVED_EXPRESSIONS: usize = 65_536;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
