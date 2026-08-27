@@ -328,7 +328,7 @@ representation, source names, and digest-only records.
 - exact current-artifact witness registry (empty in production V1);
 - separate source-witness IDs and derived-proof IDs;
 - exact flat must-analysis algebra with private `Unresolved` bottom;
-- proof-independent `EndpointConclusionKey` authority;
+- payload-complete, proof-independent `EndpointConclusionKey` authority;
 - finite semantic support hypergraph and simple-proof restriction;
 - well-founded `(height, canonical unique-node count, bytes)` proof selection;
 - bounded, interned, acyclic, canonical selected-proof DAG;
@@ -399,11 +399,23 @@ Every proof-bearing fact has a complete proof-independent key:
 ```text
 EndpointConclusionKey {
     Reachability | Continuation | EndpointOutcome,
-    conclusion kind,
+    ProvenUnreachable
+        | ProvenNoContinuation
+        | ProcessFatal(exact FatalEndpointIdentity)
+        | ProvenDivergence,
     exact stable occurrence/region,
-    exact outcome when applicable,
+    exact StableControlOutcomeIdentity when applicable,
 }
 ```
+
+The key contains the complete proof-free semantic content of the conclusion,
+not merely its variant tag. `StableControlOutcomeIdentity` identifies the
+control/outcome coordinate and does not replace `FatalEndpointIdentity`. Any
+future payload-bearing conclusion includes its complete canonical payload
+identity. Distinct payload identities produce distinct keys even at the same
+domain, coordinate, and control outcome; a proof for one payload cannot
+substitute for another. Canonical key bytes include complete payload bytes and
+equal compact digests with unequal bytes fail closed.
 
 The same key may occur at most once on any root-to-leaf premise path. A
 propagation step that reintroduces an ancestor key is a cyclic detour and
@@ -433,9 +445,19 @@ complete-content nodes reachable after maximal content interning, independent
 of physical duplication/sharing. Bytes break only finite ties. Worklist,
 allocation, insertion, interning, and initial sharing order have no authority.
 
+The node-count component is minimized over the complete rooted canonical DAG
+and is not necessarily additive across premises. A locally larger premise
+alternative may share content with a sibling and yield the smaller whole-root
+DAG. Per-conclusion local minimization is authoritative only when the algorithm
+proves that it preserves the global rooted-DAG minimum. Bounded exhaustive
+extraction, dynamic programming with canonical reachable-node-content sets, or
+another exact method is permitted; an ordinary scalar shortest-hyperpath cost
+that ignores cross-premise sharing is not.
+
 Independent validation reconstructs key simplicity, exact heights/counts,
 accepted roots, full aggregate coverage, canonical ordering, and minimum rank,
-including proof that no shorter admissible support proof was omitted.
+including proof that no globally smaller rooted proof DAG was omitted rather
+than merely checking that every premise proof was locally minimal.
 
 ### 8.4 Production versus fixture profiles
 
@@ -519,9 +541,10 @@ program-visible outcome is absent from current contract dimensions.
 
 ### 10.2 Revised crucible inventory
 
-The contract now requires 116 crucibles: the original 73, 37 C1 cases, and six
+The contract now requires 118 crucibles: the original 73, 37 C1 cases, and eight
 C2 cases covering finite recursive support, repeated-key rejection, exact
-heights, and selection invariance under worklist/allocation/interning/sharing
+heights, payload-complete fatal conclusions, global rooted-DAG minimization,
+and selection invariance under worklist/allocation/interning/sharing
 perturbations.
 
 ## 11. Current provisional-authority firewall
@@ -562,21 +585,24 @@ Do not combine EA-3E-C with EA-4.
    reconstructed and minimized in that order?
 8. Does physical sharing or worklist/allocation/interning order change the
    selected proof?
-9. Does every aggregate proof cover every relevant alternative?
-10. Does any choice join confuse unreachable with reachable fatal?
-11. Can callback-local nonreturn escape its outcome or traversal coordinate?
-12. Can exact EA-3D base authority be detached, cloned as proof, or mutated?
-13. Does complete bound-use enumeration cover immediate matches that have no old
+9. Can local premise minimization miss the globally minimum maximally interned
+   rooted DAG when sibling premises share canonical nodes?
+10. Can distinct fatal payload identities collapse into one conclusion key?
+11. Does every aggregate proof cover every relevant alternative?
+12. Does any choice join confuse unreachable with reachable fatal?
+13. Can callback-local nonreturn escape its outcome or traversal coordinate?
+14. Can exact EA-3D base authority be detached, cloned as proof, or mutated?
+15. Does complete bound-use enumeration cover immediate matches that have no old
    pending record?
-14. Can an unused declaration fabricate a use or obligation?
-15. Is proof-backed inapplicability clearly distinct from EA-4 discharge?
-16. Are canonical identities independent of arena IDs, allocation order, map
+16. Can an unused declaration fabricate a use or obligation?
+17. Is proof-backed inapplicability clearly distinct from EA-4 discharge?
+18. Are canonical identities independent of arena IDs, allocation order, map
    iteration, target, ABI, representation, and physical pointers?
-17. Can a support/proof cycle, oversized DAG, or deep graph bypass a meter/stack
+19. Can a support/proof cycle, oversized DAG, or deep graph bypass a meter/stack
     bound?
-18. Can failure after a late refinement publish partial authority?
-19. Does production V1 preserve complete EA-3D semantic equality?
-20. Does any production pipeline consumer accept the provisional artifact?
+20. Can failure after a late refinement publish partial authority?
+21. Does production V1 preserve complete EA-3D semantic equality?
+22. Does any production pipeline consumer accept the provisional artifact?
 
 ## 14. Requested verdict vocabulary
 

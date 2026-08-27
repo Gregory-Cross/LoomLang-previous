@@ -348,24 +348,40 @@ enum EndpointFactDomain {
     EndpointOutcome,
 }
 
+enum EndpointConclusionSubject {
+    ProvenUnreachable,
+    ProvenNoContinuation,
+    ProcessFatal(FatalEndpointIdentity),
+    ProvenDivergence,
+}
+
 struct EndpointConclusionKey {
     domain: EndpointFactDomain,
-    conclusion_kind: EndpointConclusionKind,
+    subject: EndpointConclusionSubject,
     occurrence_or_region: StableEndpointCoordinate,
-    outcome: Option<StableControlOutcomeIdentity>,
+    control_outcome: Option<StableControlOutcomeIdentity>,
 }
 ```
 
-The conclusion kind distinguishes at least proven unreachability, proven
-no-continuation, process-fatal outcome, and proven divergence. The coordinate
-is the complete current-artifact semantic occurrence/region coordinate; an
-outcome coordinate is present exactly when the conclusion is outcome-local.
-The owning proof arena inseparably binds the exact EA-3D source authority and
-endpoint profile.
+Exact Rust spelling is nonnormative. The subject contains the complete
+proof-free semantic content of the conclusion, not merely a variant tag. In
+particular, `ProcessFatal` contains the exact `FatalEndpointIdentity`; the
+`StableControlOutcomeIdentity` identifies the exact control/outcome coordinate
+and does not replace that endpoint payload. Any future payload-bearing
+conclusion likewise includes its complete canonical payload identity in the
+key. Two conclusions with distinct semantic payloads are distinct even when
+their domain, occurrence or region, and control outcome coincide, and a proof
+for one payload cannot establish or substitute for another.
+
+The coordinate is the complete current-artifact semantic occurrence/region
+coordinate; a control-outcome coordinate is present exactly when the
+conclusion is outcome-local. The owning proof arena inseparably binds the exact
+EA-3D source authority and endpoint profile.
 
 Conclusion-key canonical bytes exclude `EndpointProofId`, arena/allocation
 order, worklist order, pointers, digest-only identity, and physical compiler
-facts. Equal key digest with unequal complete key bytes fails closed.
+facts. They include the complete canonical bytes of every semantic payload.
+Equal key digest with unequal complete key bytes fails closed.
 
 ### 5.2 Finite support and simple proof derivations
 
@@ -401,8 +417,9 @@ keys and rule instances derive only from the bounded current artifact and
 accepted witness registry.
 
 Aggregate support edges have the full relevant arm set fixed by the fact
-algebra. Proof minimization may choose a smaller proof for each premise but
-MUST NOT omit an arm or other required alternative.
+algebra. Proof minimization may choose among valid proofs for each premise, but
+the authoritative choice minimizes the complete rooted proof DAG and MUST NOT
+omit an arm or other required alternative.
 
 An integrated worklist implementation is permitted only if it independently
 proves the same finite support and simple-proof normal form. A proof budget
@@ -437,6 +454,13 @@ nodes reachable from the root after maximal interning by complete node
 content, including the root. Physical duplication, pointer sharing, insertion
 order, and arena IDs do not affect it.
 
+This whole-root cost is not necessarily additive across premises. A locally
+larger premise proof may share canonical nodes with a sibling premise and
+therefore produce a smaller maximally interned rooted DAG. Independently
+selecting the locally minimum proof for every premise is not authoritative
+unless the algorithm proves that the resulting combination also minimizes the
+root's canonical unique-node count.
+
 Canonical proof bytes contain a domain/version tag, conclusion key,
 derivation rule, complete ordered premise content commitments, accepted
 base-root set, exact profile, exact EA-3D source authority, derivation height,
@@ -446,8 +470,10 @@ closed.
 Selection considers all finite simple support candidates admitted by the
 current support hypergraph and frozen rank. Raw lexicographic bytes break only
 finite ties after the two natural-number measures. An implementation MAY use
-bounded dynamic programming, shortest-hyperpath extraction, or another
-algorithm that proves the same minimum; literal enumeration is not required.
+bounded exhaustive extraction, dynamic programming carrying canonical
+reachable-node-content sets, or another exact algorithm. A scalar
+shortest-hyperpath algorithm is permitted only if it proves the same global
+rooted-DAG minimum; literal enumeration is not required.
 Worklist, allocation, interning, and initial subproof-sharing order have no
 authority. The selected `EndpointProofId` remains a current-artifact
 coordinate; EA-4 owns final completed semantic identity.
@@ -777,8 +803,10 @@ authority, not caller-supplied derived views, and reconstructs:
   collision check, cycle/simple-path check, and selected-proof decision;
 - exact derivation heights and strictly smaller premise heights;
 - maximally interned canonical unique-node counts;
-- aggregate-premise coverage and the minimum selected rank;
-- proof that no smaller admissible simple support proof was omitted;
+- aggregate-premise coverage and the minimum selected rank over the complete
+  maximally interned rooted DAG;
+- proof that no globally smaller admissible simple support proof was omitted,
+  rather than merely checking locally minimal premise proofs;
 - every reachability and continuation record;
 - every finite endpoint-outcome projection;
 - callable/control fixed-point results;
@@ -1081,6 +1109,13 @@ count is zero.
      minimum `(height, canonical unique-node count, canonical bytes)` proof.
 116. A longer witness-rooted cyclic detour cannot displace a direct or shorter
      simple proof even when its raw byte prefix sorts earlier.
+117. Two distinct `FatalEndpointIdentity` values at the same occurrence and
+     control-outcome coordinate produce distinct `EndpointConclusionKey`
+     values; neither proof can substitute for the other.
+118. Two equal-height alternatives exist for one premise. The locally larger
+     alternative shares canonical nodes with a sibling premise and gives the
+     smaller whole-root unique-node count. The globally smaller rooted DAG wins
+     under all worklist, allocation, insertion, and initial-sharing orders.
 
 ## 14. Implementation slices
 
