@@ -1,9 +1,10 @@
-//! Private EA-3D-A/B control-equation authority.
+//! Private combined EA-3D control-equation authority.
 //!
 //! This module deliberately publishes no compiler typestate. It consumes the
 //! sealed control-bearing EA-3P route, retains that route for the lifetime of
-//! the transaction, and constructs only the OptionMap and finite-carrier
-//! VectorMap parts of the future combined EA-3C/EA-3D authority.
+//! the transaction, and constructs the OptionMap, finite-carrier VectorMap,
+//! and occurrence-sensitive Iterate parts of the combined EA-3C/EA-3D
+//! authority.
 
 #![allow(dead_code)]
 
@@ -24,19 +25,20 @@ use crate::compiler::effect_structure::{
     CallbackCardinality, OperationalArmIdentity, OperationalOccurrenceKey,
     OperationalStructureExpr, StructuralRegionIdentity, TraversalStructure,
 };
+use crate::pcg::callable_signature::SemanticObject;
 use crate::pcg::callable_topology::{CallableCandidateKnowledge, CanonicalDefinitionIdentity};
-use crate::pcg::ids::{DefId, MonoCatId};
+use crate::pcg::ids::{CallableIterationId, DefId, MonoCatId, SemanticObjectId};
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::primitive::PrimitiveId;
 use cranelift_entity::{EntityRef, PrimaryMap, entity_impl};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-struct ResolvedControlEquationId(u32);
+pub struct ResolvedControlEquationId(u32);
 entity_impl!(ResolvedControlEquationId, "resolved-control-equation");
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-struct ResolvedTraversalCallbackBindingId(u32);
+pub(crate) struct ResolvedTraversalCallbackBindingId(u32);
 entity_impl!(
     ResolvedTraversalCallbackBindingId,
     "resolved-traversal-binding"
@@ -47,7 +49,7 @@ struct ResolvedControlExprId(u32);
 entity_impl!(ResolvedControlExprId, "resolved-control-expression");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum ResolvedControlKind {
+pub(crate) enum ResolvedControlKind {
     OptionMap,
     VectorMap,
     Iterate,
@@ -90,6 +92,25 @@ struct ResolvedControlExpr {
 enum ResolvedControlEquation {
     OptionMap(ResolvedOptionTraversal),
     VectorMap(ResolvedVectorTraversalRecurrence),
+    Iterate(ResolvedIterateRecurrence),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResolvedIterateRecurrence {
+    coordinate: ResolvedControlCoordinate,
+    recurrence: ControlRecurrenceKind,
+    iteration: CallableIterationId,
+    step_occurrence: OperationalOccurrenceKey,
+    relative_step_path: Box<[u16]>,
+    step_expression: crate::compiler::effect_resolution::ResolvedOperationalExprId,
+    capture_components: u16,
+    capture_authority: Box<[SemanticObjectId]>,
+    state_components: Box<[SemanticObjectId]>,
+    state_authority: SemanticObjectId,
+    result_authority: SemanticObjectId,
+    left_exit_authority: SemanticObjectId,
+    right_continue_authority: SemanticObjectId,
+    recurrence_backedge: ResolvedControlEquationId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -180,15 +201,15 @@ enum ResolvedTraversalCallbackDisposition {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct ResolvedTraversalCandidateArm {
-    ordinal: u32,
-    candidate_definition: DefId,
-    canonical_definition: CanonicalDefinitionIdentity,
-    target: ResolvedTraversalSymbolicTarget,
+pub(crate) struct ResolvedTraversalCandidateArm {
+    pub(crate) ordinal: u32,
+    pub(crate) candidate_definition: DefId,
+    pub(crate) canonical_definition: CanonicalDefinitionIdentity,
+    pub(crate) target: ResolvedTraversalSymbolicTarget,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum ResolvedTraversalSymbolicTarget {
+pub(crate) enum ResolvedTraversalSymbolicTarget {
     RecursiveMember {
         source_scc: OperationalSccId,
         target_scc: OperationalSccId,
@@ -201,21 +222,25 @@ enum ResolvedTraversalSymbolicTarget {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum OperationalEquationRequirement {
+pub(crate) enum OperationalEquationRequirement {
     /// Symbolic EA-3B coordinate. EA-3D-A never fabricates an EA-3C equation-set
     /// ID before the combined resolver exists.
     CallableMember {
         scc_identity: Box<[u8]>,
         member: u32,
     },
+    /// Current combined EA-3C equation entry. Only the live combined resolver
+    /// can construct this coordinate after the callable equation table exists.
+    CurrentCallableMember(crate::compiler::effect_resolution::OperationalEquationEntry),
     Control {
         occurrence: OperationalOccurrenceKey,
         equation: ResolvedControlEquationId,
     },
+    CurrentControl(ResolvedControlEquationId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum DefinitionOperationalSummaryCompleteness {
+pub(crate) enum DefinitionOperationalSummaryCompleteness {
     Complete,
     EquationDependent {
         required_equations: Box<[OperationalEquationRequirement]>,
@@ -225,17 +250,74 @@ enum DefinitionOperationalSummaryCompleteness {
 }
 
 #[derive(Clone, Debug)]
-struct CallbackBehavior {
-    summary: OperationalSummary,
-    completeness: DefinitionOperationalSummaryCompleteness,
+pub(crate) struct CallbackBehavior {
+    pub(crate) summary: OperationalSummary,
+    pub(crate) completeness: DefinitionOperationalSummaryCompleteness,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CurrentTraversalCallbackContext {
+    pub(crate) equation: ResolvedControlEquationId,
+    pub(crate) binding: ResolvedTraversalCallbackBindingId,
+    pub(crate) occurrence: OperationalOccurrenceKey,
+    pub(crate) kind: ResolvedControlKind,
+    pub(crate) callback_component_path: Box<[u16]>,
+    pub(crate) protocol: TopologyBoundProtocolRef,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CurrentTraversalDisposition {
+    Closed(Box<[ResolvedTraversalCandidateArm]>),
+    OpenExplicit {
+        bound: TopologyBoundOperationalBoundId,
+        claim_origin: Box<[u8]>,
+    },
+    MaximalUnknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CurrentTraversalManifest {
+    pub(crate) context: CurrentTraversalCallbackContext,
+    pub(crate) disposition: CurrentTraversalDisposition,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CurrentIterateManifest {
+    pub(crate) equation: ResolvedControlEquationId,
+    pub(crate) occurrence: OperationalOccurrenceKey,
+    pub(crate) iteration: CallableIterationId,
+    pub(crate) step_occurrence: OperationalOccurrenceKey,
+    pub(crate) relative_step_path: Box<[u16]>,
+    pub(crate) step_expression: crate::compiler::effect_resolution::ResolvedOperationalExprId,
+    pub(crate) capture_components: u16,
+    pub(crate) capture_authority: Box<[SemanticObjectId]>,
+    pub(crate) state_components: Box<[SemanticObjectId]>,
+    pub(crate) result_authority: SemanticObjectId,
+    pub(crate) right_continue_authority: SemanticObjectId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CurrentControlManifest {
+    Traversal(CurrentTraversalManifest),
+    Iterate(CurrentIterateManifest),
+}
+
+impl CurrentControlManifest {
+    pub(crate) fn equation(&self) -> ResolvedControlEquationId {
+        match self {
+            Self::Traversal(value) => value.context.equation,
+            Self::Iterate(value) => value.equation,
+        }
+    }
 }
 
 /// Sealed inside the private control module. The future combined resolver will
 /// implement this over its live transaction; production callers cannot inject
 /// detached summaries.
-trait SealedCallbackBehaviorProvider {
+pub(crate) trait SealedCallbackBehaviorProvider {
     fn behavior_for(
         &self,
+        context: &CurrentTraversalCallbackContext,
         arm: &ResolvedTraversalCandidateArm,
     ) -> Result<CallbackBehavior, ControlResolutionError>;
 }
@@ -278,6 +360,29 @@ struct ResolvedVectorMayFailureAuthority {
 enum ResolvedControlProjection {
     OptionMap(ResolvedOptionProjection),
     VectorMap(ResolvedVectorProjection),
+    Iterate(ResolvedIterateProjection),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResolvedIterateProjection {
+    equation: ResolvedControlEquationId,
+    step_expression: crate::compiler::effect_resolution::ResolvedOperationalExprId,
+    summary: OperationalSummary,
+    may_failure: ResolvedVectorMayFailureAuthority,
+    completeness: DefinitionOperationalSummaryCompleteness,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CurrentControlProjection {
+    pub(crate) summary: OperationalSummary,
+    pub(crate) requirements: Box<[CurrentOperationalEquationRequirement]>,
+    pub(crate) contains_conservative_unknown: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum CurrentOperationalEquationRequirement {
+    Callable(crate::compiler::effect_resolution::OperationalEquationEntry),
+    Control(ResolvedControlEquationId),
 }
 
 #[derive(Debug)]
@@ -289,7 +394,7 @@ struct ResolvedControlArena {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Ea3dControlResolutionLimits {
+pub(crate) struct Ea3dControlResolutionLimits {
     max_reserved_equations: usize,
     max_callback_bindings: usize,
     max_candidate_arms: usize,
@@ -307,6 +412,16 @@ struct Ea3dControlResolutionLimits {
     max_may_failure_query_work: usize,
     max_vector_reconstruction_work: usize,
     max_vector_aggregate_work: usize,
+    max_iterate_equations: usize,
+    max_iterate_semantic_components: usize,
+    max_iterate_recurrence_references: usize,
+    max_iterate_projection_work: usize,
+    max_iterate_reconstruction_work: usize,
+    max_combined_equation_work: usize,
+    max_candidate_summary_references: usize,
+    max_pending_obligations: usize,
+    max_obligation_validation_work: usize,
+    max_readiness_reconstruction_work: usize,
 }
 
 impl Default for Ea3dControlResolutionLimits {
@@ -329,7 +444,93 @@ impl Default for Ea3dControlResolutionLimits {
             max_may_failure_query_work: 2_097_152,
             max_vector_reconstruction_work: 2_097_152,
             max_vector_aggregate_work: 4_194_304,
+            max_iterate_equations: 16_384,
+            max_iterate_semantic_components: 262_144,
+            max_iterate_recurrence_references: 262_144,
+            max_iterate_projection_work: 2_097_152,
+            max_iterate_reconstruction_work: 2_097_152,
+            max_combined_equation_work: 2_097_152,
+            max_candidate_summary_references: 262_144,
+            max_pending_obligations: 65_536,
+            max_obligation_validation_work: 262_144,
+            max_readiness_reconstruction_work: 262_144,
         }
+    }
+}
+
+impl Ea3dControlResolutionLimits {
+    #[cfg(test)]
+    pub(crate) fn with_resource_limit(
+        mut self,
+        resource: ControlResolutionResource,
+        limit: usize,
+    ) -> Self {
+        match resource {
+            ControlResolutionResource::ReservedEquations => self.max_reserved_equations = limit,
+            ControlResolutionResource::CallbackBindings => self.max_callback_bindings = limit,
+            ControlResolutionResource::CandidateArms => self.max_candidate_arms = limit,
+            ControlResolutionResource::BindingReconstructionWork => {
+                self.max_binding_reconstruction_work = limit
+            }
+            ControlResolutionResource::OptionEquations => self.max_option_equations = limit,
+            ControlResolutionResource::ControlReferences => self.max_control_references = limit,
+            ControlResolutionResource::OptionProjectionWork => {
+                self.max_option_projection_work = limit
+            }
+            ControlResolutionResource::CompletenessRequirements => {
+                self.max_completeness_requirements = limit
+            }
+            ControlResolutionResource::AggregateWork => self.max_aggregate_work = limit,
+            ControlResolutionResource::VectorEquations => self.max_vector_equations = limit,
+            ControlResolutionResource::FiniteRecurrenceReferences => {
+                self.max_finite_recurrence_references = limit
+            }
+            ControlResolutionResource::CallbackOutcomeEdges => {
+                self.max_callback_outcome_edges = limit
+            }
+            ControlResolutionResource::IntrinsicAtomValidation => {
+                self.max_intrinsic_atom_validation = limit
+            }
+            ControlResolutionResource::VectorProjectionWork => {
+                self.max_vector_projection_work = limit
+            }
+            ControlResolutionResource::MayFailureQueryWork => {
+                self.max_may_failure_query_work = limit
+            }
+            ControlResolutionResource::VectorReconstructionWork => {
+                self.max_vector_reconstruction_work = limit
+            }
+            ControlResolutionResource::VectorAggregateWork => {
+                self.max_vector_aggregate_work = limit
+            }
+            ControlResolutionResource::IterateEquations => self.max_iterate_equations = limit,
+            ControlResolutionResource::IterateSemanticComponents => {
+                self.max_iterate_semantic_components = limit
+            }
+            ControlResolutionResource::IterateRecurrenceReferences => {
+                self.max_iterate_recurrence_references = limit
+            }
+            ControlResolutionResource::IterateProjectionWork => {
+                self.max_iterate_projection_work = limit
+            }
+            ControlResolutionResource::IterateReconstructionWork => {
+                self.max_iterate_reconstruction_work = limit
+            }
+            ControlResolutionResource::CombinedEquationWork => {
+                self.max_combined_equation_work = limit
+            }
+            ControlResolutionResource::CandidateSummaryReferences => {
+                self.max_candidate_summary_references = limit
+            }
+            ControlResolutionResource::PendingObligations => self.max_pending_obligations = limit,
+            ControlResolutionResource::ObligationValidationWork => {
+                self.max_obligation_validation_work = limit
+            }
+            ControlResolutionResource::ReadinessReconstructionWork => {
+                self.max_readiness_reconstruction_work = limit
+            }
+        }
+        self
     }
 }
 
@@ -352,10 +553,20 @@ struct Ea3dControlResolutionUsage {
     may_failure_query_work: usize,
     vector_reconstruction_work: usize,
     vector_aggregate_work: usize,
+    iterate_equations: usize,
+    iterate_semantic_components: usize,
+    iterate_recurrence_references: usize,
+    iterate_projection_work: usize,
+    iterate_reconstruction_work: usize,
+    combined_equation_work: usize,
+    candidate_summary_references: usize,
+    pending_obligations: usize,
+    obligation_validation_work: usize,
+    readiness_reconstruction_work: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ControlResolutionResource {
+pub(crate) enum ControlResolutionResource {
     ReservedEquations,
     CallbackBindings,
     CandidateArms,
@@ -373,10 +584,20 @@ enum ControlResolutionResource {
     MayFailureQueryWork,
     VectorReconstructionWork,
     VectorAggregateWork,
+    IterateEquations,
+    IterateSemanticComponents,
+    IterateRecurrenceReferences,
+    IterateProjectionWork,
+    IterateReconstructionWork,
+    CombinedEquationWork,
+    CandidateSummaryReferences,
+    PendingObligations,
+    ObligationValidationWork,
+    ReadinessReconstructionWork,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Ea3dAInjectedFailureStage {
+pub(crate) enum Ea3dAInjectedFailureStage {
     ControlIdReservation,
     FirstBindingConstruction,
     BindingReconstruction,
@@ -392,10 +613,24 @@ enum Ea3dAInjectedFailureStage {
     MayFailureGroundwork,
     VectorReconstruction,
     VectorPrivateFinalValidation,
+    FirstIterateEquation,
+    IterateCaptureStateValidation,
+    IterateNestedRelation,
+    ProductionProviderBinding,
+    CombinedOperationalExpression,
+    CombinedCallableEquation,
+    ControlCompletion,
+    SummaryProjection,
+    MayFailureIndexing,
+    ObligationConstruction,
+    PendingObligationValidation,
+    ReadinessReconstruction,
+    FinalReadySealing,
+    PassThroughValidation,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-enum ControlResolutionError {
+pub(crate) enum ControlResolutionError {
     #[error("sealed EA-3P authority rejected EA-3D-A: {0}")]
     PreparedAuthority(String),
     #[error("EA-3D-A deferred unsupported control kind {0:?}")]
@@ -424,6 +659,27 @@ enum ControlResolutionError {
     NonCanonicalEquationRequirements,
     #[error("callback behavior provider rejected symbolic target")]
     CallbackBehaviorUnavailable,
+    #[error(
+        "current callback target member mismatch: expected {expected_scc:?}/{expected_member}, actual {actual_scc:?}/{actual_member}"
+    )]
+    CurrentCallbackMemberMismatch {
+        expected_scc: OperationalSccId,
+        expected_member: u32,
+        actual_scc: OperationalSccId,
+        actual_member: u32,
+    },
+    #[error("current callback target shape does not match its sealed symbolic arm")]
+    CurrentCallbackTargetShapeMismatch,
+    #[error("current callback invocation could not be resolved from the active callable equation")]
+    CurrentCallbackInvocationUnavailable,
+    #[error("current callback invocation could not be projected from the active callable equation")]
+    CurrentCallbackProjectionUnavailable,
+    #[error("current callback canonical definition identity differs from its sealed arm")]
+    CurrentCallbackIdentityMismatch,
+    #[error("current callback explicit-bound lookup failed")]
+    CurrentCallbackBoundLookupUnavailable,
+    #[error("current callback explicit-bound validation failed")]
+    CurrentCallbackBoundValidationFailed,
     #[error("VectorMap EA-1 intrinsic authority is missing, duplicated, or malformed")]
     VectorIntrinsicAuthorityMismatch,
     #[error("VectorMap finite recurrence relation is malformed")]
@@ -432,12 +688,22 @@ enum ControlResolutionError {
     VectorReconstructionMismatch,
     #[error("VectorMap may-failure authority is malformed")]
     VectorMayFailureMismatch,
-    #[error("EA-3D-A exceeded {resource:?} budget {limit}")]
+    #[error("Iterate prepared, W1, EA-2, or node authority is inconsistent")]
+    IterateAuthorityMismatch,
+    #[error("Iterate capture prefix or evolving-state authority is inconsistent")]
+    IterateCaptureStateMismatch,
+    #[error("Iterate step relation or recurrence backedge is inconsistent")]
+    IterateRecurrenceMismatch,
+    #[error("Iterate stored equation failed independent reconstruction")]
+    IterateReconstructionMismatch,
+    #[error("combined EA-3C/EA-3D projection retained a symbolic groundwork coordinate")]
+    UnresolvedSymbolicCallableRequirement,
+    #[error("EA-3D exceeded {resource:?} budget {limit}")]
     BudgetExceeded {
         resource: ControlResolutionResource,
         limit: usize,
     },
-    #[error("injected EA-3D-A failure after {0:?}")]
+    #[error("injected EA-3D failure after {0:?}")]
     InjectedFailure(Ea3dAInjectedFailureStage),
 }
 
@@ -529,6 +795,46 @@ impl BudgetMeter {
                 &mut self.usage.vector_aggregate_work,
                 self.limits.max_vector_aggregate_work,
             ),
+            ControlResolutionResource::IterateEquations => (
+                &mut self.usage.iterate_equations,
+                self.limits.max_iterate_equations,
+            ),
+            ControlResolutionResource::IterateSemanticComponents => (
+                &mut self.usage.iterate_semantic_components,
+                self.limits.max_iterate_semantic_components,
+            ),
+            ControlResolutionResource::IterateRecurrenceReferences => (
+                &mut self.usage.iterate_recurrence_references,
+                self.limits.max_iterate_recurrence_references,
+            ),
+            ControlResolutionResource::IterateProjectionWork => (
+                &mut self.usage.iterate_projection_work,
+                self.limits.max_iterate_projection_work,
+            ),
+            ControlResolutionResource::IterateReconstructionWork => (
+                &mut self.usage.iterate_reconstruction_work,
+                self.limits.max_iterate_reconstruction_work,
+            ),
+            ControlResolutionResource::CombinedEquationWork => (
+                &mut self.usage.combined_equation_work,
+                self.limits.max_combined_equation_work,
+            ),
+            ControlResolutionResource::CandidateSummaryReferences => (
+                &mut self.usage.candidate_summary_references,
+                self.limits.max_candidate_summary_references,
+            ),
+            ControlResolutionResource::PendingObligations => (
+                &mut self.usage.pending_obligations,
+                self.limits.max_pending_obligations,
+            ),
+            ControlResolutionResource::ObligationValidationWork => (
+                &mut self.usage.obligation_validation_work,
+                self.limits.max_obligation_validation_work,
+            ),
+            ControlResolutionResource::ReadinessReconstructionWork => (
+                &mut self.usage.readiness_reconstruction_work,
+                self.limits.max_readiness_reconstruction_work,
+            ),
         };
         *counter = counter
             .checked_add(amount)
@@ -557,19 +863,137 @@ impl BudgetMeter {
         }
         Ok(())
     }
+
+    #[cfg(test)]
+    fn usage(&self, resource: ControlResolutionResource) -> usize {
+        match resource {
+            ControlResolutionResource::ReservedEquations => self.usage.reserved_equations,
+            ControlResolutionResource::CallbackBindings => self.usage.callback_bindings,
+            ControlResolutionResource::CandidateArms => self.usage.candidate_arms,
+            ControlResolutionResource::BindingReconstructionWork => {
+                self.usage.binding_reconstruction_work
+            }
+            ControlResolutionResource::OptionEquations => self.usage.option_equations,
+            ControlResolutionResource::ControlReferences => self.usage.control_references,
+            ControlResolutionResource::OptionProjectionWork => self.usage.option_projection_work,
+            ControlResolutionResource::CompletenessRequirements => {
+                self.usage.completeness_requirements
+            }
+            ControlResolutionResource::AggregateWork => self.usage.aggregate_work,
+            ControlResolutionResource::VectorEquations => self.usage.vector_equations,
+            ControlResolutionResource::FiniteRecurrenceReferences => {
+                self.usage.finite_recurrence_references
+            }
+            ControlResolutionResource::CallbackOutcomeEdges => self.usage.callback_outcome_edges,
+            ControlResolutionResource::IntrinsicAtomValidation => {
+                self.usage.intrinsic_atom_validation
+            }
+            ControlResolutionResource::VectorProjectionWork => self.usage.vector_projection_work,
+            ControlResolutionResource::MayFailureQueryWork => self.usage.may_failure_query_work,
+            ControlResolutionResource::VectorReconstructionWork => {
+                self.usage.vector_reconstruction_work
+            }
+            ControlResolutionResource::VectorAggregateWork => self.usage.vector_aggregate_work,
+            ControlResolutionResource::IterateEquations => self.usage.iterate_equations,
+            ControlResolutionResource::IterateSemanticComponents => {
+                self.usage.iterate_semantic_components
+            }
+            ControlResolutionResource::IterateRecurrenceReferences => {
+                self.usage.iterate_recurrence_references
+            }
+            ControlResolutionResource::IterateProjectionWork => self.usage.iterate_projection_work,
+            ControlResolutionResource::IterateReconstructionWork => {
+                self.usage.iterate_reconstruction_work
+            }
+            ControlResolutionResource::CombinedEquationWork => self.usage.combined_equation_work,
+            ControlResolutionResource::CandidateSummaryReferences => {
+                self.usage.candidate_summary_references
+            }
+            ControlResolutionResource::PendingObligations => self.usage.pending_obligations,
+            ControlResolutionResource::ObligationValidationWork => {
+                self.usage.obligation_validation_work
+            }
+            ControlResolutionResource::ReadinessReconstructionWork => {
+                self.usage.readiness_reconstruction_work
+            }
+        }
+    }
 }
 
 /// Owning private transaction. The prepared route and every derived table
 /// share one lifetime and cannot be detached or published.
 #[derive(Debug)]
-struct ControlResolutionTransaction {
+pub(crate) struct ControlResolutionTransaction {
     prepared: Ea3dPreparedOperationalProgram,
     arena: ResolvedControlArena,
     by_coordinate: BTreeMap<ResolvedControlCoordinate, ResolvedControlEquationId>,
     meter: BudgetMeter,
+    injected: Option<Ea3dAInjectedFailureStage>,
 }
 
 impl ControlResolutionTransaction {
+    pub(crate) fn begin_combined(
+        prepared: Ea3dPreparedOperationalProgram,
+    ) -> Result<Self, ControlResolutionError> {
+        Self::begin(prepared, Ea3dControlResolutionLimits::default(), None)
+    }
+
+    pub(crate) fn begin_combined_configured(
+        prepared: Ea3dPreparedOperationalProgram,
+        limits: Ea3dControlResolutionLimits,
+        injected: Option<Ea3dAInjectedFailureStage>,
+    ) -> Result<Self, ControlResolutionError> {
+        Self::begin(prepared, limits, injected)
+    }
+
+    pub(crate) fn source(
+        &self,
+    ) -> &crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram {
+        &self.prepared.common.source
+    }
+
+    pub(crate) fn structural(
+        &self,
+    ) -> &crate::compiler::effect_structure::StructuralOperationalProgram {
+        &self.prepared.common.structural.program
+    }
+
+    pub(crate) fn scc(&self) -> &crate::compiler::effect_scc::CanonicalSccOperationalAuthorityV2 {
+        &self.prepared.common.scc
+    }
+
+    pub(crate) fn bounds(&self) -> &super::SealedTopologyBoundOperationalContracts {
+        &self.prepared.common.bounds
+    }
+
+    pub(crate) fn control_count(&self) -> usize {
+        self.arena.equations.len()
+    }
+
+    pub(crate) fn validate_combined_complete(&mut self) -> Result<(), ControlResolutionError> {
+        self.validate_private_complete()
+    }
+
+    pub(crate) fn charge_combined(
+        &mut self,
+        resource: ControlResolutionResource,
+        amount: usize,
+    ) -> Result<(), ControlResolutionError> {
+        self.meter.charge(resource, amount)
+    }
+
+    pub(crate) fn fail_if_injected(
+        &self,
+        stage: Ea3dAInjectedFailureStage,
+    ) -> Result<(), ControlResolutionError> {
+        fail_after(self.injected, stage)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn resource_usage(&self, resource: ControlResolutionResource) -> usize {
+        self.meter.usage(resource)
+    }
+
     fn begin(
         prepared: Ea3dPreparedOperationalProgram,
         limits: Ea3dControlResolutionLimits,
@@ -674,7 +1098,472 @@ impl ControlResolutionTransaction {
             },
             by_coordinate,
             meter,
+            injected,
         })
+    }
+
+    /// Fills exactly one prepared traversal occurrence inside the owning
+    /// combined transaction. All control IDs have already been reserved by
+    /// `begin`; this method performs no discovery and publishes no artifact.
+    pub(crate) fn resolve_traversal_occurrence<P: SealedCallbackBehaviorProvider>(
+        &mut self,
+        occurrence: &OperationalOccurrenceKey,
+        provider: &P,
+    ) -> Result<(ResolvedControlEquationId, CurrentControlProjection), ControlResolutionError> {
+        let prepared = self
+            .prepared
+            .inventory
+            .traversals
+            .iter()
+            .find(|entry| &entry.occurrence.occurrence == occurrence)
+            .cloned()
+            .ok_or(ControlResolutionError::TraversalAuthorityMismatch)?;
+        let coordinate = Self::traversal_coordinate(&prepared);
+        let equation = self
+            .by_coordinate
+            .get(&coordinate)
+            .copied()
+            .ok_or(ControlResolutionError::MissingControlEquation)?;
+        if self
+            .arena
+            .equations
+            .get(equation)
+            .is_some_and(|reservation| reservation.body.is_some())
+        {
+            return Err(ControlResolutionError::DuplicateControlEquationFill);
+        }
+
+        let binding = self.build_binding(&prepared)?;
+        self.meter
+            .charge(ControlResolutionResource::CallbackBindings, 1)?;
+        let binding_id = self.arena.bindings.push(binding);
+        self.validate_binding_reconstruction(&prepared, binding_id)?;
+
+        let projection = match prepared.kind {
+            PreparedTraversalKind::OptionMap => {
+                let option = self.build_option_equation(&prepared, binding_id)?;
+                self.fill_equation(equation, ResolvedControlEquation::OptionMap(option))?;
+                self.meter
+                    .charge(ControlResolutionResource::OptionEquations, 1)?;
+                let projection = self.project_option(equation, binding_id, provider)?;
+                self.validate_completeness(&projection.completeness)?;
+                ResolvedControlProjection::OptionMap(projection)
+            }
+            PreparedTraversalKind::VectorMap => {
+                let vector =
+                    self.build_vector_equation(&prepared, equation, binding_id, true, None)?;
+                self.fill_equation(equation, ResolvedControlEquation::VectorMap(vector))?;
+                self.meter
+                    .charge(ControlResolutionResource::VectorEquations, 1)?;
+                let projection = self.project_vector(equation, binding_id, provider, None)?;
+                self.validate_completeness(&projection.completeness)?;
+                self.validate_vector_reconstruction(&prepared, equation, binding_id)?;
+                ResolvedControlProjection::VectorMap(projection)
+            }
+        };
+        if self
+            .arena
+            .projections
+            .insert(equation, projection)
+            .is_some()
+        {
+            return Err(ControlResolutionError::DuplicateControlEquationFill);
+        }
+        self.meter
+            .charge(ControlResolutionResource::CombinedEquationWork, 1)?;
+        let current = self.current_projection(equation)?;
+        Ok((equation, current))
+    }
+
+    pub(crate) fn current_projection(
+        &self,
+        equation: ResolvedControlEquationId,
+    ) -> Result<CurrentControlProjection, ControlResolutionError> {
+        let (summary, completeness) = match self.arena.projections.get(&equation) {
+            Some(ResolvedControlProjection::OptionMap(projection)) => {
+                (&projection.summary, &projection.completeness)
+            }
+            Some(ResolvedControlProjection::VectorMap(projection)) => {
+                (&projection.summary, &projection.completeness)
+            }
+            Some(ResolvedControlProjection::Iterate(projection)) => {
+                (&projection.summary, &projection.completeness)
+            }
+            None => return Err(ControlResolutionError::ControlReferenceMismatch),
+        };
+        let mut requirements = Vec::new();
+        let contains_conservative_unknown = match completeness {
+            DefinitionOperationalSummaryCompleteness::Complete => false,
+            DefinitionOperationalSummaryCompleteness::ConservativeUnknown => true,
+            DefinitionOperationalSummaryCompleteness::EquationDependent {
+                required_equations,
+                contains_conservative_unknown,
+            } => {
+                for requirement in required_equations.iter() {
+                    match requirement {
+                        OperationalEquationRequirement::CurrentCallableMember(entry) => {
+                            requirements
+                                .push(CurrentOperationalEquationRequirement::Callable(*entry));
+                        }
+                        OperationalEquationRequirement::Control { equation, .. } => {
+                            requirements
+                                .push(CurrentOperationalEquationRequirement::Control(*equation));
+                        }
+                        OperationalEquationRequirement::CurrentControl(equation) => {
+                            requirements
+                                .push(CurrentOperationalEquationRequirement::Control(*equation));
+                        }
+                        OperationalEquationRequirement::CallableMember { .. } => {
+                            return Err(
+                                ControlResolutionError::UnresolvedSymbolicCallableRequirement,
+                            );
+                        }
+                    }
+                }
+                *contains_conservative_unknown
+            }
+        };
+        // A private filled projection may be complete relative to its sealed
+        // fixture/provider, but the combined current-artifact summary remains
+        // equation-aware. The owning control coordinate is always part of the
+        // final paired authority.
+        requirements.push(CurrentOperationalEquationRequirement::Control(equation));
+        requirements.sort();
+        requirements.dedup();
+        Ok(CurrentControlProjection {
+            summary: summary.clone(),
+            requirements: requirements.into_boxed_slice(),
+            contains_conservative_unknown,
+        })
+    }
+
+    pub(crate) fn current_traversal_manifest(
+        &self,
+        equation: ResolvedControlEquationId,
+    ) -> Result<CurrentTraversalManifest, ControlResolutionError> {
+        let reservation = self
+            .arena
+            .equations
+            .get(equation)
+            .ok_or(ControlResolutionError::MissingControlEquation)?;
+        let binding = match reservation.body.as_ref() {
+            Some(ResolvedControlEquation::OptionMap(value)) => value.callback,
+            Some(ResolvedControlEquation::VectorMap(value)) => value.callback,
+            Some(ResolvedControlEquation::Iterate(_)) | None => {
+                return Err(ControlResolutionError::WrongControlEquationKind);
+            }
+        };
+        let record = self
+            .arena
+            .bindings
+            .get(binding)
+            .ok_or(ControlResolutionError::ControlReferenceMismatch)?;
+        if record.coordinate != reservation.coordinate {
+            return Err(ControlResolutionError::ControlReferenceMismatch);
+        }
+        let context = CurrentTraversalCallbackContext {
+            equation,
+            binding,
+            occurrence: record.coordinate.occurrence.clone(),
+            kind: record.coordinate.kind,
+            callback_component_path: record.callback_component_path.clone(),
+            protocol: record.protocol.clone(),
+        };
+        let disposition = match &record.disposition {
+            ResolvedTraversalCallbackDisposition::Closed(arms) => {
+                CurrentTraversalDisposition::Closed(arms.clone())
+            }
+            ResolvedTraversalCallbackDisposition::OpenExplicit {
+                bound,
+                claim_origin,
+            } => CurrentTraversalDisposition::OpenExplicit {
+                bound: *bound,
+                claim_origin: claim_origin.canonical_bytes().into(),
+            },
+            ResolvedTraversalCallbackDisposition::MaximalUnknown { .. } => {
+                CurrentTraversalDisposition::MaximalUnknown
+            }
+        };
+        Ok(CurrentTraversalManifest {
+            context,
+            disposition,
+        })
+    }
+
+    pub(crate) fn current_control_manifest(
+        &self,
+        equation: ResolvedControlEquationId,
+    ) -> Result<CurrentControlManifest, ControlResolutionError> {
+        let reservation = self
+            .arena
+            .equations
+            .get(equation)
+            .ok_or(ControlResolutionError::MissingControlEquation)?;
+        match reservation.body.as_ref() {
+            Some(ResolvedControlEquation::OptionMap(_))
+            | Some(ResolvedControlEquation::VectorMap(_)) => self
+                .current_traversal_manifest(equation)
+                .map(CurrentControlManifest::Traversal),
+            Some(ResolvedControlEquation::Iterate(value)) => {
+                Ok(CurrentControlManifest::Iterate(CurrentIterateManifest {
+                    equation,
+                    occurrence: value.coordinate.occurrence.clone(),
+                    iteration: value.iteration,
+                    step_occurrence: value.step_occurrence.clone(),
+                    relative_step_path: value.relative_step_path.clone(),
+                    step_expression: value.step_expression,
+                    capture_components: value.capture_components,
+                    capture_authority: value.capture_authority.clone(),
+                    state_components: value.state_components.clone(),
+                    result_authority: value.result_authority,
+                    right_continue_authority: value.right_continue_authority,
+                }))
+            }
+            None => Err(ControlResolutionError::MissingControlEquation),
+        }
+    }
+
+    /// Fills one occurrence-sensitive CatIterate equation. The caller supplies
+    /// the step expression and its projection from the live combined EA-3C
+    /// resolver; no detached or caller-authored summary enters this boundary.
+    pub(crate) fn resolve_iterate_occurrence(
+        &mut self,
+        occurrence: &OperationalOccurrenceKey,
+        step_expression: crate::compiler::effect_resolution::ResolvedOperationalExprId,
+        step_behavior: CallbackBehavior,
+    ) -> Result<(ResolvedControlEquationId, CurrentControlProjection), ControlResolutionError> {
+        let prepared = self
+            .prepared
+            .inventory
+            .iterations
+            .iter()
+            .find(|entry| &entry.occurrence.occurrence == occurrence)
+            .cloned()
+            .ok_or(ControlResolutionError::IterateAuthorityMismatch)?;
+        let coordinate = Self::iteration_coordinate(&prepared);
+        let equation = self
+            .by_coordinate
+            .get(&coordinate)
+            .copied()
+            .ok_or(ControlResolutionError::MissingControlEquation)?;
+        if self
+            .arena
+            .equations
+            .get(equation)
+            .is_some_and(|reservation| reservation.body.is_some())
+        {
+            return Err(ControlResolutionError::DuplicateControlEquationFill);
+        }
+        let iterate = self.build_iterate_equation(&prepared, equation, step_expression)?;
+        self.fill_equation(equation, ResolvedControlEquation::Iterate(iterate))?;
+        self.fail_if_injected(Ea3dAInjectedFailureStage::FirstIterateEquation)?;
+        self.meter
+            .charge(ControlResolutionResource::IterateEquations, 1)?;
+        self.meter
+            .charge(ControlResolutionResource::IterateRecurrenceReferences, 1)?;
+        let projection = self.project_iterate(equation, step_expression, step_behavior)?;
+        self.validate_completeness(&projection.completeness)?;
+        if self
+            .arena
+            .projections
+            .insert(equation, ResolvedControlProjection::Iterate(projection))
+            .is_some()
+        {
+            return Err(ControlResolutionError::DuplicateControlEquationFill);
+        }
+        self.validate_iterate_reconstruction(&prepared, equation, step_expression)?;
+        self.fail_if_injected(Ea3dAInjectedFailureStage::IterateNestedRelation)?;
+        self.meter
+            .charge(ControlResolutionResource::CombinedEquationWork, 1)?;
+        Ok((equation, self.current_projection(equation)?))
+    }
+
+    fn iteration_coordinate(
+        iteration: &super::PreparedIterationOccurrence,
+    ) -> ResolvedControlCoordinate {
+        ResolvedControlCoordinate {
+            occurrence: iteration.occurrence.occurrence.clone(),
+            node: iteration.occurrence.node,
+            kind: ResolvedControlKind::Iterate,
+            prepared_site: PreparedControlSite::Iterate(iteration.iteration.index() as u32),
+        }
+    }
+
+    fn build_iterate_equation(
+        &mut self,
+        prepared: &super::PreparedIterationOccurrence,
+        equation: ResolvedControlEquationId,
+        step_expression: crate::compiler::effect_resolution::ResolvedOperationalExprId,
+    ) -> Result<ResolvedIterateRecurrence, ControlResolutionError> {
+        let coordinate = Self::iteration_coordinate(prepared);
+        let root = self
+            .prepared
+            .common
+            .structural
+            .program
+            .definition(coordinate.occurrence.owner_definition)
+            .ok_or(ControlResolutionError::IterateAuthorityMismatch)?;
+        let occurrence = find_occurrence(root, &coordinate.occurrence)
+            .ok_or(ControlResolutionError::IterateAuthorityMismatch)?;
+        let OperationalStructureExpr::Iterate {
+            occurrence: structural_occurrence,
+            iteration,
+            step,
+        } = &occurrence.structure
+        else {
+            return Err(ControlResolutionError::IterateAuthorityMismatch);
+        };
+        let topology = self.prepared.common.source.callable_topology();
+        let w1 = topology
+            .iterations()
+            .get(prepared.iteration)
+            .ok_or(ControlResolutionError::IterateAuthorityMismatch)?;
+        let module = self.prepared.common.source.module();
+        let MonoCatNode::CatIterate {
+            step: node_step,
+            capture_components,
+        } = module
+            .graph
+            .nodes
+            .get(coordinate.node)
+            .ok_or(ControlResolutionError::IterateAuthorityMismatch)?
+        else {
+            return Err(ControlResolutionError::IterateAuthorityMismatch);
+        };
+        if occurrence.node != coordinate.node
+            || structural_occurrence != &coordinate.occurrence
+            || *iteration != prepared.iteration
+            || step.occurrence != prepared.step.occurrence
+            || step.node != prepared.step.node
+            || step.node != *node_step
+            || w1.owner_definition != coordinate.occurrence.owner_definition
+            || w1.node != coordinate.node
+            || w1.step != *node_step
+            || w1.capture_components != prepared.capture_components
+            || *capture_components != prepared.capture_components
+            || prepared.relative_step_path.is_empty()
+            || step
+                .occurrence
+                .structural_path
+                .strip_prefix(coordinate.occurrence.structural_path.as_ref())
+                != Some(prepared.relative_step_path.as_ref())
+            || occurrence.local.composition != OperationalComposition::RepeatStep
+            || occurrence.local.intrinsic != OperationalSummary::total_and_observation_free()
+        {
+            return Err(ControlResolutionError::IterateAuthorityMismatch);
+        }
+
+        let iterate_signature = module
+            .node_semantic_signatures
+            .get(coordinate.node)
+            .and_then(Option::as_ref)
+            .ok_or(ControlResolutionError::IterateCaptureStateMismatch)?;
+        let step_signature = module
+            .node_semantic_signatures
+            .get(prepared.step.node)
+            .and_then(Option::as_ref)
+            .ok_or(ControlResolutionError::IterateCaptureStateMismatch)?;
+        if iterate_signature.source != step_signature.source {
+            return Err(ControlResolutionError::IterateCaptureStateMismatch);
+        }
+        let flattened =
+            flatten_semantic_product(module, iterate_signature.source, &mut self.meter)?;
+        let capture_count = usize::from(prepared.capture_components);
+        if flattened.len() <= capture_count {
+            return Err(ControlResolutionError::IterateCaptureStateMismatch);
+        }
+        let capture_authority = flattened[..capture_count].to_vec().into_boxed_slice();
+        let state_components = flattened[capture_count..].to_vec().into_boxed_slice();
+        let (left_exit_authority, right_continue_authority) =
+            semantic_sum_pair(module, step_signature.target)?;
+        if left_exit_authority != iterate_signature.target
+            || !semantic_state_matches(module, right_continue_authority, state_components.as_ref())?
+        {
+            return Err(ControlResolutionError::IterateCaptureStateMismatch);
+        }
+        self.fail_if_injected(Ea3dAInjectedFailureStage::IterateCaptureStateValidation)?;
+        Ok(ResolvedIterateRecurrence {
+            coordinate,
+            recurrence: ControlRecurrenceKind::PotentiallyUnboundedStateRecurrence,
+            iteration: prepared.iteration,
+            step_occurrence: prepared.step.occurrence.clone(),
+            relative_step_path: prepared.relative_step_path.clone(),
+            step_expression,
+            capture_components: prepared.capture_components,
+            capture_authority,
+            state_components,
+            state_authority: right_continue_authority,
+            result_authority: iterate_signature.target,
+            left_exit_authority,
+            right_continue_authority,
+            recurrence_backedge: equation,
+        })
+    }
+
+    fn project_iterate(
+        &mut self,
+        equation: ResolvedControlEquationId,
+        step_expression: crate::compiler::effect_resolution::ResolvedOperationalExprId,
+        step: CallbackBehavior,
+    ) -> Result<ResolvedIterateProjection, ControlResolutionError> {
+        self.meter
+            .charge(ControlResolutionResource::IterateProjectionWork, 1)?;
+        let totality = if step.summary.failure.totality == Totality::Unknown {
+            Totality::Unknown
+        } else {
+            Totality::GeneralRecursive
+        };
+        let summary = OperationalSummary {
+            effects: SemanticEffectExpr::Repeat(Box::new(step.summary.effects)),
+            failure: FailureAndTotalitySummary {
+                totality,
+                ordered_failures: OrderedFailureExpr::Repeat(Box::new(
+                    step.summary.failure.ordered_failures,
+                )),
+            },
+            resources: ResourceObservationExpr::Repeat(Box::new(step.summary.resources)),
+        };
+        let may_failure = reconstruct_vector_may_failure(&summary.failure.ordered_failures);
+        let completeness = self.paired_option_completeness(
+            equation,
+            step.completeness,
+            self.arena
+                .equations
+                .get(equation)
+                .is_some_and(|reservation| reservation.body.is_some()),
+        )?;
+        Ok(ResolvedIterateProjection {
+            equation,
+            step_expression,
+            summary,
+            may_failure,
+            completeness,
+        })
+    }
+
+    fn validate_iterate_reconstruction(
+        &mut self,
+        prepared: &super::PreparedIterationOccurrence,
+        equation: ResolvedControlEquationId,
+        step_expression: crate::compiler::effect_resolution::ResolvedOperationalExprId,
+    ) -> Result<(), ControlResolutionError> {
+        self.meter
+            .charge(ControlResolutionResource::IterateReconstructionWork, 1)?;
+        let stored = self
+            .arena
+            .equations
+            .get(equation)
+            .and_then(|reservation| reservation.body.clone())
+            .ok_or(ControlResolutionError::IterateReconstructionMismatch)?;
+        let reconstructed = ResolvedControlEquation::Iterate(self.build_iterate_equation(
+            prepared,
+            equation,
+            step_expression,
+        )?);
+        if stored != reconstructed {
+            return Err(ControlResolutionError::IterateReconstructionMismatch);
+        }
+        Ok(())
     }
 
     fn resolve_option_maps<P: SealedCallbackBehaviorProvider>(
@@ -971,7 +1860,7 @@ impl ControlResolutionTransaction {
             .get(binding_id)
             .ok_or(ControlResolutionError::ControlReferenceMismatch)?
             .clone();
-        let callback = self.callback_behavior(&binding, provider)?;
+        let callback = self.callback_behavior(equation, binding_id, &binding, provider)?;
         let effects_inside_recurrence =
             SemanticEffectExpr::Repeat(Box::new(callback.summary.effects.clone()));
         let callback_resources_inside_recurrence =
@@ -1051,6 +1940,8 @@ impl ControlResolutionTransaction {
 
     fn callback_behavior<P: SealedCallbackBehaviorProvider>(
         &mut self,
+        equation: ResolvedControlEquationId,
+        binding_id: ResolvedTraversalCallbackBindingId,
         binding: &ResolvedTraversalCallbackBinding,
         provider: &P,
     ) -> Result<CallbackBehavior, ControlResolutionError> {
@@ -1061,7 +1952,18 @@ impl ControlResolutionTransaction {
                 for arm in arms.iter() {
                     self.meter
                         .charge(ControlResolutionResource::VectorProjectionWork, 1)?;
-                    let behavior = provider.behavior_for(arm)?;
+                    self.meter
+                        .charge(ControlResolutionResource::CandidateSummaryReferences, 1)?;
+                    let context = CurrentTraversalCallbackContext {
+                        equation,
+                        binding: binding_id,
+                        occurrence: binding.coordinate.occurrence.clone(),
+                        kind: binding.coordinate.kind,
+                        callback_component_path: binding.callback_component_path.clone(),
+                        protocol: binding.protocol.clone(),
+                    };
+                    let behavior = provider.behavior_for(&context, arm)?;
+                    self.fail_if_injected(Ea3dAInjectedFailureStage::ProductionProviderBinding)?;
                     summaries.push(behavior.summary);
                     completeness.push(behavior.completeness);
                 }
@@ -1467,6 +2369,7 @@ impl ControlResolutionTransaction {
         let actual_kind = match &body {
             ResolvedControlEquation::OptionMap(_) => ResolvedControlKind::OptionMap,
             ResolvedControlEquation::VectorMap(_) => ResolvedControlKind::VectorMap,
+            ResolvedControlEquation::Iterate(_) => ResolvedControlKind::Iterate,
         };
         if reservation.coordinate.kind != actual_kind {
             return Err(ControlResolutionError::WrongControlEquationKind);
@@ -1474,6 +2377,7 @@ impl ControlResolutionTransaction {
         let body_coordinate = match &body {
             ResolvedControlEquation::OptionMap(option) => &option.coordinate,
             ResolvedControlEquation::VectorMap(vector) => &vector.coordinate,
+            ResolvedControlEquation::Iterate(iterate) => &iterate.coordinate,
         };
         if body_coordinate != &reservation.coordinate {
             return Err(ControlResolutionError::ControlReferenceMismatch);
@@ -1503,7 +2407,15 @@ impl ControlResolutionTransaction {
                 for arm in arms.iter() {
                     self.meter
                         .charge(ControlResolutionResource::OptionProjectionWork, 1)?;
-                    let behavior = provider.behavior_for(arm)?;
+                    let context = CurrentTraversalCallbackContext {
+                        equation,
+                        binding: binding_id,
+                        occurrence: binding.coordinate.occurrence.clone(),
+                        kind: binding.coordinate.kind,
+                        callback_component_path: binding.callback_component_path.clone(),
+                        protocol: binding.protocol.clone(),
+                    };
+                    let behavior = provider.behavior_for(&context, arm)?;
                     summaries.push(behavior.summary);
                     completeness.push(behavior.completeness);
                 }
@@ -1704,6 +2616,9 @@ impl ControlResolutionTransaction {
                         ResolvedControlProjection::VectorMap(projection) => {
                             projection.equation != equation
                         }
+                        ResolvedControlProjection::Iterate(projection) => {
+                            projection.equation != equation
+                        }
                     })
             {
                 return Err(ControlResolutionError::ControlReferenceMismatch);
@@ -1800,6 +2715,38 @@ impl ControlResolutionTransaction {
                         return Err(ControlResolutionError::VectorRecurrenceMismatch);
                     }
                 }
+                ResolvedControlEquation::Iterate(iterate) => {
+                    let projection = match self.arena.projections.get(&equation) {
+                        Some(ResolvedControlProjection::Iterate(projection))
+                            if projection.equation == equation =>
+                        {
+                            projection
+                        }
+                        _ => return Err(ControlResolutionError::IterateRecurrenceMismatch),
+                    };
+                    let reconstructed_may_failure = reconstruct_vector_may_failure(
+                        &projection.summary.failure.ordered_failures,
+                    );
+                    if iterate.coordinate != reservation.coordinate
+                        || iterate.recurrence
+                            != ControlRecurrenceKind::PotentiallyUnboundedStateRecurrence
+                        || iterate.recurrence_backedge != equation
+                        || iterate.step_expression != projection.step_expression
+                        || iterate.relative_step_path.is_empty()
+                        || iterate.state_components.is_empty()
+                        || usize::from(iterate.capture_components)
+                            != iterate.capture_authority.len()
+                        || iterate.state_authority != iterate.right_continue_authority
+                        || iterate.result_authority != iterate.left_exit_authority
+                        || projection.may_failure != reconstructed_may_failure
+                        || !matches!(
+                            projection.summary.failure.totality,
+                            Totality::GeneralRecursive | Totality::Unknown
+                        )
+                    {
+                        return Err(ControlResolutionError::IterateRecurrenceMismatch);
+                    }
+                }
             }
         }
         Ok(())
@@ -1838,6 +2785,77 @@ fn reconstruct_vector_may_failure(
     ResolvedVectorMayFailureAuthority {
         known_cases: known_cases.into_boxed_slice(),
         contains_unknown,
+    }
+}
+
+fn flatten_semantic_product(
+    module: &crate::pcg::module::MonoCatModule,
+    object: SemanticObjectId,
+    meter: &mut BudgetMeter,
+) -> Result<Vec<SemanticObjectId>, ControlResolutionError> {
+    enum Frame {
+        Enter(SemanticObjectId),
+        LeaveProduct(SemanticObjectId),
+    }
+
+    let mut flattened = Vec::new();
+    let mut active_products = BTreeSet::new();
+    let mut pending = vec![Frame::Enter(object)];
+    while let Some(frame) = pending.pop() {
+        match frame {
+            Frame::Enter(current) => match module.callable_signatures.objects.get(current) {
+                Some(SemanticObject::Unit) => {}
+                Some(SemanticObject::Product(fields)) => {
+                    if !active_products.insert(current) {
+                        return Err(ControlResolutionError::IterateCaptureStateMismatch);
+                    }
+                    pending.push(Frame::LeaveProduct(current));
+                    pending.extend(fields.iter().rev().copied().map(Frame::Enter));
+                }
+                Some(_) => {
+                    meter.charge(ControlResolutionResource::IterateSemanticComponents, 1)?;
+                    flattened.push(current);
+                }
+                None => {
+                    return Err(ControlResolutionError::IterateCaptureStateMismatch);
+                }
+            },
+            Frame::LeaveProduct(product) => {
+                if !active_products.remove(&product) {
+                    return Err(ControlResolutionError::IterateCaptureStateMismatch);
+                }
+            }
+        }
+    }
+    Ok(flattened)
+}
+
+fn semantic_sum_pair(
+    module: &crate::pcg::module::MonoCatModule,
+    object: SemanticObjectId,
+) -> Result<(SemanticObjectId, SemanticObjectId), ControlResolutionError> {
+    let Some(SemanticObject::Sum(variants)) = module.callable_signatures.objects.get(object) else {
+        return Err(ControlResolutionError::IterateCaptureStateMismatch);
+    };
+    match variants.as_slice() {
+        [left, right] => Ok((*left, *right)),
+        _ => Err(ControlResolutionError::IterateCaptureStateMismatch),
+    }
+}
+
+fn semantic_state_matches(
+    module: &crate::pcg::module::MonoCatModule,
+    state: SemanticObjectId,
+    components: &[SemanticObjectId],
+) -> Result<bool, ControlResolutionError> {
+    match components {
+        [only] => Ok(state == *only),
+        [] => Ok(false),
+        multiple => match module.callable_signatures.objects.get(state) {
+            Some(SemanticObject::Product(fields)) => Ok(fields.as_slice() == multiple),
+            Some(_) => Ok(false),
+            None => Err(ControlResolutionError::IterateCaptureStateMismatch),
+        },
     }
 }
 
@@ -2004,6 +3022,7 @@ mod tests {
     impl SealedCallbackBehaviorProvider for TestBehaviorProvider {
         fn behavior_for(
             &self,
+            _context: &CurrentTraversalCallbackContext,
             arm: &ResolvedTraversalCandidateArm,
         ) -> Result<CallbackBehavior, ControlResolutionError> {
             self.by_ordinal
@@ -2614,6 +3633,7 @@ mod tests {
                     option.region.occurrence.structural_path.clone()
                 }
                 ResolvedControlEquation::VectorMap(_) => panic!("expected OptionMap equation"),
+                ResolvedControlEquation::Iterate(_) => panic!("expected OptionMap equation"),
             })
             .collect::<BTreeSet<_>>();
         assert_eq!(regions.len(), 2);
@@ -2871,6 +3891,16 @@ mod tests {
             ControlResolutionResource::MayFailureQueryWork,
             ControlResolutionResource::VectorReconstructionWork,
             ControlResolutionResource::VectorAggregateWork,
+            ControlResolutionResource::IterateEquations,
+            ControlResolutionResource::IterateSemanticComponents,
+            ControlResolutionResource::IterateRecurrenceReferences,
+            ControlResolutionResource::IterateProjectionWork,
+            ControlResolutionResource::IterateReconstructionWork,
+            ControlResolutionResource::CombinedEquationWork,
+            ControlResolutionResource::CandidateSummaryReferences,
+            ControlResolutionResource::PendingObligations,
+            ControlResolutionResource::ObligationValidationWork,
+            ControlResolutionResource::ReadinessReconstructionWork,
         ];
         for resource in resources {
             let mut limits = Ea3dControlResolutionLimits::default();
@@ -2912,6 +3942,32 @@ mod tests {
                 }
                 ControlResolutionResource::VectorAggregateWork => {
                     limits.max_vector_aggregate_work = 1
+                }
+                ControlResolutionResource::IterateEquations => limits.max_iterate_equations = 1,
+                ControlResolutionResource::IterateSemanticComponents => {
+                    limits.max_iterate_semantic_components = 1
+                }
+                ControlResolutionResource::IterateRecurrenceReferences => {
+                    limits.max_iterate_recurrence_references = 1
+                }
+                ControlResolutionResource::IterateProjectionWork => {
+                    limits.max_iterate_projection_work = 1
+                }
+                ControlResolutionResource::IterateReconstructionWork => {
+                    limits.max_iterate_reconstruction_work = 1
+                }
+                ControlResolutionResource::CombinedEquationWork => {
+                    limits.max_combined_equation_work = 1
+                }
+                ControlResolutionResource::CandidateSummaryReferences => {
+                    limits.max_candidate_summary_references = 1
+                }
+                ControlResolutionResource::PendingObligations => limits.max_pending_obligations = 1,
+                ControlResolutionResource::ObligationValidationWork => {
+                    limits.max_obligation_validation_work = 1
+                }
+                ControlResolutionResource::ReadinessReconstructionWork => {
+                    limits.max_readiness_reconstruction_work = 1
                 }
             }
             let mut meter = BudgetMeter::new(limits);

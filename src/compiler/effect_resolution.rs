@@ -12,14 +12,23 @@ use crate::compiler::effect_audit::{
     FailureAndTotalitySummary, LocalOperationalFacts, OperationalSummary, OrderedFailureExpr,
     ResourceObservationExpr, SemanticEffectExpr, Totality,
 };
+use crate::compiler::effect_preparation::effect_control::{
+    CallbackBehavior, ControlResolutionResource, ControlResolutionTransaction,
+    CurrentControlManifest, CurrentControlProjection, CurrentOperationalEquationRequirement,
+    CurrentTraversalCallbackContext, CurrentTraversalDisposition, CurrentTraversalManifest,
+    DefinitionOperationalSummaryCompleteness, Ea3dAInjectedFailureStage,
+    Ea3dControlResolutionLimits, ResolvedControlEquationId, ResolvedControlKind,
+    ResolvedTraversalCallbackBindingId, ResolvedTraversalCandidateArm,
+    ResolvedTraversalSymbolicTarget, SealedCallbackBehaviorProvider,
+};
 use crate::compiler::effect_preparation::{
-    Ea3pControlFreePrepared, ResolvedOpenProtocolAuthority,
-    SealedTopologyBoundOperationalContracts, TopologyBoundOperationalBoundId,
-    TopologyBoundProtocolRef,
+    Ea3ResolutionOutcome, Ea3dPreparedOperationalProgram, Ea3pControlFreePrepared,
+    ResolvedOpenProtocolAuthority, SealedTopologyBoundOperationalContracts,
+    TopologyBoundOperationalBoundId, TopologyBoundProtocolRef,
 };
 use crate::compiler::effect_scc::{
-    CanonicalCallEdgeKind, CanonicalSccOperationalAuthority, OpenDependencyKind,
-    OperationalSccAuthorityError, OperationalSccId,
+    CanonicalCallEdgeKind, CanonicalSccOperationalAuthority, CanonicalTraversalKind,
+    OpenDependencyKind, OperationalSccAuthorityError, OperationalSccId,
 };
 use crate::compiler::effect_structure::{
     OperationalArmIdentity, OperationalOccurrenceExpr, OperationalOccurrenceKey,
@@ -28,7 +37,8 @@ use crate::compiler::effect_structure::{
 };
 use crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram;
 use crate::pcg::callable_topology::{
-    CallableEdge, CallableTopology, CanonicalCallableProtocolIdentity, CanonicalDefinitionIdentity,
+    CallableCandidateKnowledge, CallableEdge, CallableTopology, CanonicalCallableProtocolIdentity,
+    CanonicalDefinitionIdentity,
 };
 use crate::pcg::ids::{CallableEntrySignatureId, CallableRecursionSccId, DefId};
 use crate::pcg::module::MonoCatModule;
@@ -164,6 +174,10 @@ pub enum ResolvedOperationalExprNode {
         target_member: u32,
         invocation: InvocationRegionIdentity,
     },
+    Control {
+        occurrence: OperationalOccurrenceKey,
+        equation: ResolvedControlEquationId,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -198,6 +212,7 @@ pub enum OperationalProjectionCompleteness {
     ExactAcyclic,
     RecursiveEquationBacked {
         required_entries: Box<[OperationalEquationEntry]>,
+        required_control_equations: Box<[ResolvedControlEquationId]>,
         contains_conservative_unknown: bool,
     },
     ConservativeUnknown,
@@ -267,20 +282,35 @@ pub struct PendingOperationalBoundCheck {
     pub required_equation_entries: Box<[OperationalEquationEntry]>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct TraversalOperationalObligationContext {
+    occurrence: OperationalOccurrenceKey,
+    callback_component_path: Box<[u16]>,
+    candidate_arm: Option<u32>,
+    candidate_definition: Option<DefId>,
+    control_kind: ResolvedControlKind,
+    control_equation: ResolvedControlEquationId,
+    callback_binding: ResolvedTraversalCallbackBindingId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum PendingOperationalBoundObligation {
     KnownCandidateConformance {
+        candidate_definition: DefId,
         candidate: CanonicalDefinitionIdentity,
         candidate_summary: DefinitionOperationalSummaryId,
         explicit_bound: TopologyBoundOperationalBoundId,
         required_equation_entries: Box<[OperationalEquationEntry]>,
+        required_control_equations: Box<[ResolvedControlEquationId]>,
         originating_invocation: InvocationRegionIdentity,
+        traversal: Option<TraversalOperationalObligationContext>,
     },
     OpenProtocolProvenance {
         protocol: TopologyBoundProtocolRef,
         explicit_bound: TopologyBoundOperationalBoundId,
         claim_origin: Box<[u8]>,
         originating_invocation: InvocationRegionIdentity,
+        traversal: Option<TraversalOperationalObligationContext>,
     },
 }
 
@@ -355,6 +385,7 @@ pub struct RecursivelyResolvedOperationalProgram {
     definition_may_failure_indexes: SecondaryMap<DefId, Option<DefinitionMayFailureIndex>>,
     pending_operational_bound_checks: Box<[PendingOperationalBoundCheck]>,
     pending_operational_bound_obligations: Box<[PendingOperationalBoundObligation]>,
+    control_dependencies: Box<[CurrentControlManifest]>,
 }
 
 pub type CallResolvedOperationalProgram = RecursivelyResolvedOperationalProgram;
@@ -368,6 +399,74 @@ pub struct LegacyEa3cFixtureProgram {
 pub(crate) struct Ea3cReadyOperationalProgram {
     prepared: Ea3pControlFreePrepared,
     resolved: RecursivelyResolvedOperationalProgram,
+}
+
+#[derive(Debug)]
+pub(crate) struct Ea3dReadyOperationalProgram {
+    authority: Ea3dResolvedAuthority,
+    readiness: Ea3dReadinessWitness,
+}
+
+#[derive(Debug)]
+enum Ea3dResolvedAuthority {
+    PassThrough(Ea3cReadyOperationalProgram),
+    ControlBearing(ControlResolvedOperationalProgram),
+}
+
+#[derive(Debug)]
+struct ControlResolvedOperationalProgram {
+    resolved: RecursivelyResolvedOperationalProgram,
+    control: ControlResolutionTransaction,
+}
+
+#[derive(Debug)]
+struct Ea3dReadinessWitness {
+    definition_summaries: usize,
+    control_equations: usize,
+    pending_obligations: usize,
+    pass_through: bool,
+}
+
+impl Ea3dReadyOperationalProgram {
+    pub(crate) fn resolved(&self) -> &RecursivelyResolvedOperationalProgram {
+        match &self.authority {
+            Ea3dResolvedAuthority::PassThrough(ready) => &ready.resolved,
+            Ea3dResolvedAuthority::ControlBearing(ready) => &ready.resolved,
+        }
+    }
+
+    pub(crate) fn is_pass_through(&self) -> bool {
+        self.readiness.pass_through
+    }
+
+    pub(crate) fn control_equation_count(&self) -> usize {
+        self.readiness.control_equations
+    }
+
+    pub(crate) fn definition_summary_count(&self) -> usize {
+        self.readiness.definition_summaries
+    }
+
+    pub(crate) fn pending_obligation_count(&self) -> usize {
+        self.readiness.pending_obligations
+    }
+
+    pub(crate) fn control_dependency_count(&self) -> usize {
+        self.resolved().control_dependencies.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn control_resource_usage(
+        &self,
+        resource: ControlResolutionResource,
+    ) -> Option<usize> {
+        match &self.authority {
+            Ea3dResolvedAuthority::PassThrough(_) => None,
+            Ea3dResolvedAuthority::ControlBearing(value) => {
+                Some(value.control.resource_usage(resource))
+            }
+        }
+    }
 }
 
 impl RecursivelyResolvedOperationalProgram {
@@ -589,6 +688,8 @@ pub enum CallableResolutionError {
     IterateResolutionDeferred {
         occurrence: OperationalOccurrenceKey,
     },
+    #[error("combined EA-3C/EA-3D control resolution failed: {0}")]
+    CombinedControlResolution(String),
     #[error("resolved operational arena exceeded the configured budget of {budget}")]
     OperationalResolutionBudgetExceeded { budget: usize },
     #[error("resolved summary projection references missing expression {0:?}")]
@@ -721,6 +822,474 @@ pub(crate) fn resolve_ea3c_from_prepared(
     resolve_ea3c_from_prepared_internal(prepared, PreparedEa3cResolutionLimits::default(), false)
 }
 
+/// Sole EA-3D publication boundary. Route A is validated and wrapped without
+/// invoking EA-3C again; Route B uses the same recursive resolver core with one
+/// live, owning control transaction and publishes only after both authorities
+/// pass independent reconstruction.
+pub(crate) fn resolve_ea3d_outcome(
+    outcome: Ea3ResolutionOutcome,
+) -> Result<Ea3dReadyOperationalProgram, CallableResolutionError> {
+    resolve_ea3d_outcome_internal(outcome, None, None)
+}
+
+fn resolve_ea3d_outcome_internal(
+    outcome: Ea3ResolutionOutcome,
+    limits: Option<Ea3dControlResolutionLimits>,
+    injected: Option<Ea3dAInjectedFailureStage>,
+) -> Result<Ea3dReadyOperationalProgram, CallableResolutionError> {
+    match outcome {
+        Ea3ResolutionOutcome::Complete(ready) => {
+            validate_prepared_ea3c_ready(
+                &ready.prepared,
+                &ready.resolved,
+                PreparedEa3cResolutionLimits::default().maximum_validation_work,
+            )?;
+            if injected == Some(Ea3dAInjectedFailureStage::PassThroughValidation) {
+                return Err(CallableResolutionError::CombinedControlResolution(
+                    "injected EA-3D-C failure after PassThroughValidation".into(),
+                ));
+            }
+            let witness = Ea3dReadinessWitness {
+                definition_summaries: ready.resolved.summaries.len(),
+                control_equations: 0,
+                pending_obligations: ready.resolved.pending_operational_bound_obligations.len(),
+                pass_through: true,
+            };
+            Ok(Ea3dReadyOperationalProgram {
+                authority: Ea3dResolvedAuthority::PassThrough(ready),
+                readiness: witness,
+            })
+        }
+        Ea3ResolutionOutcome::RequiresControlResolution(prepared) => {
+            resolve_control_bearing_ea3d(prepared, limits, injected)
+        }
+    }
+}
+
+#[cfg(test)]
+fn resolve_ea3d_outcome_for_test(
+    outcome: Ea3ResolutionOutcome,
+    limits: Ea3dControlResolutionLimits,
+    injected: Option<Ea3dAInjectedFailureStage>,
+) -> Result<Ea3dReadyOperationalProgram, CallableResolutionError> {
+    resolve_ea3d_outcome_internal(outcome, Some(limits), injected)
+}
+
+fn resolve_control_bearing_ea3d(
+    prepared: Ea3dPreparedOperationalProgram,
+    limits: Option<Ea3dControlResolutionLimits>,
+    injected: Option<Ea3dAInjectedFailureStage>,
+) -> Result<Ea3dReadyOperationalProgram, CallableResolutionError> {
+    let control = match limits {
+        Some(limits) => {
+            ControlResolutionTransaction::begin_combined_configured(prepared, limits, injected)
+        }
+        None => ControlResolutionTransaction::begin_combined(prepared),
+    }
+    .map_err(|error| CallableResolutionError::CombinedControlResolution(error.to_string()))?;
+
+    // The live transaction retains the exact owned prepared artifact. These
+    // immutable clones are resolution views only; they are compared against
+    // that retained authority before publication and are not stored twice.
+    let source = control.source().clone();
+    let structural = control.structural().clone();
+    let scc = control.scc().clone();
+    let bounds = control.bounds().clone();
+    bounds
+        .validate_source(&source)
+        .map_err(|_| CallableResolutionError::ProtocolBoundIdentityMismatch)?;
+    scc.validate_source(&source)?;
+    scc.validate_against(&source)?;
+
+    let (resolved, control) = resolve_recursive_program_with_optional_control(
+        source.module(),
+        source.callable_topology(),
+        &structural,
+        ResolverBounds::Prepared(&bounds),
+        ProtocolOperationalBounds::new(),
+        scc,
+        RecursiveOperationalResolutionLimits::default(),
+        Some(Box::new(control)),
+    )?;
+    let mut control = *control.ok_or(CallableResolutionError::Ea3cReadinessIncomplete)?;
+    control
+        .fail_if_injected(Ea3dAInjectedFailureStage::CombinedCallableEquation)
+        .map_err(|error| CallableResolutionError::CombinedControlResolution(error.to_string()))?;
+    validate_combined_ea3d_ready(&source, &resolved, &mut control)?;
+    let witness = Ea3dReadinessWitness {
+        definition_summaries: resolved.summaries.len(),
+        control_equations: control.control_count(),
+        pending_obligations: resolved.pending_operational_bound_obligations.len(),
+        pass_through: false,
+    };
+    control
+        .fail_if_injected(Ea3dAInjectedFailureStage::FinalReadySealing)
+        .map_err(|error| CallableResolutionError::CombinedControlResolution(error.to_string()))?;
+    Ok(Ea3dReadyOperationalProgram {
+        authority: Ea3dResolvedAuthority::ControlBearing(ControlResolvedOperationalProgram {
+            resolved,
+            control,
+        }),
+        readiness: witness,
+    })
+}
+
+fn validate_combined_ea3d_ready(
+    source: &CallableMaterializedMonoCatProgram,
+    resolved: &RecursivelyResolvedOperationalProgram,
+    control: &mut ControlResolutionTransaction,
+) -> Result<(), CallableResolutionError> {
+    control
+        .charge_combined(
+            ControlResolutionResource::PendingObligations,
+            resolved.pending_operational_bound_obligations.len(),
+        )
+        .map_err(|error| CallableResolutionError::CombinedControlResolution(error.to_string()))?;
+    control
+        .fail_if_injected(Ea3dAInjectedFailureStage::ObligationConstruction)
+        .map_err(|error| CallableResolutionError::CombinedControlResolution(error.to_string()))?;
+    control
+        .validate_combined_complete()
+        .map_err(|error| CallableResolutionError::CombinedControlResolution(error.to_string()))?;
+    control
+        .fail_if_injected(Ea3dAInjectedFailureStage::ControlCompletion)
+        .map_err(|error| CallableResolutionError::CombinedControlResolution(error.to_string()))?;
+    if control.source().callable_topology().canonical_bytes()
+        != source.callable_topology().canonical_bytes()
+        || control.source().callable_topology().fingerprint()
+            != source.callable_topology().fingerprint()
+        || control.control_count() == 0
+    {
+        return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+    }
+    let mut control_ids = BTreeSet::new();
+    for (_, node) in resolved.arena.iter() {
+        control
+            .charge_combined(ControlResolutionResource::ReadinessReconstructionWork, 1)
+            .map_err(|error| {
+                CallableResolutionError::CombinedControlResolution(error.to_string())
+            })?;
+        if let ResolvedOperationalExprNode::Control {
+            occurrence: _,
+            equation,
+        } = node
+        {
+            if !control_ids.insert(*equation) {
+                return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+            }
+            control.current_projection(*equation).map_err(|error| {
+                CallableResolutionError::CombinedControlResolution(error.to_string())
+            })?;
+        }
+    }
+    if control_ids.len() != control.control_count() {
+        return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+    }
+    if resolved.control_dependencies.len() != control.control_count()
+        || resolved
+            .control_dependencies
+            .windows(2)
+            .any(|pair| pair[0].equation() >= pair[1].equation())
+    {
+        return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+    }
+    for stored in resolved.control_dependencies.iter() {
+        control
+            .charge_combined(ControlResolutionResource::ReadinessReconstructionWork, 1)
+            .map_err(|error| {
+                CallableResolutionError::CombinedControlResolution(error.to_string())
+            })?;
+        if !control_ids.contains(&stored.equation())
+            || control.current_control_manifest(stored.equation()).as_ref() != Ok(stored)
+        {
+            return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+        }
+    }
+    let authority = resolved
+        .scc_authority
+        .as_ref()
+        .ok_or(CallableResolutionError::Ea3cReadinessIncomplete)?;
+    for definition in source.module().definitions.keys() {
+        control
+            .charge_combined(ControlResolutionResource::ReadinessReconstructionWork, 1)
+            .map_err(|error| {
+                CallableResolutionError::CombinedControlResolution(error.to_string())
+            })?;
+        let (_, summary) = resolved
+            .summary_for_definition(definition)
+            .ok_or(CallableResolutionError::Ea3cReadinessIncomplete)?;
+        if summary.definition != definition
+            || resolved.definition_may_failure_index(definition).is_none()
+            || authority.for_definition(definition).is_none()
+            || resolved
+                .summary_root(
+                    resolved.by_definition[definition]
+                        .ok_or(CallableResolutionError::Ea3cReadinessIncomplete)?,
+                )
+                .is_none()
+        {
+            return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+        }
+        if let OperationalProjectionCompleteness::RecursiveEquationBacked {
+            required_entries,
+            required_control_equations,
+            ..
+        } = &summary.projection_completeness
+        {
+            if required_entries.windows(2).any(|pair| pair[0] >= pair[1])
+                || required_control_equations
+                    .windows(2)
+                    .any(|pair| pair[0] >= pair[1])
+                || required_control_equations
+                    .iter()
+                    .any(|equation| !control_ids.contains(equation))
+            {
+                return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+            }
+        }
+    }
+    control
+        .fail_if_injected(Ea3dAInjectedFailureStage::SummaryProjection)
+        .map_err(|error| CallableResolutionError::CombinedControlResolution(error.to_string()))?;
+    control
+        .fail_if_injected(Ea3dAInjectedFailureStage::MayFailureIndexing)
+        .map_err(|error| CallableResolutionError::CombinedControlResolution(error.to_string()))?;
+    if resolved
+        .pending_operational_bound_obligations
+        .windows(2)
+        .any(|pair| pending_obligation_cmp(&pair[0], &pair[1]).is_ge())
+    {
+        return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+    }
+    validate_combined_pending_obligations(source, resolved, control)?;
+    control
+        .fail_if_injected(Ea3dAInjectedFailureStage::PendingObligationValidation)
+        .map_err(|error| CallableResolutionError::CombinedControlResolution(error.to_string()))?;
+    control
+        .fail_if_injected(Ea3dAInjectedFailureStage::ReadinessReconstruction)
+        .map_err(|error| CallableResolutionError::CombinedControlResolution(error.to_string()))?;
+    Ok(())
+}
+
+fn validate_combined_pending_obligations(
+    source: &CallableMaterializedMonoCatProgram,
+    resolved: &RecursivelyResolvedOperationalProgram,
+    control: &mut ControlResolutionTransaction,
+) -> Result<(), CallableResolutionError> {
+    let topology = source.callable_topology();
+    let mut seen = Vec::new();
+    for pending in resolved.pending_operational_bound_obligations.iter() {
+        control
+            .charge_combined(ControlResolutionResource::ObligationValidationWork, 1)
+            .map_err(|error| {
+                CallableResolutionError::CombinedControlResolution(error.to_string())
+            })?;
+        if seen.contains(pending) {
+            return Err(CallableResolutionError::DuplicatePendingOperationalBoundObligation);
+        }
+        seen.push(pending.clone());
+        match pending {
+            PendingOperationalBoundObligation::KnownCandidateConformance {
+                candidate_definition,
+                candidate,
+                candidate_summary,
+                explicit_bound,
+                required_equation_entries,
+                required_control_equations,
+                originating_invocation,
+                traversal,
+            } => {
+                let summary = resolved
+                    .summary(*candidate_summary)
+                    .ok_or(CallableResolutionError::PendingOperationalBoundObligationMismatch)?;
+                let bound = control
+                    .bounds()
+                    .record(*explicit_bound)
+                    .ok_or(CallableResolutionError::PendingOperationalBoundObligationMismatch)?;
+                if summary.definition != *candidate_definition
+                    || summary.identity != *candidate
+                    || topology.canonical_definition_identity(*candidate_definition)
+                        != Some(candidate)
+                {
+                    return Err(CallableResolutionError::PendingOperationalBoundObligationMismatch);
+                }
+                if required_equation_entries
+                    .windows(2)
+                    .any(|pair| pair[0] >= pair[1])
+                    || required_control_equations
+                        .windows(2)
+                        .any(|pair| pair[0] >= pair[1])
+                {
+                    return Err(CallableResolutionError::PendingOperationalBoundObligationMismatch);
+                }
+                for entry in required_equation_entries.iter() {
+                    if resolved
+                        .equation_set(entry.equation_set)
+                        .and_then(|set| set.members.get(entry.entry_member as usize))
+                        .is_none()
+                    {
+                        return Err(
+                            CallableResolutionError::PendingOperationalBoundObligationMismatch,
+                        );
+                    }
+                }
+                for equation in required_control_equations.iter().copied() {
+                    control.current_projection(equation).map_err(|_| {
+                        CallableResolutionError::PendingOperationalBoundObligationMismatch
+                    })?;
+                }
+                if let Some(context) = traversal {
+                    if context.candidate_definition != Some(*candidate_definition)
+                        || context.candidate_arm != originating_invocation.dispatch_arm
+                        || context.occurrence.owner_definition
+                            != originating_invocation.caller_definition
+                        || context.occurrence.structural_path
+                            != originating_invocation.call_occurrence_path
+                        || !required_control_equations.contains(&context.control_equation)
+                    {
+                        return Err(
+                            CallableResolutionError::PendingOperationalBoundObligationMismatch,
+                        );
+                    }
+                    let manifest = control
+                        .current_traversal_manifest(context.control_equation)
+                        .map_err(|_| {
+                            CallableResolutionError::PendingOperationalBoundObligationMismatch
+                        })?;
+                    if !traversal_context_matches_manifest(context, &manifest)
+                        || manifest.context.protocol != *bound.protocol()
+                        || !traversal_candidate_matches(
+                            topology,
+                            &manifest,
+                            *candidate_definition,
+                            context.candidate_arm,
+                        )
+                    {
+                        return Err(
+                            CallableResolutionError::PendingOperationalBoundObligationMismatch,
+                        );
+                    }
+                } else if !required_control_equations.is_empty()
+                    || !resolved_candidate_occurrence_matches(
+                        resolved,
+                        originating_invocation,
+                        candidate,
+                    )
+                    || !w1_candidate_occurrence_matches(
+                        topology,
+                        originating_invocation,
+                        candidate,
+                        bound.protocol().local(),
+                    )
+                {
+                    return Err(CallableResolutionError::PendingOperationalBoundObligationMismatch);
+                }
+            }
+            PendingOperationalBoundObligation::OpenProtocolProvenance {
+                protocol,
+                explicit_bound,
+                claim_origin,
+                originating_invocation,
+                traversal,
+            } => {
+                let bound = control
+                    .bounds()
+                    .record(*explicit_bound)
+                    .ok_or(CallableResolutionError::PendingOperationalBoundObligationMismatch)?;
+                if bound.protocol() != protocol
+                    || bound.origin().canonical_bytes() != claim_origin.as_ref()
+                {
+                    return Err(CallableResolutionError::PendingOperationalBoundObligationMismatch);
+                }
+                if let Some(context) = traversal {
+                    let manifest = control
+                        .current_traversal_manifest(context.control_equation)
+                        .map_err(|_| {
+                            CallableResolutionError::PendingOperationalBoundObligationMismatch
+                        })?;
+                    if context.candidate_definition.is_some()
+                        || context.candidate_arm.is_some()
+                        || context.occurrence.owner_definition
+                            != originating_invocation.caller_definition
+                        || context.occurrence.structural_path
+                            != originating_invocation.call_occurrence_path
+                        || !traversal_context_matches_manifest(context, &manifest)
+                        || manifest.context.protocol != *protocol
+                        || !matches!(
+                            manifest.disposition,
+                            CurrentTraversalDisposition::OpenExplicit {
+                                bound: manifest_bound,
+                                ref claim_origin,
+                            } if manifest_bound == *explicit_bound
+                                && claim_origin.as_ref() == bound.origin().canonical_bytes()
+                        )
+                    {
+                        return Err(
+                            CallableResolutionError::PendingOperationalBoundObligationMismatch,
+                        );
+                    }
+                } else if !resolved_open_occurrence_matches(
+                    resolved,
+                    originating_invocation,
+                    *explicit_bound,
+                ) || !w1_open_occurrence_matches(
+                    topology,
+                    originating_invocation,
+                    protocol.local(),
+                ) {
+                    return Err(CallableResolutionError::PendingOperationalBoundObligationMismatch);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn traversal_context_matches_manifest(
+    context: &TraversalOperationalObligationContext,
+    manifest: &CurrentTraversalManifest,
+) -> bool {
+    context.occurrence == manifest.context.occurrence
+        && context.callback_component_path == manifest.context.callback_component_path
+        && context.control_kind == manifest.context.kind
+        && context.control_equation == manifest.context.equation
+        && context.callback_binding == manifest.context.binding
+}
+
+fn traversal_candidate_matches(
+    topology: &CallableTopology,
+    manifest: &CurrentTraversalManifest,
+    candidate: DefId,
+    arm: Option<u32>,
+) -> bool {
+    let Some(arm) = arm else {
+        return false;
+    };
+    let CurrentTraversalDisposition::Closed(arms) = &manifest.disposition else {
+        return false;
+    };
+    if arms
+        .get(arm as usize)
+        .is_none_or(|entry| entry.ordinal != arm || entry.candidate_definition != candidate)
+    {
+        return false;
+    }
+    topology.traversal_invocations().iter().any(|site| {
+        site.owner_definition == manifest.context.occurrence.owner_definition
+            && site.structural_occurrence.as_ref()
+                == manifest.context.occurrence.structural_path.as_ref()
+            && site.callback_component_path.as_ref()
+                == manifest.context.callback_component_path.as_ref()
+            && matches!(
+                &site.candidates,
+                CallableCandidateKnowledge::Closed { candidates }
+                    if candidates.get(arm as usize).is_some_and(|entry| {
+                        entry.ordinal == arm && entry.definition == candidate
+                    })
+            )
+    })
+}
+
 fn resolve_ea3c_from_prepared_internal(
     prepared: Ea3pControlFreePrepared,
     limits: PreparedEa3cResolutionLimits,
@@ -827,10 +1396,12 @@ struct Resolver<'a> {
     definition_may_failure_indexes: SecondaryMap<DefId, Option<DefinitionMayFailureIndex>>,
     pending_operational_bound_checks: Vec<PendingOperationalBoundCheck>,
     pending_operational_bound_obligations: Vec<PendingOperationalBoundObligation>,
+    control_dependencies: Vec<CurrentControlManifest>,
     recursive_limits: RecursiveOperationalResolutionLimits,
     recursive_reference_count: usize,
     equation_member_count: usize,
     deferred_candidate_contracts: Vec<DeferredCandidateContract>,
+    control: Option<Box<ControlResolutionTransaction>>,
 }
 
 #[derive(Clone, Copy)]
@@ -860,12 +1431,235 @@ struct DeferredCandidateContract {
     candidate: DefId,
     protocol: CallableEntrySignatureId,
     originating_invocation: InvocationRegionIdentity,
+    traversal: Option<TraversalOperationalObligationContext>,
 }
 
 #[derive(Clone, Debug)]
 struct ActiveScc {
     scc: OperationalSccId,
     members: BTreeMap<DefId, u32>,
+}
+
+struct LiveControlCallbackProvider<'resolver, 'program> {
+    resolver: std::cell::RefCell<&'resolver mut Resolver<'program>>,
+    owner: DefId,
+    occurrence: OperationalOccurrenceKey,
+    traversal_kind: CanonicalTraversalKind,
+}
+
+impl SealedCallbackBehaviorProvider for LiveControlCallbackProvider<'_, '_> {
+    fn behavior_for(
+        &self,
+        context: &CurrentTraversalCallbackContext,
+        arm: &ResolvedTraversalCandidateArm,
+    ) -> Result<CallbackBehavior, super::effect_preparation::effect_control::ControlResolutionError>
+    {
+        if context.occurrence != self.occurrence
+            || context.kind
+                != match self.traversal_kind {
+                    CanonicalTraversalKind::OptionMap => ResolvedControlKind::OptionMap,
+                    CanonicalTraversalKind::VectorMap => ResolvedControlKind::VectorMap,
+                }
+            || context.protocol.local()
+                != self
+                    .resolver
+                    .borrow()
+                    .module
+                    .callable_signatures
+                    .by_definition
+                    .get(arm.candidate_definition)
+                    .and_then(|entry| *entry)
+                    .ok_or(super::effect_preparation::effect_control::ControlResolutionError::CallbackBehaviorUnavailable)?
+        {
+            return Err(
+                super::effect_preparation::effect_control::ControlResolutionError::CallbackBehaviorUnavailable,
+            );
+        }
+        let mut resolver = self.resolver.borrow_mut();
+        let expression = resolver
+            .resolve_exact_invocation(
+                self.owner,
+                arm.candidate_definition,
+                &self.occurrence,
+                CanonicalCallEdgeKind::ClosedTraversalCandidate {
+                    kind: self.traversal_kind,
+                },
+                Some(arm.ordinal),
+            )
+            .map_err(|_| {
+                super::effect_preparation::effect_control::ControlResolutionError::CurrentCallbackInvocationUnavailable
+            })?;
+        let projection = resolver.project(expression).map_err(|_| {
+            super::effect_preparation::effect_control::ControlResolutionError::CurrentCallbackProjectionUnavailable
+        })?;
+        if resolver
+            .topology
+            .canonical_definition_identity(arm.candidate_definition)
+            != Some(&arm.canonical_definition)
+        {
+            return Err(
+                super::effect_preparation::effect_control::ControlResolutionError::CurrentCallbackIdentityMismatch,
+            );
+        }
+        match (&arm.target, resolver.arena.get(expression)) {
+            (
+                ResolvedTraversalSymbolicTarget::RecursiveMember {
+                    target_scc,
+                    target_member,
+                    ..
+                },
+                Some(ResolvedOperationalExprNode::RecursiveMemberInvocation {
+                    scc,
+                    target_member: actual_member,
+                    ..
+                }),
+            ) => {
+                if target_scc != scc || target_member != actual_member {
+                    return Err(
+                        super::effect_preparation::effect_control::ControlResolutionError::CurrentCallbackMemberMismatch {
+                            expected_scc: *target_scc,
+                            expected_member: *target_member,
+                            actual_scc: *scc,
+                            actual_member: *actual_member,
+                        },
+                    );
+                }
+            }
+            (
+                ResolvedTraversalSymbolicTarget::ExternalDefinition { target, .. },
+                Some(ResolvedOperationalExprNode::Invocation {
+                    target: ResolvedInvocationTarget::Definition(summary),
+                    ..
+                }),
+            ) if resolver
+                .summaries
+                .get(*summary)
+                .is_some_and(|record| &record.identity == target) => {}
+            _ => return Err(
+                super::effect_preparation::effect_control::ControlResolutionError::CurrentCallbackTargetShapeMismatch,
+            ),
+        }
+        if let Some(bound) = resolver
+            .bounds
+            .get(resolver.topology, context.protocol.local())
+            .map_err(|_| {
+                super::effect_preparation::effect_control::ControlResolutionError::CurrentCallbackBoundLookupUnavailable
+            })?
+        {
+            let originating_invocation =
+                invocation_region(self.owner, &self.occurrence, Some(arm.ordinal));
+            let traversal = TraversalOperationalObligationContext {
+                occurrence: context.occurrence.clone(),
+                callback_component_path: context.callback_component_path.clone(),
+                candidate_arm: Some(arm.ordinal),
+                candidate_definition: Some(arm.candidate_definition),
+                control_kind: context.kind,
+                control_equation: context.equation,
+                callback_binding: context.binding,
+            };
+            if let Some(summary_id) = resolver
+                .by_definition
+                .get(arm.candidate_definition)
+                .and_then(|entry| *entry)
+            {
+                resolver.validate_or_defer_candidate_bound(
+                    arm.candidate_definition,
+                    summary_id,
+                    context.protocol.local(),
+                    bound,
+                    originating_invocation,
+                    Some(traversal),
+                )
+                .map_err(|_| {
+                    super::effect_preparation::effect_control::ControlResolutionError::CurrentCallbackBoundValidationFailed
+                })?;
+            } else if resolver.active_scc.as_ref().is_some_and(|active| {
+                active.members.contains_key(&arm.candidate_definition)
+            }) {
+                resolver.deferred_candidate_contracts.push(DeferredCandidateContract {
+                    candidate: arm.candidate_definition,
+                    protocol: context.protocol.local(),
+                    originating_invocation,
+                    traversal: Some(traversal),
+                });
+            } else {
+                return Err(
+                    super::effect_preparation::effect_control::ControlResolutionError::CallbackBehaviorUnavailable,
+                );
+            }
+        }
+        Ok(CallbackBehavior {
+            summary: projection.summary,
+            completeness: operational_completeness_to_control(projection.completeness),
+        })
+    }
+}
+
+fn operational_completeness_to_control(
+    completeness: OperationalProjectionCompleteness,
+) -> DefinitionOperationalSummaryCompleteness {
+    match completeness {
+        OperationalProjectionCompleteness::ExactAcyclic => {
+            DefinitionOperationalSummaryCompleteness::Complete
+        }
+        OperationalProjectionCompleteness::ConservativeUnknown => {
+            DefinitionOperationalSummaryCompleteness::ConservativeUnknown
+        }
+        OperationalProjectionCompleteness::RecursiveEquationBacked {
+            required_entries,
+            required_control_equations,
+            contains_conservative_unknown,
+        } => {
+            let mut requirements = required_entries
+                .iter()
+                .copied()
+                .map(super::effect_preparation::effect_control::OperationalEquationRequirement::CurrentCallableMember)
+                .collect::<Vec<_>>();
+            requirements.extend(required_control_equations.iter().copied().map(
+                super::effect_preparation::effect_control::OperationalEquationRequirement::CurrentControl,
+            ));
+            requirements.sort();
+            requirements.dedup();
+            DefinitionOperationalSummaryCompleteness::EquationDependent {
+                required_equations: requirements.into_boxed_slice(),
+                contains_conservative_unknown,
+            }
+        }
+    }
+}
+
+fn current_control_projection_to_operational(
+    projection: CurrentControlProjection,
+) -> OperationalProjection {
+    let mut required_entries = BTreeSet::new();
+    let mut required_control_equations = BTreeSet::new();
+    for requirement in projection.requirements.iter() {
+        match requirement {
+            CurrentOperationalEquationRequirement::Callable(entry) => {
+                required_entries.insert(*entry);
+            }
+            CurrentOperationalEquationRequirement::Control(equation) => {
+                required_control_equations.insert(*equation);
+            }
+        }
+    }
+    let completeness = if required_entries.is_empty() && required_control_equations.is_empty() {
+        if projection.contains_conservative_unknown {
+            OperationalProjectionCompleteness::ConservativeUnknown
+        } else {
+            OperationalProjectionCompleteness::ExactAcyclic
+        }
+    } else {
+        OperationalProjectionCompleteness::RecursiveEquationBacked {
+            required_entries: required_entries.into_iter().collect(),
+            required_control_equations: required_control_equations.into_iter().collect(),
+            contains_conservative_unknown: projection.contains_conservative_unknown,
+        }
+    };
+    OperationalProjection {
+        summary: projection.summary,
+        completeness,
+    }
 }
 
 impl ResolverBounds<'_> {
@@ -982,7 +1776,7 @@ fn pending_obligation_cmp(
     left: &PendingOperationalBoundObligation,
     right: &PendingOperationalBoundObligation,
 ) -> std::cmp::Ordering {
-    format!("{left:?}").cmp(&format!("{right:?}"))
+    left.cmp(right)
 }
 
 fn resolve_program(
@@ -1020,6 +1814,7 @@ fn resolve_program(
         definition_may_failure_indexes: SecondaryMap::new(),
         pending_operational_bound_checks: Vec::new(),
         pending_operational_bound_obligations: Vec::new(),
+        control_dependencies: Vec::new(),
         recursive_limits: RecursiveOperationalResolutionLimits {
             maximum_resolved_expressions: budget,
             ..RecursiveOperationalResolutionLimits::default()
@@ -1027,6 +1822,7 @@ fn resolve_program(
         recursive_reference_count: 0,
         equation_member_count: 0,
         deferred_candidate_contracts: Vec::new(),
+        control: None,
     };
     for definition in module.definitions.keys() {
         resolver.resolve_definition(definition)?;
@@ -1049,6 +1845,7 @@ fn resolve_program(
         pending_operational_bound_obligations: resolver
             .pending_operational_bound_obligations
             .into_boxed_slice(),
+        control_dependencies: Box::new([]),
     })
 }
 
@@ -1087,6 +1884,39 @@ fn resolve_recursive_program_with_bounds(
     authority: CanonicalSccOperationalAuthority,
     limits: RecursiveOperationalResolutionLimits,
 ) -> Result<RecursivelyResolvedOperationalProgram, CallableResolutionError> {
+    let (resolved, control) = resolve_recursive_program_with_optional_control(
+        module,
+        topology,
+        structural,
+        bounds,
+        legacy_bounds,
+        authority,
+        limits,
+        None,
+    )?;
+    if control.is_some() {
+        return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+    }
+    Ok(resolved)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_recursive_program_with_optional_control(
+    module: &MonoCatModule,
+    topology: &CallableTopology,
+    structural: &StructuralOperationalProgram,
+    bounds: ResolverBounds<'_>,
+    legacy_bounds: ProtocolOperationalBounds,
+    authority: CanonicalSccOperationalAuthority,
+    limits: RecursiveOperationalResolutionLimits,
+    control: Option<Box<ControlResolutionTransaction>>,
+) -> Result<
+    (
+        RecursivelyResolvedOperationalProgram,
+        Option<Box<ControlResolutionTransaction>>,
+    ),
+    CallableResolutionError,
+> {
     let (
         arena,
         summaries,
@@ -1099,6 +1929,8 @@ fn resolve_recursive_program_with_bounds(
         definition_may_failure_indexes,
         mut pending_operational_bound_checks,
         mut pending_operational_bound_obligations,
+        mut control_dependencies,
+        control,
     ) = {
         let mut resolver = Resolver {
             module,
@@ -1121,10 +1953,12 @@ fn resolve_recursive_program_with_bounds(
             definition_may_failure_indexes: SecondaryMap::new(),
             pending_operational_bound_checks: Vec::new(),
             pending_operational_bound_obligations: Vec::new(),
+            control_dependencies: Vec::new(),
             recursive_limits: limits,
             recursive_reference_count: 0,
             equation_member_count: 0,
             deferred_candidate_contracts: Vec::new(),
+            control,
         };
         for scc in authority.sink_first_resolution_order() {
             resolver.resolve_canonical_scc(*scc)?;
@@ -1149,6 +1983,11 @@ fn resolve_recursive_program_with_bounds(
                 ));
             }
         }
+        if let Some(control) = resolver.control.as_mut() {
+            control.validate_combined_complete().map_err(|error| {
+                CallableResolutionError::CombinedControlResolution(error.to_string())
+            })?;
+        }
         (
             resolver.arena,
             resolver.summaries,
@@ -1161,6 +2000,8 @@ fn resolve_recursive_program_with_bounds(
             resolver.definition_may_failure_indexes,
             resolver.pending_operational_bound_checks,
             resolver.pending_operational_bound_obligations,
+            resolver.control_dependencies,
+            resolver.control,
         )
     };
     internal_dependencies.sort();
@@ -1168,22 +2009,27 @@ fn resolve_recursive_program_with_bounds(
     protocol_dependencies.sort();
     pending_operational_bound_checks.sort();
     pending_operational_bound_obligations.sort_by(pending_obligation_cmp);
-    Ok(RecursivelyResolvedOperationalProgram {
-        arena,
-        summaries,
-        by_definition,
-        bounds: legacy_bounds,
-        scc_authority: Some(authority),
-        equation_sets,
-        equation_set_by_scc,
-        internal_dependencies: internal_dependencies.into_boxed_slice(),
-        external_dependencies: external_dependencies.into_boxed_slice(),
-        protocol_dependencies: protocol_dependencies.into_boxed_slice(),
-        definition_may_failure_indexes,
-        pending_operational_bound_checks: pending_operational_bound_checks.into_boxed_slice(),
-        pending_operational_bound_obligations: pending_operational_bound_obligations
-            .into_boxed_slice(),
-    })
+    control_dependencies.sort_by_key(CurrentControlManifest::equation);
+    Ok((
+        RecursivelyResolvedOperationalProgram {
+            arena,
+            summaries,
+            by_definition,
+            bounds: legacy_bounds,
+            scc_authority: Some(authority),
+            equation_sets,
+            equation_set_by_scc,
+            internal_dependencies: internal_dependencies.into_boxed_slice(),
+            external_dependencies: external_dependencies.into_boxed_slice(),
+            protocol_dependencies: protocol_dependencies.into_boxed_slice(),
+            definition_may_failure_indexes,
+            pending_operational_bound_checks: pending_operational_bound_checks.into_boxed_slice(),
+            pending_operational_bound_obligations: pending_operational_bound_obligations
+                .into_boxed_slice(),
+            control_dependencies: control_dependencies.into_boxed_slice(),
+        },
+        control,
+    ))
 }
 
 fn validate_ea3c_ready(
@@ -1290,11 +2136,14 @@ fn validate_prepared_ea3c_ready(
             let entries = match obligation {
                 PendingOperationalBoundObligation::KnownCandidateConformance {
                     required_equation_entries,
+                    required_control_equations,
                     ..
-                } => required_equation_entries.len(),
-                PendingOperationalBoundObligation::OpenProtocolProvenance { .. } => 0,
+                } => required_equation_entries
+                    .len()
+                    .checked_add(required_control_equations.len()),
+                PendingOperationalBoundObligation::OpenProtocolProvenance { .. } => Some(0),
             };
-            work.checked_add(entries)
+            work.checked_add(entries?)
         })
         .ok_or(CallableResolutionError::PreparedResolutionBudgetExceeded {
             resource: PreparedEa3cResolutionResource::ValidationWork,
@@ -1350,11 +2199,14 @@ fn validate_prepared_ea3c_ready(
         seen.push(pending.clone());
         match pending {
             PendingOperationalBoundObligation::KnownCandidateConformance {
+                candidate_definition,
                 candidate,
                 candidate_summary,
                 explicit_bound,
                 required_equation_entries,
+                required_control_equations,
                 originating_invocation,
+                traversal,
             } => {
                 let summary = resolved
                     .summary(*candidate_summary)
@@ -1363,7 +2215,8 @@ fn validate_prepared_ea3c_ready(
                     .bounds()
                     .record(*explicit_bound)
                     .ok_or(CallableResolutionError::PendingOperationalBoundObligationMismatch)?;
-                if &summary.identity != candidate
+                if summary.definition != *candidate_definition
+                    || &summary.identity != candidate
                     || topology.canonical_definition_identity(summary.definition) != Some(candidate)
                     || bound.protocol().canonical()
                         != topology
@@ -1396,18 +2249,23 @@ fn validate_prepared_ea3c_ready(
                         );
                     }
                 }
+                if !required_control_equations.is_empty() || traversal.is_some() {
+                    return Err(CallableResolutionError::PendingOperationalBoundObligationMismatch);
+                }
             }
             PendingOperationalBoundObligation::OpenProtocolProvenance {
                 protocol,
                 explicit_bound,
                 claim_origin,
                 originating_invocation,
+                traversal,
             } => {
                 let bound = prepared
                     .bounds()
                     .record(*explicit_bound)
                     .ok_or(CallableResolutionError::PendingOperationalBoundObligationMismatch)?;
-                if bound.protocol() != protocol
+                if traversal.is_some()
+                    || bound.protocol() != protocol
                     || bound.origin().canonical_bytes() != claim_origin.as_ref()
                     || !resolved_open_occurrence_matches(
                         resolved,
@@ -1614,6 +2472,22 @@ impl Resolver<'_> {
             scc,
             members: member_map,
         });
+        let recursive = !record.internal_edges.is_empty();
+        // Reserve the callable equation coordinate before resolving any member
+        // body. A traversal callback can target another member of this SCC
+        // while the bodies are still being built; its current-artifact
+        // projection must retain the exact future equation/member coordinate
+        // rather than fabricating a summary or waiting for a detached pass.
+        let equation_set = if recursive {
+            let id = self.equation_sets.push(OperationalSccEquationSet {
+                scc,
+                members: Box::new([]),
+            });
+            self.equation_set_by_scc[scc] = Some(id);
+            Some(id)
+        } else {
+            None
+        };
         let internal_start = self.internal_dependencies.len();
         let external_start = self.external_dependencies.len();
         let protocol_start = self.protocol_dependencies.len();
@@ -1627,8 +2501,7 @@ impl Resolver<'_> {
                 let root = self.resolve_occurrence(*definition, structural)?;
                 roots.push((*definition, identity.clone(), root));
             }
-            let recursive = !record.internal_edges.is_empty();
-            let equation_set = if recursive {
+            if let Some(equation_set) = equation_set {
                 let equations = roots
                     .iter()
                     .enumerate()
@@ -1639,18 +2512,12 @@ impl Resolver<'_> {
                     })
                     .collect::<Vec<_>>()
                     .into_boxed_slice();
-                let id = self.equation_sets.push(OperationalSccEquationSet {
-                    scc,
-                    members: equations,
-                });
-                self.equation_set_by_scc[scc] = Some(id);
-                Some(id)
+                self.equation_sets[equation_set].members = equations;
             } else {
                 if roots.len() != 1 {
                     return Err(CallableResolutionError::RecursiveEquationSetIncomplete);
                 }
-                None
-            };
+            }
             for (ordinal, (definition, identity, root)) in roots.iter().enumerate() {
                 let projection = self.project(*root)?;
                 let body = match equation_set {
@@ -1693,6 +2560,7 @@ impl Resolver<'_> {
                     protocol,
                     bound,
                     deferred.originating_invocation,
+                    deferred.traversal,
                 )?;
             }
             self.validate_scc_dependencies(scc, internal_start, external_start, protocol_start)?;
@@ -1994,6 +2862,18 @@ impl Resolver<'_> {
                 }
                 recursive_targets.insert(*target_member);
             }
+            ResolvedOperationalExprNode::Control { .. } => {
+                let projection = self
+                    .projected
+                    .get(expression)
+                    .and_then(Option::as_ref)
+                    .ok_or(CallableResolutionError::Ea3cReadinessIncomplete)?;
+                collect_failure_expression(
+                    &projection.summary.failure.ordered_failures,
+                    cases,
+                    unknown,
+                );
+            }
         }
         Ok(())
     }
@@ -2117,17 +2997,226 @@ impl Resolver<'_> {
                 resolved.push(self.resolve_call(owner, call)?);
                 self.prepend_local_if_needed(source, resolved)
             }
-            OperationalStructureExpr::Traversal(_) => {
-                Err(CallableResolutionError::TraversalResolutionDeferred {
-                    occurrence: source.occurrence.clone(),
-                })
+            OperationalStructureExpr::Traversal(traversal) => {
+                self.resolve_traversal_control(owner, source, traversal)
             }
-            OperationalStructureExpr::Iterate { .. } => {
-                Err(CallableResolutionError::IterateResolutionDeferred {
-                    occurrence: source.occurrence.clone(),
-                })
+            OperationalStructureExpr::Iterate { step, .. } => {
+                self.resolve_iterate_control(owner, source, step)
             }
         }
+    }
+
+    // Keep control-specific temporaries out of every recursive structural
+    // resolver frame. Route-A programs can be structurally deep even though
+    // these helpers are never entered, and their established 512 KiB stack
+    // bound must not depend on the size of the EA-3D control transaction.
+    fn resolve_traversal_control(
+        &mut self,
+        owner: DefId,
+        source: &OperationalOccurrenceExpr,
+        traversal: &crate::compiler::effect_structure::TraversalStructure,
+    ) -> Result<ResolvedOperationalExprId, CallableResolutionError> {
+        let traversal_kind = match traversal {
+            crate::compiler::effect_structure::TraversalStructure::OptionMap { .. } => {
+                CanonicalTraversalKind::OptionMap
+            }
+            crate::compiler::effect_structure::TraversalStructure::VectorMap { .. } => {
+                CanonicalTraversalKind::VectorMap
+            }
+        };
+        let Some(mut control) = self.control.take() else {
+            return Err(CallableResolutionError::TraversalResolutionDeferred {
+                occurrence: source.occurrence.clone(),
+            });
+        };
+        let result = {
+            let provider = LiveControlCallbackProvider {
+                resolver: std::cell::RefCell::new(self),
+                owner,
+                occurrence: source.occurrence.clone(),
+                traversal_kind,
+            };
+            control.resolve_traversal_occurrence(&source.occurrence, &provider)
+        };
+        self.control = Some(control);
+        let (equation, projection) = result.map_err(|error| {
+            CallableResolutionError::CombinedControlResolution(error.to_string())
+        })?;
+        let manifest = self
+            .control
+            .as_ref()
+            .ok_or(CallableResolutionError::Ea3cReadinessIncomplete)?
+            .current_traversal_manifest(equation)
+            .map_err(|error| {
+                CallableResolutionError::CombinedControlResolution(error.to_string())
+            })?;
+        self.integrate_current_traversal_manifest(owner, &manifest)?;
+        self.control_dependencies
+            .push(CurrentControlManifest::Traversal(manifest));
+        self.push_control_projection(source, equation, projection)
+    }
+
+    fn resolve_iterate_control(
+        &mut self,
+        owner: DefId,
+        source: &OperationalOccurrenceExpr,
+        step: &OperationalOccurrenceExpr,
+    ) -> Result<ResolvedOperationalExprId, CallableResolutionError> {
+        let step_expression = self.resolve_occurrence(owner, step)?;
+        let step_projection = self.project(step_expression)?;
+        let step_behavior = CallbackBehavior {
+            summary: step_projection.summary,
+            completeness: operational_completeness_to_control(step_projection.completeness),
+        };
+        let Some(mut control) = self.control.take() else {
+            return Err(CallableResolutionError::IterateResolutionDeferred {
+                occurrence: source.occurrence.clone(),
+            });
+        };
+        let result =
+            control.resolve_iterate_occurrence(&source.occurrence, step_expression, step_behavior);
+        self.control = Some(control);
+        let (equation, projection) = result.map_err(|error| {
+            CallableResolutionError::CombinedControlResolution(error.to_string())
+        })?;
+        let manifest = self
+            .control
+            .as_ref()
+            .ok_or(CallableResolutionError::Ea3cReadinessIncomplete)?
+            .current_control_manifest(equation)
+            .map_err(|error| {
+                CallableResolutionError::CombinedControlResolution(error.to_string())
+            })?;
+        if !matches!(manifest, CurrentControlManifest::Iterate(_)) {
+            return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+        }
+        self.control_dependencies.push(manifest);
+        self.push_control_projection(source, equation, projection)
+    }
+
+    fn push_control_projection(
+        &mut self,
+        source: &OperationalOccurrenceExpr,
+        equation: ResolvedControlEquationId,
+        projection: CurrentControlProjection,
+    ) -> Result<ResolvedOperationalExprId, CallableResolutionError> {
+        let expression = self.push(ResolvedOperationalExprNode::Control {
+            occurrence: source.occurrence.clone(),
+            equation,
+        })?;
+        self.projected[expression] = Some(current_control_projection_to_operational(projection));
+        self.control
+            .as_ref()
+            .ok_or(CallableResolutionError::Ea3cReadinessIncomplete)?
+            .fail_if_injected(Ea3dAInjectedFailureStage::CombinedOperationalExpression)
+            .map_err(|error| {
+                CallableResolutionError::CombinedControlResolution(error.to_string())
+            })?;
+        Ok(expression)
+    }
+
+    fn integrate_current_traversal_manifest(
+        &mut self,
+        owner: DefId,
+        manifest: &CurrentTraversalManifest,
+    ) -> Result<(), CallableResolutionError> {
+        match &manifest.disposition {
+            CurrentTraversalDisposition::Closed(arms) => {
+                if arms
+                    .iter()
+                    .enumerate()
+                    .any(|(ordinal, arm)| arm.ordinal != ordinal as u32)
+                {
+                    return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+                }
+            }
+            CurrentTraversalDisposition::OpenExplicit {
+                bound,
+                claim_origin,
+            } => {
+                let record = self
+                    .bounds
+                    .record(self.topology, ResolverBoundId::Prepared(*bound))?;
+                if record.prepared_protocol.as_ref() != Some(&manifest.context.protocol)
+                    || record.origin.as_deref() != Some(claim_origin.as_ref())
+                {
+                    return Err(CallableResolutionError::ProtocolBoundIdentityMismatch);
+                }
+                self.record_traversal_protocol_dependency(owner, manifest, Some(record.clone()))?;
+                let traversal = TraversalOperationalObligationContext {
+                    occurrence: manifest.context.occurrence.clone(),
+                    callback_component_path: manifest.context.callback_component_path.clone(),
+                    candidate_arm: None,
+                    candidate_definition: None,
+                    control_kind: manifest.context.kind,
+                    control_equation: manifest.context.equation,
+                    callback_binding: manifest.context.binding,
+                };
+                let pending = PendingOperationalBoundObligation::OpenProtocolProvenance {
+                    protocol: manifest.context.protocol.clone(),
+                    explicit_bound: *bound,
+                    claim_origin: claim_origin.clone(),
+                    originating_invocation: invocation_region(
+                        owner,
+                        &manifest.context.occurrence,
+                        None,
+                    ),
+                    traversal: Some(traversal),
+                };
+                if self
+                    .pending_operational_bound_obligations
+                    .contains(&pending)
+                {
+                    return Err(
+                        CallableResolutionError::DuplicatePendingOperationalBoundObligation,
+                    );
+                }
+                self.pending_operational_bound_obligations.push(pending);
+            }
+            CurrentTraversalDisposition::MaximalUnknown => {
+                self.record_traversal_protocol_dependency(owner, manifest, None)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn record_traversal_protocol_dependency(
+        &mut self,
+        owner: DefId,
+        manifest: &CurrentTraversalManifest,
+        bound: Option<ResolverBoundRecord>,
+    ) -> Result<(), CallableResolutionError> {
+        let Some((source_scc, source_member)) = self.active_source(owner)? else {
+            return Err(CallableResolutionError::InvocationScopeMismatch);
+        };
+        if self.protocol_dependencies.len() >= self.recursive_limits.maximum_protocol_dependencies {
+            return Err(recursive_budget_error(
+                RecursiveOperationalResolutionResource::ProtocolDependencies,
+                self.recursive_limits.maximum_protocol_dependencies,
+            ));
+        }
+        let kind = match manifest.context.kind {
+            ResolvedControlKind::OptionMap => OpenDependencyKind::OptionTraversalCallback,
+            ResolvedControlKind::VectorMap => OpenDependencyKind::VectorTraversalCallback,
+            ResolvedControlKind::Iterate => {
+                return Err(CallableResolutionError::Ea3cReadinessIncomplete);
+            }
+        };
+        let topology_bound = bound.as_ref().and_then(|record| match record.id {
+            ResolverBoundId::Prepared(id) => Some(id),
+            ResolverBoundId::Legacy(_) => None,
+        });
+        self.protocol_dependencies
+            .push(ProtocolOperationalDependency {
+                source_scc,
+                source_member,
+                invocation: invocation_region(owner, &manifest.context.occurrence, None),
+                kind,
+                protocol: manifest.context.protocol.canonical().clone(),
+                bound: None,
+                topology_bound,
+            });
+        Ok(())
     }
 
     fn prepend_local_if_needed(
@@ -2311,6 +3400,7 @@ impl Resolver<'_> {
                         protocol,
                         bound,
                         originating_invocation,
+                        None,
                     )?;
                 } else if self
                     .active_scc
@@ -2322,6 +3412,7 @@ impl Resolver<'_> {
                             candidate,
                             protocol,
                             originating_invocation,
+                            traversal: None,
                         });
                 } else {
                     return Err(CallableResolutionError::UnresolvedExternalCallee {
@@ -2351,6 +3442,7 @@ impl Resolver<'_> {
         protocol: CallableEntrySignatureId,
         bound: ResolverBoundRecord,
         originating_invocation: InvocationRegionIdentity,
+        traversal: Option<TraversalOperationalObligationContext>,
     ) -> Result<(), CallableResolutionError> {
         if bound.protocol != protocol {
             return Err(CallableResolutionError::ProtocolBoundIdentityMismatch);
@@ -2364,8 +3456,16 @@ impl Resolver<'_> {
             .ok_or(CallableResolutionError::MissingDefinitionOperationalSummary(candidate))?;
         match &summary.projection_completeness {
             OperationalProjectionCompleteness::RecursiveEquationBacked {
-                required_entries, ..
+                required_entries,
+                required_control_equations,
+                ..
             } => {
+                let mut current_controls = required_control_equations.to_vec();
+                if let Some(context) = traversal.as_ref() {
+                    current_controls.push(context.control_equation);
+                }
+                current_controls.sort();
+                current_controls.dedup();
                 match bound.id {
                     ResolverBoundId::Legacy(legacy_bound) => {
                         let pending = PendingOperationalBoundCheck {
@@ -2382,11 +3482,14 @@ impl Resolver<'_> {
                     ResolverBoundId::Prepared(explicit_bound) => {
                         let pending =
                             PendingOperationalBoundObligation::KnownCandidateConformance {
+                                candidate_definition: candidate,
                                 candidate: summary.identity.clone(),
                                 candidate_summary,
                                 explicit_bound,
                                 required_equation_entries: required_entries.clone(),
+                                required_control_equations: current_controls.into_boxed_slice(),
                                 originating_invocation,
+                                traversal,
                             };
                         if !self
                             .pending_operational_bound_obligations
@@ -2405,11 +3508,17 @@ impl Resolver<'_> {
                     unreachable!()
                 };
                 let pending = PendingOperationalBoundObligation::KnownCandidateConformance {
+                    candidate_definition: candidate,
                     candidate: summary.identity.clone(),
                     candidate_summary,
                     explicit_bound,
                     required_equation_entries: Box::new([]),
+                    required_control_equations: traversal
+                        .as_ref()
+                        .map(|context| vec![context.control_equation].into_boxed_slice())
+                        .unwrap_or_default(),
                     originating_invocation,
+                    traversal,
                 };
                 if !self
                     .pending_operational_bound_obligations
@@ -2640,6 +3749,7 @@ impl Resolver<'_> {
                 explicit_bound,
                 claim_origin,
                 originating_invocation: invocation_region(owner, occurrence, dispatch_arm),
+                traversal: None,
             };
             if !self
                 .pending_operational_bound_obligations
@@ -2776,6 +3886,17 @@ impl Resolver<'_> {
             ResolvedOperationalExprNode::RecursiveMemberInvocation {
                 scc, target_member, ..
             } => self.recursive_marker_summary(scc, target_member)?,
+            ResolvedOperationalExprNode::Control { equation, .. } => {
+                let control = self
+                    .control
+                    .as_ref()
+                    .ok_or(CallableResolutionError::Ea3cReadinessIncomplete)?;
+                current_control_projection_to_operational(
+                    control.current_projection(equation).map_err(|error| {
+                        CallableResolutionError::CombinedControlResolution(error.to_string())
+                    })?,
+                )
+            }
         };
         self.projected[id] = Some(projection.clone());
         Ok(projection)
@@ -2820,6 +3941,7 @@ impl Resolver<'_> {
                     equation_set,
                     entry_member: target_member,
                 }]),
+                required_control_equations: Box::new([]),
                 contains_conservative_unknown: false,
             },
         })
@@ -2875,6 +3997,7 @@ fn combine_projection_completeness(
     projections: &[OperationalProjection],
 ) -> OperationalProjectionCompleteness {
     let mut required_entries = BTreeSet::new();
+    let mut required_control_equations = BTreeSet::new();
     let mut contains_conservative_unknown = false;
     for projection in projections {
         match &projection.completeness {
@@ -2884,14 +4007,16 @@ fn combine_projection_completeness(
             }
             OperationalProjectionCompleteness::RecursiveEquationBacked {
                 required_entries: entries,
+                required_control_equations: controls,
                 contains_conservative_unknown: nested_unknown,
             } => {
                 required_entries.extend(entries.iter().copied());
+                required_control_equations.extend(controls.iter().copied());
                 contains_conservative_unknown |= *nested_unknown;
             }
         }
     }
-    if required_entries.is_empty() {
+    if required_entries.is_empty() && required_control_equations.is_empty() {
         if contains_conservative_unknown {
             OperationalProjectionCompleteness::ConservativeUnknown
         } else {
@@ -2900,6 +4025,7 @@ fn combine_projection_completeness(
     } else {
         OperationalProjectionCompleteness::RecursiveEquationBacked {
             required_entries: required_entries.into_iter().collect(),
+            required_control_equations: required_control_equations.into_iter().collect(),
             contains_conservative_unknown,
         }
     }
@@ -3353,6 +4479,7 @@ mod tests {
                 output.push((invocation.clone(), target.clone()));
             }
             ResolvedOperationalExprNode::RecursiveMemberInvocation { .. } => {}
+            ResolvedOperationalExprNode::Control { .. } => {}
         }
     }
 
@@ -3487,10 +4614,12 @@ mod tests {
             definition_may_failure_indexes: SecondaryMap::new(),
             pending_operational_bound_checks: Vec::new(),
             pending_operational_bound_obligations: Vec::new(),
+            control_dependencies: Vec::new(),
             recursive_limits: RecursiveOperationalResolutionLimits::default(),
             recursive_reference_count: 0,
             equation_member_count: 0,
             deferred_candidate_contracts: Vec::new(),
+            control: None,
         };
         let occurrence = OperationalOccurrenceKey {
             owner_definition: owner,
@@ -3887,10 +5016,12 @@ mod tests {
             definition_may_failure_indexes: SecondaryMap::new(),
             pending_operational_bound_checks: Vec::new(),
             pending_operational_bound_obligations: Vec::new(),
+            control_dependencies: Vec::new(),
             recursive_limits: RecursiveOperationalResolutionLimits::default(),
             recursive_reference_count: 0,
             equation_member_count: 0,
             deferred_candidate_contracts: Vec::new(),
+            control: None,
         };
         resolver.resolve_definition(callee).unwrap();
         resolver.definition_may_failure_indexes[callee] = None;
@@ -4574,7 +5705,8 @@ mod recursive_tests {
     ) {
         match program.expression(root).unwrap() {
             ResolvedOperationalExprNode::Local { .. }
-            | ResolvedOperationalExprNode::Invocation { .. } => {}
+            | ResolvedOperationalExprNode::Invocation { .. }
+            | ResolvedOperationalExprNode::Control { .. } => {}
             ResolvedOperationalExprNode::Seq(children) => {
                 for child in children.iter().copied() {
                     recursive_nodes(program, child, output);
@@ -4600,7 +5732,8 @@ mod recursive_tests {
     ) {
         match program.expression(root).unwrap() {
             ResolvedOperationalExprNode::Local { .. }
-            | ResolvedOperationalExprNode::RecursiveMemberInvocation { .. } => {}
+            | ResolvedOperationalExprNode::RecursiveMemberInvocation { .. }
+            | ResolvedOperationalExprNode::Control { .. } => {}
             ResolvedOperationalExprNode::Seq(children) => {
                 for child in children.iter().copied() {
                     definition_invocations(program, child, output);
@@ -5827,5 +6960,1019 @@ mod recursive_tests {
                 .len(),
             0
         );
+    }
+
+    fn materialized_ea3d_identity_program() -> CallableMaterializedMonoCatProgram {
+        let mut graph = MonoCatGraph::new();
+        let root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        graph.mark_as_root(root);
+        let mut module = MonoCatModule::new(graph);
+        let definition = add_definition(
+            &mut module,
+            "ea3d-c.pass-through",
+            DefinitionKind::Function,
+            root,
+        );
+        module.exports.push(definition);
+        module.entry_point = Some(definition);
+        let (_, object) = declare_i64_protocol(&mut module, &[definition]);
+        module.node_semantic_signatures[root] = Some(SemanticMorphismSignature {
+            source: object,
+            target: object,
+        });
+        publish_pretyped_fixture_for_effect_audit(module).unwrap()
+    }
+
+    fn materialized_ea3d_traversal_program(
+        primitive: PrimitiveId,
+    ) -> CallableMaterializedMonoCatProgram {
+        materialized_ea3d_traversal_program_with_callback(primitive, None)
+    }
+
+    fn materialized_ea3d_traversal_program_with_callback(
+        primitive: PrimitiveId,
+        callback_primitive: Option<PrimitiveId>,
+    ) -> CallableMaterializedMonoCatProgram {
+        let mut graph = MonoCatGraph::new();
+        let helper_root = graph.add_node(
+            callback_primitive.map_or(MonoCatNode::CatIdentity, |primitive| {
+                MonoCatNode::CatPrimitive {
+                    primitive,
+                    arity: primitive.semantic_arity(),
+                }
+            }),
+            SourceAnchor::Synthetic,
+        );
+        let callback = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let traversal_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: callback,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive,
+                arity: primitive.semantic_arity(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let owner_root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: traversal_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(helper_root);
+        graph.mark_as_root(owner_root);
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "ea3d-c.traversal.helper",
+            DefinitionKind::Closure,
+            helper_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "ea3d-c.traversal.owner",
+            DefinitionKind::Function,
+            owner_root,
+        );
+        module.exports.extend([helper, owner]);
+        module.entry_point = Some(owner);
+        let (protocol, object) = declare_i64_protocol(&mut module, &[helper, owner]);
+        annotate_callable(&mut module, callback, protocol, object);
+        let callable = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(protocol));
+        let traversal_source = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![callable, object]));
+        module.node_semantic_signatures[traversal] = Some(SemanticMorphismSignature {
+            source: traversal_source,
+            target: object,
+        });
+        publish_pretyped_fixture_for_effect_audit(module).unwrap()
+    }
+
+    fn materialized_ea3d_open_traversal_program(
+        primitive: PrimitiveId,
+    ) -> (
+        CallableMaterializedMonoCatProgram,
+        CallableEntrySignatureId,
+        DefId,
+    ) {
+        let mut graph = MonoCatGraph::new();
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive,
+                arity: primitive.semantic_arity(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(traversal);
+        let mut module = MonoCatModule::new(graph);
+        let owner = add_definition(
+            &mut module,
+            "ea3d-c.traversal.open-owner",
+            DefinitionKind::Function,
+            traversal,
+        );
+        module.exports.push(owner);
+        module.entry_point = Some(owner);
+        let value = module.callable_signatures.objects.push(SemanticObject::I64);
+        let callback_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: value,
+            codomain: value,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let callable = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(callback_protocol));
+        let traversal_source = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![callable, value]));
+        let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: traversal_source,
+            codomain: value,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(value);
+        module.node_semantic_signatures[traversal] = Some(SemanticMorphismSignature {
+            source: traversal_source,
+            target: value,
+        });
+        (
+            publish_pretyped_fixture_for_effect_audit(module).unwrap(),
+            callback_protocol,
+            owner,
+        )
+    }
+
+    fn materialized_ea3d_recursive_traversal_candidate_program()
+    -> (CallableMaterializedMonoCatProgram, CallableEntrySignatureId) {
+        let mut graph = MonoCatGraph::new();
+        let recursive_argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let helper_root = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(1),
+                args: recursive_argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let callback = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let traversal_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: callback,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::OptionMap,
+                arity: PrimitiveId::OptionMap.semantic_arity(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let owner_root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: traversal_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(helper_root);
+        graph.mark_as_root(owner_root);
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "ea3d-c.traversal.recursive-helper",
+            DefinitionKind::Closure,
+            helper_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "ea3d-c.traversal.recursive-owner",
+            DefinitionKind::Function,
+            owner_root,
+        );
+        module.exports.extend([helper, owner]);
+        module.entry_point = Some(owner);
+        let (protocol, value) = declare_i64_protocol(&mut module, &[helper, owner]);
+        annotate_callable(&mut module, callback, protocol, value);
+        let callable = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(protocol));
+        let traversal_source = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![callable, value]));
+        module.node_semantic_signatures[traversal] = Some(SemanticMorphismSignature {
+            source: traversal_source,
+            target: value,
+        });
+        (
+            publish_pretyped_fixture_for_effect_audit(module).unwrap(),
+            protocol,
+        )
+    }
+
+    fn materialized_ea3d_iterate_program(
+        shared_occurrence: bool,
+    ) -> CallableMaterializedMonoCatProgram {
+        let mut graph = MonoCatGraph::new();
+        let step = graph.add_node(MonoCatNode::CatInr, SourceAnchor::Synthetic);
+        let iterate = graph.add_node(
+            MonoCatNode::CatIterate {
+                step,
+                capture_components: 0,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = if shared_occurrence {
+            graph.add_node(
+                MonoCatNode::CatFanout {
+                    left: iterate,
+                    right: iterate,
+                },
+                SourceAnchor::Synthetic,
+            )
+        } else {
+            iterate
+        };
+        graph.mark_as_root(root);
+        let mut module = MonoCatModule::new(graph);
+        let owner = add_definition(
+            &mut module,
+            "ea3d-c.iterate.owner",
+            DefinitionKind::Function,
+            root,
+        );
+        module.exports.push(owner);
+        module.entry_point = Some(owner);
+        let (_, state) = declare_i64_protocol(&mut module, &[owner]);
+        let step_result = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Sum(smallvec![state, state]));
+        module.node_semantic_signatures[step] = Some(SemanticMorphismSignature {
+            source: state,
+            target: step_result,
+        });
+        module.node_semantic_signatures[iterate] = Some(SemanticMorphismSignature {
+            source: state,
+            target: state,
+        });
+        publish_pretyped_fixture_for_effect_audit(module).unwrap()
+    }
+
+    fn materialized_ea3d_nested_traversal_iterate_program() -> CallableMaterializedMonoCatProgram {
+        let mut graph = MonoCatGraph::new();
+        let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let callback = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let state = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let initial = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: callback,
+                right: state,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::OptionMap,
+                arity: PrimitiveId::OptionMap.semantic_arity(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let iterate = graph.add_node(
+            MonoCatNode::CatIterate {
+                step: traversal,
+                capture_components: 1,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: iterate,
+                inner: initial,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(helper_root);
+        graph.mark_as_root(root);
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "ea3d-c.nested.helper",
+            DefinitionKind::Closure,
+            helper_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "ea3d-c.nested.iterate-owner",
+            DefinitionKind::Function,
+            root,
+        );
+        module.exports.extend([helper, owner]);
+        module.entry_point = Some(owner);
+        let (protocol, value) = declare_i64_protocol(&mut module, &[helper, owner]);
+        annotate_callable(&mut module, callback, protocol, value);
+        let callable = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(protocol));
+        let iterate_input = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![callable, value]));
+        let step_result = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Sum(smallvec![value, value]));
+        module.node_semantic_signatures[traversal] = Some(SemanticMorphismSignature {
+            source: iterate_input,
+            target: step_result,
+        });
+        module.node_semantic_signatures[iterate] = Some(SemanticMorphismSignature {
+            source: iterate_input,
+            target: value,
+        });
+        publish_pretyped_fixture_for_effect_audit(module).unwrap()
+    }
+
+    fn materialized_ea3d_capture_iterate_program(
+        capture_components: u16,
+        wrong_right_payload: bool,
+    ) -> (
+        Result<
+            CallableMaterializedMonoCatProgram,
+            crate::compiler::callable_materialization::CallableMaterializationError,
+        >,
+        SemanticObjectId,
+        SemanticObjectId,
+    ) {
+        let mut graph = MonoCatGraph::new();
+        let step = graph.add_node(MonoCatNode::CatInr, SourceAnchor::Synthetic);
+        let iterate = graph.add_node(
+            MonoCatNode::CatIterate {
+                step,
+                capture_components,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(iterate);
+        let mut module = MonoCatModule::new(graph);
+        let owner = add_definition(
+            &mut module,
+            "ea3d-c.iterate.capture-owner",
+            DefinitionKind::Function,
+            iterate,
+        );
+        module.exports.push(owner);
+        module.entry_point = Some(owner);
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let bool_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Bool);
+        let nested_capture = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![i64_object, bool_object]));
+        let iterate_input = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![
+                nested_capture,
+                i64_object
+            ]));
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: iterate_input,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[owner] = Some(protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(i64_object);
+        let right = if wrong_right_payload {
+            bool_object
+        } else {
+            i64_object
+        };
+        let step_result = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Sum(smallvec![i64_object, right]));
+        module.node_semantic_signatures[step] = Some(SemanticMorphismSignature {
+            source: iterate_input,
+            target: step_result,
+        });
+        module.node_semantic_signatures[iterate] = Some(SemanticMorphismSignature {
+            source: iterate_input,
+            target: i64_object,
+        });
+        (
+            publish_pretyped_fixture_for_effect_audit(module),
+            i64_object,
+            bool_object,
+        )
+    }
+
+    fn resolve_ea3d_fixture(
+        source: CallableMaterializedMonoCatProgram,
+    ) -> Result<
+        Ea3dReadyOperationalProgram,
+        crate::compiler::effect_preparation::EffectPreparationError,
+    > {
+        EffectAuditPreparationSession::begin(source, EffectAuditPreparationBudgets::default())?
+            .resolve_ea3d()
+    }
+
+    fn prepare_ea3d_outcome_with_bound(
+        source: CallableMaterializedMonoCatProgram,
+        protocol: CallableEntrySignatureId,
+        bound: Option<&OperationalSummary>,
+    ) -> Ea3ResolutionOutcome {
+        let canonical = source
+            .callable_topology()
+            .canonical_protocol_identity(protocol)
+            .unwrap()
+            .clone();
+        let mut session =
+            EffectAuditPreparationSession::begin(source, EffectAuditPreparationBudgets::default())
+                .unwrap();
+        if let Some(bound) = bound {
+            session
+                .bounds_builder()
+                .insert_declared_contract(protocol, &canonical, bound)
+                .unwrap();
+        }
+        session.resolve().unwrap()
+    }
+
+    fn prepare_ea3d_resource_fixture(resource: ControlResolutionResource) -> Ea3ResolutionOutcome {
+        if resource == ControlResolutionResource::CandidateSummaryReferences {
+            EffectAuditPreparationSession::begin(
+                materialized_ea3d_traversal_program(PrimitiveId::VectorMap),
+                EffectAuditPreparationBudgets::default(),
+            )
+            .unwrap()
+            .resolve()
+            .unwrap()
+        } else if matches!(
+            resource,
+            ControlResolutionResource::PendingObligations
+                | ControlResolutionResource::ObligationValidationWork
+        ) {
+            let (source, protocol, _) =
+                materialized_ea3d_open_traversal_program(PrimitiveId::VectorMap);
+            prepare_ea3d_outcome_with_bound(
+                source,
+                protocol,
+                Some(&OperationalSummary::total_and_observation_free()),
+            )
+        } else {
+            EffectAuditPreparationSession::begin(
+                materialized_ea3d_nested_traversal_iterate_program(),
+                EffectAuditPreparationBudgets::default(),
+            )
+            .unwrap()
+            .resolve()
+            .unwrap()
+        }
+    }
+
+    #[test]
+    fn ea3d_c_control_free_route_passes_through_without_second_ea3c_resolution() {
+        let before = prepared_ea3c_invocation_count_for_test();
+        let ready = resolve_ea3d_fixture(materialized_ea3d_identity_program()).unwrap();
+        assert!(ready.is_pass_through());
+        assert_eq!(ready.control_equation_count(), 0);
+        assert_eq!(ready.definition_summary_count(), 1);
+        assert_eq!(prepared_ea3c_invocation_count_for_test(), before + 1);
+    }
+
+    #[test]
+    fn ea3d_c_closed_option_and_vector_traversals_use_paired_control_equations() {
+        for primitive in [PrimitiveId::OptionMap, PrimitiveId::VectorMap] {
+            let ready = resolve_ea3d_fixture(materialized_ea3d_traversal_program(primitive))
+                .unwrap_or_else(|error| panic!("{primitive:?} must resolve: {error}"));
+            assert!(!ready.is_pass_through());
+            assert_eq!(ready.control_equation_count(), 1);
+            assert_eq!(ready.control_dependency_count(), 1);
+            assert_eq!(ready.definition_summary_count(), 2);
+            assert_eq!(ready.pending_obligation_count(), 0);
+            assert_eq!(
+                ready
+                    .resolved()
+                    .arena
+                    .iter()
+                    .filter(|(_, node)| matches!(node, ResolvedOperationalExprNode::Control { .. }))
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn ea3d_c_iterate_equations_are_occurrence_sensitive() {
+        let single = resolve_ea3d_fixture(materialized_ea3d_iterate_program(false)).unwrap();
+        assert_eq!(single.control_equation_count(), 1);
+        assert_eq!(single.control_dependency_count(), 1);
+        assert!(!single.is_pass_through());
+
+        let shared = resolve_ea3d_fixture(materialized_ea3d_iterate_program(true)).unwrap();
+        assert_eq!(shared.control_equation_count(), 2);
+        assert_eq!(shared.control_dependency_count(), 2);
+        let mut occurrences = shared
+            .resolved()
+            .arena
+            .iter()
+            .filter_map(|(_, node)| match node {
+                ResolvedOperationalExprNode::Control { occurrence, .. } => {
+                    Some(occurrence.structural_path.clone())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        occurrences.sort();
+        occurrences.dedup();
+        assert_eq!(occurrences.len(), 2);
+    }
+
+    #[test]
+    fn ea3d_c_nested_traversal_remains_inside_iterate_recurrence() {
+        let ready =
+            resolve_ea3d_fixture(materialized_ea3d_nested_traversal_iterate_program()).unwrap();
+        assert_eq!(ready.control_equation_count(), 2);
+        assert_eq!(ready.control_dependency_count(), 2);
+        let (_, owner) = ready
+            .resolved()
+            .summary_for_definition(DefId::new(1))
+            .unwrap();
+        assert_eq!(
+            owner.operational.failure.totality,
+            Totality::GeneralRecursive
+        );
+        assert!(matches!(
+            owner.operational.effects,
+            SemanticEffectExpr::Repeat(_)
+        ));
+        let OperationalProjectionCompleteness::RecursiveEquationBacked {
+            required_control_equations,
+            ..
+        } = &owner.projection_completeness
+        else {
+            panic!("nested traversal and Iterate must retain paired equation authority");
+        };
+        assert_eq!(required_control_equations.len(), 2);
+    }
+
+    #[test]
+    fn ea3d_c_iterate_flattens_capture_prefix_and_retains_state_suffix() {
+        let (source, i64_object, bool_object) = materialized_ea3d_capture_iterate_program(2, false);
+        let ready = resolve_ea3d_fixture(source.unwrap()).unwrap();
+        let [CurrentControlManifest::Iterate(manifest)] =
+            ready.resolved().control_dependencies.as_ref()
+        else {
+            panic!("expected one Iterate manifest");
+        };
+        assert_eq!(manifest.capture_components, 2);
+        assert_eq!(
+            manifest.capture_authority.as_ref(),
+            [i64_object, bool_object]
+        );
+        assert_eq!(manifest.state_components.as_ref(), [i64_object]);
+        assert_eq!(manifest.result_authority, i64_object);
+        assert_eq!(manifest.right_continue_authority, i64_object);
+        assert!(!manifest.relative_step_path.is_empty());
+    }
+
+    #[test]
+    fn ea3d_c_iterate_rejects_empty_state_and_wrong_continue_payload() {
+        let (empty_state, _, _) = materialized_ea3d_capture_iterate_program(3, false);
+        assert!(resolve_ea3d_fixture(empty_state.unwrap()).is_err());
+
+        let (wrong_right, _, _) = materialized_ea3d_capture_iterate_program(2, true);
+        assert!(resolve_ea3d_fixture(wrong_right.unwrap()).is_err());
+    }
+
+    #[test]
+    fn ea3d_c_open_explicit_and_maximal_unknown_retain_exact_authority() {
+        let (explicit_source, explicit_protocol, explicit_owner) =
+            materialized_ea3d_open_traversal_program(PrimitiveId::VectorMap);
+        let explicit = resolve_ea3d_outcome(prepare_ea3d_outcome_with_bound(
+            explicit_source,
+            explicit_protocol,
+            Some(&OperationalSummary::total_and_observation_free()),
+        ))
+        .unwrap();
+        assert_eq!(explicit.control_equation_count(), 1);
+        assert_eq!(explicit.pending_obligation_count(), 1);
+        let [
+            PendingOperationalBoundObligation::OpenProtocolProvenance {
+                traversal: Some(context),
+                ..
+            },
+        ] = explicit.resolved().pending_operational_bound_obligations()
+        else {
+            panic!("open explicit traversal must retain one occurrence-bound provenance");
+        };
+        assert_eq!(context.occurrence.owner_definition, explicit_owner);
+        assert_eq!(context.candidate_arm, None);
+        assert_eq!(context.candidate_definition, None);
+        assert_eq!(explicit.resolved().protocol_dependencies().len(), 1);
+
+        let (unknown_source, unknown_protocol, unknown_owner) =
+            materialized_ea3d_open_traversal_program(PrimitiveId::VectorMap);
+        let unknown = resolve_ea3d_outcome(prepare_ea3d_outcome_with_bound(
+            unknown_source,
+            unknown_protocol,
+            None,
+        ))
+        .unwrap();
+        assert_eq!(unknown.control_equation_count(), 1);
+        assert_eq!(unknown.pending_obligation_count(), 0);
+        let failure = unknown
+            .resolved()
+            .definition_may_failure_index(unknown_owner)
+            .unwrap();
+        assert_eq!(
+            failure.known_cases.as_ref(),
+            [RecoverableFailureIdentity::AllocationFailure]
+        );
+        assert!(failure.contains_unknown);
+    }
+
+    #[test]
+    fn ea3d_c_complete_closed_candidate_bound_accepts_or_rejects_immediately() {
+        let accepted_source = materialized_ea3d_traversal_program(PrimitiveId::OptionMap);
+        let accepted_protocol =
+            accepted_source.callable_topology().traversal_invocations()[0].callable_protocol;
+        let accepted = resolve_ea3d_outcome(prepare_ea3d_outcome_with_bound(
+            accepted_source,
+            accepted_protocol,
+            Some(&OperationalSummary::total_and_observation_free()),
+        ))
+        .unwrap();
+        assert_eq!(accepted.pending_obligation_count(), 0);
+
+        let rejected_source = materialized_ea3d_traversal_program_with_callback(
+            PrimitiveId::OptionMap,
+            Some(PrimitiveId::I64NegChecked),
+        );
+        let rejected_protocol =
+            rejected_source.callable_topology().traversal_invocations()[0].callable_protocol;
+        assert!(
+            resolve_ea3d_outcome(prepare_ea3d_outcome_with_bound(
+                rejected_source,
+                rejected_protocol,
+                Some(&OperationalSummary::total_and_observation_free()),
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn ea3d_c_recursive_traversal_candidate_obligation_binds_callable_and_control() {
+        let (source, protocol) = materialized_ea3d_recursive_traversal_candidate_program();
+        let ready = resolve_ea3d_outcome(prepare_ea3d_outcome_with_bound(
+            source,
+            protocol,
+            Some(&OperationalSummary::total_and_observation_free()),
+        ))
+        .unwrap();
+        let [
+            PendingOperationalBoundObligation::KnownCandidateConformance {
+                candidate_definition,
+                candidate_summary,
+                required_equation_entries,
+                required_control_equations,
+                traversal: Some(context),
+                ..
+            },
+        ] = ready.resolved().pending_operational_bound_obligations()
+        else {
+            panic!("recursive traversal callback must retain one fresh known-candidate obligation");
+        };
+        assert_eq!(*candidate_definition, DefId::new(0));
+        assert_eq!(
+            ready
+                .resolved()
+                .summary(*candidate_summary)
+                .unwrap()
+                .definition,
+            *candidate_definition
+        );
+        assert!(!required_equation_entries.is_empty());
+        assert_eq!(
+            required_control_equations.as_ref(),
+            [context.control_equation]
+        );
+        assert_eq!(context.candidate_definition, Some(*candidate_definition));
+        assert_eq!(context.candidate_arm, Some(0));
+        assert_eq!(ready.pending_obligation_count(), 1);
+    }
+
+    #[test]
+    fn ea3d_c_independent_readiness_rejects_obligation_and_typed_edge_tampering() {
+        let recursive_ready = || {
+            let (source, protocol) = materialized_ea3d_recursive_traversal_candidate_program();
+            resolve_ea3d_outcome(prepare_ea3d_outcome_with_bound(
+                source,
+                protocol,
+                Some(&OperationalSummary::total_and_observation_free()),
+            ))
+            .unwrap()
+        };
+
+        let mut wrong_arm = recursive_ready();
+        let Ea3dResolvedAuthority::ControlBearing(value) = &mut wrong_arm.authority else {
+            panic!("expected control-bearing authority");
+        };
+        let source = value.control.source().clone();
+        let PendingOperationalBoundObligation::KnownCandidateConformance {
+            traversal: Some(context),
+            ..
+        } = &mut value.resolved.pending_operational_bound_obligations[0]
+        else {
+            panic!("expected traversal candidate obligation");
+        };
+        context.candidate_arm = Some(1);
+        assert!(
+            validate_combined_ea3d_ready(&source, &value.resolved, &mut value.control).is_err()
+        );
+
+        let mut wrong_control = recursive_ready();
+        let Ea3dResolvedAuthority::ControlBearing(value) = &mut wrong_control.authority else {
+            panic!("expected control-bearing authority");
+        };
+        let source = value.control.source().clone();
+        let PendingOperationalBoundObligation::KnownCandidateConformance {
+            required_control_equations,
+            ..
+        } = &mut value.resolved.pending_operational_bound_obligations[0]
+        else {
+            panic!("expected traversal candidate obligation");
+        };
+        *required_control_equations = Box::new([ResolvedControlEquationId::new(999)]);
+        assert!(
+            validate_combined_ea3d_ready(&source, &value.resolved, &mut value.control).is_err()
+        );
+
+        let (source, protocol, _) =
+            materialized_ea3d_open_traversal_program(PrimitiveId::OptionMap);
+        let mut wrong_origin = resolve_ea3d_outcome(prepare_ea3d_outcome_with_bound(
+            source,
+            protocol,
+            Some(&OperationalSummary::total_and_observation_free()),
+        ))
+        .unwrap();
+        let Ea3dResolvedAuthority::ControlBearing(value) = &mut wrong_origin.authority else {
+            panic!("expected control-bearing authority");
+        };
+        let source = value.control.source().clone();
+        let PendingOperationalBoundObligation::OpenProtocolProvenance { claim_origin, .. } =
+            &mut value.resolved.pending_operational_bound_obligations[0]
+        else {
+            panic!("expected open-protocol obligation");
+        };
+        *claim_origin = Box::from([0xff]);
+        assert!(
+            validate_combined_ea3d_ready(&source, &value.resolved, &mut value.control).is_err()
+        );
+
+        let mut wrong_edge =
+            resolve_ea3d_fixture(materialized_ea3d_iterate_program(false)).unwrap();
+        let Ea3dResolvedAuthority::ControlBearing(value) = &mut wrong_edge.authority else {
+            panic!("expected control-bearing authority");
+        };
+        let source = value.control.source().clone();
+        let (_, node) = value
+            .resolved
+            .arena
+            .iter_mut()
+            .find(|(_, node)| matches!(node, ResolvedOperationalExprNode::Control { .. }))
+            .unwrap();
+        let ResolvedOperationalExprNode::Control { equation, .. } = node else {
+            unreachable!();
+        };
+        *equation = ResolvedControlEquationId::new(999);
+        assert!(
+            validate_combined_ea3d_ready(&source, &value.resolved, &mut value.control).is_err()
+        );
+    }
+
+    #[test]
+    fn ea3d_c_independent_resource_limits_match_measured_combined_work() {
+        let resources = [
+            ControlResolutionResource::IterateEquations,
+            ControlResolutionResource::IterateSemanticComponents,
+            ControlResolutionResource::IterateRecurrenceReferences,
+            ControlResolutionResource::IterateProjectionWork,
+            ControlResolutionResource::IterateReconstructionWork,
+            ControlResolutionResource::CombinedEquationWork,
+            ControlResolutionResource::CandidateSummaryReferences,
+            ControlResolutionResource::PendingObligations,
+            ControlResolutionResource::ObligationValidationWork,
+            ControlResolutionResource::ReadinessReconstructionWork,
+        ];
+        for resource in resources {
+            let measured = resolve_ea3d_outcome_for_test(
+                prepare_ea3d_resource_fixture(resource),
+                Ea3dControlResolutionLimits::default(),
+                None,
+            )
+            .unwrap()
+            .control_resource_usage(resource)
+            .unwrap();
+            assert!(measured > 0, "{resource:?} fixture must charge work");
+
+            let exact =
+                Ea3dControlResolutionLimits::default().with_resource_limit(resource, measured);
+            assert!(
+                resolve_ea3d_outcome_for_test(
+                    prepare_ea3d_resource_fixture(resource),
+                    exact,
+                    None,
+                )
+                .is_ok(),
+                "{resource:?} must pass at its measured charge"
+            );
+
+            let one_less =
+                Ea3dControlResolutionLimits::default().with_resource_limit(resource, measured - 1);
+            let error = resolve_ea3d_outcome_for_test(
+                prepare_ea3d_resource_fixture(resource),
+                one_less,
+                None,
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                error.contains(&format!("{resource:?}")),
+                "{resource:?} must fail through its own structured limit: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn ea3d_c_every_combined_injected_stage_publishes_no_object() {
+        let nested_stages = [
+            Ea3dAInjectedFailureStage::FirstIterateEquation,
+            Ea3dAInjectedFailureStage::IterateCaptureStateValidation,
+            Ea3dAInjectedFailureStage::IterateNestedRelation,
+            Ea3dAInjectedFailureStage::CombinedOperationalExpression,
+            Ea3dAInjectedFailureStage::CombinedCallableEquation,
+            Ea3dAInjectedFailureStage::ControlCompletion,
+            Ea3dAInjectedFailureStage::SummaryProjection,
+            Ea3dAInjectedFailureStage::MayFailureIndexing,
+            Ea3dAInjectedFailureStage::ReadinessReconstruction,
+            Ea3dAInjectedFailureStage::FinalReadySealing,
+        ];
+        for stage in nested_stages {
+            let outcome = EffectAuditPreparationSession::begin(
+                materialized_ea3d_nested_traversal_iterate_program(),
+                EffectAuditPreparationBudgets::default(),
+            )
+            .unwrap()
+            .resolve()
+            .unwrap();
+            assert!(
+                resolve_ea3d_outcome_for_test(
+                    outcome,
+                    Ea3dControlResolutionLimits::default(),
+                    Some(stage),
+                )
+                .is_err(),
+                "{stage:?} must abort before publication"
+            );
+        }
+
+        let provider = Ea3dAInjectedFailureStage::ProductionProviderBinding;
+        assert!(
+            resolve_ea3d_outcome_for_test(
+                prepare_ea3d_resource_fixture(
+                    ControlResolutionResource::CandidateSummaryReferences,
+                ),
+                Ea3dControlResolutionLimits::default(),
+                Some(provider),
+            )
+            .is_err()
+        );
+
+        for stage in [
+            Ea3dAInjectedFailureStage::ObligationConstruction,
+            Ea3dAInjectedFailureStage::PendingObligationValidation,
+        ] {
+            assert!(
+                resolve_ea3d_outcome_for_test(
+                    prepare_ea3d_resource_fixture(ControlResolutionResource::PendingObligations),
+                    Ea3dControlResolutionLimits::default(),
+                    Some(stage),
+                )
+                .is_err(),
+                "{stage:?} must abort before publication"
+            );
+        }
+
+        let pass_through = EffectAuditPreparationSession::begin(
+            materialized_ea3d_identity_program(),
+            EffectAuditPreparationBudgets::default(),
+        )
+        .unwrap()
+        .resolve()
+        .unwrap();
+        assert!(
+            resolve_ea3d_outcome_for_test(
+                pass_through,
+                Ea3dControlResolutionLimits::default(),
+                Some(Ea3dAInjectedFailureStage::PassThroughValidation),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn ea3d_c_combined_ready_and_late_failure_drop_on_512k_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let ready = resolve_ea3d_outcome_for_test(
+                    prepare_ea3d_resource_fixture(
+                        ControlResolutionResource::CandidateSummaryReferences,
+                    ),
+                    Ea3dControlResolutionLimits::default(),
+                    None,
+                )
+                .unwrap();
+                drop(ready);
+                assert!(
+                    resolve_ea3d_outcome_for_test(
+                        prepare_ea3d_resource_fixture(
+                            ControlResolutionResource::CandidateSummaryReferences,
+                        ),
+                        Ea3dControlResolutionLimits::default(),
+                        Some(Ea3dAInjectedFailureStage::FinalReadySealing),
+                    )
+                    .is_err()
+                );
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn ea3d_c_ready_authority_has_no_downstream_consumer_or_partial_typestate() {
+        for source in [
+            include_str!("pipeline.rs"),
+            include_str!("representation_classifier.rs"),
+            include_str!("ssa_lowerer.rs"),
+            include_str!("mono_cat_phase.rs"),
+            include_str!("ownership.rs"),
+        ] {
+            assert!(!source.contains("Ea3dReadyOperationalProgram"));
+        }
+        let control = include_str!("effect_control.rs");
+        let production = control.split("#[cfg(test)]\nmod tests").next().unwrap();
+        assert!(!production.contains("struct Ea3dAReady"));
+        assert!(!production.contains("struct Ea3dBReady"));
+        assert!(!production.contains("EffectAuditedMonoCatProgram"));
     }
 }

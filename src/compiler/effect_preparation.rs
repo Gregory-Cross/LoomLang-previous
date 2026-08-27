@@ -31,7 +31,7 @@ use cranelift_entity::EntityRef;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "effect_control.rs"]
-mod effect_control;
+pub(super) mod effect_control;
 
 const PRIMITIVE_REGISTRY_DOMAIN: &[u8] = b"loom.effect-audit.ea1.primitive-registry.v1";
 const NODE_PROFILE_DOMAIN: &[u8] = b"loom.effect-audit.ea1.node-profile.v1";
@@ -85,7 +85,7 @@ pub(crate) struct OperationalBoundClaimOrigin {
     related_protocol: CanonicalCallableProtocolIdentity,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct TopologyBoundProtocolRef {
     local: CallableEntrySignatureId,
     canonical: CanonicalCallableProtocolIdentity,
@@ -1058,6 +1058,22 @@ impl EffectAuditPreparationSession {
                 Ok(Ea3ResolutionOutcome::RequiresControlResolution(prepared))
             }
         }
+    }
+
+    /// Completes the combined EA-3C/EA-3D operational-resolution boundary.
+    ///
+    /// The session remains the sole owning production entry. Control-free
+    /// programs retain the already-published EA-3C artifact, while
+    /// control-bearing programs enter the paired callable/control resolver.
+    pub(crate) fn resolve_ea3d(
+        self,
+    ) -> Result<
+        crate::compiler::effect_resolution::Ea3dReadyOperationalProgram,
+        EffectPreparationError,
+    > {
+        let outcome = self.resolve()?;
+        crate::compiler::effect_resolution::resolve_ea3d_outcome(outcome)
+            .map_err(|error| EffectPreparationError::PreparedEa3cResolution(error.to_string()))
     }
 
     #[cfg(test)]
