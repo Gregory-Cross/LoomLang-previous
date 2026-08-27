@@ -5,8 +5,8 @@
 //! authority that later EA-3E slices will consume behind this private module
 //! boundary.
 
-use cranelift_entity::{PrimaryMap, entity_impl};
-use std::collections::BTreeMap;
+use cranelift_entity::{EntityRef, PrimaryMap, entity_impl};
+use std::collections::{BTreeMap, BTreeSet};
 
 const PROFILE_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.endpoint-profile";
 const SEMANTIC_ATOM_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.semantic-atom";
@@ -777,6 +777,633 @@ fn encode_derivation(
     Ok(())
 }
 
+const PROOF_NODE_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.proof-node";
+const PROOF_ROOT_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.proof-root";
+
+#[derive(Clone, Debug)]
+struct PartialProofNode {
+    conclusion: EndpointConclusionKey,
+    derivation: EndpointDerivationRule,
+    premises: Vec<Option<usize>>,
+}
+
+#[derive(Clone, Debug)]
+struct PendingProofOccurrence {
+    parent: Option<(usize, usize)>,
+    conclusion: EndpointConclusionKey,
+    path: BTreeSet<EndpointConclusionKey>,
+}
+
+#[derive(Clone, Debug)]
+struct PartialProofCandidate {
+    nodes: Vec<PartialProofNode>,
+    pending: Vec<PendingProofOccurrence>,
+    root: Option<usize>,
+}
+
+#[derive(Clone, Debug)]
+struct CanonicalCandidateNode {
+    conclusion: EndpointConclusionKey,
+    derivation: EndpointDerivationRule,
+    premises: Box<[usize]>,
+    height: usize,
+    canonical_bytes: Box<[u8]>,
+    fingerprint: EndpointFingerprint,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EndpointProofRank {
+    derivation_height: usize,
+    canonical_proof_node_count: usize,
+    complete_canonical_proof_bytes: Box<[u8]>,
+}
+
+impl Ord for EndpointProofRank {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.derivation_height
+            .cmp(&other.derivation_height)
+            .then_with(|| {
+                self.canonical_proof_node_count
+                    .cmp(&other.canonical_proof_node_count)
+            })
+            .then_with(|| {
+                self.complete_canonical_proof_bytes
+                    .cmp(&other.complete_canonical_proof_bytes)
+            })
+    }
+}
+
+impl PartialOrd for EndpointProofRank {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Clone, Debug)]
+struct CanonicalProofCandidate {
+    root: usize,
+    nodes: Vec<CanonicalCandidateNode>,
+    rank: EndpointProofRank,
+}
+
+#[derive(Clone, Debug)]
+struct EndpointProofNode {
+    conclusion: EndpointConclusionKey,
+    derivation: EndpointDerivationRule,
+    premises: Box<[EndpointProofId]>,
+    height: usize,
+    canonical_bytes: Box<[u8]>,
+    fingerprint: EndpointFingerprint,
+}
+
+#[derive(Clone, Debug)]
+struct EndpointProofArena {
+    records: PrimaryMap<EndpointProofId, EndpointProofNode>,
+    root: EndpointProofId,
+    rank: EndpointProofRank,
+}
+
+impl EndpointProofArena {
+    fn select(
+        root: &EndpointConclusionKey,
+        graph: &EndpointSupportHypergraph,
+        witnesses: &EndpointWitnessRegistry,
+        meter: &mut EndpointBudgetMeter,
+    ) -> Result<Self, EndpointAnalysisError> {
+        let selected = select_canonical_candidate(root, graph, witnesses, meter)?;
+        let mut sorted = (0..selected.nodes.len()).collect::<Vec<_>>();
+        sorted.sort_by(|left, right| {
+            selected.nodes[*left]
+                .canonical_bytes
+                .cmp(&selected.nodes[*right].canonical_bytes)
+        });
+        let mut old_to_new = vec![None; selected.nodes.len()];
+        for (ordinal, old) in sorted.iter().copied().enumerate() {
+            old_to_new[old] = Some(EndpointProofId::new(ordinal));
+        }
+        let mut records = PrimaryMap::new();
+        for old in sorted {
+            let node = &selected.nodes[old];
+            let premises = node
+                .premises
+                .iter()
+                .map(|premise| {
+                    old_to_new[*premise].ok_or(EndpointAnalysisError::ProofReconstructionMismatch)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let id = records.push(EndpointProofNode {
+                conclusion: node.conclusion.clone(),
+                derivation: node.derivation.clone(),
+                premises: premises.into_boxed_slice(),
+                height: node.height,
+                canonical_bytes: node.canonical_bytes.clone(),
+                fingerprint: node.fingerprint,
+            });
+            if Some(id) != old_to_new[old] {
+                return Err(EndpointAnalysisError::ProofReconstructionMismatch);
+            }
+        }
+        let proof_root =
+            old_to_new[selected.root].ok_or(EndpointAnalysisError::ProofReconstructionMismatch)?;
+        let arena = Self {
+            records,
+            root: proof_root,
+            rank: selected.rank,
+        };
+        arena.validate(root, graph, witnesses, meter)?;
+        Ok(arena)
+    }
+
+    fn validate(
+        &self,
+        expected_root: &EndpointConclusionKey,
+        graph: &EndpointSupportHypergraph,
+        witnesses: &EndpointWitnessRegistry,
+        meter: &mut EndpointBudgetMeter,
+    ) -> Result<(), EndpointAnalysisError> {
+        let root = self
+            .records
+            .get(self.root)
+            .ok_or(EndpointAnalysisError::MissingProofNode(self.root))?;
+        if &root.conclusion != expected_root {
+            return Err(EndpointAnalysisError::ProofConclusionMismatch);
+        }
+
+        let mut reconstructed = vec![None::<CanonicalCandidateNode>; self.records.len()];
+        let mut remaining = self.records.len();
+        while remaining > 0 {
+            let mut progress = false;
+            for (id, node) in self.records.iter() {
+                meter.charge(EndpointResource::ProofReconstructionWork, 1)?;
+                if reconstructed[id.index()].is_some() {
+                    continue;
+                }
+                let premise_indexes = node
+                    .premises
+                    .iter()
+                    .map(|premise| {
+                        self.records
+                            .get(*premise)
+                            .ok_or(EndpointAnalysisError::MissingProofNode(*premise))?;
+                        reconstructed[premise.index()]
+                            .as_ref()
+                            .map(|_| premise.index())
+                            .ok_or(EndpointAnalysisError::ProofPremiseNotReady)
+                    })
+                    .collect::<Result<Vec<_>, _>>();
+                let Ok(premise_indexes) = premise_indexes else {
+                    continue;
+                };
+                let premise_nodes = premise_indexes
+                    .iter()
+                    .map(|index| {
+                        reconstructed[*index]
+                            .as_ref()
+                            .expect("premise readiness was checked")
+                    })
+                    .collect::<Vec<_>>();
+                let height = proof_height(&node.derivation, &premise_nodes)?;
+                if height != node.height
+                    || premise_nodes.iter().any(|premise| premise.height >= height)
+                {
+                    return Err(EndpointAnalysisError::ProofHeightMismatch);
+                }
+                let bytes = encode_proof_node(
+                    &node.conclusion,
+                    &node.derivation,
+                    &premise_nodes,
+                    witnesses,
+                )?;
+                let fingerprint = stable_fingerprint(PROOF_NODE_DOMAIN, &bytes);
+                if !collision_checked_equal(
+                    node.fingerprint,
+                    &node.canonical_bytes,
+                    fingerprint,
+                    &bytes,
+                )? {
+                    return Err(EndpointAnalysisError::ProofReconstructionMismatch);
+                }
+                let support = EndpointSupportHyperedge {
+                    conclusion: node.conclusion.clone(),
+                    derivation: node.derivation.clone(),
+                    premises: premise_nodes
+                        .iter()
+                        .map(|premise| premise.conclusion.clone())
+                        .collect::<Vec<_>>()
+                        .into_boxed_slice(),
+                };
+                let support_bytes = support.canonical_bytes(witnesses)?;
+                if !graph
+                    .edge_bytes
+                    .iter()
+                    .any(|edge| edge.as_ref() == support_bytes.as_ref())
+                {
+                    return Err(EndpointAnalysisError::UnsupportedProofNode);
+                }
+                reconstructed[id.index()] = Some(CanonicalCandidateNode {
+                    conclusion: node.conclusion.clone(),
+                    derivation: node.derivation.clone(),
+                    premises: premise_indexes.into_boxed_slice(),
+                    height,
+                    canonical_bytes: bytes.into_boxed_slice(),
+                    fingerprint,
+                });
+                remaining -= 1;
+                progress = true;
+            }
+            if !progress {
+                return Err(EndpointAnalysisError::CyclicProofGraph);
+            }
+        }
+
+        validate_simple_paths(self, witnesses, meter)?;
+        let canonical_nodes = reconstructed
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or(EndpointAnalysisError::ProofReconstructionMismatch)?;
+        let reconstructed_candidate = candidate_from_canonical_nodes(
+            self.root.index(),
+            canonical_nodes,
+            &graph.profile_bytes,
+            &graph.source,
+            meter,
+        )?;
+        if reconstructed_candidate.rank != self.rank {
+            return Err(EndpointAnalysisError::ProofRankMismatch);
+        }
+        let independent = select_canonical_candidate(expected_root, graph, witnesses, meter)?;
+        if independent.rank != self.rank {
+            return Err(EndpointAnalysisError::NonminimalProofSelection);
+        }
+        Ok(())
+    }
+}
+
+fn select_canonical_candidate(
+    root: &EndpointConclusionKey,
+    graph: &EndpointSupportHypergraph,
+    witnesses: &EndpointWitnessRegistry,
+    meter: &mut EndpointBudgetMeter,
+) -> Result<CanonicalProofCandidate, EndpointAnalysisError> {
+    let initial = PartialProofCandidate {
+        nodes: Vec::new(),
+        pending: vec![PendingProofOccurrence {
+            parent: None,
+            conclusion: root.clone(),
+            path: BTreeSet::new(),
+        }],
+        root: None,
+    };
+    let mut worklist = vec![initial];
+    let mut minimum: Option<CanonicalProofCandidate> = None;
+    while let Some(mut partial) = worklist.pop() {
+        meter.charge(EndpointResource::SimpleProofExtractionWork, 1)?;
+        let Some(pending) = partial.pending.pop() else {
+            meter.charge(EndpointResource::GlobalMinimizationCombinations, 1)?;
+            let candidate = canonicalize_partial(&partial, graph, witnesses, meter)?;
+            if minimum
+                .as_ref()
+                .is_none_or(|current| candidate.rank < current.rank)
+            {
+                minimum = Some(candidate);
+            }
+            continue;
+        };
+        if pending.path.contains(&pending.conclusion) {
+            continue;
+        }
+        let mut edges = graph.edges_for(&pending.conclusion).collect::<Vec<_>>();
+        edges.sort_by(|left, right| {
+            left.canonical_bytes(witnesses)
+                .expect("sealed support edge is encodable")
+                .cmp(
+                    &right
+                        .canonical_bytes(witnesses)
+                        .expect("sealed support edge is encodable"),
+                )
+        });
+        for edge in edges.into_iter().rev() {
+            let mut branch = partial.clone();
+            let node_index = branch.nodes.len();
+            branch.nodes.push(PartialProofNode {
+                conclusion: edge.conclusion.clone(),
+                derivation: edge.derivation.clone(),
+                premises: vec![None; edge.premises.len()],
+            });
+            match pending.parent {
+                None => {
+                    if branch.root.replace(node_index).is_some() {
+                        return Err(EndpointAnalysisError::ProofReconstructionMismatch);
+                    }
+                }
+                Some((parent, slot)) => {
+                    let destination = branch
+                        .nodes
+                        .get_mut(parent)
+                        .and_then(|node| node.premises.get_mut(slot))
+                        .ok_or(EndpointAnalysisError::ProofReconstructionMismatch)?;
+                    if destination.replace(node_index).is_some() {
+                        return Err(EndpointAnalysisError::ProofReconstructionMismatch);
+                    }
+                }
+            }
+            let mut child_path = pending.path.clone();
+            child_path.insert(pending.conclusion.clone());
+            for (slot, premise) in edge.premises.iter().enumerate().rev() {
+                branch.pending.push(PendingProofOccurrence {
+                    parent: Some((node_index, slot)),
+                    conclusion: premise.clone(),
+                    path: child_path.clone(),
+                });
+            }
+            worklist.push(branch);
+        }
+    }
+    minimum.ok_or(EndpointAnalysisError::NoProofCandidate)
+}
+
+fn canonicalize_partial(
+    partial: &PartialProofCandidate,
+    graph: &EndpointSupportHypergraph,
+    witnesses: &EndpointWitnessRegistry,
+    meter: &mut EndpointBudgetMeter,
+) -> Result<CanonicalProofCandidate, EndpointAnalysisError> {
+    if partial.pending.len() != 0 {
+        return Err(EndpointAnalysisError::ProofReconstructionMismatch);
+    }
+    let root = partial
+        .root
+        .ok_or(EndpointAnalysisError::ProofReconstructionMismatch)?;
+    let mut raw_to_canonical = vec![None::<usize>; partial.nodes.len()];
+    let mut by_content = BTreeMap::<Box<[u8]>, usize>::new();
+    let mut canonical_nodes = Vec::<CanonicalCandidateNode>::new();
+    for raw_index in (0..partial.nodes.len()).rev() {
+        meter.charge(EndpointResource::ProofInterningWork, 1)?;
+        let raw = &partial.nodes[raw_index];
+        let premise_indexes = raw
+            .premises
+            .iter()
+            .map(|premise| {
+                let raw_premise = premise.ok_or(EndpointAnalysisError::MissingProofPremise)?;
+                raw_to_canonical[raw_premise].ok_or(EndpointAnalysisError::ProofPremiseNotReady)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let premise_nodes = premise_indexes
+            .iter()
+            .map(|index| &canonical_nodes[*index])
+            .collect::<Vec<_>>();
+        let height = proof_height(&raw.derivation, &premise_nodes)?;
+        let bytes = encode_proof_node(&raw.conclusion, &raw.derivation, &premise_nodes, witnesses)?
+            .into_boxed_slice();
+        if let Some(existing) = by_content.get(&bytes).copied() {
+            raw_to_canonical[raw_index] = Some(existing);
+            continue;
+        }
+        meter.charge(EndpointResource::ProofNodes, 1)?;
+        meter.charge(EndpointResource::ProofPremiseEdges, premise_indexes.len())?;
+        meter.charge(EndpointResource::CanonicalProofBytes, bytes.len())?;
+        let index = canonical_nodes.len();
+        let fingerprint = stable_fingerprint(PROOF_NODE_DOMAIN, &bytes);
+        by_content.insert(bytes.clone(), index);
+        canonical_nodes.push(CanonicalCandidateNode {
+            conclusion: raw.conclusion.clone(),
+            derivation: raw.derivation.clone(),
+            premises: premise_indexes.into_boxed_slice(),
+            height,
+            canonical_bytes: bytes,
+            fingerprint,
+        });
+        raw_to_canonical[raw_index] = Some(index);
+    }
+    let root = raw_to_canonical[root].ok_or(EndpointAnalysisError::ProofReconstructionMismatch)?;
+    candidate_from_canonical_nodes(
+        root,
+        canonical_nodes,
+        &graph.profile_bytes,
+        &graph.source,
+        meter,
+    )
+}
+
+fn candidate_from_canonical_nodes(
+    root: usize,
+    nodes: Vec<CanonicalCandidateNode>,
+    profile_bytes: &[u8],
+    source: &EndpointSourceAuthorityIdentity,
+    meter: &mut EndpointBudgetMeter,
+) -> Result<CanonicalProofCandidate, EndpointAnalysisError> {
+    let root_node = nodes
+        .get(root)
+        .ok_or(EndpointAnalysisError::ProofReconstructionMismatch)?;
+    let mut reachable = BTreeSet::new();
+    let mut pending = vec![root];
+    while let Some(index) = pending.pop() {
+        meter.charge(EndpointResource::ProofReconstructionWork, 1)?;
+        if !reachable.insert(index) {
+            continue;
+        }
+        let node = nodes
+            .get(index)
+            .ok_or(EndpointAnalysisError::ProofReconstructionMismatch)?;
+        pending.extend(node.premises.iter().copied());
+    }
+    let mut bytes = Vec::new();
+    put_bytes(&mut bytes, PROOF_ROOT_DOMAIN)?;
+    bytes.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+    put_bytes(&mut bytes, profile_bytes)?;
+    put_bytes(&mut bytes, source.canonical_bytes())?;
+    put_len(&mut bytes, root_node.height)?;
+    put_len(&mut bytes, reachable.len())?;
+    put_bytes(&mut bytes, &root_node.canonical_bytes)?;
+    meter.charge(EndpointResource::CanonicalProofBytes, bytes.len())?;
+    Ok(CanonicalProofCandidate {
+        root,
+        rank: EndpointProofRank {
+            derivation_height: root_node.height,
+            canonical_proof_node_count: reachable.len(),
+            complete_canonical_proof_bytes: bytes.into_boxed_slice(),
+        },
+        nodes,
+    })
+}
+
+fn proof_height(
+    derivation: &EndpointDerivationRule,
+    premises: &[&CanonicalCandidateNode],
+) -> Result<usize, EndpointAnalysisError> {
+    match derivation {
+        EndpointDerivationRule::BaseWitness(_) => {
+            if !premises.is_empty() {
+                return Err(EndpointAnalysisError::SupportArityMismatch);
+            }
+            Ok(0)
+        }
+        _ => premises
+            .iter()
+            .map(|premise| premise.height)
+            .max()
+            .ok_or(EndpointAnalysisError::MissingProofPremise)?
+            .checked_add(1)
+            .ok_or(EndpointAnalysisError::ProofHeightOverflow),
+    }
+}
+
+fn encode_proof_node(
+    conclusion: &EndpointConclusionKey,
+    derivation: &EndpointDerivationRule,
+    premises: &[&CanonicalCandidateNode],
+    witnesses: &EndpointWitnessRegistry,
+) -> Result<Vec<u8>, EndpointAnalysisError> {
+    let mut bytes = Vec::new();
+    put_bytes(&mut bytes, PROOF_NODE_DOMAIN)?;
+    bytes.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+    put_bytes(&mut bytes, &conclusion.canonical_bytes()?)?;
+    encode_derivation(&mut bytes, derivation, witnesses)?;
+    put_len(&mut bytes, premises.len())?;
+    for premise in premises {
+        put_bytes(&mut bytes, &premise.canonical_bytes)?;
+    }
+    Ok(bytes)
+}
+
+fn validate_simple_paths(
+    arena: &EndpointProofArena,
+    witnesses: &EndpointWitnessRegistry,
+    meter: &mut EndpointBudgetMeter,
+) -> Result<(), EndpointAnalysisError> {
+    let mut pending = vec![(arena.root, BTreeSet::<EndpointConclusionKey>::new())];
+    while let Some((id, mut path)) = pending.pop() {
+        meter.charge(EndpointResource::ProofReconstructionWork, 1)?;
+        let node = arena
+            .records
+            .get(id)
+            .ok_or(EndpointAnalysisError::MissingProofNode(id))?;
+        if !path.insert(node.conclusion.clone()) {
+            return Err(EndpointAnalysisError::RepeatedConclusionOnProofPath);
+        }
+        if let EndpointDerivationRule::BaseWitness(witness) = node.derivation {
+            let witness = witnesses
+                .get(witness)
+                .ok_or(EndpointAnalysisError::MissingWitness(witness))?;
+            if witness.conclusion != node.conclusion {
+                return Err(EndpointAnalysisError::WitnessConclusionMismatch);
+            }
+        }
+        for premise in node.premises.iter().rev() {
+            pending.push((*premise, path.clone()));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct EndpointOutcomeExprId(u32);
+entity_impl!(EndpointOutcomeExprId, "endpoint-outcome");
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum EndpointOutcome {
+    NormalReturn,
+    RecoverableFailure(crate::compiler::effect_audit::RecoverableFailureIdentity),
+    ProcessFatal {
+        fatal: FatalEndpointIdentity,
+        proof: EndpointProofId,
+    },
+    ProvenDivergence {
+        proof: EndpointProofId,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum EndpointOutcomeExpr {
+    Empty,
+    Outcome(EndpointOutcome),
+    Seq(Box<[EndpointOutcomeExprId]>),
+    Choice {
+        region: StableEndpointCoordinate,
+        arms: Box<[EndpointOutcomeExprId]>,
+    },
+    Repeat(EndpointOutcomeExprId),
+    CallableEquation(StableEndpointCoordinate),
+    ControlEquation(StableEndpointCoordinate),
+    Unknown,
+}
+
+#[derive(Clone, Debug, Default)]
+struct EndpointOutcomeArena {
+    records: PrimaryMap<EndpointOutcomeExprId, EndpointOutcomeExpr>,
+}
+
+impl EndpointOutcomeArena {
+    fn push(
+        &mut self,
+        value: EndpointOutcomeExpr,
+        meter: &mut EndpointBudgetMeter,
+    ) -> Result<EndpointOutcomeExprId, EndpointAnalysisError> {
+        meter.charge(EndpointResource::EndpointOutcomeRecords, 1)?;
+        Ok(self.records.push(value))
+    }
+
+    fn validate(
+        &self,
+        proofs: Option<&EndpointProofArena>,
+        meter: &mut EndpointBudgetMeter,
+    ) -> Result<(), EndpointAnalysisError> {
+        let mut resolved = vec![false; self.records.len()];
+        let mut remaining = self.records.len();
+        while remaining > 0 {
+            let mut progress = false;
+            for (id, expression) in self.records.iter() {
+                meter.charge(EndpointResource::ProofReconstructionWork, 1)?;
+                if resolved[id.index()] {
+                    continue;
+                }
+                let children = outcome_children(expression);
+                if children
+                    .iter()
+                    .any(|child| self.records.get(*child).is_none() || !resolved[child.index()])
+                {
+                    continue;
+                }
+                match expression {
+                    EndpointOutcomeExpr::Outcome(EndpointOutcome::ProcessFatal {
+                        fatal: _,
+                        proof,
+                    })
+                    | EndpointOutcomeExpr::Outcome(EndpointOutcome::ProvenDivergence { proof }) => {
+                        if proofs.and_then(|arena| arena.records.get(*proof)).is_none() {
+                            return Err(EndpointAnalysisError::MissingOutcomeProof(*proof));
+                        }
+                    }
+                    EndpointOutcomeExpr::Choice { arms, .. } if arms.is_empty() => {
+                        return Err(EndpointAnalysisError::EmptyOutcomeChoice);
+                    }
+                    _ => {}
+                }
+                resolved[id.index()] = true;
+                remaining -= 1;
+                progress = true;
+            }
+            if !progress {
+                return Err(EndpointAnalysisError::CyclicEndpointOutcome);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn outcome_children(expression: &EndpointOutcomeExpr) -> Vec<EndpointOutcomeExprId> {
+    match expression {
+        EndpointOutcomeExpr::Seq(children) => children.to_vec(),
+        EndpointOutcomeExpr::Choice { arms, .. } => arms.to_vec(),
+        EndpointOutcomeExpr::Repeat(child) => vec![*child],
+        EndpointOutcomeExpr::Empty
+        | EndpointOutcomeExpr::Outcome(_)
+        | EndpointOutcomeExpr::CallableEquation(_)
+        | EndpointOutcomeExpr::ControlEquation(_)
+        | EndpointOutcomeExpr::Unknown => Vec::new(),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum EndpointResource {
     ProfileCanonicalBytes,
@@ -837,14 +1464,14 @@ impl Default for EndpointAnalysisBudgets {
             global_minimization_combinations: 262_144,
             proof_nodes: 262_144,
             proof_premise_edges: 1_048_576,
-            canonical_proof_bytes: 16 * 1024 * 1024,
+            canonical_proof_bytes: 32 * 1024 * 1024,
             proof_interning_work: 2_097_152,
             proof_reconstruction_work: 2_097_152,
             reachability_records: 65_536,
             continuation_records: 65_536,
             endpoint_outcome_records: 262_144,
             exact_production_identity_work: 2_097_152,
-            aggregate_work: 8_388_608,
+            aggregate_work: 64 * 1024 * 1024,
         }
     }
 }
@@ -973,6 +1600,38 @@ enum EndpointAnalysisError {
     DuplicateSupportEdge,
     #[error("endpoint support graph failed independent reconstruction")]
     SupportReconstructionMismatch,
+    #[error("endpoint proof has no finite admissible candidate")]
+    NoProofCandidate,
+    #[error("endpoint proof node is missing a required premise")]
+    MissingProofPremise,
+    #[error("endpoint proof premise has not been reconstructed")]
+    ProofPremiseNotReady,
+    #[error("missing endpoint proof node {0:?}")]
+    MissingProofNode(EndpointProofId),
+    #[error("endpoint proof conclusion disagrees with the requested conclusion")]
+    ProofConclusionMismatch,
+    #[error("endpoint proof derivation height overflow")]
+    ProofHeightOverflow,
+    #[error("endpoint proof height or premise ordering is invalid")]
+    ProofHeightMismatch,
+    #[error("endpoint proof failed canonical reconstruction")]
+    ProofReconstructionMismatch,
+    #[error("endpoint proof node has no matching semantic support hyperedge")]
+    UnsupportedProofNode,
+    #[error("endpoint proof graph is cyclic")]
+    CyclicProofGraph,
+    #[error("endpoint proof repeats one conclusion key on a premise path")]
+    RepeatedConclusionOnProofPath,
+    #[error("endpoint proof rank is inconsistent with its canonical rooted DAG")]
+    ProofRankMismatch,
+    #[error("selected endpoint proof is not the global canonical minimum")]
+    NonminimalProofSelection,
+    #[error("endpoint outcome references missing proof {0:?}")]
+    MissingOutcomeProof(EndpointProofId),
+    #[error("endpoint outcome graph is cyclic")]
+    CyclicEndpointOutcome,
+    #[error("endpoint outcome choice has no arms")]
+    EmptyOutcomeChoice,
     #[error("conflicting reachability facts")]
     ConflictingReachabilityFact,
     #[error("conflicting continuation facts")]
@@ -1522,5 +2181,566 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    fn witness_for(
+        registry: &EndpointWitnessRegistry,
+        conclusion: &EndpointConclusionKey,
+    ) -> EndpointWitnessId {
+        registry
+            .records
+            .iter()
+            .find_map(|(id, witness)| (&witness.conclusion == conclusion).then_some(id))
+            .expect("fixture conclusion has one witness")
+    }
+
+    fn base_edge(
+        registry: &EndpointWitnessRegistry,
+        conclusion: &EndpointConclusionKey,
+    ) -> EndpointSupportHyperedge {
+        EndpointSupportHyperedge {
+            conclusion: conclusion.clone(),
+            derivation: EndpointDerivationRule::BaseWitness(witness_for(registry, conclusion)),
+            premises: Box::new([]),
+        }
+    }
+
+    fn unary_edge(
+        conclusion: &EndpointConclusionKey,
+        premise: &EndpointConclusionKey,
+        name: &str,
+    ) -> EndpointSupportHyperedge {
+        EndpointSupportHyperedge {
+            conclusion: conclusion.clone(),
+            derivation: EndpointDerivationRule::CallPropagation(coordinate(name)),
+            premises: vec![premise.clone()].into_boxed_slice(),
+        }
+    }
+
+    fn aggregate_edge(
+        conclusion: &EndpointConclusionKey,
+        premises: &[EndpointConclusionKey],
+        name: &str,
+    ) -> EndpointSupportHyperedge {
+        EndpointSupportHyperedge {
+            conclusion: conclusion.clone(),
+            derivation: EndpointDerivationRule::ChoiceNoContinuation(coordinate(name)),
+            premises: premises.to_vec().into_boxed_slice(),
+        }
+    }
+
+    fn global_minimum_fixture() -> (
+        EndpointSemanticsProfileIdentity,
+        EndpointSourceAuthorityIdentity,
+        EndpointWitnessRegistry,
+        EndpointSupportHypergraph,
+        EndpointConclusionKey,
+        EndpointConclusionKey,
+    ) {
+        let a = unreachable("global.a");
+        let x = unreachable("global.x");
+        let y = unreachable("global.y");
+        let p = no_continuation("global.p");
+        let q = no_continuation("global.q");
+        let root = no_continuation("global.root");
+        let (profile, source, registry) =
+            fixture_profile_and_registry(&[a.clone(), x.clone(), y.clone()]);
+        let graph = EndpointSupportHypergraph::seal(
+            &profile,
+            &source,
+            &registry,
+            vec![
+                base_edge(&registry, &a),
+                base_edge(&registry, &x),
+                base_edge(&registry, &y),
+                unary_edge(&p, &a, "p.local-small"),
+                aggregate_edge(&p, &[x.clone(), y.clone()], "p.shared-larger"),
+                aggregate_edge(&q, &[x, y], "q.shared"),
+                aggregate_edge(&root, &[p.clone(), q], "root"),
+            ],
+            &mut meter(),
+        )
+        .unwrap();
+        (profile, source, registry, graph, p, root)
+    }
+
+    #[test]
+    fn ea3e_a_026_base_witness_selects_one_height_zero_proof() {
+        let root = unreachable("base");
+        let (profile, source, registry) = fixture_profile_and_registry(&[root.clone()]);
+        let graph = EndpointSupportHypergraph::seal(
+            &profile,
+            &source,
+            &registry,
+            vec![base_edge(&registry, &root)],
+            &mut meter(),
+        )
+        .unwrap();
+        let proof = EndpointProofArena::select(&root, &graph, &registry, &mut meter()).unwrap();
+        assert_eq!(proof.rank.derivation_height, 0);
+        assert_eq!(proof.rank.canonical_proof_node_count, 1);
+    }
+
+    #[test]
+    fn ea3e_a_027_one_recursive_scc_propagation_is_finite() {
+        let a = unreachable("scc.a");
+        let b = unreachable("scc.b");
+        let (profile, source, registry) = fixture_profile_and_registry(&[a.clone()]);
+        let graph = EndpointSupportHypergraph::seal(
+            &profile,
+            &source,
+            &registry,
+            vec![
+                base_edge(&registry, &a),
+                unary_edge(&b, &a, "a-to-b"),
+                unary_edge(&a, &b, "b-to-a"),
+            ],
+            &mut meter(),
+        )
+        .unwrap();
+        let proof = EndpointProofArena::select(&b, &graph, &registry, &mut meter()).unwrap();
+        assert_eq!(proof.rank.derivation_height, 1);
+        assert_eq!(proof.rank.canonical_proof_node_count, 2);
+    }
+
+    #[test]
+    fn ea3e_a_028_second_trip_around_scc_creates_no_candidate() {
+        let a = unreachable("scc.a");
+        let b = unreachable("scc.b");
+        let (profile, source, registry) = fixture_profile_and_registry(&[a.clone()]);
+        let graph = EndpointSupportHypergraph::seal(
+            &profile,
+            &source,
+            &registry,
+            vec![
+                base_edge(&registry, &a),
+                unary_edge(&b, &a, "a-to-b"),
+                unary_edge(&a, &b, "b-to-a"),
+            ],
+            &mut meter(),
+        )
+        .unwrap();
+        let proof = EndpointProofArena::select(&a, &graph, &registry, &mut meter()).unwrap();
+        assert_eq!(proof.rank.derivation_height, 0);
+        assert_eq!(proof.records.len(), 1);
+    }
+
+    #[test]
+    fn ea3e_a_029_witness_free_cycle_has_no_proof() {
+        let a = unreachable("cycle.a");
+        let b = unreachable("cycle.b");
+        let mut profile_meter = meter();
+        let producer = FixtureEndpointProducerIdentity::from_payload(b"cycle").unwrap();
+        let profile = EndpointSemanticsProfileIdentity::fixture_v1(
+            UncheckedFixtureEndpointCapability::for_test(),
+            vec![producer],
+            &mut profile_meter,
+        )
+        .unwrap();
+        let source = source("cycle");
+        let registry = EndpointWitnessRegistry::fixture(
+            profile.clone(),
+            source.clone(),
+            vec![],
+            &mut profile_meter,
+        )
+        .unwrap();
+        let graph = EndpointSupportHypergraph::seal(
+            &profile,
+            &source,
+            &registry,
+            vec![unary_edge(&a, &b, "b-to-a"), unary_edge(&b, &a, "a-to-b")],
+            &mut meter(),
+        )
+        .unwrap();
+        assert!(matches!(
+            EndpointProofArena::select(&a, &graph, &registry, &mut meter()),
+            Err(EndpointAnalysisError::NoProofCandidate)
+        ));
+    }
+
+    #[test]
+    fn ea3e_a_030_proof_heights_are_exact() {
+        let a = unreachable("height.a");
+        let b = unreachable("height.b");
+        let c = unreachable("height.c");
+        let (profile, source, registry) = fixture_profile_and_registry(&[a.clone()]);
+        let graph = EndpointSupportHypergraph::seal(
+            &profile,
+            &source,
+            &registry,
+            vec![
+                base_edge(&registry, &a),
+                unary_edge(&b, &a, "a-b"),
+                unary_edge(&c, &b, "b-c"),
+            ],
+            &mut meter(),
+        )
+        .unwrap();
+        let proof = EndpointProofArena::select(&c, &graph, &registry, &mut meter()).unwrap();
+        assert_eq!(proof.rank.derivation_height, 2);
+        assert!(proof.records.iter().all(|(_, node)| {
+            node.premises
+                .iter()
+                .all(|premise| proof.records[*premise].height < node.height)
+        }));
+    }
+
+    #[test]
+    fn ea3e_a_031_wrong_stored_height_is_rejected() {
+        let root = unreachable("height-tamper");
+        let (profile, source, registry) = fixture_profile_and_registry(&[root.clone()]);
+        let graph = EndpointSupportHypergraph::seal(
+            &profile,
+            &source,
+            &registry,
+            vec![base_edge(&registry, &root)],
+            &mut meter(),
+        )
+        .unwrap();
+        let mut proof = EndpointProofArena::select(&root, &graph, &registry, &mut meter()).unwrap();
+        proof.records[proof.root].height = 1;
+        assert_eq!(
+            proof.validate(&root, &graph, &registry, &mut meter()),
+            Err(EndpointAnalysisError::ProofHeightMismatch)
+        );
+    }
+
+    #[test]
+    fn ea3e_a_032_support_insertion_order_does_not_change_proof() {
+        let a = unreachable("order.a");
+        let root = unreachable("order.root");
+        let (profile, source, registry) = fixture_profile_and_registry(&[a.clone()]);
+        let edges = vec![base_edge(&registry, &a), unary_edge(&root, &a, "order")];
+        let left = EndpointSupportHypergraph::seal(
+            &profile,
+            &source,
+            &registry,
+            edges.clone(),
+            &mut meter(),
+        )
+        .unwrap();
+        let right = EndpointSupportHypergraph::seal(
+            &profile,
+            &source,
+            &registry,
+            edges.into_iter().rev().collect(),
+            &mut meter(),
+        )
+        .unwrap();
+        let left = EndpointProofArena::select(&root, &left, &registry, &mut meter()).unwrap();
+        let right = EndpointProofArena::select(&root, &right, &registry, &mut meter()).unwrap();
+        assert_eq!(left.rank, right.rank);
+    }
+
+    #[test]
+    fn ea3e_a_033_maximal_interning_precedes_node_count() {
+        let (_profile, _source, registry, graph, _p, root) = global_minimum_fixture();
+        let proof = EndpointProofArena::select(&root, &graph, &registry, &mut meter()).unwrap();
+        assert_eq!(proof.rank.canonical_proof_node_count, 5);
+        assert_eq!(proof.records.len(), 5);
+    }
+
+    #[test]
+    fn ea3e_a_034_locally_larger_shared_premise_wins_globally() {
+        let (_profile, _source, registry, graph, p, root) = global_minimum_fixture();
+        let local = EndpointProofArena::select(&p, &graph, &registry, &mut meter()).unwrap();
+        assert_eq!(local.rank.canonical_proof_node_count, 2);
+        let global = EndpointProofArena::select(&root, &graph, &registry, &mut meter()).unwrap();
+        assert_eq!(global.rank.canonical_proof_node_count, 5);
+        let selected_p = global
+            .records
+            .iter()
+            .find_map(|(_, node)| (&node.conclusion == &p).then_some(node))
+            .unwrap();
+        assert!(matches!(
+            selected_p.derivation,
+            EndpointDerivationRule::ChoiceNoContinuation(_)
+        ));
+    }
+
+    #[test]
+    fn ea3e_a_035_global_minimum_is_independently_reconstructed() {
+        let (_profile, _source, registry, graph, _p, root) = global_minimum_fixture();
+        let proof = EndpointProofArena::select(&root, &graph, &registry, &mut meter()).unwrap();
+        proof
+            .validate(&root, &graph, &registry, &mut meter())
+            .unwrap();
+    }
+
+    #[test]
+    fn ea3e_a_036_rank_tampering_is_rejected() {
+        let root = unreachable("rank-tamper");
+        let (profile, source, registry) = fixture_profile_and_registry(&[root.clone()]);
+        let graph = EndpointSupportHypergraph::seal(
+            &profile,
+            &source,
+            &registry,
+            vec![base_edge(&registry, &root)],
+            &mut meter(),
+        )
+        .unwrap();
+        let mut proof = EndpointProofArena::select(&root, &graph, &registry, &mut meter()).unwrap();
+        proof.rank.canonical_proof_node_count += 1;
+        assert_eq!(
+            proof.validate(&root, &graph, &registry, &mut meter()),
+            Err(EndpointAnalysisError::ProofRankMismatch)
+        );
+    }
+
+    #[test]
+    fn ea3e_a_037_proof_byte_tampering_fails_closed() {
+        let root = unreachable("bytes-tamper");
+        let (profile, source, registry) = fixture_profile_and_registry(&[root.clone()]);
+        let graph = EndpointSupportHypergraph::seal(
+            &profile,
+            &source,
+            &registry,
+            vec![base_edge(&registry, &root)],
+            &mut meter(),
+        )
+        .unwrap();
+        let mut proof = EndpointProofArena::select(&root, &graph, &registry, &mut meter()).unwrap();
+        proof.records[proof.root].canonical_bytes[0] ^= 1;
+        assert_eq!(
+            proof.validate(&root, &graph, &registry, &mut meter()),
+            Err(EndpointAnalysisError::CanonicalDigestCollision)
+        );
+    }
+
+    #[test]
+    fn ea3e_a_038_missing_support_premise_has_no_candidate() {
+        let root = unreachable("missing.root");
+        let missing = unreachable("missing.premise");
+        let mut profile_meter = meter();
+        let producer = FixtureEndpointProducerIdentity::from_payload(b"missing").unwrap();
+        let profile = EndpointSemanticsProfileIdentity::fixture_v1(
+            UncheckedFixtureEndpointCapability::for_test(),
+            vec![producer],
+            &mut profile_meter,
+        )
+        .unwrap();
+        let source = source("missing");
+        let registry = EndpointWitnessRegistry::fixture(
+            profile.clone(),
+            source.clone(),
+            vec![],
+            &mut profile_meter,
+        )
+        .unwrap();
+        let graph = EndpointSupportHypergraph::seal(
+            &profile,
+            &source,
+            &registry,
+            vec![unary_edge(&root, &missing, "missing")],
+            &mut meter(),
+        )
+        .unwrap();
+        assert!(matches!(
+            EndpointProofArena::select(&root, &graph, &registry, &mut meter()),
+            Err(EndpointAnalysisError::NoProofCandidate)
+        ));
+    }
+
+    #[test]
+    fn ea3e_a_039_premise_order_enters_canonical_proof_identity() {
+        let a = unreachable("premise.a");
+        let b = unreachable("premise.b");
+        let root = no_continuation("premise.root");
+        let (profile, source, registry) = fixture_profile_and_registry(&[a.clone(), b.clone()]);
+        let graph = |premises: Vec<EndpointConclusionKey>| {
+            EndpointSupportHypergraph::seal(
+                &profile,
+                &source,
+                &registry,
+                vec![
+                    base_edge(&registry, &a),
+                    base_edge(&registry, &b),
+                    aggregate_edge(&root, &premises, "ordered"),
+                ],
+                &mut meter(),
+            )
+            .unwrap()
+        };
+        let left = EndpointProofArena::select(
+            &root,
+            &graph(vec![a.clone(), b.clone()]),
+            &registry,
+            &mut meter(),
+        )
+        .unwrap();
+        let right = EndpointProofArena::select(
+            &root,
+            &graph(vec![b.clone(), a.clone()]),
+            &registry,
+            &mut meter(),
+        )
+        .unwrap();
+        assert_ne!(
+            left.rank.complete_canonical_proof_bytes,
+            right.rank.complete_canonical_proof_bytes
+        );
+    }
+
+    #[test]
+    fn ea3e_a_040_proof_budget_fails_before_selection() {
+        let root = unreachable("proof-budget");
+        let (profile, source, registry) = fixture_profile_and_registry(&[root.clone()]);
+        let graph = EndpointSupportHypergraph::seal(
+            &profile,
+            &source,
+            &registry,
+            vec![base_edge(&registry, &root)],
+            &mut meter(),
+        )
+        .unwrap();
+        let mut budgets = EndpointAnalysisBudgets::default();
+        budgets.proof_nodes = 0;
+        assert!(matches!(
+            EndpointProofArena::select(
+                &root,
+                &graph,
+                &registry,
+                &mut EndpointBudgetMeter::new(budgets),
+            ),
+            Err(EndpointAnalysisError::BudgetExceeded {
+                resource: EndpointResource::ProofNodes,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn ea3e_a_041_outcome_arena_retains_normal_and_recoverable_arms() {
+        let mut arena = EndpointOutcomeArena::default();
+        let normal = arena
+            .push(
+                EndpointOutcomeExpr::Outcome(EndpointOutcome::NormalReturn),
+                &mut meter(),
+            )
+            .unwrap();
+        let recoverable = arena
+            .push(
+                EndpointOutcomeExpr::Outcome(EndpointOutcome::RecoverableFailure(
+                    crate::compiler::effect_audit::RecoverableFailureIdentity::IntegerOverflow,
+                )),
+                &mut meter(),
+            )
+            .unwrap();
+        arena
+            .push(
+                EndpointOutcomeExpr::Choice {
+                    region: coordinate("outcome.region"),
+                    arms: vec![normal, recoverable].into_boxed_slice(),
+                },
+                &mut meter(),
+            )
+            .unwrap();
+        arena.validate(None, &mut meter()).unwrap();
+    }
+
+    #[test]
+    fn ea3e_a_042_fatal_outcome_requires_a_proof() {
+        let mut arena = EndpointOutcomeArena::default();
+        arena
+            .push(
+                EndpointOutcomeExpr::Outcome(EndpointOutcome::ProcessFatal {
+                    fatal: FatalEndpointIdentity::from_payload(b"fatal").unwrap(),
+                    proof: EndpointProofId::new(0),
+                }),
+                &mut meter(),
+            )
+            .unwrap();
+        assert_eq!(
+            arena.validate(None, &mut meter()),
+            Err(EndpointAnalysisError::MissingOutcomeProof(
+                EndpointProofId::new(0)
+            ))
+        );
+    }
+
+    #[test]
+    fn ea3e_a_043_empty_outcome_choice_is_rejected() {
+        let mut arena = EndpointOutcomeArena::default();
+        arena
+            .push(
+                EndpointOutcomeExpr::Choice {
+                    region: coordinate("empty-choice"),
+                    arms: Box::new([]),
+                },
+                &mut meter(),
+            )
+            .unwrap();
+        assert_eq!(
+            arena.validate(None, &mut meter()),
+            Err(EndpointAnalysisError::EmptyOutcomeChoice)
+        );
+    }
+
+    #[test]
+    fn ea3e_a_044_cyclic_outcome_arena_is_rejected() {
+        let mut arena = EndpointOutcomeArena::default();
+        let first = arena
+            .push(EndpointOutcomeExpr::Unknown, &mut meter())
+            .unwrap();
+        arena.records[first] = EndpointOutcomeExpr::Repeat(first);
+        assert_eq!(
+            arena.validate(None, &mut meter()),
+            Err(EndpointAnalysisError::CyclicEndpointOutcome)
+        );
+    }
+
+    #[test]
+    fn ea3e_a_045_callable_and_control_outcomes_are_coordinates_not_proofs() {
+        let mut arena = EndpointOutcomeArena::default();
+        arena
+            .push(
+                EndpointOutcomeExpr::CallableEquation(coordinate("callable")),
+                &mut meter(),
+            )
+            .unwrap();
+        arena
+            .push(
+                EndpointOutcomeExpr::ControlEquation(coordinate("control")),
+                &mut meter(),
+            )
+            .unwrap();
+        arena.validate(None, &mut meter()).unwrap();
+    }
+
+    #[test]
+    fn ea3e_a_046_deep_proof_selection_and_drop_are_stack_safe() {
+        let thread = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let base = unreachable("deep.0");
+                let (profile, source, registry) = fixture_profile_and_registry(&[base.clone()]);
+                let mut edges = vec![base_edge(&registry, &base)];
+                let mut previous = base;
+                for ordinal in 1..=256 {
+                    let next = unreachable(&format!("deep.{ordinal}"));
+                    edges.push(unary_edge(
+                        &next,
+                        &previous,
+                        &format!("deep-edge.{ordinal}"),
+                    ));
+                    previous = next;
+                }
+                let graph = EndpointSupportHypergraph::seal(
+                    &profile,
+                    &source,
+                    &registry,
+                    edges,
+                    &mut meter(),
+                )
+                .unwrap();
+                let proof =
+                    EndpointProofArena::select(&previous, &graph, &registry, &mut meter()).unwrap();
+                assert_eq!(proof.rank.derivation_height, 256);
+                drop(proof);
+                drop(graph);
+            })
+            .unwrap();
+        thread.join().unwrap();
     }
 }
