@@ -1,10 +1,12 @@
 # EA-3E Contract Adversarial Review Input
 
-Checkpoint: EA-3E endpoint reachability and nonreturning refinement contract
+Checkpoint: EA-3E-C1 endpoint fact/proof and bound-use contract correction
 
 Repository: `C:\Users\gregg\Loom-release-repair`
 
 Authority commit and tag: `5da7b36ff82179f54d46bf8055b7f70155f7a8ef` / `loom-v0.3.2-ea3d`
+
+C1 starting contract commit: `b6d1d28c779e87e8320d531bdbc683c4df5bcc39`
 
 Production Rust changes in this checkpoint: none
 
@@ -17,9 +19,10 @@ inventing an endpoint producer, weakening EA-3D, or intruding into EA-4?
 The most important current-source conclusion is:
 
 > EA-3E V1 has an empty production positive endpoint-witness set. When the pass
-> is implemented, current production artifacts will pass through
-> conservatively. Positive behavior will be exercised only by visibly
-> unchecked `#[cfg(test)]` sealed fixtures.
+> is implemented, every production semantic projection, completeness record,
+> may-failure index, and applicable pending obligation will remain completely
+> equal to EA-3D. Positive behavior will be exercised only under a distinct
+> visibly unchecked `#[cfg(test)]` fixture profile.
 
 Reviewers should reject the contract if any source excerpt below actually
 constitutes a source-reachable target-independent positive endpoint witness,
@@ -31,7 +34,7 @@ or if any downstream physical terminal has been imported backward.
 |---|---|
 | Current source fact | Directly observed at `5da7b36`; implementation exists now. |
 | Proposed EA-3E authority | Contract-only design; no production type or pass exists yet. |
-| Fixture-only witness | Future `#[cfg(test)]` capability for testing positive refinement; never production authority. |
+| Fixture-only witness/proof | Future `#[cfg(test)]` profile and capability for testing positive refinement; never production authority. |
 | Deferred EA-4 authority | Final discharge, proof provenance, completed identity, and `EffectAudited` publication; explicitly excluded. |
 
 ## 3. Exact EA-3D input and publication boundary
@@ -321,19 +324,25 @@ representation, source names, and digest-only records.
 
 ### Proposed contract-only authority
 
-- versioned collision-checked `EndpointSemanticsProfileIdentity`;
+- distinct collision-checked production and fixture profile identities;
 - exact current-artifact witness registry (empty in production V1);
-- separate reachability, continuation, and endpoint-outcome types;
+- separate source-witness IDs and derived-proof IDs;
+- exact flat must-analysis algebra with private `Unresolved` bottom;
+- bounded, interned, acyclic, canonical proof DAG;
+- separate reachability, continuation, and multi-path endpoint-outcome types;
 - immutable occurrence/equation overlay;
 - refined ordered projections and all-definition may-failure indexes;
-- complete bound-use decisions and obligation applicability;
+- separate explicit-bound declaration/use sets, complete use decisions, and
+  obligation applicability;
+- exact production V1 equality with all retained EA-3D semantic content;
 - one crate-private provisional ready artifact after slice C.
 
 ### Fixture-only authority
 
-- `#[cfg(test)]` sealed witnesses for unreachable regions, unconditional
+- `#[cfg(test)]` fixture profile whose bytes enumerate exact fixture producers;
+- sealed fixture witnesses/proofs for unreachable regions, unconditional
   noncontinuation, fatal endpoints, and divergence;
-- visibly unchecked constructor unavailable to production;
+- visibly unchecked profile capability unavailable to production;
 - cross-artifact, collision, tampering, scoping, propagation, and lifecycle
   tests.
 
@@ -344,32 +353,90 @@ representation, source names, and digest-only records.
 - final canonical completed-summary bytes/identity;
 - `EffectAuditedMonoCatProgram` publication.
 
-## 8. Refinement rules requiring adversarial review
+## 8. C1 fact and proof authority requiring adversarial review
 
-1. A sequence suffix is removed only after an exact
-   `ProvenNoContinuation`; all prefix observations remain.
-2. A recoverable failure or possible nonreturn on one outcome does not remove
-   continuing outcomes.
-3. Exclusive arms are independently scoped; a reachable fatal arm is retained
-   as fatal, not deleted as unreachable.
-4. A choice is no-continuing only when every reachable arm is no-continuing and
-   none is unknown/may-continue.
-5. Closed-call propagation requires complete callable/control equations and an
-   accepted base witness. Fixed points cannot manufacture a witness.
-6. `OpenExplicit` and `MaximalUnknown` yield no endpoint evidence in V1.
-7. Option None and empty/exhausted Vector routes prevent callback-local
-   nonreturn from becoming a global barrier.
-8. Iterate left exit remains normal; recurrence is not divergence evidence.
-9. Failures in a pruned suffix leave the refined may-failure index; failures
-   before a barrier remain.
-10. `GeneralRecursive` is not upgraded to `ProvenTotal` solely by pruning.
+### 8.1 Exact fact algebra
+
+Internal `Unresolved` is private and unpublishable. Published domains are:
+
+```text
+Reachability: Unknown | MayExecute | ProvenUnreachable(EndpointProofId)
+Continuation: Unknown | MayContinue | ProvenNoContinuation(EndpointProofId)
+```
+
+The order is `Unresolved < Unknown < each conclusive alternative`. The two
+conclusive alternatives in each domain are incomparable; deriving both at one
+coordinate is a structured contradiction. Transfer functions inspect their
+complete predecessor/arm domains before publishing conclusive facts.
+
+Choice continuation excludes exact unreachable arms, chooses `MayContinue` if
+any remaining arm may continue, otherwise `Unknown` if any remains unknown,
+otherwise aggregate no-continuation when every remaining arm is proven. With
+no remaining arm, the region is proven unreachable and no independent
+continuation is fabricated.
+
+For a sequence, `MayContinue` makes the suffix `MayExecute`, `Unknown` makes it
+`Unknown`, and proven no-continuation derives exact suffix unreachability while
+retaining every prefix observation.
+
+### 8.2 Source witnesses versus derived proofs
+
+`EndpointWitnessId` names accepted producer evidence only.
+`EndpointProofId` names a current-artifact derived conclusion. The minimum
+grammar covers base witness, sequence suffix, choice no-continuation, region
+unreachable, call propagation, and control propagation.
+
+Every aggregate positive conclusion covers every relevant non-unreachable
+alternative and is rooted in one or more accepted source witnesses. Proofs are
+an interned immutable DAG with canonical ordered premises, cycle/base-root
+checks, complete-byte collision handling, iterative reconstruction, and
+independent resource limits. Circular SCC premises with no base witness cannot
+create authority.
+
+Multiple valid proofs select the lexicographically least complete canonical
+bytes after candidate enumeration. Worklist order has no authority.
+
+### 8.3 Production versus fixture profiles
+
+`ProductionEndpointProfileV1` canonically declares an empty producer registry
+and reconstructs zero accepted source witnesses. Production entry accepts only
+that identity. The distinct `#[cfg(test)]` `FixtureEndpointProfileV1`
+enumerates exact fixture producers and is accepted only through its unchecked
+fixture capability. Fixture profiles, witnesses, proofs, serialized forms, or
+wrapped artifacts are structurally rejected by production entry. The profiles
+may share the propagation implementation but cannot share identity or
+authority.
+
+### 8.4 Multi-path endpoint outcomes
+
+Endpoint outcomes form an occurrence/region-scoped derived expression with
+`Empty`, `Outcome`, `Seq`, ordered `Choice`, `Repeat`, callable/control equation
+references, and `Unknown`. It remains a projection of EA-3D, never an
+independent graph. Fatal/divergence outcomes require proofs and remain distinct
+from recoverable failure and `Totality`.
+
+### 8.5 Exact production identity
+
+The empty production registry requires complete equality for ordered effects,
+recoverable failures, resources, `Totality`, completeness, all-definition
+may-failure indexes, and applicable pending obligations. Inapplicable uses are
+empty. Counts or digest equality are insufficient; any semantic difference is
+an EA-3D/EA-3E reconstruction contradiction.
 
 ## 9. Complete bound-use reconstruction rule
 
-EA-3E scans the complete current explicit-bound use domain, not the old pending
-list. It reconstructs uses from topology candidate/call manifests, resolved
-invocations/dependencies, traversal bindings/arms, and the finalized bound
-snapshot.
+EA-3E distinguishes all sealed `ExplicitBoundDeclarationSet` records from the
+occurrence-sensitive `ExplicitBoundUseSet`. It scans the complete actual-use
+domain, not the old pending list. Uses come from resolved ordinary calls,
+closed candidate arms, open protocol calls, and traversal bindings/arms. The
+finalized snapshot is the lookup/provenance table; a declaration alone is not a
+use.
+
+Every actual use resolves to exactly one declaration; every recorded use maps
+to exactly one current occurrence/arm; one declaration at N occurrences yields
+N uses. Unused declarations are accepted and create no comparison or
+obligation. No declaration means `MaximalUnknown`, with no bound ID, explicit
+use, or bound obligation.
 
 - complete refined summary: rerun `OperationalBoundProfileV1`; exact match is
   immediate, mismatch rejects EA-3E;
@@ -377,7 +444,7 @@ snapshot.
   `KnownCandidateConformance` with every current callable/control requirement;
 - `OpenExplicit`: rebuild exact occurrence-bound provenance;
 - `MaximalUnknown`: no synthetic obligation;
-- proven-unreachable use: record witness-backed inapplicability for EA-4;
+- proven-unreachable use: record proof-backed inapplicability for EA-4;
   never call it discharged.
 
 This is the principal place where replaying only an EA-3D pending list would be
@@ -385,18 +452,34 @@ unsound.
 
 ## 10. Budgets, lifecycle, and atomicity
 
-The contract requires independent limits for witness count, reachability,
-continuation, fixed-point work, sequence/choice work, equation references,
-projection, may-failure, all explicit-bound uses, applicability, readiness,
-and aggregate work. Charging precedes allocation/publication and uses checked
-arithmetic.
+The contract requires independent limits for source witnesses, proof nodes,
+premise edges, proof bytes, interning/reconstruction work, reachability,
+continuation, outcomes, fixed-point work, sequence/choice work, equation
+references, projections, may-failure, declaration validation, all actual bound
+uses, applicability, readiness, and aggregate work. Charging precedes
+allocation/publication and uses checked arithmetic.
 
 All traversal, fixed point, validation, canonicalization, and destruction must
 be iterative and pass deep accepted and late-failure cleanup crucibles on a
 512 KiB stack. Analysis exhaustion is a compiler error, not `LoomStatus`.
 
-Failure injection covers thirteen boundaries from input validation through
-final sealing. No partial authority escapes.
+Failure injection covers sixteen boundaries from input validation through
+proof interning/reconstruction and final sealing. No partial authority escapes.
+
+### 10.1 Future producer versioning
+
+A future production positive endpoint producer triggers coordinated review of
+the endpoint profile, paired EA-1 semantics identity, operational-summary
+schema, operational-bound profile, preparation snapshot interpretation, and
+EA-4 completed-summary grammar. A profile-only bump is forbidden when the new
+program-visible outcome is absent from current contract dimensions.
+
+### 10.2 Revised crucible inventory
+
+The contract now requires 110 crucibles: the original 73 plus 37 exact C1
+cases covering fact/join tables, contradictions, proof derivation and cycles,
+fixture/production isolation, declaration/use cardinality, nine production
+identity carriers, and multi-path outcome reconstruction.
 
 ## 11. Current provisional-authority firewall
 
@@ -410,8 +493,9 @@ until slice C. EA-4 remains the only route to final EffectAudit authority.
 
 ## 12. Implementation sequence and review stops
 
-1. **EA-3E-A:** V1 profile, empty production registry, fixture capability,
-   three semantic concepts, conservative overlay. Stop for review.
+1. **EA-3E-A:** distinct profiles, empty production registry, exact fact
+   algebra, proof DAG, fixture capability, multi-path outcomes, and exact
+   production identity. Stop for review.
 2. **EA-3E-B:** bounded sequence/choice/call/control propagation and refined
    projections/indexes. Stop for review.
 3. **EA-3E-C:** complete bound-use reconstruction, applicability, independent
@@ -424,19 +508,23 @@ Do not combine EA-3E-C with EA-4.
 1. Does any current semantic producer contradict the empty V1 registry?
 2. Can a test-only witness become production-reachable through visibility,
    feature, fixture deserialization, or generic constructor leakage?
-3. Can callable/control fixed-point propagation generate a positive state
+3. Can a fixture profile, witness, or proof be substituted for production?
+4. Can callable/control fixed-point propagation generate a positive state
    without a base witness?
-4. Does any choice join confuse unreachable with reachable fatal?
-5. Can callback-local nonreturn escape its outcome or traversal coordinate?
-6. Can exact EA-3D base authority be detached, cloned as proof, or mutated?
-7. Does complete bound-use enumeration cover immediate matches that have no old
+5. Does every aggregate proof cover every relevant alternative?
+6. Does any choice join confuse unreachable with reachable fatal?
+7. Can callback-local nonreturn escape its outcome or traversal coordinate?
+8. Can exact EA-3D base authority be detached, cloned as proof, or mutated?
+9. Does complete bound-use enumeration cover immediate matches that have no old
    pending record?
-8. Is witness-backed inapplicability clearly distinct from EA-4 discharge?
-9. Are canonical identities independent of arena IDs, allocation order, map
+10. Can an unused declaration fabricate a use or obligation?
+11. Is proof-backed inapplicability clearly distinct from EA-4 discharge?
+12. Are canonical identities independent of arena IDs, allocation order, map
    iteration, target, ABI, representation, and physical pointers?
-10. Can a deep/irreducible graph overflow the process stack or bypass a meter?
-11. Can failure after a late refinement publish a partial derived index?
-12. Does any production pipeline consumer accept the provisional artifact?
+13. Can a proof cycle, oversized DAG, or deep graph bypass a meter/stack bound?
+14. Can failure after a late refinement publish partial authority?
+15. Does production V1 preserve complete EA-3D semantic equality?
+16. Does any production pipeline consumer accept the provisional artifact?
 
 ## 14. Requested verdict vocabulary
 
