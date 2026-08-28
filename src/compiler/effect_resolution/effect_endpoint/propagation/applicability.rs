@@ -2792,4 +2792,140 @@ mod tests {
         );
         assert_eq!(ready.unused_declarations.len(), 2);
     }
+
+    #[test]
+    fn ea3e_c_031_equal_canonical_protocol_uses_bind_exact_local_declarations() {
+        fn prepared(
+            include_second_use: bool,
+        ) -> (
+            EndpointPropagationTransaction,
+            CallableEntrySignatureId,
+            CallableEntrySignatureId,
+        ) {
+            let (source, first, second) = super::super::super::super::recursive_tests::
+                materialized_ea3d_equal_canonical_protocol_use_program(include_second_use);
+            assert_ne!(first, second);
+            let first_canonical = source
+                .callable_topology()
+                .canonical_protocol_identity(first)
+                .unwrap()
+                .clone();
+            let second_canonical = source
+                .callable_topology()
+                .canonical_protocol_identity(second)
+                .unwrap()
+                .clone();
+            assert_eq!(first_canonical, second_canonical);
+            let mut session =
+                crate::compiler::effect_preparation::EffectAuditPreparationSession::begin(
+                    source,
+                    crate::compiler::effect_preparation::EffectAuditPreparationBudgets::default(),
+                )
+                .unwrap();
+            let bound = OperationalSummary::total_and_observation_free();
+            session
+                .bounds_builder()
+                .insert_declared_contract(first, &first_canonical, &bound)
+                .unwrap();
+            session
+                .bounds_builder()
+                .insert_declared_contract(second, &second_canonical, &bound)
+                .unwrap();
+            let ready =
+                super::super::super::super::resolve_ea3d_outcome(session.resolve().unwrap())
+                    .unwrap();
+            (production_transaction(ready), first, second)
+        }
+
+        let (transaction, first, second) = prepared(true);
+        let mut meter = ApplicabilityMeter::new(ApplicabilityBudgets::default());
+        let declarations = reconstruct_declarations(&transaction, &mut meter).unwrap();
+        let uses = reconstruct_uses(&transaction, &declarations, &mut meter).unwrap();
+        assert_eq!(declarations.records.len(), 2);
+        assert_eq!(uses.records.len(), 2);
+        let first_declaration = declaration_for_protocol(&declarations, first).unwrap();
+        let second_declaration = declaration_for_protocol(&declarations, second).unwrap();
+        assert_ne!(first_declaration, second_declaration);
+        let first_use = uses
+            .records
+            .iter()
+            .find(|record| record.protocol.local() == first)
+            .unwrap();
+        let second_use = uses
+            .records
+            .iter()
+            .find(|record| record.protocol.local() == second)
+            .unwrap();
+        let first_use_index = uses
+            .records
+            .iter()
+            .position(|record| record.protocol.local() == first)
+            .unwrap();
+        let second_use_index = uses
+            .records
+            .iter()
+            .position(|record| record.protocol.local() == second)
+            .unwrap();
+        assert_eq!(first_use.declaration, first_declaration);
+        assert_eq!(second_use.declaration, second_declaration);
+        assert_ne!(first_use.canonical_bytes, second_use.canonical_bytes);
+
+        for (index, wrong_declaration) in [
+            (first_use_index, second_declaration),
+            (second_use_index, first_declaration),
+        ] {
+            let mut cross_paired = ExplicitBoundUseSet {
+                records: uses.records.to_vec().into_boxed_slice(),
+            };
+            cross_paired.records[index].declaration = wrong_declaration;
+            let mut validation_meter = ApplicabilityMeter::new(ApplicabilityBudgets::default());
+            assert_eq!(
+                validate_uses(
+                    &transaction,
+                    &declarations,
+                    &cross_paired,
+                    &mut validation_meter,
+                ),
+                Err(EndpointApplicabilityError::DeclarationUseMismatch)
+            );
+        }
+
+        let mut missing_first = ExplicitBoundDeclarationSet {
+            records: declarations.records.to_vec().into_boxed_slice(),
+            by_local_bound: declarations.by_local_bound.clone(),
+            by_local_protocol: declarations.by_local_protocol.clone(),
+            bounds_authority_bytes: declarations.bounds_authority_bytes.clone(),
+        };
+        missing_first
+            .by_local_protocol
+            .remove(&(first.index() as u32));
+        assert_eq!(declaration_for_protocol(&missing_first, first), None);
+        assert_eq!(
+            declaration_for_protocol(&missing_first, second),
+            Some(second_declaration)
+        );
+        let mut missing_meter = ApplicabilityMeter::new(ApplicabilityBudgets::default());
+        assert!(validate_declarations(&transaction, &missing_first, &mut missing_meter).is_err());
+
+        let (asymmetric, first, second) = prepared(false);
+        let mut asymmetric_meter = ApplicabilityMeter::new(ApplicabilityBudgets::default());
+        let asymmetric_declarations =
+            reconstruct_declarations(&asymmetric, &mut asymmetric_meter).unwrap();
+        let asymmetric_uses =
+            reconstruct_uses(&asymmetric, &asymmetric_declarations, &mut asymmetric_meter).unwrap();
+        assert_eq!(asymmetric_uses.records.len(), 1);
+        assert_eq!(asymmetric_uses.records[0].protocol.local(), first);
+        let first_declaration = declaration_for_protocol(&asymmetric_declarations, first).unwrap();
+        let second_declaration =
+            declaration_for_protocol(&asymmetric_declarations, second).unwrap();
+        assert_eq!(asymmetric_uses.records[0].declaration, first_declaration);
+        assert_ne!(first_declaration, second_declaration);
+        let asymmetric_ready =
+            finish(asymmetric, ApplicabilityBudgets::default(), None, true).unwrap();
+        assert_eq!(asymmetric_ready.counts(), (2, 1, 0, 1, 0));
+        assert_eq!(
+            asymmetric_ready.unused_declarations.as_ref(),
+            &[second_declaration]
+        );
+    }
 }

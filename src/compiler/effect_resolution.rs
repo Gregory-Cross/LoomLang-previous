@@ -7021,6 +7021,70 @@ mod recursive_tests {
         )
     }
 
+    pub(super) fn materialized_ea3d_equal_canonical_protocol_use_program(
+        include_second_use: bool,
+    ) -> (
+        CallableMaterializedMonoCatProgram,
+        CallableEntrySignatureId,
+        CallableEntrySignatureId,
+    ) {
+        let mut graph = MonoCatGraph::new();
+        let first_closure = graph.add_node(
+            MonoCatNode::CatConstant("ea3d-c.equal-protocols.first".into()),
+            SourceAnchor::Synthetic,
+        );
+        let first_argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let first_eval = graph.add_node(
+            MonoCatNode::CatEval {
+                closure: first_closure,
+                arguments: smallvec![first_argument],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let second_closure = graph.add_node(
+            MonoCatNode::CatConstant("ea3d-c.equal-protocols.second".into()),
+            SourceAnchor::Synthetic,
+        );
+        let second_argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let second_eval = graph.add_node(
+            MonoCatNode::CatEval {
+                closure: second_closure,
+                arguments: smallvec![second_argument],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = if include_second_use {
+            graph.add_node(
+                MonoCatNode::CatFanout {
+                    left: first_eval,
+                    right: second_eval,
+                },
+                SourceAnchor::Synthetic,
+            )
+        } else {
+            first_eval
+        };
+        graph.mark_as_root(root);
+        let mut module = MonoCatModule::new(graph);
+        let definition = add_definition(
+            &mut module,
+            "ea3d-c.equal-protocol-uses",
+            DefinitionKind::Function,
+            root,
+        );
+        module.exports.push(definition);
+        module.entry_point = Some(definition);
+        let (first, first_object) = declare_i64_protocol(&mut module, &[definition]);
+        let (second, second_object) = declare_i64_protocol(&mut module, &[]);
+        annotate_callable(&mut module, first_closure, first, first_object);
+        annotate_callable(&mut module, second_closure, second, second_object);
+        (
+            publish_pretyped_fixture_for_effect_audit(module).unwrap(),
+            first,
+            second,
+        )
+    }
+
     pub(super) fn materialized_ea3d_open_invocation_program()
     -> (CallableMaterializedMonoCatProgram, CallableEntrySignatureId) {
         let (mut module, owner, protocol) = open_recursive(None);
