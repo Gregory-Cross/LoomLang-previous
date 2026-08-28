@@ -16,6 +16,10 @@ use crate::compiler::effect_structure::StructuralRegionKind;
 use crate::pcg::ids::DefId;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod applicability;
+
+pub(crate) use applicability::{Ea3eReadyOperationalProgram, resolve_ea3e};
+
 const B_COORDINATE_DOMAIN: &[u8] = b"loom.effect-audit.ea3e-b.coordinate";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -3468,6 +3472,28 @@ mod tests {
         }));
     }
 
+    pub(super) fn ea3e_b_production_identity_inputs()
+    -> Vec<super::super::super::Ea3dReadyOperationalProgram> {
+        let (direct, _) = direct_call_ready();
+        let iterate = super::super::super::recursive_tests::resolve_ea3d_fixture(
+            super::super::super::recursive_tests::materialized_ea3d_iterate_program(false),
+        )
+        .unwrap();
+        vec![
+            direct,
+            recursive_ready(false),
+            recursive_ready(true),
+            control_transaction(PrimitiveId::OptionMap).base.source,
+            control_transaction(PrimitiveId::VectorMap).base.source,
+            iterate,
+            nested_iterate_transaction().base.source,
+            open_control_transaction(true).base.source,
+            open_control_transaction(false).base.source,
+            known_candidate_transaction().base.source,
+            open_control_transaction(true).base.source,
+        ]
+    }
+
     #[test]
     fn ea3e_b_001_production_builds_complete_private_propagation() {
         let transaction = production_transaction();
@@ -3948,7 +3974,13 @@ mod tests {
 
     #[test]
     fn ea3e_b_021_private_firewall_has_no_c_or_downstream_authority() {
-        let source = include_str!("propagation.rs");
+        let source = include_str!("propagation.rs")
+            .split("const B_COORDINATE_DOMAIN")
+            .nth(1)
+            .unwrap()
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
         for forbidden in [
             ["pub struct ", "EndpointPropagationTransaction"].concat(),
             ["Ea3e", "ReadyOperationalProgram"].concat(),

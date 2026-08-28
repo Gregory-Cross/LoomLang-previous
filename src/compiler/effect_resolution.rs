@@ -48,6 +48,11 @@ use std::collections::{BTreeMap, BTreeSet};
 #[allow(dead_code)]
 mod effect_endpoint;
 
+// EA-3E publishes this provisional authority for EA-4; no downstream consumer
+// is permitted until that separately reviewed transition exists.
+#[allow(unused_imports)]
+pub(crate) use effect_endpoint::{Ea3eReadyOperationalProgram, resolve_ea3e};
+
 const MAX_RESOLVED_EXPRESSIONS: usize = 65_536;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -6986,6 +6991,63 @@ mod recursive_tests {
         publish_pretyped_fixture_for_effect_audit(module).unwrap()
     }
 
+    pub(super) fn materialized_ea3d_equal_canonical_protocol_program() -> (
+        CallableMaterializedMonoCatProgram,
+        CallableEntrySignatureId,
+        CallableEntrySignatureId,
+    ) {
+        let mut graph = MonoCatGraph::new();
+        let root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        graph.mark_as_root(root);
+        let mut module = MonoCatModule::new(graph);
+        let definition = add_definition(
+            &mut module,
+            "ea3d-c.equal-protocols",
+            DefinitionKind::Function,
+            root,
+        );
+        module.exports.push(definition);
+        module.entry_point = Some(definition);
+        let (first, object) = declare_i64_protocol(&mut module, &[definition]);
+        let (second, _) = declare_i64_protocol(&mut module, &[]);
+        module.node_semantic_signatures[root] = Some(SemanticMorphismSignature {
+            source: object,
+            target: object,
+        });
+        (
+            publish_pretyped_fixture_for_effect_audit(module).unwrap(),
+            first,
+            second,
+        )
+    }
+
+    pub(super) fn materialized_ea3d_open_invocation_program()
+    -> (CallableMaterializedMonoCatProgram, CallableEntrySignatureId) {
+        let (mut module, owner, protocol) = open_recursive(None);
+        module.graph.mark_as_root(module.definitions[owner].root);
+        module.exports.push(owner);
+        module.entry_point = Some(owner);
+        (
+            publish_pretyped_fixture_for_effect_audit(module).unwrap(),
+            protocol,
+        )
+    }
+
+    pub(super) fn materialized_ea3d_closed_invocation_candidate_program()
+    -> (CallableMaterializedMonoCatProgram, CallableEntrySignatureId) {
+        let (mut module, callback, owner) = closed_candidate_cycle();
+        module.graph.mark_as_root(module.definitions[callback].root);
+        module.graph.mark_as_root(module.definitions[owner].root);
+        module.exports.extend([callback, owner]);
+        module.entry_point = Some(owner);
+        let protocol = module.callable_signatures.by_definition[callback]
+            .expect("closed candidate fixture declares its callable protocol");
+        (
+            publish_pretyped_fixture_for_effect_audit(module).unwrap(),
+            protocol,
+        )
+    }
+
     pub(super) fn materialized_ea3d_traversal_program(
         primitive: PrimitiveId,
     ) -> CallableMaterializedMonoCatProgram {
@@ -7067,6 +7129,13 @@ mod recursive_tests {
             target: object,
         });
         publish_pretyped_fixture_for_effect_audit(module).unwrap()
+    }
+
+    pub(super) fn materialized_ea3d_traversal_program_for_bound_test(
+        primitive: PrimitiveId,
+        callback_primitive: Option<PrimitiveId>,
+    ) -> CallableMaterializedMonoCatProgram {
+        materialized_ea3d_traversal_program_with_callback(primitive, callback_primitive)
     }
 
     pub(super) fn materialized_ea3d_open_traversal_program(

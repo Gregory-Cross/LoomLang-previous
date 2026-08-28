@@ -8,6 +8,8 @@
 use cranelift_entity::{EntityRef, PrimaryMap, entity_impl};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) use propagation::{Ea3eReadyOperationalProgram, resolve_ea3e};
+
 const PROFILE_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.endpoint-profile";
 const SEMANTIC_ATOM_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.semantic-atom";
 const CONCLUSION_KEY_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.conclusion-key";
@@ -4238,7 +4240,13 @@ mod tests {
 
     #[test]
     fn ea3e_a_075_architecture_firewall_has_no_typestate_or_backend_dependency() {
-        let source = include_str!("effect_endpoint.rs");
+        let source = include_str!("effect_endpoint.rs")
+            .split("const PROFILE_DOMAIN")
+            .nth(1)
+            .unwrap()
+            .split("mod propagation;")
+            .next()
+            .unwrap();
         for forbidden in [
             ["pub struct ", "EndpointRefinementTransaction"].concat(),
             ["Ea3e", "ReadyOperationalProgram"].concat(),

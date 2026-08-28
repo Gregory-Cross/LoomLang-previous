@@ -2267,6 +2267,16 @@ impl TopologyBoundProtocolRef {
     pub(crate) fn canonical(&self) -> &CanonicalCallableProtocolIdentity {
         &self.canonical
     }
+
+    pub(crate) fn topology_ordinal(&self) -> u32 {
+        self.topology_ordinal
+    }
+}
+
+impl TopologyBoundOperationalBoundId {
+    pub(crate) fn index(self) -> u32 {
+        self.0
+    }
 }
 
 impl TopologyBoundOperationalBoundRecord {
@@ -2290,6 +2300,37 @@ impl OperationalBoundClaimOrigin {
 }
 
 impl SealedTopologyBoundOperationalContracts {
+    pub(crate) fn records(
+        &self,
+    ) -> impl ExactSizeIterator<
+        Item = (
+            TopologyBoundOperationalBoundId,
+            &TopologyBoundOperationalBoundRecord,
+        ),
+    > {
+        self.records.iter().enumerate().map(|(index, record)| {
+            (
+                TopologyBoundOperationalBoundId(
+                    u32::try_from(index)
+                        .expect("sealed bounds count was checked before publication"),
+                ),
+                record,
+            )
+        })
+    }
+
+    pub(crate) fn canonical_bytes(&self) -> &[u8] {
+        &self.canonical_bytes
+    }
+
+    pub(crate) fn summary_schema_bytes(&self) -> &[u8] {
+        &self.summary_schema.canonical_bytes
+    }
+
+    pub(crate) fn claim_origin_schema_bytes(&self) -> &[u8] {
+        &self.origin_schema.canonical_bytes
+    }
+
     pub(crate) fn record(
         &self,
         id: TopologyBoundOperationalBoundId,
