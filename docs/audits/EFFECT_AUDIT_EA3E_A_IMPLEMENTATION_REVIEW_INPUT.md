@@ -1,6 +1,6 @@
 # EA-3E-A Bounded Implementation Review Input
 
-Implementation commits: `769e57f`, `3381942`, `6910543`
+Implementation commits: `769e57f`, `3381942`, `6910543`, `52ff4bd`
 
 Base and contract tag commit:
 `21ff863b42c771e665efd73ff20d7c430b939518`
@@ -119,7 +119,7 @@ cycles, empty choices, and fatal/divergence outcomes without an accepted proof.
 
 ## Exact production identity path
 
-Source: `src/compiler/effect_resolution/effect_endpoint.rs:1404-2080`.
+Source: `src/compiler/effect_resolution/effect_endpoint.rs:1404-2369`.
 
 ```rust
 struct EndpointSourceBinding { ... }
@@ -134,12 +134,21 @@ its production profile internally, takes the explicit empty-support fast path,
 and publishes only Unknown facts/outcomes. There is no general proof search on
 the production path.
 
-The compact source identity at lines `1544-1571` is an index hint only. Exact
-snapshot equality at lines `1517-1542` is authoritative.
+The compact source identity at lines `1540-1570` is an index hint only. Exact
+snapshot equality at lines `1514-1538` is authoritative.
+
+Stable current-artifact coordinate construction is at lines `1784-2207`.
+`CurrentArtifactEndpointIndex` retains raw typed IDs only for snapshot lookup.
+`production_coordinates`, `stable_definition_identities`,
+`stable_expression_access_paths`, and `encode_control_manifest_coordinate`
+construct canonical bytes from stable definitions, owner-relative access
+paths, exact arm/region identity, and semantic control occurrences. No raw
+definition, MonoCat, resolved-expression, control-equation, or SCC ID enters
+those bytes.
 
 ## Budgets and failure injection
 
-Source: `src/compiler/effect_resolution/effect_endpoint.rs:1908-2080,2082-2260`.
+Source: `src/compiler/effect_resolution/effect_endpoint.rs:2214-2567`.
 
 Nineteen separately named resources and aggregate work are charged with
 checked addition. `EndpointRefinementFailureStage` exposes twelve test-only
@@ -148,7 +157,7 @@ return a partial transaction.
 
 ## 512 KiB lifecycle and architecture firewalls
 
-Source: `src/compiler/effect_resolution/effect_endpoint.rs:3835-3890`.
+Source: `src/compiler/effect_resolution/effect_endpoint.rs:4207-4252`.
 
 Tests 073-074 run production success/drop and late failure cleanup on a 512 KiB
 thread stack. Test 046 covers the deep proof path on the same bound. Test 075
@@ -170,11 +179,15 @@ cargo +stable-x86_64-pc-windows-msvc test --lib \
   -- --test-threads=1
 ```
 
-Result: 87 passed; 0 failed.
+Result: 89 passed; 0 failed.
 
 Zero-proof production evidence is tests 047, 053, 054, and 072. Exact EA-3D
 identity evidence is tests 049, 056, and 060-068. Atomicity is tests 076-087.
-The production transaction and all of its fields remain private.
+Canonical source-coordinate evidence is tests 088-089 at lines `4254-4601`.
+Test 088 proves equal conclusion, support, rooted proof bytes, and rank across
+different `DefId`, `MonoCatId`, and fully renumbered resolved-expression IDs.
+Test 089 independently renumbers control-equation and SCC-local IDs. The
+production transaction and all of its fields remain private.
 
 ## Review questions
 

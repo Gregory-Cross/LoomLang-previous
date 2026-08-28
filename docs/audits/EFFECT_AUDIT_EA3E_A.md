@@ -11,6 +11,7 @@ Implementation commits:
 - `769e57f` — Add endpoint profiles, fact algebra, and support authority
 - `3381942` — Add finite proof extraction and payload-complete canonical identity
 - `6910543` — Add exact production-identity path
+- `52ff4bd` — Canonicalize EA-3E-A source coordinates
 
 ## Result
 
@@ -47,9 +48,32 @@ the owned EA-3D authority. The snapshot includes:
 The compact source identity is only a lookup hint. Validation reconstructs the
 full snapshot from the retained object, revalidates SCC/bounds/control
 relations, compares complete content, and fails closed on equal-digest unequal
-bytes or any semantic mismatch. Local ordinals enter endpoint coordinates only
-inside the complete current-artifact source identity; they are not interpreted
-as cross-artifact stable declarations.
+bytes or any semantic mismatch.
+
+Stable endpoint-coordinate bytes contain canonical definition identities,
+owner-relative resolved-expression access paths, exact region/arm identities,
+and semantic control-manifest coordinates. `DefId`, `MonoCatId`,
+`ResolvedOperationalExprId`, `ResolvedControlEquationId`, `OperationalSccId`,
+arena insertion order, and map iteration order remain private current-artifact
+indexes and are never serialized into endpoint, conclusion, support, or proof
+authority. Duplicate local-to-stable resolution fails closed.
+
+## Canonical source-coordinate tag gate
+
+The adversarial tag review found that the initial A encoder used a compact
+source identity followed by a raw current-artifact ordinal. Prefixing an arena
+ordinal with an identity did not prove semantic canonicality. Commit `52ff4bd`
+replaced that representation with an explicit local-index/stable-coordinate
+split.
+
+Test 088 constructs equal artifacts with reversed definition and MonoCat arena
+allocation, then completely renumbers the resolved-expression arena while
+preserving every reference. It requires equal source, coordinate, conclusion,
+support-hypergraph, rooted proof-DAG, and proof-rank bytes while first proving
+that the relevant local IDs differ. Test 089 independently renumbers current
+control-equation and SCC IDs and requires unchanged source and coordinate
+bytes. Tests 010, 012, 071, and 088 retain negative sensitivity to fatal
+payload, control outcome, source semantic content, and stable path changes.
 
 ## Production zero-root path
 
@@ -146,7 +170,7 @@ and clean up on a 512 KiB thread stack.
 
 ## Focused coverage
 
-The 87 focused tests map to the frozen crucible groups:
+The 89 focused tests map to the frozen crucible groups:
 
 | Tests | Coverage |
 | --- | --- |
@@ -158,6 +182,7 @@ The 87 focused tests map to the frozen crucible groups:
 | 060-068 | representative recursive/control/open EA-3D authority |
 | 069-075 | budgets, zero proof work, lifecycle, and architecture firewall |
 | 076-087 | atomic failure injection at every A boundary |
+| 088-089 | local-allocation-independent coordinate, conclusion, support, and proof identity |
 
 ## Validation
 
@@ -171,15 +196,15 @@ CARGO_BUILD_JOBS = 2
 
 | Command | Result |
 | --- | --- |
-| focused `effect_endpoint::tests` (serial) | 87 passed; 0 failed |
-| `effect_resolution` | 166 passed; 0 failed |
+| focused `effect_endpoint::tests` (serial) | 89 passed; 0 failed |
+| `effect_resolution` | 168 passed; 0 failed |
 | `effect_preparation` (serial) | 166 passed; 0 failed |
 | `effect_structure` | 15 passed; 0 failed |
 | `effect_scc` | 38 passed; 0 failed |
-| default library | 786 passed; 0 failed |
+| default library | 788 passed; 0 failed |
 | callable materialization | 56 passed; 0 failed |
-| all-feature library | 1,182 passed; 0 failed |
-| all targets | 786 library; 1 binary; 7 characterization; 24 LIR golden; 67 native-JIT; 2 negative-ABI; 4 storage-legalization passed |
+| all-feature library | 1,184 passed; 0 failed |
+| all targets | 788 library; 1 binary; 7 characterization; 24 LIR golden; 67 native-JIT; 2 negative-ABI; 4 storage-legalization passed |
 | focused LIR golden (serial) | 24 passed; 0 failed |
 | focused native-JIT (serial) | 67 passed; 0 failed |
 | `cargo check --all-features -j 2` | passed; established warnings only |
