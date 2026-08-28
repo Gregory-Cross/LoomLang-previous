@@ -1,6 +1,9 @@
 # EA-3E-C Implementation Review Input
 
-Review commit: `b7f1e69` (`Publish provisional EA-3E ready authority`)
+Implementation commits:
+
+- `b7f1e69` — Publish provisional EA-3E ready authority
+- `ce9b1c8` — Close EA-3E-C freeze verification gates
 
 Starting B authority: `ce1026003fc5bf7548e7050ac23d54430954106c`
 (`loom-v0.3.2-ea3e-b`)
@@ -242,11 +245,19 @@ completed-summary identity
 | closed ordinary candidate | 1 | 1 | fixture-dependent | fixture-dependent | 0 |
 | fixture proven unreachable | 1 | 1 | 0 | 0 | 1 |
 | equal-canonical/distinct-local declarations | 2 | 0 | 0 | 0 | 0 |
+| equal-canonical/distinct-local uses | 2 | 2 | 0 | 2 open | 0 |
+| asymmetric equal-canonical use | 2 | 1 | 0 | 1 open | 0 |
 
 ## 14. Validation and deferrals
 
 The authoritative command/result matrix is recorded in
 `docs/audits/EFFECT_AUDIT_EA3E_C.md`.
+
+Final pre-freeze test 031 proves that equal canonical protocol content cannot
+substitute for the exact local declaration coordinate at an executable use.
+The callable-materialization count discrepancy was independently reconciled:
+the exact B and C filters both list and execute the same 56 tests, so the
+earlier B audit value of 57 was documentation error only.
 
 Review must not infer EA-4 authority. No applicable obligation has been
 discharged, no final completed identity exists, no EffectAudited artifact is

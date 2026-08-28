@@ -13,6 +13,7 @@ Contract authority: `21ff863b42c771e665efd73ff20d7c430b939518`
 Implementation commit:
 
 - `b7f1e69` — Publish provisional EA-3E ready authority
+- `ce9b1c8` — Close EA-3E-C freeze verification gates
 
 ## Result
 
@@ -55,6 +56,12 @@ retained and reported but creates no use, decision, or obligation.
 Test 030 proves the frozen local-identity rule: two distinct local protocol
 declarations with equal canonical protocol content produce two distinct
 declaration records. They are not deduplicated or cross-substituted.
+
+Test 031 closes the executable-use half of that rule. Two distinct local
+protocols with equal canonical content each resolve only to their own
+declaration; their use bytes differ; both cross-pairings fail; removing one
+local mapping does not fall through to the equal-canonical declaration; and
+the asymmetric one-use fixture leaves the second declaration unused.
 
 ## Actual executable uses
 
@@ -170,8 +177,8 @@ table-driven executable tests without claiming 107 separate Rust functions:
 
 | Contract assertions | Executable evidence |
 | --- | --- |
-| 1-12 declaration inventory | C tests 005, 014-016, 027, 030; complete independent reconstruction |
-| 13-32 use inventory | C tests 002-004, 010, 014, 017, 023, 024, 026, 028; A/B occurrence tests remain green |
+| 1-12 declaration inventory | C tests 005, 014-016, 027, 030, 031; complete independent reconstruction |
+| 13-32 use inventory | C tests 002-004, 010, 014, 017, 023, 024, 026, 028, 031; A/B occurrence tests remain green |
 | 33-45 applicability | C tests 006, 007, 026; frozen A/B fact/proof crucibles remain green |
 | 46-57 decisions | C tests 003, 004, 012, 013, 019, 020, 024, 026 |
 | 58-70 pending reconstruction | C tests 002, 003, 018, 023, 026, 029; semantic-core bijection gate |
@@ -181,7 +188,7 @@ table-driven executable tests without claiming 107 separate Rust functions:
 | 102-105 budgets/transaction/lifecycle | C tests 008, 009, 019-022, 025 |
 | 106-107 predecessor regression | 89 A tests, 70 B tests, and complete predecessor suites |
 
-The focused C module contains 30 tests. Test 026 finalizes the same eleven
+The focused C module contains 31 tests. Test 026 finalizes the same eleven
 production carriers frozen by B test 069 and requires zero witnesses, support,
 proofs, pruning, and inapplicable uses for every carrier.
 
@@ -189,26 +196,50 @@ proofs, pruning, and inapplicable uses for every carrier.
 
 | Check | Result |
 | --- | --- |
-| Focused EA-3E-C module | 30 passed |
-| Complete `compiler::effect_resolution` family | 268 passed |
+| Focused EA-3E-C module | 31 passed |
+| Complete `compiler::effect_resolution` family | 269 passed |
 | `compiler::effect_preparation` | 166 passed |
 | `compiler::effect_structure` | 15 passed |
 | `compiler::effect_scc` | 38 passed |
 | `compiler::callable_materialization` | 56 passed |
-| `cargo test --all-targets -j 2` | passed: 888 library, 1 characterization, 7 compile-fail, 24 LIR golden, 67 native-JIT, 2 native-link, and 4 documentation/conformance integration tests |
-| `cargo test --lib --all-features -j 2` | 1284 passed |
+| `cargo test --all-targets -j 2` | passed: 889 library, 1 binary, 7 characterization, 24 LIR golden, 67 native-JIT, 2 negative-ABI, and 4 storage-legalization tests |
+| `cargo test --lib --all-features -j 2` | 1285 passed |
 | `cargo check --all-features -j 2` | passed; 111 existing warnings |
 | `cargo fmt --all -- --check` | passed |
 | `cargo xtask spec-check manifest` | passed |
 | Matrix structure and key uniqueness | passed: 13 columns, 165 rows, 165 unique requirement keys |
-| `TARGET-PIPE-008` evidence-path check | passed: one row; every cited path exists in the conformance tree, and every pre-C-report path exists at implementation commit `b7f1e69` |
+| `TARGET-PIPE-008` evidence-path check | passed: one row; every cited path exists at implementation/evidence commit `ce9b1c8` |
 | Markdown fence check | passed |
 | `git diff --check` and `git show --check` | passed |
 
-All Rust commands used stable `x86_64-pc-windows-msvc`,
-`CARGO_TARGET_DIR=C:\Users\gregg\Loom-target-compiler-msvc`, and
+All final freeze commands used stable `x86_64-pc-windows-msvc`,
+`CARGO_TARGET_DIR=C:\Users\gregg\Loom-target-ea3e-c-freeze`, and
 `CARGO_BUILD_JOBS=2`. The warning inventory was not changed as part of this
 bounded authority checkpoint.
+
+## Pre-freeze verification reconciliation
+
+The frozen B audit reported 57 callable-materialization tests. Running the
+exact filter and list command at detached B commit `ce10260` produced 56 tests;
+the same exact current command produced the same 56 names. No
+callable-materialization source, module declaration, Cargo manifest, or lock
+file changed between B and the original C conformance commit. The B value was
+therefore an audit typo, not a lost, renamed, moved, or feature-gated test.
+
+The exact all-target inventories were:
+
+```text
+B ce10260: 858 library, 1 binary, 7 characterization, 24 LIR golden,
+           67 native-JIT, 2 negative-ABI, 4 storage-legalization
+
+C ce9b1c8: 889 library, 1 binary, 7 characterization, 24 LIR golden,
+           67 native-JIT, 2 negative-ABI, 4 storage-legalization
+```
+
+The 31-library-test difference is exactly the final EA-3E-C focused module.
+All integration-target inventories are unchanged. B and C verification used
+separate Cargo target directories so a detached worktree could not supply a
+stale test executable to the current checkout.
 
 ## Conformance disposition
 
