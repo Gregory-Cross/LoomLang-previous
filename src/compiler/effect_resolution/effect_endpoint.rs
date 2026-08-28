@@ -14,6 +14,8 @@ const CONCLUSION_KEY_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.conclusion-key";
 const SUPPORT_EDGE_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.support-edge";
 const SUPPORT_GRAPH_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.support-graph";
 const SOURCE_BINDING_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.source-binding";
+const ENDPOINT_COORDINATE_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.endpoint-coordinate";
+const EXPRESSION_ACCESS_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.expression-access";
 const IDENTITY_VERSION: u16 = 1;
 
 const FACT_ALGEBRA_SCHEMA: &[u8] = b"ea3e.fact-algebra.v1";
@@ -1546,8 +1548,16 @@ fn source_identity(
         Ea3dRouteIdentity::ControlBearing => 0x02,
     });
     put_bytes(&mut bytes, &snapshot.source_topology_bytes)?;
-    put_len(&mut bytes, snapshot.source_definition_identities.len())?;
-    for identity in snapshot.source_definition_identities.iter() {
+    let mut definition_identities = snapshot.source_definition_identities.to_vec();
+    definition_identities.sort();
+    if definition_identities
+        .windows(2)
+        .any(|pair| pair[0] == pair[1])
+    {
+        return Err(EndpointAnalysisError::DuplicateStableEndpointCoordinate);
+    }
+    put_len(&mut bytes, definition_identities.len())?;
+    for identity in definition_identities.iter() {
         put_bytes(&mut bytes, identity)?;
     }
     put_len(&mut bytes, snapshot.resolved_expressions.len())?;
@@ -1771,9 +1781,18 @@ enum ProductionEndpointCoordinateKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+enum CurrentArtifactEndpointIndex {
+    // These typed IDs locate records in the retained snapshot only. Stable
+    // endpoint, conclusion, support, and proof encodings never serialize them.
+    Definition(crate::pcg::ids::DefId),
+    ResolvedExpression(super::ResolvedOperationalExprId),
+    ControlEquation(crate::compiler::effect_preparation::effect_control::ResolvedControlEquationId),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct ConservativeEndpointCoordinate {
     kind: ProductionEndpointCoordinateKind,
-    current_artifact_ordinal: usize,
+    current_artifact_index: CurrentArtifactEndpointIndex,
     stable: StableEndpointCoordinate,
 }
 
@@ -1860,48 +1879,319 @@ fn production_coordinates(
     binding: &EndpointSourceBinding,
 ) -> Result<Box<[ConservativeEndpointCoordinate]>, EndpointAnalysisError> {
     let mut coordinates = Vec::new();
-    for ordinal in 0..binding.snapshot.source_definition_identities.len() {
-        coordinates.push(production_coordinate(
-            binding,
-            ProductionEndpointCoordinateKind::Definition,
-            ordinal,
-        )?);
+    let definition_identities = stable_definition_identities(&binding.snapshot)?;
+    for (definition, identity) in definition_identities.iter() {
+        let mut payload = coordinate_header(binding, ProductionEndpointCoordinateKind::Definition)?;
+        put_bytes(&mut payload, identity)?;
+        coordinates.push(ConservativeEndpointCoordinate {
+            kind: ProductionEndpointCoordinateKind::Definition,
+            current_artifact_index: CurrentArtifactEndpointIndex::Definition(*definition),
+            stable: StableEndpointCoordinate::from_payload(&payload)?,
+        });
     }
-    for ordinal in 0..binding.snapshot.resolved_expressions.len() {
-        coordinates.push(production_coordinate(
+    let expression_access =
+        stable_expression_access_paths(&binding.snapshot, &definition_identities)?;
+    for (expression, paths) in expression_access {
+        let mut payload = coordinate_header(
             binding,
             ProductionEndpointCoordinateKind::ResolvedExpression,
-            ordinal,
-        )?);
+        )?;
+        put_len(&mut payload, paths.len())?;
+        for path in paths {
+            put_bytes(&mut payload, &path)?;
+        }
+        coordinates.push(ConservativeEndpointCoordinate {
+            kind: ProductionEndpointCoordinateKind::ResolvedExpression,
+            current_artifact_index: CurrentArtifactEndpointIndex::ResolvedExpression(expression),
+            stable: StableEndpointCoordinate::from_payload(&payload)?,
+        });
     }
-    for ordinal in 0..binding.snapshot.control_dependencies.len() {
-        coordinates.push(production_coordinate(
-            binding,
-            ProductionEndpointCoordinateKind::ControlEquation,
-            ordinal,
-        )?);
+    for manifest in binding.snapshot.control_dependencies.iter() {
+        let mut payload =
+            coordinate_header(binding, ProductionEndpointCoordinateKind::ControlEquation)?;
+        encode_control_manifest_coordinate(&mut payload, manifest, &definition_identities)?;
+        coordinates.push(ConservativeEndpointCoordinate {
+            kind: ProductionEndpointCoordinateKind::ControlEquation,
+            current_artifact_index: CurrentArtifactEndpointIndex::ControlEquation(
+                manifest.equation(),
+            ),
+            stable: StableEndpointCoordinate::from_payload(&payload)?,
+        });
+    }
+    coordinates.sort_by(|left, right| {
+        left.stable
+            .canonical_bytes()
+            .cmp(right.stable.canonical_bytes())
+    });
+    if coordinates
+        .windows(2)
+        .any(|pair| pair[0].stable.canonical_bytes() == pair[1].stable.canonical_bytes())
+    {
+        return Err(EndpointAnalysisError::DuplicateStableEndpointCoordinate);
     }
     Ok(coordinates.into_boxed_slice())
 }
 
-fn production_coordinate(
+fn coordinate_header(
     binding: &EndpointSourceBinding,
     kind: ProductionEndpointCoordinateKind,
-    ordinal: usize,
-) -> Result<ConservativeEndpointCoordinate, EndpointAnalysisError> {
+) -> Result<Vec<u8>, EndpointAnalysisError> {
     let mut bytes = Vec::new();
+    put_bytes(&mut bytes, ENDPOINT_COORDINATE_DOMAIN)?;
+    bytes.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
     put_bytes(&mut bytes, binding.identity.canonical_bytes())?;
     bytes.push(match kind {
         ProductionEndpointCoordinateKind::Definition => 0x01,
         ProductionEndpointCoordinateKind::ResolvedExpression => 0x02,
         ProductionEndpointCoordinateKind::ControlEquation => 0x03,
     });
-    put_len(&mut bytes, ordinal)?;
-    Ok(ConservativeEndpointCoordinate {
-        kind,
-        current_artifact_ordinal: ordinal,
-        stable: StableEndpointCoordinate::from_payload(&bytes)?,
-    })
+    Ok(bytes)
+}
+
+fn stable_definition_identities(
+    snapshot: &Ea3dSemanticSnapshot,
+) -> Result<BTreeMap<crate::pcg::ids::DefId, Box<[u8]>>, EndpointAnalysisError> {
+    let mut result = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for (_, summary) in snapshot.definition_summaries.iter() {
+        let identity: Box<[u8]> = summary.identity.canonical_bytes().into();
+        if result
+            .insert(summary.definition, identity.clone())
+            .is_some()
+            || !seen.insert(identity)
+        {
+            return Err(EndpointAnalysisError::DuplicateStableEndpointCoordinate);
+        }
+    }
+    if result.len() != snapshot.source_definition_identities.len() {
+        return Err(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch);
+    }
+    Ok(result)
+}
+
+fn stable_expression_access_paths(
+    snapshot: &Ea3dSemanticSnapshot,
+    definitions: &BTreeMap<crate::pcg::ids::DefId, Box<[u8]>>,
+) -> Result<BTreeMap<super::ResolvedOperationalExprId, Box<[Box<[u8]>]>>, EndpointAnalysisError> {
+    let expressions = snapshot
+        .resolved_expressions
+        .iter()
+        .map(|(id, value)| (*id, value))
+        .collect::<BTreeMap<_, _>>();
+    let equation_sets = snapshot
+        .equation_sets
+        .iter()
+        .map(|(id, value)| (*id, value))
+        .collect::<BTreeMap<_, _>>();
+    let mut roots = Vec::with_capacity(snapshot.definition_summaries.len());
+    for (_, summary) in snapshot.definition_summaries.iter() {
+        let definition = definitions
+            .get(&summary.definition)
+            .ok_or(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?;
+        let root = match summary.body {
+            super::DefinitionOperationalBody::Acyclic { root } => root,
+            super::DefinitionOperationalBody::RecursiveEntry {
+                equation_set,
+                entry_member,
+                ..
+            } => equation_sets
+                .get(&equation_set)
+                .and_then(|set| set.members.get(entry_member as usize))
+                .map(|member| member.root)
+                .ok_or(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?,
+        };
+        let mut path = Vec::new();
+        put_bytes(&mut path, EXPRESSION_ACCESS_DOMAIN)?;
+        path.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+        put_bytes(&mut path, definition)?;
+        roots.push((definition.clone(), root, path.into_boxed_slice()));
+    }
+    for (expression, node) in expressions.iter() {
+        let invocation = match node {
+            super::ResolvedOperationalExprNode::Invocation { invocation, .. }
+            | super::ResolvedOperationalExprNode::RecursiveMemberInvocation {
+                invocation, ..
+            } => Some(invocation),
+            _ => None,
+        };
+        if let Some(invocation) = invocation {
+            let caller = definitions
+                .get(&invocation.caller_definition)
+                .ok_or(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?;
+            let mut path = Vec::new();
+            put_bytes(&mut path, EXPRESSION_ACCESS_DOMAIN)?;
+            path.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+            path.push(0x02);
+            put_bytes(&mut path, caller)?;
+            put_len(&mut path, invocation.call_occurrence_path.len())?;
+            for component in invocation.call_occurrence_path.iter() {
+                path.extend_from_slice(&component.to_le_bytes());
+            }
+            match invocation.dispatch_arm {
+                None => path.push(0x00),
+                Some(arm) => {
+                    path.push(0x01);
+                    path.extend_from_slice(&arm.to_le_bytes());
+                }
+            }
+            roots.push((caller.clone(), *expression, path.into_boxed_slice()));
+        }
+    }
+    for manifest in snapshot.control_dependencies.iter() {
+        if let crate::compiler::effect_preparation::effect_control::CurrentControlManifest::Iterate(
+            iterate,
+        ) = manifest
+        {
+            let owner = definitions
+                .get(&iterate.occurrence.owner_definition)
+                .ok_or(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?;
+            let mut path = Vec::new();
+            put_bytes(&mut path, EXPRESSION_ACCESS_DOMAIN)?;
+            path.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+            path.push(0x03);
+            encode_occurrence_coordinate(&mut path, &iterate.occurrence, definitions)?;
+            put_len(&mut path, iterate.relative_step_path.len())?;
+            for component in iterate.relative_step_path.iter() {
+                path.extend_from_slice(&component.to_le_bytes());
+            }
+            roots.push((owner.clone(), iterate.step_expression, path.into_boxed_slice()));
+        }
+    }
+    roots.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut pending = roots
+        .into_iter()
+        .rev()
+        .map(|(_, expression, path)| (expression, path))
+        .collect::<Vec<_>>();
+    let mut seen = BTreeSet::new();
+    let mut paths = BTreeMap::<super::ResolvedOperationalExprId, BTreeSet<Box<[u8]>>>::new();
+    while let Some((expression, path)) = pending.pop() {
+        if !seen.insert((expression, path.clone())) {
+            continue;
+        }
+        let node = expressions
+            .get(&expression)
+            .ok_or(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?;
+        paths.entry(expression).or_default().insert(path.clone());
+        match node {
+            super::ResolvedOperationalExprNode::Seq(children) => {
+                for (ordinal, child) in children.iter().copied().enumerate().rev() {
+                    pending.push((child, extend_expression_path(&path, 0x10, ordinal, None)?));
+                }
+            }
+            super::ResolvedOperationalExprNode::Choice { arms, .. } => {
+                for (ordinal, arm) in arms.iter().enumerate().rev() {
+                    let arm_bytes = encode_resolved_arm_identity(&arm.identity)?;
+                    pending.push((
+                        arm.body,
+                        extend_expression_path(&path, 0x20, ordinal, Some(&arm_bytes))?,
+                    ));
+                }
+            }
+            super::ResolvedOperationalExprNode::Local { .. }
+            | super::ResolvedOperationalExprNode::Invocation { .. }
+            | super::ResolvedOperationalExprNode::RecursiveMemberInvocation { .. }
+            | super::ResolvedOperationalExprNode::Control { .. } => {}
+        }
+    }
+    if paths.len() != expressions.len() {
+        return Err(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch);
+    }
+    Ok(paths
+        .into_iter()
+        .map(|(id, paths)| (id, paths.into_iter().collect::<Vec<_>>().into_boxed_slice()))
+        .collect())
+}
+
+fn extend_expression_path(
+    parent: &[u8],
+    edge_kind: u8,
+    ordinal: usize,
+    identity: Option<&[u8]>,
+) -> Result<Box<[u8]>, EndpointAnalysisError> {
+    let mut path = parent.to_vec();
+    path.push(edge_kind);
+    put_len(&mut path, ordinal)?;
+    put_optional_bytes(&mut path, identity)?;
+    Ok(path.into_boxed_slice())
+}
+
+fn encode_resolved_arm_identity(
+    identity: &super::ResolvedOperationalArmIdentity,
+) -> Result<Box<[u8]>, EndpointAnalysisError> {
+    let mut bytes = Vec::new();
+    match identity {
+        super::ResolvedOperationalArmIdentity::Structural(arm) => {
+            bytes.push(0x01);
+            bytes.push(match arm {
+                crate::compiler::effect_structure::OperationalArmIdentity::CaseLeft => 0x01,
+                crate::compiler::effect_structure::OperationalArmIdentity::CaseRight => 0x02,
+                crate::compiler::effect_structure::OperationalArmIdentity::DecisionTrue => 0x03,
+                crate::compiler::effect_structure::OperationalArmIdentity::DecisionFalse => 0x04,
+                crate::compiler::effect_structure::OperationalArmIdentity::OptionNone => 0x05,
+                crate::compiler::effect_structure::OperationalArmIdentity::OptionSome => 0x06,
+            });
+        }
+        super::ResolvedOperationalArmIdentity::IndirectCandidate {
+            ordinal,
+            definition,
+        } => {
+            bytes.push(0x02);
+            bytes.extend_from_slice(&ordinal.to_le_bytes());
+            put_bytes(&mut bytes, definition.canonical_bytes())?;
+        }
+    }
+    Ok(bytes.into_boxed_slice())
+}
+
+fn encode_control_manifest_coordinate(
+    bytes: &mut Vec<u8>,
+    manifest: &crate::compiler::effect_preparation::effect_control::CurrentControlManifest,
+    definitions: &BTreeMap<crate::pcg::ids::DefId, Box<[u8]>>,
+) -> Result<(), EndpointAnalysisError> {
+    use crate::compiler::effect_preparation::effect_control::CurrentControlManifest;
+    match manifest {
+        CurrentControlManifest::Traversal(value) => {
+            bytes.push(0x01);
+            encode_occurrence_coordinate(bytes, &value.context.occurrence, definitions)?;
+            bytes.push(match value.context.kind {
+                crate::compiler::effect_preparation::effect_control::ResolvedControlKind::OptionMap => 0x01,
+                crate::compiler::effect_preparation::effect_control::ResolvedControlKind::VectorMap => 0x02,
+                crate::compiler::effect_preparation::effect_control::ResolvedControlKind::Iterate => 0x03,
+            });
+            put_len(bytes, value.context.callback_component_path.len())?;
+            for component in value.context.callback_component_path.iter() {
+                bytes.extend_from_slice(&component.to_le_bytes());
+            }
+            put_bytes(bytes, value.context.protocol.canonical().canonical_bytes())?;
+        }
+        CurrentControlManifest::Iterate(value) => {
+            bytes.push(0x02);
+            encode_occurrence_coordinate(bytes, &value.occurrence, definitions)?;
+            encode_occurrence_coordinate(bytes, &value.step_occurrence, definitions)?;
+            put_len(bytes, value.relative_step_path.len())?;
+            for component in value.relative_step_path.iter() {
+                bytes.extend_from_slice(&component.to_le_bytes());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn encode_occurrence_coordinate(
+    bytes: &mut Vec<u8>,
+    occurrence: &crate::compiler::effect_structure::OperationalOccurrenceKey,
+    definitions: &BTreeMap<crate::pcg::ids::DefId, Box<[u8]>>,
+) -> Result<(), EndpointAnalysisError> {
+    let owner = definitions
+        .get(&occurrence.owner_definition)
+        .ok_or(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?;
+    put_bytes(bytes, owner)?;
+    put_len(bytes, occurrence.structural_path.len())?;
+    for component in occurrence.structural_path.iter() {
+        bytes.extend_from_slice(&component.to_le_bytes());
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2317,6 +2607,8 @@ enum EndpointAnalysisError {
     Ea3dRouteMismatch,
     #[error("exact retained EA-3D semantic authority failed reconstruction")]
     Ea3dSemanticReconstructionMismatch,
+    #[error("two current-artifact endpoint records resolve to one stable coordinate")]
+    DuplicateStableEndpointCoordinate,
     #[error("production endpoint analysis attempted to publish positive authority")]
     ProductionPositiveAuthority,
     #[error("conservative endpoint facts failed independent reconstruction")]
@@ -2403,6 +2695,13 @@ mod tests {
     use super::*;
     use crate::compiler::callable_materialization::publish_pretyped_fixture_for_effect_audit;
     use crate::compiler::effect_audit::OperationalSummary;
+    use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+    use crate::pcg::callable_signature::{
+        CallableEntrySignature, OwnershipConvention, SemanticMorphismSignature, SemanticObject,
+    };
+    use crate::pcg::ids::{DefId, MonoCatId};
+    use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
+    use crate::pcg::mono_cat_node::MonoCatNode;
     use crate::pcg::primitive::PrimitiveId;
     use cranelift_entity::EntityRef;
 
@@ -2458,6 +2757,17 @@ mod tests {
         EndpointSourceAuthorityIdentity,
         EndpointWitnessRegistry,
     ) {
+        fixture_profile_and_registry_for_source(conclusions, source("fixture.source"))
+    }
+
+    fn fixture_profile_and_registry_for_source(
+        conclusions: &[EndpointConclusionKey],
+        source: EndpointSourceAuthorityIdentity,
+    ) -> (
+        EndpointSemanticsProfileIdentity,
+        EndpointSourceAuthorityIdentity,
+        EndpointWitnessRegistry,
+    ) {
         let mut meter = meter();
         let producer = FixtureEndpointProducerIdentity::from_payload(b"fixture.producer").unwrap();
         let profile = EndpointSemanticsProfileIdentity::fixture_v1(
@@ -2466,7 +2776,6 @@ mod tests {
             &mut meter,
         )
         .unwrap();
-        let source = source("fixture.source");
         let witnesses = conclusions
             .iter()
             .enumerate()
@@ -2492,6 +2801,69 @@ mod tests {
         )
         .unwrap();
         (profile, source, registry)
+    }
+
+    fn allocation_perturbed_identity_program(
+        reverse_allocation: bool,
+    ) -> (super::super::Ea3dReadyOperationalProgram, DefId, MonoCatId) {
+        let mut graph = MonoCatGraph::new();
+        let (root_a, root_b) = if reverse_allocation {
+            let root_b = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+            let root_a = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+            (root_a, root_b)
+        } else {
+            let root_a = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+            let root_b = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+            (root_a, root_b)
+        };
+        graph.mark_as_root(root_a);
+        graph.mark_as_root(root_b);
+        let mut module = MonoCatModule::new(graph);
+        let add = |module: &mut MonoCatModule, name: &str, root| {
+            module.definitions.push(MonoCatDefinition {
+                name: name.into(),
+                kind: DefinitionKind::Function,
+                user_parameter_count: 1,
+                root,
+                signature: None,
+                provenance: SourceAnchor::Synthetic,
+            })
+        };
+        let (definition_a, definition_b) = if reverse_allocation {
+            let definition_b = add(&mut module, "ea3e.coordinate.b", root_b);
+            let definition_a = add(&mut module, "ea3e.coordinate.a", root_a);
+            (definition_a, definition_b)
+        } else {
+            let definition_a = add(&mut module, "ea3e.coordinate.a", root_a);
+            let definition_b = add(&mut module, "ea3e.coordinate.b", root_b);
+            (definition_a, definition_b)
+        };
+        module.exports.extend([definition_a, definition_b]);
+        module.entry_point = Some(definition_a);
+        let object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: object,
+            codomain: object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        for definition in [definition_a, definition_b] {
+            module.callable_signatures.by_definition[definition] = Some(protocol);
+            module.callable_signatures.outputs_by_definition[definition] = Some(object);
+        }
+        for root in [root_a, root_b] {
+            module.node_semantic_signatures[root] = Some(SemanticMorphismSignature {
+                source: object,
+                target: object,
+            });
+        }
+        let materialized = publish_pretyped_fixture_for_effect_audit(module).unwrap();
+        (
+            super::super::recursive_tests::resolve_ea3d_fixture(materialized).unwrap(),
+            definition_a,
+            root_a,
+        )
     }
 
     #[test]
@@ -3875,6 +4247,345 @@ mod tests {
             ["Compiler", "Pipeline"].concat(),
         ] {
             assert!(!source.contains(&forbidden), "found {forbidden}");
+        }
+    }
+
+    #[test]
+    fn ea3e_a_088_canonical_endpoint_authority_ignores_local_allocation_order() {
+        let (left_ready, left_definition, left_node) = allocation_perturbed_identity_program(false);
+        let (right_ready, right_definition, right_node) =
+            allocation_perturbed_identity_program(true);
+        assert_ne!(left_definition, right_definition);
+        assert_ne!(left_node, right_node);
+
+        let left = EndpointRefinementTransaction::production(
+            left_ready,
+            EndpointAnalysisBudgets::default(),
+        )
+        .unwrap();
+        let right = EndpointRefinementTransaction::production(
+            right_ready,
+            EndpointAnalysisBudgets::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            left.source_binding.identity.canonical_bytes(),
+            right.source_binding.identity.canonical_bytes()
+        );
+        assert_eq!(left.coordinates.len(), right.coordinates.len());
+        for (left_coordinate, right_coordinate) in left.coordinates.iter().zip(&right.coordinates) {
+            assert_eq!(left_coordinate.kind, right_coordinate.kind);
+            assert_eq!(
+                left_coordinate.stable.canonical_bytes(),
+                right_coordinate.stable.canonical_bytes()
+            );
+        }
+
+        let mut perturbed_binding = right.source_binding.clone();
+        let old_expression_ids = perturbed_binding
+            .snapshot
+            .resolved_expressions
+            .iter()
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>();
+        assert!(old_expression_ids.len() >= 2);
+        let expression_remap = old_expression_ids
+            .iter()
+            .copied()
+            .zip(old_expression_ids.iter().rev().copied())
+            .collect::<BTreeMap<_, _>>();
+        for (expression, node) in perturbed_binding.snapshot.resolved_expressions.iter_mut() {
+            assert!(matches!(
+                node,
+                super::super::ResolvedOperationalExprNode::Local { .. }
+            ));
+            *expression = expression_remap[expression];
+        }
+        for (_, summary) in perturbed_binding.snapshot.definition_summaries.iter_mut() {
+            let super::super::DefinitionOperationalBody::Acyclic { root } = &mut summary.body
+            else {
+                panic!("identity fixture contains no recursive summaries");
+            };
+            *root = expression_remap[root];
+        }
+        perturbed_binding.identity = source_identity(&perturbed_binding.snapshot).unwrap();
+        assert_eq!(
+            left.source_binding.identity.canonical_bytes(),
+            perturbed_binding.identity.canonical_bytes()
+        );
+        let perturbed_coordinates = production_coordinates(&perturbed_binding).unwrap();
+        assert_eq!(left.coordinates.len(), perturbed_coordinates.len());
+        for (left_coordinate, right_coordinate) in
+            left.coordinates.iter().zip(&perturbed_coordinates)
+        {
+            assert_eq!(left_coordinate.kind, right_coordinate.kind);
+            assert_eq!(
+                left_coordinate.stable.canonical_bytes(),
+                right_coordinate.stable.canonical_bytes()
+            );
+        }
+
+        let resolved_root = |snapshot: &Ea3dSemanticSnapshot, definition| {
+            snapshot
+                .definition_summaries
+                .iter()
+                .find_map(|(_, summary)| {
+                    if summary.definition != definition {
+                        return None;
+                    }
+                    match summary.body {
+                        super::super::DefinitionOperationalBody::Acyclic { root } => Some(root),
+                        super::super::DefinitionOperationalBody::RecursiveEntry { .. } => None,
+                    }
+                })
+                .expect("identity fixture has one acyclic summary root")
+        };
+        let left_root = resolved_root(&left.source_binding.snapshot, left_definition);
+        let right_root = resolved_root(&perturbed_binding.snapshot, right_definition);
+        assert_ne!(left_root, right_root);
+        let stable_root = |coordinates: &[ConservativeEndpointCoordinate], root| {
+            coordinates
+                .iter()
+                .find_map(|coordinate| {
+                    (coordinate.current_artifact_index
+                        == CurrentArtifactEndpointIndex::ResolvedExpression(root))
+                    .then(|| coordinate.stable.clone())
+                })
+                .expect("resolved root has one canonical endpoint coordinate")
+        };
+        let left_coordinate = stable_root(&left.coordinates, left_root);
+        let right_coordinate = stable_root(&perturbed_coordinates, right_root);
+
+        let left_conclusion = EndpointConclusionKey {
+            domain: EndpointFactDomain::Reachability,
+            subject: EndpointConclusionSubject::ProvenUnreachable,
+            occurrence_or_region: left_coordinate,
+            control_outcome: None,
+        };
+        let right_conclusion = EndpointConclusionKey {
+            domain: EndpointFactDomain::Reachability,
+            subject: EndpointConclusionSubject::ProvenUnreachable,
+            occurrence_or_region: right_coordinate,
+            control_outcome: None,
+        };
+        assert_eq!(
+            left_conclusion.canonical_bytes().unwrap(),
+            right_conclusion.canonical_bytes().unwrap()
+        );
+
+        let (left_profile, left_source, left_registry) = fixture_profile_and_registry_for_source(
+            &[left_conclusion.clone()],
+            left.source_binding.identity.clone(),
+        );
+        let (right_profile, right_source, right_registry) = fixture_profile_and_registry_for_source(
+            &[right_conclusion.clone()],
+            perturbed_binding.identity.clone(),
+        );
+        let left_support = EndpointSupportHypergraph::seal(
+            &left_profile,
+            &left_source,
+            &left_registry,
+            vec![base_edge(&left_registry, &left_conclusion)],
+            &mut meter(),
+        )
+        .unwrap();
+        let right_support = EndpointSupportHypergraph::seal(
+            &right_profile,
+            &right_source,
+            &right_registry,
+            vec![base_edge(&right_registry, &right_conclusion)],
+            &mut meter(),
+        )
+        .unwrap();
+        assert_eq!(left_support.edge_bytes, right_support.edge_bytes);
+        assert_eq!(left_support.canonical_bytes, right_support.canonical_bytes);
+
+        let left_proof = EndpointProofArena::select(
+            &left_conclusion,
+            &left_support,
+            &left_registry,
+            &mut meter(),
+        )
+        .unwrap();
+        let right_proof = EndpointProofArena::select(
+            &right_conclusion,
+            &right_support,
+            &right_registry,
+            &mut meter(),
+        )
+        .unwrap();
+        assert_eq!(left_proof.rank, right_proof.rank);
+        assert_eq!(
+            left_proof.records[left_proof.root].canonical_bytes,
+            right_proof.records[right_proof.root].canonical_bytes
+        );
+
+        let mut changed_coordinate = left_conclusion.clone();
+        changed_coordinate.occurrence_or_region = coordinate("different.stable.path");
+        assert_ne!(
+            left_conclusion.canonical_bytes().unwrap(),
+            changed_coordinate.canonical_bytes().unwrap()
+        );
+        let fatal = |payload: &[u8]| EndpointConclusionKey {
+            domain: EndpointFactDomain::EndpointOutcome,
+            subject: EndpointConclusionSubject::ProcessFatal(
+                FatalEndpointIdentity::from_payload(payload).unwrap(),
+            ),
+            occurrence_or_region: left_conclusion.occurrence_or_region.clone(),
+            control_outcome: None,
+        };
+        assert_ne!(
+            fatal(b"fatal-a").canonical_bytes().unwrap(),
+            fatal(b"fatal-b").canonical_bytes().unwrap()
+        );
+    }
+
+    #[test]
+    fn ea3e_a_089_control_and_scc_local_ids_are_private_indexes_only() {
+        let control = control_transaction(PrimitiveId::VectorMap);
+        let mut perturbed_control = control.source_binding.clone();
+        let original_equation = perturbed_control.snapshot.control_dependencies[0].equation();
+        let replacement_equation =
+            crate::compiler::effect_preparation::effect_control::ResolvedControlEquationId::new(
+                original_equation.index() + 17,
+            );
+        for manifest in perturbed_control.snapshot.control_dependencies.iter_mut() {
+            match manifest {
+                crate::compiler::effect_preparation::effect_control::CurrentControlManifest::Traversal(
+                    traversal,
+                ) => traversal.context.equation = replacement_equation,
+                crate::compiler::effect_preparation::effect_control::CurrentControlManifest::Iterate(
+                    iterate,
+                ) => iterate.equation = replacement_equation,
+            }
+        }
+        for (_, expression) in perturbed_control.snapshot.resolved_expressions.iter_mut() {
+            if let super::super::ResolvedOperationalExprNode::Control { equation, .. } = expression
+            {
+                *equation = replacement_equation;
+            }
+        }
+        for (_, summary) in perturbed_control.snapshot.definition_summaries.iter_mut() {
+            if let super::super::OperationalProjectionCompleteness::RecursiveEquationBacked {
+                required_control_equations,
+                ..
+            } = &mut summary.projection_completeness
+            {
+                for equation in required_control_equations.iter_mut() {
+                    if *equation == original_equation {
+                        *equation = replacement_equation;
+                    }
+                }
+            }
+        }
+        perturbed_control.identity = source_identity(&perturbed_control.snapshot).unwrap();
+        assert_eq!(
+            control.source_binding.identity.canonical_bytes(),
+            perturbed_control.identity.canonical_bytes()
+        );
+        let control_coordinates = production_coordinates(&perturbed_control).unwrap();
+        assert_eq!(control.coordinates.len(), control_coordinates.len());
+        for (left, right) in control.coordinates.iter().zip(&control_coordinates) {
+            assert_eq!(left.kind, right.kind);
+            assert_eq!(
+                left.stable.canonical_bytes(),
+                right.stable.canonical_bytes()
+            );
+        }
+        assert!(control_coordinates.iter().any(|coordinate| {
+            coordinate.current_artifact_index
+                == CurrentArtifactEndpointIndex::ControlEquation(replacement_equation)
+        }));
+
+        let (module, _) = super::super::recursive_tests::self_recursive(None, false, 0);
+        let ready = super::super::recursive_tests::resolve_ea3d_fixture(
+            publish_pretyped_fixture_for_effect_audit(module).unwrap(),
+        )
+        .unwrap();
+        let recursive =
+            EndpointRefinementTransaction::production(ready, EndpointAnalysisBudgets::default())
+                .unwrap();
+        let mut perturbed_scc = recursive.source_binding.clone();
+        let original_scc = perturbed_scc.snapshot.scc_records[0].0;
+        let replacement_scc =
+            crate::compiler::effect_scc::OperationalSccId::new(original_scc.index() + 23);
+        for (scc, _) in perturbed_scc.snapshot.scc_records.iter_mut() {
+            if *scc == original_scc {
+                *scc = replacement_scc;
+            }
+        }
+        for dependency in perturbed_scc
+            .snapshot
+            .scc_condensation_dependencies
+            .iter_mut()
+        {
+            if dependency.dependent == original_scc {
+                dependency.dependent = replacement_scc;
+            }
+            if dependency.dependency == original_scc {
+                dependency.dependency = replacement_scc;
+            }
+        }
+        for scc in perturbed_scc.snapshot.scc_resolution_order.iter_mut() {
+            if *scc == original_scc {
+                *scc = replacement_scc;
+            }
+        }
+        for (_, expression) in perturbed_scc.snapshot.resolved_expressions.iter_mut() {
+            if let super::super::ResolvedOperationalExprNode::RecursiveMemberInvocation {
+                scc, ..
+            } = expression
+                && *scc == original_scc
+            {
+                *scc = replacement_scc;
+            }
+        }
+        for (_, summary) in perturbed_scc.snapshot.definition_summaries.iter_mut() {
+            if let super::super::DefinitionOperationalBody::RecursiveEntry { scc, .. } =
+                &mut summary.body
+                && *scc == original_scc
+            {
+                *scc = replacement_scc;
+            }
+        }
+        for (_, equations) in perturbed_scc.snapshot.equation_sets.iter_mut() {
+            if equations.scc == original_scc {
+                equations.scc = replacement_scc;
+            }
+        }
+        for (scc, _) in perturbed_scc.snapshot.equation_sets_by_scc.iter_mut() {
+            if *scc == original_scc {
+                *scc = replacement_scc;
+            }
+        }
+        for dependency in perturbed_scc.snapshot.internal_dependencies.iter_mut() {
+            if dependency.source_scc == original_scc {
+                dependency.source_scc = replacement_scc;
+            }
+        }
+        for dependency in perturbed_scc.snapshot.external_dependencies.iter_mut() {
+            if dependency.source_scc == original_scc {
+                dependency.source_scc = replacement_scc;
+            }
+        }
+        for dependency in perturbed_scc.snapshot.protocol_dependencies.iter_mut() {
+            if dependency.source_scc == original_scc {
+                dependency.source_scc = replacement_scc;
+            }
+        }
+        perturbed_scc.identity = source_identity(&perturbed_scc.snapshot).unwrap();
+        assert_eq!(
+            recursive.source_binding.identity.canonical_bytes(),
+            perturbed_scc.identity.canonical_bytes()
+        );
+        let scc_coordinates = production_coordinates(&perturbed_scc).unwrap();
+        assert_eq!(recursive.coordinates.len(), scc_coordinates.len());
+        for (left, right) in recursive.coordinates.iter().zip(&scc_coordinates) {
+            assert_eq!(left.kind, right.kind);
+            assert_eq!(
+                left.stable.canonical_bytes(),
+                right.stable.canonical_bytes()
+            );
         }
     }
 
