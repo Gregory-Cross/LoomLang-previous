@@ -7256,7 +7256,8 @@ mod recursive_tests {
         publish_pretyped_fixture_for_effect_audit(module).unwrap()
     }
 
-    fn materialized_ea3d_nested_traversal_iterate_program() -> CallableMaterializedMonoCatProgram {
+    pub(super) fn materialized_ea3d_nested_traversal_iterate_program()
+    -> CallableMaterializedMonoCatProgram {
         let mut graph = MonoCatGraph::new();
         let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
         let callback = graph.add_node(

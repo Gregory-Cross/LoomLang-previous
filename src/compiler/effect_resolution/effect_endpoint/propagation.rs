@@ -2173,15 +2173,26 @@ fn build_refined_projections(
                 let set = equation_sets
                     .get(&equation_set)
                     .ok_or(EndpointPropagationError::SourceTopologyMismatch)?;
-                if set.members.get(entry_member as usize).is_none() {
-                    return Err(EndpointPropagationError::SourceTopologyMismatch);
-                }
-                // EA-3D's finite SCC equation projection is retained exactly;
-                // B filters only occurrence-proven regions and never unfolds.
-                super::super::OperationalProjection {
-                    summary: summary.operational.clone(),
-                    completeness: summary.projection_completeness.clone(),
-                }
+                let member = set
+                    .members
+                    .get(entry_member as usize)
+                    .ok_or(EndpointPropagationError::SourceTopologyMismatch)?;
+                // Visit the finite member equation exactly once. Recursive
+                // invocations remain marker projections in project_occurrence,
+                // so occurrence filtering is compositional without unfolding
+                // the SCC or expanding a recursive body.
+                project_occurrence(
+                    base,
+                    topology,
+                    facts,
+                    member.root,
+                    definition_root_path(
+                        definitions
+                            .get(&summary.definition)
+                            .ok_or(EndpointPropagationError::SourceTopologyMismatch)?,
+                    )?,
+                    meter,
+                )?
             }
         };
         let mut known_cases = BTreeSet::new();
@@ -2461,9 +2472,7 @@ impl EndpointPropagationTransaction {
             &self.witnesses,
             &mut meter,
         )?;
-        if facts != self.facts {
-            return Err(EndpointPropagationError::FactReconstructionMismatch);
-        }
+        validate_reconstructed_facts(&self.facts, &facts)?;
         let support = EndpointSupportHypergraph::seal(
             &self.profile,
             &self.base.source_binding.identity,
@@ -2638,6 +2647,16 @@ fn validate_production_identity(
             .pending_operational_bound_obligations()
     {
         return Err(EndpointPropagationError::ProductionSemanticDrift);
+    }
+    Ok(())
+}
+
+fn validate_reconstructed_facts(
+    stored: &PropagatedFactTable,
+    reconstructed: &PropagatedFactTable,
+) -> Result<(), EndpointPropagationError> {
+    if stored != reconstructed {
+        return Err(EndpointPropagationError::FactReconstructionMismatch);
     }
     Ok(())
 }
@@ -3225,6 +3244,228 @@ mod tests {
         };
         let source = publish_pretyped_fixture_for_effect_audit(module).unwrap();
         super::super::super::recursive_tests::resolve_ea3d_fixture(source).unwrap()
+    }
+
+    fn recursive_choice_ready() -> super::super::super::Ea3dReadyOperationalProgram {
+        let mut graph = MonoCatGraph::new();
+        let recursive_argument = graph.add_node(MonoCatNode::CatInl, SourceAnchor::Synthetic);
+        let recursive_call = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(0),
+                args: recursive_argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let barrier = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let checked = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::I64NegChecked,
+                arity: PrimitiveId::I64NegChecked.semantic_arity(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let terminal = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: checked,
+                inner: barrier,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatCase {
+                left: recursive_call,
+                right: terminal,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(root);
+        let mut module = MonoCatModule::new(graph);
+        let definition = module.definitions.push(MonoCatDefinition {
+            name: "ea3e-b.recursive-choice".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 1,
+            root,
+            signature: None,
+            provenance: SourceAnchor::Synthetic,
+        });
+        module.exports.push(definition);
+        module.entry_point = Some(definition);
+        let item = module.callable_signatures.objects.push(SemanticObject::I64);
+        let sum = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Sum(smallvec::smallvec![item, item]));
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: sum,
+            codomain: item,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[definition] = Some(protocol);
+        module.callable_signatures.outputs_by_definition[definition] = Some(item);
+        module.node_semantic_signatures[recursive_argument] = Some(SemanticMorphismSignature {
+            source: item,
+            target: sum,
+        });
+        for node in [recursive_call, barrier, checked, terminal] {
+            module.node_semantic_signatures[node] = Some(SemanticMorphismSignature {
+                source: item,
+                target: item,
+            });
+        }
+        module.node_semantic_signatures[root] = Some(SemanticMorphismSignature {
+            source: sum,
+            target: item,
+        });
+        let source = publish_pretyped_fixture_for_effect_audit(module).unwrap();
+        super::super::super::recursive_tests::resolve_ea3d_fixture(source).unwrap()
+    }
+
+    fn shared_choice_ready() -> super::super::super::Ea3dReadyOperationalProgram {
+        let mut graph = MonoCatGraph::new();
+        let shared = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let root = graph.add_node(
+            MonoCatNode::CatCase {
+                left: shared,
+                right: shared,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(root);
+        let mut module = MonoCatModule::new(graph);
+        let definition = module.definitions.push(MonoCatDefinition {
+            name: "ea3e-b.shared-choice".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 1,
+            root,
+            signature: None,
+            provenance: SourceAnchor::Synthetic,
+        });
+        module.exports.push(definition);
+        module.entry_point = Some(definition);
+        let item = module.callable_signatures.objects.push(SemanticObject::I64);
+        let sum = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Sum(smallvec::smallvec![item, item]));
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: sum,
+            codomain: item,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[definition] = Some(protocol);
+        module.callable_signatures.outputs_by_definition[definition] = Some(item);
+        module.node_semantic_signatures[shared] = Some(SemanticMorphismSignature {
+            source: item,
+            target: item,
+        });
+        module.node_semantic_signatures[root] = Some(SemanticMorphismSignature {
+            source: sum,
+            target: item,
+        });
+        let source = publish_pretyped_fixture_for_effect_audit(module).unwrap();
+        super::super::super::recursive_tests::resolve_ea3d_fixture(source).unwrap()
+    }
+
+    fn shared_occurrence_binding() -> EndpointSourceBinding {
+        let base = EndpointRefinementTransaction::production(
+            shared_choice_ready(),
+            EndpointAnalysisBudgets::default(),
+        )
+        .unwrap();
+        let mut binding = base.source_binding.clone();
+        let super::super::super::DefinitionOperationalBody::Acyclic { root } =
+            binding.snapshot.definition_summaries[0].1.body
+        else {
+            panic!("shared choice fixture must remain acyclic");
+        };
+        let (_, node) = binding
+            .snapshot
+            .resolved_expressions
+            .iter_mut()
+            .find(|(expression, _)| *expression == root)
+            .unwrap();
+        let super::super::super::ResolvedOperationalExprNode::Choice { arms, .. } = node else {
+            panic!("shared choice fixture root must remain a choice");
+        };
+        let orphaned_body = arms[1].body;
+        arms[1].body = arms[0].body;
+        binding.snapshot.resolved_expressions = binding
+            .snapshot
+            .resolved_expressions
+            .iter()
+            .filter(|(expression, _)| *expression != orphaned_body)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        binding.identity = super::source_identity(&binding.snapshot).unwrap();
+        binding
+    }
+
+    fn known_candidate_transaction() -> EndpointPropagationTransaction {
+        let (source, protocol) =
+            super::super::super::recursive_tests::materialized_ea3d_recursive_traversal_candidate_program();
+        let outcome = super::super::super::recursive_tests::prepare_ea3d_outcome_with_bound(
+            source,
+            protocol,
+            Some(&OperationalSummary::total_and_observation_free()),
+        );
+        let ready = super::super::super::resolve_ea3d_outcome(outcome).unwrap();
+        EndpointPropagationTransaction::production(
+            ready,
+            EndpointAnalysisBudgets::default(),
+            PropagationBudgets::default(),
+        )
+        .unwrap()
+    }
+
+    fn nested_iterate_transaction() -> EndpointPropagationTransaction {
+        let source =
+            super::super::super::recursive_tests::materialized_ea3d_nested_traversal_iterate_program();
+        let ready = super::super::super::recursive_tests::resolve_ea3d_fixture(source).unwrap();
+        EndpointPropagationTransaction::production(
+            ready,
+            EndpointAnalysisBudgets::default(),
+            PropagationBudgets::default(),
+        )
+        .unwrap()
+    }
+
+    fn assert_production_matrix_case(transaction: &EndpointPropagationTransaction) {
+        validate_production_identity(
+            &transaction.base,
+            &transaction.witnesses,
+            &transaction.support,
+            &transaction.proofs,
+            &transaction.facts,
+            &transaction.refined,
+        )
+        .unwrap();
+        assert_eq!(transaction.witnesses.len(), 0);
+        assert!(transaction.support.edges.is_empty());
+        assert!(transaction.proofs.is_empty());
+        assert_eq!(transaction.pruned_observations, 0);
+        assert!(transaction.facts.records.iter().all(|record| {
+            !matches!(
+                record.reachability,
+                PropagatedReachability::ProvenUnreachable(_)
+            ) && !matches!(
+                record.continuation,
+                PropagatedContinuation::ProvenNoContinuation(_)
+            )
+        }));
+        assert!(transaction.outcomes.records.iter().all(|record| {
+            record.ordered_outcomes.iter().all(|outcome| {
+                !matches!(
+                    outcome,
+                    PropagatedEndpointOutcome::ProcessFatal(_)
+                        | PropagatedEndpointOutcome::ProvenDivergence(_)
+                )
+            })
+        }));
     }
 
     #[test]
@@ -4580,6 +4821,340 @@ mod tests {
             assert!(!source.contains("PropagationTopology"));
             assert!(!source.contains("PropagatedFactTable"));
         }
+    }
+
+    #[test]
+    fn ea3e_b_067_recursive_choice_refines_one_finite_member_without_unfolding() {
+        let transaction = EndpointPropagationTransaction::fixture(
+            recursive_choice_ready(),
+            PropagationBudgets::default(),
+            |topology| {
+                let terminal = topology.choices[0].ordered_bodies[1];
+                let sequence = topology
+                    .sequences
+                    .iter()
+                    .find(|sequence| sequence.sequence == terminal)
+                    .unwrap();
+                vec![no_continuation_key(
+                    &topology.coordinates[sequence.ordered_children[0].index()].stable,
+                )]
+            },
+        )
+        .unwrap();
+
+        let choice = &transaction.topology.choices[0];
+        let terminal = choice.ordered_bodies[1];
+        let sequence = transaction
+            .topology
+            .sequences
+            .iter()
+            .find(|sequence| sequence.sequence == terminal)
+            .unwrap();
+        assert!(matches!(
+            transaction.facts.records[choice.ordered_bodies[0].index()].reachability,
+            PropagatedReachability::MayExecute
+        ));
+        assert!(transaction.topology.invocations.iter().any(|invocation| {
+            matches!(
+                invocation.target,
+                InvocationTargetRelation::RecursiveMember(_)
+            ) && matches!(
+                transaction.facts.records[invocation.expression.index()].reachability,
+                PropagatedReachability::MayExecute
+            )
+        }));
+        assert!(matches!(
+            transaction.facts.records[sequence.ordered_children[1].index()].reachability,
+            PropagatedReachability::ProvenUnreachable(_)
+        ));
+        assert!(matches!(
+            transaction.refined.definitions[0].completeness,
+            super::super::super::OperationalProjectionCompleteness::RecursiveEquationBacked {
+                ref required_entries,
+                ..
+            } if !required_entries.is_empty()
+        ));
+        let before = collect_ordered_failures_iterative(
+            &transaction
+                .base
+                .source_binding
+                .snapshot
+                .definition_summaries[0]
+                .1
+                .operational
+                .failure
+                .ordered_failures,
+        );
+        let after = collect_ordered_failures_iterative(
+            &transaction.refined.definitions[0]
+                .operational
+                .failure
+                .ordered_failures,
+        );
+        assert!(before.contains(&RecoverableFailureIdentity::IntegerOverflow));
+        assert!(!after.contains(&RecoverableFailureIdentity::IntegerOverflow));
+        assert!(transaction.topology.coordinates.len() < 256);
+        assert!(
+            transaction
+                .meter
+                .usage(PropagationResource::FixedPointQueueOperations)
+                < 4096
+        );
+    }
+
+    #[test]
+    fn ea3e_b_068_shared_expression_occurrences_are_path_isolated() {
+        let binding = shared_occurrence_binding();
+        let mut propagation_meter = PropagationBudgetMeter::new(PropagationBudgets::default());
+        let topology = build_topology(&binding, &mut propagation_meter).unwrap();
+        let choice = &topology.choices[0];
+        let left = &topology.coordinates[choice.ordered_bodies[0].index()];
+        let right = &topology.coordinates[choice.ordered_bodies[1].index()];
+        let (
+            PropagatedLocalAnchor::Expression {
+                expression: left_expression,
+                access_path: left_path,
+            },
+            PropagatedLocalAnchor::Expression {
+                expression: right_expression,
+                access_path: right_path,
+            },
+        ) = (&left.local, &right.local)
+        else {
+            panic!("choice bodies must be expression occurrences");
+        };
+        assert_eq!(left_expression, right_expression);
+        assert_ne!(left_path, right_path);
+        assert_ne!(left.stable, right.stable);
+
+        let mut endpoint_meter = EndpointBudgetMeter::new(EndpointAnalysisBudgets::default());
+        let producer =
+            FixtureEndpointProducerIdentity::from_payload(b"ea3e-b.shared-occurrence").unwrap();
+        let profile = EndpointSemanticsProfileIdentity::fixture_v1(
+            UncheckedFixtureEndpointCapability::for_test(),
+            vec![producer],
+            &mut endpoint_meter,
+        )
+        .unwrap();
+        let registry = EndpointWitnessRegistry::fixture(
+            profile.clone(),
+            binding.identity.clone(),
+            vec![EndpointWitness {
+                conclusion: unreachable_key(&left.stable),
+                evidence_origin: EndpointEvidenceOriginIdentity::from_payload(
+                    b"ea3e-b.shared-occurrence.origin",
+                )
+                .unwrap(),
+                evidence_bytes: b"ea3e-b.shared-occurrence.evidence"
+                    .to_vec()
+                    .into_boxed_slice(),
+                source: binding.identity.clone(),
+                profile_fingerprint: profile.fingerprint,
+                profile_bytes: profile.canonical_bytes.clone(),
+            }],
+            &mut endpoint_meter,
+        )
+        .unwrap();
+        let (facts, support_edges) =
+            propagate_facts(&topology, &binding, &registry, &mut propagation_meter).unwrap();
+        let support = EndpointSupportHypergraph::seal(
+            &profile,
+            &binding.identity,
+            &registry,
+            support_edges,
+            &mut endpoint_meter,
+        )
+        .unwrap();
+        let proofs =
+            select_propagation_proofs(&facts, &registry, &support, &mut propagation_meter).unwrap();
+        assert_eq!(
+            facts.records[choice.ordered_bodies[0].index()].reachability,
+            PropagatedReachability::ProvenUnreachable(unreachable_key(&left.stable))
+        );
+        assert_eq!(
+            facts.records[choice.ordered_bodies[1].index()].reachability,
+            PropagatedReachability::MayExecute
+        );
+        assert_eq!(
+            facts.records[choice.region.index()].continuation,
+            PropagatedContinuation::MayContinue
+        );
+        assert!(
+            support
+                .edges
+                .iter()
+                .any(|edge| { edge.conclusion.occurrence_or_region == left.stable })
+        );
+        assert!(
+            support
+                .edges
+                .iter()
+                .all(|edge| { edge.conclusion.occurrence_or_region != right.stable })
+        );
+        assert!(
+            proofs
+                .iter()
+                .any(|proof| { proof.conclusion.occurrence_or_region == left.stable })
+        );
+        assert!(
+            proofs
+                .iter()
+                .all(|proof| { proof.conclusion.occurrence_or_region != right.stable })
+        );
+
+        let mut tampered = facts.clone();
+        tampered.records.swap(
+            choice.ordered_bodies[0].index(),
+            choice.ordered_bodies[1].index(),
+        );
+        let mut reconstruction_meter = PropagationBudgetMeter::new(PropagationBudgets::default());
+        let rebuilt_topology = build_topology(&binding, &mut reconstruction_meter).unwrap();
+        let (rebuilt_facts, _) = propagate_facts(
+            &rebuilt_topology,
+            &binding,
+            &registry,
+            &mut reconstruction_meter,
+        )
+        .unwrap();
+        assert_eq!(rebuilt_topology, topology);
+        assert_eq!(
+            validate_reconstructed_facts(&tampered, &rebuilt_facts),
+            Err(EndpointPropagationError::FactReconstructionMismatch)
+        );
+    }
+
+    #[test]
+    fn ea3e_b_069_full_production_identity_matrix_is_zero_positive_and_exact() {
+        let (direct, _) = direct_call_ready();
+        let iterate = super::super::super::recursive_tests::resolve_ea3d_fixture(
+            super::super::super::recursive_tests::materialized_ea3d_iterate_program(false),
+        )
+        .unwrap();
+        let transactions = [
+            EndpointPropagationTransaction::production(
+                direct,
+                EndpointAnalysisBudgets::default(),
+                PropagationBudgets::default(),
+            )
+            .unwrap(),
+            EndpointPropagationTransaction::production(
+                recursive_ready(false),
+                EndpointAnalysisBudgets::default(),
+                PropagationBudgets::default(),
+            )
+            .unwrap(),
+            EndpointPropagationTransaction::production(
+                recursive_ready(true),
+                EndpointAnalysisBudgets::default(),
+                PropagationBudgets::default(),
+            )
+            .unwrap(),
+            control_transaction(PrimitiveId::OptionMap),
+            control_transaction(PrimitiveId::VectorMap),
+            EndpointPropagationTransaction::production(
+                iterate,
+                EndpointAnalysisBudgets::default(),
+                PropagationBudgets::default(),
+            )
+            .unwrap(),
+            nested_iterate_transaction(),
+            open_control_transaction(true),
+            open_control_transaction(false),
+            known_candidate_transaction(),
+            open_control_transaction(true),
+        ];
+        let carrier_names = [
+            "control-free-direct-call",
+            "direct-recursion",
+            "mutual-recursion",
+            "option-map",
+            "vector-map",
+            "iterate",
+            "nested-traversal-inside-iterate",
+            "open-explicit",
+            "maximal-unknown",
+            "known-candidate-conformance",
+            "open-protocol-provenance",
+        ];
+        for (carrier, transaction) in carrier_names.iter().zip(&transactions) {
+            assert_production_matrix_case(transaction);
+            let reachability =
+                transaction
+                    .facts
+                    .records
+                    .iter()
+                    .fold([0usize; 3], |mut counts, record| {
+                        counts[match record.reachability {
+                            PropagatedReachability::Unknown => 0,
+                            PropagatedReachability::MayExecute => 1,
+                            PropagatedReachability::ProvenUnreachable(_) => 2,
+                        }] += 1;
+                        counts
+                    });
+            let continuation =
+                transaction
+                    .facts
+                    .records
+                    .iter()
+                    .fold([0usize; 3], |mut counts, record| {
+                        counts[match record.continuation {
+                            PropagatedContinuation::Unknown => 0,
+                            PropagatedContinuation::MayContinue => 1,
+                            PropagatedContinuation::ProvenNoContinuation(_) => 2,
+                        }] += 1;
+                        counts
+                    });
+            eprintln!(
+                "EA-3E-B matrix {carrier}: coordinates={}, reachability(unknown/may/proven)={reachability:?}, continuation(unknown/may/proven)={continuation:?}",
+                transaction.topology.coordinates.len()
+            );
+        }
+        assert!(transactions[9]
+            .base
+            .source
+            .resolved()
+            .pending_operational_bound_obligations()
+            .iter()
+            .any(|obligation| matches!(
+                obligation,
+                super::super::super::PendingOperationalBoundObligation::KnownCandidateConformance { .. }
+            )));
+        assert!(transactions[10]
+            .base
+            .source
+            .resolved()
+            .pending_operational_bound_obligations()
+            .iter()
+            .any(|obligation| matches!(
+                obligation,
+                super::super::super::PendingOperationalBoundObligation::OpenProtocolProvenance { .. }
+            )));
+    }
+
+    #[test]
+    fn ea3e_b_070_coordinate_kind_and_payload_framing_are_domain_separated() {
+        let transaction = production_transaction();
+        let binding = &transaction.base.source_binding;
+        let expression = propagated_coordinate(
+            binding,
+            PropagatedCoordinateKind::ExpressionOccurrence,
+            b"same-payload",
+        )
+        .unwrap();
+        let invocation = propagated_coordinate(
+            binding,
+            PropagatedCoordinateKind::Invocation,
+            b"same-payload",
+        )
+        .unwrap();
+        let shorter = propagated_coordinate(
+            binding,
+            PropagatedCoordinateKind::ExpressionOccurrence,
+            b"same",
+        )
+        .unwrap();
+        assert_ne!(expression.canonical_bytes(), invocation.canonical_bytes());
+        assert_ne!(expression.canonical_bytes(), shorter.canonical_bytes());
     }
 
     fn topology_local(
