@@ -9,6 +9,8 @@ Contract authority: `loom-v0.3.2-ea3e-contract-c2`
 Implementation commit: `c401036` — Add source-wide endpoint propagation
 authority
 
+Pre-freeze correction: `aa91b65` — Refine finite recursive endpoint projections
+
 This review is bounded to private EA-3E-B propagation and projections. It does
 not claim bound-use applicability, obligation discharge, an EA-3E-ready
 typestate, EA-4, or downstream integration.
@@ -71,6 +73,27 @@ canonical sort, duplicate rejection, and sealing  1010-1051
 Stable bytes contain semantic authority; `PropagatedLocalAnchor` remains a
 private lookup index and is not encoded as authority.
 
+The coordinate encoder at current lines 205-229 writes, in order:
+
+```text
+length-framed B coordinate domain;
+little-endian identity version;
+length-framed complete EA-3D source-authority canonical bytes;
+one coordinate-kind byte (0x01..0x0c);
+length-framed kind-specific payload.
+```
+
+Definition-root access paths separately bind the expression-access domain,
+version, and canonical owner definition. Child ordinals and semantic
+region/invocation/equation/outcome identities are framed by their kind-specific
+encoders. Topology records then frame each coordinate/relation independently at
+current lines 1053-1156. The endpoint profile is intentionally bound later in
+witness/support/proof identity, not into source occurrence identity. Test 070
+separates identical payloads under different coordinate kinds and different
+length-framed payloads. EA-3E-A's collision guard at
+`effect_endpoint.rs:2678-2691` rejects equal fingerprints with unequal complete
+bytes; its focused collision crucible is at lines 2944-2950.
+
 ### Source-derived support and endpoint fixed point
 
 Fact initialization from the exact witness registry is at lines 1262-1376.
@@ -117,8 +140,11 @@ definition projection and may-failure rebuild     2138-2234
 
 `project_occurrence` replaces only an exactly proven-unreachable occurrence
 with the empty projection. It otherwise combines the retained local facts in
-the original sequence/choice order. Recursive definitions retain the finite
-EA-3D SCC equation projection and are not unfolded.
+the original sequence/choice order. `aa91b65` corrects the recursive branch to
+visit the selected finite member root once. Recursive invocations remain marker
+projections, so neither member bodies nor SCCs are unfolded. Test 067 proves the
+recursive arm/requirement survive while a checked overflow suffix after a
+fixture-proven barrier and its sole may-failure case are removed.
 
 ### Transaction and exact production identity
 
@@ -178,6 +204,44 @@ LIR/interpreter/runtime/backend evidence input
 
 ## Controlled measurements
 
+### Mandatory pre-freeze gates
+
+| Gate | Exact evidence | Result |
+| --- | --- | --- |
+| finite recursive-member refinement | `ea3e_b_067_recursive_choice_refines_one_finite_member_without_unfolding` | passed after bounded `aa91b65` repair |
+| ordinary shared-expression occurrence isolation | `ea3e_b_068_shared_expression_occurrences_are_path_isolated` | same resolved ID, distinct sibling paths/conclusions/support/proofs; substitution rejected |
+| full production identity matrix | `ea3e_b_069_full_production_identity_matrix_is_zero_positive_and_exact` | all eleven carriers exact and zero-positive |
+| coordinate grammar framing | `ea3e_b_070_coordinate_kind_and_payload_framing_are_domain_separated` | passed |
+
+The production matrix cases are, in fixed order: control-free direct call,
+direct recursion, mutual recursion, OptionMap, VectorMap, Iterate, nested
+traversal inside Iterate, OpenExplicit, MaximalUnknown,
+KnownCandidateConformance, and OpenProtocolProvenance. Every row invokes the
+complete equality validator over ordered effects/failures/totality/resources,
+completeness, all-definition may-failure indexes, and retained pending
+obligation content/order. The last two rows also assert their exact retained
+obligation variants. Applicability remains EA-3E-C.
+
+Production conservative fact counts from test 069 are:
+
+| Carrier | Coordinates | Reachability U / M / P | Continuation U / M / P |
+| --- | ---: | ---: | ---: |
+| direct call | 15 | 6 / 9 / 0 | 4 / 11 / 0 |
+| direct recursion | 8 | 5 / 3 / 0 | 8 / 0 / 0 |
+| mutual recursion | 23 | 9 / 14 / 0 | 19 / 4 / 0 |
+| OptionMap | 21 | 6 / 15 / 0 | 5 / 16 / 0 |
+| VectorMap | 25 | 6 / 19 / 0 | 7 / 18 / 0 |
+| Iterate | 9 | 3 / 6 / 0 | 4 / 5 / 0 |
+| nested Iterate traversal | 26 | 10 / 16 / 0 | 7 / 19 / 0 |
+| OpenExplicit | 11 | 2 / 9 / 0 | 5 / 6 / 0 |
+| MaximalUnknown | 11 | 2 / 9 / 0 | 5 / 6 / 0 |
+| KnownCandidateConformance | 29 | 9 / 20 / 0 | 4 / 25 / 0 |
+| OpenProtocolProvenance | 11 | 2 / 9 / 0 | 5 / 6 / 0 |
+
+Here U/M/P mean Unknown/May/proven-positive. Unknown is a conservative final
+fact. There is no unresolved published fact variant, so unresolved final facts
+are zero. Counts are review evidence, not semantic identity.
+
 | Fixture | Coordinates | Predecessors | Sequence | Choice | Invocation | Control | Definition |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | identity | 4 | 1 | 0 | 0 | 0 | 0 | 1 |
@@ -209,21 +273,22 @@ EA-3D semantic equality = exact
 | 51-60 | 008-009, 052-061 |
 | 61-64 | 018-020, 062-064 |
 | 65-66 | 021, 066 |
+| pre-freeze gates | 067-070 |
 
-The focused B suite has exactly 66 tests. The frozen A suite retains 89.
+The focused B suite has exactly 70 tests. The frozen A suite retains 89.
 
 ## Validation evidence
 
 ```text
-focused EA-3E-B:                    66 passed
+focused EA-3E-B:                    70 passed
 frozen EA-3E-A:                     89 passed
-effect_resolution:                 234 passed
+effect_resolution:                 238 passed
 effect_preparation (serial):       166 passed
 effect_structure:                   15 passed
 effect_scc:                         38 passed
-default library:                   854 passed
+default library:                   858 passed
 callable_materialization:           57 passed
-all-feature library:             1,250 passed
+all-feature library:             1,254 passed
 LIR golden (serial):                24 passed
 native-JIT (serial):                67 passed
 cargo check --all-features:             passed
@@ -233,7 +298,7 @@ conformance key uniqueness:             passed
 git diff/show whitespace checks:        passed
 ```
 
-The all-target gate also passed the 854-test library, one binary target, seven
+The all-target gate also passed the 858-test library, one binary target, seven
 characterization tests, 24 LIR goldens, 67 native-JIT tests, two negative-ABI
 tests, and four storage-legalization tests.
 
