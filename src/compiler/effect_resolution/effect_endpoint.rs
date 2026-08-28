@@ -2690,6 +2690,8 @@ fn collision_checked_equal(
     Ok(true)
 }
 
+mod propagation;
+
 #[cfg(test)]
 mod tests {
     use super::*;

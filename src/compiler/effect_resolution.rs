@@ -5309,7 +5309,7 @@ mod recursive_tests {
         (module, definition)
     }
 
-    fn mutual_recursive(
+    pub(super) fn mutual_recursive(
         first_prefix: Option<PrimitiveId>,
         second_prefix: Option<PrimitiveId>,
         noise: usize,
