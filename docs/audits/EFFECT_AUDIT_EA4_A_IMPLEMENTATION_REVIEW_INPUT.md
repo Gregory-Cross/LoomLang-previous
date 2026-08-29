@@ -1,4 +1,4 @@
-# EA-4-A Bounded Implementation Review Input
+# EA-4-A-R1 Bounded Implementation Review Input
 
 ## Review boundary
 
@@ -6,7 +6,7 @@ Review the private EA-4-A implementation at:
 
 ```text
 starting contract: aabca1e01fd58b3ec6577bc5539fd2ae458b8c67
-implementation:    9d6e9f0, 2960142
+implementation:    9d6e9f0, 2960142, 76ce361
 frozen EA-3E:       7d69eea54301f43cd7b71f96f12397ec9f5011c9
 ```
 
@@ -79,7 +79,7 @@ producer/verifier/profile record and whether additions fail closed.
 
 ### Private owning session
 
-`finalization.rs:240-249`:
+`finalization.rs:239`:
 
 ```rust
 struct EffectAuditFinalizationSession {
@@ -100,14 +100,14 @@ surface.
 
 ### Atomic preparation
 
-`finalization.rs:478-519` first validates retained EA-3E, derives the A core,
+`finalization.rs:477` first validates retained EA-3E, derives the A core,
 derives it independently again, compares full authority, reconstructs
 readiness, and only then constructs the private session. Every injectable
 failure returns before a session is published.
 
 ### Declaration/use cardinality
 
-`finalization.rs:701-947` reconstructs:
+`finalization.rs:700` reconstructs:
 
 ```text
 use -> exactly one declaration
@@ -121,14 +121,35 @@ and maximal-unknown observations never become explicit uses.
 
 ### V1 classification and staged outcomes
 
-`finalization.rs:949-1174` classifies retained contract shape without altering
+`finalization.rs:989` classifies retained contract shape without altering
 contract bytes or making any completed-behavior decision. It then stages
-outcomes in canonical use-byte order. Current unsupported origins/admission are
-stored as policy outcomes rather than treated as A errors or negative proofs.
+outcomes in canonical `ExplicitBoundUse` byte order. Current unsupported
+origins/admission are stored as policy outcomes rather than treated as A errors
+or negative proofs. Complete policy records remain length framed for identity
+and equality, but only their retained canonical-use bytes authorize ordering.
+
+### Shared executable-observation classification
+
+`applicability.rs` defines the shared typed
+`InvocationExecutionAuthority` classifier consumed by both EA-3E-C use
+reconstruction and EA-4-A maximal-unknown reconstruction. Review that it gives
+authority to exactly one of:
+
+```text
+structural executable occurrence
+detached executable fallback
+detached coverage only
+control-owned traversal
+```
+
+Detached coverage must not duplicate a structural occurrence. A detached-only
+site must remain observable. A control-owned traversal must publish exactly one
+observation at its control-manifest coordinate and no ordinary invocation
+observation.
 
 ### Isolated primitive fact check
 
-`finalization.rs:1207-1236` validates arity, EA-1 registry/executable
+`finalization.rs:1221` validates arity, EA-1 registry/executable
 consistency, derived local facts, and the existing V1 comparator. Confirm that
 the function cannot create an origin record, declaration bridge, successor
 authority, final disposition proof, or compiler typestate.
@@ -160,8 +181,9 @@ enter the registry canonical bytes or fingerprint.
 7. Does component-insensitive classification require all three ordered
    dimensions to be maximal while retaining Totality independently?
 8. Are unsupported outcomes staged without aborting A or becoming proofs?
-9. Is structural and policy ordering deterministic from complete canonical
-   bytes rather than local IDs or map order?
+9. Is structural ordering deterministic from complete canonical bytes, while
+   policy ordering uses only exact canonical `ExplicitBoundUse` bytes rather
+   than length-framed policy records, local IDs, or map order?
 10. Does the primitive checker prove only local primitive facts and never
     provenance?
 11. Does independent reconstruction compare complete structures/bytes and fail
@@ -169,12 +191,14 @@ enter the registry canonical bytes or fingerprint.
 12. Are all resource charges checked and all failure stages transactional?
 13. Can any current pipeline, optimizer, LIR, runtime, or backend consumer name
     or consume A authority?
-14. Has any completed component, behavior identity, discharge record,
+14. Does maximal-unknown reconstruction publish exactly one observation per
+    executable site and suppress detached coverage duplicates?
+15. Has any completed component, behavior identity, discharge record,
     EffectAudited artifact, or UsageLinearity authority appeared prematurely?
 
 ## Crucible inventory
 
-The 55 individually named tests are grouped as follows:
+The 65 individually named tests are grouped as follows:
 
 ```text
 001-009  exhaustive origin registry, census, canonicalization, collision
@@ -187,6 +211,8 @@ The 55 individually named tests are grouped as follows:
 052      all 14 injected failure stages publish no session
 053-054  success and late failure cleanup on a 512 KiB stack
 055      complete frozen EA-3E predecessor remains accepted
+056-060  structural, detached-fallback, control-owned, tamper, and multiplicity
+061-065  canonical-use ordering independent of record framing and payload shape
 ```
 
 The highest-value adversarial fixtures are:
@@ -200,6 +226,11 @@ one nonmaximal ordered dimension blocks component-insensitive classification
 matching primitive facts cannot mint provenance
 new non-test producer trips the census guard
 no A-ready or EffectAudited type or consumer exists
+structural plus detached coverage yields one executable observation
+detached-only invocation yields one fallback observation
+control-owned traversal yields one exact control observation
+little-endian record lengths cannot override canonical-use order
+reversed canonical-use order fails even when full record bytes increase
 ```
 
 ## Verified command record
@@ -215,14 +246,14 @@ CARGO_BUILD_JOBS=2
 Results:
 
 ```text
-focused EA-4-A, serial:       55 passed
-effect_resolution:           324 passed
+focused EA-4-A-R1, serial:    65 passed
+effect_resolution:           334 passed
 effect_preparation, serial:  166 passed
 effect_structure:             15 passed
 effect_scc:                   38 passed
 callable_materialization:     56 passed
-default library, serial:     944 passed
-all-feature library, serial: 1340 passed
+default library, serial:     954 passed
+all-feature library, serial: 1350 passed
 LIR golden, serial:           24 passed
 native JIT, serial:           67 passed
 all targets:                 passed

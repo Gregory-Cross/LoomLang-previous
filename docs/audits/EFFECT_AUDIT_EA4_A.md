@@ -1,4 +1,4 @@
-# EffectAudit EA-4-A Conformance Audit
+# EffectAudit EA-4-A-R1 Conformance Audit
 
 Status: private provenance, producer-census, final-disposition, and V1
 claim-shape authority complete; stopped before EA-4-B and EA-4-C
@@ -13,6 +13,7 @@ Implementation commits:
 
 - `9d6e9f0` — Add exhaustive EA-4 provenance and disposition authority
 - `2960142` — Reconcile the EA-3E private consumer guard
+- `76ce361` — Correct EA-4-A executable observations and policy order
 
 ## Result
 
@@ -32,12 +33,12 @@ outcomes; they do not abort A and they are not negative proofs.
 ## Private ownership and retained-source validation
 
 The private owner is defined at
-`src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization.rs:240-249`.
+`src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization.rs:239`.
 It owns the exact EA-3E artifact alongside the reconstructed A tables, budgets,
 usage, and readiness. It has no `Clone`, `Default`, serialization, raw-parts,
 mutable-table, or downstream-consumer API.
 
-`prepare_ea4a` (`finalization.rs:478-519`) first validates the complete retained
+`prepare_ea4a` (`finalization.rs:477`) first validates the complete retained
 EA-3E authority. `validate_ea3e` reconstructs the C authority and readiness and
 compares declarations, uses, decisions, pending obligations, inapplicable uses,
 complete matches, unused declarations, and readiness as complete structures.
@@ -79,7 +80,7 @@ nor scanned source text enter the stable registry identity.
 
 The final inventory is independently reconstructed from the complete EA-3E
 declaration, use, decision, maximal-unknown, and unused-declaration authority
-(`finalization.rs:701-947`). It enforces:
+(`finalization.rs:700`). It enforces:
 
 ```text
 use_to_declaration:
@@ -107,6 +108,16 @@ authority without including the snapshot-local protocol ID. Distinct local
 declarations with equal canonical protocol content remain distinct current
 authorities in memory and are never cross-substituted.
 
+EA-4-A-R1 moves the execution-authority decision into the shared typed
+`InvocationExecutionAuthority` classifier in `applicability.rs`. EA-3E-C use
+reconstruction and EA-4-A maximal-unknown reconstruction consume that same
+classifier. A structural executable occurrence is authoritative; its detached
+coverage root is suppressed. A detached root is an executable fallback only
+when no structural occurrence exists. Control-owned traversal is published
+solely at the exact control-manifest coordinate. Consequently every executable
+maximal-unknown site contributes exactly one observation, without treating
+coverage topology as an additional execution.
+
 The focused fixtures establish these cardinalities:
 
 | Fixture | Declarations | Explicit uses | Required result |
@@ -123,7 +134,7 @@ The focused fixtures establish these cardinalities:
 
 ## V1 claim-shape classification
 
-Classification is structural and private (`finalization.rs:949-998`). It
+Classification is structural and private (`finalization.rs:989`). It
 preserves the exact retained contract bytes and distinguishes:
 
 ```text
@@ -141,8 +152,9 @@ completed behavior and does not perform final comparison or discharge.
 
 ## Deterministic staged policy outcomes
 
-Policy staging follows complete canonical use-byte order
-(`finalization.rs:1000-1174`). Each use receives one private outcome:
+Policy staging follows complete canonical `ExplicitBoundUse` byte order
+(`finalization.rs:1003`, with order validation at `finalization.rs:1146`). Each
+use receives one private outcome:
 
 - proven-inapplicable uses validate the exact selected endpoint proof and stage
   `InapplicabilityValidatedForFinalization`;
@@ -157,9 +169,17 @@ manifest. Structural contradictions, invalid proofs, noncanonical data,
 collisions, budget failures, and injected transaction failures do abort A
 without publishing a private result.
 
+The complete policy record remains length framed and participates in policy
+identity and equality, but its framing bytes are not an ordering key. In
+particular, little-endian length prefixes are unambiguous framing without being
+lexicographically order preserving. R1 retains each exact canonical-use byte
+sequence in the staged record and validates monotonicity solely over that
+field, so disposition kind, payload length, and record length cannot reorder
+the source-authoritative use stream.
+
 ## Isolated primitive fact checker
 
-`check_primitive_claim` (`finalization.rs:1207-1236`) validates supplied arity,
+`check_primitive_claim` (`finalization.rs:1221`) validates supplied arity,
 the sealed EA-1 registry against executable primitive semantics, locally
 derived facts, and the existing V1 comparator. A successful check means only
 that the primitive facts match the supplied claim. It does not prove that a
@@ -200,20 +220,20 @@ digest is never accepted as sufficient evidence of equality.
 
 ## Focused crucible traceability
 
-The focused private module contains 55 individually named tests at
-`finalization/tests.rs:122-972`:
+The focused private module contains 65 individually named tests:
 
 | Contract area | Tests |
 | --- | --- |
 | five-origin exhaustiveness and canonical registry | 001-009 |
 | isolated primitive checker and proof firewall | 010-015 |
 | zero-to-many declaration/use inventory | 016-027 |
-| deterministic staged policy and inapplicability | 028-035 |
+| deterministic staged policy and inapplicability | 028-035, 061-065 |
 | component-insensitive V1 classification | 036-042 |
 | fixture/production and downstream firewalls | 043-050 |
 | all 14 budgets and all 14 transaction stages | 051-052 |
 | 512 KiB lifecycle checks | 053-054 |
 | frozen EA-3E predecessor acceptance | 055 |
+| executable maximal-unknown observation authority | 056-060 |
 
 ## Validation record
 
@@ -223,15 +243,15 @@ All commands used stable `x86_64-pc-windows-msvc`,
 
 | Check | Result |
 | --- | --- |
-| focused EA-4-A module, serial | 55 passed |
-| `compiler::effect_resolution` | 324 passed |
+| focused EA-4-A-R1 module, serial | 65 passed |
+| `compiler::effect_resolution` | 334 passed |
 | `compiler::effect_preparation`, serial | 166 passed |
 | `compiler::effect_structure` | 15 passed |
 | `compiler::effect_scc` | 38 passed |
 | `compiler::callable_materialization`, serial | 56 passed |
-| default library, serial | 944 passed |
-| all-feature library, serial | 1,340 passed |
-| all targets | passed: 944 library, 1 binary, 7 characterization, 24 LIR golden, 67 native-JIT, 2 negative-ABI, and 4 storage-legalization tests |
+| default library, serial | 954 passed |
+| all-feature library, serial | 1,350 passed |
+| all targets | passed: 954 library, 1 binary, 7 characterization, 24 LIR golden, 67 native-JIT, 2 negative-ABI, and 4 storage-legalization tests |
 | focused LIR golden, serial | 24 passed |
 | focused native-JIT, serial | 67 passed |
 | `cargo check --all-features -j 2` | passed; 112 existing warnings |
