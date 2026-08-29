@@ -2359,7 +2359,7 @@ mod tests {
     }
 
     #[test]
-    fn ea3e_c_011_no_downstream_or_ea4_module_names_ready_typestate() {
+    fn ea3e_c_011_only_private_ea4_owner_may_consume_ready_authority() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/compiler");
         let allowed = [
             "effect_resolution.rs",
@@ -2374,9 +2374,17 @@ mod tests {
                 let path = entry.path();
                 if path.is_dir() {
                     stack.push(path);
-                } else if path.extension().and_then(|value| value.to_str()) == Some("rs")
-                    && !allowed.contains(&path.file_name().unwrap().to_string_lossy().as_ref())
-                {
+                } else if path.extension().and_then(|value| value.to_str()) == Some("rs") {
+                    let normalized = path.to_string_lossy().replace('\\', "/");
+                    let private_ea4_owner = normalized
+                        .ends_with("/effect_endpoint/propagation/applicability/finalization.rs")
+                        || normalized
+                            .contains("/effect_endpoint/propagation/applicability/finalization/");
+                    if allowed.contains(&path.file_name().unwrap().to_string_lossy().as_ref())
+                        || private_ea4_owner
+                    {
+                        continue;
+                    }
                     assert!(
                         !std::fs::read_to_string(&path)
                             .unwrap()
