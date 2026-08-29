@@ -1,9 +1,16 @@
 # EA-4 Final Effect-Audit Discharge and Publication
 
-Status: implementation-grade contract; no production EA-4 implementation exists
+Status: EA-4-C1-corrected implementation-grade contract; no production EA-4
+implementation exists
 
 Frozen input authority: `loom-v0.3.2-ea3e` at
 `7d69eea54301f43cd7b71f96f12397ec9f5011c9`
+
+Contract correction parent: `903c0c940d85456cff7bb307a91b783341efbab7`
+
+EA-4-C1 is documentation-only. EA-4-A remains the next implementation slice;
+no EA-4 or UsageLinearity Rust implementation exists at this checkpoint.
+`TARGET-PIPE-008` therefore remains `PARTIAL_CURRENT_IMPLEMENTATION`.
 
 Normative upstream contract:
 `docs/compiler/EFFECT_AUDIT_EA3E_ENDPOINT_REFINEMENT.md`
@@ -142,41 +149,66 @@ EA-4-A MUST build one sealed, exhaustive registry keyed by the actual origin
 enum. Construction is by exhaustive match without a wildcard. Every future
 origin variant must fail compilation until its disposition is added.
 
-### 3.1 Current origin/discharge matrix
+### 3.1 Current origin reachability, verifier, and profile matrix
 
-| Origin kind | Current production source | EA-4 V1 validation | Supported applicable use | V1 result / diagnostic |
-| --- | --- | --- | --- | --- |
-| `DeclaredProtocolContract` | Caller-supplied summary through `insert_declared_contract`; exact topology/protocol binding only | No source-declaration witness or declaration checker exists | None | `UnsupportedInEa4V1(DeclaredProtocolContract)` |
-| `VerifiedCertificate` | Variant tag only; no certificate payload, key, checker contract, or production constructor | No validation algorithm exists | None | `UnsupportedInEa4V1(VerifiedCertificate)` |
-| `TrustedPrimitiveContract(p)` | Exact `PrimitiveId` plus the sealed EA-1 primitive registry retained by the bounds authority | Reconstruct EA-1 facts for `p`; collision-check registry bytes; require the V1 claim to contain those facts; bind the result to the exact declaration, protocol, and closed use | Origin validation is supported for closed complete/candidate uses; final V1 discharge additionally requires the completed-profile matrix below | Supported for `ApplicableCompleteMatched`; current equation-dependent candidate uses still fail `UnsupportedCompletedContractProfile`; open use fails `UnsupportedOpenProtocolAdmission` |
-| `ImportedVerifiedContract` | Imported snapshot content is reconstructed and byte-checked | Import verifies preservation, not external truth; no importer/checker identity is retained | None | `UnsupportedInEa4V1(ImportedVerifiedContract)` |
-| `ExplicitAdmission` | Variant tag only; no admission-policy record or verifier | No validation algorithm exists | None | `UnsupportedInEa4V1(ExplicitAdmission)` |
+Producer reachability, origin-proof availability, and completed-profile support
+are independent axes. A verifier algorithm is not a current production success
+path, and candidate conformance is not origin provenance.
 
-The trusted-primitive rule proves only that the explicit maximum is a lawful
-upper bound for the exact sealed primitive facts. It does not prove that an
-open protocol admits only that primitive. It MUST validate all of:
+| Origin kind | Frozen production producer reachability | Exact current producer/source | EA-4 V1 origin verifier | Completed-profile/use support | Final V1 disposition | Structured failure |
+| --- | --- | --- | --- | --- | --- | --- |
+| `DeclaredProtocolContract` | Reachable | The only named non-test insertion API is `insert_declared_contract`; it binds caller-supplied summary to topology/protocol | Unsupported: no source-declaration witness or declaration checker | Irrelevant after origin-verifier failure | Every applicable production use fails closed | `UnsupportedInEa4V1(DeclaredProtocolContract)` |
+| `VerifiedCertificate` | Unreachable | Variant encoding and test construction only; no non-test producer | Unsupported: no certificate payload, checker contract, or verifier | Irrelevant | No current production discharge | `UnsupportedInEa4V1(VerifiedCertificate)` |
+| `TrustedPrimitiveContract(p)` | Unreachable | Variant encoding and test construction only; no non-test producer | Unsupported: EA-1 can reconstruct primitive facts, but no sealed primitive-to-protocol/declaration origin relation exists | Primitive-fact comparison is meaningful only for closed `ExactAcyclic` behavior; it cannot repair missing provenance | No origin proof, discharge, or production successor | `UnsupportedInEa4V1(TrustedPrimitiveContract)` |
+| `ImportedVerifiedContract` | Unreachable | Import can preserve a pre-existing tag but no frozen production insertion path creates one | Unsupported: import proves byte preservation, not external truth | Irrelevant | No current production discharge | `UnsupportedInEa4V1(ImportedVerifiedContract)` |
+| `ExplicitAdmission` | Unreachable | Variant encoding and test construction only; no non-test producer | Unsupported: no admission-policy record or verifier | Open admission unsupported | No current production discharge | `UnsupportedInEa4V1(ExplicitAdmission)` or `UnsupportedOpenProtocolAdmission` |
 
-1. the origin kind contains the exact `PrimitiveId`;
-2. the retained EA-1 registry equals an independent reconstruction in complete
-   bytes as well as fingerprint;
-3. the primitive arity and local operational facts reconstruct successfully;
-4. `OperationalBoundProfileV1` accepts the declared maximum for those exact
-   primitive facts;
-5. the origin's related protocol equals both declaration and use protocol in
-   local and complete canonical coordinates;
-6. the use is closed and its completed candidate behavior independently
-   satisfies the same bound;
-7. the final proof record binds primitive, declaration, use, candidate behavior,
-   profile, schema, registry bytes, and comparison result.
+The EA-1 primitive registry is a production-verifiable local-fact authority, not
+an origin authority. An isolated primitive-fact checker may reconstruct the
+complete registry bytes, primitive arity, and local facts and compare a V1
+claim to them. It MUST NOT produce an origin proof, discharge, evidence-manifest
+entry, or production successor because the frozen source retains no sealed
+relation equivalent to:
 
-Primitive proof and candidate conformance remain separate checks. Passing one
-does not imply the other.
+```text
+primitive
+    -> exact primitive-registry identity
+    -> exact declaration identity
+    -> exact callable protocol declaration
+    -> source-backed primitive-to-declaration/protocol relation
+```
+
+Protocol byte equality, semantic arity, an origin tag, or a closed candidate
+that satisfies the claimed maximum cannot establish that relation. A future
+`TrustedPrimitiveContractAuthority` requires a separately reviewed upstream
+producer and canonical proof schema.
+
+The exact current production consequence is therefore:
+
+```text
+applicable explicit production use
+    -> DeclaredProtocolContract
+    -> unsupported origin verifier
+    -> finalization fails closed
+
+no applicable explicit claim
+    -> finite component closure and all other EA-4 gates
+    -> eligible for EffectAudited publication
+
+MaximalUnknown
+    -> no declaration, proof, or discharge
+
+unused declaration
+    -> structural inventory only; no discharge
+```
+
+EA-4 V1 has no reachable production explicit-bound discharge path.
 
 ### 3.2 Other possible sources
 
 | Source found in the repository | Classification | EA-4 consequence |
 | --- | --- | --- |
-| EA-1 primitive registry | Production-verifiable local primitive authority | Used only by the narrow trusted-primitive closed-use rule |
+| EA-1 primitive registry | Production-verifiable local primitive-fact authority | Supports an isolated fact checker only; cannot validate `TrustedPrimitiveContract` origin |
 | Callable closed-candidate sets | Production-verifiable topology authority | Enumerates candidates; it is not claim-origin proof |
 | Callable protocol requirements | Production-verifiable interface/usage authority | Not an operational-effect proof or open-admission proof |
 | Declared operational contract | Structurally valid provenance, not proof | Unsupported for applicable V1 use |
@@ -234,7 +266,9 @@ an explicit use solely because a pending record exists.
 EA-4 reruns the comparison from retained declaration bytes and the exact EA-3E
 refined `ExactAcyclic` behavior. It then validates an origin proof under the
 matrix above. Both checks must succeed before one `CompleteMatchDischarge` is
-created.
+created. In the frozen production graph the only reachable origin is
+`DeclaredProtocolContract`, whose verifier is unsupported, so a current
+applicable complete match still fails and publishes no discharge.
 
 ### 5.2 Known candidate conformance
 
@@ -245,10 +279,11 @@ completed behavior, validates origin proof independently, and creates one
 
 Under the frozen EA-3E classifier, every current
 `ApplicableKnownCandidateConformance` is equation-dependent or conservative
-unknown. The V1 matrix below represents neither form, so the origin verifier may
-succeed but current finalization still fails with
-`UnsupportedCompletedContractProfile`. The record variant is retained as the
-complete final schema; no current production candidate obligation can mint it.
+unknown. The V1 matrix below represents neither form, and no current origin has
+a production verifier. Current finalization therefore fails before publication
+with the exact applicable diagnostic selected by the frozen validation order.
+The record variant is retained as the complete final schema; no current
+production candidate obligation can mint it.
 
 ### 5.3 Open protocol provenance
 
@@ -351,7 +386,7 @@ The required conceptual grammar is:
 
 ```text
 CompletedOperationalComponent {
-    schema_identity,
+    semantic_schema_identity,
     members: [CompletedOperationalMember],
     direct_external_dependencies: [CompletedExternalDependency],
     canonical_bytes,
@@ -380,6 +415,23 @@ Every variable-length field is domain-tagged and length-framed. Canonical bytes
 include schema/version identities and exact ordered content. Fingerprints are
 index hints and are always compared with complete bytes.
 
+`semantic_schema_identity` is a composite, collision-checked identity over at
+least:
+
+```text
+completed-component grammar
+OperationalSummary schema
+endpoint-outcome schema and profile
+completed-reference grammar
+may-failure schema
+direct-dependency-manifest grammar
+```
+
+It excludes claim origin, discharge evidence, and admission proof, which belong
+to the evidence manifest. A semantic schema-version change MUST change
+component and entry-bound behavior identities even when incidental member bytes
+are otherwise equal.
+
 Prohibited inputs include raw arena IDs, pointers, allocation order, hash-map
 order, diagnostic display names, target layout, representation, ownership, LIR,
 runtime handles, and recursively embedded self-digests.
@@ -392,6 +444,12 @@ termination. `ConservativeUnknown` and maximal-unknown terminals remain
 explicit semantic uncertainty. A successfully completed summary contains no
 unresolved local equation ID or pending equation requirement.
 
+Every completed component must be reachable from a retained definition binding
+or from the exact direct dependency closure of such a component. Independent
+reconstruction accounts for every source callable/control vertex and rejects
+an extra or omitted component, orphan member, and an unreferenced control
+equation staged merely because it existed in an arena.
+
 ## 8. Identity layers
 
 EA-4 defines four domain-separated bytes-first identities:
@@ -401,24 +459,64 @@ CompletedOperationalComponentIdentity
     exact canonical bytes of one finite component
 
 CompletedOperationalBehaviorIdentity
-    component identity + exact entry ordinal + refined behavior/outcomes
+    entry-bound authority: component identity + exact entry ordinal
+    + refined behavior/outcomes
 
 EffectAuditEvidenceManifestIdentity
     proof, provenance, comparison, disposition, and discharge authority
 
 EffectAuditedProgramIdentity
-    source/profile/schema authority + ordered behavior identities
-    + evidence-manifest identity
+    exact canonical definition-to-behavior binding
+    + source/profile/schema authority + evidence-manifest identity
 ```
 
 The first is component-internal authority; the latter three are the public
 semantic layers required by EA-4.
 
+`CompletedOperationalBehaviorIdentity` is definition-entry-bound completed
+authority, not a source-independent extensional quotient. Component identity
+already includes stable member coordinates, and the behavior identity includes
+the exact entry. Two separately declared but extensionally equal definitions
+are not required to share it. A future extensional quotient requires a separate
+reviewed identity and graph-equivalence contract.
+
+The complete final program payload is equivalent to:
+
+```text
+EffectAuditedProgramIdentity {
+    domain_and_version,
+    exact_source_profile_and_schema_authority,
+    ordered_completed_components,
+    ordered_definition_bindings: [
+        {
+            canonical_definition_identity,
+            completed_component_identity,
+            component_entry_ordinal,
+            completed_operational_behavior_identity,
+        }
+    ],
+    evidence_manifest_identity,
+}
+```
+
+Completed component identities are constructed dependency-first, then the
+final `ordered_completed_components` field is sorted by complete component
+identity bytes. `ordered_definition_bindings` is sorted by complete canonical
+definition identity bytes. Every retained definition appears exactly once and
+every binding resolves to the exact component and entry. Raw `DefId`, local
+arena identity, behavior-only sorting, and multiset encoding are forbidden.
+
+Reject a missing, extra, duplicate, or foreign definition binding; behavior
+substitution between definitions; two definitions accidentally mapped to one
+entry; the correct component with the wrong entry ordinal; and an equal
+behavior-identity multiset under a different definition assignment.
+
 Changing only evidence or provenance MUST leave completed behavior identity
 unchanged and change the evidence manifest. Changing refined behavior,
-endpoint outcomes, direct dependencies, component membership, or entry ordinal
-MUST change behavior identity. Canonical definition identity and completed
-behavior identity remain distinct.
+endpoint outcomes, direct dependencies, component membership, stable member
+coordinates, semantic component schema, or entry ordinal MUST change behavior
+identity. Canonical definition identity and completed behavior identity remain
+distinct.
 
 The evidence manifest contains:
 
@@ -481,13 +579,13 @@ Conformance records additionally bind the completed candidate behavior and
 comparison result. Open records bind admission-policy identity and proof.
 Inapplicability binds the exact endpoint conclusion and selected proof.
 
-Current V1 can construct `CompleteMatchDischarge` only through the supported
-trusted-primitive closed-use rule. `CandidateConformanceDischarge` requires a
-lawfully representable completed profile; the frozen EA-3E candidate domain is
-equation-dependent or conservative unknown, so no current production instance
-qualifies. Current V1 cannot construct an open discharge. Inapplicability is
-architecturally supported only for production endpoint proofs; the frozen
-production producer set is empty.
+No current production origin can construct `CompleteMatchDischarge` or
+`CandidateConformanceDischarge`. `TrustedPrimitiveContract` has no
+primitive-to-protocol/declaration origin bridge, while the only reachable
+`DeclaredProtocolContract` has no verifier. The frozen candidate domain is also
+equation-dependent or conservative unknown. Current V1 cannot construct an
+open discharge. Inapplicability is architecturally supported only for
+production endpoint proofs; the frozen production producer set is empty.
 
 Reject missing or duplicate records; wrong use, declaration, candidate,
 protocol, origin, primitive, behavior identity, admission policy, or endpoint
@@ -526,12 +624,101 @@ The future `UsageLinearityAudit` may consume only
 must not accept any EA-3A/B/C/D/E artifact or
 `CallableMaterializedMonoCatProgram`.
 
-EA-4-C must remove or seal the current production materialized-to-optimizer
-bypass. Because UsageLinearityAudit is not implemented, no fabricated
-`UsageAudited` pass-through is permitted. If necessary, the public production
-driver must stop at `EffectAuditedMonoCatProgram` until the usage checkpoint;
-backend-only tests may use explicitly `#[cfg(test)]` helpers that cannot publish
-production phase authority. Preserving the old public bypass is not an option.
+### 11.1 Exact canonical source pipeline after EA-4-C
+
+The sole production semantic driver is frozen as a target-independent sequence
+implemented exactly once:
+
+```text
+MonomorphizedMonoCatProgram
+    -> evidence erasure
+    -> semantic signature derivation
+    -> CallableMaterialization
+    -> EffectAuditPreparationSession::begin
+    -> sealed empty explicit-declaration snapshot
+    -> EA-2 / EA-3B / EA-3C-or-EA-3D
+    -> EA-3E
+    -> EA-4
+    -> EffectAuditedMonoCatProgram
+    -> STOP
+```
+
+The initial canonical pipeline supports only the existing source-backed empty
+explicit-declaration configuration: begin the current preparation session, add
+no caller-authored records, seal its empty bounds snapshot, and continue through
+the existing consuming routes. It MUST NOT accept arbitrary caller-authored
+proof, bound, origin, disposition, or discharge tables, import a new proof
+source, or invent a contract inside pipeline wiring.
+
+The production API is equivalent to:
+
+```text
+EffectAuditPipeline::run(MonomorphizedMonoCatProgram)
+    -> Result<EffectAuditedCompilation, EffectAuditPipelineError>
+
+EffectAuditedCompilation {
+    effect_audited: EffectAuditedMonoCatProgram,
+}
+```
+
+`EffectAuditPipeline::run` is the one implementation of the sequence.
+`CompilerPipeline::audit_effects` may be a compatibility delegate, but it MUST
+NOT read or retain `CompilationSession` target or optimizer configuration, and
+neither may enter `EffectAuditedCompilation` or any EA-4 identity.
+
+UsageLinearityAudit does not exist. Therefore the exact production cutoff is:
+
+```text
+CompilerPipeline::lower_to_lir(program)
+    -> runs EffectAuditPipeline::run(program)
+    -> returns UsageLinearityAuditUnavailable carrying the completed
+       EffectAuditedCompilation
+    -> publishes no optimization report or LIR
+
+CompilerPipeline::compile_to_backend_legal(program)
+CompilerPipeline::compile_jit(program)
+    -> delegate to the same canonical route
+    -> propagate UsageLinearityAuditUnavailable
+    -> publish no backend artifact
+```
+
+This retained error artifact makes the completed semantic boundary observable
+without pretending the downstream phase exists. These three compatibility
+methods remain as fail-closed shims in EA-4-C; none may return LIR.
+
+`Linker::link_effect_audited` becomes the canonical source entry and consumes
+`link_unclassified` output through `EffectAuditPipeline::run`. Existing
+LIR-producing `Linker::link`, `link_for_target`, and `link_compilation` are
+removed from the production surface in the same transaction. The public
+`layout_translator::translate` compatibility bypass is removed as well.
+
+No production path may publish categorical optimization, target signing,
+representation classification, LIR, backend-legal authority, or JIT before a
+real UsageLinearity transition exists. At that future checkpoint the production
+optimizer accepts only `UsageAuditedMonoCatProgram`; no nominal or pass-through
+typestate may be minted. `CallableMaterializedMonoCatProgram::open_for_optimization`
+is unavailable in non-test builds after EA-4-C, and no production optimizer
+entry accepts the materialized state.
+
+### 11.2 Exact backend regression-harness migration
+
+Rust integration tests cannot rely on private `#[cfg(test)]` library APIs.
+Therefore EA-4-C moves source-to-optimizer/LIR/native cases from
+`tests/lir_golden.rs`, `tests/native_jit.rs`, `tests/storage_legalization.rs`,
+and `tests/characterization.rs` into in-crate `#[cfg(test)]` modules. The
+categorical e-graph example benchmark is moved to an ignored in-crate test
+fixture rather than remaining a shipping example that can bypass semantic
+phases.
+
+Test-only helpers may directly exercise existing optimizer, lowering,
+legalization, and JIT machinery, but they are compiled only under `cfg(test)`,
+cannot be used by integration consumers, and cannot construct
+`EffectAuditedMonoCatProgram`, a nominal UsageAudited typestate, or any other
+production phase artifact. Do not introduce a public feature-gated bypass.
+
+EA-4-C removes or test-gates every materialized-to-optimizer call site,
+including `open_for_optimization`. Backend mechanisms remain tested; only their
+unaudited production reachability is removed.
 
 ## 12. Independent reconstruction and atomicity
 
@@ -541,11 +728,14 @@ input and sealed source authorities:
 ```text
 all explicit and maximal-unknown uses
 all final dispositions
+the exhaustive frozen production-origin producer census
 all origin proofs and unsupported-origin absences
 all operational comparisons
 the combined dependency graph and SCC decomposition
 all components, member ordinals, and references
+component reachability from definition bindings and their direct dependency closure
 all completed definition summaries and behavior identities
+the exact ordered definition-to-component-entry-behavior mapping
 all discharges and inapplicability validations
 the evidence manifest and final program identity
 readiness counts and resource usage
@@ -554,6 +744,11 @@ readiness counts and resource usage
 The validator does not trust stored caches, local indexes, fingerprints,
 candidate pending lists, component assignments, or caller-supplied bytes. It
 compares complete reconstructed records and canonical bytes.
+
+The component comparison accounts bijectively for all source callable/control
+vertices and all completed components. It rejects an orphan control component,
+unreachable staged member, extra/omitted component, and a component not reached
+from a retained definition binding or its direct dependency closure.
 
 The owning `EffectAuditFinalizationSession` stages private values only. A
 failure at any stage drops the session and publishes no proof, identity,
@@ -620,8 +815,9 @@ Ea3eSourceAuthorityMismatch
 UseDispositionMismatch
 MissingUse | ExtraUse | DuplicateUse
 UseDeclarationMismatch | ProtocolCoordinateMismatch
+ProductionOriginReachabilityMismatch
 UnsupportedInEa4V1(origin_kind)
-TrustedPrimitiveOriginMismatch
+TrustedPrimitiveOriginAuthorityUnavailable
 FixtureAuthorityInProduction
 UnsupportedOpenProtocolAdmission
 UnsupportedCompletedContractProfile
@@ -630,8 +826,11 @@ CompletedComponentMismatch
 CompletedComponentCycleOrderMismatch
 CompletedMemberCoordinateCollision
 CompletedReferenceMismatch
+CompletedComponentSchemaMismatch
+OrphanCompletedComponent | OrphanCompletedMember
 UnresolvedEquationRequirement
 CompletedDefinitionSummaryMismatch
+DefinitionBehaviorBindingMismatch
 MayFailureIndexMismatch
 OriginProofMismatch
 AdmissionProofMismatch
@@ -643,6 +842,7 @@ BudgetArithmeticOverflow(resource)
 InjectedFailure(stage)
 IndependentReconstructionMismatch
 PipelineAuthorityBypass
+UsageLinearityAuditUnavailable
 ```
 
 Diagnostics may carry local IDs for explanation. Local IDs never enter stable
@@ -650,7 +850,7 @@ identity bytes.
 
 ## 15. Required crucibles
 
-The implementation must provide at least these 65 executable crucibles.
+The implementation must provide at least these 81 executable crucibles.
 
 ### Source/discharge reconciliation
 
@@ -662,7 +862,9 @@ The implementation must provide at least these 65 executable crucibles.
 
 ### Use dispositions
 
-6. Every applicable complete match gets one final record.
+6. An applicable complete match gets exactly one final record only after a
+   supported origin proof; every current production origin fails atomically
+   with no record.
 7. A candidate obligation gets exactly one final record only after both origin
    and completed-profile validation; every current unsupported profile fails
    atomically with no record.
@@ -676,16 +878,18 @@ The implementation must provide at least these 65 executable crucibles.
 
 ### Conformance and provenance
 
-13. Complete behavior match plus valid origin succeeds.
+13. A private final-record validator accepts complete behavior plus a valid
+    fixture-profile origin proof, but the fixture cannot publish a production
+    record or successor.
 14. Complete behavior match plus invalid origin fails.
 15. Candidate completed behavior satisfying a lawfully representable bound
-    succeeds in an isolated conformance-unit fixture; current production
-    equation-dependent candidates remain unsupported.
+    passes isolated conformance checking only; without independently valid
+    origin proof it cannot produce a discharge.
 16. Candidate completed behavior violating bound fails.
 17. Shallow recursive marker cannot discharge.
 18. Unsupported recursive/control contract profile fails closed.
-19. Open protocol with valid admission proof succeeds under an isolated
-    nonproduction verifier fixture; current production remains unsupported.
+19. Open protocol with valid admission proof passes an isolated nonproduction
+    verifier fixture, but the fixture cannot publish production authority.
 20. Open protocol without admission proof fails.
 21. One known candidate cannot prove an open protocol contract.
 
@@ -709,7 +913,8 @@ The implementation must provide at least these 65 executable crucibles.
 34. Arena and insertion-order perturbation preserve bytes.
 35. Raw local IDs never enter canonical bytes.
 36. Equal digest with unequal bytes fails closed.
-37. Behavior change changes behavior identity.
+37. Behavior or completed-component semantic-schema change changes behavior
+    identity.
 38. Evidence-only change leaves behavior identity unchanged.
 39. Evidence-only change changes evidence-manifest identity.
 40. Definition identity and behavior identity remain distinct.
@@ -717,7 +922,8 @@ The implementation must provide at least these 65 executable crucibles.
 ### Completed summaries
 
 41. Exactly one completed summary exists per definition.
-42. No unresolved equation requirement survives publication.
+42. No unresolved equation requirement, orphan component, orphan member, or
+    unreferenced staged control equation survives publication.
 43. Direct dependency manifest is complete and direct-only.
 44. May-failure index matches refined ordered authority.
 45. Endpoint outcome identity is retained.
@@ -751,11 +957,55 @@ The implementation must provide at least these 65 executable crucibles.
 64. Late failure cleanup succeeds on the same stack.
 65. All EA-3E and predecessor suites remain green.
 
+### Production reachability and origin policy
+
+66. The exact frozen production-origin producer census is independently
+    reconstructed.
+67. Only `DeclaredProtocolContract` has a named reachable frozen production
+    insertion path.
+68. The isolated primitive-fact checker reconstructs EA-1 facts and comparison,
+    but cannot produce origin proof, discharge, evidence entry, or successor.
+    Substituting an unrelated protocol whose contract contains the primitive
+    facts and whose closed candidate conforms is still rejected.
+69. An applicable production `DeclaredProtocolContract` fails with the exact
+    stable unsupported-origin diagnostic.
+70. A program with no applicable explicit claim remains eligible for
+    `EffectAudited` publication after component, readiness, and all other gates.
+
+### Definition-bound identities
+
+71. Swapping completed behavior assignments between two definitions changes or
+    rejects final program identity.
+72. The same behavior-identity multiset under a different definition mapping
+    produces different canonical program bytes.
+73. Two definitions with equal-looking behavior retain two exact
+    definition-entry bindings.
+74. The correct component with the wrong entry ordinal under a definition is
+    rejected.
+75. Evidence-only change preserves every definition-bound behavior identity but
+    changes evidence-manifest and final program identity.
+
+### Exact pipeline cutoff
+
+76. The canonical source route reaches `EffectAuditedMonoCatProgram` before
+    stopping.
+77. Production `lower_to_lir` cannot consume or open
+    `CallableMaterializedMonoCatProgram` directly.
+78. Production backend-legal and JIT routes cannot bypass EffectAudited or
+    UsageLinearity authority.
+79. `open_for_optimization` is unavailable to production callers at the
+    materialized phase.
+80. No nominal UsageAudited typestate can be minted.
+81. The in-crate nonproduction backend test harness cannot construct a
+    production phase artifact or be enabled as a public feature bypass.
+
 ## 16. Bounded implementation sequence
 
 ### EA-4-A — provenance and disposition authority
 
 - implement the exhaustive source-backed origin registry;
+- reconstruct exact frozen producer reachability separately from verifier and
+  profile support;
 - reconstruct final use/maximal-unknown/unused inventories;
 - publish the supported/unsupported matrix as executable policy;
 - add origin, disposition, and proof-source crucibles;
@@ -783,12 +1033,29 @@ The implementation must provide at least these 65 executable crucibles.
 Only EA-4-C may publish `EffectAuditedMonoCatProgram`. Stop each slice for
 bounded adversarial review.
 
+EA-4-A and EA-4-B are private transaction stages, not production typestates.
+They MUST NOT publish `Ea4aReady*`, `Ea4bReady*`, raw component bundles, or any
+artifact consumable by another compiler phase. Test inspection is through
+borrowed fixture-only views that cannot be sealed or moved into C.
+
+Origin policy, completed behavior, and final publication remain separate
+authorities. EA-4-A may detect an unsupported claim, but EA-4-B component
+closure must remain independently executable and testable over the same exact
+EA-3E source. It MUST NOT assume every caller has a dischargeable claim or
+derive component membership from origin success. EA-4-C alone combines the
+results and refuses publication when A retained any unsupported applicable use.
+
 ## 17. Explicit exclusions and stop conditions
 
 EA-4 does not add a new bound profile, proof producer, imported checker,
 MasterGraph bridge, open-admission policy, UsageLinearity implementation,
 optimizer change, representation decision, ownership plan, LIR/runtime/backend
 behavior, Print/Panic/Never restoration, or dynamic-dictionary lifecycle.
+
+EA-4-C's removal/test-gating of unaudited production entry points changes
+reachability only; it does not alter optimizer, LIR, legalization, or JIT
+semantics. Regression harness migration preserves those mechanisms under an
+explicitly nonproduction boundary.
 
 Stop an implementation slice rather than weakening the contract when:
 
