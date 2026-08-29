@@ -243,4 +243,3 @@ STOP — identify a contradiction that invalidates the frozen EA-4 contract
 
 Do not reopen EA-4-B completed-component design or EA-4-C publication design
 unless this implementation exposes concrete contradictory source evidence.
-
