@@ -13,9 +13,7 @@ use crate::compiler::effect_preparation::{
     OperationalBoundClaimOriginKind, OperationalBoundProfileV1,
     SealedEa1LocalOperationalSemanticsAuthority,
 };
-use crate::compiler::effect_resolution::{
-    InvocationRegionIdentity, ResolvedInvocationTarget, ResolvedOperationalExprNode,
-};
+use crate::compiler::effect_resolution::{ResolvedInvocationTarget, ResolvedOperationalExprNode};
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::primitive::PrimitiveId;
 
@@ -211,6 +209,7 @@ struct Ea4StagedPolicyOutcome {
     declaration: ExplicitBoundDeclarationId,
     claim_shape: V1ClaimShape,
     outcome: Ea4PolicyOutcomeKind,
+    canonical_use_bytes: Box<[u8]>,
     canonical_bytes: Box<[u8]>,
 }
 
@@ -829,25 +828,36 @@ fn reconstruct_maximal_unknown(
 ) -> Result<Box<[MaximalUnknownObservation]>, Ea4aError> {
     let propagation = &ea3e.propagation;
     let topology = retained_materialized(&propagation.base.source).callable_topology();
+    let execution_authority = classify_invocation_execution_authority(propagation)
+        .map_err(|_| Ea4aError::DispositionInventoryMismatch)?;
     let mut records = Vec::new();
-    for relation in propagation.topology.invocations.iter() {
+    for (relation, authority) in propagation
+        .topology
+        .invocations
+        .iter()
+        .zip(execution_authority.iter().copied())
+    {
         if relation.target != InvocationTargetRelation::MaximalUnknown {
+            continue;
+        }
+        if matches!(
+            authority,
+            InvocationExecutionAuthority::DetachedCoverageOnly
+                | InvocationExecutionAuthority::ControlOwnedTraversal
+        ) {
             continue;
         }
         let (expression, _) = expression_anchor(propagation, relation.expression)
             .map_err(|_| Ea4aError::DispositionInventoryMismatch)?;
         let node = snapshot_expression(&propagation.base.source_binding.snapshot, expression)
             .map_err(|_| Ea4aError::DispositionInventoryMismatch)?;
-        let (invocation, local_protocol) = match node {
+        let local_protocol = match node {
             ResolvedOperationalExprNode::Invocation {
-                invocation,
                 target: ResolvedInvocationTarget::UnknownOpenProtocol(protocol),
-            } => (invocation, *protocol),
+                ..
+            } => *protocol,
             _ => return Err(Ea4aError::DispositionInventoryMismatch),
         };
-        if maximal_control_owns_invocation(propagation, invocation) {
-            continue;
-        }
         let canonical = topology
             .canonical_protocol_identity(local_protocol)
             .cloned()
@@ -903,22 +913,15 @@ fn reconstruct_maximal_unknown(
     Ok(records.into_boxed_slice())
 }
 
-fn maximal_control_owns_invocation(
-    propagation: &EndpointPropagationTransaction,
-    invocation: &InvocationRegionIdentity,
-) -> bool {
-    propagation
-        .base
-        .source_binding
-        .snapshot
-        .control_dependencies
-        .iter()
-        .any(|manifest| {
-            matches!(manifest, CurrentControlManifest::Traversal(traversal)
-            if traversal.disposition == CurrentTraversalDisposition::MaximalUnknown
-                && traversal.context.occurrence.owner_definition == invocation.caller_definition
-                && traversal.context.occurrence.structural_path == invocation.call_occurrence_path)
-        })
+fn validate_disposition_inventory(
+    ea3e: &Ea3eReadyOperationalProgram,
+    stored: &Ea4DispositionInventory,
+    meter: &mut Ea4aMeter,
+) -> Result<(), Ea4aError> {
+    if reconstruct_disposition_inventory(ea3e, meter)? != *stored {
+        return Err(Ea4aError::DispositionInventoryMismatch);
+    }
+    Ok(())
 }
 
 fn maximal_observation(
@@ -1016,13 +1019,18 @@ fn reconstruct_policy_outcomes(
     let mut saw_closed = false;
     let mut saw_open = false;
     let mut saw_inapplicable = false;
-    for disposition in inventory.dispositions.iter() {
-        let use_record = ea3e
-            .bound_uses
-            .records
-            .get(disposition.use_id.0 as usize)
-            .filter(|record| record.id == disposition.use_id)
-            .ok_or(Ea4aError::PolicyOutcomeMismatch)?;
+    for (use_record, disposition) in ea3e
+        .bound_uses
+        .records
+        .iter()
+        .zip(inventory.dispositions.iter())
+    {
+        if disposition.use_id != use_record.id
+            || disposition.declaration != use_record.declaration
+            || disposition.canonical_use_bytes != use_record.canonical_bytes
+        {
+            return Err(Ea4aError::PolicyOutcomeMismatch);
+        }
         let declaration = ea3e
             .bound_declarations
             .records
@@ -1125,18 +1133,24 @@ fn reconstruct_policy_outcomes(
             declaration: declaration.id,
             claim_shape: claim.shape,
             outcome,
+            canonical_use_bytes: use_record.canonical_bytes.clone(),
             canonical_bytes: bytes.into_boxed_slice(),
         });
     }
-    if records
-        .windows(2)
-        .any(|pair| pair[0].canonical_bytes >= pair[1].canonical_bytes)
-    {
-        return Err(Ea4aError::PolicyOutcomeMismatch);
-    }
+    validate_staged_policy_order(&records)?;
     Ok(Ea4PolicyOutcomeTable {
         records: records.into_boxed_slice(),
     })
+}
+
+fn validate_staged_policy_order(records: &[Ea4StagedPolicyOutcome]) -> Result<(), Ea4aError> {
+    if records
+        .windows(2)
+        .any(|pair| pair[0].canonical_use_bytes >= pair[1].canonical_use_bytes)
+    {
+        return Err(Ea4aError::PolicyOutcomeMismatch);
+    }
+    Ok(())
 }
 
 fn exactly_one_pending(

@@ -77,6 +77,33 @@ fn ea3e_two_declarations_two_uses() -> Ea3eReadyOperationalProgram {
     .unwrap()
 }
 
+fn ea3e_maximal_unknown_invocation() -> Ea3eReadyOperationalProgram {
+    let (source, _) = recursive_tests::materialized_ea3d_open_invocation_program();
+    let outcome =
+        EffectAuditPreparationSession::begin(source, EffectAuditPreparationBudgets::default())
+            .unwrap()
+            .resolve()
+            .unwrap();
+    super::super::resolve_ea3e(
+        crate::compiler::effect_resolution::resolve_ea3d_outcome(outcome).unwrap(),
+    )
+    .unwrap()
+}
+
+fn ea3e_two_maximal_unknown_invocations() -> Ea3eReadyOperationalProgram {
+    let (source, _, _) =
+        recursive_tests::materialized_ea3d_equal_canonical_protocol_use_program(true);
+    let outcome =
+        EffectAuditPreparationSession::begin(source, EffectAuditPreparationBudgets::default())
+            .unwrap()
+            .resolve()
+            .unwrap();
+    super::super::resolve_ea3e(
+        crate::compiler::effect_resolution::resolve_ea3d_outcome(outcome).unwrap(),
+    )
+    .unwrap()
+}
+
 fn component_insensitive(totality: Totality) -> OperationalSummary {
     OperationalSummary {
         effects: SemanticEffectExpr::UnknownOrdered,
@@ -94,6 +121,32 @@ fn session(ea3e: Ea3eReadyOperationalProgram) -> EffectAuditFinalizationSession 
 
 fn registry() -> Ea4OriginPolicyRegistry {
     reconstruct_origin_registry(&mut Ea4aMeter::new(Ea4aBudgets::default())).unwrap()
+}
+
+fn policy_record(
+    ordinal: u32,
+    canonical_use_bytes: Vec<u8>,
+    canonical_bytes: Vec<u8>,
+) -> Ea4StagedPolicyOutcome {
+    Ea4StagedPolicyOutcome {
+        use_id: ExplicitBoundUseId(ordinal),
+        declaration: ExplicitBoundDeclarationId(ordinal),
+        claim_shape: V1ClaimShape::ExactOrPartiallyExactV1Claim,
+        outcome: Ea4PolicyOutcomeKind::UnsupportedOrigin {
+            origin: OperationalBoundClaimOriginKind::DeclaredProtocolContract,
+            completed_profile_check_required: false,
+            pending_core_bytes: None,
+        },
+        canonical_use_bytes: canonical_use_bytes.into_boxed_slice(),
+        canonical_bytes: canonical_bytes.into_boxed_slice(),
+    }
+}
+
+fn little_endian_length_frame(payload: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(8 + payload.len());
+    bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    bytes.extend_from_slice(payload);
+    bytes
 }
 
 fn assert_preimage(
@@ -571,7 +624,7 @@ fn ea4_a_034_canonical_use_order_is_reconstruction_order_independent() {
         left.staged_policy_outcomes
             .records
             .windows(2)
-            .all(|pair| pair[0].canonical_bytes < pair[1].canonical_bytes)
+            .all(|pair| pair[0].canonical_use_bytes < pair[1].canonical_use_bytes)
     );
 }
 
@@ -968,5 +1021,264 @@ fn ea4_a_055_ea3e_predecessor_authority_remains_accepted() {
         ea3e_unused(),
     ] {
         validate_ea3e(&ready).unwrap();
+    }
+}
+
+#[test]
+fn ea4_a_056_structural_maximal_unknown_suppresses_detached_coverage_root() {
+    let ready = ea3e_maximal_unknown_invocation();
+    let authority = classify_invocation_execution_authority(&ready.propagation).unwrap();
+    let maximal = ready
+        .propagation
+        .topology
+        .invocations
+        .iter()
+        .zip(authority.iter().copied())
+        .filter(|(relation, _)| relation.target == InvocationTargetRelation::MaximalUnknown)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        maximal
+            .iter()
+            .filter(|(_, authority)| {
+                *authority == InvocationExecutionAuthority::StructuralExecutable
+            })
+            .count(),
+        1
+    );
+    assert_eq!(
+        maximal
+            .iter()
+            .filter(|(_, authority)| {
+                *authority == InvocationExecutionAuthority::DetachedCoverageOnly
+            })
+            .count(),
+        1
+    );
+    let structural = maximal
+        .iter()
+        .find(|(_, authority)| *authority == InvocationExecutionAuthority::StructuralExecutable)
+        .unwrap()
+        .0;
+    let expected = ready.propagation.topology.coordinates[structural.invocation.index()]
+        .stable
+        .clone();
+    let prepared = session(ready);
+    assert_eq!(prepared.disposition_inventory.maximal_unknown.len(), 1);
+    assert_eq!(
+        prepared.disposition_inventory.maximal_unknown[0].stable_coordinate,
+        expected
+    );
+}
+
+#[test]
+fn ea4_a_057_detached_only_maximal_unknown_is_executable_fallback() {
+    let mut ready = ea3e_maximal_unknown_invocation();
+    let authority = classify_invocation_execution_authority(&ready.propagation).unwrap();
+    let detached = ready
+        .propagation
+        .topology
+        .invocations
+        .iter()
+        .zip(authority.iter().copied())
+        .find(|(relation, authority)| {
+            relation.target == InvocationTargetRelation::MaximalUnknown
+                && *authority == InvocationExecutionAuthority::DetachedCoverageOnly
+        })
+        .unwrap()
+        .0
+        .clone();
+    let expected = ready.propagation.topology.coordinates[detached.invocation.index()]
+        .stable
+        .clone();
+    ready.propagation.topology.invocations = vec![detached].into_boxed_slice();
+    assert_eq!(
+        classify_invocation_execution_authority(&ready.propagation).unwrap()[0],
+        InvocationExecutionAuthority::DetachedExecutableFallback
+    );
+    let records =
+        reconstruct_maximal_unknown(&ready, &mut Ea4aMeter::new(Ea4aBudgets::default())).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].stable_coordinate, expected);
+}
+
+#[test]
+fn ea4_a_058_control_owned_maximal_unknown_has_one_control_observation() {
+    let ready = ea3e_open(false);
+    let authority = classify_invocation_execution_authority(&ready.propagation).unwrap();
+    let control_count = ready
+        .propagation
+        .base
+        .source_binding
+        .snapshot
+        .control_dependencies
+        .iter()
+        .filter(|manifest| {
+            matches!(manifest, CurrentControlManifest::Traversal(traversal)
+                if traversal.disposition == CurrentTraversalDisposition::MaximalUnknown)
+        })
+        .count();
+    assert_eq!(control_count, 1);
+    let ordinary_executable_count = ready
+        .propagation
+        .topology
+        .invocations
+        .iter()
+        .zip(authority.iter().copied())
+        .filter(|(relation, authority)| {
+            relation.target == InvocationTargetRelation::MaximalUnknown
+                && matches!(
+                    authority,
+                    InvocationExecutionAuthority::StructuralExecutable
+                        | InvocationExecutionAuthority::DetachedExecutableFallback
+                )
+        })
+        .count();
+    assert_eq!(ordinary_executable_count, 0);
+    let traversal = ready
+        .propagation
+        .base
+        .source_binding
+        .snapshot
+        .control_dependencies
+        .iter()
+        .find_map(|manifest| match manifest {
+            CurrentControlManifest::Traversal(traversal)
+                if traversal.disposition == CurrentTraversalDisposition::MaximalUnknown =>
+            {
+                Some(traversal)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let coordinate =
+        control_equation_coordinate(&ready.propagation, traversal.context.equation).unwrap();
+    let expected = ready.propagation.topology.coordinates[coordinate.index()]
+        .stable
+        .clone();
+    let prepared = session(ready);
+    assert_eq!(prepared.disposition_inventory.maximal_unknown.len(), 1);
+    assert_eq!(
+        prepared.disposition_inventory.maximal_unknown[0].stable_coordinate,
+        expected
+    );
+}
+
+#[test]
+fn ea4_a_059_detached_coordinate_substitution_fails_inventory_reconstruction() {
+    let ready = ea3e_maximal_unknown_invocation();
+    let authority = classify_invocation_execution_authority(&ready.propagation).unwrap();
+    let detached = ready
+        .propagation
+        .topology
+        .invocations
+        .iter()
+        .zip(authority.iter().copied())
+        .find(|(relation, authority)| {
+            relation.target == InvocationTargetRelation::MaximalUnknown
+                && *authority == InvocationExecutionAuthority::DetachedCoverageOnly
+        })
+        .unwrap()
+        .0;
+    let detached_coordinate = ready.propagation.topology.coordinates[detached.invocation.index()]
+        .stable
+        .clone();
+    let mut prepared = session(ready);
+    prepared.disposition_inventory.maximal_unknown[0].stable_coordinate = detached_coordinate;
+    assert_eq!(
+        validate_disposition_inventory(
+            &prepared.ea3e,
+            &prepared.disposition_inventory,
+            &mut Ea4aMeter::new(Ea4aBudgets::default()),
+        ),
+        Err(Ea4aError::DispositionInventoryMismatch)
+    );
+}
+
+#[test]
+fn ea4_a_060_two_structural_maximal_unknown_occurrences_remain_distinct() {
+    let prepared = session(ea3e_two_maximal_unknown_invocations());
+    assert_eq!(prepared.disposition_inventory.maximal_unknown.len(), 2);
+    assert_ne!(
+        prepared.disposition_inventory.maximal_unknown[0].stable_coordinate,
+        prepared.disposition_inventory.maximal_unknown[1].stable_coordinate
+    );
+}
+
+#[test]
+fn ea4_a_061_policy_record_lengths_do_not_override_canonical_use_order() {
+    let first_use = vec![0x10, 0x10];
+    let second_use = vec![0x20];
+    let records = [
+        policy_record(0, first_use.clone(), little_endian_length_frame(&first_use)),
+        policy_record(
+            1,
+            second_use.clone(),
+            little_endian_length_frame(&second_use),
+        ),
+    ];
+    assert!(records[0].canonical_use_bytes < records[1].canonical_use_bytes);
+    assert!(records[0].canonical_bytes > records[1].canonical_bytes);
+    validate_staged_policy_order(&records).unwrap();
+}
+
+#[test]
+fn ea4_a_062_ordinary_and_traversal_key_lengths_retain_use_order() {
+    let ordinary_use = vec![0x11, 0x00];
+    let mut traversal_use = vec![0x12];
+    traversal_use.extend(std::iter::repeat_n(0x7f, 64));
+    let records = [
+        policy_record(0, ordinary_use, vec![0xff]),
+        policy_record(1, traversal_use, vec![0x00]),
+    ];
+    validate_staged_policy_order(&records).unwrap();
+    assert_eq!(records[0].use_id, ExplicitBoundUseId(0));
+}
+
+#[test]
+fn ea4_a_063_little_endian_255_to_256_length_boundary_is_not_a_sort_key() {
+    let first_use = vec![0x42; 255];
+    let second_use = vec![0x42; 256];
+    let records = [
+        policy_record(0, first_use.clone(), little_endian_length_frame(&first_use)),
+        policy_record(
+            1,
+            second_use.clone(),
+            little_endian_length_frame(&second_use),
+        ),
+    ];
+    assert!(records[0].canonical_use_bytes < records[1].canonical_use_bytes);
+    assert!(records[0].canonical_bytes > records[1].canonical_bytes);
+    validate_staged_policy_order(&records).unwrap();
+}
+
+#[test]
+fn ea4_a_064_reversed_canonical_use_order_fails_even_if_policy_bytes_increase() {
+    let records = [
+        policy_record(1, vec![0x20], vec![0x01]),
+        policy_record(0, vec![0x10], vec![0x02]),
+    ];
+    assert!(records[0].canonical_bytes < records[1].canonical_bytes);
+    assert_eq!(
+        validate_staged_policy_order(&records),
+        Err(Ea4aError::PolicyOutcomeMismatch)
+    );
+}
+
+#[test]
+fn ea4_a_065_first_policy_use_is_stable_under_order_perturbation() {
+    let baseline = session(ea3e_two_declarations_two_uses())
+        .staged_policy_outcomes
+        .records
+        .to_vec();
+    let expected_first = baseline[0].canonical_use_bytes.clone();
+    for order in [[0usize, 1usize], [1, 0]] {
+        let mut by_use = BTreeMap::new();
+        for index in order {
+            let record = baseline[index].clone();
+            by_use.insert(record.canonical_use_bytes.clone(), record);
+        }
+        let records = by_use.into_values().collect::<Vec<_>>();
+        validate_staged_policy_order(&records).unwrap();
+        assert_eq!(records[0].canonical_use_bytes, expected_first);
     }
 }

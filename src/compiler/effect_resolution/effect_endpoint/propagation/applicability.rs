@@ -14,6 +14,7 @@ use crate::compiler::effect_preparation::{
     OperationalBoundProfileV1, SealedTopologyBoundOperationalContracts,
     TopologyBoundOperationalBoundId, TopologyBoundProtocolRef,
 };
+use crate::compiler::effect_resolution::InvocationRegionIdentity;
 use crate::pcg::callable_topology::CallableEdge;
 use crate::pcg::ids::{CallableEntrySignatureId, DefId};
 
@@ -719,21 +720,17 @@ fn reconstruct_uses(
     meter: &mut ApplicabilityMeter,
 ) -> Result<ExplicitBoundUseSet, EndpointApplicabilityError> {
     let mut pending = Vec::new();
-    let mut structurally_reached_expressions = BTreeSet::new();
-    for relation in propagation.topology.invocations.iter() {
-        let (expression, access_path) = expression_anchor(propagation, relation.expression)?;
-        if !is_detached_invocation_root(access_path)? {
-            structurally_reached_expressions.insert(expression);
-        }
-    }
-    for relation in propagation.topology.invocations.iter() {
+    let execution_authority = classify_invocation_execution_authority(propagation)?;
+    for (relation, authority) in propagation
+        .topology
+        .invocations
+        .iter()
+        .zip(execution_authority.iter().copied())
+    {
         meter.charge(ApplicabilityResource::UseEnumerationWork, 1)?;
-        let (expression, access_path) = expression_anchor(propagation, relation.expression)?;
+        let (expression, _) = expression_anchor(propagation, relation.expression)?;
         let node = snapshot_expression(&propagation.base.source_binding.snapshot, expression)?;
-        if is_detached_invocation_root(access_path)?
-            && structurally_reached_expressions.contains(&expression)
-            && !relation_is_control_owned_traversal(propagation, node)?
-        {
+        if authority == InvocationExecutionAuthority::DetachedCoverageOnly {
             continue;
         }
         match node {
@@ -883,6 +880,42 @@ fn reconstruct_uses(
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InvocationExecutionAuthority {
+    StructuralExecutable,
+    DetachedExecutableFallback,
+    DetachedCoverageOnly,
+    ControlOwnedTraversal,
+}
+
+fn classify_invocation_execution_authority(
+    propagation: &EndpointPropagationTransaction,
+) -> Result<Box<[InvocationExecutionAuthority]>, EndpointApplicabilityError> {
+    let mut structurally_reached_expressions = BTreeSet::new();
+    for relation in propagation.topology.invocations.iter() {
+        let (expression, access_path) = expression_anchor(propagation, relation.expression)?;
+        if !is_detached_invocation_root(access_path)? {
+            structurally_reached_expressions.insert(expression);
+        }
+    }
+
+    let mut authority = Vec::with_capacity(propagation.topology.invocations.len());
+    for relation in propagation.topology.invocations.iter() {
+        let (expression, access_path) = expression_anchor(propagation, relation.expression)?;
+        let node = snapshot_expression(&propagation.base.source_binding.snapshot, expression)?;
+        authority.push(if relation_is_control_owned_traversal(propagation, node)? {
+            InvocationExecutionAuthority::ControlOwnedTraversal
+        } else if !is_detached_invocation_root(access_path)? {
+            InvocationExecutionAuthority::StructuralExecutable
+        } else if structurally_reached_expressions.contains(&expression) {
+            InvocationExecutionAuthority::DetachedCoverageOnly
+        } else {
+            InvocationExecutionAuthority::DetachedExecutableFallback
+        });
+    }
+    Ok(authority.into_boxed_slice())
+}
+
 fn is_detached_invocation_root(path: &[u8]) -> Result<bool, EndpointApplicabilityError> {
     let mut prefix = Vec::new();
     put_c_bytes(&mut prefix, EXPRESSION_ACCESS_DOMAIN)?;
@@ -916,9 +949,33 @@ fn relation_is_control_owned_traversal(
             )?
             .definition,
         ),
+        super::super::super::ResolvedOperationalExprNode::Invocation {
+            invocation,
+            target: super::super::super::ResolvedInvocationTarget::UnknownOpenProtocol(_),
+        } => return Ok(maximal_control_owns_invocation(propagation, invocation)),
         _ => return Ok(false),
     };
     Ok(matching_traversal(propagation, invocation, candidate)?.is_some())
+}
+
+fn maximal_control_owns_invocation(
+    propagation: &EndpointPropagationTransaction,
+    invocation: &InvocationRegionIdentity,
+) -> bool {
+    propagation
+        .base
+        .source_binding
+        .snapshot
+        .control_dependencies
+        .iter()
+        .any(|manifest| {
+            matches!(manifest, CurrentControlManifest::Traversal(traversal)
+                if traversal.disposition == CurrentTraversalDisposition::MaximalUnknown
+                    && traversal.context.occurrence.owner_definition
+                        == invocation.caller_definition
+                    && traversal.context.occurrence.structural_path
+                        == invocation.call_occurrence_path)
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
