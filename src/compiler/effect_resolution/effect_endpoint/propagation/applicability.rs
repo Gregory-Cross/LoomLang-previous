@@ -17,6 +17,9 @@ use crate::compiler::effect_preparation::{
 use crate::pcg::callable_topology::CallableEdge;
 use crate::pcg::ids::{CallableEntrySignatureId, DefId};
 
+#[allow(dead_code)]
+mod finalization;
+
 const DECLARATION_DOMAIN: &[u8] = b"loom.effect-audit.ea3e-c.explicit-bound-declaration";
 const USE_DOMAIN: &[u8] = b"loom.effect-audit.ea3e-c.explicit-bound-use";
 const PENDING_DOMAIN: &[u8] = b"loom.effect-audit.ea3e-c.pending-semantic-core";
@@ -2041,14 +2044,16 @@ mod tests {
     use crate::compiler::effect_audit::OperationalSummary;
     use crate::pcg::primitive::PrimitiveId;
 
-    fn identity_ready() -> super::super::super::super::Ea3dReadyOperationalProgram {
+    pub(super) fn identity_ready() -> super::super::super::super::Ea3dReadyOperationalProgram {
         super::super::super::super::recursive_tests::resolve_ea3d_fixture(
             super::super::super::super::recursive_tests::materialized_ea3d_identity_program(),
         )
         .unwrap()
     }
 
-    fn open_ready(explicit: bool) -> super::super::super::super::Ea3dReadyOperationalProgram {
+    pub(super) fn open_ready(
+        explicit: bool,
+    ) -> super::super::super::super::Ea3dReadyOperationalProgram {
         let (source, protocol, _) =
             super::super::super::super::recursive_tests::materialized_ea3d_open_traversal_program(
                 PrimitiveId::VectorMap,
@@ -2062,7 +2067,7 @@ mod tests {
         super::super::super::super::resolve_ea3d_outcome(outcome).unwrap()
     }
 
-    fn known_ready() -> super::super::super::super::Ea3dReadyOperationalProgram {
+    pub(super) fn known_ready() -> super::super::super::super::Ea3dReadyOperationalProgram {
         let (source, protocol) = super::super::super::super::recursive_tests::
             materialized_ea3d_recursive_traversal_candidate_program();
         let bound = OperationalSummary::total_and_observation_free();
@@ -2074,7 +2079,8 @@ mod tests {
         super::super::super::super::resolve_ea3d_outcome(outcome).unwrap()
     }
 
-    fn open_invocation_ready() -> super::super::super::super::Ea3dReadyOperationalProgram {
+    pub(super) fn open_invocation_ready() -> super::super::super::super::Ea3dReadyOperationalProgram
+    {
         let (source, protocol) =
             super::super::super::super::recursive_tests::materialized_ea3d_open_invocation_program(
             );
@@ -2087,7 +2093,8 @@ mod tests {
         super::super::super::super::resolve_ea3d_outcome(outcome).unwrap()
     }
 
-    fn closed_invocation_ready() -> super::super::super::super::Ea3dReadyOperationalProgram {
+    pub(super) fn closed_invocation_ready()
+    -> super::super::super::super::Ea3dReadyOperationalProgram {
         let (source, protocol) = super::super::super::super::recursive_tests::
             materialized_ea3d_closed_invocation_candidate_program();
         let bound = OperationalSummary::total_and_observation_free();
@@ -2099,7 +2106,7 @@ mod tests {
         super::super::super::super::resolve_ea3d_outcome(outcome).unwrap()
     }
 
-    fn complete_ready(
+    pub(super) fn complete_ready(
         callback_primitive: Option<PrimitiveId>,
     ) -> super::super::super::super::Ea3dReadyOperationalProgram {
         let source = super::super::super::super::recursive_tests::
@@ -2142,7 +2149,7 @@ mod tests {
         production_transaction(super::super::super::super::resolve_ea3d_outcome(outcome).unwrap())
     }
 
-    fn inapplicable_fixture_transaction() -> EndpointPropagationTransaction {
+    pub(super) fn inapplicable_fixture_transaction() -> EndpointPropagationTransaction {
         EndpointPropagationTransaction::fixture(
             open_ready(true),
             PropagationBudgets::default(),

@@ -1974,7 +1974,7 @@ impl TopologyBoundOperationalBoundsBuilder<'_> {
         )
     }
 
-    pub(crate) fn insert(
+    fn insert(
         &mut self,
         local: CallableEntrySignatureId,
         supplied_canonical: &CanonicalCallableProtocolIdentity,
@@ -2169,6 +2169,10 @@ impl SealedEa1LocalOperationalSemanticsAuthority {
         &self.primitive_registry
     }
 
+    pub(crate) fn primitive_registry_canonical_bytes(&self) -> &[u8] {
+        &self.primitive_registry.canonical_bytes
+    }
+
     pub(crate) fn node_profile(&self) -> &LocalNodeSemanticsProfileIdentity {
         &self.node_profile
     }
@@ -2294,6 +2298,10 @@ impl TopologyBoundOperationalBoundRecord {
 }
 
 impl OperationalBoundClaimOrigin {
+    pub(crate) fn kind(&self) -> OperationalBoundClaimOriginKind {
+        self.kind
+    }
+
     pub(crate) fn canonical_bytes(&self) -> &[u8] {
         &self.canonical_bytes
     }
@@ -2329,6 +2337,10 @@ impl SealedTopologyBoundOperationalContracts {
 
     pub(crate) fn claim_origin_schema_bytes(&self) -> &[u8] {
         &self.origin_schema.canonical_bytes
+    }
+
+    pub(crate) fn ea1(&self) -> &SealedEa1LocalOperationalSemanticsAuthority {
+        &self.ea1
     }
 
     pub(crate) fn record(
