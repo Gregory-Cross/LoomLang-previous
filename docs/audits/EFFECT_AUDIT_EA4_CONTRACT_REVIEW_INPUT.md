@@ -1,10 +1,10 @@
-# EA-4-C1 Corrected Contract Adversarial Review Input
+# EA-4-C2 Corrected Contract Adversarial Review Input
 
 Review target: `docs/compiler/EFFECT_AUDIT_EA4_FINALIZATION.md`
 
 Frozen source: `loom-v0.3.2-ea3e` / `7d69eea54301f43cd7b71f96f12397ec9f5011c9`
 
-Contract parent: `903c0c940d85456cff7bb307a91b783341efbab7`
+Contract parent: `5f4214d26b787dfe219380704e29d65976db2619`
 
 Checkpoint type: bounded contract/design correction only; no production Rust
 changed and EA-4-A has not begun
@@ -54,6 +54,16 @@ ordinary ancestor: 7d69eea54301f43cd7b71f96f12397ec9f5011c9
 worktree: clean
 remote state: ahead 1, behind 0
 starting commit whitespace checks: passed
+```
+
+The bounded EA-4-C2 entry gate established:
+
+```text
+starting HEAD: 5f4214d26b787dfe219380704e29d65976db2619
+ordinary ancestor: 7d69eea54301f43cd7b71f96f12397ec9f5011c9
+worktree: clean
+remote state: ahead 2, behind 0
+core.autocrlf: false
 ```
 
 The top frozen commits are:
@@ -152,6 +162,13 @@ Repository search finds named production callers only for
 `insert_declared_contract`; the other origin values occur in tests or in the
 exhaustive encoding match.
 
+EA-4-C2 classifies this as a frozen-source producer census, not proof authority.
+EA-4-A must exhaustively check non-test insertion callers and fail on census
+drift. The preferred final surface makes the generic insertion helper
+module-private or fixture-only; otherwise an architecture guard must prove that
+no new non-test origin path exists. A new caller cannot silently make an origin
+supported.
+
 ### 3.4 Production-verifiable primitive authority
 
 `src/compiler/effect_preparation.rs:484-511`
@@ -179,7 +196,7 @@ fn reconstruct_from(entries: &[PrimitiveId]) -> Result<Self, EffectPreparationEr
 This is real local primitive-fact authority. It is neither open-protocol
 admission nor origin proof. The frozen origin record lacks a sealed relation
 from primitive and registry identity to the exact declaration and callable
-protocol. EA-4-C1 therefore permits an isolated fact checker but forbids it from
+protocol. EA-4-C2 therefore permits an isolated fact checker but forbids it from
 producing origin proof, discharge, or a production successor.
 
 ### 3.5 Import validation preserves content, not external truth
@@ -225,9 +242,11 @@ pub(crate) fn accepts(
 }
 ```
 
-The bound grammar has no component or equation-entry reference. This is why the
-contract rejects recursive/control explicit discharge under V1 while still
-allowing finite completed behavior identity.
+The bound grammar has no component or equation-entry reference. This prevents a
+component-sensitive recursive/control V1 claim. It does not prevent an existing
+claim whose three ordered dimensions are all `UnknownOrdered`; that private
+component-insensitive classification still checks `Totality` independently and
+still requires origin proof before any discharge.
 
 The current iterative canonical summary encoding is visible at
 `effect_preparation.rs:2542-2599`:
@@ -593,7 +612,7 @@ substitutes.
 | --- | --- | --- | --- | --- |
 | `DeclaredProtocolContract` | Reachable through the only named non-test insertion API | Unsupported: declaration binding is provenance, not proof | Irrelevant after origin failure | Applicable use fails `UnsupportedInEa4V1` |
 | `VerifiedCertificate` | Unreachable; encoding/tests only | Unsupported | Irrelevant | No production discharge |
-| `TrustedPrimitiveContract(PrimitiveId)` | Unreachable; encoding/tests only | Unsupported: primitive facts do not prove primitive-to-protocol/declaration origin | Fact comparison is meaningful only for closed `ExactAcyclic` behavior | No origin proof, discharge, or successor |
+| `TrustedPrimitiveContract(PrimitiveId)` | Unreachable; encoding/tests only | Unsupported: primitive facts do not prove primitive-to-protocol/declaration origin | Isolated profile comparison may be meaningful where the corrected V1 matrix permits it, but never repairs provenance | No origin proof, discharge, or successor |
 | `ImportedVerifiedContract` | Unreachable as a new producer; import preserves an existing tag | Unsupported | Irrelevant | No production discharge |
 | `ExplicitAdmission` | Unreachable; encoding/tests only | Unsupported | Open admission unsupported | No production discharge |
 
@@ -629,20 +648,110 @@ ProvenInapplicable
 It separately inventories maximal-unknown sites and unused declarations. They
 create no synthetic discharge.
 
-The V1 comparison matrix is deliberately asymmetric:
+The exact cardinality model is not a declaration/use bijection:
+
+```text
+D = ExplicitBoundDeclarationSet
+U = ExplicitBoundUseSet
+
+use_to_declaration:
+    U -> D
+    total and single-valued
+    not necessarily injective or surjective
+
+declaration_to_uses(d):
+    finite preimage of d
+    zero-to-many
+
+unused_declarations:
+    D \ image(use_to_declaration)
+```
+
+One declaration may govern several occurrence-sensitive uses. In a successfully
+published artifact, each use partition has a one-to-one correspondence with its
+matching final record family:
+
+```text
+ApplicableCompleteMatched
+    <-> CompleteMatchDischarge
+ApplicableKnownCandidateConformance
+    <-> CandidateConformanceDischarge
+ApplicableOpenProtocolProvenance
+    <-> OpenProtocolAdmissionDischarge
+ProvenInapplicable
+    <-> InapplicableUseValidation
+```
+
+An unsupported use aborts finalization and publishes no artifact or partial
+record. Every zero-use declaration gets one unused record; every used
+declaration gets none. `MaximalUnknownObservation` is outside
+`ExplicitBoundUse` and creates no declaration, proof, or discharge.
+
+`ComponentInsensitiveV1Claim` is a private classification of an existing V1
+claim, not new syntax:
+
+```text
+effects          = UnknownOrdered
+ordered_failures = UnknownOrdered
+resources        = UnknownOrdered
+totality         = any ordinary V1 totality bound
+```
+
+The corrected V1 comparison matrix is deliberately asymmetric:
 
 | Completed behavior | V1 explicit comparison |
 | --- | --- |
-| Exact acyclic summary | Supported |
-| Recursive callable entry | Unsupported profile |
-| Control-dependent entry | Unsupported profile |
-| Combined callable/control component | Unsupported profile |
-| Conservative unknown with explicit claim | Unsupported profile |
+| Exact acyclic summary | Any canonical V1 explicit claim |
+| Recursive callable entry | `ComponentInsensitiveV1Claim` only |
+| Control-dependent entry | `ComponentInsensitiveV1Claim` only |
+| Combined callable/control component | `ComponentInsensitiveV1Claim` only |
+| Conservative unknown with explicit claim | `ComponentInsensitiveV1Claim` only; observed `Totality::Unknown` requires a claim accepting `Unknown` |
 | Maximal unknown without explicit claim | No discharge; conservatively publishable |
+
+Any nonmaximal ordered dimension over recursive/control completed behavior is
+`UnsupportedCompletedContractProfile`. Totality remains independently checked
+through the existing scalar partial order. The component-insensitive claim is a
+real provenance-bearing declaration; comparator support never substitutes for
+origin proof. Consequently, current production still has no successful
+explicit discharge.
 
 Finite completion still matters for recursive/control programs that have no
 applicable explicit claim. It closes references and creates stable semantic
-identity; it does not pretend the V1 claim grammar can name that identity.
+identity. The private classification does not pretend the V1 claim grammar can
+name that identity, and it does not rewrite an explicit all-unknown claim as
+`MaximalUnknown`.
+
+### 5.1 Deterministic validation precedence
+
+EA-4 first validates source authority and structure: exact EA-3E identity,
+declaration/use reconstruction, the total use-to-declaration relation,
+canonical ordering, and component-graph structure required by the current
+gate. Structural failure cannot be hidden by a policy diagnostic.
+
+Policy checks process complete canonical `ExplicitBoundUse` bytes in order. If
+several uses fail, the first failing use in that order supplies the diagnostic;
+`DefId`, arena ID, map iteration, worklist discovery, and scheduling cannot
+select it.
+
+Within a use, precedence is:
+
+```text
+ProvenInapplicable:
+    structure -> endpoint conclusion/proof -> inapplicable validation
+    no origin or conformance check
+
+ApplicableOpenProtocolProvenance:
+    coordinates -> admission authority -> origin -> remaining conditions
+    missing admission -> UnsupportedOpenProtocolAdmission
+
+ApplicableCompleteMatched / ApplicableKnownCandidateConformance:
+    coordinates -> origin -> completed-profile support -> V1 comparison
+    unsupported origin -> UnsupportedInEa4V1(origin)
+    unsupported profile -> UnsupportedCompletedContractProfile
+```
+
+No final record is constructed until every gate for that use succeeds. Worklist,
+map, and execution-order perturbation must preserve the diagnostic.
 
 ## 6. Proposed completed-component grammar
 
@@ -781,6 +890,26 @@ Source-to-backend regression cases move from integration tests into in-crate
 in-crate fixture. Test helpers cannot mint production typestates and cannot be
 enabled through a public feature.
 
+The implementation ownership remains fixed:
+
+```text
+EA-4-A:
+    reconstruct declaration/use cardinality and producer census
+    classify origin and existing V1 claim shape
+    stage deterministic policy outcomes
+    publish no completed behavior, discharge, or typestate
+
+EA-4-B:
+    construct completed callable/control components and definition behavior
+    publish no origin discharge or typestate
+
+EA-4-C:
+    combine A and B
+    apply profile support, comparison, and deterministic precedence
+    construct final records and identities
+    solely publish EffectAuditedMonoCatProgram
+```
+
 The contract gives separate checked limits to proof/admission records,
 components, members, references, canonical bytes, summaries, identities,
 discharges, reconstruction, and aggregate work. All graph work, encoding,
@@ -794,7 +923,7 @@ identity, or typestate.
 | --- | --- |
 | Current source fact | Directly present at `7d69ee`; not an EA-4 implementation claim |
 | Supported EA-4 V1 authority | Implementable using a frozen production authority and exact validation algorithm |
-| Unsupported current origin/profile | Schema exists, but current source has no verifier or V1 expression form; publication must fail closed |
+| Unsupported current origin/profile | Current source lacks the required verifier, admission authority, or lawful claim shape; publication must fail closed |
 | Future profile/bridge | Requires its own versioned contract and review; excluded from EA-4 |
 | Fixture-only proof source | May test validation logic but cannot publish production authority |
 
@@ -812,8 +941,8 @@ backend behavior is claimed by this package.
    including trusted-primitive, rather than inventing a verifier?
 4. Can any existing imported/MasterGraph/dictionary path prove external truth,
    contrary to the source findings above?
-5. Does the use-inventory bijection cover every call, traversal arm, open site,
-   inapplicable site, maximal-unknown observation, and unused declaration?
+5. Does the total use-to-declaration relation preserve zero-to-many declaration
+   use cardinality while the disjoint use partitions cover every explicit use?
 6. Can one source site be represented twice under local and canonical protocol
    identities without the proposed mismatch check catching it?
 7. Does the combined callable/control graph include every callback,
@@ -824,10 +953,11 @@ backend behavior is claimed by this package.
    insertion-order or arena perturbation?
 10. Does any canonical field indirectly retain a local arena ID, pointer,
     display name, target fact, or hash-map order?
-11. Is V1 rejection of recursive/control explicit comparison the only honest
-    interpretation of `explicit_contract` rejecting recursive expressions?
-12. Is `ConservativeUnknown` with an explicit declaration necessarily
-    undischargeable, while maximal unknown without a claim remains valid?
+11. Does the component-insensitive classification preserve the existing V1
+    grammar while rejecting every nonmaximal ordered recursive/control claim?
+12. Is `Totality` checked independently for a component-insensitive
+    `ConservativeUnknown` claim, while maximal unknown without a claim remains
+    declaration- and discharge-free?
 13. Can endpoint inapplicability ever be published from the fixture registry or
     treated as proof that an unused declaration is true?
 14. Does the evidence/behavior identity split prevent provenance changes from
@@ -845,10 +975,12 @@ backend behavior is claimed by this package.
 20. Can any public, fixture, legacy, deserialization, or raw-parts route mint or
     bypass `EffectAuditedMonoCatProgram`?
 
-The corrected contract now requires 81 executable crucibles. Cases 66–70 cover
+The corrected contract now requires 90 executable crucibles. Cases 66–70 cover
 producer reachability and the primitive-fact/provenance firewall; 71–75 cover
 the exact definition-to-behavior mapping; and 76–81 cover the canonical
-EffectAudited cutoff and nonproduction backend harness.
+EffectAudited cutoff and nonproduction backend harness. Cases 82–90 cover
+many-to-one declaration/use cardinality, component-insensitive V1 comparison,
+independent totality, and deterministic per-use and cross-use diagnostics.
 
 ## 11. Requested review disposition
 
