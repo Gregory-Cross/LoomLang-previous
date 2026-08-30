@@ -684,7 +684,7 @@ impl<'session> CompilerPipeline<'session> {
     }
 
     #[cfg(test)]
-    fn lower_to_lir_for_backend_regression(
+    pub(crate) fn lower_to_lir_for_backend_regression(
         &self,
         program: MonomorphizedMonoCatProgram,
     ) -> Result<LoweredCompilation, CompilerPipelineError> {
@@ -748,6 +748,52 @@ impl<'session> CompilerPipeline<'session> {
     }
 }
 
+/// In-crate-only driver for regression tests of physical mechanisms that were
+/// implemented before UsageLinearity. It is absent from non-test builds and
+/// cannot publish production authority.
+#[cfg(test)]
+pub(crate) struct BackendRegressionPipeline<'session> {
+    production: CompilerPipeline<'session>,
+}
+
+#[cfg(test)]
+impl<'session> BackendRegressionPipeline<'session> {
+    pub(crate) fn new(session: &'session CompilationSession) -> Self {
+        Self {
+            production: CompilerPipeline::new(session),
+        }
+    }
+
+    pub(crate) fn lower_to_lir(
+        &self,
+        program: MonomorphizedMonoCatProgram,
+    ) -> Result<LoweredCompilation, CompilerPipelineError> {
+        self.production.lower_to_lir_for_backend_regression(program)
+    }
+
+    pub(crate) fn compile_to_backend_legal(
+        &self,
+        program: MonomorphizedMonoCatProgram,
+    ) -> Result<LegalizedCompilation, BackendCompilationPipelineError> {
+        self.lower_to_lir(program)
+            .map_err(BackendCompilationPipelineError::MonoCatToLir)?
+            .validate_lir()
+            .map_err(BackendCompilationPipelineError::LirValidation)?
+            .legalize()
+            .map_err(BackendCompilationPipelineError::Legalization)
+    }
+
+    pub(crate) fn compile_jit(
+        &self,
+        program: MonomorphizedMonoCatProgram,
+    ) -> Result<NativeCompilation, NativeCompilerPipelineError> {
+        self.compile_to_backend_legal(program)
+            .map_err(NativeCompilerPipelineError::BackendLegal)?
+            .compile_jit()
+            .map_err(NativeCompilerPipelineError::Native)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -792,48 +838,7 @@ mod tests {
         }
     }
 
-    struct BackendRegressionPipeline<'session> {
-        production: super::CompilerPipeline<'session>,
-    }
-
-    type CompilerPipeline<'session> = BackendRegressionPipeline<'session>;
-
-    impl<'session> BackendRegressionPipeline<'session> {
-        fn new(session: &'session CompilationSession) -> Self {
-            Self {
-                production: super::CompilerPipeline::new(session),
-            }
-        }
-
-        fn lower_to_lir(
-            &self,
-            program: MonomorphizedMonoCatProgram,
-        ) -> Result<LoweredCompilation, CompilerPipelineError> {
-            self.production.lower_to_lir_for_backend_regression(program)
-        }
-
-        fn compile_to_backend_legal(
-            &self,
-            program: MonomorphizedMonoCatProgram,
-        ) -> Result<LegalizedCompilation, BackendCompilationPipelineError> {
-            self.lower_to_lir(program)
-                .map_err(BackendCompilationPipelineError::MonoCatToLir)?
-                .validate_lir()
-                .map_err(BackendCompilationPipelineError::LirValidation)?
-                .legalize()
-                .map_err(BackendCompilationPipelineError::Legalization)
-        }
-
-        fn compile_jit(
-            &self,
-            program: MonomorphizedMonoCatProgram,
-        ) -> Result<NativeCompilation, NativeCompilerPipelineError> {
-            self.compile_to_backend_legal(program)
-                .map_err(NativeCompilerPipelineError::BackendLegal)?
-                .compile_jit()
-                .map_err(NativeCompilerPipelineError::Native)
-        }
-    }
+    type CompilerPipeline<'session> = super::BackendRegressionPipeline<'session>;
 
     fn empty_program() -> MonomorphizedMonoCatProgram {
         MonomorphizedMonoCatProgram::from_parts(

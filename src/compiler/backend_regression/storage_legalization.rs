@@ -1,6 +1,6 @@
 use Loom::compiler::closure_plan::EnvironmentStorageClass;
 use Loom::compiler::linker::Linker;
-use Loom::compiler::pipeline::{CompilationSession, CompilerPipeline};
+use Loom::compiler::pipeline::{BackendRegressionPipeline as CompilerPipeline, CompilationSession};
 use Loom::compiler::storage_legalizer::legalize_storage;
 use Loom::compiler::target_layout::{NativeCallingConvention, SelectedTarget, TargetTriple};
 use Loom::lir::backend_legal::{BackendInstruction, BackendLegalPrinter};

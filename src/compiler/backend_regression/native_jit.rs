@@ -9,7 +9,7 @@ use Loom::compiler::dictionary::{
     MaterializedStaticDictionaryMethod, StackDictionaryCleanupPlan,
 };
 use Loom::compiler::linker::Linker;
-use Loom::compiler::pipeline::{CompilationSession, CompilerPipeline};
+use Loom::compiler::pipeline::{BackendRegressionPipeline as CompilerPipeline, CompilationSession};
 use Loom::compiler::representation_classifier::RepresentationClassifier;
 use Loom::compiler::ssa_lowerer::SSALowerer;
 use Loom::compiler::storage_legalizer::{

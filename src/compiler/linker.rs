@@ -16,7 +16,9 @@
 use crate::compiler::ModuleResolver;
 use crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram;
 #[cfg(test)]
-use crate::compiler::pipeline::{CompilationSession, CompilerPipeline, LoweredCompilation};
+use crate::compiler::pipeline::{
+    BackendRegressionPipeline, CompilationSession, LoweredCompilation,
+};
 use crate::compiler::pipeline::{EffectAuditPipeline, EffectAuditedCompilation};
 use crate::parser::lexer::Lexer;
 use crate::parser::parser::Parser;
@@ -137,7 +139,7 @@ impl Linker {
         session: &CompilationSession,
     ) -> Result<LoweredCompilation> {
         let monomorphized = self.link_unclassified(entry_file)?;
-        CompilerPipeline::new(session)
+        BackendRegressionPipeline::new(session)
             .lower_to_lir(monomorphized)
             .with_context(|| format!("MonoCat-to-LIR compilation failed for {entry_file}"))
     }
