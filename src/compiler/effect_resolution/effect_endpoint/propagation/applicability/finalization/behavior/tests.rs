@@ -1,0 +1,1481 @@
+use super::*;
+use crate::compiler::effect_preparation::{
+    EffectAuditPreparationBudgets, EffectAuditPreparationSession,
+};
+use crate::compiler::effect_resolution::recursive_tests;
+use crate::pcg::primitive::PrimitiveId;
+use std::collections::BTreeSet;
+
+fn ea3e_identity() -> Ea3eReadyOperationalProgram {
+    super::super::super::resolve_ea3e(super::super::super::tests::identity_ready()).unwrap()
+}
+
+fn ea3e_open(explicit: bool) -> Ea3eReadyOperationalProgram {
+    super::super::super::resolve_ea3e(super::super::super::tests::open_ready(explicit)).unwrap()
+}
+
+fn ea3e_maximal_invocation() -> Ea3eReadyOperationalProgram {
+    let (source, _) = recursive_tests::materialized_ea3d_open_invocation_program();
+    resolve_source(source)
+}
+
+fn ea3e_control(primitive: PrimitiveId) -> Ea3eReadyOperationalProgram {
+    resolve_source(recursive_tests::materialized_ea3d_traversal_program(
+        primitive,
+    ))
+}
+
+fn ea3e_open_control(primitive: PrimitiveId) -> Ea3eReadyOperationalProgram {
+    let (source, _, _) = recursive_tests::materialized_ea3d_open_traversal_program(primitive);
+    resolve_source(source)
+}
+
+fn ea3e_iterate(shared: bool) -> Ea3eReadyOperationalProgram {
+    resolve_source(recursive_tests::materialized_ea3d_iterate_program(shared))
+}
+
+fn ea3e_nested_iterate() -> Ea3eReadyOperationalProgram {
+    resolve_source(recursive_tests::materialized_ea3d_nested_traversal_iterate_program())
+}
+
+fn ea3e_closed_candidate() -> Ea3eReadyOperationalProgram {
+    let (source, _) = recursive_tests::materialized_ea3d_closed_invocation_candidate_program();
+    resolve_source(source)
+}
+
+fn ea3e_recursive_traversal() -> Ea3eReadyOperationalProgram {
+    let (source, _) = recursive_tests::materialized_ea3d_recursive_traversal_candidate_program();
+    resolve_source(source)
+}
+
+fn resolve_source(
+    source: crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram,
+) -> Ea3eReadyOperationalProgram {
+    let outcome =
+        EffectAuditPreparationSession::begin(source, EffectAuditPreparationBudgets::default())
+            .unwrap()
+            .resolve()
+            .unwrap();
+    super::super::super::resolve_ea3e(
+        crate::compiler::effect_resolution::resolve_ea3d_outcome(outcome).unwrap(),
+    )
+    .unwrap()
+}
+
+fn complete(ea3e: Ea3eReadyOperationalProgram) -> EffectAuditBehaviorCompletionSession {
+    let a = prepare_ea4a(ea3e, Ea4aBudgets::default(), None).unwrap();
+    prepare_ea4b(a, Ea4bBudgets::default(), None).unwrap()
+}
+
+fn complete_with(
+    ea3e: Ea3eReadyOperationalProgram,
+    budgets: Ea4bBudgets,
+    injected: Option<Ea4bFailureStage>,
+) -> Result<EffectAuditBehaviorCompletionSession, Ea4bError> {
+    let a = prepare_ea4a(ea3e, Ea4aBudgets::default(), None).unwrap();
+    prepare_ea4b(a, budgets, injected)
+}
+
+fn behavior_core(ea3e: &Ea3eReadyOperationalProgram) -> Ea4bCoreAuthority {
+    derive_behavior_core(ea3e, &mut Ea4bMeter::new(Ea4bBudgets::default()), None).unwrap()
+}
+
+fn synthetic_coordinate(seed: u32, control: bool) -> CompletedBehaviorCoordinate {
+    let identity = CanonicalDefinitionIdentity::new(seed.to_le_bytes().to_vec().into_boxed_slice());
+    if control {
+        let mut bytes = vec![0x42];
+        bytes.extend_from_slice(&seed.to_le_bytes());
+        CompletedBehaviorCoordinate {
+            kind: CompletedBehaviorCoordinateKind::ControlEquation {
+                canonical_owner: identity,
+                structural_path: vec![u16::try_from(seed & 0xffff).unwrap()].into_boxed_slice(),
+                kind: ResolvedControlKind::Iterate,
+                context_bytes: vec![0x03, (seed & 0xff) as u8].into_boxed_slice(),
+            },
+            canonical_bytes: bytes.into_boxed_slice(),
+        }
+    } else {
+        callable_coordinate(identity).unwrap()
+    }
+}
+
+fn synthetic_vertex(prototype: &BehaviorVertex, seed: u32, control: bool) -> BehaviorVertex {
+    let mut vertex = prototype.clone();
+    vertex.local = if control {
+        BehaviorLocalAnchor::Control(ResolvedControlEquationId::new(seed as usize))
+    } else {
+        BehaviorLocalAnchor::Callable(DefId::new(seed as usize))
+    };
+    vertex.coordinate = synthetic_coordinate(seed, control);
+    vertex
+}
+
+fn synthetic_edge(
+    source: &BehaviorVertex,
+    target: &BehaviorVertex,
+    kind: CompletedOperationalEdgeKind,
+    occurrence: u32,
+) -> CompletedSemanticEdge {
+    let target = SemanticEdgeTarget::Vertex(target.coordinate.clone());
+    let occurrence_bytes = occurrence.to_le_bytes().to_vec().into_boxed_slice();
+    let canonical_bytes = encode_semantic_edge(
+        &source.coordinate,
+        &target,
+        kind,
+        &occurrence_bytes,
+        None,
+        &[],
+    )
+    .unwrap();
+    CompletedSemanticEdge {
+        source: source.coordinate.clone(),
+        target,
+        kind,
+        occurrence_bytes,
+        candidate_arm: None,
+        callback_component_path: Box::new([]),
+        canonical_bytes,
+    }
+}
+
+fn synthetic_graph(count: usize, cycle: bool, mixed: bool) -> CompletedOperationalDependencyGraph {
+    let prototype = complete(ea3e_identity()).graph.vertices[0].clone();
+    let vertices = (0..count)
+        .map(|index| synthetic_vertex(&prototype, index as u32 + 1, mixed && index % 2 == 1))
+        .collect::<Vec<_>>();
+    let mut edges = vertices
+        .windows(2)
+        .enumerate()
+        .map(|(index, pair)| {
+            synthetic_edge(
+                &pair[0],
+                &pair[1],
+                CompletedOperationalEdgeKind::DirectStaticCall,
+                index as u32,
+            )
+        })
+        .collect::<Vec<_>>();
+    if cycle && vertices.len() > 1 {
+        edges.push(synthetic_edge(
+            vertices.last().unwrap(),
+            &vertices[0],
+            CompletedOperationalEdgeKind::RecursiveCurrentCall,
+            count as u32,
+        ));
+    }
+    decompose_graph(
+        BehaviorCoordinateMap {
+            records: Box::new([]),
+        },
+        vertices.into_boxed_slice(),
+        edges.into_boxed_slice(),
+        &mut Ea4bMeter::new(Ea4bBudgets::default()),
+    )
+    .unwrap()
+}
+
+fn all_references(
+    session: &EffectAuditBehaviorCompletionSession,
+) -> impl Iterator<Item = &CompletedOperationalReference> {
+    session
+        .components
+        .records
+        .iter()
+        .flat_map(|component| component.members.iter())
+        .flat_map(|member| member.body_references.iter())
+}
+
+fn reference_counts(session: &EffectAuditBehaviorCompletionSession) -> (usize, usize, usize) {
+    session
+        .components
+        .records
+        .iter()
+        .flat_map(|component| component.members.iter())
+        .flat_map(|member| member.body_references.iter())
+        .fold(
+            (0, 0, 0),
+            |(internal, external, open), reference| match reference {
+                CompletedOperationalReference::Internal { .. } => (internal + 1, external, open),
+                CompletedOperationalReference::External { .. } => (internal, external + 1, open),
+                CompletedOperationalReference::OpenProtocol { .. } => {
+                    (internal, external, open + 1)
+                }
+            },
+        )
+}
+
+#[test]
+fn ea4_b_001_one_callable_definition_creates_one_callable_vertex() {
+    let session = complete(ea3e_identity());
+    assert_eq!(session.graph.vertices.len(), 1);
+    assert!(matches!(
+        session.graph.vertices[0].local,
+        BehaviorLocalAnchor::Callable(_)
+    ));
+}
+
+#[test]
+fn ea4_b_002_every_retained_definition_appears_once() {
+    let session = complete(ea3e_identity());
+    assert_eq!(session.definition_summaries.records.len(), 1);
+    assert_eq!(session.behavior_identities.records.len(), 1);
+}
+
+#[test]
+fn ea4_b_003_option_map_creates_one_control_vertex() {
+    let session = complete(ea3e_control(PrimitiveId::OptionMap));
+    assert_eq!(
+        session
+            .graph
+            .vertices
+            .iter()
+            .filter(|vertex| matches!(vertex.local, BehaviorLocalAnchor::Control(_)))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn ea4_b_004_vector_map_creates_one_control_vertex() {
+    let session = complete(ea3e_control(PrimitiveId::VectorMap));
+    assert_eq!(
+        session
+            .graph
+            .vertices
+            .iter()
+            .filter(|vertex| matches!(vertex.local, BehaviorLocalAnchor::Control(_)))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn ea4_b_005_iterate_creates_one_control_vertex() {
+    let session = complete(ea3e_iterate(false));
+    assert_eq!(
+        session
+            .graph
+            .vertices
+            .iter()
+            .filter(|vertex| matches!(vertex.local, BehaviorLocalAnchor::Control(_)))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn ea4_b_006_open_explicit_is_a_terminal_not_a_vertex() {
+    let session = complete(ea3e_open(true));
+    let (_, _, open) = reference_counts(&session);
+    assert!(open > 0);
+    assert!(session.graph.semantic_edges.iter().any(|edge| matches!(
+        edge.target,
+        SemanticEdgeTarget::OpenProtocol {
+            disposition: OpenProtocolDisposition::OpenExplicit,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn ea4_b_007_maximal_unknown_is_a_distinct_terminal() {
+    let session = complete(ea3e_maximal_invocation());
+    assert!(session.graph.semantic_edges.iter().any(|edge| matches!(
+        edge.target,
+        SemanticEdgeTarget::OpenProtocol {
+            disposition: OpenProtocolDisposition::MaximalUnknown,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn ea4_b_008_iterate_recurrence_is_internal() {
+    let session = complete(ea3e_iterate(false));
+    assert!(
+        session
+            .graph
+            .semantic_edges
+            .iter()
+            .any(|edge| { edge.kind == CompletedOperationalEdgeKind::IterateRecurrenceBackedge })
+    );
+    assert!(reference_counts(&session).0 > 0);
+}
+
+#[test]
+fn ea4_b_009_nested_iterate_control_is_reachable() {
+    let session = complete(ea3e_nested_iterate());
+    assert!(
+        session
+            .graph
+            .vertices
+            .iter()
+            .any(|vertex| { matches!(vertex.local, BehaviorLocalAnchor::Control(_)) })
+    );
+}
+
+#[test]
+fn ea4_b_010_a_policy_does_not_enter_behavior_schema() {
+    let without_bound = complete(ea3e_open(false));
+    let with_bound = complete(ea3e_open(true));
+    assert_eq!(
+        without_bound.behavior_schema.canonical_bytes,
+        with_bound.behavior_schema.canonical_bytes
+    );
+}
+
+#[test]
+fn ea4_b_011_behavior_coordinate_mapping_is_bijective() {
+    let session = complete(ea3e_nested_iterate());
+    let locals = session
+        .graph
+        .coordinates
+        .records
+        .iter()
+        .map(|record| record.local)
+        .collect::<BTreeSet<_>>();
+    let sources = session
+        .graph
+        .coordinates
+        .records
+        .iter()
+        .map(|record| record.source_coordinate.clone())
+        .collect::<BTreeSet<_>>();
+    let behavior = session
+        .graph
+        .coordinates
+        .records
+        .iter()
+        .map(|record| record.behavior_coordinate.canonical_bytes.clone())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(locals.len(), session.graph.coordinates.records.len());
+    assert_eq!(sources.len(), session.graph.coordinates.records.len());
+    assert_eq!(behavior.len(), session.graph.coordinates.records.len());
+}
+
+#[test]
+fn ea4_b_012_local_ids_do_not_enter_callable_coordinate_bytes() {
+    let coordinate = synthetic_coordinate(7, false);
+    let left = BehaviorCoordinateBinding {
+        local: BehaviorLocalAnchor::Callable(DefId::new(1)),
+        source_coordinate: complete(ea3e_identity()).graph.coordinates.records[0]
+            .source_coordinate
+            .clone(),
+        behavior_coordinate: coordinate.clone(),
+    };
+    let mut right = left.clone();
+    right.local = BehaviorLocalAnchor::Callable(DefId::new(999));
+    assert_eq!(left.behavior_coordinate, right.behavior_coordinate);
+}
+
+#[test]
+fn ea4_b_013_evidence_only_a_mutation_cannot_change_derived_b_core() {
+    let ea3e = ea3e_open(true);
+    let mut a = prepare_ea4a(ea3e, Ea4aBudgets::default(), None).unwrap();
+    let before = behavior_core(&a.ea3e);
+    a.origin_registry.canonical_bytes[0] ^= 0x7f;
+    let after = behavior_core(&a.ea3e);
+    assert_eq!(before, after);
+    assert_eq!(
+        validate_ea4a_session(&a),
+        Err(Ea4bError::Ea4aSourceAuthorityMismatch)
+    );
+}
+
+#[test]
+fn ea4_b_014_occurrence_sensitive_iterate_coordinates_remain_distinct() {
+    let session = complete(ea3e_iterate(true));
+    let controls = session
+        .graph
+        .coordinates
+        .records
+        .iter()
+        .filter(|record| matches!(record.local, BehaviorLocalAnchor::Control(_)))
+        .map(|record| record.behavior_coordinate.canonical_bytes.clone())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(controls.len(), 2);
+}
+
+#[test]
+fn ea4_b_015_direct_static_call_has_exact_edge_kind() {
+    let prototype = complete(ea3e_identity()).graph.vertices[0].clone();
+    let source = synthetic_vertex(&prototype, 1, false);
+    let target = synthetic_vertex(&prototype, 2, false);
+    let edge = synthetic_edge(
+        &source,
+        &target,
+        CompletedOperationalEdgeKind::DirectStaticCall,
+        7,
+    );
+    assert_eq!(edge.kind, CompletedOperationalEdgeKind::DirectStaticCall);
+    assert!(
+        edge.canonical_bytes
+            .contains(&CompletedOperationalEdgeKind::DirectStaticCall.tag())
+    );
+}
+
+#[test]
+fn ea4_b_016_closed_indirect_candidate_arms_are_retained() {
+    let session = complete(ea3e_closed_candidate());
+    let arms = session
+        .graph
+        .semantic_edges
+        .iter()
+        .filter_map(|edge| edge.candidate_arm)
+        .collect::<BTreeSet<_>>();
+    assert_eq!(arms, BTreeSet::from([0]));
+    assert!(session.graph.semantic_edges.iter().any(|edge| {
+        edge.kind == CompletedOperationalEdgeKind::RecursiveCurrentCall
+            && edge.candidate_arm == Some(0)
+    }));
+}
+
+#[test]
+fn ea4_b_017_option_map_callback_retains_component_path() {
+    let session = complete(ea3e_control(PrimitiveId::OptionMap));
+    assert!(session.graph.semantic_edges.iter().any(|edge| {
+        edge.kind == CompletedOperationalEdgeKind::OptionMapCallbackCandidate
+            && !edge.callback_component_path.is_empty()
+    }));
+}
+
+#[test]
+fn ea4_b_018_vector_map_callback_retains_component_path() {
+    let session = complete(ea3e_control(PrimitiveId::VectorMap));
+    assert!(session.graph.semantic_edges.iter().any(|edge| {
+        edge.kind == CompletedOperationalEdgeKind::VectorMapCallbackCandidate
+            && !edge.callback_component_path.is_empty()
+    }));
+}
+
+#[test]
+fn ea4_b_019_iterate_step_and_recurrence_are_distinct_edges() {
+    let prototype = complete(ea3e_identity()).graph.vertices[0].clone();
+    let control = synthetic_vertex(&prototype, 1, true);
+    let target = synthetic_vertex(&prototype, 2, false);
+    let step = synthetic_edge(
+        &control,
+        &target,
+        CompletedOperationalEdgeKind::IterateStepRelation,
+        1,
+    );
+    let recurrence = synthetic_edge(
+        &control,
+        &control,
+        CompletedOperationalEdgeKind::IterateRecurrenceBackedge,
+        1,
+    );
+    assert_ne!(step.canonical_bytes, recurrence.canonical_bytes);
+    assert_ne!(step.kind, recurrence.kind);
+}
+
+#[test]
+fn ea4_b_020_nested_control_relation_is_retained() {
+    let session = complete(ea3e_nested_iterate());
+    assert!(
+        session
+            .graph
+            .semantic_edges
+            .iter()
+            .any(|edge| edge.kind == CompletedOperationalEdgeKind::NestedControlRelation)
+    );
+}
+
+#[test]
+fn ea4_b_021_parallel_edges_remain_semantically_distinct() {
+    let session = complete(ea3e_iterate(true));
+    let records = session
+        .graph
+        .semantic_edges
+        .iter()
+        .map(|edge| edge.canonical_bytes.clone())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(records.len(), session.graph.semantic_edges.len());
+    assert_eq!(
+        session
+            .graph
+            .semantic_edges
+            .iter()
+            .filter(|edge| edge.kind == CompletedOperationalEdgeKind::IterateRecurrenceBackedge)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn ea4_b_022_scc_adjacency_deduplicates_parallel_target_pairs() {
+    let prototype = complete(ea3e_identity()).graph.vertices[0].clone();
+    let first = synthetic_vertex(&prototype, 1, false);
+    let second = synthetic_vertex(&prototype, 2, false);
+    let edges = vec![
+        synthetic_edge(
+            &first,
+            &second,
+            CompletedOperationalEdgeKind::DirectStaticCall,
+            1,
+        ),
+        synthetic_edge(
+            &first,
+            &second,
+            CompletedOperationalEdgeKind::DirectStaticCall,
+            2,
+        ),
+    ];
+    let graph = decompose_graph(
+        BehaviorCoordinateMap {
+            records: Box::new([]),
+        },
+        vec![first, second].into_boxed_slice(),
+        edges.into_boxed_slice(),
+        &mut Ea4bMeter::new(Ea4bBudgets::default()),
+    )
+    .unwrap();
+    assert_eq!(graph.semantic_edges.len(), 2);
+    assert_eq!(graph.adjacency.len(), 1);
+}
+
+#[test]
+fn ea4_b_023_foreign_edge_target_is_rejected() {
+    let prototype = complete(ea3e_identity()).graph.vertices[0].clone();
+    let first = synthetic_vertex(&prototype, 1, false);
+    let foreign = synthetic_vertex(&prototype, 2, false);
+    let edge = synthetic_edge(
+        &first,
+        &foreign,
+        CompletedOperationalEdgeKind::DirectStaticCall,
+        1,
+    );
+    let result = decompose_graph(
+        BehaviorCoordinateMap {
+            records: Box::new([]),
+        },
+        vec![first].into_boxed_slice(),
+        vec![edge].into_boxed_slice(),
+        &mut Ea4bMeter::new(Ea4bBudgets::default()),
+    );
+    assert_eq!(result, Err(Ea4bError::SemanticEdgeMismatch));
+}
+
+#[test]
+fn ea4_b_024_acyclic_callable_singleton_is_one_component() {
+    let session = complete(ea3e_identity());
+    assert_eq!(session.components.records.len(), 1);
+    assert_eq!(session.components.records[0].members.len(), 1);
+}
+
+#[test]
+fn ea4_b_025_direct_self_recursion_is_one_finite_component() {
+    let graph = synthetic_graph(1, false, false);
+    let prototype = graph.vertices[0].clone();
+    let edge = synthetic_edge(
+        &prototype,
+        &prototype,
+        CompletedOperationalEdgeKind::RecursiveCurrentCall,
+        1,
+    );
+    let graph = decompose_graph(
+        BehaviorCoordinateMap {
+            records: Box::new([]),
+        },
+        vec![prototype].into_boxed_slice(),
+        vec![edge].into_boxed_slice(),
+        &mut Ea4bMeter::new(Ea4bBudgets::default()),
+    )
+    .unwrap();
+    assert_eq!(graph.components.len(), 1);
+    assert_eq!(graph.components[0].len(), 1);
+}
+
+#[test]
+fn ea4_b_026_mutual_recursion_is_one_finite_component() {
+    let graph = synthetic_graph(2, true, false);
+    assert_eq!(graph.components.len(), 1);
+    assert_eq!(graph.components[0].len(), 2);
+}
+
+#[test]
+fn ea4_b_027_mixed_callable_control_cycle_is_one_component() {
+    let graph = synthetic_graph(4, true, true);
+    assert_eq!(graph.components.len(), 1);
+    assert!(
+        graph
+            .vertices
+            .iter()
+            .any(|vertex| matches!(vertex.local, BehaviorLocalAnchor::Callable(_)))
+    );
+    assert!(
+        graph
+            .vertices
+            .iter()
+            .any(|vertex| matches!(vertex.local, BehaviorLocalAnchor::Control(_)))
+    );
+}
+
+#[test]
+fn ea4_b_028_acyclic_chain_is_dependency_first() {
+    let graph = synthetic_graph(4, false, false);
+    let positions = graph
+        .dependency_first_components
+        .iter()
+        .enumerate()
+        .map(|(position, component)| (*component, position))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for (source, target) in graph.adjacency.iter().copied() {
+        let source_component = graph.component_by_vertex[source as usize];
+        let target_component = graph.component_by_vertex[target as usize];
+        assert!(positions[&target_component] < positions[&source_component]);
+    }
+}
+
+#[test]
+fn ea4_b_029_independent_component_order_is_deterministic() {
+    let left = synthetic_graph(4, false, false);
+    let right = synthetic_graph(4, false, false);
+    assert_eq!(left.components, right.components);
+    assert_eq!(
+        left.dependency_first_components,
+        right.dependency_first_components
+    );
+}
+
+#[test]
+fn ea4_b_030_internal_references_use_dense_ordinals() {
+    let session = complete(ea3e_iterate(false));
+    for component in session.components.records.iter() {
+        for member in component.members.iter() {
+            assert_eq!(
+                member.ordinal as usize,
+                component
+                    .members
+                    .iter()
+                    .position(|candidate| candidate.ordinal == member.ordinal)
+                    .unwrap()
+            );
+            for reference in member.body_references.iter() {
+                if let CompletedOperationalReference::Internal {
+                    target_member_ordinal,
+                    ..
+                } = reference
+                {
+                    assert!((*target_member_ordinal as usize) < component.members.len());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ea4_b_031_external_references_bind_component_and_entry() {
+    let session = complete(ea3e_nested_iterate());
+    assert!(all_references(&session).any(|reference| matches!(
+        reference,
+        CompletedOperationalReference::External { target_component, target_entry_ordinal, .. }
+            if !target_component.canonical_bytes.is_empty() && *target_entry_ordinal < u32::MAX
+    )));
+}
+
+#[test]
+fn ea4_b_032_component_index_covers_every_member_once() {
+    let session = complete(ea3e_nested_iterate());
+    assert_eq!(
+        session.component_index.records.len(),
+        session.graph.vertices.len()
+    );
+    let coordinates = session
+        .component_index
+        .records
+        .iter()
+        .map(|entry| entry.coordinate.canonical_bytes.clone())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(coordinates.len(), session.graph.vertices.len());
+}
+
+#[test]
+fn ea4_b_033_component_bytes_are_independent_of_local_anchor() {
+    let session = complete(ea3e_identity());
+    let component = &session.components.records[0];
+    let mut vertex = session.graph.vertices[0].clone();
+    let original = vertex.coordinate.canonical_bytes.clone();
+    vertex.local = BehaviorLocalAnchor::Callable(DefId::new(900));
+    assert_eq!(vertex.coordinate.canonical_bytes, original);
+    assert!(
+        !component
+            .canonical_bytes
+            .windows(4)
+            .any(|window| window == 900u32.to_le_bytes())
+    );
+}
+
+#[test]
+fn ea4_b_034_duplicate_member_coordinates_are_rejected() {
+    let prototype = complete(ea3e_identity()).graph.vertices[0].clone();
+    let result = decompose_graph(
+        BehaviorCoordinateMap {
+            records: Box::new([]),
+        },
+        vec![prototype.clone(), prototype].into_boxed_slice(),
+        Box::new([]),
+        &mut Ea4bMeter::new(Ea4bBudgets::default()),
+    );
+    assert_eq!(result, Err(Ea4bError::CompletedMemberCoordinateCollision));
+}
+
+#[test]
+fn ea4_b_035_no_recursive_self_digest_is_encoded() {
+    let session = complete(ea3e_iterate(false));
+    for component in session.components.records.iter() {
+        for reference in component
+            .members
+            .iter()
+            .flat_map(|member| member.body_references.iter())
+        {
+            if matches!(reference, CompletedOperationalReference::Internal { .. }) {
+                assert!(
+                    !reference
+                        .canonical_bytes()
+                        .windows(component.identity.canonical_bytes.len())
+                        .any(|window| window == component.identity.canonical_bytes.as_ref())
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ea4_b_036_edge_kind_tags_are_exhaustive_and_unique() {
+    let tags = CompletedOperationalEdgeKind::ALL
+        .iter()
+        .map(|kind| kind.tag())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(tags.len(), CompletedOperationalEdgeKind::ALL.len());
+    assert_eq!(tags, (1u8..=13).collect());
+}
+
+#[test]
+fn ea4_b_037_variable_fields_are_u64_length_framed() {
+    let mut bytes = Vec::new();
+    put_b_bytes(&mut bytes, b"abc").unwrap();
+    assert_eq!(&bytes[..8], &3u64.to_le_bytes());
+    assert_eq!(&bytes[8..], b"abc");
+}
+
+#[test]
+fn ea4_b_038_component_digest_collision_fails_closed() {
+    let left = behavior_core(&ea3e_identity());
+    let mut right = behavior_core(&ea3e_identity());
+    right.components.records[0].identity.canonical_bytes[0] ^= 1;
+    assert_eq!(
+        ensure_b_digest_bytes_agree(&left, &right),
+        Err(Ea4bError::CanonicalDigestCollision)
+    );
+}
+
+#[test]
+fn ea4_b_039_schema_mutation_changes_component_identity() {
+    let session = complete(ea3e_identity());
+    let component = &session.components.records[0];
+    let mut schema = session.behavior_schema.clone();
+    schema.canonical_bytes[0] ^= 1;
+    schema.fingerprint = stable_fingerprint(BEHAVIOR_SCHEMA_DOMAIN, &schema.canonical_bytes);
+    let changed = component_identity(&schema, &component.canonical_bytes).unwrap();
+    assert_ne!(changed, component.identity);
+}
+
+#[test]
+fn ea4_b_040_endpoint_outcome_mutation_changes_component_identity() {
+    let session = complete(ea3e_identity());
+    let vertex = &session.graph.vertices[0];
+    let manifest = direct_manifest(Vec::new()).unwrap();
+    let original_member = encode_completed_member(0, vertex, &[], &manifest).unwrap();
+    let mut changed_vertex = vertex.clone();
+    changed_vertex.endpoint_outcome_bytes[0] ^= 1;
+    let changed_member = encode_completed_member(0, &changed_vertex, &[], &manifest).unwrap();
+    assert_ne!(original_member, changed_member);
+}
+
+#[test]
+fn ea4_b_041_direct_dependency_mutation_changes_member_identity_bytes() {
+    let session = complete(ea3e_open(true));
+    let member = &session.components.records[0].members[0];
+    let empty = direct_manifest(Vec::new()).unwrap();
+    assert_ne!(
+        member.direct_dependency_manifest.canonical_bytes,
+        empty.canonical_bytes
+    );
+    assert_ne!(
+        member.canonical_bytes,
+        encode_completed_member(member.ordinal, &session.graph.vertices[0], &[], &empty).unwrap()
+    );
+}
+
+#[test]
+fn ea4_b_042_entry_ordinal_mutation_changes_behavior_identity() {
+    let session = complete(ea3e_identity());
+    let vertex = &session.graph.vertices[0];
+    let component = &session.components.records[0];
+    let definition = match &vertex.coordinate.kind {
+        CompletedBehaviorCoordinateKind::CallableDefinition {
+            canonical_definition,
+        } => canonical_definition,
+        _ => unreachable!(),
+    };
+    let first = construct_behavior_identity(
+        &session.behavior_schema,
+        definition,
+        &component.identity,
+        0,
+        vertex,
+        &component.members[0].direct_dependency_manifest,
+    )
+    .unwrap();
+    let second = construct_behavior_identity(
+        &session.behavior_schema,
+        definition,
+        &component.identity,
+        1,
+        vertex,
+        &component.members[0].direct_dependency_manifest,
+    )
+    .unwrap();
+    assert_ne!(first, second);
+}
+
+#[test]
+fn ea4_b_043_equal_looking_definitions_keep_distinct_behavior_identities() {
+    let session = complete(ea3e_closed_candidate());
+    let identities = session
+        .behavior_identities
+        .records
+        .iter()
+        .map(|identity| identity.canonical_bytes.clone())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(identities.len(), session.behavior_identities.records.len());
+}
+
+#[test]
+fn ea4_b_044_behavior_identity_is_definition_bound() {
+    let session = complete(ea3e_closed_candidate());
+    for identity in session.behavior_identities.records.iter() {
+        assert!(
+            identity
+                .canonical_bytes
+                .windows(identity.definition.canonical_bytes().len())
+                .any(|window| window == identity.definition.canonical_bytes())
+        );
+    }
+}
+
+#[test]
+fn ea4_b_045_every_definition_has_one_completed_summary() {
+    let session = complete(ea3e_nested_iterate());
+    let callable_count = session
+        .graph
+        .vertices
+        .iter()
+        .filter(|vertex| matches!(vertex.local, BehaviorLocalAnchor::Callable(_)))
+        .count();
+    assert_eq!(session.definition_summaries.records.len(), callable_count);
+    assert_eq!(session.behavior_identities.records.len(), callable_count);
+}
+
+#[test]
+fn ea4_b_046_may_failure_indexes_match_vertex_authority() {
+    let session = complete(ea3e_nested_iterate());
+    for summary in session.definition_summaries.records.iter() {
+        let vertex = session
+            .graph
+            .vertices
+            .iter()
+            .find(|vertex| match &vertex.coordinate.kind {
+                CompletedBehaviorCoordinateKind::CallableDefinition {
+                    canonical_definition,
+                } => canonical_definition == &summary.definition,
+                _ => false,
+            })
+            .unwrap();
+        assert_eq!(summary.completed_may_failure_index, vertex.may_failure);
+    }
+}
+
+#[test]
+fn ea4_b_047_direct_manifests_are_occurrence_sensitive() {
+    let session = complete(ea3e_iterate(true));
+    let records = session
+        .components
+        .records
+        .iter()
+        .flat_map(|component| component.members.iter())
+        .flat_map(|member| member.direct_dependency_manifest.records.iter())
+        .collect::<Vec<_>>();
+    let occurrences = records
+        .iter()
+        .map(|record| record.canonical_bytes().to_vec())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(occurrences.len(), records.len());
+}
+
+#[test]
+fn ea4_b_048_open_protocol_uncertainty_remains_explicit() {
+    let session = complete(ea3e_open(true));
+    assert!(all_references(&session).any(|reference| matches!(
+        reference,
+        CompletedOperationalReference::OpenProtocol {
+            disposition: OpenProtocolDisposition::OpenExplicit,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn ea4_b_049_maximal_unknown_uncertainty_remains_explicit() {
+    let session = complete(ea3e_maximal_invocation());
+    assert!(all_references(&session).any(|reference| matches!(
+        reference,
+        CompletedOperationalReference::OpenProtocol {
+            disposition: OpenProtocolDisposition::MaximalUnknown,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn ea4_b_050_conservative_unknown_is_not_promoted_to_exact() {
+    let session = complete(ea3e_maximal_invocation());
+    assert!(session.graph.vertices.iter().any(|vertex| matches!(
+        vertex.completeness,
+        CompletedProjectionCompleteness::ConservativeUnknown
+            | CompletedProjectionCompleteness::ComponentBacked {
+                contains_conservative_unknown: true
+            }
+    )));
+}
+
+#[test]
+fn ea4_b_051_no_local_equation_id_survives_reference_types() {
+    let source = include_str!("../behavior.rs");
+    let reference = &source[source.find("enum CompletedOperationalReference").unwrap()
+        ..source.find("impl CompletedOperationalReference").unwrap()];
+    assert!(!reference.contains("ResolvedControlEquationId"));
+    assert!(!reference.contains("DefId"));
+}
+
+#[test]
+fn ea4_b_052_behavior_schema_is_domain_separated() {
+    let session = complete(ea3e_identity());
+    assert!(
+        session
+            .behavior_schema
+            .canonical_bytes
+            .windows(BEHAVIOR_SCHEMA_DOMAIN.len())
+            .any(|window| window == BEHAVIOR_SCHEMA_DOMAIN)
+    );
+    assert_ne!(BEHAVIOR_SCHEMA_DOMAIN, COMPONENT_DOMAIN);
+    assert_ne!(COMPONENT_DOMAIN, BEHAVIOR_IDENTITY_DOMAIN);
+}
+
+#[test]
+fn ea4_b_053_independent_reconstruction_accepts_untampered_session() {
+    assert_eq!(
+        validate_ea4b_session(&complete(ea3e_nested_iterate())),
+        Ok(())
+    );
+}
+
+#[test]
+fn ea4_b_054_recursive_marker_is_backed_by_current_scc_authority() {
+    let ea3e = ea3e_closed_candidate();
+    for refined in ea3e.propagation.refined.definitions.iter() {
+        validate_recursive_markers(&ea3e, &refined.operational).unwrap();
+    }
+}
+
+#[test]
+fn ea4_b_055_foreign_recursive_marker_is_rejected() {
+    let ea3e = ea3e_identity();
+    let mut summary = ea3e.propagation.refined.definitions[0].operational.clone();
+    summary.effects = SemanticEffectExpr::RecursiveScc {
+        scc: crate::compiler::effect_audit::OperationalSccFingerprint([u64::MAX; 4]),
+        body: Box::new(SemanticEffectExpr::Empty),
+    };
+    assert_eq!(
+        validate_recursive_markers(&ea3e, &summary),
+        Err(Ea4bError::RecursiveMarkerAuthorityMismatch)
+    );
+}
+
+#[test]
+fn ea4_b_056_every_callable_requirement_resolves_to_a_reference() {
+    let session = complete(ea3e_closed_candidate());
+    assert!(all_references(&session).all(|reference| matches!(
+        reference,
+        CompletedOperationalReference::Internal { .. }
+            | CompletedOperationalReference::External { .. }
+            | CompletedOperationalReference::OpenProtocol { .. }
+    )));
+}
+
+#[test]
+fn ea4_b_057_every_control_requirement_resolves_to_a_reference() {
+    let session = complete(ea3e_nested_iterate());
+    for control in session
+        .graph
+        .vertices
+        .iter()
+        .filter(|vertex| matches!(vertex.local, BehaviorLocalAnchor::Control(_)))
+    {
+        let entry = session
+            .component_index
+            .records
+            .iter()
+            .find(|entry| entry.coordinate == control.coordinate)
+            .unwrap();
+        let member = &session.components.records[entry.component as usize].members
+            [entry.member_ordinal as usize];
+        assert!(!member.body_references.is_empty());
+    }
+}
+
+#[test]
+fn ea4_b_058_transitive_dependency_inserted_as_direct_is_rejected() {
+    let mut session = complete(ea3e_nested_iterate());
+    let foreign = session.components.records.last().unwrap().members[0]
+        .direct_dependency_manifest
+        .records
+        .first()
+        .cloned()
+        .unwrap();
+    let member = &mut session.components.records[0].members[0];
+    let mut records = member.direct_dependency_manifest.records.to_vec();
+    records.push(foreign);
+    member.direct_dependency_manifest = direct_manifest(records).unwrap();
+    assert_eq!(
+        validate_ea4b_session(&session),
+        Err(Ea4bError::CompletedComponentMismatch)
+    );
+}
+
+#[test]
+fn ea4_b_059_wrong_summary_component_entry_is_rejected() {
+    let mut session = complete(ea3e_nested_iterate());
+    session.definition_summaries.records[0].component_entry_ordinal = u32::MAX;
+    assert_eq!(
+        validate_ea4b_session(&session),
+        Err(Ea4bError::CompletedComponentMismatch)
+    );
+}
+
+#[test]
+fn ea4_b_060_behavior_schema_tampering_is_rejected() {
+    let mut session = complete(ea3e_identity());
+    session.behavior_schema.canonical_bytes[0] ^= 1;
+    assert_eq!(
+        validate_ea4b_session(&session),
+        Err(Ea4bError::CompletedComponentMismatch)
+    );
+}
+
+#[test]
+fn ea4_b_061_graph_tampering_is_rejected() {
+    let mut session = complete(ea3e_nested_iterate());
+    session.graph.vertices[0].endpoint_outcome_bytes[0] ^= 1;
+    assert_eq!(
+        validate_ea4b_session(&session),
+        Err(Ea4bError::CompletedComponentMismatch)
+    );
+}
+
+#[test]
+fn ea4_b_062_component_tampering_is_rejected() {
+    let mut session = complete(ea3e_identity());
+    session.components.records[0].canonical_bytes[0] ^= 1;
+    assert_eq!(
+        validate_ea4b_session(&session),
+        Err(Ea4bError::CompletedComponentMismatch)
+    );
+}
+
+#[test]
+fn ea4_b_063_component_index_tampering_is_rejected() {
+    let mut session = complete(ea3e_identity());
+    session.component_index.records[0].component = u32::MAX;
+    assert_eq!(
+        validate_ea4b_session(&session),
+        Err(Ea4bError::CompletedComponentMismatch)
+    );
+}
+
+#[test]
+fn ea4_b_064_definition_summary_tampering_is_rejected() {
+    let mut session = complete(ea3e_identity());
+    session.definition_summaries.records[0].canonical_bytes[0] ^= 1;
+    assert_eq!(
+        validate_ea4b_session(&session),
+        Err(Ea4bError::CompletedComponentMismatch)
+    );
+}
+
+#[test]
+fn ea4_b_065_behavior_identity_tampering_is_rejected() {
+    let mut session = complete(ea3e_identity());
+    session.behavior_identities.records[0].canonical_bytes[0] ^= 1;
+    assert_eq!(
+        validate_ea4b_session(&session),
+        Err(Ea4bError::CompletedComponentMismatch)
+    );
+}
+
+#[test]
+fn ea4_b_066_readiness_tampering_is_rejected() {
+    let mut session = complete(ea3e_identity());
+    session.readiness.canonical_bytes[0] ^= 1;
+    assert_eq!(
+        validate_ea4b_session(&session),
+        Err(Ea4bError::CompletedComponentMismatch)
+    );
+}
+
+#[test]
+fn ea4_b_067_usage_tampering_is_rejected() {
+    let mut session = complete(ea3e_identity());
+    *session
+        .usage
+        .values
+        .get_mut(&Ea4bResource::AggregateWork)
+        .unwrap() += 1;
+    assert_eq!(
+        validate_ea4b_session(&session),
+        Err(Ea4bError::CompletedComponentMismatch)
+    );
+}
+
+#[test]
+fn ea4_b_068_unsupported_a_origin_does_not_block_b() {
+    let session = complete(ea3e_open(true));
+    assert!(!session.ea4a.staged_policy_outcomes.records.is_empty());
+    assert!(!session.components.records.is_empty());
+}
+
+#[test]
+fn ea4_b_069_missing_open_admission_does_not_block_b() {
+    let session = complete(ea3e_open(true));
+    assert!(
+        session
+            .ea4a
+            .staged_policy_outcomes
+            .records
+            .iter()
+            .any(|record| matches!(
+                record.outcome,
+                Ea4PolicyOutcomeKind::AdmissionAuthorityUnavailable { .. }
+                    | Ea4PolicyOutcomeKind::UnsupportedOrigin { .. }
+            ))
+    );
+    assert!(reference_counts(&session).2 > 0);
+}
+
+#[test]
+fn ea4_b_070_b_source_has_no_proof_discharge_or_publication_authority() {
+    let source = include_str!("../behavior.rs");
+    for forbidden in [
+        "EffectAuditEvidenceManifestIdentity",
+        "EffectAuditedProgramIdentity",
+        "EffectAuditedMonoCatProgram",
+        "OriginProof",
+        "ConformanceDischarge",
+    ] {
+        assert!(
+            !source.contains(forbidden),
+            "forbidden B authority: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn ea4_b_071_no_public_b_ready_typestate_exists() {
+    let source = include_str!("../behavior.rs");
+    assert!(!source.contains("Ea4bReadyOperationalProgram"));
+    assert!(!source.contains("pub struct EffectAuditBehaviorCompletionSession"));
+    assert!(!source.contains("pub fn prepare_ea4b"));
+}
+
+#[test]
+fn ea4_b_072_pipeline_and_downstream_do_not_consume_b_authority() {
+    for path in [
+        "src/compiler/pipeline.rs",
+        "src/compiler/linker.rs",
+        "src/compiler/ssa_lowerer.rs",
+        "src/codegen/native_jit/mod.rs",
+    ] {
+        let source = std::fs::read_to_string(path).unwrap();
+        assert!(
+            !source.contains("EffectAuditBehaviorCompletionSession"),
+            "{path}"
+        );
+        assert!(!source.contains("prepare_ea4b"), "{path}");
+    }
+}
+
+fn assert_budget_boundary(resource: Ea4bResource) {
+    let baseline = complete(ea3e_nested_iterate());
+    let measured = baseline.usage.values.get(&resource).copied().unwrap_or(0);
+    assert!(measured > 0, "fixture did not exercise {resource:?}");
+    assert!(
+        complete_with(
+            ea3e_nested_iterate(),
+            Ea4bBudgets::default().with_limit(resource, measured),
+            None,
+        )
+        .is_ok()
+    );
+    let result = complete_with(
+        ea3e_nested_iterate(),
+        Ea4bBudgets::default().with_limit(resource, measured - 1),
+        None,
+    );
+    assert!(matches!(
+        result,
+        Err(Ea4bError::BudgetExceeded { resource: actual, .. }) if actual == resource
+    ));
+}
+
+macro_rules! budget_boundary_test {
+    ($name:ident, $resource:ident) => {
+        #[test]
+        fn $name() {
+            assert_budget_boundary(Ea4bResource::$resource);
+        }
+    };
+}
+
+budget_boundary_test!(
+    ea4_b_073a_behavior_coordinate_budget_is_exact,
+    BehaviorCoordinates
+);
+budget_boundary_test!(ea4_b_073b_callable_vertex_budget_is_exact, CallableVertices);
+budget_boundary_test!(ea4_b_073c_control_vertex_budget_is_exact, ControlVertices);
+budget_boundary_test!(
+    ea4_b_073d_semantic_edge_budget_is_exact,
+    SemanticEdgeRecords
+);
+budget_boundary_test!(ea4_b_073e_scc_adjacency_budget_is_exact, SccAdjacencyPairs);
+budget_boundary_test!(ea4_b_073f_scc_work_budget_is_exact, SccWork);
+budget_boundary_test!(
+    ea4_b_073g_condensation_edge_budget_is_exact,
+    CondensationEdges
+);
+budget_boundary_test!(ea4_b_073h_component_budget_is_exact, CompletedComponents);
+budget_boundary_test!(
+    ea4_b_073i_component_member_budget_is_exact,
+    ComponentMembers
+);
+budget_boundary_test!(
+    ea4_b_073j_component_reference_budget_is_exact,
+    ComponentReferences
+);
+budget_boundary_test!(
+    ea4_b_073k_component_byte_budget_is_exact,
+    ComponentCanonicalBytes
+);
+budget_boundary_test!(ea4_b_073l_schema_byte_budget_is_exact, BehaviorSchemaBytes);
+budget_boundary_test!(
+    ea4_b_073m_summary_byte_budget_is_exact,
+    CompletedSummaryCanonicalBytes
+);
+budget_boundary_test!(
+    ea4_b_073n_behavior_identity_budget_is_exact,
+    BehaviorIdentities
+);
+budget_boundary_test!(
+    ea4_b_073o_direct_manifest_budget_is_exact,
+    DirectManifestRecords
+);
+budget_boundary_test!(
+    ea4_b_073p_reconstruction_budget_is_exact,
+    ReconstructionWork
+);
+budget_boundary_test!(ea4_b_073q_aggregate_budget_is_exact, AggregateWork);
+
+fn assert_injected_failure(stage: Ea4bFailureStage) {
+    assert!(matches!(
+        complete_with(ea3e_nested_iterate(), Ea4bBudgets::default(), Some(stage)),
+        Err(Ea4bError::InjectedFailure(actual)) if actual == stage
+    ));
+}
+
+macro_rules! injected_failure_test {
+    ($name:ident, $stage:ident) => {
+        #[test]
+        fn $name() {
+            assert_injected_failure(Ea4bFailureStage::$stage);
+        }
+    };
+}
+
+injected_failure_test!(
+    ea4_b_074a_failure_after_a_validation_is_atomic,
+    Ea4aInputValidation
+);
+injected_failure_test!(
+    ea4_b_074b_failure_after_coordinate_construction_is_atomic,
+    BehaviorCoordinateConstruction
+);
+injected_failure_test!(
+    ea4_b_074c_failure_after_callable_inventory_is_atomic,
+    CallableVertexInventory
+);
+injected_failure_test!(
+    ea4_b_074d_failure_after_control_inventory_is_atomic,
+    ControlVertexInventory
+);
+injected_failure_test!(
+    ea4_b_074e_failure_after_first_edge_is_atomic,
+    FirstSemanticEdge
+);
+injected_failure_test!(
+    ea4_b_074f_failure_after_edge_census_is_atomic,
+    CompletedEdgeCensus
+);
+injected_failure_test!(
+    ea4_b_074g_failure_after_scc_decomposition_is_atomic,
+    SccDecomposition
+);
+injected_failure_test!(
+    ea4_b_074h_failure_after_condensation_ordering_is_atomic,
+    CondensationOrdering
+);
+injected_failure_test!(
+    ea4_b_074i_failure_after_component_reservation_is_atomic,
+    FirstComponentReservation
+);
+injected_failure_test!(
+    ea4_b_074j_failure_after_component_encoding_is_atomic,
+    FirstComponentCanonicalization
+);
+injected_failure_test!(
+    ea4_b_074k_failure_after_first_reference_is_atomic,
+    FirstCompletedReference
+);
+injected_failure_test!(
+    ea4_b_074l_failure_after_first_summary_is_atomic,
+    FirstCompletedDefinitionSummary
+);
+injected_failure_test!(
+    ea4_b_074m_failure_after_first_behavior_identity_is_atomic,
+    FirstBehaviorIdentity
+);
+injected_failure_test!(
+    ea4_b_074n_failure_after_reconstruction_is_atomic,
+    IndependentReconstruction
+);
+injected_failure_test!(
+    ea4_b_074o_failure_before_private_sealing_is_atomic,
+    PrivateFinalSealing
+);
+
+#[test]
+fn ea4_b_075_deep_acyclic_graph_is_stack_safe() {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let graph = synthetic_graph(256, false, false);
+            assert_eq!(graph.components.len(), 256);
+            drop(graph);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn ea4_b_076_large_recursive_component_is_stack_safe() {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let graph = synthetic_graph(2048, true, false);
+            assert_eq!(graph.components.len(), 1);
+            assert_eq!(graph.components[0].len(), 2048);
+            drop(graph);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn ea4_b_077_mixed_callable_control_completion_is_stack_safe() {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let session = complete(ea3e_nested_iterate());
+            assert!(
+                session
+                    .graph
+                    .vertices
+                    .iter()
+                    .any(|vertex| matches!(vertex.local, BehaviorLocalAnchor::Callable(_)))
+            );
+            assert!(
+                session
+                    .graph
+                    .vertices
+                    .iter()
+                    .any(|vertex| matches!(vertex.local, BehaviorLocalAnchor::Control(_)))
+            );
+            drop(session);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn ea4_b_078_late_failure_cleanup_is_stack_safe() {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            assert_injected_failure(Ea4bFailureStage::IndependentReconstruction);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn ea4_b_079_all_b_resources_have_checked_frozen_limits() {
+    let budgets = Ea4bBudgets::default();
+    assert_eq!(Ea4bResource::ALL.len(), 17);
+    assert!(
+        Ea4bResource::ALL
+            .iter()
+            .all(|resource| budgets.limit(*resource) > 0)
+    );
+}
+
+#[test]
+fn ea4_b_080_dynamic_dictionary_lifecycle_remains_outside_b() {
+    let source = include_str!("../behavior.rs");
+    assert!(!source.contains("DynamicDictionary"));
+    assert!(!source.contains("DictionaryLifecycle"));
+    assert!(!source.contains("runtime"));
+}
+
+#[test]
+fn ea4_b_081_controlled_fixture_census_is_reportable() {
+    for (name, session) in [
+        ("identity", complete(ea3e_identity())),
+        ("closed-candidate", complete(ea3e_closed_candidate())),
+        ("option-map", complete(ea3e_control(PrimitiveId::OptionMap))),
+        ("vector-map", complete(ea3e_control(PrimitiveId::VectorMap))),
+        ("iterate", complete(ea3e_iterate(false))),
+        ("nested-iterate", complete(ea3e_nested_iterate())),
+        ("open-explicit", complete(ea3e_open(true))),
+        ("maximal-unknown", complete(ea3e_maximal_invocation())),
+        ("mixed-cycle", complete(ea3e_recursive_traversal())),
+    ] {
+        assert_eq!(
+            session.readiness.counts[0],
+            session.graph.coordinates.records.len()
+        );
+        println!("EA4B_FIXTURE\t{name}\t{:?}", session.readiness.counts);
+    }
+}

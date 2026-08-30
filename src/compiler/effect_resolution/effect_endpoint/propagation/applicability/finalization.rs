@@ -1371,5 +1371,8 @@ fn fail_after(
     }
 }
 
+#[allow(dead_code)]
+mod behavior;
+
 #[cfg(test)]
 mod tests;
