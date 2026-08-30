@@ -12,6 +12,7 @@ const DEFINITION_BINDING_DOMAIN: &[u8] = b"loom.effect-audit.ea4-c.definition-bi
 const PROGRAM_IDENTITY_DOMAIN: &[u8] = b"loom.effect-audit.ea4-c.program-identity";
 const READINESS_DOMAIN: &[u8] = b"loom.effect-audit.ea4-c.readiness";
 const EA4C_VERSION: u16 = 1;
+const WHOLE_EA4_AGGREGATE_LIMIT: usize = 268_435_456;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EffectAuditUnsupportedOrigin {
@@ -52,10 +53,11 @@ pub(crate) enum EffectAuditFinalizationResource {
     ReadinessReconstructionWork,
     IndependentReconstructionWork,
     AggregateWork,
+    WholeEa4AggregateWork,
 }
 
 impl EffectAuditFinalizationResource {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::OriginProofRecords,
         Self::AdmissionProofRecords,
         Self::FinalRecords,
@@ -66,6 +68,7 @@ impl EffectAuditFinalizationResource {
         Self::ReadinessReconstructionWork,
         Self::IndependentReconstructionWork,
         Self::AggregateWork,
+        Self::WholeEa4AggregateWork,
     ];
 
     fn index(self) -> usize {
@@ -80,13 +83,14 @@ impl EffectAuditFinalizationResource {
             Self::ReadinessReconstructionWork => 7,
             Self::IndependentReconstructionWork => 8,
             Self::AggregateWork => 9,
+            Self::WholeEa4AggregateWork => 10,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct EffectAuditFinalizationBudgets {
-    limits: [usize; 10],
+    limits: [usize; 11],
 }
 
 impl Default for EffectAuditFinalizationBudgets {
@@ -103,6 +107,7 @@ impl Default for EffectAuditFinalizationBudgets {
                 8_388_608,
                 8_388_608,
                 268_435_456,
+                WHOLE_EA4_AGGREGATE_LIMIT,
             ],
         }
     }
@@ -163,7 +168,11 @@ impl EffectAuditFinalizationMeter {
                 attempted,
             });
         }
-        if resource != EffectAuditFinalizationResource::AggregateWork {
+        if !matches!(
+            resource,
+            EffectAuditFinalizationResource::AggregateWork
+                | EffectAuditFinalizationResource::WholeEa4AggregateWork
+        ) {
             let aggregate = self
                 .usage
                 .values
@@ -331,7 +340,20 @@ struct EffectAuditedProgramIdentity {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct EffectAuditFinalReadiness {
     counts: [usize; 12],
+    work_usage: Ea4TotalUsage,
     canonical_bytes: Box<[u8]>,
+}
+
+/// Normalized EA-4 work authority. Each predecessor meter is stage-only: A
+/// contains only `Ea4aResource` charges, B only `Ea4bResource` charges, and C
+/// only `EffectAuditFinalizationResource` charges. Their checked sum therefore
+/// counts every retained stage charge exactly once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Ea4TotalUsage {
+    ea4a_stage_work: usize,
+    ea4b_stage_work: usize,
+    ea4c_stage_work: usize,
+    total_ea4_work: usize,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -383,11 +405,7 @@ impl EffectAuditedMonoCatProgram {
     }
 
     pub(crate) fn aggregate_work(&self) -> usize {
-        self.resource_usage
-            .values
-            .get(&EffectAuditFinalizationResource::AggregateWork)
-            .copied()
-            .unwrap_or(0)
+        self.readiness.work_usage.total_ea4_work
     }
 }
 
@@ -435,6 +453,14 @@ fn run_internal(
         EffectAuditFinalizationStage::IndependentReconstruction,
     )?;
     let readiness = reconstruct_final_readiness(&completed, &core, &mut meter)?;
+    let independently_reconstructed_work_usage = reconstruct_ea4_total_usage(
+        &completed,
+        &meter.usage,
+        budgets.limit(EffectAuditFinalizationResource::WholeEa4AggregateWork),
+    )?;
+    if independently_reconstructed_work_usage != readiness.work_usage {
+        return Err(EffectAuditFinalizationError::IndependentReconstructionMismatch);
+    }
     fail_after_c(
         injected,
         EffectAuditFinalizationStage::ReadinessReconstruction,
@@ -791,6 +817,33 @@ fn construct_program_identity(
     evidence: &EffectAuditEvidenceManifestIdentity,
     meter: &mut EffectAuditFinalizationMeter,
 ) -> Result<EffectAuditedProgramIdentity, EffectAuditFinalizationError> {
+    let components = canonical_component_inventory(completed)?;
+    construct_program_identity_from_inventory(completed, &components, bindings, evidence, meter)
+}
+
+fn canonical_component_inventory(
+    completed: &EffectAuditBehaviorCompletionSession,
+) -> Result<Vec<Box<[u8]>>, EffectAuditFinalizationError> {
+    let mut components = completed
+        .components
+        .records
+        .iter()
+        .map(|record| record.identity.canonical_bytes.clone())
+        .collect::<Vec<_>>();
+    components.sort();
+    if components.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(EffectAuditFinalizationError::ProgramIdentityMismatch);
+    }
+    Ok(components)
+}
+
+fn construct_program_identity_from_inventory(
+    completed: &EffectAuditBehaviorCompletionSession,
+    component_inventory: &[Box<[u8]>],
+    bindings: &DefinitionBehaviorBindings,
+    evidence: &EffectAuditEvidenceManifestIdentity,
+    meter: &mut EffectAuditFinalizationMeter,
+) -> Result<EffectAuditedProgramIdentity, EffectAuditFinalizationError> {
     let mut bytes = Vec::new();
     put_c_bytes(&mut bytes, PROGRAM_IDENTITY_DOMAIN)?;
     bytes.extend_from_slice(&EA4C_VERSION.to_le_bytes());
@@ -810,12 +863,7 @@ fn construct_program_identity(
         &completed.ea4a.ea3e.propagation.profile.canonical_bytes,
     )?;
     put_c_bytes(&mut bytes, &completed.behavior_schema.canonical_bytes)?;
-    let mut components = completed
-        .components
-        .records
-        .iter()
-        .map(|record| record.identity.canonical_bytes.clone())
-        .collect::<Vec<_>>();
+    let mut components = component_inventory.to_vec();
     components.sort();
     if components.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(EffectAuditFinalizationError::ProgramIdentityMismatch);
@@ -855,6 +903,17 @@ fn reconstruct_final_readiness(
                 EffectAuditFinalizationResource::ReadinessReconstructionWork,
             ))?,
     )?;
+    let work_usage = reconstruct_ea4_total_usage(
+        completed,
+        &meter.usage,
+        meter
+            .budgets
+            .limit(EffectAuditFinalizationResource::WholeEa4AggregateWork),
+    )?;
+    meter.charge(
+        EffectAuditFinalizationResource::WholeEa4AggregateWork,
+        work_usage.total_ea4_work,
+    )?;
     let counts = [
         completed.ea4a.ea3e.bound_declarations.records.len(),
         completed.ea4a.ea3e.bound_uses.records.len(),
@@ -871,7 +930,7 @@ fn reconstruct_final_readiness(
         0,
         0,
         0,
-        meter.aggregate(),
+        work_usage.total_ea4_work,
     ];
     let mut bytes = Vec::new();
     put_c_bytes(&mut bytes, READINESS_DOMAIN)?;
@@ -886,9 +945,84 @@ fn reconstruct_final_readiness(
                 .to_le_bytes(),
         );
     }
+    for count in [
+        work_usage.ea4a_stage_work,
+        work_usage.ea4b_stage_work,
+        work_usage.ea4c_stage_work,
+        work_usage.total_ea4_work,
+    ] {
+        bytes.extend_from_slice(
+            &u64::try_from(count)
+                .map_err(|_| EffectAuditFinalizationError::CanonicalEncodingOverflow)?
+                .to_le_bytes(),
+        );
+    }
     Ok(EffectAuditFinalReadiness {
         counts,
+        work_usage,
         canonical_bytes: bytes.into_boxed_slice(),
+    })
+}
+
+fn reconstruct_ea4_total_usage(
+    completed: &EffectAuditBehaviorCompletionSession,
+    ea4c_usage: &EffectAuditFinalizationUsage,
+    whole_limit: usize,
+) -> Result<Ea4TotalUsage, EffectAuditFinalizationError> {
+    let ea4a_stage_work = completed
+        .ea4a
+        .usage
+        .values
+        .get(&Ea4aResource::AggregateWork)
+        .copied()
+        .unwrap_or(0);
+    let ea4b_stage_work = completed
+        .usage
+        .values
+        .get(&Ea4bResource::AggregateWork)
+        .copied()
+        .unwrap_or(0);
+    let ea4c_stage_work = ea4c_usage
+        .values
+        .get(&EffectAuditFinalizationResource::AggregateWork)
+        .copied()
+        .unwrap_or(0);
+    reconstruct_ea4_total_usage_from_stage_work(
+        ea4a_stage_work,
+        ea4b_stage_work,
+        ea4c_stage_work,
+        whole_limit,
+    )
+}
+
+fn reconstruct_ea4_total_usage_from_stage_work(
+    ea4a_stage_work: usize,
+    ea4b_stage_work: usize,
+    ea4c_stage_work: usize,
+    whole_limit: usize,
+) -> Result<Ea4TotalUsage, EffectAuditFinalizationError> {
+    let b_and_c = ea4b_stage_work.checked_add(ea4c_stage_work).ok_or(
+        EffectAuditFinalizationError::BudgetArithmeticOverflow(
+            EffectAuditFinalizationResource::WholeEa4AggregateWork,
+        ),
+    )?;
+    let total_ea4_work = ea4a_stage_work.checked_add(b_and_c).ok_or(
+        EffectAuditFinalizationError::BudgetArithmeticOverflow(
+            EffectAuditFinalizationResource::WholeEa4AggregateWork,
+        ),
+    )?;
+    if total_ea4_work > whole_limit {
+        return Err(EffectAuditFinalizationError::BudgetExceeded {
+            resource: EffectAuditFinalizationResource::WholeEa4AggregateWork,
+            budget: whole_limit,
+            attempted: total_ea4_work,
+        });
+    }
+    Ok(Ea4TotalUsage {
+        ea4a_stage_work,
+        ea4b_stage_work,
+        ea4c_stage_work,
+        total_ea4_work,
     })
 }
 

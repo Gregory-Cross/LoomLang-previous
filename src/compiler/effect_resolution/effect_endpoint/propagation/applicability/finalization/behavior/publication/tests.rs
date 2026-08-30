@@ -338,3 +338,249 @@ fn ea4_c_016_published_type_has_no_proof_minting_escape_hatches() {
         assert!(!source.contains(forbidden), "authority leak {forbidden}");
     }
 }
+
+#[test]
+fn ea4_c_017_stage_local_work_cannot_exceed_the_whole_ea4_ceiling_in_sum() {
+    let a = 80 * 1024 * 1024;
+    let b = 80 * 1024 * 1024;
+    let c = WHOLE_EA4_AGGREGATE_LIMIT - a - b + 1;
+    assert!(a < 256 * 1024 * 1024);
+    assert!(b < 256 * 1024 * 1024);
+    assert!(c < 256 * 1024 * 1024);
+    assert_eq!(
+        reconstruct_ea4_total_usage_from_stage_work(a, b, c, WHOLE_EA4_AGGREGATE_LIMIT,),
+        Err(EffectAuditFinalizationError::BudgetExceeded {
+            resource: EffectAuditFinalizationResource::WholeEa4AggregateWork,
+            budget: WHOLE_EA4_AGGREGATE_LIMIT,
+            attempted: WHOLE_EA4_AGGREGATE_LIMIT + 1,
+        })
+    );
+}
+
+#[test]
+fn ea4_c_018_whole_ea4_exact_limit_succeeds_and_one_below_fails() {
+    let a = 1;
+    let b = 2;
+    let c = WHOLE_EA4_AGGREGATE_LIMIT - a - b;
+    let exact =
+        reconstruct_ea4_total_usage_from_stage_work(a, b, c, WHOLE_EA4_AGGREGATE_LIMIT).unwrap();
+    assert_eq!(exact.total_ea4_work, WHOLE_EA4_AGGREGATE_LIMIT);
+    assert_eq!(
+        reconstruct_ea4_total_usage_from_stage_work(a, b, c, WHOLE_EA4_AGGREGATE_LIMIT - 1,),
+        Err(EffectAuditFinalizationError::BudgetExceeded {
+            resource: EffectAuditFinalizationResource::WholeEa4AggregateWork,
+            budget: WHOLE_EA4_AGGREGATE_LIMIT - 1,
+            attempted: WHOLE_EA4_AGGREGATE_LIMIT,
+        })
+    );
+}
+
+#[test]
+fn ea4_c_019_whole_ea4_checked_add_overflow_is_structured() {
+    assert_eq!(
+        reconstruct_ea4_total_usage_from_stage_work(1, usize::MAX, 1, usize::MAX),
+        Err(EffectAuditFinalizationError::BudgetArithmeticOverflow(
+            EffectAuditFinalizationResource::WholeEa4AggregateWork,
+        ))
+    );
+    assert_eq!(
+        reconstruct_ea4_total_usage_from_stage_work(usize::MAX, 1, 0, usize::MAX),
+        Err(EffectAuditFinalizationError::BudgetArithmeticOverflow(
+            EffectAuditFinalizationResource::WholeEa4AggregateWork,
+        ))
+    );
+}
+
+#[test]
+fn ea4_c_020_stage_and_whole_usage_tampering_is_rejected() {
+    for tamper in 0..7 {
+        let mut audited = EffectAuditFinalization::run(ea3e_identity()).unwrap();
+        match tamper {
+            0 => {
+                let value = audited.completed.ea4a.usage.values[&Ea4aResource::AggregateWork];
+                audited
+                    .completed
+                    .ea4a
+                    .usage
+                    .values
+                    .insert(Ea4aResource::AggregateWork, value + 1);
+            }
+            1 => {
+                let value = audited.completed.usage.values[&Ea4bResource::AggregateWork];
+                audited
+                    .completed
+                    .usage
+                    .values
+                    .insert(Ea4bResource::AggregateWork, value + 1);
+            }
+            2 => {
+                let value =
+                    audited.resource_usage.values[&EffectAuditFinalizationResource::AggregateWork];
+                audited
+                    .resource_usage
+                    .values
+                    .insert(EffectAuditFinalizationResource::AggregateWork, value + 1);
+            }
+            3 => audited.readiness.work_usage.ea4a_stage_work += 1,
+            4 => audited.readiness.work_usage.ea4b_stage_work += 1,
+            5 => audited.readiness.work_usage.ea4c_stage_work += 1,
+            6 => {
+                audited.readiness.work_usage.total_ea4_work += 1;
+                audited.resource_usage.values.insert(
+                    EffectAuditFinalizationResource::WholeEa4AggregateWork,
+                    audited.readiness.work_usage.total_ea4_work,
+                );
+            }
+            _ => unreachable!(),
+        }
+        assert!(validate_published(&audited).is_err(), "tamper {tamper}");
+    }
+}
+
+#[test]
+fn ea4_c_021_late_whole_budget_failure_is_stack_safe_and_atomic() {
+    let baseline = EffectAuditFinalization::run(ea3e_control(PrimitiveId::VectorMap)).unwrap();
+    let required = baseline.readiness.work_usage.total_ea4_work;
+    drop(baseline);
+    let handle = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            for _ in 0..8 {
+                assert!(matches!(
+                    run_internal(
+                        ea3e_control(PrimitiveId::VectorMap),
+                        EffectAuditFinalizationBudgets::default().with_limit(
+                            EffectAuditFinalizationResource::WholeEa4AggregateWork,
+                            required - 1,
+                        ),
+                        None,
+                    ),
+                    Err(EffectAuditFinalizationError::BudgetExceeded {
+                        resource: EffectAuditFinalizationResource::WholeEa4AggregateWork,
+                        budget,
+                        attempted,
+                    }) if budget == required - 1 && attempted == required
+                ));
+            }
+        })
+        .unwrap();
+    handle.join().unwrap();
+}
+
+fn program_component_inventory(identity: &EffectAuditedProgramIdentity) -> Vec<Box<[u8]>> {
+    fn take_u64(bytes: &[u8], cursor: &mut usize) -> u64 {
+        let end = *cursor + 8;
+        let value = u64::from_le_bytes(bytes[*cursor..end].try_into().unwrap());
+        *cursor = end;
+        value
+    }
+
+    fn take_bytes(bytes: &[u8], cursor: &mut usize) -> Box<[u8]> {
+        let len = usize::try_from(take_u64(bytes, cursor)).unwrap();
+        let end = *cursor + len;
+        let value = bytes[*cursor..end].to_vec().into_boxed_slice();
+        *cursor = end;
+        value
+    }
+
+    let bytes = &identity.canonical_bytes;
+    let mut cursor = 0;
+    assert_eq!(&*take_bytes(bytes, &mut cursor), PROGRAM_IDENTITY_DOMAIN);
+    cursor += 2;
+    let _source = take_bytes(bytes, &mut cursor);
+    let _profile = take_bytes(bytes, &mut cursor);
+    let _schema = take_bytes(bytes, &mut cursor);
+    let count = usize::try_from(take_u64(bytes, &mut cursor)).unwrap();
+    (0..count).map(|_| take_bytes(bytes, &mut cursor)).collect()
+}
+
+#[test]
+fn ea4_c_022_program_identity_binds_every_component_exactly_once() {
+    let audited = EffectAuditFinalization::run(ea3e_control(PrimitiveId::VectorMap)).unwrap();
+    let encoded = program_component_inventory(&audited.program_identity);
+    let expected = canonical_component_inventory(&audited.completed).unwrap();
+    assert_eq!(encoded, expected);
+    assert_eq!(
+        encoded
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        audited.completed.components.records.len(),
+    );
+}
+
+#[test]
+fn ea4_c_023_component_table_order_cannot_change_program_identity() {
+    let mut audited = EffectAuditFinalization::run(ea3e_control(PrimitiveId::VectorMap)).unwrap();
+    let expected = audited.program_identity.canonical_bytes.clone();
+    audited.completed.components.records.reverse();
+    let reordered = construct_program_identity(
+        &audited.completed,
+        &audited.definition_bindings,
+        &audited.evidence_manifest,
+        &mut EffectAuditFinalizationMeter::new(EffectAuditFinalizationBudgets::default()),
+    )
+    .unwrap();
+    assert_eq!(reordered.canonical_bytes, expected);
+}
+
+#[test]
+fn ea4_c_024_wrong_component_inventory_cannot_reproduce_program_identity() {
+    for extra in [false, true] {
+        let mut audited =
+            EffectAuditFinalization::run(ea3e_control(PrimitiveId::VectorMap)).unwrap();
+        let mut inventory = canonical_component_inventory(&audited.completed).unwrap();
+        if extra {
+            let mut foreign = inventory.last().unwrap().to_vec();
+            foreign.push(0xff);
+            inventory.push(foreign.into_boxed_slice());
+        } else {
+            inventory.pop();
+        }
+        let wrong = construct_program_identity_from_inventory(
+            &audited.completed,
+            &inventory,
+            &audited.definition_bindings,
+            &audited.evidence_manifest,
+            &mut EffectAuditFinalizationMeter::new(EffectAuditFinalizationBudgets::default()),
+        )
+        .unwrap();
+        assert_ne!(
+            wrong.canonical_bytes,
+            audited.program_identity.canonical_bytes
+        );
+        audited.program_identity = wrong;
+        assert!(validate_published(&audited).is_err());
+    }
+}
+
+#[test]
+fn ea4_c_025_duplicate_component_inventory_is_rejected() {
+    let audited = EffectAuditFinalization::run(ea3e_control(PrimitiveId::VectorMap)).unwrap();
+    let mut inventory = canonical_component_inventory(&audited.completed).unwrap();
+    inventory.push(inventory[0].clone());
+    assert_eq!(
+        construct_program_identity_from_inventory(
+            &audited.completed,
+            &inventory,
+            &audited.definition_bindings,
+            &audited.evidence_manifest,
+            &mut EffectAuditFinalizationMeter::new(EffectAuditFinalizationBudgets::default()),
+        ),
+        Err(EffectAuditFinalizationError::ProgramIdentityMismatch)
+    );
+}
+
+#[test]
+fn ea4_c_026_same_component_fingerprint_with_different_bytes_fails_closed() {
+    let mut audited = EffectAuditFinalization::run(ea3e_control(PrimitiveId::VectorMap)).unwrap();
+    let original_fingerprint = audited.completed.components.records[0].identity.fingerprint;
+    audited.completed.components.records[0]
+        .identity
+        .canonical_bytes[0] ^= 0xff;
+    assert_eq!(
+        audited.completed.components.records[0].identity.fingerprint,
+        original_fingerprint,
+    );
+    assert!(validate_published(&audited).is_err());
+}

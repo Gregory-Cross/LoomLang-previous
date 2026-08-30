@@ -113,6 +113,55 @@ impl EffectAuditPipelineError {
 /// Its proof-bearing payload remains sealed inside the compiler. The stable
 /// identities and bounded census are observable without exposing raw tables or
 /// an optimizer-opening capability.
+///
+/// The physical regression driver is not part of an external non-test build:
+///
+/// ```compile_fail
+/// // EA4C_FIREWALL_BACKEND_REGRESSION_PIPELINE
+/// use Loom::compiler::pipeline::BackendRegressionPipeline;
+/// ```
+///
+/// Callable materialization cannot be opened directly for optimization:
+///
+/// ```compile_fail
+/// // EA4C_FIREWALL_OPEN_FOR_OPTIMIZATION
+/// use Loom::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram;
+/// fn bypass(program: CallableMaterializedMonoCatProgram) {
+///     let _ = program.open_for_optimization();
+/// }
+/// ```
+///
+/// The old linker-to-LIR routes do not exist for external consumers:
+///
+/// ```compile_fail
+/// // EA4C_FIREWALL_OLD_LINKER_LIR_ROUTE
+/// use Loom::compiler::linker::Linker;
+/// use Loom::compiler::pipeline::CompilationSession;
+/// fn bypass() {
+///     let _ = Linker::new().link_compilation("fixture.loom", &CompilationSession::host_default());
+/// }
+/// ```
+///
+/// Layout translation is test-only:
+///
+/// ```compile_fail
+/// // EA4C_FIREWALL_LAYOUT_TRANSLATOR
+/// use Loom::compiler::layout_translator::translate;
+/// ```
+///
+/// The raw materialized-to-optimizer entry is test-only under every feature:
+///
+/// ```compile_fail
+/// // EA4C_FIREWALL_RAW_OPTIMIZER_ENTRY
+/// use Loom::compiler::categorical_egraph::optimize_categorical_module;
+/// ```
+///
+/// Physical regression fixtures are private and test-only:
+///
+/// ```compile_fail
+/// // EA4C_FIREWALL_PRIVATE_BACKEND_FIXTURES
+/// use Loom::compiler::backend_regression::native_jit;
+/// ```
 #[must_use]
 #[derive(Debug)]
 pub struct EffectAuditedCompilation {
