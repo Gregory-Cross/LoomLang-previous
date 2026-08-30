@@ -1,4 +1,4 @@
-# EA-4-C Bounded Implementation Review Input
+# EA-4-C-R1 Bounded Implementation Review Input
 
 ## Review boundary
 
@@ -7,11 +7,14 @@ starting EA-4-B: 432cd4990ab4b89e88f57485be229b412a5acf49
 publication:     66e22a8
 pipeline seal:   e6f1022
 fixture repair:  42fd1b5
+initial audit:   f7714e5
+bounded R1:      1c0cda9
 contract:        aabca1e01fd58b3ec6577bc5539fd2ae458b8c67
 frozen EA-3E:    7d69eea54301f43cd7b71f96f12397ec9f5011c9
 ```
 
 Review the final EffectAudit publication boundary, canonical final authority,
+one whole-EA-4 resource ceiling, direct complete-component-set identity,
 target-independent pipeline, UsageLinearity cutoff, production backend
 firewall, and test-only regression isolation.
 
@@ -64,26 +67,28 @@ src/compiler/backend_regression/categorical_egraph_benchmark.rs
 | Authority | Source |
 | --- | --- |
 | domain/version and unsupported origin domain | `publication.rs:9-42` |
-| ten checked resources and limits | `publication.rs:44-205` |
-| fifteen failure stages and structured errors | `publication.rs:208-268` |
-| final-record grammar | `publication.rs:270-310` |
-| manifest, binding, program identity, readiness | `publication.rs:312-347` |
-| sealed EffectAudited typestate | `publication.rs:350-393` |
-| sole owning finalization transition | `publication.rs:395-464` |
-| production/fixture authority gate | `publication.rs:466-477` |
-| final policy and record construction | `publication.rs:479-649` |
-| evidence-manifest construction | `publication.rs:651-740` |
-| canonical definition bindings | `publication.rs:742-789` |
-| final program identity | `publication.rs:791-839` |
-| readiness reconstruction | `publication.rs:842-893` |
-| independent published validation | `publication.rs:895-927` |
-| digest/full-byte collision closure | `publication.rs:929-956` |
-| focused C crucibles | `publication/tests.rs:88-342` |
-| public sealed result and target-independent driver | `pipeline.rs:78-210` |
-| structured UsageLinearity cutoff | `pipeline.rs:228-296`, `669-684` |
-| test-only backend regression driver | `pipeline.rs:684-799` |
-| production source entry | `linker.rs:111-116` |
-| test-only old physical linker path | `linker.rs:118-145` |
+| eleven checked resources and limits | `publication.rs:45-220` |
+| fifteen failure stages and structured errors | `publication.rs:217-277` |
+| final-record grammar | `publication.rs:279-313` |
+| manifest, binding, program identity, readiness | `publication.rs:315-367` |
+| sealed EffectAudited typestate | `publication.rs:372-412` |
+| sole owning finalization transition | `publication.rs:415-491` |
+| production/fixture authority gate | `publication.rs:493-504` |
+| final policy and record construction | `publication.rs:506-673` |
+| evidence-manifest construction | `publication.rs:675-765` |
+| canonical definition bindings | `publication.rs:767-812` |
+| complete sorted component inventory | `publication.rs:824-838` |
+| final program identity | `publication.rs:840-888` |
+| readiness and normalized whole-EA-4 work | `publication.rs:890-1027` |
+| independent published validation | `publication.rs:1029-1070` |
+| digest/full-byte collision closure | `publication.rs:1072-1099` |
+| focused C crucibles | `publication/tests.rs:88-589` |
+| external consumer firewall witnesses | `pipeline.rs:119-164` |
+| public sealed result and target-independent driver | `pipeline.rs:167-259` |
+| structured UsageLinearity cutoff | `pipeline.rs:277-345`, `718-733` |
+| test-only backend regression driver | `pipeline.rs:804-919` |
+| production source entry | `linker.rs:111-114` |
+| test-only old physical linker path | `linker.rs:116-147` |
 | migrated physical regression modules | `src/compiler/backend_regression/` |
 
 Line numbers identify the reviewed implementation lineage and may move under a
@@ -111,16 +116,22 @@ numbers alone.
 11. Does independent reconstruction recompute all final families rather than
     validate stored digests alone?
 12. Are all charged resources checked with exact arithmetic and aggregate work?
-13. Can an injected late failure return any published typestate or partial
+13. Are the retained A, B, and C aggregate values stage-only, summed with
+    checked arithmetic exactly once, and rejected above `268_435_456`?
+14. Does readiness retain all three stage totals and the whole total without
+    putting resource-meter state into completed behavior identity?
+15. Does program identity directly encode every complete B component identity
+    exactly once, sorted by full canonical bytes independently of arena order?
+16. Can an injected late failure return any published typestate or partial
     authority?
-14. Is `EffectAuditPipeline::run` target-independent and the only semantic driver?
-15. Does every production LIR/backend/JIT request stop at UsageLinearity while
+17. Is `EffectAuditPipeline::run` target-independent and the only semantic driver?
+18. Does every production LIR/backend/JIT request stop at UsageLinearity while
     retaining the exact audit result?
-16. Can any public raw helper, optimizer-opening method, linker route, example,
+19. Can any public raw helper, optimizer-opening method, linker route, example,
     or fixture bypass the cutoff?
-17. Is `BackendRegressionPipeline` absent from non-test builds and incapable of
+20. Is `BackendRegressionPipeline` absent from non-test builds and incapable of
     publishing production proof authority?
-18. Did migration of old integration fixtures preserve their substantive test
+21. Did migration of old integration fixtures preserve their substantive test
     behavior while removing their separate public-crate access?
 
 ## Semantic disposition matrix
@@ -190,6 +201,20 @@ a proof-bearing transition.
 014      bounded-stack late-failure cleanup
 015      target/backend/local identity exclusion
 016      proof-minting API firewall
+017-021  whole-EA-4 accounting, overflow, tamper, and atomic bounded-stack failure
+022-026  complete component inventory and full-byte collision closure
+```
+
+External compile-fail markers, each executed as a dependent crate under default
+and all-feature builds:
+
+```text
+EA4C_FIREWALL_BACKEND_REGRESSION_PIPELINE
+EA4C_FIREWALL_OPEN_FOR_OPTIMIZATION
+EA4C_FIREWALL_OLD_LINKER_LIR_ROUTE
+EA4C_FIREWALL_LAYOUT_TRANSLATOR
+EA4C_FIREWALL_RAW_OPTIMIZER_ENTRY
+EA4C_FIREWALL_PRIVATE_BACKEND_FIXTURES
 ```
 
 Pipeline/linker source and execution tests add exact phase ordering,
@@ -205,22 +230,37 @@ CARGO_BUILD_JOBS=2
 ```
 
 ```text
+cargo test --lib ea4_a_ -j 2 -- --test-threads=1
+    65 passed
+
+cargo test --lib ea4_b_ -j 2 -- --test-threads=1
+    117 passed
+
+cargo test --lib ea4_c_ -j 2 -- --test-threads=1
+    26 passed
+
+cargo test --doc -j 2
+    6 external EA-4-C compile-fail docs passed
+
+cargo test --doc --all-features -j 2
+    11 compile-fail docs passed, including all 6 EA-4-C firewalls
+
 cargo test --lib -j 2 -- --test-threads=1
-    1192 passed
+    1202 passed
 
 cargo test --all-targets -j 2 -- --test-threads=1
-    1192 library + 1 binary + 2 negative-ABI passed
+    1202 library + 1 binary + 2 negative-ABI passed
 
 cargo test --features categorical-egraph-pilot -j 2 -- --test-threads=1
-    1245 library + 1 binary + 2 negative-ABI passed
+    1255 library + 1 binary + 2 negative-ABI + 6 external compile-fail docs passed
 
 cargo test --features heap-vector-pilot -j 2 -- --test-threads=1
-    1429 passed, 1 intentionally ignored
-    binary, negative-ABI, and 5 compile-fail docs passed
+    1439 passed, 1 intentionally ignored
+    binary, negative-ABI, and 11 compile-fail docs passed
 
 cargo test --all-features -j 2 -- --test-threads=1
-    1590 passed, 1 intentionally ignored
-    binary, negative-ABI, and 5 compile-fail docs passed
+    1600 passed, 1 intentionally ignored
+    binary, negative-ABI, and 11 compile-fail docs passed
 
 cargo check --all-features -j 2
 cargo fmt --all -- --check
@@ -234,8 +274,8 @@ git diff --check
 Return one of:
 
 ```text
-GO — freeze EA-4-C and proceed to the UsageLinearity contract checkpoint
-GO WITH BOUNDED EA-4-C REPAIR
+GO — freeze EA-4-C-R1 and proceed to the UsageLinearity contract checkpoint
+GO WITH ONE FURTHER BOUNDED EA-4-C-R1 REPAIR
 NO-GO — reopen a named EA-4-C invariant
 ```
 

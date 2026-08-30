@@ -1,7 +1,8 @@
 # EffectAudit EA-4-C Conformance Audit
 
-Status: final EffectAudit publication authority complete; production pipeline
-stops fail-closed before the unimplemented UsageLinearity audit
+Status: final EffectAudit publication authority complete after bounded EA-4-C-R1
+resource/identity/firewall hardening; production pipeline stops fail-closed
+before the unimplemented UsageLinearity audit
 
 Starting authority: `432cd4990ab4b89e88f57485be229b412a5acf49`
 
@@ -17,6 +18,8 @@ Implementation lineage:
 - `e089599` — Publish EffectAudited and seal backend bypasses
 - `e6f1022` — Cut off unaudited backend publication
 - `42fd1b5` — Route backend fixtures through the private regression driver
+- `f7714e5` — Record EA-4-C publication conformance
+- `1c0cda9` — Enforce the whole EA-4 publication budget
 
 ## Result
 
@@ -24,9 +27,10 @@ EA-4-C is the sole owning production transition from frozen EA-3E authority to
 `EffectAuditedMonoCatProgram`. It reconstructs and validates the complete EA-4-A
 and EA-4-B transactions, applies the deliberately bounded V1 final policy,
 constructs the final evidence manifest, binds every definition to its completed
-behavior identity, constructs the final program identity, independently
-reconstructs all final authority, and publishes one immutable semantic
-typestate.
+behavior identity, directly binds the complete sorted component inventory into
+the final program identity, independently reconstructs all final authority,
+enforces one nonduplicating whole-EA-4 aggregate ceiling, and publishes one
+immutable semantic typestate.
 
 The public source pipeline now ends honestly at `EffectAuditedCompilation`.
 Requests for LIR, backend-legal LIR, or JIT compilation run the exact audit
@@ -43,7 +47,7 @@ mechanisms remain available only to in-crate regression tests through a
 ## Final publication authority
 
 `EffectAuditFinalization::run` in
-`finalization/behavior/publication.rs:397-403` is the only production constructor
+`finalization/behavior/publication.rs:415-421` is the only production constructor
 for `EffectAuditedMonoCatProgram`. The transition owns an
 `Ea3eReadyOperationalProgram`; callers cannot inject an EA-4-A or EA-4-B session,
 final records, evidence manifest, definition bindings, readiness record, or
@@ -59,10 +63,11 @@ The transition performs, in order:
 6. canonical definition-to-behavior binding;
 7. program-identity construction;
 8. independent reconstruction and complete-byte comparison;
-9. readiness reconstruction;
-10. private typestate assembly, validation, and atomic publication.
+9. readiness reconstruction, including checked A-only + B-only + C-only work;
+10. an independent whole-EA-4 work reconstruction before assembly;
+11. private typestate assembly, validation, and atomic publication.
 
-`EffectAuditedMonoCatProgram` (`publication.rs:350-358`) has no `Clone`,
+`EffectAuditedMonoCatProgram` (`publication.rs:372-380`) has no `Clone`,
 `Default`, serialization, raw-parts constructor, mutable table accessor,
 optimizer-opening capability, or downstream physical authority. Public code sees
 only the sealed `EffectAuditedCompilation` wrapper and read-only canonical
@@ -104,8 +109,11 @@ Final records bind the exact canonical use, declaration, applicable completed
 behavior identity, and proof/admission bytes. Definition bindings are ordered
 by canonical definition identity and bind the complete component identity,
 exact component entry ordinal, and completed behavior identity. Program identity
-binds the retained completed-behavior schema, final manifest, and complete
-definition binding set.
+binds the retained source/profile/schema authority, the complete
+component-identity inventory sorted by full canonical bytes, the complete
+canonically ordered definition binding set, and the final evidence-manifest
+identity. Each component appears exactly once; compact fingerprints never
+substitute for complete component bytes.
 
 Fingerprints are index hints only. Independent reconstruction derives the final
 core from the retained completed session a second time, compares full structures
@@ -120,7 +128,8 @@ identities and requires identical EffectAudit program and manifest bytes.
 
 ## Resources and transactionality
 
-Ten resources use checked arithmetic and a checked aggregate-work meter:
+Eleven resources use checked arithmetic. The first aggregate is the local
+EA-4-C stage meter; the second is the frozen whole-EA-4 ceiling:
 
 | Resource | Default limit |
 | --- | ---: |
@@ -133,7 +142,17 @@ Ten resources use checked arithmetic and a checked aggregate-work meter:
 | program-identity canonical bytes | 128 MiB |
 | readiness reconstruction work | 8,388,608 |
 | independent reconstruction work | 8,388,608 |
-| aggregate work | 256 MiB |
+| EA-4-C stage-only aggregate work | 256 MiB |
+| whole EA-4 aggregate work | 256 MiB |
+
+The retained A, B, and C aggregates are stage-only by construction: A records
+only `Ea4aResource` charges, B only `Ea4bResource` charges, and C only
+`EffectAuditFinalizationResource` charges. Finalization checked-adds these three
+values exactly once and requires the total to be at most `268_435_456`. The
+stage values and total are retained in readiness/resource authority, not in
+completed semantic behavior identity. The total is checked before final
+assembly, during the independent final reconstruction, and again when the
+published artifact is independently validated.
 
 Fifteen named failure stages cover source validation, structural completion,
 the first policy/origin/profile/comparison/record events, every final identity
@@ -145,7 +164,7 @@ on a 512 KiB thread stack.
 
 ## Canonical target-independent pipeline
 
-`EffectAuditPipeline::run` (`pipeline.rs:153-210`) contains the implemented
+`EffectAuditPipeline::run` (`pipeline.rs:204-259`) contains the implemented
 semantic sequence exactly once:
 
 ```text
@@ -183,9 +202,31 @@ translation, and optimizer-opening capabilities are test-only. Production code
 has no raw phase bypass. The regression driver does not exist in non-test builds
 and cannot mint `EffectAuditedCompilation` or any production successor.
 
+Six external-crate `compile_fail` witnesses on `EffectAuditedCompilation` prove
+the firewall under both default and all-feature builds:
+
+| Marker | Former surface proven inaccessible |
+| --- | --- |
+| `EA4C_FIREWALL_BACKEND_REGRESSION_PIPELINE` | `BackendRegressionPipeline` |
+| `EA4C_FIREWALL_OPEN_FOR_OPTIMIZATION` | `CallableMaterializedMonoCatProgram::open_for_optimization` |
+| `EA4C_FIREWALL_OLD_LINKER_LIR_ROUTE` | old `Linker::link_compilation` LIR route |
+| `EA4C_FIREWALL_LAYOUT_TRANSLATOR` | `layout_translator::translate` |
+| `EA4C_FIREWALL_RAW_OPTIMIZER_ENTRY` | raw `optimize_categorical_module` entry |
+| `EA4C_FIREWALL_PRIVATE_BACKEND_FIXTURES` | private physical regression fixtures |
+
+The exact historical-to-private regression mapping is:
+
+| Former integration surface | Private in-crate successor |
+| --- | --- |
+| `tests/characterization.rs` | `src/compiler/backend_regression/characterization.rs` |
+| `tests/lir_golden.rs` | `src/compiler/backend_regression/lir_golden.rs` |
+| `tests/native_jit.rs` | `src/compiler/backend_regression/native_jit.rs` |
+| `tests/storage_legalization.rs` | `src/compiler/backend_regression/storage_legalization.rs` |
+| `examples/categorical_egraph_benchmark.rs` | `src/compiler/backend_regression/categorical_egraph_benchmark.rs` |
+
 ## Focused crucible inventory
 
-The EA-4-C module contains 16 focused tests:
+The EA-4-C module contains 26 focused tests:
 
 | Tests | Contract area |
 | --- | --- |
@@ -197,6 +238,8 @@ The EA-4-C module contains 16 focused tests:
 | 014 | bounded-stack late-failure cleanup |
 | 015 | target/backend/local-ID identity exclusion |
 | 016 | proof-minting API firewall |
+| 017-021 | whole-EA-4 exact/over/overflow/tamper/512-KiB atomic accounting |
+| 022-026 | complete component inventory, canonical order, omission/extra/duplicate, and full-byte collision closure |
 
 Pipeline and linker tests separately prove target independence, real source
 publication, exact phase order, structured stage reporting, and the
@@ -214,11 +257,16 @@ Final gates:
 
 | Command | Result |
 | --- | --- |
-| `cargo test --lib -j 2 -- --test-threads=1` | 1,192 passed |
-| `cargo test --all-targets -j 2 -- --test-threads=1` | 1,192 library + 1 binary + 2 negative-ABI passed |
-| `cargo test --features categorical-egraph-pilot -j 2 -- --test-threads=1` | 1,245 library + 1 binary + 2 negative-ABI passed |
-| `cargo test --features heap-vector-pilot -j 2 -- --test-threads=1` | 1,429 passed, 1 intentionally ignored; binary, negative-ABI, and 5 compile-fail docs passed |
-| `cargo test --all-features -j 2 -- --test-threads=1` | 1,590 passed, 1 intentionally ignored; binary, negative-ABI, and 5 compile-fail docs passed |
+| `cargo test --lib ea4_a_ -j 2 -- --test-threads=1` | 65 passed |
+| `cargo test --lib ea4_b_ -j 2 -- --test-threads=1` | 117 passed |
+| `cargo test --lib ea4_c_ -j 2 -- --test-threads=1` | 26 passed |
+| `cargo test --doc -j 2` | 6 external EA-4-C compile-fail docs passed |
+| `cargo test --doc --all-features -j 2` | 11 compile-fail docs passed, including all 6 EA-4-C firewalls |
+| `cargo test --lib -j 2 -- --test-threads=1` | 1,202 passed |
+| `cargo test --all-targets -j 2 -- --test-threads=1` | 1,202 library + 1 binary + 2 negative-ABI passed |
+| `cargo test --features categorical-egraph-pilot -j 2 -- --test-threads=1` | 1,255 library + 1 binary + 2 negative-ABI + 6 external compile-fail docs passed |
+| `cargo test --features heap-vector-pilot -j 2 -- --test-threads=1` | 1,439 passed, 1 intentionally ignored; binary, negative-ABI, and 11 compile-fail docs passed |
+| `cargo test --all-features -j 2 -- --test-threads=1` | 1,600 passed, 1 intentionally ignored; binary, negative-ABI, and 11 compile-fail docs passed |
 | `cargo check --all-features -j 2` | passed |
 | `cargo fmt --all -- --check` | passed |
 | `cargo xtask spec-check manifest` | passed |
