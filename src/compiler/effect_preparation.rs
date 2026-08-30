@@ -1974,6 +1974,23 @@ impl TopologyBoundOperationalBoundsBuilder<'_> {
         )
     }
 
+    #[cfg(test)]
+    pub(crate) fn insert_fixture_contract_with_origin(
+        &mut self,
+        local: CallableEntrySignatureId,
+        supplied_canonical: &CanonicalCallableProtocolIdentity,
+        summary: &OperationalSummary,
+        origin_kind: OperationalBoundClaimOriginKind,
+    ) -> Result<TopologyBoundOperationalBoundId, EffectPreparationError> {
+        TopologyBoundOperationalBoundsBuilder::insert(
+            self,
+            local,
+            supplied_canonical,
+            summary,
+            origin_kind,
+        )
+    }
+
     fn insert(
         &mut self,
         local: CallableEntrySignatureId,

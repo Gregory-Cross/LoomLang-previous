@@ -1,6 +1,6 @@
 use super::*;
 use crate::compiler::effect_preparation::{
-    EffectAuditPreparationBudgets, EffectAuditPreparationSession,
+    EffectAuditPreparationBudgets, EffectAuditPreparationSession, OperationalBoundClaimOriginKind,
 };
 use crate::compiler::effect_resolution::recursive_tests;
 use crate::pcg::primitive::PrimitiveId;
@@ -41,6 +41,35 @@ fn ea3e_nested_iterate() -> Ea3eReadyOperationalProgram {
 fn ea3e_closed_candidate() -> Ea3eReadyOperationalProgram {
     let (source, _) = recursive_tests::materialized_ea3d_closed_invocation_candidate_program();
     resolve_source(source)
+}
+
+fn ea3e_with_fixture_origin(
+    origin: OperationalBoundClaimOriginKind,
+) -> Ea3eReadyOperationalProgram {
+    let (source, protocol, _) =
+        recursive_tests::materialized_ea3d_open_traversal_program(PrimitiveId::VectorMap);
+    let canonical = source
+        .callable_topology()
+        .canonical_protocol_identity(protocol)
+        .unwrap()
+        .clone();
+    let mut preparation =
+        EffectAuditPreparationSession::begin(source, EffectAuditPreparationBudgets::default())
+            .unwrap();
+    preparation
+        .bounds_builder()
+        .insert_fixture_contract_with_origin(
+            protocol,
+            &canonical,
+            &OperationalSummary::total_and_observation_free(),
+            origin,
+        )
+        .unwrap();
+    super::super::super::resolve_ea3e(
+        crate::compiler::effect_resolution::resolve_ea3d_outcome(preparation.resolve().unwrap())
+            .unwrap(),
+    )
+    .unwrap()
 }
 
 fn ea3e_recursive_traversal() -> Ea3eReadyOperationalProgram {
@@ -172,6 +201,115 @@ fn synthetic_graph(count: usize, cycle: bool, mixed: bool) -> CompletedOperation
         &mut Ea4bMeter::new(Ea4bBudgets::default()),
     )
     .unwrap()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct CanonicalBehaviorFamilies {
+    edges: Vec<Box<[u8]>>,
+    references: Vec<Box<[u8]>>,
+    manifests: Vec<Box<[u8]>>,
+    components: Vec<Box<[u8]>>,
+    summaries: Vec<Box<[u8]>>,
+    behavior_identities: Vec<Box<[u8]>>,
+}
+
+fn canonical_behavior_families(
+    session: &EffectAuditBehaviorCompletionSession,
+) -> CanonicalBehaviorFamilies {
+    CanonicalBehaviorFamilies {
+        edges: session
+            .graph
+            .semantic_edges
+            .iter()
+            .map(|edge| edge.canonical_bytes.clone())
+            .collect(),
+        references: session
+            .components
+            .records
+            .iter()
+            .flat_map(|component| component.members.iter())
+            .flat_map(|member| member.body_references.iter())
+            .map(|reference| reference.canonical_bytes().to_vec().into_boxed_slice())
+            .collect(),
+        manifests: session
+            .components
+            .records
+            .iter()
+            .flat_map(|component| component.members.iter())
+            .map(|member| member.direct_dependency_manifest.canonical_bytes.clone())
+            .collect(),
+        components: session
+            .components
+            .records
+            .iter()
+            .map(|component| component.canonical_bytes.clone())
+            .collect(),
+        summaries: session
+            .definition_summaries
+            .records
+            .iter()
+            .map(|summary| summary.canonical_bytes.clone())
+            .collect(),
+        behavior_identities: session
+            .behavior_identities
+            .records
+            .iter()
+            .map(|identity| identity.canonical_bytes.clone())
+            .collect(),
+    }
+}
+
+fn recanonicalize_edge(edge: &mut CompletedSemanticEdge) {
+    edge.canonical_bytes = encode_semantic_edge(
+        &edge.source,
+        &edge.target,
+        edge.kind,
+        &edge.occurrence_bytes,
+        edge.candidate_arm,
+        &edge.callback_component_path,
+    )
+    .unwrap();
+}
+
+fn synthetic_component_identity_for_edge(
+    vertex: &BehaviorVertex,
+    edge: &CompletedSemanticEdge,
+) -> (Box<[u8]>, CompletedOperationalComponentIdentity) {
+    let reference = internal_reference(edge, 0).unwrap();
+    let reference_bytes = reference.canonical_bytes().to_vec().into_boxed_slice();
+    let manifest = direct_manifest(vec![reference.clone()]).unwrap();
+    let member_bytes =
+        encode_completed_member(0, vertex, std::slice::from_ref(&reference), &manifest).unwrap();
+    let member = CompletedOperationalMember {
+        ordinal: 0,
+        behavior_coordinate: vertex.coordinate.clone(),
+        local: vertex.local,
+        refined_summary_bytes: vertex.refined_summary_bytes.clone(),
+        endpoint_outcome_bytes: vertex.endpoint_outcome_bytes.clone(),
+        completeness: vertex.completeness,
+        completed_may_failure_index: vertex.may_failure.clone(),
+        body_references: vec![reference].into_boxed_slice(),
+        direct_dependency_manifest: manifest,
+        canonical_bytes: member_bytes,
+    };
+    let mut meter = Ea4bMeter::new(Ea4bBudgets::default());
+    let schema = construct_behavior_schema(&mut meter).unwrap();
+    let component_bytes = encode_completed_component(&schema, &[member], &[]).unwrap();
+    let identity = component_identity(&schema, &component_bytes).unwrap();
+    (reference_bytes, identity)
+}
+
+fn aggregate_synthetic_chain_component_bytes(count: usize) -> usize {
+    let graph = synthetic_graph(count, false, false);
+    let mut meter = Ea4bMeter::new(Ea4bBudgets::default());
+    let schema = construct_behavior_schema(&mut meter).unwrap();
+    canonicalize_components(&schema, &graph, &mut meter, None)
+        .unwrap()
+        .0
+        .records
+        .iter()
+        .map(|component| component.canonical_bytes.len())
+        .sum()
 }
 
 fn all_references(
@@ -1478,4 +1616,272 @@ fn ea4_b_081_controlled_fixture_census_is_reportable() {
         );
         println!("EA4B_FIXTURE\t{name}\t{:?}", session.readiness.counts);
     }
+}
+
+#[test]
+fn ea4_b_112_valid_provenance_variants_preserve_every_behavior_family() {
+    let declared =
+        ea3e_with_fixture_origin(OperationalBoundClaimOriginKind::DeclaredProtocolContract);
+    let verified = ea3e_with_fixture_origin(OperationalBoundClaimOriginKind::VerifiedCertificate);
+    assert_ne!(
+        declared.bound_declarations.records[0].canonical_bytes,
+        verified.bound_declarations.records[0].canonical_bytes
+    );
+    assert_eq!(
+        declared
+            .propagation
+            .base
+            .source_binding
+            .identity
+            .canonical_bytes(),
+        verified
+            .propagation
+            .base
+            .source_binding
+            .identity
+            .canonical_bytes()
+    );
+
+    let declared_a = prepare_ea4a(declared, Ea4aBudgets::default(), None).unwrap();
+    let verified_a = prepare_ea4a(verified, Ea4aBudgets::default(), None).unwrap();
+    validate_ea4a_session(&declared_a).unwrap();
+    validate_ea4a_session(&verified_a).unwrap();
+    assert_ne!(
+        declared_a.staged_policy_outcomes.records[0].canonical_bytes,
+        verified_a.staged_policy_outcomes.records[0].canonical_bytes
+    );
+
+    let declared_b = prepare_ea4b(declared_a, Ea4bBudgets::default(), None).unwrap();
+    let verified_b = prepare_ea4b(verified_a, Ea4bBudgets::default(), None).unwrap();
+    assert_eq!(
+        canonical_behavior_families(&declared_b),
+        canonical_behavior_families(&verified_b)
+    );
+}
+
+#[test]
+fn ea4_b_113_source_bound_occurrence_injection_is_rejected() {
+    let mut session = complete(ea3e_closed_candidate());
+    let source_bound_occurrence = session
+        .ea4a
+        .ea3e
+        .propagation
+        .topology
+        .coordinates
+        .get(
+            session.ea4a.ea3e.propagation.topology.invocations[0]
+                .invocation
+                .index(),
+        )
+        .unwrap()
+        .stable
+        .canonical_bytes()
+        .to_vec()
+        .into_boxed_slice();
+    let edge = &mut session.graph.semantic_edges[0];
+    assert_ne!(edge.occurrence_bytes, source_bound_occurrence);
+    edge.occurrence_bytes = source_bound_occurrence;
+    recanonicalize_edge(edge);
+    assert_eq!(
+        validate_ea4b_session(&session),
+        Err(Ea4bError::CompletedComponentMismatch)
+    );
+}
+
+#[test]
+fn ea4_b_114_same_node_and_target_at_distinct_paths_remain_distinct() {
+    let prototype = complete(ea3e_identity()).graph.vertices[0].clone();
+    let source = synthetic_vertex(&prototype, 1, false);
+    let target = synthetic_vertex(&prototype, 2, false);
+    let definition = match &source.coordinate.kind {
+        CompletedBehaviorCoordinateKind::CallableDefinition {
+            canonical_definition,
+        } => canonical_definition.clone(),
+        _ => unreachable!(),
+    };
+    let definitions = BTreeMap::from([(DefId::new(1), definition)]);
+    let first = encode_invocation_occurrence(
+        &crate::compiler::effect_resolution::InvocationRegionIdentity {
+            caller_definition: DefId::new(1),
+            call_occurrence_path: vec![4, 1].into_boxed_slice(),
+            dispatch_arm: None,
+        },
+        &definitions,
+    )
+    .unwrap();
+    let second = encode_invocation_occurrence(
+        &crate::compiler::effect_resolution::InvocationRegionIdentity {
+            caller_definition: DefId::new(1),
+            call_occurrence_path: vec![4, 2].into_boxed_slice(),
+            dispatch_arm: None,
+        },
+        &definitions,
+    )
+    .unwrap();
+    let mut edges = Vec::new();
+    let mut meter = Ea4bMeter::new(Ea4bBudgets::default());
+    for occurrence in [first, second] {
+        push_semantic_edge(
+            &mut edges,
+            source.coordinate.clone(),
+            SemanticEdgeTarget::Vertex(target.coordinate.clone()),
+            CompletedOperationalEdgeKind::DirectStaticCall,
+            occurrence,
+            None,
+            Box::new([]),
+            &mut meter,
+        )
+        .unwrap();
+    }
+    assert_eq!(edges[0].source, edges[1].source);
+    assert_eq!(edges[0].target, edges[1].target);
+    assert_ne!(edges[0].occurrence_bytes, edges[1].occurrence_bytes);
+    assert_ne!(edges[0].canonical_bytes, edges[1].canonical_bytes);
+    assert_ne!(
+        internal_reference(&edges[0], 0).unwrap().canonical_bytes(),
+        internal_reference(&edges[1], 0).unwrap().canonical_bytes()
+    );
+}
+
+#[test]
+fn ea4_b_115_occurrence_roles_and_control_context_change_completed_identity() {
+    let prototype = complete(ea3e_identity()).graph.vertices[0].clone();
+    let source = synthetic_vertex(&prototype, 1, true);
+    let target = synthetic_vertex(&prototype, 2, false);
+    let mut edges = Vec::new();
+    push_semantic_edge(
+        &mut edges,
+        source.coordinate.clone(),
+        SemanticEdgeTarget::Vertex(target.coordinate.clone()),
+        CompletedOperationalEdgeKind::OptionMapCallbackCandidate,
+        vec![0x11, 0x22].into_boxed_slice(),
+        Some(0),
+        vec![1].into_boxed_slice(),
+        &mut Ea4bMeter::new(Ea4bBudgets::default()),
+    )
+    .unwrap();
+    let base = edges.pop().unwrap();
+    let (base_reference, base_identity) = synthetic_component_identity_for_edge(&source, &base);
+
+    let mut changed_candidate = base.clone();
+    changed_candidate.candidate_arm = Some(1);
+    recanonicalize_edge(&mut changed_candidate);
+    let (candidate_reference, candidate_identity) =
+        synthetic_component_identity_for_edge(&source, &changed_candidate);
+    assert_ne!(base.canonical_bytes, changed_candidate.canonical_bytes);
+    assert_ne!(base_reference, candidate_reference);
+    assert_ne!(base_identity, candidate_identity);
+
+    let mut changed_callback = base.clone();
+    changed_callback.callback_component_path = vec![2].into_boxed_slice();
+    recanonicalize_edge(&mut changed_callback);
+    let (callback_reference, callback_identity) =
+        synthetic_component_identity_for_edge(&source, &changed_callback);
+    assert_ne!(base.canonical_bytes, changed_callback.canonical_bytes);
+    assert_ne!(base_reference, callback_reference);
+    assert_ne!(base_identity, callback_identity);
+
+    let mut changed_recurrence = base.clone();
+    changed_recurrence.kind = CompletedOperationalEdgeKind::IterateRecurrenceBackedge;
+    recanonicalize_edge(&mut changed_recurrence);
+    let (recurrence_reference, recurrence_identity) =
+        synthetic_component_identity_for_edge(&source, &changed_recurrence);
+    assert_ne!(base.canonical_bytes, changed_recurrence.canonical_bytes);
+    assert_ne!(base_reference, recurrence_reference);
+    assert_ne!(base_identity, recurrence_identity);
+
+    let mut changed_source = source.clone();
+    let CompletedBehaviorCoordinateKind::ControlEquation {
+        canonical_owner,
+        structural_path,
+        kind,
+        context_bytes,
+    } = &changed_source.coordinate.kind
+    else {
+        unreachable!();
+    };
+    let canonical_owner = canonical_owner.clone();
+    let structural_path = structural_path.clone();
+    let kind = *kind;
+    let mut context_bytes = context_bytes.to_vec();
+    context_bytes.push(0x7f);
+    let mut coordinate_bytes = Vec::new();
+    put_b_bytes(&mut coordinate_bytes, BEHAVIOR_COORDINATE_DOMAIN).unwrap();
+    coordinate_bytes.extend_from_slice(&EA4B_VERSION.to_le_bytes());
+    coordinate_bytes.push(0x02);
+    put_b_bytes(&mut coordinate_bytes, canonical_owner.canonical_bytes()).unwrap();
+    put_b_occurrence_path(&mut coordinate_bytes, &structural_path).unwrap();
+    coordinate_bytes.push(control_kind_tag(kind));
+    put_b_bytes(&mut coordinate_bytes, &context_bytes).unwrap();
+    changed_source.coordinate = CompletedBehaviorCoordinate {
+        kind: CompletedBehaviorCoordinateKind::ControlEquation {
+            canonical_owner,
+            structural_path,
+            kind,
+            context_bytes: context_bytes.into_boxed_slice(),
+        },
+        canonical_bytes: coordinate_bytes.into_boxed_slice(),
+    };
+    let mut changed_context = base.clone();
+    changed_context.source = changed_source.coordinate.clone();
+    recanonicalize_edge(&mut changed_context);
+    let (_, context_identity) =
+        synthetic_component_identity_for_edge(&changed_source, &changed_context);
+    assert_ne!(base.canonical_bytes, changed_context.canonical_bytes);
+    assert_ne!(base_identity, context_identity);
+}
+
+#[test]
+fn ea4_b_116_canonical_occurrence_encoders_exclude_source_authority() {
+    let source = include_str!("../behavior.rs");
+    let section = |start: &str, end: &str| {
+        let start = source.find(start).unwrap();
+        let end = source[start..].find(end).unwrap() + start;
+        &source[start..end]
+    };
+    let canonical_writers = [
+        section("fn encode_invocation_occurrence(", "fn decompose_graph("),
+        section("fn encode_reference_prefix(", "fn encode_completeness("),
+        section(
+            "fn construct_behavior_identity(",
+            "fn validate_graph_reachability(",
+        ),
+    ]
+    .join("\n");
+    for forbidden in [
+        "StableEndpointCoordinate",
+        "EndpointSourceAuthorityIdentity",
+        "source_binding",
+        "source_coordinate",
+        "claim_origin",
+        "bound_declarations",
+        "staged_policy_outcomes",
+        "endpoint_evidence",
+        "Ea3dSemanticSnapshot",
+    ] {
+        assert!(
+            !canonical_writers.contains(forbidden),
+            "EA-4B canonical writer contains forbidden source authority: {forbidden}"
+        );
+    }
+    for forbidden_write in [
+        "source_coordinate.canonical_bytes",
+        "source_binding.identity.canonical_bytes",
+        "coordinate.stable.canonical_bytes",
+        "StableEndpointCoordinate::canonical_bytes",
+        "EndpointSourceAuthorityIdentity::canonical_bytes",
+    ] {
+        assert!(!source.contains(forbidden_write));
+    }
+}
+
+#[test]
+fn ea4_b_117_external_reference_storage_growth_is_measured() {
+    let two = aggregate_synthetic_chain_component_bytes(2);
+    let three = aggregate_synthetic_chain_component_bytes(3);
+    let four = aggregate_synthetic_chain_component_bytes(4);
+    assert!(two < three && three < four);
+    assert!(two / 2 < three / 3);
+    assert!(three / 3 < four / 4);
+    println!("EA4B_EXTERNAL_CHAIN_BYTES\t2={two}\t3={three}\t4={four}");
 }
