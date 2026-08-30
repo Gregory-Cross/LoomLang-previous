@@ -15,7 +15,9 @@
 
 use crate::compiler::ModuleResolver;
 use crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram;
+#[cfg(test)]
 use crate::compiler::pipeline::{CompilationSession, CompilerPipeline, LoweredCompilation};
+use crate::compiler::pipeline::{EffectAuditPipeline, EffectAuditedCompilation};
 use crate::parser::lexer::Lexer;
 use crate::parser::parser::Parser;
 use crate::pcg::arena::{SourceAnchor, SurfaceGraph};
@@ -102,13 +104,23 @@ impl Linker {
     /// 4. Return unified PCG
     ///
     /// Returns: Unified PCG containing all modules
-    pub fn link(self, entry_file: &str) -> Result<crate::lir::module::LirModule> {
+    /// Canonical production source entry. Compilation intentionally stops at
+    /// the final target-independent effect-audit authority.
+    pub fn link_effect_audited(self, entry_file: &str) -> Result<EffectAuditedCompilation> {
+        let monomorphized = self.link_unclassified(entry_file)?;
+        EffectAuditPipeline::run(monomorphized)
+            .with_context(|| format!("effect audit failed for {entry_file}"))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn link(self, entry_file: &str) -> Result<crate::lir::module::LirModule> {
         let session = CompilationSession::host_default();
         self.link_compilation(entry_file, &session)
             .map(LoweredCompilation::into_lir)
     }
 
-    pub fn link_for_target(
+    #[cfg(test)]
+    pub(crate) fn link_for_target(
         self,
         entry_file: &str,
         selected_target: crate::compiler::target_layout::SelectedTarget,
@@ -118,7 +130,8 @@ impl Linker {
             .map(LoweredCompilation::into_lir)
     }
 
-    pub fn link_compilation(
+    #[cfg(test)]
+    pub(crate) fn link_compilation(
         self,
         entry_file: &str,
         session: &CompilationSession,
@@ -770,7 +783,7 @@ mod tests {
     }
 
     #[test]
-    fn linker_compiles_minimal_nonempty_program_to_valid_lir() {
+    fn linker_publishes_minimal_nonempty_program_as_effect_audited() {
         let temp_dir =
             std::env::temp_dir().join(format!("loom_test_public_pipeline_{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp_dir);
@@ -778,13 +791,12 @@ mod tests {
         let source_path = temp_dir.join("main.loom");
         fs::write(&source_path, "fn{main, {}, 42}").unwrap();
 
-        let result = Linker::new().link(source_path.to_str().unwrap());
+        let result = Linker::new().link_effect_audited(source_path.to_str().unwrap());
         let _ = fs::remove_dir_all(&temp_dir);
 
-        let lir = result.expect("the public source-to-LIR path should compile a real function");
-        crate::lir::validator::LirValidator::validate(&lir)
-            .expect("the public pipeline must produce valid LIR");
-        assert!(!lir.functions.is_empty());
+        let audited = result.expect("the canonical source path must reach EffectAudited");
+        assert!(!audited.program_identity_bytes().is_empty());
+        assert!(!audited.evidence_manifest_bytes().is_empty());
     }
 
     #[test]

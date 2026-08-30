@@ -1,6 +1,9 @@
 // src/main.rs
 // Loom Compiler Entry Point
 
+#[cfg(test)]
+extern crate self as Loom;
+
 pub mod codegen;
 pub mod compiler;
 pub mod lir;

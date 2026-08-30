@@ -1,4 +1,6 @@
-use crate::compiler::mono_cat_phase::{CallableMaterializedMonoCatProgram, MonoCatArtifact};
+#[cfg(test)]
+use crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram;
+use crate::compiler::mono_cat_phase::MonoCatArtifact;
 use crate::compiler::target_layout::SelectedTarget;
 #[cfg(feature = "categorical-egraph-pilot")]
 use crate::pcg::arena::SourceAnchor;
@@ -491,7 +493,8 @@ pub enum EGraphIntegrationError {
 ///
 /// The only live compiler entry point for the categorical e-graph pilot.
 /// Feature-disabled builds execute an exact identity transition.
-pub fn optimize_categorical_module(
+#[cfg(test)]
+pub(crate) fn optimize_categorical_module(
     program: CallableMaterializedMonoCatProgram,
     config: &CategoricalEGraphConfig,
 ) -> Result<EGraphOptimizedMonoCatProgram, EGraphIntegrationError> {
@@ -529,7 +532,8 @@ fn validate_callable_topology(
 /// Runs target-aware categorical optimization and binds its output to the
 /// exact selected target. Disabled optimization still executes this consuming
 /// pass-through boundary and records an empty report set.
-pub fn optimize_categorical_module_for_target(
+#[cfg(test)]
+pub(crate) fn optimize_categorical_module_for_target(
     program: CallableMaterializedMonoCatProgram,
     selected_target: SelectedTarget,
     config: &CategoricalEGraphConfig,

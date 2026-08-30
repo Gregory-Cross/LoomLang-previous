@@ -1,16 +1,25 @@
 use crate::codegen::native_jit::{
     self, JitArtifact, NativeArtifactAuthorityError, NativeCleanupEmissionReport, NativeJitError,
 };
+#[cfg(test)]
+use crate::compiler::categorical_egraph::optimize_categorical_module_for_target;
 use crate::compiler::categorical_egraph::{
     CategoricalEGraphConfig, EGraphIntegrationError, EGraphOptimizationReports,
-    optimize_categorical_module_for_target,
+};
+use crate::compiler::effect_preparation::{
+    EffectAuditPreparationBudgets, EffectAuditPreparationSession,
+};
+use crate::compiler::effect_resolution::{
+    EffectAuditFinalization, EffectAuditedMonoCatProgram, resolve_ea3d_outcome, resolve_ea3e,
 };
 use crate::compiler::errors::{ClassificationError, LoweringError};
 use crate::compiler::evidence::EvidenceError;
 use crate::compiler::mono_cat_phase::{EvidenceErasedMonoCatProgram, MonomorphizedMonoCatProgram};
+#[cfg(test)]
 use crate::compiler::representation_classifier::{
     RepresentationClassifier, TargetSignedMonoCatProgram,
 };
+#[cfg(test)]
 use crate::compiler::ssa_lowerer::SSALowerer;
 use crate::compiler::storage_legalizer::{LegalizationError, legalize_storage};
 use crate::compiler::target_layout::{NativeTargetIdentity, SelectedTarget};
@@ -66,11 +75,134 @@ impl CompilationSession {
     }
 }
 
+/// Exact stage of the target-independent semantic audit driver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EffectAuditPipelineStage {
+    EvidenceValidation,
+    SemanticSignatureDerivation,
+    CallableMaterialization,
+    EffectPreparation,
+    CallableResolution,
+    EndpointResolution,
+    Finalization,
+}
+
+/// Structured failure from the canonical target-independent audit driver.
+#[derive(Debug, thiserror::Error)]
+#[error("effect-audit pipeline failed during {stage:?}: {detail}")]
+pub struct EffectAuditPipelineError {
+    stage: EffectAuditPipelineStage,
+    detail: String,
+}
+
+impl EffectAuditPipelineError {
+    fn at(stage: EffectAuditPipelineStage, error: impl fmt::Display) -> Self {
+        Self {
+            stage,
+            detail: error.to_string(),
+        }
+    }
+
+    pub fn stage(&self) -> EffectAuditPipelineStage {
+        self.stage
+    }
+}
+
+/// Public, immutable result of the currently complete semantic pipeline.
+///
+/// Its proof-bearing payload remains sealed inside the compiler. The stable
+/// identities and bounded census are observable without exposing raw tables or
+/// an optimizer-opening capability.
+#[must_use]
+#[derive(Debug)]
+pub struct EffectAuditedCompilation {
+    audited: EffectAuditedMonoCatProgram,
+}
+
+impl EffectAuditedCompilation {
+    pub fn program_identity_bytes(&self) -> &[u8] {
+        self.audited.program_identity_bytes()
+    }
+
+    pub fn evidence_manifest_bytes(&self) -> &[u8] {
+        self.audited.evidence_manifest_bytes()
+    }
+
+    pub fn completed_component_count(&self) -> usize {
+        self.audited.completed_component_count()
+    }
+
+    pub fn definition_binding_count(&self) -> usize {
+        self.audited.definition_binding_count()
+    }
+
+    pub fn final_record_count(&self) -> usize {
+        self.audited.final_record_count()
+    }
+
+    pub fn readiness_counts(&self) -> &[usize; 12] {
+        self.audited.readiness_counts()
+    }
+
+    pub fn aggregate_work(&self) -> usize {
+        self.audited.aggregate_work()
+    }
+}
+
+/// Sole production driver from monomorphized structure to final effect audit.
+pub struct EffectAuditPipeline;
+
+impl EffectAuditPipeline {
+    pub fn run(
+        program: MonomorphizedMonoCatProgram,
+    ) -> Result<EffectAuditedCompilation, EffectAuditPipelineError> {
+        let erased = EvidenceErasedMonoCatProgram::validate(program).map_err(|error| {
+            EffectAuditPipelineError::at(EffectAuditPipelineStage::EvidenceValidation, error)
+        })?;
+        let typed = crate::compiler::semantic_signature::derive(erased).map_err(|error| {
+            EffectAuditPipelineError::at(
+                EffectAuditPipelineStage::SemanticSignatureDerivation,
+                error,
+            )
+        })?;
+        let materialized =
+            crate::compiler::callable_materialization::CallableMaterialization::run(typed)
+                .map_err(|error| {
+                    EffectAuditPipelineError::at(
+                        EffectAuditPipelineStage::CallableMaterialization,
+                        error,
+                    )
+                })?;
+        let preparation = EffectAuditPreparationSession::begin(
+            materialized,
+            EffectAuditPreparationBudgets::default(),
+        )
+        .map_err(|error| {
+            EffectAuditPipelineError::at(EffectAuditPipelineStage::EffectPreparation, error)
+        })?;
+        let outcome = preparation.resolve().map_err(|error| {
+            EffectAuditPipelineError::at(EffectAuditPipelineStage::EffectPreparation, error)
+        })?;
+        let ea3d = resolve_ea3d_outcome(outcome).map_err(|error| {
+            EffectAuditPipelineError::at(EffectAuditPipelineStage::CallableResolution, error)
+        })?;
+        let ea3e = resolve_ea3e(ea3d).map_err(|error| {
+            EffectAuditPipelineError::at(EffectAuditPipelineStage::EndpointResolution, error)
+        })?;
+        let audited = EffectAuditFinalization::run(ea3e).map_err(|error| {
+            EffectAuditPipelineError::at(EffectAuditPipelineStage::Finalization, error)
+        })?;
+        Ok(EffectAuditedCompilation { audited })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompilerPipelineStage {
     EvidenceValidation,
     SemanticSignatureDerivation,
     CallableMaterialization,
+    EffectAudit,
+    UsageLinearityAudit,
     CategoricalOptimization,
     TargetSigning,
     RepresentationClassification,
@@ -98,6 +230,14 @@ pub enum CompilerPipelineError {
         #[source] crate::compiler::callable_materialization::CallableMaterializationError,
     ),
 
+    #[error("Effect audit failed")]
+    EffectAudit(#[source] EffectAuditPipelineError),
+
+    #[error("UsageLinearity audit is not implemented; compilation stopped after EffectAudited")]
+    UsageLinearityAuditUnavailable {
+        effect_audited: EffectAuditedCompilation,
+    },
+
     #[error("Categorical e-graph integration failed")]
     Optimization(#[source] EGraphIntegrationError),
 
@@ -123,6 +263,10 @@ impl CompilerPipelineError {
             Self::Evidence(_) => CompilerPipelineStage::EvidenceValidation,
             Self::SemanticSignature(_) => CompilerPipelineStage::SemanticSignatureDerivation,
             Self::CallableMaterialization(_) => CompilerPipelineStage::CallableMaterialization,
+            Self::EffectAudit(_) => CompilerPipelineStage::EffectAudit,
+            Self::UsageLinearityAuditUnavailable { .. } => {
+                CompilerPipelineStage::UsageLinearityAudit
+            }
             Self::Optimization(_) => CompilerPipelineStage::CategoricalOptimization,
             Self::TargetSigning(_) => CompilerPipelineStage::TargetSigning,
             Self::RepresentationClassification(_) => {
@@ -130,6 +274,22 @@ impl CompilerPipelineError {
             }
             Self::SsaLowering(_) => CompilerPipelineStage::SsaLowering,
             Self::TargetMismatch { .. } => CompilerPipelineStage::FinalTargetVerification,
+        }
+    }
+}
+
+impl CompilerPipelineError {
+    pub fn effect_audited(&self) -> Option<&EffectAuditedCompilation> {
+        match self {
+            Self::UsageLinearityAuditUnavailable { effect_audited } => Some(effect_audited),
+            _ => None,
+        }
+    }
+
+    pub fn into_effect_audited(self) -> Option<EffectAuditedCompilation> {
+        match self {
+            Self::UsageLinearityAuditUnavailable { effect_audited } => Some(effect_audited),
+            _ => None,
         }
     }
 }
@@ -504,8 +664,27 @@ impl<'session> CompilerPipeline<'session> {
         Self { session }
     }
 
-    /// Executes the complete currently implemented MonoCat-to-LIR proof chain.
+    /// Executes the canonical target-independent semantic chain and stops at
+    /// the final EffectAudited authority boundary.
+    pub fn audit_effects(
+        &self,
+        program: MonomorphizedMonoCatProgram,
+    ) -> Result<EffectAuditedCompilation, CompilerPipelineError> {
+        EffectAuditPipeline::run(program).map_err(CompilerPipelineError::EffectAudit)
+    }
+
+    /// Compatibility shim retained for callers that previously requested LIR.
+    /// It cannot publish LIR until UsageLinearity exists.
     pub fn lower_to_lir(
+        &self,
+        program: MonomorphizedMonoCatProgram,
+    ) -> Result<LoweredCompilation, CompilerPipelineError> {
+        let effect_audited = self.audit_effects(program)?;
+        Err(CompilerPipelineError::UsageLinearityAuditUnavailable { effect_audited })
+    }
+
+    #[cfg(test)]
+    fn lower_to_lir_for_backend_regression(
         &self,
         program: MonomorphizedMonoCatProgram,
     ) -> Result<LoweredCompilation, CompilerPipelineError> {
@@ -579,6 +758,82 @@ mod tests {
     use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
     use crate::pcg::mono_cat_node::MonoCatNode;
     use crate::structure_graph::StructureGraph;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct SourceFixture {
+        directory: std::path::PathBuf,
+        source: std::path::PathBuf,
+    }
+
+    impl SourceFixture {
+        fn identity() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let directory = std::env::temp_dir().join(format!(
+                "loom_ea4c_pipeline_{}_{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&directory).unwrap();
+            let source = directory.join("main.loom");
+            std::fs::write(&source, "fn{main, {}, 42}").unwrap();
+            Self { directory, source }
+        }
+
+        fn program(&self) -> MonomorphizedMonoCatProgram {
+            crate::compiler::linker::Linker::new()
+                .link_unclassified(self.source.to_str().unwrap())
+                .unwrap()
+        }
+    }
+
+    impl Drop for SourceFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.directory);
+        }
+    }
+
+    struct BackendRegressionPipeline<'session> {
+        production: super::CompilerPipeline<'session>,
+    }
+
+    type CompilerPipeline<'session> = BackendRegressionPipeline<'session>;
+
+    impl<'session> BackendRegressionPipeline<'session> {
+        fn new(session: &'session CompilationSession) -> Self {
+            Self {
+                production: super::CompilerPipeline::new(session),
+            }
+        }
+
+        fn lower_to_lir(
+            &self,
+            program: MonomorphizedMonoCatProgram,
+        ) -> Result<LoweredCompilation, CompilerPipelineError> {
+            self.production.lower_to_lir_for_backend_regression(program)
+        }
+
+        fn compile_to_backend_legal(
+            &self,
+            program: MonomorphizedMonoCatProgram,
+        ) -> Result<LegalizedCompilation, BackendCompilationPipelineError> {
+            self.lower_to_lir(program)
+                .map_err(BackendCompilationPipelineError::MonoCatToLir)?
+                .validate_lir()
+                .map_err(BackendCompilationPipelineError::LirValidation)?
+                .legalize()
+                .map_err(BackendCompilationPipelineError::Legalization)
+        }
+
+        fn compile_jit(
+            &self,
+            program: MonomorphizedMonoCatProgram,
+        ) -> Result<NativeCompilation, NativeCompilerPipelineError> {
+            self.compile_to_backend_legal(program)
+                .map_err(NativeCompilerPipelineError::BackendLegal)?
+                .compile_jit()
+                .map_err(NativeCompilerPipelineError::Native)
+        }
+    }
 
     fn empty_program() -> MonomorphizedMonoCatProgram {
         MonomorphizedMonoCatProgram::from_parts(
@@ -1057,6 +1312,79 @@ mod tests {
     }
 
     #[test]
+    fn effect_audit_pipeline_is_target_independent() {
+        let fixture = SourceFixture::identity();
+        let host = SelectedTarget::bootstrap_host();
+        let synthetic = SelectedTarget::new(
+            TargetTriple("synthetic-ea4c-target-independence".into()),
+            host.layout().clone(),
+            host.default_calling_convention(),
+        )
+        .unwrap();
+        let host = super::CompilerPipeline::new(&disabled_session(host))
+            .audit_effects(fixture.program())
+            .unwrap();
+        let synthetic = super::CompilerPipeline::new(&disabled_session(synthetic))
+            .audit_effects(fixture.program())
+            .unwrap();
+        assert_eq!(
+            host.program_identity_bytes(),
+            synthetic.program_identity_bytes()
+        );
+        assert_eq!(
+            host.evidence_manifest_bytes(),
+            synthetic.evidence_manifest_bytes()
+        );
+    }
+
+    #[test]
+    fn production_lir_request_returns_completed_effect_audit() {
+        let fixture = SourceFixture::identity();
+        let session = disabled_session(SelectedTarget::bootstrap_host());
+        let error = match super::CompilerPipeline::new(&session).lower_to_lir(fixture.program()) {
+            Ok(_) => panic!("production LIR must stop after EffectAudited"),
+            Err(error) => error,
+        };
+        assert_eq!(
+            error.stage(),
+            CompilerPipelineStage::UsageLinearityAudit,
+            "{error:?}"
+        );
+        let audited = error.into_effect_audited().unwrap();
+        assert!(!audited.program_identity_bytes().is_empty());
+        assert!(!audited.evidence_manifest_bytes().is_empty());
+    }
+
+    #[test]
+    fn production_backend_and_jit_requests_cannot_bypass_usage_linearity() {
+        let fixture = SourceFixture::identity();
+        let session = disabled_session(SelectedTarget::bootstrap_host());
+        let backend = super::CompilerPipeline::new(&session)
+            .compile_to_backend_legal(fixture.program())
+            .unwrap_err();
+        assert_eq!(backend.stage(), BackendPipelineStage::MonoCatToLir);
+        assert!(matches!(
+            backend,
+            BackendCompilationPipelineError::MonoCatToLir(
+                CompilerPipelineError::UsageLinearityAuditUnavailable { .. }
+            )
+        ));
+
+        let native = super::CompilerPipeline::new(&session)
+            .compile_jit(fixture.program())
+            .unwrap_err();
+        assert_eq!(native.stage(), NativeCompilerPipelineStage::MonoCatToLir);
+        assert!(matches!(
+            native,
+            NativeCompilerPipelineError::BackendLegal(
+                BackendCompilationPipelineError::MonoCatToLir(
+                    CompilerPipelineError::UsageLinearityAuditUnavailable { .. }
+                )
+            )
+        ));
+    }
+
+    #[test]
     fn pipeline_source_seals_session_result_and_phase_order() {
         let source = include_str!("pipeline.rs");
         let session = source
@@ -1166,9 +1494,11 @@ mod tests {
         assert!(!native_transition.contains("invoke"));
         assert!(!native_transition.contains("bootstrap_host"));
 
-        let production = source.split_once("#[cfg(test)]").unwrap().0;
-        let native_driver = production
-            .rsplit_once("pub fn compile_jit(")
+        let native_driver = source
+            .split_once("/// Runs the canonical lower/validate/legalize chain")
+            .unwrap()
+            .1
+            .split_once("pub fn compile_jit(")
             .unwrap()
             .1
             .split_once("\n    }")
@@ -1184,55 +1514,108 @@ mod tests {
         assert!(!native_driver.contains("native_jit::compile"));
         assert!(!native_driver.contains("bootstrap_host"));
 
-        let lower = source
-            .split_once("pub fn lower_to_lir(")
+        let audit_driver = source
+            .split_once("impl EffectAuditPipeline {")
             .unwrap()
             .1
-            .split_once("\n    }\n}")
+            .split_once("\n}\n\n#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum CompilerPipelineStage")
             .unwrap()
             .0;
         let phases = [
             "EvidenceErasedMonoCatProgram::validate",
             "semantic_signature::derive",
-            "optimize_categorical_module_for_target",
-            "TargetSignedMonoCatProgram::validate",
-            "RepresentationClassifier::classify",
-            "SSALowerer::lower",
+            "CallableMaterialization::run",
+            "EffectAuditPreparationSession::begin",
+            ".resolve()",
+            "resolve_ea3d_outcome",
+            "resolve_ea3e",
+            "EffectAuditFinalization::run",
         ];
         let mut cursor = 0;
         for phase in phases {
-            let position = lower[cursor..]
+            let position = audit_driver[cursor..]
                 .find(phase)
                 .expect("phase in canonical driver");
             cursor += position + phase.len();
-            assert_eq!(lower.matches(phase).count(), 1);
+            assert_eq!(audit_driver.matches(phase).count(), 1);
         }
-        assert!(!lower.contains("bootstrap_host"));
+        for forbidden in [
+            "SelectedTarget",
+            "optimize_categorical_module_for_target",
+            "TargetSignedMonoCatProgram",
+            "RepresentationClassifier",
+            "SSALowerer",
+            "LirModule",
+            "native_jit",
+            "bootstrap_host",
+        ] {
+            assert!(!audit_driver.contains(forbidden), "{forbidden}");
+        }
 
-        let forbidden_orchestration = [
-            concat!("EvidenceErasedMonoCatProgram", "::validate"),
-            concat!("semantic_signature", "::derive"),
-            concat!("optimize_categorical_module", "_for_target"),
-            concat!("TargetSignedMonoCatProgram", "::validate"),
-            concat!("RepresentationClassifier", "::classify"),
-            concat!("SSALowerer", "::lower"),
-        ];
-        let linker = include_str!("linker.rs");
-        assert!(linker.contains("self.link_compilation(entry_file, &session)"));
+        let lower = source
+            .split_once("pub fn lower_to_lir(")
+            .unwrap()
+            .1
+            .split_once("\n    }")
+            .unwrap()
+            .0;
+        assert_eq!(lower.matches("self.audit_effects(program)").count(), 1);
         assert_eq!(
-            linker
-                .matches("self.link_compilation(entry_file, &session)")
+            lower
+                .matches("CompilerPipelineError::UsageLinearityAuditUnavailable")
                 .count(),
-            2
+            1
         );
-        for forbidden in forbidden_orchestration {
-            assert!(!linker.contains(forbidden));
+        for forbidden in [
+            "optimize_categorical_module_for_target",
+            "TargetSignedMonoCatProgram",
+            "RepresentationClassifier",
+            "SSALowerer",
+            "LirModule",
+        ] {
+            assert!(!lower.contains(forbidden), "{forbidden}");
+        }
+
+        let linker = include_str!("linker.rs");
+        assert_eq!(linker.matches("pub fn link_effect_audited(").count(), 1);
+        let canonical_link = linker
+            .split_once("pub fn link_effect_audited(")
+            .unwrap()
+            .1
+            .split_once("\n    }")
+            .unwrap()
+            .0;
+        assert_eq!(canonical_link.matches("self.link_unclassified(").count(), 1);
+        assert_eq!(
+            canonical_link.matches("EffectAuditPipeline::run(").count(),
+            1
+        );
+        for forbidden in [
+            "CompilerPipeline::new",
+            "lower_to_lir",
+            "optimize_categorical_module_for_target",
+            "RepresentationClassifier",
+            "SSALowerer",
+            "LirModule",
+        ] {
+            assert!(!canonical_link.contains(forbidden), "{forbidden}");
+        }
+        for legacy in ["fn link(", "fn link_for_target(", "fn link_compilation("] {
+            let prefix = linker.split_once(legacy).unwrap().0;
+            assert!(prefix.ends_with("#[cfg(test)]\n    pub(crate) "));
         }
 
         let translator = include_str!("layout_translator.rs");
-        assert!(translator.contains("CompilerPipeline::new(&session)"));
-        for forbidden in forbidden_orchestration {
-            assert!(!translator.contains(forbidden));
-        }
+        assert!(translator.starts_with("#![cfg(test)]"));
+
+        let optimizer = include_str!("categorical_egraph.rs");
+        assert!(
+            optimizer
+                .contains("#[cfg(test)]\npub(crate) fn optimize_categorical_module_for_target(")
+        );
+        assert!(!optimizer.contains("pub fn optimize_categorical_module_for_target("));
+
+        let phases = include_str!("mono_cat_phase.rs");
+        assert!(phases.contains("#[cfg(test)]\n    pub(crate) fn open_for_optimization("));
     }
 }

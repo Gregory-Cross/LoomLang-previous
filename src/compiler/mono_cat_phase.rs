@@ -219,6 +219,7 @@ impl CallableMaterializedMonoCatProgram {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn open_for_optimization(
         self,
         _access: crate::compiler::categorical_egraph::OptimizationPassAccess,

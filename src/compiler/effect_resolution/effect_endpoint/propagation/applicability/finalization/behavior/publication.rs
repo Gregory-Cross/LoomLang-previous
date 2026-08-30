@@ -227,8 +227,8 @@ pub(crate) enum EffectAuditFinalizationStage {
 pub(crate) enum EffectAuditFinalizationError {
     #[error("EA-4-C retained EA-4-A source authority is inconsistent")]
     Ea4aSourceAuthorityMismatch,
-    #[error("EA-4-C retained EA-4-B completed behavior authority is inconsistent")]
-    Ea4bSourceAuthorityMismatch,
+    #[error("EA-4-C retained EA-4-B completed behavior authority is inconsistent: {0}")]
+    Ea4bSourceAuthorityMismatch(String),
     #[error("EA-4-C source is fixture authority and cannot publish production EffectAudited")]
     FixtureAuthorityInProduction,
     #[error("EA-4-C use disposition or declaration relation is inconsistent")]
@@ -1010,7 +1010,7 @@ fn map_b_error(error: Ea4bError) -> EffectAuditFinalizationError {
                 EffectAuditFinalizationResource::AggregateWork,
             )
         }
-        _ => EffectAuditFinalizationError::Ea4bSourceAuthorityMismatch,
+        other => EffectAuditFinalizationError::Ea4bSourceAuthorityMismatch(other.to_string()),
     }
 }
 

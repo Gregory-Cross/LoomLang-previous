@@ -36,10 +36,6 @@ target-lexicon = "0.13.5"
 smallvec = "1.11"
 
 [[example]]
-name = "categorical_egraph_benchmark"
-required-features = ["traversal-fusion-pilot"]
-
-[[example]]
 name = "unique_heap_traversal_benchmark"
 required-features = ["laminar-matroid-pilot", "traversal-fusion-pilot"]
 

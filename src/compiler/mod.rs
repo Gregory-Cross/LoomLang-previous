@@ -9,6 +9,9 @@ pub mod mono_cat_phase;
 pub mod monomorphization;
 pub mod value;
 
+#[cfg(test)]
+mod backend_regression;
+
 // New Modules
 pub mod aggregate_consume;
 #[cfg(feature = "categorical-egraph-pilot")]

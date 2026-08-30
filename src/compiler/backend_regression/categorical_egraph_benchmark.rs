@@ -226,7 +226,7 @@ struct BoundaryReport {
     definitions: usize,
 }
 
-fn main() {
+pub(super) fn run_benchmark() {
     let arguments = arguments();
     match arguments.stack_mode {
         StackMode::Normal => run(arguments),
