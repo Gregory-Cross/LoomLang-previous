@@ -124,7 +124,7 @@ The focused fixtures establish these cardinalities:
 | --- | ---: | ---: | --- |
 | identity | 0 | 0 | empty explicit inventory |
 | open explicit use | 1 | 1 | one staged open outcome |
-| maximal unknown | 0 | 0 | one or more disjoint maximal observations |
+| maximal unknown | 0 | 0 | exactly one observation per executable maximal-unknown site; fixture total follows its executable-site count |
 | unused declaration | 1 | 0 | one unused record |
 | known candidate | 1 | 1 | one retained pending candidate outcome |
 | complete match | 1 | 1 | one closed policy outcome |
