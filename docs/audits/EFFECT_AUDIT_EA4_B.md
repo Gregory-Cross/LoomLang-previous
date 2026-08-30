@@ -15,6 +15,7 @@ Frozen EA-3E authority: `7d69eea54301f43cd7b71f96f12397ec9f5011c9`
 Implementation commit:
 
 - `37d0de5` — Complete private EA-4-B behavior authority
+- `c95788b` — Prove EA-4-B occurrence identity purity
 
 ## Result
 
@@ -75,7 +76,10 @@ three-way relation between the local anchor, EA-3E stable source coordinate,
 and B behavior coordinate. Construction rejects duplicate local anchors,
 source coordinates, or behavior bytes. Test `ea4_b_013` proves that changing
 only copied A evidence/policy bytes cannot change the B core; the same mutation
-correctly invalidates the owning A session.
+correctly invalidates the owning A session. Test `ea4_b_112` uses two separately
+valid test sources whose declaration-origin and A-policy bytes differ and
+requires byte equality across every canonical B edge, reference, manifest,
+component, summary, and behavior identity.
 
 ## Combined graph and exact edge census
 
@@ -96,6 +100,18 @@ Exact semantic edge records preserve parallel occurrences. SCC adjacency is a
 separate derived set of source/target vertex pairs and may deduplicate only
 that graph relation. `OpenExplicit` and `MaximalUnknown` remain distinct
 terminal references and never become invented vertices.
+
+The occurrence encoders at `behavior.rs:1910-2009` rebuild invocation and
+control occurrences from canonical owner-definition identity, owner-relative
+structural path, dispatch arm, candidate ordinal, callback component path,
+control context, and edge/recurrence kind. No complete
+`StableEndpointCoordinate`, endpoint source-authority identity, bound
+declaration, claim origin, A policy outcome, or endpoint-proof bytes are
+written. References reuse only those behavior occurrence bytes
+(`behavior.rs:2456-2511`). Tests `ea4_b_113` through `ea4_b_116` independently
+reject source-bound-coordinate injection, retain path multiplicity, prove role
+and control-context sensitivity through completed identity, and guard the
+canonical-writer source surface.
 
 ## Iterative SCCs and canonical components
 
@@ -120,6 +136,28 @@ Reference constructors are at `behavior.rs:2409-2457`. Internal references
 contain no component self-digest. All variable fields use u64 framing, all enum
 tags are manual, and all identity grammars carry explicit domain and version
 bytes.
+
+### External-reference storage complexity
+
+The V1 external-reference encoder currently serializes the target component's
+complete collision-checked identity bytes plus its exact entry ordinal
+(`behavior.rs:2486-2496`). Those identity bytes themselves bind the target's
+complete canonical component bytes. This is finite and authoritative, but an
+acyclic dependency chain recursively retains downstream identity content and
+therefore has superlinear aggregate storage growth.
+
+Test `ea4_b_117` measures the current grammar rather than hiding that cost:
+
+```text
+2-component chain:  5,257 aggregate canonical bytes
+3-component chain: 20,944 aggregate canonical bytes
+4-component chain: 70,210 aggregate canonical bytes
+```
+
+The frozen 128 MiB component-byte budget fails closed before unbounded storage
+can be published. A future fixed-size, collision-closed component content
+address would require a separately versioned grammar; it is not silently
+substituted during this identity-purity gate.
 
 ## Schema, summaries, and behavior identities
 
@@ -204,8 +242,8 @@ late independent-reconstruction failure on 512 KiB thread stacks.
 
 ## Focused crucible traceability
 
-The focused B module contains 111 individually reported tests (81 numbered
-requirements plus generated per-resource and per-stage cases):
+The focused B module contains 117 individually reported tests (87 named
+crucibles plus generated per-resource and per-stage cases):
 
 | Contract area | Tests |
 | --- | --- |
@@ -218,6 +256,8 @@ requirements plus generated per-resource and per-stage cases):
 | all 15 transaction failure boundaries | 074a-074o |
 | 512 KiB lifecycle | 075-078 |
 | controlled audit census | 081 |
+| occurrence identity-purity gate | 112-116 |
+| external-reference storage-growth measurement | 117 |
 
 ## Validation record
 
@@ -227,23 +267,23 @@ All commands use `stable-x86_64-pc-windows-msvc`,
 
 | Check | Result |
 | --- | --- |
-| Focused EA-4-B module, serial | 111 passed |
+| Focused EA-4-B module, serial | 117 passed |
 | Focused EA-4-A-R1 predecessor module, serial | 65 passed |
-| Complete `compiler::effect_resolution` family, serial | 445 passed |
+| Complete `compiler::effect_resolution` family, serial | 451 passed |
 | `compiler::effect_preparation`, serial | 166 passed |
 | `compiler::effect_structure` | 15 passed |
 | `compiler::effect_scc` | 38 passed |
 | `compiler::callable_materialization`, serial | 56 passed |
-| Default-feature library, serial | 1065 passed |
-| All-feature library, serial | 1461 passed |
-| `cargo test --all-targets -j 2` | passed: 1065 library, 1 binary, 7 characterization, 24 LIR golden, 67 native-JIT, 2 negative-ABI, and 4 storage-legalization tests |
+| Default-feature library, serial | 1071 passed |
+| All-feature library, serial | 1467 passed |
+| `cargo test --all-targets -j 2` | passed: 1071 library, 1 binary, 7 characterization, 24 LIR golden, 67 native-JIT, 2 negative-ABI, and 4 storage-legalization tests |
 | Focused LIR golden integration suite, serial | 24 passed |
 | Focused native-JIT integration suite, serial | 67 passed |
 | `cargo check --all-features -j 2` | passed; 112 existing warnings |
 | `cargo fmt --all -- --check` | passed |
 | `cargo xtask spec-check manifest` | passed |
 | Matrix structure and key uniqueness | passed: 13 columns, 165 rows, 165 unique requirement keys |
-| `TARGET-PIPE-008` evidence-path check | passed: one row; every cited path exists at implementation commit `37d0de5` |
+| `TARGET-PIPE-008` evidence-path check | passed: one row; every cited path exists at gate commit `c95788b` |
 | Markdown fence check | passed |
 | `git diff --check` and implementation `git show --check` | passed |
 

@@ -5,6 +5,7 @@
 ```text
 starting EA-4-A: b115a99071a9a2b3b5b8d16fd18473ab8ed46321
 implementation:  37d0de5
+identity gate:   c95788b
 contract:        aabca1e01fd58b3ec6577bc5539fd2ae458b8c67
 frozen EA-3E:    7d69eea54301f43cd7b71f96f12397ec9f5011c9
 ```
@@ -37,6 +38,9 @@ src/compiler/effect_resolution/effect_endpoint/propagation/
 
 src/compiler/effect_resolution/effect_endpoint/propagation/
     applicability/finalization/behavior/tests.rs
+
+src/compiler/effect_preparation.rs
+    (test-only alternate-origin fixture insertion only)
 ```
 
 No pipeline or downstream module was modified.
@@ -58,6 +62,7 @@ No pipeline or downstream module was modified.
 | callable/control vertex inventory | `behavior.rs:1051-1141` |
 | recursive marker validation | `behavior.rs:1369-1465` |
 | complete semantic edge census | `behavior.rs:1467-1735` |
+| behavior-only occurrence encoders | `behavior.rs:1910-2009` |
 | iterative combined SCC decomposition | `behavior.rs:2017-2207` |
 | component ordering and canonicalization | `behavior.rs:2234-2407` |
 | internal/external/open references | `behavior.rs:2409-2512` |
@@ -66,6 +71,11 @@ No pipeline or downstream module was modified.
 | entry-bound behavior identity | `behavior.rs:2737-2767` |
 | reachability and collision checks | `behavior.rs:2788-2884` |
 | evidence-only invariance crucible | `behavior/tests.rs:372` |
+| valid provenance-differential identity crucible | `behavior/tests.rs:1622-1660` |
+| source-coordinate injection rejection | `behavior/tests.rs:1663-1689` |
+| occurrence/role/control-context sensitivity | `behavior/tests.rs:1692-1832` |
+| canonical-writer source guard | `behavior/tests.rs:1835-1876` |
+| external-reference growth measurement | `behavior/tests.rs:1879-1889` |
 | all resource boundaries | `behavior/tests.rs:1215-1300` |
 | all failure stages | `behavior/tests.rs:1302-1373` |
 | 512 KiB lifecycle crucibles | `behavior/tests.rs:1376-1449` |
@@ -118,12 +128,42 @@ entry into the Iterate/control equation.
 
 ### Evidence invariance
 
-The current production origin domain has no alternate supported proof producer,
-so there is no honest pair of separately valid production A sessions differing
-only in evidence. The private crucible instead derives B from the exact retained
-EA-3E source, mutates copied A policy bytes, rederives an identical B core, and
-separately proves the tampered A owner is rejected. This establishes that B's
-derivation has no evidence input without fabricating a proof producer.
+The current production origin domain still has no alternate supported proof
+producer. A `#[cfg(test)]` bounds-builder method accepts an explicit existing
+origin kind only for isolated fixtures; it does not add a production insertion
+path or publish any compiler authority. Test 112 uses it to construct two
+separately valid EA-3E/A sources with different declaration-origin and staged
+A-policy bytes, then requires identical canonical B edges, references,
+manifests, components, summaries, and behavior identities. The earlier copied-A
+tamper test remains and separately proves that an invalid A owner is rejected.
+
+### Occurrence identity purity
+
+All occurrence content is rebuilt behavior-only before entering canonical B
+families:
+
+```text
+invocation occurrence = canonical owner + structural path + dispatch arm
+control occurrence    = canonical owner + structural path
+edge/reference role   = exact edge kind + candidate arm + callback path
+control context       = control kind + typed semantic context + recurrence role
+```
+
+No occurrence encoder writes an EA-3E stable coordinate or EA-3D source-binding
+identity. Test 113 replaces a self-consistent edge occurrence with real EA-3E
+source-bound coordinate bytes and independent validation rejects it. Tests 114
+and 115 prove path, arm, callback, control-context, and recurrence sensitivity.
+Test 116 source-checks the canonical encoder functions for forbidden evidence
+and source-authority inputs.
+
+### External-reference representation
+
+External references currently retain the target component's complete canonical
+identity bytes plus exact entry ordinal. Since that identity binds complete
+target component bytes, dependency chains have superlinear aggregate storage.
+Test 117 records `5,257`, `20,944`, and `70,210` aggregate bytes for synthetic
+chains of length 2, 3, and 4. The 128 MiB frozen resource bound fails closed;
+no fixed-size address is claimed by the V1 grammar.
 
 ## Controlled counts
 
@@ -148,7 +188,7 @@ mixed cycle:       3 3 3 3 1 3 3 0 0 2
 
 ## Crucible inventory
 
-The B module reports 111 tests:
+The B module reports 117 tests:
 
 ```text
 001-023   coordinate mapping and complete edge authority
@@ -161,6 +201,8 @@ The B module reports 111 tests:
 075-078   512 KiB stack success/drop and late-failure cleanup
 079-080   frozen budget domain and dynamic-dictionary exclusion
 081       controlled fixture census
+112-116   occurrence identity-purity verification gate
+117       external-reference storage-growth measurement
 ```
 
 ## Validation environment
@@ -172,8 +214,8 @@ CARGO_BUILD_JOBS=2
 ```
 
 The final exact command matrix is recorded in `EFFECT_AUDIT_EA4_B.md`. The
-focused B command passes 111 tests serially; the default library passes 1065,
-the all-feature library passes 1461, and the complete default-feature
+focused B command passes 117 tests serially; the default library passes 1071,
+the all-feature library passes 1467, and the complete default-feature
 all-targets matrix passes without a failure.
 
 ## Required conclusion boundary
