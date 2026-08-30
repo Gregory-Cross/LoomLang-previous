@@ -51,7 +51,10 @@ mod effect_endpoint;
 // EA-3E publishes this provisional authority for EA-4; no downstream consumer
 // is permitted until that separately reviewed transition exists.
 #[allow(unused_imports)]
-pub(crate) use effect_endpoint::{Ea3eReadyOperationalProgram, resolve_ea3e};
+pub(crate) use effect_endpoint::{
+    Ea3eReadyOperationalProgram, EffectAuditFinalization, EffectAuditFinalizationError,
+    EffectAuditedMonoCatProgram, resolve_ea3e,
+};
 
 const MAX_RESOLVED_EXPRESSIONS: usize = 65_536;
 

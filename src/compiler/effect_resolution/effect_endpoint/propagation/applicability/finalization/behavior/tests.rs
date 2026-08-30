@@ -1314,6 +1314,10 @@ fn ea4_b_069_missing_open_admission_does_not_block_b() {
 #[test]
 fn ea4_b_070_b_source_has_no_proof_discharge_or_publication_authority() {
     let source = include_str!("../behavior.rs");
+    let ea4b_implementation = source
+        .split_once("mod publication;")
+        .expect("EA-4-C must remain an explicit child publication boundary")
+        .0;
     for forbidden in [
         "EffectAuditEvidenceManifestIdentity",
         "EffectAuditedProgramIdentity",
@@ -1322,7 +1326,7 @@ fn ea4_b_070_b_source_has_no_proof_discharge_or_publication_authority() {
         "ConformanceDischarge",
     ] {
         assert!(
-            !source.contains(forbidden),
+            !ea4b_implementation.contains(forbidden),
             "forbidden B authority: {forbidden}"
         );
     }

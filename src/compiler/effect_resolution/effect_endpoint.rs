@@ -8,7 +8,10 @@
 use cranelift_entity::{EntityRef, PrimaryMap, entity_impl};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) use propagation::{Ea3eReadyOperationalProgram, resolve_ea3e};
+pub(crate) use propagation::{
+    Ea3eReadyOperationalProgram, EffectAuditFinalization, EffectAuditFinalizationError,
+    EffectAuditedMonoCatProgram, resolve_ea3e,
+};
 
 const PROFILE_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.endpoint-profile";
 const SEMANTIC_ATOM_DOMAIN: &[u8] = b"loom.effect-audit.ea3e.semantic-atom";

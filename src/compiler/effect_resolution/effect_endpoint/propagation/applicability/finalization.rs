@@ -1374,5 +1374,9 @@ fn fail_after(
 #[allow(dead_code)]
 mod behavior;
 
+pub(crate) use behavior::{
+    EffectAuditFinalization, EffectAuditFinalizationError, EffectAuditedMonoCatProgram,
+};
+
 #[cfg(test)]
 mod tests;

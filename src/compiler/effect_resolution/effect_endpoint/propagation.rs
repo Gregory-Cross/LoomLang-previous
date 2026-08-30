@@ -18,7 +18,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod applicability;
 
-pub(crate) use applicability::{Ea3eReadyOperationalProgram, resolve_ea3e};
+pub(crate) use applicability::{
+    Ea3eReadyOperationalProgram, EffectAuditFinalization, EffectAuditFinalizationError,
+    EffectAuditedMonoCatProgram, resolve_ea3e,
+};
 
 const B_COORDINATE_DOMAIN: &[u8] = b"loom.effect-audit.ea3e-b.coordinate";
 

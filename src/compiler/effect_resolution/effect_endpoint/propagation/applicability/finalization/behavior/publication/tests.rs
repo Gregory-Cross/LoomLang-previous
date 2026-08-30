@@ -1,0 +1,340 @@
+use super::*;
+use crate::compiler::effect_preparation::{
+    EffectAuditPreparationBudgets, EffectAuditPreparationSession,
+};
+use crate::compiler::effect_resolution::recursive_tests;
+use crate::pcg::primitive::PrimitiveId;
+
+fn ea3e_identity() -> Ea3eReadyOperationalProgram {
+    super::super::super::super::resolve_ea3e(super::super::super::super::tests::identity_ready())
+        .unwrap()
+}
+
+fn ea3e_open(explicit: bool) -> Ea3eReadyOperationalProgram {
+    super::super::super::super::resolve_ea3e(super::super::super::super::tests::open_ready(
+        explicit,
+    ))
+    .unwrap()
+}
+
+fn ea3e_known() -> Ea3eReadyOperationalProgram {
+    super::super::super::super::resolve_ea3e(super::super::super::super::tests::known_ready())
+        .unwrap()
+}
+
+fn ea3e_complete() -> Ea3eReadyOperationalProgram {
+    super::super::super::super::resolve_ea3e(super::super::super::super::tests::complete_ready(
+        None,
+    ))
+    .unwrap()
+}
+
+fn resolve_source(
+    source: crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram,
+) -> Ea3eReadyOperationalProgram {
+    let outcome =
+        EffectAuditPreparationSession::begin(source, EffectAuditPreparationBudgets::default())
+            .unwrap()
+            .resolve()
+            .unwrap();
+    super::super::super::super::resolve_ea3e(
+        crate::compiler::effect_resolution::resolve_ea3d_outcome(outcome).unwrap(),
+    )
+    .unwrap()
+}
+
+fn ea3e_control(primitive: PrimitiveId) -> Ea3eReadyOperationalProgram {
+    resolve_source(recursive_tests::materialized_ea3d_traversal_program(
+        primitive,
+    ))
+}
+
+fn ea3e_iterate(shared: bool) -> Ea3eReadyOperationalProgram {
+    resolve_source(recursive_tests::materialized_ea3d_iterate_program(shared))
+}
+
+fn ea3e_maximal_unknown() -> Ea3eReadyOperationalProgram {
+    let (source, _) = recursive_tests::materialized_ea3d_open_invocation_program();
+    resolve_source(source)
+}
+
+fn ea3e_unused() -> Ea3eReadyOperationalProgram {
+    let source = recursive_tests::materialized_ea3d_identity_program();
+    let entry = source.module().entry_point.unwrap();
+    let protocol = source.module().callable_signatures.by_definition[entry].unwrap();
+    let canonical = source
+        .callable_topology()
+        .canonical_protocol_identity(protocol)
+        .unwrap()
+        .clone();
+    let mut preparation =
+        EffectAuditPreparationSession::begin(source, EffectAuditPreparationBudgets::default())
+            .unwrap();
+    preparation
+        .bounds_builder()
+        .insert_declared_contract(
+            protocol,
+            &canonical,
+            &OperationalSummary::total_and_observation_free(),
+        )
+        .unwrap();
+    super::super::super::super::resolve_ea3e(
+        crate::compiler::effect_resolution::resolve_ea3d_outcome(preparation.resolve().unwrap())
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn ea4_c_001_no_claim_program_publishes_effect_audited() {
+    let audited = EffectAuditFinalization::run(ea3e_identity()).unwrap();
+    assert!(!audited.program_identity_bytes().is_empty());
+    assert!(!audited.evidence_manifest_bytes().is_empty());
+    assert_eq!(audited.final_record_count(), 0);
+    assert_eq!(audited.completed_component_count(), 1);
+    assert_eq!(audited.definition_binding_count(), 1);
+    assert!(audited.aggregate_work() > 0);
+}
+
+#[test]
+fn ea4_c_002_maximal_unknown_without_explicit_claim_publishes() {
+    let audited = EffectAuditFinalization::run(ea3e_maximal_unknown()).unwrap();
+    assert_eq!(audited.final_record_count(), 0);
+    assert!(audited.readiness_counts().iter().any(|count| *count > 0));
+}
+
+#[test]
+fn ea4_c_003_unused_declaration_is_retained_without_becoming_evidence() {
+    let audited = EffectAuditFinalization::run(ea3e_unused()).unwrap();
+    assert_eq!(audited.final_record_count(), 0);
+    assert!(!audited.evidence_manifest_bytes().is_empty());
+}
+
+#[test]
+fn ea4_c_004_control_and_iteration_programs_publish() {
+    for ready in [
+        ea3e_control(PrimitiveId::OptionMap),
+        ea3e_control(PrimitiveId::VectorMap),
+        ea3e_iterate(false),
+        ea3e_iterate(true),
+    ] {
+        let audited = EffectAuditFinalization::run(ready).unwrap();
+        assert!(!audited.program_identity_bytes().is_empty());
+    }
+}
+
+#[test]
+fn ea4_c_005_declared_known_contract_fails_closed() {
+    assert_eq!(
+        EffectAuditFinalization::run(ea3e_known()).unwrap_err(),
+        EffectAuditFinalizationError::UnsupportedInEa4V1(
+            EffectAuditUnsupportedOrigin::DeclaredProtocolContract,
+        )
+    );
+}
+
+#[test]
+fn ea4_c_006_declared_complete_contract_fails_closed() {
+    assert_eq!(
+        EffectAuditFinalization::run(ea3e_complete()).unwrap_err(),
+        EffectAuditFinalizationError::UnsupportedInEa4V1(
+            EffectAuditUnsupportedOrigin::DeclaredProtocolContract,
+        )
+    );
+}
+
+#[test]
+fn ea4_c_007_open_explicit_protocol_has_no_admission_bypass() {
+    assert_eq!(
+        EffectAuditFinalization::run(ea3e_open(true)).unwrap_err(),
+        EffectAuditFinalizationError::UnsupportedOpenProtocolAdmission,
+    );
+}
+
+#[test]
+fn ea4_c_008_program_and_manifest_identity_are_deterministic() {
+    let left = EffectAuditFinalization::run(ea3e_identity()).unwrap();
+    let right = EffectAuditFinalization::run(ea3e_identity()).unwrap();
+    assert_eq!(
+        left.program_identity_bytes(),
+        right.program_identity_bytes()
+    );
+    assert_eq!(
+        left.evidence_manifest_bytes(),
+        right.evidence_manifest_bytes()
+    );
+    assert_eq!(left.readiness_counts(), right.readiness_counts());
+}
+
+#[test]
+fn ea4_c_009_definition_bindings_use_canonical_definition_order() {
+    let audited = EffectAuditFinalization::run(ea3e_control(PrimitiveId::VectorMap)).unwrap();
+    assert!(audited
+        .definition_bindings
+        .records
+        .windows(2)
+        .all(|pair| pair[0].definition.canonical_bytes()
+            < pair[1].definition.canonical_bytes()));
+}
+
+#[test]
+fn ea4_c_010_final_record_kinds_are_domain_separated() {
+    let mut encodings = Vec::new();
+    for kind in [
+        FinalRecordKind::CompleteMatch,
+        FinalRecordKind::CandidateConformance,
+        FinalRecordKind::OpenProtocolAdmission,
+        FinalRecordKind::InapplicableUse,
+    ] {
+        encodings.push(
+            construct_final_record(kind, b"use", b"declaration", None, b"proof")
+                .unwrap()
+                .canonical_bytes,
+        );
+    }
+    encodings.sort();
+    encodings.dedup();
+    assert_eq!(encodings.len(), 4);
+}
+
+#[test]
+fn ea4_c_011_exact_and_one_below_nonzero_resource_budgets() {
+    let baseline = EffectAuditFinalization::run(ea3e_identity()).unwrap();
+    for resource in EffectAuditFinalizationResource::ALL {
+        let used = baseline
+            .resource_usage
+            .values
+            .get(&resource)
+            .copied()
+            .unwrap_or(0);
+        if used == 0 {
+            continue;
+        }
+        run_internal(
+            ea3e_identity(),
+            EffectAuditFinalizationBudgets::default().with_limit(resource, used),
+            None,
+        )
+        .unwrap();
+        assert!(matches!(
+            run_internal(
+                ea3e_identity(),
+                EffectAuditFinalizationBudgets::default().with_limit(resource, used - 1),
+                None,
+            ),
+            Err(EffectAuditFinalizationError::BudgetExceeded {
+                resource: failed,
+                ..
+            }) if failed == resource
+        ));
+    }
+}
+
+#[test]
+fn ea4_c_012_reachable_failure_stages_fail_closed() {
+    for stage in [
+        EffectAuditFinalizationStage::Ea4aValidation,
+        EffectAuditFinalizationStage::Ea4bValidation,
+        EffectAuditFinalizationStage::StructuralCompletionGate,
+        EffectAuditFinalizationStage::EvidenceManifestConstruction,
+        EffectAuditFinalizationStage::DefinitionBindingConstruction,
+        EffectAuditFinalizationStage::ProgramIdentityConstruction,
+        EffectAuditFinalizationStage::IndependentReconstruction,
+        EffectAuditFinalizationStage::ReadinessReconstruction,
+        EffectAuditFinalizationStage::EffectAuditedAssembly,
+        EffectAuditFinalizationStage::FinalPublication,
+    ] {
+        assert_eq!(
+            run_internal(
+                ea3e_identity(),
+                EffectAuditFinalizationBudgets::default(),
+                Some(stage),
+            )
+            .unwrap_err(),
+            EffectAuditFinalizationError::InjectedFailure(stage)
+        );
+    }
+}
+
+#[test]
+fn ea4_c_013_independent_reconstruction_matches_staged_core() {
+    let completed = prepare_ea4b(
+        prepare_ea4a(ea3e_identity(), Ea4aBudgets::default(), None).unwrap(),
+        Ea4bBudgets::default(),
+        None,
+    )
+    .unwrap();
+    let left = derive_final_core(
+        &completed,
+        &mut EffectAuditFinalizationMeter::new(EffectAuditFinalizationBudgets::default()),
+        None,
+    )
+    .unwrap();
+    let right = derive_final_core(
+        &completed,
+        &mut EffectAuditFinalizationMeter::new(EffectAuditFinalizationBudgets::default()),
+        None,
+    )
+    .unwrap();
+    ensure_final_digest_bytes_agree(&left, &right).unwrap();
+    assert_eq!(left, right);
+}
+
+#[test]
+fn ea4_c_014_large_late_failure_unwinds_on_bounded_stack() {
+    let handle = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            for _ in 0..16 {
+                assert_eq!(
+                    run_internal(
+                        ea3e_control(PrimitiveId::VectorMap),
+                        EffectAuditFinalizationBudgets::default(),
+                        Some(EffectAuditFinalizationStage::EffectAuditedAssembly),
+                    )
+                    .unwrap_err(),
+                    EffectAuditFinalizationError::InjectedFailure(
+                        EffectAuditFinalizationStage::EffectAuditedAssembly,
+                    )
+                );
+            }
+        })
+        .unwrap();
+    handle.join().unwrap();
+}
+
+#[test]
+fn ea4_c_015_identity_source_excludes_target_backend_and_local_ids() {
+    let source = include_str!("../publication.rs");
+    for forbidden in [
+        "SelectedTarget",
+        "target_fingerprint",
+        "BackendLegal",
+        "LirModule",
+        "Cranelift",
+        "BlockId",
+        "ValueId",
+        "InstructionId",
+    ] {
+        assert!(
+            !source.contains(forbidden),
+            "forbidden identity input {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn ea4_c_016_published_type_has_no_proof_minting_escape_hatches() {
+    let source = include_str!("../publication.rs");
+    for forbidden in [
+        "impl Clone for EffectAuditedMonoCatProgram",
+        "impl Default for EffectAuditedMonoCatProgram",
+        "fn from_parts(",
+        "fn into_parts(",
+        "fn module_mut(",
+        "fn open_for_optimization(",
+        "Serialize for EffectAuditedMonoCatProgram",
+    ] {
+        assert!(!source.contains(forbidden), "authority leak {forbidden}");
+    }
+}

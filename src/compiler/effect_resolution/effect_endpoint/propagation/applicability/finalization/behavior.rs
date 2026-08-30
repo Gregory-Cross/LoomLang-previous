@@ -660,7 +660,6 @@ fn prepare_ea4b(
     Ok(session)
 }
 
-#[cfg(test)]
 fn validate_ea4b_session(session: &EffectAuditBehaviorCompletionSession) -> Result<(), Ea4bError> {
     validate_ea4a_session(&session.ea4a)?;
     let mut meter = Ea4bMeter::new(session.budgets);
@@ -2969,6 +2968,12 @@ fn put_b_u16_slice(bytes: &mut Vec<u8>, values: &[u16]) -> Result<(), Ea4bError>
 fn put_b_occurrence_path(bytes: &mut Vec<u8>, path: &[u16]) -> Result<(), Ea4bError> {
     put_b_u16_slice(bytes, path)
 }
+
+mod publication;
+
+pub(crate) use publication::{
+    EffectAuditFinalization, EffectAuditFinalizationError, EffectAuditedMonoCatProgram,
+};
 
 #[cfg(test)]
 mod tests;

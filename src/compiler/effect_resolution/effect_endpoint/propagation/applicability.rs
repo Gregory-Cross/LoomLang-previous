@@ -21,6 +21,10 @@ use crate::pcg::ids::{CallableEntrySignatureId, DefId};
 #[allow(dead_code)]
 mod finalization;
 
+pub(crate) use finalization::{
+    EffectAuditFinalization, EffectAuditFinalizationError, EffectAuditedMonoCatProgram,
+};
+
 const DECLARATION_DOMAIN: &[u8] = b"loom.effect-audit.ea3e-c.explicit-bound-declaration";
 const USE_DOMAIN: &[u8] = b"loom.effect-audit.ea3e-c.explicit-bound-use";
 const PENDING_DOMAIN: &[u8] = b"loom.effect-audit.ea3e-c.pending-semantic-core";
