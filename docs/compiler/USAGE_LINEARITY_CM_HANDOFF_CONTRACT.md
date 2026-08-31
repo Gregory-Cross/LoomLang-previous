@@ -1,8 +1,9 @@
 # UL-CM-HANDOFF: Callable Protocol Usage Authority
 
-Status: proposed documentation-only Wave 1 handoff contract under bounded
-adversarial review. The UsageLinearity umbrella contract is frozen. No Rust
-implementation or production publication is authorized by this document.
+Status: proposed documentation-only Wave 1 handoff contract revised by the
+bounded UL-CM-HANDOFF-C1 correction and under narrow adversarial review. The
+UsageLinearity umbrella contract is frozen. No Rust implementation or
+production publication is authorized by this document.
 
 Authority:
 
@@ -11,6 +12,7 @@ Authority:
 3. `docs/compiler/USAGE_LINEARITY_AUDIT.md`
 4. `docs/compiler/USAGE_LINEARITY_AUDIT_CONTRACT.md`
 5. current source at `42b14b14402096d4e00c5343ba7dc785dfb4762b`
+6. `docs/audits/USAGE_LINEARITY_CM_HANDOFF_C1.md`
 
 ## 1. Boundary and nonclaims
 
@@ -106,9 +108,15 @@ These domains remain distinct:
 
 ```text
 CallableSemanticProtocolIdentity
+StableCallableProtocolDeclarationIdentity
+TopologyBoundCallableProtocolRefV5
+StableCallableFlowOccurrenceIdentity
 CandidateCallableUsageRequirement
 ProtocolUsageGuarantee
 CallableConstructionCaptureContract
+StableSourceApplicationConventionIdentity
+SemanticParameterUsageProfileV1
+LogicalParameterUsageV1
 SemanticParameterUsageMode
 SemanticResultUsageMode
 ClosedCandidateProtocolMeet
@@ -139,12 +147,14 @@ Exact Rust names are nonnormative. Equivalent sealed records are required:
 ```rust
 pub struct CandidateCallableUsageRequirementV1 {
     pub subject: StableCallableRequirementSubjectIdentity,
+    pub protocol_declaration: StableCallableProtocolDeclarationIdentity,
+    pub semantic_protocol: CallableSemanticProtocolIdentity,
     pub invocation: InvocationMultiplicity,
     pub environment: EnvironmentConsumption,
     pub capability: ProtocolCapabilityGuarantee,
     pub capture_lifetime: CaptureLifetimeClass,
     pub escape: CallableEscapePolicy,
-    pub parameter_mode: SemanticParameterUsageMode,
+    pub parameter_profile: SemanticParameterUsageProfileV1,
     pub result_mode: SemanticResultUsageMode,
     pub producer: StableCallableRequirementProducerIdentity,
     pub canonical_bytes: Box<[u8]>,
@@ -152,6 +162,7 @@ pub struct CandidateCallableUsageRequirementV1 {
 }
 
 pub struct CallableProtocolUsageRequirementV1 {
+    pub protocol_declaration: StableCallableProtocolDeclarationIdentity,
     pub semantic_protocol: CallableSemanticProtocolIdentity,
     pub contributing_candidates: Box<[CandidateCallableUsageRequirementIdentity]>,
     pub invocation: InvocationMultiplicity,
@@ -159,7 +170,7 @@ pub struct CallableProtocolUsageRequirementV1 {
     pub capability: ProtocolCapabilityGuarantee,
     pub capture_lifetime: CaptureLifetimeClass,
     pub escape: CallableEscapePolicy,
-    pub parameter_mode: SemanticParameterUsageMode,
+    pub parameter_profile: SemanticParameterUsageProfileV1,
     pub result_mode: SemanticResultUsageMode,
     pub producer: StableCallableRequirementProducerIdentity,
     pub canonical_bytes: Box<[u8]>,
@@ -174,6 +185,25 @@ pub struct CallableConstructionCaptureContractV1 {
     pub canonical_bytes: Box<[u8]>,
     pub fingerprint: ConstructionCaptureFingerprint,
 }
+
+pub struct SemanticParameterUsageProfileV1 {
+    pub application_convention: StableSourceApplicationConventionIdentity,
+    pub logical_parameters: Box<[LogicalParameterUsageV1]>,
+    pub canonical_bytes: Box<[u8]>,
+    pub fingerprint: SemanticParameterUsageProfileFingerprint,
+}
+
+pub struct LogicalParameterUsageV1 {
+    pub ordinal: u32,
+    pub semantic_object: StableSemanticObjectIdentity,
+    pub mode: SemanticParameterUsageMode,
+}
+
+pub struct TopologyBoundCallableProtocolRefV5 {
+    pub local: CallableEntrySignatureId,
+    pub declaration: StableCallableProtocolDeclarationIdentity,
+    pub semantic: CallableSemanticProtocolIdentity,
+}
 ```
 
 `ProtocolCapabilityGuarantee` contains independent
@@ -184,6 +214,17 @@ candidate.
 Protocol records contain no capture list, capture count, binder identity,
 logical capture path, layout, ABI, RC fact, physical ownership, or post-UL
 intrinsic capability.
+
+`StableSourceApplicationConventionIdentity` binds the exact logical
+source/user parameter boundary. It distinguishes zero logical arguments, one
+logical Unit argument, one logical product value, and multiple logical
+arguments represented through a product application convention. It is semantic
+signature authority, not ABI flattening. A `Product` object cannot by itself
+prove how many logical parameters a source application has.
+
+`StableSemanticObjectIdentity` means the complete target-independent canonical
+identity of the logical parameter's semantic object. Artifact-local
+`SemanticObjectId` may resolve it in memory but never enters stable bytes.
 
 ## 5. Requirement subjects and producer registry
 
@@ -221,20 +262,47 @@ Construction(
 )
 CandidateDefinition(
     CanonicalDefinitionIdentity,
+    StableCallableFlowOccurrenceIdentity,
+    canonical candidate-arm ordinal,
     ordered complete subject requirement identities,
 )
 ```
 
-For an indirect or traversal candidate named by definition, CM expands that
-definition to the complete occurrence-sensitive set of reachable direct and
-construction origins that can produce it. It first meets those subject
-requirements into one candidate-definition requirement, then applies the
-protocol meet across candidate definitions. Missing or unresolved construction
-origins make the candidate knowledge Open; they never disappear from the meet.
+For one candidate arm at one exact callable-flow occurrence, CM expands the
+candidate definition to exactly the complete set of direct and construction
+subject origins proven by sealed W1-CM flow authority to reach that candidate at
+that occurrence. It first meets those occurrence-local subject requirements
+into one candidate-definition requirement, then applies the protocol meet
+across candidate definitions. It never globally unions every construction in
+the program merely because the helper `DefId` is equal. Missing exact origin
+provenance makes the candidate knowledge Open or `UnsupportedInV1`; it never
+causes a guessed global union or silent omission.
 
-The current local `CallableEntrySignatureId` remains an exact coordinate inside
-one topology. Equal canonical semantic protocol bytes do not merge two local
-declarations. Local IDs never enter stable identity.
+`StableCallableFlowOccurrenceIdentity` is an acyclic CM seed derived from the
+canonical owner-definition identity, the independently reconstructed
+owner-relative occurrence path, the exact flow kind, and canonical candidate
+arm ordinal. It contains no `DefId` or `MonoCatId` and does not depend on the
+eventual V5 topology identity that will contain it. It is not the later
+EA-4/UsageLinearity behavior occurrence coordinate.
+
+The current local `CallableEntrySignatureId` remains an exact lookup coordinate
+inside one topology. Each local coordinate is paired with both an extensional
+`CallableSemanticProtocolIdentity` and a stable identity for the exact protocol
+declaration/creation. Equal semantic bytes and equal usage fields do not merge
+distinct declarations. Local IDs never enter stable identity.
+
+Stable declaration identity is producer-specific:
+
+```text
+source-declared   -> stable bound declaration key
+builtin           -> versioned builtin protocol declaration identity
+compiler-generated -> exact stable generating definition/construction/
+                      protocol-creation coordinate
+imported          -> verified imported declaration identity
+```
+
+It is never signature-table insertion order. If a producer cannot supply the
+exact stable declaration coordinate, it cannot publish V5 protocol authority.
 
 | Producer | Production reachable now? | Authority | Fields authorized | V1 disposition |
 |---|---:|---|---|---|
@@ -285,6 +353,28 @@ builtin, imported, or generated rule and are unavailable in V1.
 
 ### 6.2 Subject-specific lifetime
 
+The V1 lifetime classes have semantic meanings independent of closure layout:
+
+```text
+NoCaptures:
+    the callable has no semantic captured-environment lifetime dependency
+
+CapturedEnvironment:
+    callable validity depends on construction-local, nonstatic environment
+    authority; this includes a Fix-owned recursive-current authority even when
+    its ordinary logical capture list is empty
+
+Static:
+    callable/environment lifetime is established by stable static semantic
+    authority and does not depend on a dynamic construction lifetime
+```
+
+An empty ordinary capture list does not alone prove `NoCaptures`. Current
+`CatFix` creates exact construction-local recursive-current authority and CM
+accepts `CatCurrentClosure` only in the corresponding recursive helper. V1
+therefore classifies `FixConstruction` as `CapturedEnvironment` by semantic
+rule `FixRecursiveCurrentLifetimeV1`, not by physical closure planning.
+
 ```text
 DirectDefinition / StaticDefinitionReference -> Static
 Curry with zero captures                    -> NoCaptures
@@ -317,17 +407,18 @@ rule schema = CurryCaptureByValueV1
 `CaptureModeRequirement::Borrowed` has no production producer and is rejected.
 Non-Curry construction records have no ordinary logical capture list in V1.
 
-### 6.4 Semantic parameter and result modes
+### 6.4 Semantic parameter profile and result mode
 
 The legacy `OwnershipConvention` does not mint these modes. V1 independently
-reconstructs them over the current closed `SemanticObject` grammar:
+reconstructs them over the current closed `SemanticObject` grammar and an exact
+source application convention:
 
 ```text
 semantic_trivial(Unit | I64 | Bool) = true
 semantic_trivial(Product(fields) | Sum(fields)) = all semantic_trivial(field)
 semantic_trivial(Callable(_)) = false
 
-parameter_mode(object) =
+logical_parameter_mode(object) =
     Trivial   if semantic_trivial(object)
     Consumed  otherwise
 
@@ -336,11 +427,25 @@ result_mode(object) =
     Produced  otherwise
 ```
 
-The rule is domain-separated and versioned. It may compare its result with the
-legacy fields for migration diagnostics, but equality does not make the legacy
-field authoritative. Recursive/opaque/future AVS objects are unsupported until
-their semantic rule exists. `BorrowedFrom(SemanticArgumentSource)` has no
-current producer and is unavailable in V1.
+For every logical source/user parameter independently, V1 records its ordinal,
+exact semantic object, and mode. One logical parameter whose value is a product
+remains one logical parameter; multiple source parameters retain distinct
+entries even when their application convention is represented by a product.
+Zero logical arguments and one logical Unit argument remain distinct.
+
+The application convention and profile rules are domain-separated and
+versioned. They may compare their result with legacy fields for migration
+diagnostics, but equality does not make the legacy field authoritative. They
+must not infer logical boundaries by flattening the domain object. If exact
+source application-convention authority is unavailable, generation fails with
+`MissingCallableUsageAuthority` or `UnsupportedInV1`.
+
+Recursive/opaque/future AVS objects are unsupported until their semantic rule
+exists. `SemanticParameterUsageMode::Borrowed` has no current generated producer
+and is unavailable in V1. `SemanticResultUsageMode::BorrowedFrom` names an exact
+logical parameter source; it also has no current producer and is unavailable in
+V1. Result usage remains whole-codomain because a Loom morphism has one semantic
+codomain value; it never describes physically flattened results.
 
 ## 7. Construction-local capture authority
 
@@ -371,10 +476,14 @@ construction-capture identity, not semantic protocol identity.
 ## 8. Closed-candidate requirement construction
 
 Requirements are first derived per canonical candidate/subject and then met for
-one semantic protocol use. All reachable subjects of one candidate definition
-are met first. Candidate definitions are then ordered by complete canonical
-definition identity; their contributing subject identities are ordered by
-complete canonical bytes. Duplicate or missing subjects/candidates reject.
+one exact protocol declaration use. The complete subject-origin set proven to
+reach one candidate at one exact callable-flow occurrence is met first. The
+candidate-definition subject binds that stable flow occurrence and candidate
+arm ordinal so authority from another occurrence cannot be substituted.
+Candidate definitions are then ordered by complete canonical definition
+identity; their contributing subject identities are ordered by complete
+canonical bytes. Duplicate or missing subjects/candidates reject. Origins that
+share a helper definition but cannot reach that occurrence do not participate.
 
 The V1 meet is:
 
@@ -385,7 +494,9 @@ Invocation: AtMostOnce if any candidate is AtMostOnce, else Multiple
 Environment: all equal or NoCommonProtocol
 Capture lifetime: all equal or NoCommonProtocol
 Escape: CallBound if any candidate is CallBound, else MayEscape
-Parameter mode: all equal or NoCommonProtocol
+Parameter profile: exact application-convention identity, logical arity,
+                   semantic objects, and elementwise modes all equal,
+                   otherwise NoCommonProtocol
 Result mode: all equal or NoCommonProtocol
 ```
 
@@ -408,8 +519,8 @@ The following dispositions are exact:
 | `Multiple` plus `Consumed` environment | unsupported and reject |
 | guaranteed Duplicable plus nonduplicable captured value | `PostUlConformanceRequired`; CM does not decide capture capability |
 | `MayEscape` plus borrowed capture | unsupported in current producer; future rule requires post-UL promotion/conformance |
-| Borrowed parameter plus consuming call-entry rule | reject |
-| `BorrowedFrom` missing/nonlive argument | reject |
+| any Borrowed logical parameter plus consuming call-entry rule for that ordinal | reject |
+| `BorrowedFrom` missing/nonlive logical parameter ordinal or mismatched profile | reject |
 | `Static` lifetime plus nonstatic capture | reject |
 | `CurrentClosure` implying self-retention/self-duplication | reject |
 
@@ -442,10 +553,15 @@ New canonical domains are:
 
 ```text
 LOOM\0CALLABLE_SEMANTIC_PROTOCOL\0V1
+LOOM\0CALLABLE_PROTOCOL_DECLARATION\0V1
+LOOM\0CALLABLE_TOPOLOGY_PROTOCOL_REF\0V5
 LOOM\0CALLABLE_REQUIREMENT_PRODUCER\0V1
 LOOM\0CALLABLE_CANDIDATE_USAGE_REQUIREMENT\0V1
 LOOM\0CALLABLE_PROTOCOL_USAGE_REQUIREMENT\0V1
 LOOM\0CALLABLE_CONSTRUCTION_CAPTURE\0V1
+LOOM\0CALLABLE_FLOW_OCCURRENCE\0V1
+LOOM\0SOURCE_APPLICATION_CONVENTION\0V1
+LOOM\0SEMANTIC_PARAMETER_USAGE_PROFILE\0V1
 LOOM\0SEMANTIC_PARAMETER_USAGE_MODE\0V1
 LOOM\0SEMANTIC_RESULT_USAGE_MODE\0V1
 LOOM\0CALLABLE_TOPOLOGY\0V5
@@ -465,20 +581,47 @@ Identity layering is:
 CallableSemanticProtocolIdentity
     = semantic domain + codomain + semantic effect identity
 
+StableCallableProtocolDeclarationIdentity
+    = exact producer-owned declaration/creation coordinate
+
+TopologyBoundCallableProtocolRefV5
+    = local lookup coordinate + stable declaration identity
+      + semantic protocol identity
+
+StableCallableFlowOccurrenceIdentity
+    = canonical owner definition + owner-relative occurrence path
+      + exact flow kind + canonical candidate-arm ordinal
+
+SemanticParameterUsageProfileIdentity
+    = exact source application convention + ordered dense logical parameters
+      including each stable semantic object and V1 usage mode
+
 CandidateCallableUsageRequirementIdentity
-    = subject + exact requirement fields + producer + handoff schema
+    = exact protocol declaration + semantic protocol + subject
+      + exact requirement fields + producer + handoff schema
 
 StableProtocolUsageRequirementIdentity
-    = semantic protocol + ordered candidate requirements
+    = exact protocol declaration + semantic protocol
+      + ordered candidate requirements
       + exact meet/declared result + producer + handoff schema
 
 StableConstructionCaptureContractIdentity
     = construction + exact ordered captures + capture rule schema
 
 CallableTopologyIdentityV5
-    = complete topology + semantic protocols + protocol-usage requirements
+    = complete topology + declaration-bound semantic protocol references
+      + protocol-usage requirements
       + construction-capture contracts + calls + traversals + SCCs
 ```
+
+Every call, traversal, open-admission record/policy, candidate requirement, and
+topology protocol relation binds the stable declaration identity as well as
+semantic content. V5's in-memory local coordinate is excluded from canonical
+bytes; independent reconstruction proves its total mapping to the declaration
+and semantic identities. Canonical-content-only lookup is permitted only when
+exactly one declaration matches. Zero or multiple matches reject. Canonical
+tables and reference relations order by complete stable declaration bytes, not
+the local coordinate.
 
 Legacy ownership is excluded from the semantic protocol identity. If semantic
 effects remain only `Pure`, that exact effect identity is still encoded.
@@ -488,6 +631,7 @@ V4 bytes are immutable historical authority and cannot be relabeled V5.
 | Change | Identity consequence |
 |---|---|
 | same signature, different usage guarantee | semantic protocol unchanged; candidate/protocol usage and topology change |
+| equal semantic/usage bytes, distinct protocol declarations | semantic protocol equal; declaration, candidate/protocol usage, references, and topology remain distinct |
 | same protocol, different construction captures | semantic protocol and usage requirement unchanged; construction capture and topology change |
 | same requirement fields, different producer evidence | semantic protocol unchanged; candidate/protocol usage and topology change |
 | arena/ID/allocation perturbation only | all canonical bytes unchanged |
@@ -554,7 +698,9 @@ aggregate even when classified by a stage-local counter.
 | protocol requirement canonical bytes | 67,108,864 |
 | construction capture records | 1,048,576 |
 | construction capture canonical bytes | 67,108,864 |
-| semantic call-mode records | 2,097,152 |
+| protocol declaration identities | 1,048,576 |
+| topology protocol-reference relations | 1,048,576 |
+| logical parameter profile entries | 2,097,152 |
 | closed candidate memberships | 1,048,576 |
 | meet work | 4,194,304 |
 | cross-field validation work | 4,194,304 |
@@ -571,15 +717,22 @@ failure stage.
 
 ## 15. Required crucibles
 
-The implementation contract requires all 55 crucibles enumerated in
-`docs/audits/USAGE_LINEARITY_CM_HANDOFF_REVIEW_INPUT.md`. In particular:
+The implementation contract requires the original 55 crucibles in
+`docs/audits/USAGE_LINEARITY_CM_HANDOFF_REVIEW_INPUT.md`, with the corrected
+parameter-profile interpretations and five additional crucibles specified in
+`docs/audits/USAGE_LINEARITY_CM_HANDOFF_C1_REVIEW_INPUT.md`: 60 total. In
+particular:
 
 - the current blanket producer is rejected;
 - producer provenance is exact;
+- equal semantic protocol and usage content does not merge declarations;
+- logical parameter profiles preserve application boundaries and heterogeneity;
 - protocol and construction capture identities are independent;
 - false capability bits mean no guarantee, not prohibition;
 - field-specific satisfaction and meet rules are tested independently;
 - legacy ownership cannot mint semantic modes;
+- Fix lifetime follows semantic recursive-current authority;
+- candidate origins are exact to one callable-flow occurrence;
 - open admission requires universal policy;
 - V4 bytes cannot be reinterpreted;
 - new predecessor identity forces fresh EffectAudit reconstruction;

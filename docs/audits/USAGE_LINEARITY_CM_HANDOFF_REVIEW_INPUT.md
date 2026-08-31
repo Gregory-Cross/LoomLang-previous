@@ -1,5 +1,9 @@
 # Adversarial Review Input: UL-CM-HANDOFF Contract
 
+Status: superseded full review package retained as audit history. Active review
+is the corrected-clause-only package in
+`USAGE_LINEARITY_CM_HANDOFF_C1_REVIEW_INPUT.md`.
+
 Review only the documentation contract at the source authority commit recorded
 below. Return one leading verdict:
 
