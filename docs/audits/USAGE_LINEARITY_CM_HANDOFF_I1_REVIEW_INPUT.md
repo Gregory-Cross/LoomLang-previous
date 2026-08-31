@@ -1,6 +1,7 @@
 # UL-CM-HANDOFF-I1 Review Input
 
-Status: implementation complete; adversarial review required before UL-CM-I2.
+Status: bounded adversarial verification gate complete; UL-CM-I1 is frozen.
+UL-CM-I2 remains blocked on production source/user declaration authority.
 
 ## Authority and commits
 
@@ -9,6 +10,7 @@ Status: implementation complete; adversarial review required before UL-CM-I2.
 | Frozen UL-CM handoff contract | `65a1560f34b93106ca56a8e4fb27f1a08e13da55` |
 | Corrected I1/I2/I3 checkpoint | `2c4f6cb86dbe68e4fed8b85d0b413b1035399cec` |
 | I1 implementation | `12465c1a51800c276375ff7083368cc17ba182b3` |
+| I1 recursive-current verification | `28434fa8a40daa13cf2057df4e181e3a9749c7b8` |
 
 I1 is a private, nonauthoritative shadow derivation. Production still ends at
 `EffectAuditedCompilation -> UsageLinearityAuditUnavailable`. I2 publication,
@@ -29,6 +31,10 @@ The first file declares a private child module and a `#[cfg(test)]` bridge used
 only by the non-authority crucible. The third file adds only that crucible. The
 V5 substrate itself is isolated in the second file and has no production
 caller.
+
+The bounded verification commit changes only
+`src/compiler/callable_materialization/usage_linearity_handoff_v5.rs`. It adds
+no production caller or publication path.
 
 This review record and the conformance-matrix update are a subsequent audit
 commit and do not alter the implementation commit above.
@@ -190,8 +196,12 @@ The private session uses checked counters and these frozen ceilings:
 | Semantic depth | 256 |
 
 Each charged operation contributes once to its category and once to aggregate
-work. Tests cover an exact category/aggregate limit, one-over rejection,
-checked aggregate overflow, complete-byte collision rejection, and success plus
+work. The resource crucible exercises exact-limit acceptance and one-over
+rejection independently for all five charged categories: protocol declaration,
+protocol reference, parameter entry, capture record, and canonical identity.
+It separately covers exact and one-under canonical-byte limits, exact and
+one-over semantic depth, aggregate-only exhaustion, checked category and
+aggregate counter overflow, complete-byte collision rejection, and success plus
 late independent-reconstruction failure on a 512 KiB thread stack. Failure
 publishes no production or V5 successor.
 
@@ -217,6 +227,30 @@ publishes no production or V5 successor.
 Additional fail-closed evidence is provided by
 `missing_source_authority_and_recursive_semantic_shapes_fail_closed`.
 
+### Bounded multi-origin verification gate
+
+`recursive_current_retains_every_compatible_origin_and_rejects_ambiguity`
+constructs one helper reached through both a recursive `Fix` and a recursive
+zero-capture `Curry`. It proves:
+
+- both distinct canonical construction origins are retained;
+- forward and reverse derivation produce identical authority bytes and ordered
+  origin sets;
+- perturbed `DefId`, node, definition, and construction allocation order
+  produces identical canonical authority;
+- retaining only the `Fix` origin rejects independent reconstruction;
+- retaining only the `Curry` origin rejects independent reconstruction;
+- duplicating an origin in stored authority rejects reconstruction;
+- duplicating a construction-origin relation returns
+  `DuplicateRecursiveCurrentOrigin`;
+- incompatible semantic protocol requirements return
+  `IncompatibleRecursiveCurrentOrigins`, never first-origin selection.
+
+The gate also strengthens independent reconstruction to compare every stored
+semantic authority section, including complete recursive-origin arrays, against
+fresh reverse-order reconstruction. Readiness counters remain diagnostic and
+are deliberately excluded from semantic equality.
+
 ## Validation record
 
 Environment:
@@ -229,14 +263,14 @@ CARGO_BUILD_JOBS=2
 
 | Gate | Result |
 | --- | --- |
-| I1 private substrate tests | 14 passed |
+| I1 private substrate tests | 15 passed |
 | Cross-layer I1 non-authority crucible | 1 passed |
 | CallableMaterialization focused tests | 56 passed |
 | EffectAudit focused tests | 10 passed |
 | Semantic-signature existing fixtures | 11 passed |
 | Production cutoff tests | 2 passed |
-| Default library matrix | 1,217 passed, 0 failed |
-| All-feature library matrix | 1,615 passed, 1 ignored, 0 failed |
+| Default library matrix | 1,218 passed, 0 failed |
+| All-feature library matrix | 1,616 passed, 1 ignored, 0 failed |
 | LIR golden regression | 24 passed |
 | Native-JIT regression | 67 passed |
 | Default compile-fail documentation firewall | 6 passed |
@@ -269,5 +303,8 @@ I1 deliberately does not implement:
 
 ## Stop condition
 
-UL-CM-I1 is ready for adversarial review. Do not begin UL-CM-I2 until this
-checkpoint is explicitly accepted.
+UL-CM-I1 passed its mandatory adversarial verification gate and is frozen. Do
+not begin general UL-CM-I2 work. The first separately reviewed I2 subcheckpoint
+must establish production source/user stable owner-declaration authority without
+filesystem paths, source spans, display names alone, raw arena IDs, V2 identity,
+or insertion order.
