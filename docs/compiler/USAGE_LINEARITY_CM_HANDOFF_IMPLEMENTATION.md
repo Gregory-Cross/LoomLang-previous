@@ -1,0 +1,385 @@
+# UL-CM-HANDOFF-I: Callable Usage Authority V5 Implementation
+
+Status: implementation checkpoint frozen after bounded review. UL-CM-I1 alone
+is authorized. UL-CM-I2, UL-CM-I3, UsageLinearity, and every physical/backend
+phase remain unauthorized.
+
+Frozen authority:
+
+```text
+65a1560f34b93106ca56a8e4fb27f1a08e13da55
+Freeze the UsageLinearity CM handoff contract
+```
+
+This checkpoint implements the frozen pre-UsageLinearity callable authority in
+three separately reviewed slices. It does not reopen the UsageLinearity
+umbrella contract or EffectAudit semantics.
+
+## 1. Production boundary
+
+Production remains:
+
+```text
+EffectAuditedCompilation
+    -> UsageLinearityAuditUnavailable
+```
+
+Do not implement or publish:
+
+- `UsageLinearityAudit` or `UsageAuditedMonoCatProgram`;
+- target signing, certified optimization, representation classification, or
+  ownership elaboration on the production path;
+- new-source LIR, backend, JIT, or AOT authority;
+- general runtime callable or dynamic-dictionary admission;
+- generated Borrowed parameters or BorrowedFrom results;
+- recursive-AVS capability solving.
+
+## 2. Reviewed implementation slices
+
+### UL-CM-I1 — private V5 semantic substrate
+
+Implement and independently reconstruct:
+
+1. `StableSemanticObjectIdentityV1`;
+2. `CallableSemanticProtocolIdentity`;
+3. `StableCallableOwnerDefinitionIdentityV5`;
+4. `StableCallableProtocolDeclarationIdentity`;
+5. `TopologyBoundCallableProtocolRefV5`;
+6. `StableSourceApplicationConventionIdentity`;
+7. `SemanticParameterUsageProfileV1`;
+8. `SemanticResultUsageMode`;
+9. `CallableConstructionCaptureContractV1`;
+10. producer and generated-rule identities;
+11. complete-byte collision closure and bounded lifecycle authority.
+
+I1 is a private shadow derivation only. It must not replace, mutate, annotate,
+or become a dependency of production V4 `CallableTopology` publication. No
+downstream phase consumes I1 authority. Stop for review after I1.
+
+### UL-CM-I2 — V5 requirements and topology publication
+
+Only after I1 acceptance, implement occurrence-local candidate requirements,
+stable flow occurrences, field-specific generated requirements, candidate and
+protocol meets, cross-field validation, V5 references and canonical topology,
+and the sole production V5 CallableMaterialization publication.
+
+V4 then ceases to be selectable production authority. Historical V4 machinery
+may remain only for private regression comparison. Stop for review after I2.
+
+### UL-CM-I3 — EffectAudit predecessor reconstruction
+
+Only after I2 acceptance, rerun/reconstruct EA-1 through EA-4 over V5, validate
+the exact predecessor binding, compare controlled V4/V5 operational semantics,
+mint a fresh `EffectAuditedProgramIdentity`, and preserve the structured
+UsageLinearity cutoff. Do not change EffectAudit semantic rules. Stop for final
+review after I3 and do not begin UL-A.
+
+## 3. Mandatory V5-safe owner identity
+
+The current V2 `CanonicalDefinitionIdentity` is prohibited as a V5 owner seed.
+Its grammar includes display/name and source-provenance path/offset authority,
+and generated origins transitively include V4 protocol authority. Determinism
+does not make that grammar admissible for V5.
+
+I1 must introduce an equivalent of:
+
+```text
+StableCallableOwnerDefinitionIdentityV5
+```
+
+For a source/user definition, derive it from stable semantic/bound declaration
+authority, never filesystem path, raw `DefId`, or debug/display name alone.
+
+For a generated definition/helper, derive it from:
+
+```text
+exact V5-safe owner identity
++ owner-relative construction occurrence
++ construction kind
++ frozen semantic creation authority
+```
+
+Never include V4 protocol/requirement bytes, blanket CM usage fields,
+protocol-level capture modes, topology identity, arena/insertion order, source
+filesystem path, or raw arena-local IDs.
+
+Generated origin chains are resolved iteratively from grounded stable origins.
+Ungrounded cycles, ambiguous owners, duplicate coordinates, or missing origin
+authority reject.
+
+The dependency DAG is strictly:
+
+```text
+V5-safe owner identity
+    -> stable construction occurrence
+    -> protocol declaration / flow occurrence authority
+    -> V5 requirement authority
+    -> V5 topology
+```
+
+There is no reverse topology dependency.
+
+## 4. Stable semantic-object identity
+
+I1 must implement a sealed canonical encoder equivalent to:
+
+```text
+StableSemanticObjectIdentityV1
+```
+
+The first grammar covers exactly:
+
+```text
+Unit
+I64
+Bool
+Product(ordered child identities)
+Sum(ordered child identities)
+Callable(stable V5 semantic callable authority)
+```
+
+It excludes raw `SemanticObjectId`, raw `CallableEntrySignatureId`, V4
+`CanonicalCallableProtocolIdentity`, legacy `OwnershipConvention`, and blanket
+protocol requirement bytes.
+
+Callable leaves use extensional V5 callable semantic content. Where a relation
+requires declaration-sensitive authority, the declaration reference remains a
+separate field and must be resolved from exact context; the semantic-object
+encoder must not select one declaration from an interned local signature.
+
+Encoding is iterative, deterministic, length-framed, domain-separated, and
+bounded. Missing children, cycles in the currently finite grammar, unsupported
+objects, digest collisions with unequal bytes, and semantic/local mismatch
+reject.
+
+## 5. Protocol content, declaration, and local coordinate
+
+Keep distinct:
+
+```text
+CallableSemanticProtocolIdentity
+StableCallableProtocolDeclarationIdentity
+CallableEntrySignatureId
+```
+
+One interned local signature may participate in multiple exact declaration
+relations. A global one-to-one
+`CallableEntrySignatureId -> StableCallableProtocolDeclarationIdentity` map is
+forbidden.
+
+Every executable V5 relation instead carries:
+
+```text
+TopologyBoundCallableProtocolRefV5 {
+    local,
+    declaration,
+    semantic,
+}
+```
+
+Validation proves that the local coordinate resolves the semantic content, the
+declaration belongs to the exact producer/value/construction relation, and the
+semantic bytes match. Equal semantic bytes do not merge declarations.
+
+Compiler-generated declaration identity binds the V5-safe owner plus exact
+owner-relative creation coordinate and producer/rule schema. Source, builtin,
+and imported producers remain unavailable until an exact frozen producer exists.
+
+## 6. Source application and parameter profile
+
+`StableSourceApplicationConventionIdentity` derives from exact semantic
+signature/elaboration authority and distinguishes zero logical parameters, one
+logical Unit parameter, one logical product-valued parameter, and multiple
+logical parameters represented through the source application convention.
+
+The hidden closure environment is not a logical parameter. Product-tree
+flattening alone cannot reconstruct logical arity. The implementation binds the
+exact declaration kind, `user_parameter_count`, semantic parameter construction,
+and rule schema, then round-trips the exact semantic domain.
+
+`SemanticParameterUsageProfileV1` binds the convention, logical count, and for
+each dense ordinal the stable semantic-object identity and generated mode:
+
+```text
+Trivial  -> supported Unit/I64/Bool and recursively trivial Product/Sum
+Consumed -> supported nontrivial object
+Borrowed -> no current generated producer
+```
+
+Legacy ownership, representation, ABI, RC, and machine copyability are not
+producers. Recursive/opaque/future AVS objects without a frozen rule reject.
+
+The V1 meet later requires exact convention, arity, per-ordinal object, and
+per-ordinal mode equality. I1 implements the substrate but not the meet.
+
+## 7. Result mode and ordinary generated rule
+
+Current generated result modes are whole-codomain `Trivial` or `Produced`.
+`BorrowedFrom` exists in the semantic grammar but has no producer and may never
+be inferred from physical aliasing.
+
+The reviewed ordinary callable rule remains:
+
+```text
+invocation = Multiple
+environment = Borrowed
+escape = MayEscape
+guarantees_duplicable = false
+guarantees_discardable = false
+```
+
+Every field binds the exact generated V1 rule identity. The current blanket
+record cannot be mechanically converted into proof.
+
+## 8. Capture and recursive-current substrate
+
+Current Curry captures use `CurryCaptureByValueV1` and bind exact V5-safe
+construction identity, dense capture ordinal, canonical lexical/environment
+source, projection path, and `ByValue`. Borrowed capture has no producer.
+
+The semantic lifetime rule is `RecursiveCurrentLifetimeV1`:
+
+```text
+Fix                                       -> CapturedEnvironment
+sealed recursive Curry, any capture count -> CapturedEnvironment
+nonrecursive Curry, zero captures         -> NoCaptures
+nonrecursive Curry, nonzero captures      -> CapturedEnvironment
+Uncurry                                   -> NoCaptures
+direct/static definition                  -> Static
+```
+
+`CurrentClosure` inherits the exact enclosing recursive construction and mints
+no independent authority. Recursion is selected by sealed recursive-site,
+construction, and helper authority—not capture count, discovered helper
+contents, closure planning, RC, or layout.
+
+When one helper is reachable from multiple recursive constructions, retain the
+complete canonical compatible origin set. One origin inherits directly;
+multiple compatible origins retain all origins under a deterministic
+recursive-current requirement identity; incompatible origins are
+`NoCommonProtocol`/unsupported; missing origin rejects. Helper `DefId` equality
+never erases construction provenance.
+
+## 9. I1 production non-authority gate
+
+For a controlled corpus, before and after I1 require byte-for-byte equality of:
+
+```text
+production CallableTopology V4 canonical bytes and fingerprint
+published CanonicalDefinitionIdentity V2 bytes
+published CanonicalCallableProtocolIdentity V4 bytes
+CallableMaterialized artifact identity
+EffectAuditedProgramIdentity
+EffectAudit semantic projections
+pipeline UsageLinearityAuditUnavailable result
+```
+
+I1 must not change an existing production byte, typestate, failure, or
+EffectAudit result. Its private derivation is invoked only by focused I1 tests
+or an equally nonauthoritative private validation harness. I2 is the first slice
+allowed to make V5 production-authoritative.
+
+## 10. Canonical encoding and reconstruction
+
+All new identities use explicit domain/version headers, manual tags,
+fixed-width little-endian integers, length framing, canonical stable ordering,
+and complete canonical bytes. Fingerprints are collision-checked indexes only.
+
+Independent reconstruction may share primitive byte-writing helpers but not the
+authoritative traversal, ordering, memoized results, or stored canonical bytes.
+Tampering with bytes, fingerprint, owner, protocol declaration, semantic object,
+application convention, capture, producer, or rule identity rejects.
+
+No public raw-parts constructor, caller-authored canonical bytes, unchecked
+fixture authority, `Default`, deserializer-to-authority path, feature bypass, or
+V4/V5 production selector is permitted.
+
+## 11. I2/I3 retained contracts
+
+I2 later owns occurrence-local candidate origins, flow occurrence identity,
+field-specific meets, cross-field validation, open-protocol rejection, canonical
+V5 topology, atomic publication, and independent reconstruction. It must never
+globally union all constructions sharing a helper definition.
+
+I3 requires semantic and operational equality. Identity-byte equality is
+required only for layers whose frozen grammar intentionally excludes every
+changed predecessor field. Every difference is classified as:
+
+```text
+ExpectedSchemaIdentityChange
+ExpectedDeclarationIdentityChange
+ExpectedPredecessorBindingChange
+UnexpectedBehaviorIdentityChange
+UnexpectedSemanticProjectionChange
+```
+
+Unexpected effect, failure, resource, control, endpoint, or semantic projection
+change blocks publication. An identity may change when its frozen grammar
+intentionally binds newly versioned definition/predecessor authority; the report
+must expose the exact transitive byte dependency rather than assume equality or
+inequality.
+
+## 12. Resources and lifecycle
+
+Use the frozen V1 per-category and aggregate limits with checked arithmetic.
+Each operation contributes once to the aggregate. Counters and peaks are
+readiness-only. Exact-limit, one-over, checked overflow, and aggregate-only
+overflow tests are mandatory.
+
+Construction, independent reconstruction, failure cleanup, and destruction are
+bounded-stack. Tests run on a 512 KiB stack for success and late failure.
+Failure publishes no V5 or EffectAudited successor.
+
+## 13. I1 mandatory crucibles
+
+I1 covers the applicable frozen handoff crucibles plus:
+
+1. one interned local callable signature participates in two distinct stable
+   declaration relations without collapse;
+2. declaration identity is invariant under local allocation order;
+3. same semantic object under arena renumbering has identical stable bytes;
+4. callable-valued semantic objects never select a declaration from local
+   interning;
+5. V5 owner identity excludes source path, offsets, display-only identity, V4
+   protocol bytes, and arena coordinates;
+6. generated owner chains resolve iteratively and reject ungrounded cycles;
+7. zero parameters differs from one Unit parameter;
+8. one product-valued parameter differs from multiple parameters represented by
+   a product convention;
+9. recursive zero-capture Curry differs from equivalent nonrecursive Curry;
+10. capture contracts bind exact construction and preserve semantic protocol
+    identity independence;
+11. digest-equal/full-byte-different content rejects for every new identity;
+12. stored-authority tampering fails independent reconstruction;
+13. exact budgets, one-over, aggregate overflow, and 512 KiB lifecycle pass;
+14. all production V4/EA bytes and the UsageLinearity cutoff remain identical.
+
+Record an exact test-index mapping in the I1 audit.
+
+## 14. I1 validation and review output
+
+Use:
+
+```text
+stable-x86_64-pc-windows-msvc
+CARGO_TARGET_DIR=C:\Users\gregg\Loom-target-compiler-msvc
+CARGO_BUILD_JOBS=2
+```
+
+Run formatting, the canonical manifest check, diff checks, focused semantic
+signature/CM/I1 tests, default and all-feature library tests, LIR goldens,
+native-JIT regression, and the production/backend compile-fail firewalls needed
+to prove V4 non-authority. Record exact counts.
+
+Create:
+
+```text
+docs/audits/USAGE_LINEARITY_CM_HANDOFF_I1_REVIEW_INPUT.md
+```
+
+It must contain starting and implementation commits, exact changed paths,
+source evidence, API/type surface, canonical grammar, producer matrix, resource
+counts, crucible mapping, validation counts, unsupported cases, and pipeline
+firewall status.
+
+After I1, stop. Do not begin I2 before adversarial acceptance.
