@@ -820,6 +820,13 @@ UL-B: path-sensitive obligations, roots, calls, joins, and loop plans
 UL-C: independent reconstruction, canonical publication, and pipeline handoff
 ```
 
+The frozen docs-only UL-CM-HANDOFF proposal and its bounded review package are:
+
+- `docs/compiler/USAGE_LINEARITY_CM_HANDOFF_CONTRACT.md`;
+- `docs/audits/USAGE_LINEARITY_CM_HANDOFF_REVIEW_INPUT.md`.
+
+They do not authorize implementation or change the current production cutoff.
+
 UL-A and UL-B publish no `UsageAuditedMonoCatProgram`. A bounded owning session
 retains all provisional arenas and indexes. Every stored derived index is
 independently reconstructed before publication.

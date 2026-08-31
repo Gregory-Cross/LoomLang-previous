@@ -86,6 +86,10 @@ means “not guaranteed,” not “prohibited.” Audited callable authority ret
 capture lifetime and proves its construction-local capture contract. One
 concrete admission record is not universal open-runtime admission policy;
 genuinely open protocols remain fail-closed without both authorities.
+
+The proposed versioned handoff is specified in
+`docs/compiler/USAGE_LINEARITY_CM_HANDOFF_CONTRACT.md`; it is documentation-only
+and does not make the current blanket CM requirement authoritative.
 Dictionary method escape is validated, but the dynamic dictionary reachability
 firewall remains in force: source-reachable
 allocation/publication/lifecycle fails closed until its full execution contract
@@ -123,7 +127,9 @@ calls.
 
 ## Exit gate
 
-All current managed closure, dictionary, vector, and sum paths carry semantic
-usage proofs; finite nonrecursive AVS derivation is complete; recursive authority
-is honestly deferred; and every emitted obligation can be traced into later LIR
-ownership validation without being erased or fabricated.
+All currently enabled, production-reachable supported managed closure,
+dictionary, vector, and sum paths carry semantic usage proofs; finite
+nonrecursive AVS derivation is complete; recursive authority is honestly
+deferred; and every emitted obligation can be traced into later LIR ownership
+validation without being erased or fabricated. Unsupported dynamic dictionary
+lifecycle remains fail-closed rather than satisfying this exit gate by omission.
