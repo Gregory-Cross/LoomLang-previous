@@ -1,5 +1,9 @@
 # Final Narrow Review Input: UL-CM-HANDOFF-C1
 
+Status: review complete. Two independent reviews returned
+`GO WITH ONE BOUNDED C1 CORRECTION`; the shared recursive-current correction is
+recorded in `USAGE_LINEARITY_CM_HANDOFF_C1_FINAL.md`.
+
 Return one leading verdict:
 
 ```text
@@ -121,7 +125,7 @@ an explicit source application convention plus a derived product tree or
 curried structure. It does not authorize reconstructing that boundary from the
 product tree alone.
 
-## 3. Capture-lifetime semantics and Fix
+## 3. Capture-lifetime semantics and recursive constructions
 
 The corrected meanings are:
 
@@ -137,21 +141,22 @@ Static:
     construction authority
 ```
 
-`FixConstruction` is `CapturedEnvironment` under
-`FixRecursiveCurrentLifetimeV1`: `CatFix` owns construction-local
-recursive-current authority, and `CatCurrentClosure` is valid only inside its
-corresponding recursive helper. Its empty ordinary logical capture list does
-not prove `NoCaptures`. The rule is semantic and does not use physical closure
-planning.
+`FixConstruction` and every `CurryConstruction` marked recursive by exact
+`recursive_callable_sites` authority are `CapturedEnvironment` under
+`RecursiveCurrentLifetimeV1`, regardless of ordinary logical capture count.
+An otherwise equivalent nonrecursive zero-capture Curry is `NoCaptures`.
+`CatCurrentClosure` is valid only inside the corresponding recursive helper.
+The rule is semantic and does not use physical closure planning or the mere
+presence of a current-closure node as its recursion selector.
 
 The current source evidence is the explicit recursive-callable authorization in
-`src/pcg/arena.rs` and CM's exact `CatFix`/`CatCurrentClosure` helper validation
-in `src/compiler/callable_materialization.rs`; closure planning is not part of
-the proof.
+`src/pcg/arena.rs` and CM's construction of recursive candidate helpers from
+both `CatFix` and `CatCurry` sites whose sealed recursive-site bit is true.
+Closure planning is not part of the proof.
 
-Confirm that `CurrentClosureReference` inherits the exact enclosing Fix
-requirement and gains no independent self-retention, duplication, or escape
-authority.
+`CurrentClosureReference` inherits the exact enclosing recursive-construction
+requirement, whether Fix or recursive Curry. It gains no independent lifetime,
+self-retention, duplication, escape, or static-root authority.
 
 ## 4. Occurrence-local candidate origins
 
@@ -206,9 +211,12 @@ C1 adds:
     without collapsing them to one domain-level mode;
 58. logical arity, source application convention, or per-ordinal semantic-object
     mismatch produces `NoCommonProtocol` even when flattened domain shape agrees;
-59. Fix lifetime reconstruction binds `FixRecursiveCurrentLifetimeV1`, remains
-    `CapturedEnvironment` with an empty ordinary capture list, and rejects a
-    physical-layout-derived replacement;
+59. recursive-current lifetime reconstruction binds
+    `RecursiveCurrentLifetimeV1`: Fix and recursive Curry remain
+    `CapturedEnvironment` with empty ordinary capture lists, an otherwise
+    equivalent nonrecursive zero-capture Curry is `NoCaptures`, CurrentClosure
+    inherits the exact enclosing recursive construction and mints no independent
+    authority, and physical-layout-derived replacement rejects;
 60. two constructions share a candidate helper definition but only one reaches
     the tested flow occurrence; only the reachable origin participates, while
     unavailable exact provenance fails closed.

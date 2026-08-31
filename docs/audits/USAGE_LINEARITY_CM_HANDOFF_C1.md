@@ -1,7 +1,8 @@
 # UL-CM-HANDOFF-C1 Contract Reconciliation
 
-Status: bounded docs-only correction complete; under narrow corrected-clause
-review.
+Status: bounded docs-only correction accepted after one final
+recursive-current correction recorded in
+`USAGE_LINEARITY_CM_HANDOFF_C1_FINAL.md`.
 
 Entry commit:
 
@@ -46,9 +47,11 @@ lineage. It identified two blockers and two narrower ambiguities.
    codomain value and is not physical result flattening.
 8. `NoCaptures`, `CapturedEnvironment`, and `Static` now have exact semantic
    definitions independent of physical closure layout.
-9. `FixConstruction` is `CapturedEnvironment` because `CatFix` owns a
-   construction-local recursive-current authority, even though its ordinary
-   logical capture list is empty. `CurrentClosure` inherits that exact authority.
+9. `FixConstruction` and a `CurryConstruction` sealed as recursive are
+   `CapturedEnvironment` because their construction-local recursive-current
+   authority exists independently of ordinary logical capture count.
+   `CurrentClosure` inherits the exact enclosing recursive-construction
+   authority and mints no independent authority.
 10. Candidate subject origins are the complete set proven able to reach one
     candidate arm at one exact callable-flow occurrence. Equal helper `DefId`
     elsewhere does not cause a program-global union; unavailable provenance
@@ -81,14 +84,16 @@ lineage. It identified two blockers and two narrower ambiguities.
 | docs-only production firewall | passed; no Rust or Cargo file changed |
 | `git diff --check` | passed |
 
-## Narrow review boundary
+## Narrow review result
 
-Review only the four corrected clauses and five added crucibles in:
+Two independent narrow reviews accepted clauses 1, 2, and 4 and required only
+the construction-neutral recursive-current correction to clause 3 and crucible
+59. That correction is complete. The reviewed package is retained at:
 
 ```text
 docs/audits/USAGE_LINEARITY_CM_HANDOFF_C1_REVIEW_INPUT.md
 ```
 
-Do not reopen the accepted producer census, EffectAudit, umbrella
-UsageLinearity architecture, target, roadmap, backend, or production cutoff
-without a concrete contradiction in a corrected clause.
+The final disposition is recorded in
+`docs/audits/USAGE_LINEARITY_CM_HANDOFF_C1_FINAL.md`. No broad handoff review is
+required before a separately specified implementation checkpoint.

@@ -1,9 +1,9 @@
 # UL-CM-HANDOFF: Callable Protocol Usage Authority
 
-Status: proposed documentation-only Wave 1 handoff contract revised by the
-bounded UL-CM-HANDOFF-C1 correction and under narrow adversarial review. The
-UsageLinearity umbrella contract is frozen. No Rust implementation or
-production publication is authorized by this document.
+Status: frozen documentation-only Wave 1 handoff contract after the final
+bounded C1 recursive-current correction. The UsageLinearity umbrella contract
+is frozen. No Rust implementation or production publication is authorized by
+this document.
 
 Authority:
 
@@ -13,6 +13,7 @@ Authority:
 4. `docs/compiler/USAGE_LINEARITY_AUDIT_CONTRACT.md`
 5. current source at `42b14b14402096d4e00c5343ba7dc785dfb4762b`
 6. `docs/audits/USAGE_LINEARITY_CM_HANDOFF_C1.md`
+7. `docs/audits/USAGE_LINEARITY_CM_HANDOFF_C1_FINAL.md`
 
 ## 1. Boundary and nonclaims
 
@@ -361,33 +362,40 @@ NoCaptures:
 
 CapturedEnvironment:
     callable validity depends on construction-local, nonstatic environment
-    authority; this includes a Fix-owned recursive-current authority even when
-    its ordinary logical capture list is empty
+    authority; this includes recursive-construction-owned current-closure
+    authority even when the ordinary logical capture list is empty
 
 Static:
     callable/environment lifetime is established by stable static semantic
     authority and does not depend on a dynamic construction lifetime
 ```
 
-An empty ordinary capture list does not alone prove `NoCaptures`. Current
-`CatFix` creates exact construction-local recursive-current authority and CM
-accepts `CatCurrentClosure` only in the corresponding recursive helper. V1
-therefore classifies `FixConstruction` as `CapturedEnvironment` by semantic
-rule `FixRecursiveCurrentLifetimeV1`, not by physical closure planning.
+An empty ordinary capture list does not alone prove `NoCaptures`. The sealed
+recursive-callable construction/site authority marks every `CatFix` and every
+recursive `CatCurry` site authorized by `recursive_callable_sites`. CM accepts
+`CatCurrentClosure` only in the corresponding recursive helper. V1 classifies
+both construction forms as `CapturedEnvironment` under semantic rule
+`RecursiveCurrentLifetimeV1`, not by ordinary capture count, discovered helper
+contents, or physical closure planning.
 
 ```text
 DirectDefinition / StaticDefinitionReference -> Static
-Curry with zero captures                    -> NoCaptures
-Curry with one or more captures             -> CapturedEnvironment
+recursive Curry, any ordinary capture count -> CapturedEnvironment
+nonrecursive Curry with zero captures       -> NoCaptures
+nonrecursive Curry with one or more captures -> CapturedEnvironment
 UncurryConstruction                         -> NoCaptures
 FixConstruction                             -> CapturedEnvironment
-CurrentClosureReference                     -> inherits exact enclosing Fix requirement
+CurrentClosureReference                     -> inherits exact enclosing recursive-
+                                               construction requirement
 TraversalProtocolProjection                 -> mints no field; references its callback protocol
 ```
 
-`CurrentClosureReference` is not an independent source of self-retention,
-self-duplication, or escape authority. A protocol receiving incompatible exact
-lifetime requirements has no common V1 protocol.
+`CurrentClosureReference` inherits from the exact enclosing `Fix` or recursive
+`Curry` construction. It is not an independent source of lifetime,
+self-retention, self-duplication, escape, or static-root authority. Recursion is
+selected only by sealed recursive-callable site/helper authority; the presence
+of a `CatCurrentClosure` node cannot make a construction recursive. A protocol
+receiving incompatible exact lifetime requirements has no common V1 protocol.
 
 ### 6.3 Construction capture mode
 
@@ -731,7 +739,7 @@ particular:
 - false capability bits mean no guarantee, not prohibition;
 - field-specific satisfaction and meet rules are tested independently;
 - legacy ownership cannot mint semantic modes;
-- Fix lifetime follows semantic recursive-current authority;
+- recursive-construction lifetime follows sealed semantic recursive-current authority;
 - candidate origins are exact to one callable-flow occurrence;
 - open admission requires universal policy;
 - V4 bytes cannot be reinterpreted;
@@ -740,12 +748,13 @@ particular:
 
 ## 16. Exit and next boundary
 
-This docs checkpoint exits when source census, producer table, V1 grammar,
+This docs checkpoint has exited: source census, producer table, V1 grammar,
 identity layering, meet, open-admission disposition, EffectAudit reconstruction,
-review package, conformance evidence, and docs-only gates pass.
+review package, conformance evidence, narrow review, and docs-only gates passed.
 
-It does not authorize implementation. After bounded adversarial acceptance, the
-next checkpoint may specify implementation phases for the handoff. Until then:
+It does not itself authorize implementation. The next checkpoint may separately
+specify and review implementation phases for the handoff. Until such authority
+is accepted:
 
 ```text
 no CallableMaterialization Rust changes
