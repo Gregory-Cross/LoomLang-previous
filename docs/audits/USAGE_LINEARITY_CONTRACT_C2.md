@@ -1,7 +1,6 @@
 # UsageLinearity Contract C2 Reconciliation
 
-Status: final bounded umbrella correction complete; awaiting narrow
-adversarial acceptance.
+Status: accepted and frozen after the final bounded lineage-binding amendment.
 
 Entry commit:
 
@@ -76,6 +75,15 @@ analysis counters are not semantic identity.
 18. Cross-field callable coherence remains mandatory for UL-CM-HANDOFF,
     including capture arity, lifetime, multiple/consumed coherence,
     duplicability, escape, and promotion cases.
+19. `UsageObligationIdentity` binds the exact
+    `SemanticValueLineageIdentity`. Initial obligations bind the canonical
+    zero-predecessor lineage; duplicate/promotion successor obligations bind
+    the exact result lineage of their producing transition. Any redundant
+    readable value origin must reconstruct from that lineage.
+20. Independent reconstruction rejects a successor obligation with the right
+    origin but wrong lineage, a transition whose result lineage and obligation
+    disagree, and lineage substitution under equal capability/origin-shaped
+    data.
 
 ## Frozen architecture not reopened
 
@@ -98,8 +106,8 @@ analysis counters are not semantic identity.
 
 ## Next allowed action
 
-After narrow acceptance of C2, freeze the umbrella UsageLinearity contract and
-begin:
+The narrow C2 review accepted the umbrella UsageLinearity contract after the
+lineage-binding amendment. The only next authorized work is:
 
 ```text
 UL-CM-HANDOFF CONTRACT ONLY

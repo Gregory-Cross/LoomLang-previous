@@ -1,7 +1,7 @@
 # UsageLinearityAudit: Source Reconciliation and Implementation Contract
 
-Status: proposed implementation-grade Wave 1 contract under final adversarial
-re-review after bounded UL-C2 corrections; no Rust implementation is claimed.
+Status: frozen implementation-grade Wave 1 umbrella contract after the final
+bounded UL-C2 lineage-binding correction; no Rust implementation is claimed.
 
 Authority order:
 
@@ -240,10 +240,11 @@ because recursion equations can be encoded.
 
 ### 4.1 Identities
 
-Use three domain-separated identities:
+Use four domain-separated identities:
 
 ```text
 UsageOccurrenceCoordinate
+SemanticValueLineageIdentity
 UsageCapabilityEvidenceIdentity
 UsageObligationIdentity
 ```
@@ -308,11 +309,12 @@ usage obligation, state, transition, or physical ownership identity.
 structural derivation and complete canonical bytes. A digest match is an index
 hint; unequal canonical bytes fail closed.
 
-`UsageObligationIdentity` binds the value origin, capability evidence,
-behavior-only creation coordinate, exact authorized-consumer rule-seed bytes,
-and an owner-relative obligation ordinal. Rule seeds contain no obligation,
-state, transition, or loop-plan identity. The obligation does not recursively
-hash snapshot-local IDs.
+`UsageObligationIdentity` binds the exact semantic value lineage, capability
+evidence, behavior-only creation coordinate, exact authorized-consumer
+rule-seed bytes, and an owner-relative obligation ordinal. The lineage commits
+to the value origin. Rule seeds contain no obligation, state, transition, or
+loop-plan identity. The obligation does not recursively hash snapshot-local
+IDs.
 
 ### 4.2 Obligation record
 
@@ -321,6 +323,7 @@ An implementation equivalent to the following is required:
 ```rust
 pub struct UsageObligation {
     pub identity: UsageObligationIdentity,
+    pub value_lineage: SemanticValueLineageIdentity,
     pub value_origin: SemanticValueOrigin,
     pub capability: UsageCapability,
     pub capability_evidence: UsageCapabilityEvidenceIdentity,
@@ -353,12 +356,14 @@ pub struct UsageTransition {
 ```
 
 The obligation record is immutable authority and contains no path-result state.
-Path state is carried by region/outcome-scoped records and explicit
-transitions. `UsageObligationState` distinguishes live, transferred, consumed,
-discarded-under-authority, and terminally discharged states. Duplicate and
-promote are transition kinds, not persistent obligation states. Branches retain
-distinct records until an explicit canonical join. No mutable/path-result state
-enters `UsageObligationIdentity`.
+Its `value_origin` is redundant readable/reconstructable authority: independent
+validation proves that it equals the exact origin committed by
+`value_lineage`. Path state is carried by region/outcome-scoped records and
+explicit transitions. `UsageObligationState` distinguishes live, transferred,
+consumed, discarded-under-authority, and terminally discharged states.
+Duplicate and promote are transition kinds, not persistent obligation states.
+Branches retain distinct records until an explicit canonical join. No
+mutable/path-result state enters `UsageObligationIdentity`.
 
 `UsageTransitionKind` includes at least consume, borrow, duplicate, promote,
 transfer, and discard. Duplicate always creates a new semantic value lineage
@@ -367,7 +372,10 @@ Promotion always creates a new independently owned semantic value lineage and
 records whether its source borrow remains live or ends. Each resulting value
 receives a `UsageObligation` exactly when its capability/profile requires one;
 an unrestricted duplicated scalar still receives exact value lineage but does
-not acquire a fictional linearity obligation.
+not acquire a fictional linearity obligation. An initial value's obligation
+binds its canonical zero-predecessor lineage. A duplicate or promotion result's
+obligation binds the exact successor lineage published by that producing
+transition.
 
 `UsageStateRecordIdentity` binds the obligation, exact region/outcome,
 predecessor-sensitive role, and state. `UsageTransitionIdentity` binds the
@@ -378,6 +386,7 @@ Canonical construction is acyclic:
 
 ```text
 behavior occurrence + SemanticValueOrigin
+    -> SemanticValueLineageIdentity
     -> UsageCapabilityEvidenceIdentity
     -> AuthorizedConsumerRuleSeedIdentity
        (contains no UsageObligationIdentity)
@@ -819,6 +828,7 @@ UL-C must bind:
 
 - the exact EffectAudited program identity and complete canonical bytes;
 - capability evidence and finite structural derivations;
+- every semantic value lineage and each obligation's exact lineage binding;
 - callable audited contracts;
 - all path-sensitive obligation transitions;
 - borrow roots and promotion requirements;
@@ -918,6 +928,10 @@ At minimum reject:
 - differing-root join without Phi, promotion, scoping, or rejection;
 - promotion required but semantically forbidden;
 - duplicate or promotion without exact successor value lineage;
+- successor obligation with the correct origin but the wrong value lineage;
+- duplicate or promotion with the correct result lineage but an obligation
+  bound to another lineage;
+- lineage substitution under equal capability and origin-shaped data;
 - duplicate/promote represented only as a persistent obligation-state label;
 - pre-UL protocol guarantee derived from post-UL intrinsic capability;
 - protocol guarantee not satisfied by candidate intrinsic capability;
@@ -972,8 +986,8 @@ Positive crucibles cover:
 - stable identity under arena/allocation-order changes.
 
 Negative crucibles cover every rejection in section 12 plus tampering with
-capability, direct dependency, obligation transition, borrow-root, loop-plan,
-terminal-discharge, and derived-index authority.
+capability, direct dependency, obligation lineage, obligation transition,
+borrow-root, loop-plan, terminal-discharge, and derived-index authority.
 
 The contract checkpoint exits when:
 

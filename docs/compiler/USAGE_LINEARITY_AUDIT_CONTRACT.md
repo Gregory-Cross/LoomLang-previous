@@ -1,7 +1,8 @@
 # Usage and Linearity Audit Contract
 
-Status: proposed Wave 1 implementation contract under final adversarial
-re-review after UL-C2; derived from Loom target v0.3.2 and roadmap v0.2.2.
+Status: frozen Wave 1 umbrella implementation contract after the final bounded
+UL-C2 lineage-binding correction; derived from Loom target v0.3.2 and roadmap
+v0.2.2.
 
 ## Boundary
 
@@ -25,8 +26,12 @@ solver is implemented.
 
 ## Obligations and operations
 
-Stable immutable `UsageObligation` records identify value, capability,
-creation site, exact authorized consumers, and required discharge paths.
+Stable immutable `UsageObligation` records bind the exact
+`SemanticValueLineageIdentity`, capability evidence, creation site, exact
+authorized consumers, and required discharge paths. Any retained readable
+value origin must equal the origin committed by that lineage. Initial values
+use the canonical zero-predecessor lineage; duplicate and promotion results
+bind the exact successor lineage published by their producing transition.
 Region/outcome-scoped `UsageStateRecord` and `UsageTransition` records carry
 path-sensitive state; mutable path results do not enter obligation identity.
 Supported semantic actions are consume, borrow, promote, duplicate, and
@@ -106,7 +111,10 @@ Reject duplicate affine/linear use, abandoned relevant/linear values, fake
 sinks, use-after-consume, unauthorized discard, borrow escape, incompatible or
 unrepresented borrow joins, partial loop transfer, RC-copy-as-duplication,
 wrong ultimate root, callable/capture mismatch, invalid terminal witnesses, and
-dynamic dictionary lifecycle reachability.
+dynamic dictionary lifecycle reachability. Also reject a successor obligation
+bound to the wrong lineage even when origin/capability-shaped data agree, or a
+duplicate/promotion transition whose result lineage and successor obligation
+do not bind one another exactly.
 
 Crucibles cover captured managed closures, affine callable duplication,
 relevant/linear branch omission, same/different-root joins, nested borrow roots,
