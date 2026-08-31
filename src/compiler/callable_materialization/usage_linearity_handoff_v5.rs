@@ -360,6 +360,8 @@ enum I1Error {
     MissingRecursiveCurrentOrigin,
     #[error("recursive-current origins do not share one semantic protocol")]
     IncompatibleRecursiveCurrentOrigins,
+    #[error("recursive-current authority contains a duplicate construction origin")]
+    DuplicateRecursiveCurrentOrigin,
     #[error("independent I1 reconstruction disagreed with stored authority")]
     ReconstructionMismatch,
 }
@@ -1279,6 +1281,12 @@ fn derive_capture_and_recursive_authority(
     let mut recursive = Vec::new();
     for (helper, mut origins) in recursive_origins {
         origins.sort_by(|left, right| left.0.canonical_bytes().cmp(right.0.canonical_bytes()));
+        if origins
+            .windows(2)
+            .any(|pair| pair[0].0.canonical_bytes() == pair[1].0.canonical_bytes())
+        {
+            return Err(I1Error::DuplicateRecursiveCurrentOrigin);
+        }
         let semantic = origins[0].1.clone();
         if origins
             .iter()
@@ -1496,6 +1504,17 @@ fn independently_reconstruct(
         I1Limits::default(),
         TraversalOrder::Reverse,
     )?;
+    if stored.semantic != reconstructed.semantic
+        || stored.owners != reconstructed.owners
+        || stored.relations != reconstructed.relations
+        || stored.definition_usage != reconstructed.definition_usage
+        || stored.capture_contracts != reconstructed.capture_contracts
+        || stored.recursive_current != reconstructed.recursive_current
+        || stored.ordinary_rule != reconstructed.ordinary_rule
+        || stored.root != reconstructed.root
+    {
+        return Err(I1Error::ReconstructionMismatch);
+    }
     let stored_payload = canonical_shadow_payload(
         &stored.semantic,
         &stored.owners,
@@ -1711,6 +1730,151 @@ mod tests {
         module.recursive_callable_sites[site] = recursive;
         publish_v4(&mut module);
         (module, owner)
+    }
+
+    fn multi_origin_recursive_fixture(
+        perturb_allocation: bool,
+    ) -> (MonoCatModule, DefId, DefId, CallableEntrySignatureId) {
+        let helper_target = if perturb_allocation {
+            DefId::new(1)
+        } else {
+            DefId::new(0)
+        };
+        let mut graph = MonoCatGraph::new();
+        let (helper_root, fix_site, curry_site) = if perturb_allocation {
+            let curry = graph.add_node(
+                MonoCatNode::CatCurry {
+                    func: helper_target,
+                    captures: smallvec![],
+                },
+                SourceAnchor::Synthetic,
+            );
+            let current = graph.add_node(MonoCatNode::CatCurrentClosure, SourceAnchor::Synthetic);
+            let fix = graph.add_node(
+                MonoCatNode::CatFix {
+                    func: helper_target,
+                },
+                SourceAnchor::Synthetic,
+            );
+            (current, fix, curry)
+        } else {
+            let current = graph.add_node(MonoCatNode::CatCurrentClosure, SourceAnchor::Synthetic);
+            let fix = graph.add_node(
+                MonoCatNode::CatFix {
+                    func: helper_target,
+                },
+                SourceAnchor::Synthetic,
+            );
+            let curry = graph.add_node(
+                MonoCatNode::CatCurry {
+                    func: helper_target,
+                    captures: smallvec![],
+                },
+                SourceAnchor::Synthetic,
+            );
+            (current, fix, curry)
+        };
+        let owner_root = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: fix_site,
+                right: curry_site,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let (owner, helper) = if perturb_allocation {
+            let owner = add_definition(
+                &mut module,
+                "perturbed owner display",
+                DefinitionKind::Function,
+                1,
+                owner_root,
+            );
+            let helper = add_definition(
+                &mut module,
+                "perturbed helper display",
+                DefinitionKind::Closure,
+                1,
+                helper_root,
+            );
+            (owner, helper)
+        } else {
+            let helper = add_definition(
+                &mut module,
+                "helper display",
+                DefinitionKind::Closure,
+                1,
+                helper_root,
+            );
+            let owner = add_definition(
+                &mut module,
+                "owner display",
+                DefinitionKind::Function,
+                1,
+                owner_root,
+            );
+            (owner, helper)
+        };
+        assert_eq!(helper, helper_target);
+
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let bool_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Bool);
+        let environment = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![i64_object]));
+        let helper_domain = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![environment, i64_object]));
+        let helper_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: helper_domain,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let alternate_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: bool_object,
+            codomain: bool_object,
+            parameter_ownership: OwnershipConvention::Borrowed,
+            result_ownership: OwnershipConvention::Borrowed,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(helper_protocol));
+        let owner_codomain = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![
+                callable_object,
+                callable_object
+            ]));
+        let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: owner_codomain,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.by_definition[helper] = Some(helper_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(owner_codomain);
+        module.callable_signatures.outputs_by_definition[helper] = Some(i64_object);
+        for site in [fix_site, curry_site] {
+            module.node_semantic_signatures[site] = Some(SemanticMorphismSignature {
+                source: i64_object,
+                target: callable_object,
+            });
+        }
+        module.recursive_callable_sites[curry_site] = true;
+        publish_v4(&mut module);
+        (module, owner, helper, alternate_protocol)
     }
 
     #[test]
@@ -2189,6 +2353,136 @@ mod tests {
     }
 
     #[test]
+    fn recursive_current_retains_every_compatible_origin_and_rejects_ambiguity() {
+        let (first, first_owner, first_helper, first_alternate) =
+            multi_origin_recursive_fixture(false);
+        let first_sources = sources(&first, &[(first_owner, 7)]);
+        let first_shadow = derive_shadow(&first, &first_sources).unwrap();
+        let first_authority = first_shadow
+            .recursive_current
+            .iter()
+            .find(|authority| authority.helper == first_helper)
+            .unwrap();
+        assert_eq!(first_authority.origins.len(), 2);
+        assert_ne!(first_authority.origins[0], first_authority.origins[1]);
+
+        let reverse = derive_shadow_with_order(
+            &first,
+            &first_sources,
+            I1Limits::default(),
+            TraversalOrder::Reverse,
+        )
+        .unwrap();
+        let reverse_authority = reverse
+            .recursive_current
+            .iter()
+            .find(|authority| authority.helper == first_helper)
+            .unwrap();
+        assert_eq!(
+            first_authority.identity.canonical_bytes(),
+            reverse_authority.identity.canonical_bytes()
+        );
+        assert_eq!(first_authority.origins, reverse_authority.origins);
+
+        let (perturbed, perturbed_owner, perturbed_helper, _) =
+            multi_origin_recursive_fixture(true);
+        let perturbed_shadow =
+            derive_shadow(&perturbed, &sources(&perturbed, &[(perturbed_owner, 7)])).unwrap();
+        let perturbed_authority = perturbed_shadow
+            .recursive_current
+            .iter()
+            .find(|authority| authority.helper == perturbed_helper)
+            .unwrap();
+        assert_eq!(
+            first_authority.identity.canonical_bytes(),
+            perturbed_authority.identity.canonical_bytes()
+        );
+        assert_eq!(
+            first_authority
+                .origins
+                .iter()
+                .map(StableCallableConstructionIdentityV5::canonical_bytes)
+                .collect::<Vec<_>>(),
+            perturbed_authority
+                .origins
+                .iter()
+                .map(StableCallableConstructionIdentityV5::canonical_bytes)
+                .collect::<Vec<_>>()
+        );
+
+        for retained in 0..2 {
+            let mut incomplete = first_shadow.clone();
+            let authority = incomplete
+                .recursive_current
+                .iter_mut()
+                .find(|authority| authority.helper == first_helper)
+                .unwrap();
+            authority.origins = vec![authority.origins[retained].clone()].into_boxed_slice();
+            assert_eq!(
+                independently_reconstruct(&first, &first_sources, &incomplete),
+                Err(I1Error::ReconstructionMismatch)
+            );
+        }
+        let mut duplicated_stored = first_shadow.clone();
+        let authority = duplicated_stored
+            .recursive_current
+            .iter_mut()
+            .find(|authority| authority.helper == first_helper)
+            .unwrap();
+        authority.origins = vec![
+            authority.origins[0].clone(),
+            authority.origins[1].clone(),
+            authority.origins[0].clone(),
+        ]
+        .into_boxed_slice();
+        assert_eq!(
+            independently_reconstruct(&first, &first_sources, &duplicated_stored),
+            Err(I1Error::ReconstructionMismatch)
+        );
+
+        let duplicate = first_shadow
+            .relations
+            .constructions
+            .iter()
+            .find(|relation| {
+                relation.helper == first_helper && relation.kind == CallableConstructionKind::Fix
+            })
+            .unwrap()
+            .clone();
+        let mut duplicated_relations = first_shadow.relations.clone();
+        let mut constructions = duplicated_relations.constructions.to_vec();
+        constructions.push(duplicate);
+        duplicated_relations.constructions = constructions.into_boxed_slice();
+        assert_eq!(
+            derive_capture_and_recursive_authority(
+                &first,
+                &duplicated_relations,
+                &mut I1Session::new(I1Limits::default()),
+            ),
+            Err(I1Error::DuplicateRecursiveCurrentOrigin)
+        );
+
+        let mut incompatible = first_shadow.relations.clone();
+        incompatible
+            .constructions
+            .iter_mut()
+            .find(|relation| {
+                relation.helper == first_helper && relation.kind == CallableConstructionKind::Curry
+            })
+            .unwrap()
+            .protocol_ref
+            .semantic = first_shadow.semantic.protocols[&first_alternate].clone();
+        assert_eq!(
+            derive_capture_and_recursive_authority(
+                &first,
+                &incompatible,
+                &mut I1Session::new(I1Limits::default()),
+            ),
+            Err(I1Error::IncompatibleRecursiveCurrentOrigins)
+        );
+    }
+
+    #[test]
     fn capture_contract_binds_construction_but_not_semantic_protocol() {
         let (module, owner) = curry_fixture(false, 2);
         let shadow = derive_shadow(&module, &sources(&module, &[(owner, 1)])).unwrap();
@@ -2241,16 +2535,73 @@ mod tests {
 
     #[test]
     fn limits_accept_exact_reject_one_over_and_check_aggregate_overflow() {
-        let mut limits = I1Limits::default();
-        limits.protocol_references = 2;
-        limits.aggregate_work = 2;
-        let mut session = I1Session::new(limits);
-        session.charge(ResourceKind::ProtocolReference, 2).unwrap();
-        assert_eq!(session.counters.protocol_references, 2);
+        for kind in [
+            ResourceKind::ProtocolDeclaration,
+            ResourceKind::ProtocolReference,
+            ResourceKind::ParameterEntry,
+            ResourceKind::CaptureRecord,
+            ResourceKind::CanonicalIdentity,
+        ] {
+            let mut limits = I1Limits::default();
+            match kind {
+                ResourceKind::ProtocolDeclaration => limits.protocol_declarations = 2,
+                ResourceKind::ProtocolReference => limits.protocol_references = 2,
+                ResourceKind::ParameterEntry => limits.parameter_entries = 2,
+                ResourceKind::CaptureRecord => limits.capture_records = 2,
+                ResourceKind::CanonicalIdentity => limits.canonical_identity_work = 2,
+            }
+            let mut session = I1Session::new(limits);
+            session.charge(kind, 2).unwrap();
+            assert!(matches!(
+                session.charge(kind, 1),
+                Err(I1Error::ResourceLimitExceeded { .. })
+            ));
+        }
+
+        let canonical_size = StableSemanticObjectIdentityV1::DOMAIN.len() + 1;
+        let mut exact_bytes = I1Limits::default();
+        exact_bytes.canonical_bytes = canonical_size;
+        StableSemanticObjectIdentityV1::mint(&mut I1Session::new(exact_bytes), vec![1]).unwrap();
+        let mut one_under = exact_bytes;
+        one_under.canonical_bytes -= 1;
         assert!(matches!(
-            session.charge(ResourceKind::ProtocolReference, 1),
-            Err(I1Error::ResourceLimitExceeded { .. })
+            StableSemanticObjectIdentityV1::mint(&mut I1Session::new(one_under), vec![1]),
+            Err(I1Error::ResourceLimitExceeded {
+                resource: "canonical bytes",
+                ..
+            })
         ));
+
+        let mut depth = I1Limits::default();
+        depth.semantic_depth = 2;
+        let mut depth_session = I1Session::new(depth);
+        depth_session.observe_depth(2).unwrap();
+        assert_eq!(
+            depth_session.observe_depth(3),
+            Err(I1Error::SemanticDepthExceeded(2))
+        );
+
+        let mut aggregate = I1Limits::default();
+        aggregate.protocol_references = 3;
+        aggregate.aggregate_work = 2;
+        let mut aggregate_session = I1Session::new(aggregate);
+        aggregate_session
+            .charge(ResourceKind::ProtocolReference, 2)
+            .unwrap();
+        assert_eq!(
+            aggregate_session.charge(ResourceKind::ProtocolReference, 1),
+            Err(I1Error::ResourceLimitExceeded {
+                resource: "aggregate handoff work",
+                limit: 2,
+            })
+        );
+
+        let mut category_overflow = I1Session::new(I1Limits::default());
+        category_overflow.counters.protocol_references = usize::MAX;
+        assert_eq!(
+            category_overflow.charge(ResourceKind::ProtocolReference, 1),
+            Err(I1Error::ResourceCounterOverflow("protocol references"))
+        );
         let mut session = I1Session::new(I1Limits::default());
         session.counters.aggregate_work = usize::MAX;
         assert_eq!(
