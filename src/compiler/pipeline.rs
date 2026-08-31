@@ -1392,6 +1392,62 @@ mod tests {
     }
 
     #[test]
+    fn private_v5_usage_shadow_preserves_effect_audit_and_cutoff_authority() {
+        let fixture = SourceFixture::identity();
+        let session = disabled_session(SelectedTarget::bootstrap_host());
+        let baseline = super::CompilerPipeline::new(&session)
+            .audit_effects(fixture.program())
+            .unwrap();
+
+        let erased = EvidenceErasedMonoCatProgram::validate(fixture.program()).unwrap();
+        let typed = crate::compiler::semantic_signature::derive(erased).unwrap();
+        let materialized =
+            crate::compiler::callable_materialization::CallableMaterialization::run(typed).unwrap();
+        crate::compiler::callable_materialization::validate_private_v5_usage_authority_shadow(
+            &materialized,
+        )
+        .unwrap();
+
+        let after = super::CompilerPipeline::new(&session)
+            .audit_effects(fixture.program())
+            .unwrap();
+        assert_eq!(
+            baseline.program_identity_bytes(),
+            after.program_identity_bytes()
+        );
+        assert_eq!(
+            baseline.evidence_manifest_bytes(),
+            after.evidence_manifest_bytes()
+        );
+        assert_eq!(
+            baseline.completed_component_count(),
+            after.completed_component_count()
+        );
+        assert_eq!(
+            baseline.definition_binding_count(),
+            after.definition_binding_count()
+        );
+        assert_eq!(baseline.final_record_count(), after.final_record_count());
+        assert_eq!(baseline.readiness_counts(), after.readiness_counts());
+        assert_eq!(baseline.aggregate_work(), after.aggregate_work());
+
+        let cutoff = match super::CompilerPipeline::new(&session).lower_to_lir(fixture.program()) {
+            Ok(_) => panic!("private V5 shadow must not reopen production LIR"),
+            Err(error) => error,
+        };
+        assert_eq!(cutoff.stage(), CompilerPipelineStage::UsageLinearityAudit);
+        let cutoff_audit = cutoff.into_effect_audited().unwrap();
+        assert_eq!(
+            baseline.program_identity_bytes(),
+            cutoff_audit.program_identity_bytes()
+        );
+        assert_eq!(
+            baseline.evidence_manifest_bytes(),
+            cutoff_audit.evidence_manifest_bytes()
+        );
+    }
+
+    #[test]
     fn production_lir_request_returns_completed_effect_audit() {
         let fixture = SourceFixture::identity();
         let session = disabled_session(SelectedTarget::bootstrap_host());

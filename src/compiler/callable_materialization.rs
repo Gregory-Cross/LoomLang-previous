@@ -21,6 +21,15 @@ use crate::pcg::mono_cat_node::MonoCatNode;
 use cranelift_entity::{PrimaryMap, SecondaryMap};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+mod usage_linearity_handoff_v5;
+
+#[cfg(test)]
+pub(crate) fn validate_private_v5_usage_authority_shadow(
+    program: &CallableMaterializedMonoCatProgram,
+) -> Result<(), String> {
+    usage_linearity_handoff_v5::validate_materialized_shadow_non_authority(program)
+}
+
 pub struct CallableMaterialization;
 
 const MAX_STRUCTURAL_OCCURRENCES: usize = 65_536;

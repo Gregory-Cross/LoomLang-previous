@@ -1,0 +1,2332 @@
+//! Private UL-CM-I1 shadow authority. This module has no production caller.
+#![allow(dead_code)]
+
+use super::*;
+use crate::pcg::callable_signature::{CallableEntrySignature, EffectSignature};
+use crate::pcg::ids::SemanticObjectId;
+use std::collections::{BTreeMap, BTreeSet};
+
+const MAX_PROTOCOL_DECLARATIONS: usize = 1_048_576;
+const MAX_PROTOCOL_REFERENCES: usize = 1_048_576;
+const MAX_PARAMETER_ENTRIES: usize = 2_097_152;
+const MAX_CAPTURE_RECORDS: usize = 1_048_576;
+const MAX_CANONICAL_IDENTITY_WORK: usize = 16_777_216;
+const MAX_AGGREGATE_WORK: usize = 67_108_864;
+const MAX_CANONICAL_BYTES: usize = 67_108_864;
+const MAX_SEMANTIC_DEPTH: usize = 256;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct StableDigestV1([u64; 4]);
+
+fn stable_digest(domain: &[u8], bytes: &[u8]) -> StableDigestV1 {
+    const OFFSETS: [u64; 4] = [
+        0xcbf29ce484222325,
+        0x84222325cbf29ce4,
+        0x9e3779b185ebca87,
+        0xd6e8feb86659fd93,
+    ];
+    const PRIME: u64 = 0x100000001b3;
+    let mut lanes = OFFSETS;
+    for (index, byte) in domain.iter().chain(bytes).enumerate() {
+        for (lane_index, lane) in lanes.iter_mut().enumerate() {
+            *lane ^= u64::from(*byte).wrapping_add((index as u64) << (lane_index + 1));
+            *lane = lane.wrapping_mul(PRIME);
+        }
+    }
+    StableDigestV1(lanes)
+}
+
+fn write_len(bytes: &mut Vec<u8>, value: usize) -> Result<(), I1Error> {
+    bytes.extend_from_slice(
+        &u64::try_from(value)
+            .map_err(|_| I1Error::CanonicalLengthOverflow)?
+            .to_le_bytes(),
+    );
+    Ok(())
+}
+fn write_bytes(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), I1Error> {
+    write_len(bytes, value.len())?;
+    bytes.extend_from_slice(value);
+    Ok(())
+}
+fn write_path(bytes: &mut Vec<u8>, path: &[u16]) -> Result<(), I1Error> {
+    write_len(bytes, path.len())?;
+    for edge in path {
+        bytes.extend_from_slice(&edge.to_le_bytes());
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct StableCanonicalIdentityV1 {
+    bytes: Box<[u8]>,
+    digest: StableDigestV1,
+}
+impl StableCanonicalIdentityV1 {
+    fn canonical_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+    fn validate(&self, domain: &'static [u8]) -> Result<(), I1Error> {
+        (stable_digest(domain, &self.bytes) == self.digest)
+            .then_some(())
+            .ok_or(I1Error::CorruptStoredIdentity)
+    }
+    #[cfg(test)]
+    fn corrupt_first_byte_for_test(&mut self) {
+        if let Some(first) = self.bytes.first_mut() {
+            *first ^= 0xff;
+        }
+    }
+}
+
+macro_rules! stable_identity_type {
+    ($name:ident, $domain:literal) => {
+        #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        struct $name(StableCanonicalIdentityV1);
+        impl $name {
+            const DOMAIN: &'static [u8] = $domain;
+            fn mint(session: &mut I1Session, payload: Vec<u8>) -> Result<Self, I1Error> {
+                session.mint(Self::DOMAIN, payload).map(Self)
+            }
+            fn canonical_bytes(&self) -> &[u8] {
+                self.0.canonical_bytes()
+            }
+            fn validate(&self) -> Result<(), I1Error> {
+                self.0.validate(Self::DOMAIN)
+            }
+        }
+    };
+}
+stable_identity_type!(
+    StableBoundDeclarationAuthorityV1,
+    b"LOOM\0BOUND_DECLARATION_AUTHORITY\0V1"
+);
+stable_identity_type!(StableSemanticObjectIdentityV1, b"LOOM\0SEMANTIC_OBJECT\0V1");
+stable_identity_type!(
+    CallableSemanticProtocolIdentity,
+    b"LOOM\0CALLABLE_SEMANTIC_PROTOCOL\0V1"
+);
+stable_identity_type!(
+    StableCallableOwnerDefinitionIdentityV5,
+    b"LOOM\0CALLABLE_OWNER_DEFINITION\0V5"
+);
+stable_identity_type!(
+    StableCallableProtocolDeclarationIdentity,
+    b"LOOM\0CALLABLE_PROTOCOL_DECLARATION\0V1"
+);
+stable_identity_type!(
+    StableCallableConstructionIdentityV5,
+    b"LOOM\0CALLABLE_CONSTRUCTION\0V5"
+);
+stable_identity_type!(
+    StableSourceApplicationConventionIdentity,
+    b"LOOM\0SOURCE_APPLICATION_CONVENTION\0V1"
+);
+stable_identity_type!(
+    StableSemanticParameterUsageProfileIdentityV1,
+    b"LOOM\0SEMANTIC_PARAMETER_USAGE_PROFILE\0V1"
+);
+stable_identity_type!(
+    StableCallableRequirementProducerIdentity,
+    b"LOOM\0CALLABLE_REQUIREMENT_PRODUCER\0V1"
+);
+stable_identity_type!(
+    StableConstructionCaptureContractIdentityV1,
+    b"LOOM\0CALLABLE_CONSTRUCTION_CAPTURE\0V1"
+);
+stable_identity_type!(
+    StableRecursiveCurrentRequirementIdentityV1,
+    b"LOOM\0RECURSIVE_CURRENT_REQUIREMENT\0V1"
+);
+stable_identity_type!(
+    StableSemanticResultUsageModeIdentityV1,
+    b"LOOM\0SEMANTIC_RESULT_USAGE_MODE\0V1"
+);
+stable_identity_type!(
+    StableShadowAuthorityIdentityV1,
+    b"LOOM\0CALLABLE_USAGE_SHADOW_AUTHORITY\0I1"
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct I1Limits {
+    protocol_declarations: usize,
+    protocol_references: usize,
+    parameter_entries: usize,
+    capture_records: usize,
+    canonical_identity_work: usize,
+    aggregate_work: usize,
+    canonical_bytes: usize,
+    semantic_depth: usize,
+}
+impl Default for I1Limits {
+    fn default() -> Self {
+        Self {
+            protocol_declarations: MAX_PROTOCOL_DECLARATIONS,
+            protocol_references: MAX_PROTOCOL_REFERENCES,
+            parameter_entries: MAX_PARAMETER_ENTRIES,
+            capture_records: MAX_CAPTURE_RECORDS,
+            canonical_identity_work: MAX_CANONICAL_IDENTITY_WORK,
+            aggregate_work: MAX_AGGREGATE_WORK,
+            canonical_bytes: MAX_CANONICAL_BYTES,
+            semantic_depth: MAX_SEMANTIC_DEPTH,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct I1Counters {
+    protocol_declarations: usize,
+    protocol_references: usize,
+    parameter_entries: usize,
+    capture_records: usize,
+    canonical_identity_work: usize,
+    aggregate_work: usize,
+    canonical_bytes: usize,
+    peak_semantic_depth: usize,
+}
+#[derive(Clone, Copy, Debug)]
+enum ResourceKind {
+    ProtocolDeclaration,
+    ProtocolReference,
+    ParameterEntry,
+    CaptureRecord,
+    CanonicalIdentity,
+}
+#[derive(Clone, Debug)]
+struct I1Session {
+    limits: I1Limits,
+    counters: I1Counters,
+    collision_index: BTreeMap<StableDigestV1, Box<[u8]>>,
+    #[cfg(test)]
+    force_digest: Option<StableDigestV1>,
+}
+impl I1Session {
+    fn new(limits: I1Limits) -> Self {
+        Self {
+            limits,
+            counters: I1Counters::default(),
+            collision_index: BTreeMap::new(),
+            #[cfg(test)]
+            force_digest: None,
+        }
+    }
+    fn charge(&mut self, kind: ResourceKind, amount: usize) -> Result<(), I1Error> {
+        let (counter, limit, name) = match kind {
+            ResourceKind::ProtocolDeclaration => (
+                &mut self.counters.protocol_declarations,
+                self.limits.protocol_declarations,
+                "protocol declarations",
+            ),
+            ResourceKind::ProtocolReference => (
+                &mut self.counters.protocol_references,
+                self.limits.protocol_references,
+                "protocol references",
+            ),
+            ResourceKind::ParameterEntry => (
+                &mut self.counters.parameter_entries,
+                self.limits.parameter_entries,
+                "parameter entries",
+            ),
+            ResourceKind::CaptureRecord => (
+                &mut self.counters.capture_records,
+                self.limits.capture_records,
+                "capture records",
+            ),
+            ResourceKind::CanonicalIdentity => (
+                &mut self.counters.canonical_identity_work,
+                self.limits.canonical_identity_work,
+                "canonical identity work",
+            ),
+        };
+        *counter = counter
+            .checked_add(amount)
+            .ok_or(I1Error::ResourceCounterOverflow(name))?;
+        if *counter > limit {
+            return Err(I1Error::ResourceLimitExceeded {
+                resource: name,
+                limit,
+            });
+        }
+        self.counters.aggregate_work = self
+            .counters
+            .aggregate_work
+            .checked_add(amount)
+            .ok_or(I1Error::ResourceCounterOverflow("aggregate handoff work"))?;
+        if self.counters.aggregate_work > self.limits.aggregate_work {
+            return Err(I1Error::ResourceLimitExceeded {
+                resource: "aggregate handoff work",
+                limit: self.limits.aggregate_work,
+            });
+        }
+        Ok(())
+    }
+    fn observe_depth(&mut self, depth: usize) -> Result<(), I1Error> {
+        self.counters.peak_semantic_depth = self.counters.peak_semantic_depth.max(depth);
+        if depth > self.limits.semantic_depth {
+            Err(I1Error::SemanticDepthExceeded(self.limits.semantic_depth))
+        } else {
+            Ok(())
+        }
+    }
+    fn mint(
+        &mut self,
+        domain: &'static [u8],
+        payload: Vec<u8>,
+    ) -> Result<StableCanonicalIdentityV1, I1Error> {
+        self.charge(ResourceKind::CanonicalIdentity, 1)?;
+        let total = domain
+            .len()
+            .checked_add(payload.len())
+            .ok_or(I1Error::CanonicalLengthOverflow)?;
+        self.counters.canonical_bytes = self
+            .counters
+            .canonical_bytes
+            .checked_add(total)
+            .ok_or(I1Error::CanonicalLengthOverflow)?;
+        if self.counters.canonical_bytes > self.limits.canonical_bytes {
+            return Err(I1Error::ResourceLimitExceeded {
+                resource: "canonical bytes",
+                limit: self.limits.canonical_bytes,
+            });
+        }
+        let mut bytes = Vec::with_capacity(total);
+        bytes.extend_from_slice(domain);
+        bytes.extend_from_slice(&payload);
+        let bytes = bytes.into_boxed_slice();
+        #[cfg(test)]
+        let digest = self
+            .force_digest
+            .unwrap_or_else(|| stable_digest(domain, &bytes));
+        #[cfg(not(test))]
+        let digest = stable_digest(domain, &bytes);
+        if let Some(previous) = self.collision_index.get(&digest) {
+            if previous.as_ref() != bytes.as_ref() {
+                return Err(I1Error::StableDigestCollision);
+            }
+        } else {
+            self.collision_index.insert(digest, bytes.clone());
+        }
+        Ok(StableCanonicalIdentityV1 { bytes, digest })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+enum I1Error {
+    #[error("canonical length overflow")]
+    CanonicalLengthOverflow,
+    #[error("stored identity does not reproduce its digest")]
+    CorruptStoredIdentity,
+    #[error("one stable digest identifies unequal canonical bytes")]
+    StableDigestCollision,
+    #[error("{resource} exceeded the V1 limit of {limit}")]
+    ResourceLimitExceeded {
+        resource: &'static str,
+        limit: usize,
+    },
+    #[error("{0} counter overflow")]
+    ResourceCounterOverflow(&'static str),
+    #[error("semantic identity depth exceeded {0}")]
+    SemanticDepthExceeded(usize),
+    #[error("semantic object {0:?} is missing")]
+    MissingSemanticObject(SemanticObjectId),
+    #[error("callable protocol {0:?} is missing or reserved")]
+    MissingSemanticProtocol(CallableEntrySignatureId),
+    #[error("only the frozen Pure semantic effect is supported")]
+    UnsupportedSemanticEffect,
+    #[error("semantic object/protocol graph contains a cycle")]
+    RecursiveSemanticObject,
+    #[error("source definition {0:?} has no sealed bound-declaration authority")]
+    MissingSourceOwnerAuthority(DefId),
+    #[error("generated definition {0:?} has no grounded construction origin")]
+    MissingGeneratedOwnerOrigin(DefId),
+    #[error("generated owner origins do not converge")]
+    GeneratedOwnerCycle,
+    #[error("two definitions have equal V5 owner bytes")]
+    DuplicateOwnerIdentity,
+    #[error("one construction coordinate identifies more than one helper")]
+    DuplicateConstructionCoordinate,
+    #[error("definition {0:?} has no callable protocol")]
+    MissingDefinitionProtocol(DefId),
+    #[error("construction site has no structural occurrence authority")]
+    MissingConstructionOccurrence,
+    #[error("source application domain does not match its logical parameter count")]
+    InvalidSourceApplicationConvention,
+    #[error("one protocol declaration was emitted more than once")]
+    DuplicateProtocolDeclaration,
+    #[error("a local protocol does not resolve its bound semantic identity")]
+    LocalSemanticProtocolMismatch,
+    #[error("capture contract contains a non-ByValue mode")]
+    UnsupportedCaptureMode,
+    #[error("CurrentClosure lacks a recursive construction origin")]
+    MissingRecursiveCurrentOrigin,
+    #[error("recursive-current origins do not share one semantic protocol")]
+    IncompatibleRecursiveCurrentOrigins,
+    #[error("independent I1 reconstruction disagreed with stored authority")]
+    ReconstructionMismatch,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TraversalOrder {
+    Forward,
+    Reverse,
+}
+fn ordered<T>(mut values: Vec<T>, order: TraversalOrder) -> Vec<T> {
+    if matches!(order, TraversalOrder::Reverse) {
+        values.reverse();
+    }
+    values
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum SemanticKey {
+    Object(SemanticObjectId),
+    Protocol(CallableEntrySignatureId),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SemanticIdentityTableV1 {
+    objects: BTreeMap<SemanticObjectId, StableSemanticObjectIdentityV1>,
+    protocols: BTreeMap<CallableEntrySignatureId, CallableSemanticProtocolIdentity>,
+}
+
+fn semantic_children(
+    module: &MonoCatModule,
+    key: SemanticKey,
+) -> Result<Vec<SemanticKey>, I1Error> {
+    match key {
+        SemanticKey::Object(object) => match module.callable_signatures.objects.get(object) {
+            Some(SemanticObject::Unit | SemanticObject::I64 | SemanticObject::Bool) => {
+                Ok(Vec::new())
+            }
+            Some(SemanticObject::Callable(protocol)) => Ok(vec![SemanticKey::Protocol(*protocol)]),
+            Some(SemanticObject::Product(fields) | SemanticObject::Sum(fields)) => {
+                Ok(fields.iter().copied().map(SemanticKey::Object).collect())
+            }
+            None => Err(I1Error::MissingSemanticObject(object)),
+        },
+        SemanticKey::Protocol(protocol) => {
+            let semantic = module
+                .callable_signatures
+                .semantic(protocol)
+                .map_err(|_| I1Error::MissingSemanticProtocol(protocol))?;
+            if !matches!(
+                module.callable_signatures.effects.get(semantic.effects),
+                Some(EffectSignature::Pure)
+            ) {
+                return Err(I1Error::UnsupportedSemanticEffect);
+            }
+            Ok(vec![
+                SemanticKey::Object(semantic.domain),
+                SemanticKey::Object(semantic.codomain),
+            ])
+        }
+    }
+}
+
+fn derive_semantic_identities(
+    module: &MonoCatModule,
+    session: &mut I1Session,
+    order: TraversalOrder,
+) -> Result<SemanticIdentityTableV1, I1Error> {
+    let roots = ordered(
+        module
+            .callable_signatures
+            .objects
+            .keys()
+            .map(SemanticKey::Object)
+            .chain(
+                module
+                    .callable_signatures
+                    .entries
+                    .keys()
+                    .map(SemanticKey::Protocol),
+            )
+            .collect(),
+        order,
+    );
+    let mut objects: BTreeMap<SemanticObjectId, StableSemanticObjectIdentityV1> = BTreeMap::new();
+    let mut protocols: BTreeMap<CallableEntrySignatureId, CallableSemanticProtocolIdentity> =
+        BTreeMap::new();
+    let mut complete = BTreeSet::new();
+    for root in roots {
+        if complete.contains(&root) {
+            continue;
+        }
+        let mut active = BTreeSet::new();
+        let mut stack = vec![(root, false)];
+        while let Some((key, exiting)) = stack.pop() {
+            session.observe_depth(stack.len().saturating_add(1))?;
+            if complete.contains(&key) {
+                continue;
+            }
+            if exiting {
+                match key {
+                    SemanticKey::Object(object) => {
+                        let mut payload = Vec::new();
+                        match module.callable_signatures.objects.get(object) {
+                            Some(SemanticObject::Unit) => payload.push(0x01),
+                            Some(SemanticObject::I64) => payload.push(0x02),
+                            Some(SemanticObject::Bool) => payload.push(0x03),
+                            Some(SemanticObject::Callable(protocol)) => {
+                                payload.push(0x04);
+                                write_bytes(
+                                    &mut payload,
+                                    protocols
+                                        .get(protocol)
+                                        .ok_or(I1Error::MissingSemanticProtocol(*protocol))?
+                                        .canonical_bytes(),
+                                )?;
+                            }
+                            Some(SemanticObject::Product(fields) | SemanticObject::Sum(fields)) => {
+                                payload.push(
+                                    if matches!(
+                                        module.callable_signatures.objects.get(object),
+                                        Some(SemanticObject::Product(_))
+                                    ) {
+                                        0x05
+                                    } else {
+                                        0x06
+                                    },
+                                );
+                                write_len(&mut payload, fields.len())?;
+                                for field in fields {
+                                    write_bytes(
+                                        &mut payload,
+                                        objects
+                                            .get(field)
+                                            .ok_or(I1Error::MissingSemanticObject(*field))?
+                                            .canonical_bytes(),
+                                    )?;
+                                }
+                            }
+                            None => return Err(I1Error::MissingSemanticObject(object)),
+                        }
+                        objects.insert(
+                            object,
+                            StableSemanticObjectIdentityV1::mint(session, payload)?,
+                        );
+                    }
+                    SemanticKey::Protocol(protocol) => {
+                        let semantic = module
+                            .callable_signatures
+                            .semantic(protocol)
+                            .map_err(|_| I1Error::MissingSemanticProtocol(protocol))?;
+                        let mut payload = vec![0x01];
+                        write_bytes(
+                            &mut payload,
+                            objects
+                                .get(&semantic.domain)
+                                .ok_or(I1Error::MissingSemanticObject(semantic.domain))?
+                                .canonical_bytes(),
+                        )?;
+                        write_bytes(
+                            &mut payload,
+                            objects
+                                .get(&semantic.codomain)
+                                .ok_or(I1Error::MissingSemanticObject(semantic.codomain))?
+                                .canonical_bytes(),
+                        )?;
+                        protocols.insert(
+                            protocol,
+                            CallableSemanticProtocolIdentity::mint(session, payload)?,
+                        );
+                    }
+                }
+                active.remove(&key);
+                complete.insert(key);
+                continue;
+            }
+            if !active.insert(key) {
+                return Err(I1Error::RecursiveSemanticObject);
+            }
+            stack.push((key, true));
+            let mut children = semantic_children(module, key)?;
+            if matches!(order, TraversalOrder::Forward) {
+                children.reverse();
+            }
+            for child in children {
+                if active.contains(&child) {
+                    return Err(I1Error::RecursiveSemanticObject);
+                }
+                if !complete.contains(&child) {
+                    stack.push((child, false));
+                }
+            }
+        }
+    }
+    Ok(SemanticIdentityTableV1 { objects, protocols })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SourceOwnerAuthoritySetV1 {
+    by_definition: BTreeMap<DefId, StableBoundDeclarationAuthorityV1>,
+}
+impl SourceOwnerAuthoritySetV1 {
+    #[cfg(test)]
+    fn fixture(module: &MonoCatModule, ordinals: &BTreeMap<DefId, u32>) -> Result<Self, I1Error> {
+        let mut session = I1Session::new(I1Limits::default());
+        let mut by_definition = BTreeMap::new();
+        for (definition, ordinal) in ordinals {
+            let data = module
+                .definitions
+                .get(*definition)
+                .ok_or(I1Error::MissingSourceOwnerAuthority(*definition))?;
+            let mut payload = b"FIXTURE_ONLY_SEALED_BOUND_DECLARATION\0".to_vec();
+            payload.extend_from_slice(&ordinal.to_le_bytes());
+            payload.push(definition_kind_tag(data.kind));
+            payload.extend_from_slice(&data.user_parameter_count.to_le_bytes());
+            by_definition.insert(
+                *definition,
+                StableBoundDeclarationAuthorityV1::mint(&mut session, payload)?,
+            );
+        }
+        Ok(Self { by_definition })
+    }
+}
+fn definition_kind_tag(kind: DefinitionKind) -> u8 {
+    match kind {
+        DefinitionKind::Function => 1,
+        DefinitionKind::Closure => 2,
+        DefinitionKind::GlobalInitializer => 3,
+    }
+}
+fn construction_kind_tag(kind: CallableConstructionKind) -> u8 {
+    match kind {
+        CallableConstructionKind::Curry => 1,
+        CallableConstructionKind::Uncurry => 2,
+        CallableConstructionKind::Fix => 3,
+        CallableConstructionKind::CurrentClosure => 4,
+        CallableConstructionKind::StaticDefinitionReference => 5,
+    }
+}
+fn construction_occurrences(
+    topology: &CallableTopology,
+    construction: &CallableConstruction,
+) -> Result<Vec<Box<[u16]>>, I1Error> {
+    topology
+        .structural_occurrences()
+        .at(construction.owner_definition, construction.value_node)
+        .map(|paths| paths.to_vec())
+        .filter(|paths| !paths.is_empty())
+        .ok_or(I1Error::MissingConstructionOccurrence)
+}
+
+fn derive_owner_identities(
+    module: &MonoCatModule,
+    topology: &CallableTopology,
+    sources: &SourceOwnerAuthoritySetV1,
+    session: &mut I1Session,
+    order: TraversalOrder,
+) -> Result<BTreeMap<DefId, StableCallableOwnerDefinitionIdentityV5>, I1Error> {
+    let mut owners = BTreeMap::new();
+    for definition in ordered(module.definitions.keys().collect(), order) {
+        let data = &module.definitions[definition];
+        if data.kind == DefinitionKind::Closure {
+            continue;
+        }
+        let source = sources
+            .by_definition
+            .get(&definition)
+            .ok_or(I1Error::MissingSourceOwnerAuthority(definition))?;
+        let mut payload = vec![1, definition_kind_tag(data.kind)];
+        payload.extend_from_slice(&data.user_parameter_count.to_le_bytes());
+        write_bytes(&mut payload, source.canonical_bytes())?;
+        owners.insert(
+            definition,
+            StableCallableOwnerDefinitionIdentityV5::mint(session, payload)?,
+        );
+    }
+    let mut origins = BTreeMap::<DefId, Vec<(DefId, Box<[u16]>, CallableConstructionKind)>>::new();
+    let mut coordinates = BTreeMap::<(DefId, Box<[u16]>, u8), DefId>::new();
+    for construction in ordered(topology.constructions().values().cloned().collect(), order) {
+        if matches!(
+            construction.kind,
+            CallableConstructionKind::CurrentClosure
+                | CallableConstructionKind::StaticDefinitionReference
+        ) {
+            continue;
+        }
+        for path in construction_occurrences(topology, &construction)? {
+            let coordinate = (
+                construction.owner_definition,
+                path.clone(),
+                construction_kind_tag(construction.kind),
+            );
+            if let Some(previous) = coordinates.insert(coordinate, construction.helper_definition) {
+                if previous != construction.helper_definition {
+                    return Err(I1Error::DuplicateConstructionCoordinate);
+                }
+            }
+            origins
+                .entry(construction.helper_definition)
+                .or_default()
+                .push((construction.owner_definition, path, construction.kind));
+        }
+    }
+    let mut unresolved = module
+        .definitions
+        .iter()
+        .filter_map(|(definition, data)| {
+            (data.kind == DefinitionKind::Closure).then_some(definition)
+        })
+        .collect::<BTreeSet<_>>();
+    while !unresolved.is_empty() {
+        let mut resolved = Vec::new();
+        for definition in ordered(unresolved.iter().copied().collect(), order) {
+            let Some(definition_origins) = origins.get(&definition) else {
+                continue;
+            };
+            if definition_origins
+                .iter()
+                .any(|(owner, _, _)| !owners.contains_key(owner))
+            {
+                continue;
+            }
+            let data = &module.definitions[definition];
+            let mut records = Vec::new();
+            for (owner, path, kind) in definition_origins {
+                let mut record = Vec::new();
+                write_bytes(&mut record, owners[owner].canonical_bytes())?;
+                write_path(&mut record, path)?;
+                record.push(construction_kind_tag(*kind));
+                record.extend_from_slice(b"COMPILER_GENERATED_OWNER_V1");
+                records.push(record);
+            }
+            records.sort();
+            records.dedup();
+            let mut payload = vec![2, definition_kind_tag(data.kind)];
+            payload.extend_from_slice(&data.user_parameter_count.to_le_bytes());
+            write_len(&mut payload, records.len())?;
+            for record in records {
+                write_bytes(&mut payload, &record)?;
+            }
+            owners.insert(
+                definition,
+                StableCallableOwnerDefinitionIdentityV5::mint(session, payload)?,
+            );
+            resolved.push(definition);
+        }
+        if resolved.is_empty() {
+            let missing = *unresolved
+                .iter()
+                .next()
+                .ok_or(I1Error::GeneratedOwnerCycle)?;
+            return if origins.contains_key(&missing) {
+                Err(I1Error::GeneratedOwnerCycle)
+            } else {
+                Err(I1Error::MissingGeneratedOwnerOrigin(missing))
+            };
+        }
+        for definition in resolved {
+            unresolved.remove(&definition);
+        }
+    }
+    let mut unique = BTreeSet::new();
+    for owner in owners.values() {
+        if !unique.insert(owner.canonical_bytes().to_vec()) {
+            return Err(I1Error::DuplicateOwnerIdentity);
+        }
+    }
+    Ok(owners)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GeneratedCallableRuleV1 {
+    DirectDefinition,
+    StaticDefinitionReference,
+    CurryConstruction,
+    UncurryConstruction,
+    FixConstruction,
+    CurrentClosureReference,
+}
+impl GeneratedCallableRuleV1 {
+    fn tag(self) -> u8 {
+        match self {
+            Self::DirectDefinition => 1,
+            Self::StaticDefinitionReference => 2,
+            Self::CurryConstruction => 3,
+            Self::UncurryConstruction => 4,
+            Self::FixConstruction => 5,
+            Self::CurrentClosureReference => 6,
+        }
+    }
+}
+fn rule_for_construction(kind: CallableConstructionKind) -> GeneratedCallableRuleV1 {
+    match kind {
+        CallableConstructionKind::Curry => GeneratedCallableRuleV1::CurryConstruction,
+        CallableConstructionKind::Uncurry => GeneratedCallableRuleV1::UncurryConstruction,
+        CallableConstructionKind::Fix => GeneratedCallableRuleV1::FixConstruction,
+        CallableConstructionKind::CurrentClosure => {
+            GeneratedCallableRuleV1::CurrentClosureReference
+        }
+        CallableConstructionKind::StaticDefinitionReference => {
+            GeneratedCallableRuleV1::StaticDefinitionReference
+        }
+    }
+}
+fn producer_identity(
+    session: &mut I1Session,
+    rule: GeneratedCallableRuleV1,
+) -> Result<StableCallableRequirementProducerIdentity, I1Error> {
+    StableCallableRequirementProducerIdentity::mint(session, vec![1, rule.tag()])
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TopologyBoundCallableProtocolRefV5 {
+    local: CallableEntrySignatureId,
+    declaration: StableCallableProtocolDeclarationIdentity,
+    semantic: CallableSemanticProtocolIdentity,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ConstructionRelationV1 {
+    construction: StableCallableConstructionIdentityV5,
+    owner: DefId,
+    helper: DefId,
+    node: MonoCatId,
+    path: Box<[u16]>,
+    kind: CallableConstructionKind,
+    protocol_ref: TopologyBoundCallableProtocolRefV5,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ProtocolRelationsV1 {
+    references: Box<[TopologyBoundCallableProtocolRefV5]>,
+    constructions: Box<[ConstructionRelationV1]>,
+}
+
+fn derive_protocol_relations(
+    module: &MonoCatModule,
+    topology: &CallableTopology,
+    semantics: &SemanticIdentityTableV1,
+    owners: &BTreeMap<DefId, StableCallableOwnerDefinitionIdentityV5>,
+    session: &mut I1Session,
+    order: TraversalOrder,
+) -> Result<ProtocolRelationsV1, I1Error> {
+    let mut references = Vec::new();
+    let mut constructions = Vec::new();
+    for definition in ordered(module.definitions.keys().collect(), order) {
+        let local = module
+            .callable_signatures
+            .by_definition
+            .get(definition)
+            .and_then(|value| *value)
+            .ok_or(I1Error::MissingDefinitionProtocol(definition))?;
+        let semantic = semantics
+            .protocols
+            .get(&local)
+            .ok_or(I1Error::MissingSemanticProtocol(local))?
+            .clone();
+        let producer = producer_identity(session, GeneratedCallableRuleV1::DirectDefinition)?;
+        let mut payload = vec![1];
+        write_bytes(&mut payload, owners[&definition].canonical_bytes())?;
+        write_bytes(&mut payload, producer.canonical_bytes())?;
+        let declaration = StableCallableProtocolDeclarationIdentity::mint(session, payload)?;
+        session.charge(ResourceKind::ProtocolDeclaration, 1)?;
+        session.charge(ResourceKind::ProtocolReference, 1)?;
+        references.push(TopologyBoundCallableProtocolRefV5 {
+            local,
+            declaration,
+            semantic,
+        });
+    }
+    for construction in ordered(topology.constructions().values().cloned().collect(), order) {
+        if construction.kind == CallableConstructionKind::CurrentClosure {
+            continue;
+        }
+        let semantic = semantics
+            .protocols
+            .get(&construction.protocol)
+            .ok_or(I1Error::MissingSemanticProtocol(construction.protocol))?
+            .clone();
+        for path in construction_occurrences(topology, &construction)? {
+            let mut construction_payload = Vec::new();
+            write_bytes(
+                &mut construction_payload,
+                owners[&construction.owner_definition].canonical_bytes(),
+            )?;
+            write_path(&mut construction_payload, &path)?;
+            construction_payload.push(construction_kind_tag(construction.kind));
+            write_bytes(
+                &mut construction_payload,
+                owners[&construction.helper_definition].canonical_bytes(),
+            )?;
+            let construction_identity =
+                StableCallableConstructionIdentityV5::mint(session, construction_payload)?;
+            let producer = producer_identity(session, rule_for_construction(construction.kind))?;
+            let mut declaration_payload = vec![2];
+            write_bytes(
+                &mut declaration_payload,
+                owners[&construction.owner_definition].canonical_bytes(),
+            )?;
+            write_bytes(
+                &mut declaration_payload,
+                construction_identity.canonical_bytes(),
+            )?;
+            write_bytes(&mut declaration_payload, producer.canonical_bytes())?;
+            let declaration =
+                StableCallableProtocolDeclarationIdentity::mint(session, declaration_payload)?;
+            session.charge(ResourceKind::ProtocolDeclaration, 1)?;
+            session.charge(ResourceKind::ProtocolReference, 1)?;
+            let protocol_ref = TopologyBoundCallableProtocolRefV5 {
+                local: construction.protocol,
+                declaration,
+                semantic: semantic.clone(),
+            };
+            references.push(protocol_ref.clone());
+            constructions.push(ConstructionRelationV1 {
+                construction: construction_identity,
+                owner: construction.owner_definition,
+                helper: construction.helper_definition,
+                node: construction.value_node,
+                path,
+                kind: construction.kind,
+                protocol_ref,
+            });
+        }
+    }
+    references.sort_by(|left, right| {
+        left.declaration
+            .canonical_bytes()
+            .cmp(right.declaration.canonical_bytes())
+    });
+    let mut unique = BTreeSet::new();
+    for reference in &references {
+        if !unique.insert(reference.declaration.canonical_bytes().to_vec()) {
+            return Err(I1Error::DuplicateProtocolDeclaration);
+        }
+        let actual = semantics
+            .protocols
+            .get(&reference.local)
+            .ok_or(I1Error::MissingSemanticProtocol(reference.local))?;
+        if actual.canonical_bytes() != reference.semantic.canonical_bytes() {
+            return Err(I1Error::LocalSemanticProtocolMismatch);
+        }
+    }
+    constructions.sort_by(|left, right| {
+        left.construction
+            .canonical_bytes()
+            .cmp(right.construction.canonical_bytes())
+    });
+    Ok(ProtocolRelationsV1 {
+        references: references.into_boxed_slice(),
+        constructions: constructions.into_boxed_slice(),
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SemanticParameterUsageMode {
+    Trivial,
+    Consumed,
+    Borrowed,
+}
+impl SemanticParameterUsageMode {
+    fn tag(self) -> u8 {
+        match self {
+            Self::Trivial => 1,
+            Self::Consumed => 2,
+            Self::Borrowed => 3,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SemanticResultUsageMode {
+    Trivial,
+    Produced,
+    BorrowedFrom { logical_parameter: u32 },
+}
+impl SemanticResultUsageMode {
+    fn encode(&self, bytes: &mut Vec<u8>) {
+        match self {
+            Self::Trivial => bytes.push(1),
+            Self::Produced => bytes.push(2),
+            Self::BorrowedFrom { logical_parameter } => {
+                bytes.push(3);
+                bytes.extend_from_slice(&logical_parameter.to_le_bytes());
+            }
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LogicalParameterUsageV1 {
+    ordinal: u32,
+    semantic_object: StableSemanticObjectIdentityV1,
+    mode: SemanticParameterUsageMode,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SemanticParameterUsageProfileV1 {
+    application_convention: StableSourceApplicationConventionIdentity,
+    logical_parameters: Box<[LogicalParameterUsageV1]>,
+    identity: StableSemanticParameterUsageProfileIdentityV1,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DefinitionUsageV1 {
+    definition: DefId,
+    parameter_profile: SemanticParameterUsageProfileV1,
+    result_mode: SemanticResultUsageMode,
+    result_identity: StableSemanticResultUsageModeIdentityV1,
+}
+
+fn split_parameter_tuple(
+    module: &MonoCatModule,
+    mut object: SemanticObjectId,
+    count: usize,
+) -> Result<Vec<SemanticObjectId>, I1Error> {
+    if count == 0 {
+        return match module.callable_signatures.objects.get(object) {
+            Some(SemanticObject::Unit) => Ok(Vec::new()),
+            _ => Err(I1Error::InvalidSourceApplicationConvention),
+        };
+    }
+    let mut reversed = Vec::with_capacity(count);
+    let mut remaining = count;
+    while remaining > 1 {
+        let Some(SemanticObject::Product(fields)) = module.callable_signatures.objects.get(object)
+        else {
+            return Err(I1Error::InvalidSourceApplicationConvention);
+        };
+        if fields.len() != 2 {
+            return Err(I1Error::InvalidSourceApplicationConvention);
+        }
+        object = fields[0];
+        reversed.push(fields[1]);
+        remaining -= 1;
+    }
+    reversed.push(object);
+    reversed.reverse();
+    Ok(reversed)
+}
+fn is_trivial_semantic_object(
+    module: &MonoCatModule,
+    root: SemanticObjectId,
+) -> Result<bool, I1Error> {
+    let mut pending = vec![root];
+    let mut seen = BTreeSet::new();
+    while let Some(object) = pending.pop() {
+        if !seen.insert(object) {
+            continue;
+        }
+        match module.callable_signatures.objects.get(object) {
+            Some(SemanticObject::Unit | SemanticObject::I64 | SemanticObject::Bool) => {}
+            Some(SemanticObject::Product(fields) | SemanticObject::Sum(fields)) => {
+                pending.extend(fields.iter().copied())
+            }
+            Some(SemanticObject::Callable(_)) => return Ok(false),
+            None => return Err(I1Error::MissingSemanticObject(object)),
+        }
+    }
+    Ok(true)
+}
+fn logical_parameters(
+    module: &MonoCatModule,
+    definition: DefId,
+    protocol: &CallableEntrySignature,
+) -> Result<Vec<SemanticObjectId>, I1Error> {
+    let data = &module.definitions[definition];
+    match data.kind {
+        DefinitionKind::GlobalInitializer => split_parameter_tuple(module, protocol.domain, 0),
+        DefinitionKind::Function => split_parameter_tuple(
+            module,
+            protocol.domain,
+            usize::from(data.user_parameter_count),
+        ),
+        DefinitionKind::Closure => Ok(split_parameter_tuple(
+            module,
+            protocol.domain,
+            usize::from(data.user_parameter_count) + 1,
+        )?
+        .into_iter()
+        .skip(1)
+        .collect()),
+    }
+}
+fn derive_definition_usage(
+    module: &MonoCatModule,
+    semantics: &SemanticIdentityTableV1,
+    owners: &BTreeMap<DefId, StableCallableOwnerDefinitionIdentityV5>,
+    session: &mut I1Session,
+    order: TraversalOrder,
+) -> Result<Box<[DefinitionUsageV1]>, I1Error> {
+    let mut records = Vec::new();
+    for definition in ordered(module.definitions.keys().collect(), order) {
+        let data = &module.definitions[definition];
+        let local = module
+            .callable_signatures
+            .by_definition
+            .get(definition)
+            .and_then(|entry| *entry)
+            .ok_or(I1Error::MissingDefinitionProtocol(definition))?;
+        let protocol = module
+            .callable_signatures
+            .semantic(local)
+            .map_err(|_| I1Error::MissingSemanticProtocol(local))?;
+        let parameters = logical_parameters(module, definition, protocol)?;
+        let mut convention_payload = vec![definition_kind_tag(data.kind)];
+        convention_payload.extend_from_slice(&data.user_parameter_count.to_le_bytes());
+        write_bytes(
+            &mut convention_payload,
+            owners[&definition].canonical_bytes(),
+        )?;
+        write_bytes(
+            &mut convention_payload,
+            semantics.objects[&protocol.domain].canonical_bytes(),
+        )?;
+        write_len(&mut convention_payload, parameters.len())?;
+        for parameter in &parameters {
+            write_bytes(
+                &mut convention_payload,
+                semantics.objects[parameter].canonical_bytes(),
+            )?;
+        }
+        let convention =
+            StableSourceApplicationConventionIdentity::mint(session, convention_payload)?;
+        let mut logical = Vec::new();
+        for (ordinal, parameter) in parameters.iter().copied().enumerate() {
+            session.charge(ResourceKind::ParameterEntry, 1)?;
+            logical.push(LogicalParameterUsageV1 {
+                ordinal: u32::try_from(ordinal).map_err(|_| I1Error::CanonicalLengthOverflow)?,
+                semantic_object: semantics.objects[&parameter].clone(),
+                mode: if is_trivial_semantic_object(module, parameter)? {
+                    SemanticParameterUsageMode::Trivial
+                } else {
+                    SemanticParameterUsageMode::Consumed
+                },
+            });
+        }
+        let mut profile_payload = Vec::new();
+        write_bytes(&mut profile_payload, convention.canonical_bytes())?;
+        write_len(&mut profile_payload, logical.len())?;
+        for parameter in &logical {
+            profile_payload.extend_from_slice(&parameter.ordinal.to_le_bytes());
+            write_bytes(
+                &mut profile_payload,
+                parameter.semantic_object.canonical_bytes(),
+            )?;
+            profile_payload.push(parameter.mode.tag());
+            profile_payload.extend_from_slice(b"GENERATED_PARAMETER_MODE_V1");
+        }
+        let identity =
+            StableSemanticParameterUsageProfileIdentityV1::mint(session, profile_payload)?;
+        let parameter_profile = SemanticParameterUsageProfileV1 {
+            application_convention: convention,
+            logical_parameters: logical.into_boxed_slice(),
+            identity,
+        };
+        let result_mode = if is_trivial_semantic_object(module, protocol.codomain)? {
+            SemanticResultUsageMode::Trivial
+        } else {
+            SemanticResultUsageMode::Produced
+        };
+        let mut result_payload = Vec::new();
+        result_mode.encode(&mut result_payload);
+        write_bytes(
+            &mut result_payload,
+            semantics.objects[&protocol.codomain].canonical_bytes(),
+        )?;
+        result_payload.extend_from_slice(b"GENERATED_RESULT_MODE_V1");
+        let result_identity =
+            StableSemanticResultUsageModeIdentityV1::mint(session, result_payload)?;
+        records.push(DefinitionUsageV1 {
+            definition,
+            parameter_profile,
+            result_mode,
+            result_identity,
+        });
+    }
+    records.sort_by(|left, right| {
+        owners[&left.definition]
+            .canonical_bytes()
+            .cmp(owners[&right.definition].canonical_bytes())
+    });
+    Ok(records.into_boxed_slice())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SemanticCaptureLifetimeV1 {
+    NoCaptures,
+    CapturedEnvironment,
+    Static,
+}
+impl SemanticCaptureLifetimeV1 {
+    fn tag(self) -> u8 {
+        match self {
+            Self::NoCaptures => 1,
+            Self::CapturedEnvironment => 2,
+            Self::Static => 3,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CallableConstructionCaptureContractV1 {
+    construction: StableCallableConstructionIdentityV5,
+    ordered_logical_capture_paths: Box<[LogicalCapturePath]>,
+    ordered_capture_modes: Box<[CaptureModeRequirement]>,
+    lifetime: SemanticCaptureLifetimeV1,
+    producer: StableCallableRequirementProducerIdentity,
+    identity: StableConstructionCaptureContractIdentityV1,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RecursiveCurrentAuthorityV1 {
+    helper: DefId,
+    origins: Box<[StableCallableConstructionIdentityV5]>,
+    semantic: CallableSemanticProtocolIdentity,
+    identity: StableRecursiveCurrentRequirementIdentityV1,
+}
+
+fn derive_capture_and_recursive_authority(
+    module: &MonoCatModule,
+    relations: &ProtocolRelationsV1,
+    session: &mut I1Session,
+) -> Result<
+    (
+        Box<[CallableConstructionCaptureContractV1]>,
+        Box<[RecursiveCurrentAuthorityV1]>,
+    ),
+    I1Error,
+> {
+    let topology = module
+        .callable_topology
+        .as_ref()
+        .ok_or(I1Error::MissingConstructionOccurrence)?;
+    let mut contracts = Vec::new();
+    let mut recursive_origins = BTreeMap::<
+        DefId,
+        Vec<(
+            StableCallableConstructionIdentityV5,
+            CallableSemanticProtocolIdentity,
+        )>,
+    >::new();
+    for relation in &relations.constructions {
+        let construction_id = topology
+            .construction_at(relation.owner, relation.node)
+            .ok_or(I1Error::MissingConstructionOccurrence)?;
+        let construction = &topology.constructions()[construction_id];
+        let recursive_curry = relation.kind == CallableConstructionKind::Curry
+            && module
+                .recursive_callable_sites
+                .get(relation.node)
+                .copied()
+                .unwrap_or(false);
+        let lifetime = match relation.kind {
+            CallableConstructionKind::Fix => SemanticCaptureLifetimeV1::CapturedEnvironment,
+            CallableConstructionKind::Curry if recursive_curry => {
+                SemanticCaptureLifetimeV1::CapturedEnvironment
+            }
+            CallableConstructionKind::Curry if construction.ordered_logical_captures.is_empty() => {
+                SemanticCaptureLifetimeV1::NoCaptures
+            }
+            CallableConstructionKind::Curry => SemanticCaptureLifetimeV1::CapturedEnvironment,
+            CallableConstructionKind::Uncurry => SemanticCaptureLifetimeV1::NoCaptures,
+            CallableConstructionKind::StaticDefinitionReference => {
+                SemanticCaptureLifetimeV1::Static
+            }
+            CallableConstructionKind::CurrentClosure => continue,
+        };
+        if construction
+            .ordered_logical_captures
+            .iter()
+            .any(|capture| capture.mode != CaptureModeRequirement::ByValue)
+        {
+            return Err(I1Error::UnsupportedCaptureMode);
+        }
+        let producer = producer_identity(session, rule_for_construction(relation.kind))?;
+        let mut payload = Vec::new();
+        write_bytes(&mut payload, relation.construction.canonical_bytes())?;
+        payload.push(lifetime.tag());
+        write_len(&mut payload, construction.ordered_logical_captures.len())?;
+        for (ordinal, capture) in construction.ordered_logical_captures.iter().enumerate() {
+            session.charge(ResourceKind::CaptureRecord, 1)?;
+            payload.extend_from_slice(
+                &u32::try_from(ordinal)
+                    .map_err(|_| I1Error::CanonicalLengthOverflow)?
+                    .to_le_bytes(),
+            );
+            match capture.source {
+                CaptureSource::LocalLexicalBinder { lexical_ordinal } => {
+                    payload.push(1);
+                    payload.extend_from_slice(&lexical_ordinal.to_le_bytes());
+                }
+                CaptureSource::CurrentEnvironmentSlot { capture_ordinal } => {
+                    payload.push(2);
+                    payload.extend_from_slice(&capture_ordinal.to_le_bytes());
+                }
+            }
+            write_path(&mut payload, &capture.projections)?;
+            payload.push(1);
+        }
+        write_bytes(&mut payload, producer.canonical_bytes())?;
+        let identity = StableConstructionCaptureContractIdentityV1::mint(session, payload)?;
+        contracts.push(CallableConstructionCaptureContractV1 {
+            construction: relation.construction.clone(),
+            ordered_logical_capture_paths: construction.ordered_logical_captures.clone(),
+            ordered_capture_modes: construction
+                .ordered_logical_captures
+                .iter()
+                .map(|_| CaptureModeRequirement::ByValue)
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+            lifetime,
+            producer,
+            identity,
+        });
+        if relation.kind == CallableConstructionKind::Fix || recursive_curry {
+            recursive_origins.entry(relation.helper).or_default().push((
+                relation.construction.clone(),
+                relation.protocol_ref.semantic.clone(),
+            ));
+        }
+    }
+    contracts.sort_by(|left, right| {
+        left.construction
+            .canonical_bytes()
+            .cmp(right.construction.canonical_bytes())
+    });
+    let mut recursive = Vec::new();
+    for (helper, mut origins) in recursive_origins {
+        origins.sort_by(|left, right| left.0.canonical_bytes().cmp(right.0.canonical_bytes()));
+        let semantic = origins[0].1.clone();
+        if origins
+            .iter()
+            .any(|(_, candidate)| candidate.canonical_bytes() != semantic.canonical_bytes())
+        {
+            return Err(I1Error::IncompatibleRecursiveCurrentOrigins);
+        }
+        let mut payload = b"RECURSIVE_CURRENT_LIFETIME_V1".to_vec();
+        write_bytes(&mut payload, semantic.canonical_bytes())?;
+        write_len(&mut payload, origins.len())?;
+        for (origin, _) in &origins {
+            write_bytes(&mut payload, origin.canonical_bytes())?;
+        }
+        let identity = StableRecursiveCurrentRequirementIdentityV1::mint(session, payload)?;
+        recursive.push(RecursiveCurrentAuthorityV1 {
+            helper,
+            origins: origins
+                .into_iter()
+                .map(|(origin, _)| origin)
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+            semantic,
+            identity,
+        });
+    }
+    recursive.sort_by(|left, right| {
+        left.identity
+            .canonical_bytes()
+            .cmp(right.identity.canonical_bytes())
+    });
+    let recursive_helpers = recursive
+        .iter()
+        .map(|authority| authority.helper)
+        .collect::<BTreeSet<_>>();
+    for construction in topology.constructions().values() {
+        if construction.kind == CallableConstructionKind::CurrentClosure
+            && !recursive_helpers.contains(&construction.helper_definition)
+        {
+            return Err(I1Error::MissingRecursiveCurrentOrigin);
+        }
+    }
+    Ok((contracts.into_boxed_slice(), recursive.into_boxed_slice()))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OrdinaryGeneratedCallableRuleV1 {
+    invocation_multiple: bool,
+    environment_borrowed: bool,
+    may_escape: bool,
+    guarantees_duplicable: bool,
+    guarantees_discardable: bool,
+}
+impl OrdinaryGeneratedCallableRuleV1 {
+    fn frozen() -> Self {
+        Self {
+            invocation_multiple: true,
+            environment_borrowed: true,
+            may_escape: true,
+            guarantees_duplicable: false,
+            guarantees_discardable: false,
+        }
+    }
+    fn identity(
+        self,
+        session: &mut I1Session,
+    ) -> Result<StableCallableRequirementProducerIdentity, I1Error> {
+        producer_identity(session, GeneratedCallableRuleV1::DirectDefinition)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ShadowCallableUsageAuthorityV1 {
+    semantic: SemanticIdentityTableV1,
+    owners: BTreeMap<DefId, StableCallableOwnerDefinitionIdentityV5>,
+    relations: ProtocolRelationsV1,
+    definition_usage: Box<[DefinitionUsageV1]>,
+    capture_contracts: Box<[CallableConstructionCaptureContractV1]>,
+    recursive_current: Box<[RecursiveCurrentAuthorityV1]>,
+    ordinary_rule: OrdinaryGeneratedCallableRuleV1,
+    root: StableShadowAuthorityIdentityV1,
+    readiness: I1Counters,
+}
+
+fn canonical_shadow_payload(
+    semantic: &SemanticIdentityTableV1,
+    owners: &BTreeMap<DefId, StableCallableOwnerDefinitionIdentityV5>,
+    relations: &ProtocolRelationsV1,
+    definition_usage: &[DefinitionUsageV1],
+    capture_contracts: &[CallableConstructionCaptureContractV1],
+    recursive_current: &[RecursiveCurrentAuthorityV1],
+) -> Result<Vec<u8>, I1Error> {
+    fn sorted_bytes<'a>(items: impl Iterator<Item = &'a [u8]>) -> Vec<Vec<u8>> {
+        let mut values = items.map(ToOwned::to_owned).collect::<Vec<_>>();
+        values.sort();
+        values
+    }
+    let sections = [
+        sorted_bytes(
+            semantic
+                .objects
+                .values()
+                .map(StableSemanticObjectIdentityV1::canonical_bytes),
+        ),
+        sorted_bytes(
+            semantic
+                .protocols
+                .values()
+                .map(CallableSemanticProtocolIdentity::canonical_bytes),
+        ),
+        sorted_bytes(
+            owners
+                .values()
+                .map(StableCallableOwnerDefinitionIdentityV5::canonical_bytes),
+        ),
+        sorted_bytes(
+            relations
+                .references
+                .iter()
+                .map(|reference| reference.declaration.canonical_bytes()),
+        ),
+        sorted_bytes(
+            definition_usage
+                .iter()
+                .map(|usage| usage.parameter_profile.identity.canonical_bytes()),
+        ),
+        sorted_bytes(
+            definition_usage
+                .iter()
+                .map(|usage| usage.result_identity.canonical_bytes()),
+        ),
+        sorted_bytes(
+            capture_contracts
+                .iter()
+                .map(|contract| contract.identity.canonical_bytes()),
+        ),
+        sorted_bytes(
+            recursive_current
+                .iter()
+                .map(|authority| authority.identity.canonical_bytes()),
+        ),
+    ];
+    let mut payload = Vec::new();
+    write_len(&mut payload, sections.len())?;
+    for (ordinal, section) in sections.into_iter().enumerate() {
+        payload.push(u8::try_from(ordinal).map_err(|_| I1Error::CanonicalLengthOverflow)?);
+        write_len(&mut payload, section.len())?;
+        for record in section {
+            write_bytes(&mut payload, &record)?;
+        }
+    }
+    Ok(payload)
+}
+fn derive_shadow_with_order(
+    module: &MonoCatModule,
+    sources: &SourceOwnerAuthoritySetV1,
+    limits: I1Limits,
+    order: TraversalOrder,
+) -> Result<ShadowCallableUsageAuthorityV1, I1Error> {
+    let topology = module
+        .callable_topology
+        .as_ref()
+        .ok_or(I1Error::MissingConstructionOccurrence)?;
+    let mut session = I1Session::new(limits);
+    let semantic = derive_semantic_identities(module, &mut session, order)?;
+    let owners = derive_owner_identities(module, topology, sources, &mut session, order)?;
+    let relations =
+        derive_protocol_relations(module, topology, &semantic, &owners, &mut session, order)?;
+    let definition_usage =
+        derive_definition_usage(module, &semantic, &owners, &mut session, order)?;
+    let (capture_contracts, recursive_current) =
+        derive_capture_and_recursive_authority(module, &relations, &mut session)?;
+    let ordinary_rule = OrdinaryGeneratedCallableRuleV1::frozen();
+    let _ = ordinary_rule.identity(&mut session)?;
+    let payload = canonical_shadow_payload(
+        &semantic,
+        &owners,
+        &relations,
+        &definition_usage,
+        &capture_contracts,
+        &recursive_current,
+    )?;
+    let root = StableShadowAuthorityIdentityV1::mint(&mut session, payload)?;
+    let readiness = session.counters;
+    Ok(ShadowCallableUsageAuthorityV1 {
+        semantic,
+        owners,
+        relations,
+        definition_usage,
+        capture_contracts,
+        recursive_current,
+        ordinary_rule,
+        root,
+        readiness,
+    })
+}
+fn derive_shadow(
+    module: &MonoCatModule,
+    sources: &SourceOwnerAuthoritySetV1,
+) -> Result<ShadowCallableUsageAuthorityV1, I1Error> {
+    derive_shadow_with_order(
+        module,
+        sources,
+        I1Limits::default(),
+        TraversalOrder::Forward,
+    )
+}
+fn independently_reconstruct(
+    module: &MonoCatModule,
+    sources: &SourceOwnerAuthoritySetV1,
+    stored: &ShadowCallableUsageAuthorityV1,
+) -> Result<(), I1Error> {
+    let reconstructed = derive_shadow_with_order(
+        module,
+        sources,
+        I1Limits::default(),
+        TraversalOrder::Reverse,
+    )?;
+    let stored_payload = canonical_shadow_payload(
+        &stored.semantic,
+        &stored.owners,
+        &stored.relations,
+        &stored.definition_usage,
+        &stored.capture_contracts,
+        &stored.recursive_current,
+    )?;
+    let reconstructed_payload = canonical_shadow_payload(
+        &reconstructed.semantic,
+        &reconstructed.owners,
+        &reconstructed.relations,
+        &reconstructed.definition_usage,
+        &reconstructed.capture_contracts,
+        &reconstructed.recursive_current,
+    )?;
+    if stored_payload != reconstructed_payload
+        || stored.root.canonical_bytes() != reconstructed.root.canonical_bytes()
+    {
+        return Err(I1Error::ReconstructionMismatch);
+    }
+    stored.root.validate()
+}
+
+#[cfg(test)]
+pub(super) fn validate_materialized_shadow_non_authority(
+    program: &CallableMaterializedMonoCatProgram,
+) -> Result<(), String> {
+    let module = program.module();
+    let topology = program.callable_topology();
+    let before_bytes = topology.canonical_bytes().to_vec();
+    let before_fingerprint = topology.fingerprint();
+    let mut ordinals = BTreeMap::new();
+    for (ordinal, (definition, _)) in module
+        .definitions
+        .iter()
+        .filter(|(_, data)| data.kind != DefinitionKind::Closure)
+        .enumerate()
+    {
+        ordinals.insert(
+            definition,
+            u32::try_from(ordinal + 1).map_err(|_| "fixture source ordinal overflow")?,
+        );
+    }
+    let sources =
+        SourceOwnerAuthoritySetV1::fixture(module, &ordinals).map_err(|error| error.to_string())?;
+    let shadow = derive_shadow(module, &sources).map_err(|error| error.to_string())?;
+    independently_reconstruct(module, &sources, &shadow).map_err(|error| error.to_string())?;
+    let after = program.callable_topology();
+    if before_bytes != after.canonical_bytes() || before_fingerprint != after.fingerprint() {
+        return Err("private V5 shadow derivation changed production V4 authority".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+    use crate::pcg::callable_signature::{OwnershipConvention, SemanticMorphismSignature};
+    use crate::pcg::ids::BoundId;
+    use crate::pcg::module::MonoCatDefinition;
+    use cranelift_entity::EntityRef;
+    use smallvec::smallvec;
+
+    fn add_definition(
+        module: &mut MonoCatModule,
+        name: &str,
+        kind: DefinitionKind,
+        user_parameter_count: u16,
+        root: MonoCatId,
+    ) -> DefId {
+        module.definitions.push(MonoCatDefinition {
+            name: name.into(),
+            kind,
+            user_parameter_count,
+            root,
+            signature: None,
+            provenance: SourceAnchor::Synthetic,
+        })
+    }
+    fn publish_v4(module: &mut MonoCatModule) {
+        module.callable_topology = Some(build_topology(module).unwrap());
+    }
+    fn sources(module: &MonoCatModule, pairs: &[(DefId, u32)]) -> SourceOwnerAuthoritySetV1 {
+        SourceOwnerAuthoritySetV1::fixture(module, &pairs.iter().copied().collect()).unwrap()
+    }
+
+    fn shared_protocol_fixture(reverse: bool) -> (MonoCatModule, DefId, DefId) {
+        let mut graph = MonoCatGraph::new();
+        let first_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let second_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let mut module = MonoCatModule::new(graph);
+        let (first, second) = if reverse {
+            let second = add_definition(
+                &mut module,
+                "second display",
+                DefinitionKind::Function,
+                1,
+                second_root,
+            );
+            let first = add_definition(
+                &mut module,
+                "first display",
+                DefinitionKind::Function,
+                1,
+                first_root,
+            );
+            (first, second)
+        } else {
+            let first = add_definition(
+                &mut module,
+                "first display",
+                DefinitionKind::Function,
+                1,
+                first_root,
+            );
+            let second = add_definition(
+                &mut module,
+                "second display",
+                DefinitionKind::Function,
+                1,
+                second_root,
+            );
+            (first, second)
+        };
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Borrowed,
+            result_ownership: OwnershipConvention::Borrowed,
+            effects: module.callable_signatures.pure_effects,
+        });
+        for definition in [first, second] {
+            module.callable_signatures.by_definition[definition] = Some(protocol);
+            module.callable_signatures.outputs_by_definition[definition] = Some(i64_object);
+        }
+        publish_v4(&mut module);
+        (module, first, second)
+    }
+
+    fn curry_fixture(recursive: bool, capture_count: usize) -> (MonoCatModule, DefId) {
+        let mut graph = MonoCatGraph::new();
+        let helper_root = if recursive {
+            graph.add_node(MonoCatNode::CatCurrentClosure, SourceAnchor::Synthetic)
+        } else {
+            graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic)
+        };
+        let binders = (0..capture_count)
+            .map(BoundId::new)
+            .collect::<smallvec::SmallVec<[BoundId; 4]>>();
+        let site = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(1),
+                captures: binders.clone(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let owner = add_definition(&mut module, "owner", DefinitionKind::Function, 1, site);
+        let helper = add_definition(
+            &mut module,
+            "helper",
+            DefinitionKind::Closure,
+            1,
+            helper_root,
+        );
+        assert_eq!(helper, DefId::new(1));
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let environment = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![i64_object]));
+        let helper_domain = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![environment, i64_object]));
+        let helper_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: helper_domain,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(helper_protocol));
+        let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: callable_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.by_definition[helper] = Some(helper_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(callable_object);
+        module.callable_signatures.outputs_by_definition[helper] = Some(i64_object);
+        module.node_semantic_signatures[site] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: callable_object,
+        });
+        for (ordinal, binder) in binders.iter().copied().enumerate() {
+            module.capture_source_authorities.insert(
+                (site, binder),
+                CaptureSourceAuthority::LocalLexicalBinder {
+                    lexical_ordinal: u32::try_from(ordinal).unwrap(),
+                },
+            );
+        }
+        module.recursive_callable_sites[site] = recursive;
+        publish_v4(&mut module);
+        (module, owner)
+    }
+
+    #[test]
+    fn interned_local_protocol_keeps_distinct_declaration_relations() {
+        let (module, first, second) = shared_protocol_fixture(false);
+        let sources = sources(&module, &[(first, 10), (second, 20)]);
+        let shadow = derive_shadow(&module, &sources).unwrap();
+        let local = module.callable_signatures.by_definition[first].unwrap();
+        let matching = shadow
+            .relations
+            .references
+            .iter()
+            .filter(|reference| reference.local == local)
+            .collect::<Vec<_>>();
+        assert_eq!(matching.len(), 2);
+        assert_eq!(matching[0].semantic, matching[1].semantic);
+        assert_ne!(matching[0].declaration, matching[1].declaration);
+        independently_reconstruct(&module, &sources, &shadow).unwrap();
+    }
+
+    #[test]
+    fn owner_and_declaration_authority_ignore_arena_display_and_provenance() {
+        let (first_module, first_a, first_b) = shared_protocol_fixture(false);
+        let (mut second_module, second_a, second_b) = shared_protocol_fixture(true);
+        second_module.definitions[second_a].name = "renamed".into();
+        second_module.definitions[second_a].provenance = SourceAnchor::Unknown;
+        let first = derive_shadow(
+            &first_module,
+            &sources(&first_module, &[(first_a, 1), (first_b, 2)]),
+        )
+        .unwrap();
+        let second = derive_shadow(
+            &second_module,
+            &sources(&second_module, &[(second_a, 1), (second_b, 2)]),
+        )
+        .unwrap();
+        assert_eq!(first.root.canonical_bytes(), second.root.canonical_bytes());
+    }
+
+    #[test]
+    fn semantic_protocol_excludes_legacy_ownership_and_declaration_selection() {
+        let (first, first_a, first_b) = shared_protocol_fixture(false);
+        let mut second = first.clone();
+        let local = second.callable_signatures.by_definition[first_a].unwrap();
+        let semantic = match second.callable_signatures.entries.get_mut(local).unwrap() {
+            crate::pcg::callable_signature::CallableSignatureState::Declared { semantic }
+            | crate::pcg::callable_signature::CallableSignatureState::Resolved {
+                semantic, ..
+            } => semantic,
+            _ => unreachable!(),
+        };
+        semantic.parameter_ownership = OwnershipConvention::Consumed;
+        semantic.result_ownership = OwnershipConvention::Produced;
+        let source_authority = sources(&first, &[(first_a, 1), (first_b, 2)]);
+        let first_shadow = derive_shadow(&first, &source_authority).unwrap();
+        let second_shadow = derive_shadow(&second, &source_authority).unwrap();
+        assert_eq!(
+            first_shadow.semantic.protocols[&local],
+            second_shadow.semantic.protocols[&local]
+        );
+        assert_ne!(
+            first_shadow.relations.references[0].declaration,
+            first_shadow.relations.references[1].declaration
+        );
+    }
+
+    #[test]
+    fn missing_source_authority_and_recursive_semantic_shapes_fail_closed() {
+        let (module, first, _) = shared_protocol_fixture(false);
+        assert_eq!(
+            derive_shadow(
+                &module,
+                &SourceOwnerAuthoritySetV1 {
+                    by_definition: BTreeMap::new()
+                }
+            ),
+            Err(I1Error::MissingSourceOwnerAuthority(first))
+        );
+
+        let mut graph = MonoCatGraph::new();
+        let root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let mut cyclic = MonoCatModule::new(graph);
+        let definition = add_definition(&mut cyclic, "cycle", DefinitionKind::Function, 1, root);
+        let protocol = cyclic.callable_signatures.reserve_anonymous();
+        let callable = cyclic
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(protocol));
+        let unit = cyclic
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Unit);
+        cyclic
+            .callable_signatures
+            .declare_reserved(
+                protocol,
+                CallableEntrySignature {
+                    domain: callable,
+                    codomain: unit,
+                    parameter_ownership: OwnershipConvention::Consumed,
+                    result_ownership: OwnershipConvention::Trivial,
+                    effects: cyclic.callable_signatures.pure_effects,
+                },
+            )
+            .unwrap();
+        cyclic.callable_signatures.by_definition[definition] = Some(protocol);
+        cyclic.callable_signatures.outputs_by_definition[definition] = Some(unit);
+        publish_v4(&mut cyclic);
+        assert_eq!(
+            derive_shadow(&cyclic, &sources(&cyclic, &[(definition, 1)])),
+            Err(I1Error::RecursiveSemanticObject)
+        );
+    }
+
+    fn semantic_renumber_fixture(noise: bool) -> (MonoCatModule, DefId) {
+        let mut graph = MonoCatGraph::new();
+        let root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let mut module = MonoCatModule::new(graph);
+        let definition = add_definition(&mut module, "renumber", DefinitionKind::Function, 1, root);
+        if noise {
+            module
+                .callable_signatures
+                .objects
+                .push(SemanticObject::Bool);
+        }
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[definition] = Some(protocol);
+        module.callable_signatures.outputs_by_definition[definition] = Some(i64_object);
+        publish_v4(&mut module);
+        (module, definition)
+    }
+
+    #[test]
+    fn semantic_object_and_protocol_bytes_ignore_local_arena_renumbering() {
+        let (first, first_definition) = semantic_renumber_fixture(false);
+        let (second, second_definition) = semantic_renumber_fixture(true);
+        let first_shadow =
+            derive_shadow(&first, &sources(&first, &[(first_definition, 1)])).unwrap();
+        let second_shadow =
+            derive_shadow(&second, &sources(&second, &[(second_definition, 1)])).unwrap();
+        let first_protocol = first.callable_signatures.by_definition[first_definition].unwrap();
+        let second_protocol = second.callable_signatures.by_definition[second_definition].unwrap();
+        let first_domain = first
+            .callable_signatures
+            .semantic(first_protocol)
+            .unwrap()
+            .domain;
+        let second_domain = second
+            .callable_signatures
+            .semantic(second_protocol)
+            .unwrap()
+            .domain;
+        assert_ne!(first_domain.as_u32(), second_domain.as_u32());
+        assert_eq!(
+            first_shadow.semantic.protocols[&first_protocol].canonical_bytes(),
+            second_shadow.semantic.protocols[&second_protocol].canonical_bytes()
+        );
+    }
+
+    #[test]
+    fn generated_owner_chain_is_grounded_without_v4_protocol_authority() {
+        let mut graph = MonoCatGraph::new();
+        let leaf_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let inner_site = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(2),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let outer_site = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(1),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let owner = add_definition(
+            &mut module,
+            "owner",
+            DefinitionKind::Function,
+            1,
+            outer_site,
+        );
+        let inner = add_definition(&mut module, "inner", DefinitionKind::Closure, 1, inner_site);
+        let leaf = add_definition(&mut module, "leaf", DefinitionKind::Closure, 1, leaf_root);
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let environment = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Unit);
+        let closure_domain = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![environment, i64_object]));
+        let leaf_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: closure_domain,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let leaf_callable = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(leaf_protocol));
+        let inner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: closure_domain,
+            codomain: leaf_callable,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let inner_callable = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(inner_protocol));
+        let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: inner_callable,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        for (definition, protocol, output) in [
+            (owner, owner_protocol, inner_callable),
+            (inner, inner_protocol, leaf_callable),
+            (leaf, leaf_protocol, i64_object),
+        ] {
+            module.callable_signatures.by_definition[definition] = Some(protocol);
+            module.callable_signatures.outputs_by_definition[definition] = Some(output);
+        }
+        module.node_semantic_signatures[outer_site] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: inner_callable,
+        });
+        module.node_semantic_signatures[inner_site] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: leaf_callable,
+        });
+        publish_v4(&mut module);
+        let shadow = derive_shadow(&module, &sources(&module, &[(owner, 1)])).unwrap();
+        assert_eq!(shadow.owners.len(), 3);
+        let leaf_owner = shadow.owners[&leaf].canonical_bytes();
+        let v4_protocol = module
+            .callable_topology
+            .as_ref()
+            .unwrap()
+            .canonical_protocol_identity(leaf_protocol)
+            .unwrap()
+            .canonical_bytes();
+        assert!(
+            !leaf_owner
+                .windows(v4_protocol.len())
+                .any(|window| window == v4_protocol)
+        );
+    }
+
+    #[test]
+    fn ungrounded_generated_owner_cycle_rejects_without_recursion() {
+        let mut graph = MonoCatGraph::new();
+        let first_site = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(1),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let second_site = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let first = add_definition(&mut module, "first", DefinitionKind::Closure, 0, first_site);
+        let second = add_definition(
+            &mut module,
+            "second",
+            DefinitionKind::Closure,
+            0,
+            second_site,
+        );
+        let unit = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Unit);
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: unit,
+            codomain: unit,
+            parameter_ownership: OwnershipConvention::Trivial,
+            result_ownership: OwnershipConvention::Trivial,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let mut requirements = SecondaryMap::new();
+        requirements[protocol] = Some(CallableProtocolRequirement {
+            invocation_multiplicity: InvocationMultiplicity::Multiple,
+            environment_consumption: EnvironmentConsumption::Borrowed,
+            capture_mode_requirements: Box::new([]),
+            capture_lifetime_class: CaptureLifetimeClass::NoCaptures,
+            escape_policy: CallableEscapePolicy::MayEscape,
+            required_duplicable: false,
+            required_discardable: false,
+        });
+        let mut constructions = PrimaryMap::new();
+        constructions.push(CallableConstruction {
+            owner_definition: first,
+            value_node: first_site,
+            helper_definition: second,
+            protocol,
+            kind: CallableConstructionKind::Curry,
+            ordered_logical_captures: Box::new([]),
+        });
+        constructions.push(CallableConstruction {
+            owner_definition: second,
+            value_node: second_site,
+            helper_definition: first,
+            protocol,
+            kind: CallableConstructionKind::Curry,
+            ordered_logical_captures: Box::new([]),
+        });
+        let mut construction_by_site = BTreeMap::new();
+        construction_by_site.insert((first, first_site), CallableConstructionId::new(0));
+        construction_by_site.insert((second, second_site), CallableConstructionId::new(1));
+        let occurrences = [
+            (
+                (first, first_site),
+                vec![Box::<[u16]>::from([])].into_boxed_slice(),
+            ),
+            (
+                (second, second_site),
+                vec![Box::<[u16]>::from([])].into_boxed_slice(),
+            ),
+        ]
+        .into_iter()
+        .collect();
+        let topology = CallableTopology::new(
+            requirements,
+            constructions,
+            PrimaryMap::new(),
+            PrimaryMap::new(),
+            Box::new([]),
+            Box::new([]),
+            PrimaryMap::new(),
+            SecondaryMap::new(),
+            construction_by_site,
+            BTreeMap::new(),
+            BTreeMap::new(),
+            StructuralOccurrenceIndex::new(occurrences),
+            SecondaryMap::new(),
+            SecondaryMap::new(),
+            Box::new([]),
+            CallableTopologyFingerprint([0; 4]),
+        );
+        let mut session = I1Session::new(I1Limits::default());
+        assert_eq!(
+            derive_owner_identities(
+                &module,
+                &topology,
+                &SourceOwnerAuthoritySetV1 {
+                    by_definition: BTreeMap::new()
+                },
+                &mut session,
+                TraversalOrder::Forward
+            ),
+            Err(I1Error::GeneratedOwnerCycle)
+        );
+    }
+
+    enum ParameterShape {
+        Unit,
+        I64,
+        Product,
+    }
+    fn application_fixture(count: u16, shape: ParameterShape) -> (MonoCatModule, DefId) {
+        let mut graph = MonoCatGraph::new();
+        let root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let mut module = MonoCatModule::new(graph);
+        let definition = add_definition(
+            &mut module,
+            "application",
+            DefinitionKind::Function,
+            count,
+            root,
+        );
+        let unit = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Unit);
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let parameter = match shape {
+            ParameterShape::Unit => unit,
+            ParameterShape::I64 => i64_object,
+            ParameterShape::Product => module
+                .callable_signatures
+                .objects
+                .push(SemanticObject::Product(smallvec![i64_object, i64_object])),
+        };
+        let domain = match count {
+            0 => unit,
+            1 => parameter,
+            2 => module
+                .callable_signatures
+                .objects
+                .push(SemanticObject::Product(smallvec![parameter, parameter])),
+            _ => unreachable!(),
+        };
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain,
+            codomain: unit,
+            parameter_ownership: OwnershipConvention::Trivial,
+            result_ownership: OwnershipConvention::Trivial,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[definition] = Some(protocol);
+        module.callable_signatures.outputs_by_definition[definition] = Some(unit);
+        publish_v4(&mut module);
+        (module, definition)
+    }
+
+    #[test]
+    fn application_convention_preserves_source_parameter_boundaries() {
+        let cases = [
+            (0, ParameterShape::Unit),
+            (1, ParameterShape::Unit),
+            (1, ParameterShape::Product),
+            (2, ParameterShape::I64),
+        ];
+        let profiles = cases
+            .into_iter()
+            .map(|(count, shape)| {
+                let (module, definition) = application_fixture(count, shape);
+                let shadow = derive_shadow(&module, &sources(&module, &[(definition, 1)])).unwrap();
+                shadow.definition_usage[0].parameter_profile.clone()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(profiles[0].logical_parameters.len(), 0);
+        assert_eq!(profiles[1].logical_parameters.len(), 1);
+        assert_eq!(profiles[2].logical_parameters.len(), 1);
+        assert_eq!(profiles[3].logical_parameters.len(), 2);
+        assert_ne!(profiles[0].identity, profiles[1].identity);
+        assert_ne!(profiles[2].identity, profiles[3].identity);
+    }
+
+    #[test]
+    fn recursive_zero_capture_curry_has_exact_lifetime_authority() {
+        let (recursive, recursive_owner) = curry_fixture(true, 0);
+        let (ordinary, ordinary_owner) = curry_fixture(false, 0);
+        let recursive_shadow =
+            derive_shadow(&recursive, &sources(&recursive, &[(recursive_owner, 1)])).unwrap();
+        let ordinary_shadow =
+            derive_shadow(&ordinary, &sources(&ordinary, &[(ordinary_owner, 1)])).unwrap();
+        assert_eq!(recursive_shadow.recursive_current.len(), 1);
+        assert_eq!(ordinary_shadow.recursive_current.len(), 0);
+        assert_eq!(
+            recursive_shadow.capture_contracts[0].lifetime,
+            SemanticCaptureLifetimeV1::CapturedEnvironment
+        );
+        assert_eq!(
+            ordinary_shadow.capture_contracts[0].lifetime,
+            SemanticCaptureLifetimeV1::NoCaptures
+        );
+        assert_ne!(
+            recursive_shadow.capture_contracts[0].identity,
+            ordinary_shadow.capture_contracts[0].identity
+        );
+    }
+
+    #[test]
+    fn capture_contract_binds_construction_but_not_semantic_protocol() {
+        let (module, owner) = curry_fixture(false, 2);
+        let shadow = derive_shadow(&module, &sources(&module, &[(owner, 1)])).unwrap();
+        let contract = &shadow.capture_contracts[0];
+        assert_eq!(contract.ordered_logical_capture_paths.len(), 2);
+        assert!(
+            contract
+                .ordered_capture_modes
+                .iter()
+                .all(|mode| *mode == CaptureModeRequirement::ByValue)
+        );
+        let semantic = &shadow.relations.constructions[0].protocol_ref.semantic;
+        assert!(
+            !semantic
+                .canonical_bytes()
+                .windows(18)
+                .any(|window| window == b"CurryCaptureByVal")
+        );
+    }
+
+    #[test]
+    fn full_bytes_close_digest_collisions_and_tamper() {
+        for domain in [
+            StableSemanticObjectIdentityV1::DOMAIN,
+            CallableSemanticProtocolIdentity::DOMAIN,
+            StableCallableOwnerDefinitionIdentityV5::DOMAIN,
+            StableCallableProtocolDeclarationIdentity::DOMAIN,
+            StableCallableConstructionIdentityV5::DOMAIN,
+            StableSourceApplicationConventionIdentity::DOMAIN,
+            StableSemanticParameterUsageProfileIdentityV1::DOMAIN,
+            StableCallableRequirementProducerIdentity::DOMAIN,
+            StableConstructionCaptureContractIdentityV1::DOMAIN,
+            StableRecursiveCurrentRequirementIdentityV1::DOMAIN,
+            StableSemanticResultUsageModeIdentityV1::DOMAIN,
+            StableShadowAuthorityIdentityV1::DOMAIN,
+        ] {
+            let mut session = I1Session::new(I1Limits::default());
+            session.force_digest = Some(StableDigestV1([7; 4]));
+            let _ = session.mint(domain, vec![1]).unwrap();
+            assert_eq!(
+                session.mint(domain, vec![2]),
+                Err(I1Error::StableDigestCollision)
+            );
+        }
+        let mut session = I1Session::new(I1Limits::default());
+        let mut identity = StableSemanticObjectIdentityV1::mint(&mut session, vec![1]).unwrap();
+        identity.0.corrupt_first_byte_for_test();
+        assert_eq!(identity.validate(), Err(I1Error::CorruptStoredIdentity));
+    }
+
+    #[test]
+    fn limits_accept_exact_reject_one_over_and_check_aggregate_overflow() {
+        let mut limits = I1Limits::default();
+        limits.protocol_references = 2;
+        limits.aggregate_work = 2;
+        let mut session = I1Session::new(limits);
+        session.charge(ResourceKind::ProtocolReference, 2).unwrap();
+        assert_eq!(session.counters.protocol_references, 2);
+        assert!(matches!(
+            session.charge(ResourceKind::ProtocolReference, 1),
+            Err(I1Error::ResourceLimitExceeded { .. })
+        ));
+        let mut session = I1Session::new(I1Limits::default());
+        session.counters.aggregate_work = usize::MAX;
+        assert_eq!(
+            session.charge(ResourceKind::ProtocolReference, 1),
+            Err(I1Error::ResourceCounterOverflow("aggregate handoff work"))
+        );
+    }
+
+    #[test]
+    fn bounded_stack_success_and_late_reconstruction_failure() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let (module, first, second) = shared_protocol_fixture(false);
+                let sources = sources(&module, &[(first, 1), (second, 2)]);
+                let mut shadow = derive_shadow(&module, &sources).unwrap();
+                independently_reconstruct(&module, &sources, &shadow).unwrap();
+                shadow.root.0.corrupt_first_byte_for_test();
+                assert_eq!(
+                    independently_reconstruct(&module, &sources, &shadow),
+                    Err(I1Error::ReconstructionMismatch)
+                );
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn shadow_derivation_preserves_v4_and_has_no_pipeline_or_effectaudit_caller() {
+        let (module, first, second) = shared_protocol_fixture(false);
+        let sources = sources(&module, &[(first, 1), (second, 2)]);
+        let before = module.callable_topology.as_ref().unwrap();
+        let bytes = before.canonical_bytes().to_vec();
+        let fingerprint = before.fingerprint();
+        let definitions = [first, second]
+            .into_iter()
+            .map(|definition| {
+                before
+                    .canonical_definition_identity(definition)
+                    .unwrap()
+                    .canonical_bytes()
+                    .to_vec()
+            })
+            .collect::<Vec<_>>();
+        let protocols = before
+            .canonical_protocol_identities()
+            .map(|(_, identity)| identity.canonical_bytes().to_vec())
+            .collect::<Vec<_>>();
+        let shadow = derive_shadow(&module, &sources).unwrap();
+        independently_reconstruct(&module, &sources, &shadow).unwrap();
+        let after = module.callable_topology.as_ref().unwrap();
+        assert_eq!(bytes, after.canonical_bytes());
+        assert_eq!(fingerprint, after.fingerprint());
+        assert_eq!(
+            definitions,
+            [first, second]
+                .into_iter()
+                .map(|definition| after
+                    .canonical_definition_identity(definition)
+                    .unwrap()
+                    .canonical_bytes()
+                    .to_vec())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            protocols,
+            after
+                .canonical_protocol_identities()
+                .map(|(_, identity)| identity.canonical_bytes().to_vec())
+                .collect::<Vec<_>>()
+        );
+        assert!(!include_str!("../pipeline.rs").contains("derive_shadow"));
+        assert!(!include_str!("../effect_audit.rs").contains("derive_shadow"));
+        let parent = include_str!("../callable_materialization.rs");
+        assert!(parent.contains("mod usage_linearity_handoff_v5;"));
+        assert!(!parent.contains("pub mod usage_linearity_handoff_v5;"));
+    }
+}
