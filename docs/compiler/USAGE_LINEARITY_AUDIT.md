@@ -1,6 +1,7 @@
 # UsageLinearityAudit: Source Reconciliation and Implementation Contract
 
-Status: frozen Wave 1 contract checkpoint; no Rust implementation is claimed.
+Status: proposed implementation-grade Wave 1 contract under adversarial
+re-review after bounded UL-C1 corrections; no Rust implementation is claimed.
 
 Authority order:
 
@@ -61,6 +62,13 @@ Current source already provides:
 
 These are inputs, not UsageLinearity conclusions.
 
+The current `OwnershipConvention::{Trivial,Borrowed,Consumed,Produced}` attached
+to `CallableEntrySignature` is classified here as a target-independent semantic
+call convention because it is constructed and canonicalized before
+representation selection. UsageLinearity may consume that enum. It must not
+substitute later LIR/ABI `ParameterOwnership`, `ResultOwnership`,
+`BorrowedFrom`, physical `BorrowRoot`, or cleanup authority.
+
 ### 2.2 Concrete CM -> UL interface gap
 
 Rust contains `CallableProtocolRequirement`; it does not contain the target's
@@ -97,6 +105,13 @@ interface checkpoint must freeze:
 - how closed candidate sets compute their conservative protocol meet;
 - which facts are pre-UL protocol requirements and which are post-UL audited
   capture-derived results.
+
+If that checkpoint changes canonical callable-topology or protocol-requirement
+bytes, it does not mutate any frozen EffectAudited artifact. It must rebuild and
+revalidate affected CallableMaterialization authority, reconstruct downstream
+EffectAudit over the amended predecessor, compare semantic results where
+equivalence is expected, and mint a fresh EffectAudited identity before UL-A.
+This is lineage regeneration, not an EffectAudit redesign.
 
 This is a concrete interface correction, not permission to redesign
 CallableMaterialization generally. Domain and codomain never substitute for
@@ -161,17 +176,35 @@ equation—not the number of loop iterations alone.
 
 ### 3.2 Finite structural derivation
 
+UL-A must introduce a sealed, versioned
+`BuiltinUsageCapabilityRegistryV1`. No such semantic registry exists in current
+Rust. Its first profile has exact canonical semantic rules:
+
+| Semantic object | Duplicable | Discardable | Rule identity |
+|---|---|---|---|
+| Unit | yes | yes | `loom.usage.builtin-v1.unit` |
+| I64 | yes | yes | `loom.usage.builtin-v1.i64` |
+| Bool | yes | yes | `loom.usage.builtin-v1.bool` |
+
+These entries are language authority, not conclusions drawn from trivial
+machine representation. The target core also names `Ordering`, but current
+`SemanticObject` does not contain it; UL-A must report missing enabled scalar
+authority rather than silently claim full target-scalar coverage.
+
 For the current finite nonrecursive semantic-object profile:
 
-- Unit, I64, and Bool use their registered semantic capability authority;
+- Unit, I64, and Bool consult `BuiltinUsageCapabilityRegistryV1`;
 - Product is duplicable/discardable iff every component is;
 - Sum is duplicable/discardable iff every possible alternative is;
 - Callable is an explicit boundary governed by its callable usage contract;
 - missing, contradictory, cyclic, or unknown authority fails closed.
 
-Empty products and zero-component structural forms use their semantic identity,
-not scalar leaf-count heuristics. Arena IDs, physical layouts, pointer widths,
-and representation fingerprints do not enter capability identity.
+An empty product is interpreted through current Unit authority where the
+semantic-object construction declares that equivalence. An empty coproduct or
+`Never` is not current executable `SemanticObject` authority and fails/defer
+unless a separately enabled profile supplies it. Neither case uses scalar
+leaf-count heuristics. Arena IDs, physical layouts, pointer widths, and
+representation fingerprints do not enter capability identity.
 
 Wave 1 freezes only the recursive capability equation interface:
 
@@ -200,16 +233,55 @@ UsageObligationIdentity
 
 `UsageOccurrenceCoordinate` is derived only from EA-4 behavior coordinates,
 owner-relative structural paths, canonical definition identity, and semantic
-action ordinal. It excludes source spelling, proof/evidence payload bytes,
+action role. It excludes source spelling, proof/evidence payload bytes,
 whole EA-3E records, machine IDs, allocation order, and physical plans.
+
+`SemanticValueOrigin` has a versioned, closed canonical grammar:
+
+```text
+DefinitionParameter(definition, parameter_ordinal)
+CallResult(call_occurrence, result_ordinal)
+StructuralResult(operation_occurrence, result_role)
+Capture(construction_occurrence, capture_ordinal)
+ConstructorComponent(constructor_occurrence, component_path)
+BranchJoinResult(join_occurrence, result_ordinal)
+IterateCapture(iterate_occurrence, capture_ordinal)
+IterateState(iterate_occurrence, state_ordinal)
+IterateResult(iterate_occurrence, result_ordinal)
+StaticDeclaration(stable_declaration_key)
+```
+
+Every nonstatic variant binds a behavior-only EA-4 coordinate plus typed
+owner-relative roles. A semantic action role is never allocated by traversal or
+emission order. The V1 role grammar includes at least:
+
+```text
+Fanout.Left
+Fanout.Right
+Call.Argument(i)
+Call.Entry
+Call.Result(i)
+Case.Arm(i)
+Constructor.Component(path)
+OptionMap.CallbackBinding
+OptionMap.CallbackInvocation
+VectorMap.CallbackBinding
+VectorMap.CallbackInvocation
+Iterate.Capture(i)
+Iterate.StateTransfer(i)
+Iterate.ExitResult(i)
+```
+
+Each role has an explicit domain tag and schema version.
 
 `UsageCapabilityEvidenceIdentity` binds the selected semantic model or finite
 structural derivation and complete canonical bytes. A digest match is an index
 hint; unequal canonical bytes fail closed.
 
 `UsageObligationIdentity` binds the value origin, capability evidence,
-behavior-only creation coordinate, and an owner-relative obligation ordinal.
-It does not recursively hash snapshot-local IDs.
+behavior-only creation coordinate, exact authorized-consumer policy bytes, and
+an owner-relative obligation ordinal. It does not recursively hash
+snapshot-local IDs.
 
 ### 4.2 Obligation record
 
@@ -222,20 +294,63 @@ pub struct UsageObligation {
     pub capability: UsageCapability,
     pub capability_evidence: UsageCapabilityEvidenceIdentity,
     pub creation: UsageOccurrenceCoordinate,
-    pub authorized_consumers: Box<[SemanticConsumerKind]>,
+    pub authorized_consumers: Box<[AuthorizedSemanticConsumer]>,
+}
+
+pub struct AuthorizedSemanticConsumer {
+    pub kind: SemanticConsumerKind,
+    pub occurrence: UsageOccurrenceCoordinate,
+    pub destination_or_protocol: Option<StableSemanticDestinationIdentity>,
+    pub transfer_relation: SemanticTransferRelationIdentity,
+    pub rule_schema: UsageRuleSchemaIdentity,
+}
+
+pub struct UsageStateRecord {
+    pub obligation: UsageObligationIdentity,
+    pub region_or_outcome: UsageRegionOrOutcomeIdentity,
     pub state: UsageObligationState,
+}
+
+pub struct UsageTransition {
+    pub event: UsageOccurrenceCoordinate,
+    pub source_region: UsageRegionOrOutcomeIdentity,
+    pub input_states: Box<[UsageStateRecordIdentity]>,
+    pub output_states: Box<[UsageStateRecordIdentity]>,
 }
 ```
 
-Obligation state is path-sensitive. It must distinguish live, transferred,
-consumed, promoted, duplicated-under-authority, discarded-under-authority, and
-terminally discharged states. A compiler-inserted sink is never a consumer.
+The obligation record is immutable authority and contains no path-result state.
+Path state is carried by region/outcome-scoped records and explicit
+transitions. It must distinguish live, transferred, consumed, promoted,
+duplicated-under-authority, discarded-under-authority, and terminally
+discharged states. Branches retain distinct records until an explicit canonical
+join. No mutable/path-result state enters `UsageObligationIdentity`.
+
+`UsageStateRecordIdentity` binds the obligation, exact region/outcome,
+predecessor-sensitive role, and state. `UsageTransitionIdentity` binds the
+typed semantic event plus canonically ordered input/output state identities.
+Neither identity uses worklist order or an arena-local record index.
+
+Authorization binds the exact consumer occurrence, destination/protocol where
+applicable, transfer relation, and rule schema. A generic `Call`, `Return`, or
+compiler-inserted sink is not sufficient consumer authority.
 
 All normal and recoverable reachable terminals must discharge relevant and
-linear obligations according to their contracts. EffectAudit's exact witnessed
-fatal, divergence, or proven-unreachable authority may remove a dynamic path;
-`Unknown` and `MayExecute` remain conservative. UsageLinearity never fabricates
-unreachability or uses nonreturning behavior as an implicit disposal operation.
+linear obligations according to their contracts. Terminal interpretation is
+exact:
+
+| Terminal authority | Usage meaning |
+|---|---|
+| `ProvenUnreachable` | no dynamic execution and no obligation on that edge |
+| `ProcessFatal` | executed terminal cut; not a consumer; no recoverable cleanup/discharge promise |
+| proven divergence or recurrence | not path elimination and not discharge; every finite transition/backedge remains valid |
+| normal return | ordinary exact discharge/transfer rules |
+| recoverable failure | ordinary exact failure-path discharge rules |
+| `Unknown` / `MayExecute` | conservative reachable analysis |
+
+UsageLinearity consumes only sealed EffectAudit terminal authority. It never
+fabricates unreachability, fatality, or divergence, and none of those labels is
+an implicit disposal operation for a relevant or linear value.
 
 ## 5. Borrow roots and promotion
 
@@ -256,6 +371,11 @@ Every semantic borrow records:
 - predecessor alternatives at joins;
 - promotion state.
 
+`SemanticBorrowRootId` is a stable domain-separated identity derived from the
+root's canonical `SemanticValueOrigin`, root-creation action role, semantic
+region, and complete canonical bytes. It is not an arena ID and is never made
+stable by hashing a process-local index.
+
 Nested projection extends the path and preserves the ultimate root. It never
 substitutes an unboxed intermediate field, tuple, sum payload, or vector element
 for the lifetime owner.
@@ -273,16 +393,19 @@ UsageLinearity may emit:
 PromotionRequirement {
     source_borrow;
     escape_site;
-    semantic_permission;
+    permission_evidence: PromotionPermissionEvidenceIdentity;
     required_result_capability;
 }
 ```
 
-This proves only that promotion is semantically permitted and required. After
-target signing, representation and ownership planning must independently prove
-that the selected representation realizes it. If no retain/copy/promotion
-mechanism is legal, physical planning fails. Existing RC support cannot be used
-to prove semantic permission.
+The evidence identity binds the exact semantic rule, source capability
+authority, escape rule, and canonical proof bytes. A cached Boolean conclusion
+may accompany it but cannot replace it. This record proves only that promotion
+is semantically permitted and required. After target signing, representation
+and ownership planning must independently prove that the selected
+representation realizes it. If no retain/copy/promotion mechanism is legal,
+physical planning fails. Existing RC support cannot be used to prove semantic
+permission.
 
 `SemanticBorrowRootId` and LIR `BorrowRoot` remain distinct domains. The latter
 may be derived from the former but never vice versa.
@@ -292,27 +415,109 @@ may be derived from the former but never vice versa.
 Each callable construction receives an audited result equivalent to:
 
 ```rust
+pub struct ProtocolCapabilityGuarantee {
+    pub guarantees_duplicable: bool,
+    pub guarantees_discardable: bool,
+}
+
 pub struct AuditedCallableUsageContract {
     pub protocol: CallableProtocolId,
-    pub invocation_cardinality: AuditedInvocationCardinality,
+    pub protocol_requirement_identity: StableProtocolUsageRequirementIdentity,
+    pub candidate_intrinsic_capability: UsageCapability,
+    pub protocol_exposed_capability: ProtocolCapabilityGuarantee,
+    pub invocation_multiplicity: InvocationMultiplicity,
     pub environment_consumption: EnvironmentConsumption,
     pub capture_capabilities: Box<[UsageCapability]>,
-    pub effective_capability: UsageCapability,
+    pub capture_modes: Box<[CaptureModeRequirement]>,
+    pub capture_lifetime_class: CaptureLifetimeClass,
     pub escape_policy: CallableEscapePolicy,
+    pub protocol_conformance: CallableProtocolConformanceIdentity,
     pub usage_identity: StableCallableUsageIdentity,
 }
 ```
 
-Capture-derived capability may only restrict the protocol contract. It may not
-make a value more permissive. Closed indirect candidate sets use the
-conservative meet of exact candidates. Open indirect sites require an explicit
-conservative protocol and runtime admission compatibility; missing open
-authority fails closed.
+The three relevant authorities are distinct:
+
+```text
+CandidateIntrinsicCapability
+    what the exact callable and its captures actually support
+
+ProtocolCapabilityGuarantee
+    what every client through the protocol may assume
+
+ProtocolExposedCapability
+    exactly the protocol guarantee, never a candidate-only strengthening
+```
+
+An audited candidate must satisfy every protocol guarantee. A candidate may be
+intrinsically more capable than the protocol, but a value exposed through that
+protocol may not advertise or rely on the stronger capability. Thus
+`guarantees_duplicable == false` means “not guaranteed to clients,” not
+“duplication is prohibited.” The current `required_*` fields must be renamed or
+given precisely these guarantee semantics by UL-CM-HANDOFF.
+
+V1 freezes field-specific satisfaction and closed-set combination:
+
+| Field | Candidate satisfies protocol when | Closed candidate guarantee |
+|---|---|---|
+| Duplicable | protocol false, or candidate intrinsic true | conjunction of candidate intrinsic values |
+| Discardable | protocol false, or candidate intrinsic true | conjunction of candidate intrinsic values |
+| InvocationMultiplicity | candidate maximum is at least protocol maximum under AtMostOnce < Multiple | AtMostOnce if any candidate is AtMostOnce; otherwise Multiple |
+| EnvironmentConsumption | exact equality in V1 | all equal, otherwise no common protocol |
+| CaptureLifetimeClass | exact equality in V1 | all equal, otherwise no common protocol |
+| CaptureModeRequirement list | same arity and exact elementwise equality in V1 | all equal, otherwise no common protocol |
+| CallableEscapePolicy | candidate permission is at least protocol permission under CallBound < MayEscape | CallBound if any candidate is CallBound; otherwise MayEscape |
+
+These are semantic orders. No Boolean rule is mechanically reused for another
+field. A future relaxation requires a separately evidenced adapter rule.
+Candidate ordering uses canonical definition identity.
+
+CM/UL-CM-HANDOFF owns protocol-level guarantees and
+invocation/environment/lifetime/escape requirements. UsageLinearity owns actual
+capture-derived intrinsic capability and the proof that the candidate satisfies
+those guarantees.
+
+Open indirect sites additionally require sealed authority equivalent to:
+
+```rust
+pub struct CallableProtocolAdmissionAuthority {
+    pub protocol: CallableProtocolId,
+    pub requirement: StableProtocolUsageRequirementIdentity,
+    pub admitted_callable: StableCallableConstructionIdentity,
+    pub audited_usage: StableCallableUsageIdentity,
+    pub satisfaction_proof: CallableProtocolConformanceIdentity,
+    pub producer: StableAdmissionProducerIdentity,
+    pub admission_site: UsageOccurrenceCoordinate,
+}
+```
+
+Current production has no general producer for this authority. Genuinely open
+runtime callable admission therefore fails closed in the first UL profile.
 
 Call arguments are validated as one atomic vector. One obligation cannot be
 consumed in one slot and borrowed or consumed again in another slot. Multiple
 results borrowed from the same source retain the same semantic root and region;
 the audit must not synthesize nonaliasing roots.
+
+Call entry is one semantic transaction:
+
+```text
+before preflight
+    caller-consumed obligations remain live
+
+preflight
+    validate all slots, roots, aliases, protocol requirements, and outcomes
+    publish no borrow and transfer no obligation
+
+atomic commit
+    transfer all consumed obligations together
+    publish all borrowed observations together
+    expose no partial call-entry state
+
+after commit
+    caller cannot reclaim transferred obligations
+    callee's exact contract governs discharge on normal and recoverable outcomes
+```
 
 Static roots outlive ordinary lexical regions but remain typed semantic
 authority. A static designation cannot be inferred from a raw address.
@@ -368,7 +573,7 @@ pub struct LoopBackedgeUsagePlan {
     pub next_obligations: Box<[UsageObligationIdentity]>,
     pub borrows: Box<[SemanticBorrowTransition]>,
     pub promotions: Box<[PromotionRequirement]>,
-    pub transfers: Box<[SemanticOwnershipTransfer]>,
+    pub transfers: Box<[UsageObligationTransfer]>,
     pub required_discharges: Box<[UsageObligationIdentity]>,
     pub plan_identity: StableLoopBackedgeUsagePlanIdentity,
 }
@@ -406,6 +611,33 @@ Required categories include:
 - phase error after evidence erasure: EvidenceOperation;
 - phase error as physical ownership operations: Drop and RcInc.
 
+The V1 registry freezes at least these high-risk rules:
+
+| Node | Required usage rule |
+|---|---|
+| Identity | transfer the exact input state to the output without duplication or discharge |
+| Compose | apply inner then outer as an ordered state transformation; the intermediate state is explicit |
+| Constant / Unit | ignoring an incoming obligation requires exact authorized discard authority |
+| Fanout | analyze left and right uses separately; two borrows are not automatically duplication; two consuming uses require Duplicable authority or separate obligations |
+| Fst / Snd | borrowing projection keeps the parent live; consuming projection transfers the selected component and requires authorized disposition of every abandoned sibling |
+| Inl / Inr | transfer only the active constructor content; create no obligation for the inactive alternative |
+| Case / Select / If | evaluate the selector according to EffectAudit order, retain branch-local states, and join every reachable predecessor canonically |
+| Primitive | consume the exact versioned primitive usage rule; missing primitive authority rejects |
+| Curry | apply each topology capture mode exactly: by-value capture transfers an obligation, borrowed capture creates a rooted observation |
+| Uncurry | preserve the underlying callable protocol and validate the changed application structure; invent no capability |
+| Eval / ApplyStatic | use the atomic call-entry transaction and exact callable/callee contract |
+| Fix / TailRec | enter the finite recursive usage equation; do not unfold runtime recursion |
+| CurrentClosure | refer to the current callable obligation under its recursive equation; invent no self-retain, self-copy, or static root |
+| Iterate | separate invariant captures from evolving state and require the complete backedge usage plan |
+| CaptureAccess | produce the exact rooted semantic projection and preserve the ultimate root |
+| Metadata | validate and traverse the target transparently; metadata cannot suppress or create a rule |
+| EvidenceOperation | reject as phase-inappropriate after evidence erasure |
+| Drop / RcInc | reject as downstream physical operations, never semantic proof |
+
+Every remaining structural node has its own named versioned rule-schema
+identity. No executable node inherits an implicit unrestricted, borrowed,
+consumed, or discardable default.
+
 Metadata may not hide a child. Drop/RcInc may exist in historical or physical
 fixtures, but they cannot enter the semantic audit as proof of discharge or
 duplication.
@@ -435,7 +667,23 @@ UL-C must bind:
 - all loop-backedge usage plans;
 - terminal discharge results;
 - resource-budget usage;
-- one domain-separated UsageAudited program identity.
+- one domain-separated `UsageAuditEvidenceManifestIdentity`;
+- one domain-separated `UsageAuditedProgramIdentity` binding the exact
+  EffectAudited behavior authority and exact usage evidence manifest.
+
+The evidence and program identities remain separate:
+
+```text
+same EffectAudited behavior
++ different valid usage evidence bytes
+    -> unchanged EffectAudit behavior identity
+    -> different UsageAuditEvidenceManifestIdentity
+    -> different UsageAuditedProgramIdentity
+```
+
+The usage manifest may reference the predecessor's stable EffectAudit identities
+but must not wholesale serialize EA-3E endpoint coordinates, EA-4 claim origins,
+or endpoint proof payloads into usage occurrence identity.
 
 Digest equality is insufficient when canonical bytes differ. Stable ordering
 uses semantic domain, behavior coordinate, owner-relative path, and ordinal—
@@ -444,11 +692,56 @@ never arena ID or hash-map iteration.
 All failure paths destroy the owning session without changing the previously
 published compilation result. No partial usage authority can escape.
 
-## 11. Required structured rejections
+## 11. Exact resource and lifecycle bounds
+
+Every counter uses checked arithmetic and fails before exceeding its exact
+limit. The same limits apply during construction and independent
+reconstruction unless a smaller checkpoint-specific bound is stated.
+
+| Resource | V1 maximum |
+|---|---:|
+| capability records | 1,048,576 |
+| capability canonical bytes | 67,108,864 |
+| usage occurrences | 4,194,304 |
+| obligations | 4,194,304 |
+| path-state records | 16,777,216 |
+| usage transitions | 16,777,216 |
+| semantic borrow roots | 4,194,304 |
+| total Phi alternatives | 16,777,216 |
+| total projection-path bytes | 67,108,864 |
+| promotion requirements | 4,194,304 |
+| callable usage records | 1,048,576 |
+| call-argument validation work | 16,777,216 |
+| branch/join work | 16,777,216 |
+| recursive equation vertices | 1,048,576 |
+| recursive equation edges | 8,388,608 |
+| recursive equation work | 67,108,864 |
+| loop plans | 1,048,576 |
+| loop transfers | 16,777,216 |
+| total canonical bytes | 268,435,456 |
+| independent reconstruction work | 67,108,864 |
+| aggregate UL work | 268,435,456 |
+
+UL-CM-HANDOFF, UL-A, UL-B, and UL-C each define named resource counters and
+failure stages for the resources they own. Aggregate accounting is
+nonduplicating: one charged operation contributes once to the whole-UL total
+even when a stage-local counter also classifies it.
+
+Tests cover zero, one-below, exact limit, and one-over for every dimension;
+checked aggregate overflow; injected failure before and after every publication
+boundary; and unchanged predecessor authority after failure. Owning sessions,
+partially built equations, Phi trees, obligation/state graphs, and canonical
+buffers use iterative or otherwise bounded-stack destruction. Each checkpoint
+includes a 512 KiB-success fixture and a late-failure fixture of the same scale
+to prove bounded-stack cleanup and atomic nonpublication.
+
+## 12. Required structured rejections
 
 At minimum reject:
 
 - unknown or contradictory capability evidence;
+- missing enabled builtin scalar capability authority;
+- unsupported empty coproduct/Never authority;
 - duplicate affine/linear consumption;
 - abandoned relevant/linear obligation;
 - unauthorized semantic duplicate or discard;
@@ -459,11 +752,16 @@ At minimum reject:
 - wrong or truncated semantic projection path;
 - differing-root join without Phi, promotion, scoping, or rejection;
 - promotion required but semantically forbidden;
-- capture capability more permissive than protocol;
+- protocol guarantee not satisfied by candidate intrinsic capability;
+- heterogeneous closed candidates without the V1 field-specific common
+  protocol;
+- capture lifetime or capture-mode mismatch;
 - incomplete closed candidate set or unadmitted open candidate;
 - dynamic dictionary lifecycle reachability without its contract;
 - incomplete branch or recoverable-failure obligation state;
+- path state stored in immutable obligation identity;
 - fake terminal sink or fabricated unreachability;
+- fatality or divergence used as semantic discharge;
 - partial arm-entry ownership transfer;
 - incomplete, nonparallel, or identity-unstable loop transfer;
 - recursive equation outside the frozen guarded/monotone interface;
@@ -472,7 +770,7 @@ At minimum reject:
 - resource-budget overflow;
 - digest collision with unequal canonical bytes.
 
-## 12. Crucibles and exit gates
+## 13. Crucibles and exit gates
 
 Positive crucibles cover:
 
@@ -490,7 +788,7 @@ Positive crucibles cover:
 - static-root borrows;
 - stable identity under arena/allocation-order changes.
 
-Negative crucibles cover every rejection in section 11 plus tampering with
+Negative crucibles cover every rejection in section 12 plus tampering with
 capability, direct dependency, obligation transition, borrow-root, loop-plan,
 terminal-discharge, and derived-index authority.
 
@@ -510,7 +808,7 @@ The implementation milestone exits only after UL-C publishes a sealed
 cutoff is replaced by the real consuming transition, later phases consume only
 that proof, and the full compiler matrix remains green.
 
-## 13. Explicit exclusions
+## 14. Explicit exclusions
 
 This contract does not implement or redesign:
 

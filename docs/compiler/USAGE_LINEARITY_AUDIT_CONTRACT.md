@@ -1,6 +1,7 @@
 # Usage and Linearity Audit Contract
 
-Status: Wave 1 implementation contract derived from Loom target v0.3.2 and roadmap v0.2.2.
+Status: proposed Wave 1 implementation contract under adversarial re-review
+after UL-C1; derived from Loom target v0.3.2 and roadmap v0.2.2.
 
 ## Boundary
 
@@ -24,14 +25,19 @@ solver is implemented.
 
 ## Obligations and operations
 
-Stable `UsageObligation` records identify value, capability, creation site,
-authorized consumers, and required discharge paths. Supported semantic actions
-are consume, borrow, promote, duplicate, and discard. A no-op sink is not a
-consumer. Physical RC traffic cannot create duplication/discard authority.
+Stable immutable `UsageObligation` records identify value, capability,
+creation site, exact authorized consumers, and required discharge paths.
+Region/outcome-scoped `UsageStateRecord` and `UsageTransition` records carry
+path-sensitive state; mutable path results do not enter obligation identity.
+Supported semantic actions are consume, borrow, promote, duplicate, and
+discard. A no-op sink is not a consumer. Physical RC traffic cannot create
+duplication/discard authority.
 
 Every normal and recoverable reachable terminal must satisfy its obligations.
-Relevant/linear bypass requires a sealed witnessed fatal/unreachable terminal;
-caller-constructible bare `Unreachable` is rejected.
+`ProvenUnreachable` has no dynamic obligation. Process-fatal execution is a
+terminal cut, not a consumer or recoverable-cleanup promise. Divergence is
+neither path elimination nor discharge; every finite transition remains valid.
+Caller-constructible bare `Unreachable` is rejected.
 
 ## Borrow provenance
 
@@ -62,11 +68,14 @@ is validated atomically: one semantic obligation cannot be both consumed and
 borrowed at the same call. Multiple borrowed results from the same source retain
 the same root and region.
 
-Capture capability may only restrict its protocol. Affine/linear captures make
-the value nonduplicable as required. Dictionary method escape is validated, but
-the dynamic dictionary reachability firewall remains in force: source-reachable
-allocation/publication/lifecycle fails closed until its full execution contract
-exists.
+The audited candidate must satisfy every protocol guarantee. Candidate-intrinsic
+capability may be stronger than the protocol guarantee, but values exposed
+through the protocol may advertise only the protocol guarantee. Protocol false
+means “not guaranteed,” not “prohibited.” Audited callable authority retains
+capture lifetime and exact capture-mode conformance. Dictionary method escape
+is validated, but the dynamic dictionary reachability firewall remains in
+force: source-reachable allocation/publication/lifecycle fails closed until its
+full execution contract exists.
 
 Tail iteration emits `LoopBackedgeUsagePlan` with current obligations,
 next-iteration obligations, borrows, promotions, transfers, and required

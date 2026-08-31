@@ -1,7 +1,9 @@
 # Adversarial Review Input: UsageLinearityAudit Contract
 
-Status: docs-only Wave 1 review package. No UsageLinearity Rust implementation
-or production backend transition is claimed.
+Status: UL-C1 docs-only re-review package. The two initial adversarial reviews
+returned `GO WITH BOUNDED CONTRACT CORRECTIONS`; those corrections are now
+incorporated. No UsageLinearity Rust implementation or production backend
+transition is claimed.
 
 ## Authority and scope
 
@@ -11,6 +13,7 @@ Review:
 - `docs/roadmaps/LOOM_LANGUAGE_COMPILER_DEVELOPMENT_ROADMAP_v0.2.2.md`;
 - `docs/compiler/USAGE_LINEARITY_AUDIT_CONTRACT.md`;
 - `docs/compiler/USAGE_LINEARITY_AUDIT.md`;
+- `docs/audits/USAGE_LINEARITY_CONTRACT_C1.md`;
 - current EA-4 publication and callable-topology source;
 - current physical ownership/LIR source only to verify the authority firewall.
 
@@ -35,6 +38,31 @@ Current source does not contain `UsageLinearityAudit`,
 It does contain substantial downstream physical ownership machinery. The
 review must reject any proposal that treats that machinery as upstream semantic
 authority.
+
+## UL-C1 corrections to verify
+
+Verify that the revised contract now:
+
+- distinguishes candidate-intrinsic capability, protocol guarantees, and
+  protocol-exposed capability;
+- defines V1 field-specific satisfaction and closed-set rules;
+- retains capture lifetime and capture-mode conformance;
+- uses an explicit builtin semantic capability registry rather than fictional
+  existing authority;
+- splits immutable obligation identity from path state and transitions;
+- distinguishes unreachable, fatal, divergence, normal, and recoverable
+  terminal semantics;
+- binds promotion and consumer authority to exact evidence/occurrences;
+- freezes atomic call entry and explicit high-risk local node rules;
+- defines canonical semantic origins, action roles, and borrow-root identity;
+- separates usage evidence-manifest and program identity;
+- freezes exact resource/lifecycle bounds;
+- requires downstream reconstruction rather than mutation after any canonical
+  CM handoff change.
+
+The requested re-review should identify only remaining contradictions or
+implementation blockers. It should not repeat an incorporated correction
+without citing the revised clause that remains inadequate.
 
 ## Concrete source reconciliation requiring review
 
