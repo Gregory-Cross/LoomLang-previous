@@ -1,7 +1,7 @@
 # Usage and Linearity Audit Contract
 
-Status: proposed Wave 1 implementation contract under adversarial re-review
-after UL-C1; derived from Loom target v0.3.2 and roadmap v0.2.2.
+Status: proposed Wave 1 implementation contract under final adversarial
+re-review after UL-C2; derived from Loom target v0.3.2 and roadmap v0.2.2.
 
 ## Boundary
 
@@ -60,27 +60,37 @@ map semantic roots to physical borrow roots; physical IDs never flow backward.
 
 ## Calls, captures, and loops
 
-Call validation consumes `CallableProtocolRequirement` and publishes an
+After UL-CM-HANDOFF reconciles its producer, call validation consumes a pre-UL
+`CallableProtocolRequirement` and publishes an
 `AuditedCallableUsageContract` for each construction containing exact capture
-capabilities, effective duplicable/discardable authority, permitted invocation
-multiplicity, and effective escape policy. The complete argument vector
-is validated atomically: one semantic obligation cannot be both consumed and
-borrowed at the same call. Multiple borrowed results from the same source retain
-the same root and region.
+capabilities, intrinsic and protocol-exposed authority, permitted invocation
+multiplicity, and effective escape policy. Pre-UL closed-set guarantees use
+only pre-UL source/builtin/generated protocol guarantees; capture-derived
+intrinsic capability is post-UL and cannot define its own predecessor.
+
+Exact capture paths and modes live in a construction-local capture contract,
+not protocol compatibility. The complete argument vector is validated
+atomically: one semantic obligation cannot be both consumed and borrowed at the
+same call. Multiple borrowed results from the same source retain the same root
+and region.
 
 The audited candidate must satisfy every protocol guarantee. Candidate-intrinsic
 capability may be stronger than the protocol guarantee, but values exposed
 through the protocol may advertise only the protocol guarantee. Protocol false
 means “not guaranteed,” not “prohibited.” Audited callable authority retains
-capture lifetime and exact capture-mode conformance. Dictionary method escape
-is validated, but the dynamic dictionary reachability firewall remains in
-force: source-reachable allocation/publication/lifecycle fails closed until its
-full execution contract exists.
+capture lifetime and proves its construction-local capture contract. One
+concrete admission record is not universal open-runtime admission policy;
+genuinely open protocols remain fail-closed without both authorities.
+Dictionary method escape is validated, but the dynamic dictionary reachability
+firewall remains in force: source-reachable
+allocation/publication/lifecycle fails closed until its full execution contract
+exists.
 
 Tail iteration emits `LoopBackedgeUsagePlan` with current obligations,
 next-iteration obligations, borrows, promotions, transfers, and required
-discharges. Preparation is nonpublishing; commit is parallel and atomic. No old
-and new owner may be simultaneously authoritative. Physical
+discharges. These are finite static recurrence slots, never identities minted
+per runtime iteration. Preparation is nonpublishing; commit is parallel and
+atomic. No old and new owner may be simultaneously authoritative. Physical
 `LoopBackedgeOwnershipPlan` is derived only after target/representation choice.
 
 ## Structural regions

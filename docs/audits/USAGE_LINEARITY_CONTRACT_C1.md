@@ -1,6 +1,7 @@
 # UsageLinearity Contract C1 Reconciliation
 
-Status: bounded docs-only correction complete; awaiting adversarial re-review.
+Status: bounded docs-only correction complete; superseded for active review by
+`USAGE_LINEARITY_CONTRACT_C2.md`.
 
 Entry commit:
 

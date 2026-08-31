@@ -1,9 +1,9 @@
 # Adversarial Review Input: UsageLinearityAudit Contract
 
-Status: UL-C1 docs-only re-review package. The two initial adversarial reviews
-returned `GO WITH BOUNDED CONTRACT CORRECTIONS`; those corrections are now
-incorporated. No UsageLinearity Rust implementation or production backend
-transition is claimed.
+Status: superseded C1 review package retained as audit history. Final narrow C2
+review authority is
+`docs/audits/USAGE_LINEARITY_CONTRACT_C2_REVIEW_INPUT.md`. No
+UsageLinearity Rust implementation or production backend transition is claimed.
 
 ## Authority and scope
 
