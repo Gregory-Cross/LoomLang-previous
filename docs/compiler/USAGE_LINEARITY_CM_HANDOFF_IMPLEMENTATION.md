@@ -1,7 +1,8 @@
 # UL-CM-HANDOFF-I: Callable Usage Authority V5 Implementation
 
 Status: UL-CM-I1 and UL-CM-I2A source-declaration authority are frozen after
-bounded verification. General UL-CM-I2, UL-CM-I3, UsageLinearity, and every
+bounded verification. The bounded private UL-CM-I2B-A origin-aware replay is
+implemented for review. General UL-CM-I2, UL-CM-I3, UsageLinearity, and every
 physical/backend phase remain unauthorized.
 
 Frozen authority:
@@ -129,6 +130,36 @@ Implement stable source declaration authority
 
 e827317684b0e2130d97ef4947c68897808c3e1c
 Prove source specialization identity multiplicity
+```
+
+### UL-CM-I2B-A — private origin-aware candidate replay
+
+V4 publishes exact candidate definitions and dense arm ordinals, but it has
+already erased which exact construction produced a helper at one callable-flow
+occurrence. I2B-A therefore replays candidate flow independently from sealed
+MonoCat/CM relations and the real I2A/I1 owner/construction authority.
+
+The private replay retains `DirectDefinition` and `Construction` origin kinds,
+complete occurrence-local origin sets, stable flow-occurrence identities, and
+a canonical replay root. It never scans globally by helper definition and does
+not import V4 candidate sets as provenance. Unproved source or returned
+callable origins remain open.
+
+Origin erasure is permitted only after replay and must reproduce the exact V4
+candidate-definition/ordinal projection. Independent reconstruction uses the
+opposite deterministic worklist order and compares complete records and bytes.
+The C0/C1 crucible proves `{C0}`, `{C1}`, and `{C0,C1}` at U, V, and W,
+respectively, with the same exact construction identities.
+
+I2B-A remains private test-only shadow authority. It does not change V4 bytes,
+publish V5, migrate EffectAudit, or implement candidate requirements and meets.
+See `docs/compiler/USAGE_LINEARITY_CM_I2B_A_ORIGIN_REPLAY.md`.
+
+Implementation authority:
+
+```text
+c0e0b964e1447cb7cd91540cdc06c6eeb576df60
+Replay callable candidate origins privately
 ```
 
 ### UL-CM-I3 — EffectAudit predecessor reconstruction
