@@ -1,7 +1,8 @@
 # UL-CM-I2A Source Declaration Authority Review Input
 
-Status: documentation-only contract submitted for adversarial review. No Rust
-implementation is authorized by this package.
+Status: bounded I2A-C1 binding-scope correction applied; documentation-only
+contract resubmitted for narrow adversarial review. No Rust implementation is
+authorized by this package.
 
 ## 1. Authority and scope
 
@@ -11,6 +12,7 @@ implementation is authorized by this package.
 | Private I1 substrate | `12465c1a51800c276375ff7083368cc17ba182b3` |
 | I1 recursive-current verification | `28434fa8a40daa13cf2057df4e181e3a9749c7b8` |
 | I1 final freeze record | `566a4a5cf2a407e02f6745c168b1fd6ff10c8477` |
+| Original I2A contract package | `f847a289bedaef546ee1d0845e760d5c33156b18` |
 
 Review target:
 
@@ -56,9 +58,9 @@ Every current candidate is incomplete or forbidden:
 | `SurfaceNode::Module` | variant exists; production parser emits independent roots instead | Unimplemented as unit authority. |
 | import path segments | retained on `SurfaceNode::Import`, then import nodes are omitted by merge | Partial semantic edge, not global unit identity. |
 | surface/bound/categorical roots | arena IDs plus ordered root vectors | Snapshot-local topology. |
-| `BoundNode::Lambda::name` | exact bound spelling survives | Valid declaration-coordinate component only after stable scope/unit exists. |
+| `BoundNode::Lambda::name` | exact bound spelling survives | Valid declaration-coordinate component only after stable unit/binding-scope authority exists. |
 | `BoundId` and binding environment | exact within a bound snapshot; environment is transient | Snapshot-local, insufficient. |
-| `CatGraph::names` / `parameter_counts` | populated by elaboration for named roots | Partial interface authority, no unit/scope. |
+| `CatGraph::names` / `parameter_counts` | populated by elaboration for named roots | Partial interface authority, no unit/binding-scope identity. |
 | `MonoCatDefinition::name` | copied or synthesized from arena IDs | Diagnostic; never sole authority. |
 | `DefinitionKind` / `user_parameter_count` | retained on `MonoCatDefinition` | Executable/interface content, not declaration root. |
 | semantic/concrete signatures | derived after monomorphization | Semantic content, not declaration provenance. |
@@ -92,7 +94,8 @@ Every current candidate is incomplete or forbidden:
   maps names to raw `BoundId` values.
 - `BoundNode::Binder(String)` explicitly describes the string as
   debugging/printing data.
-- `BoundGraph` has no compilation-unit, scope, or stable declaration table.
+- `BoundGraph` has no compilation-unit, binding-scope, or stable declaration
+  table.
 - named duplicate declarations in one merged namespace are not a V5-safe
   disambiguated authority; root order/last binding cannot be used.
 
@@ -128,11 +131,14 @@ SourceCompilationIdentityContextV1
 StableSourceCompilationUnitIdentityV1
     namespace + logical unit coordinate
 
+StableBindingScopeIdentityV1
+    one linked unqualified scope for the current compilation
+
 StableSourceDeclarationIdentityV1
-    stable scope + source declaration kind + exact bound name
+    source unit + binding scope + source declaration kind + exact bound name
 
 StableBoundDeclarationAuthorityV1
-    source declaration + exact bound parameter/parent relation
+    source declaration + exact bound parameter/binding-scope relation
 
 StableExecutableDefinitionIdentityV1
     source declaration + semantic specialization
@@ -144,6 +150,10 @@ StableCallableOwnerDefinitionIdentityV5
 The source identity context is a sealed semantic manifest, not a path map. The
 physical resolver locates bytes separately and must be checked against the
 logical import mapping.
+
+The manifest is immutable semantic source-entry authority supplied before
+parsing/linking. No downstream pass may create or replace it to repair missing
+declaration identity.
 
 ## 5. Deliberate semantic decisions
 
@@ -163,23 +173,50 @@ normalization. A function rename changes declaration identity. Parameter
 alpha-renaming does not, because parameter authority uses owner-relative role
 and ordinal rather than display name.
 
-### 5.3 No declaration ordinal
+### 5.3 Source origin and binding scope are separate
 
-Named declarations are coordinated by stable unit/scope, declaration kind, and
-exact bound name. Unrelated declarations may be inserted or reordered without
-changing existing identities.
+The source unit identifies where a declaration originated. Current binding does
+not give each unit a namespace: imported roots are merged, then predeclared by
+exact name in one environment.
 
-Same kind/name in one scope rejects as a duplicate. It is not distinguished by
-source position, body digest, or declaration-list ordinal.
+I2A-C1 therefore freezes:
 
-### 5.4 Anonymous roots fail closed
+```text
+LinkedCompilationScope(namespace, entry unit)
+```
+
+for every root in the current linked compilation. The import mapping cannot
+create an implicit child scope. Future lexical/module scopes require a new
+reviewed producer and variant/schema.
+
+Declaration identity includes source unit and binding scope. Binding
+admissibility uses only:
+
+```text
+linked-compilation binding scope + exact bound name
+```
+
+`DefinitionKind` and source unit do not disambiguate that current binder key.
+
+### 5.4 No declaration ordinal
+
+Named declarations are coordinated by stable unit, binding scope, declaration
+kind, and exact bound name. Unrelated declarations may be inserted or reordered
+without changing existing identities.
+
+Same name in one linked binding scope rejects as a duplicate, even when the
+declarations originate in different source units or have different later
+`DefinitionKind` values. It is not distinguished by source position, body
+digest, or declaration-list ordinal.
+
+### 5.5 Anonymous roots fail closed
 
 The current `_` top-level form has no stable semantic declaration coordinate
 once paths, spans, content digests, and ordinals are excluded. V1 does not
 invent one. Such a root cannot publish V5 authority until an explicit source
 declaration key or stronger reviewed coordinate exists.
 
-### 5.5 Unit identity is explicit
+### 5.6 Unit identity is explicit
 
 The current language lacks an authoritative module declaration. The contract
 therefore requires host-supplied namespace/unit authority rather than
@@ -187,9 +224,10 @@ pretending `SurfaceNode::Module`, a file path, or a whole-file digest is
 normative.
 
 Logical unit rename changes unit and declaration identities. Filesystem
-relocation does not.
+relocation does not. A unit identity is an origin container, not an implicit
+module binding scope.
 
-### 5.6 Specialization is a separate lineage layer
+### 5.7 Specialization is a separate lineage layer
 
 The current nongeneric path receives an explicit no-substitution identity.
 Future generic instantiations bind stable semantic substitutions without target
@@ -201,9 +239,10 @@ executable definitions without identity collapse.
 Frozen domains:
 
 ```text
+LOOM\0SOURCE_COMPILATION_IDENTITY_CONTEXT\0V1
 LOOM\0SOURCE_NAMESPACE\0V1
 LOOM\0SOURCE_COMPILATION_UNIT\0V1
-LOOM\0SOURCE_SCOPE\0V1
+LOOM\0BINDING_SCOPE\0V1
 LOOM\0SOURCE_DECLARATION\0V1
 LOOM\0BOUND_DECLARATION_AUTHORITY\0V1
 LOOM\0SEMANTIC_SPECIALIZATION\0V1
@@ -237,7 +276,7 @@ not choose exact Rust field placement:
 ```text
 source identity context
     -> source-unit/root table before merge
-    -> binding-issued source/binder authority
+    -> one linked binding scope + binding-issued source/binder authority
     -> CatGraph root origin
     -> MonoCatDefinition source/specialization/generated origin
     -> private V5 owner producer
@@ -253,35 +292,40 @@ Reviewers should challenge these exact decisions:
 
 1. Is an explicit namespace/unit/import identity manifest the smallest honest
    authority given the current absence of a module declaration?
-2. Is any current committed source field a stronger stable unit/scope authority
-   than the census identifies?
-3. Should exact bound function name remain part of V1 declaration identity, or
+2. Is any current committed source field a stronger stable unit or binding-scope
+   authority than the census identifies?
+3. Does the contract correctly model current V1 as one linked unqualified
+   binding scope, without laundering distinct source units into module scopes?
+4. Should exact bound function name remain part of V1 declaration identity, or
    is there a stronger already-implemented semantic coordinate? If proposed,
    identify its current producer.
-4. Is rejecting duplicate same-scope declarations preferable to introducing an
-   unstable source ordinal?
-5. Is fail-closed treatment of anonymous top-level `_` declarations complete,
+5. Is rejecting same-name declarations in one linked scope preferable to
+   introducing an unstable source ordinal?
+6. Is fail-closed treatment of anonymous top-level `_` declarations complete,
    or does committed source contain a stable coordinate the contract missed?
-6. Does the no-substitution specialization tag preserve a clean future generic
+7. Does the no-substitution specialization tag preserve a clean future generic
    boundary without fabricating generic support today?
-7. Can the unit/root/bound/origin tables be preserved atomically through the
-   current merge and transform APIs without making diagnostic provenance
-   authoritative?
-8. Does any identity dependency accidentally flow backward from semantic
+8. Can the unit/binding-scope/root/bound/origin tables be preserved atomically
+   through the current merge and transform APIs without making diagnostic
+   provenance authoritative?
+9. Does any identity dependency accidentally flow backward from semantic
    content, V4 topology, EffectAudit, UsageLinearity, target, or backend data?
 
 Any proposed alternative must satisfy relocation, arena renumbering,
-declaration reordering, equal-content distinctness, exact-scope resolution, and
-complete-byte collision closure simultaneously.
+declaration reordering, equal-content distinctness, exact binding-scope
+resolution, and complete-byte collision closure simultaneously.
 
 ## 9. Required later crucibles
 
-The contract requires twenty implementation crucibles covering:
+The contract requires twenty-two implementation crucibles covering:
 
 - arena/`DefId` renumbering;
 - filesystem and diagnostic-span perturbation;
 - equal content in distinct declarations;
-- same names in distinct scopes and duplicate names in one scope;
+- same names in source units compiled independently;
+- same names from different units colliding in one linked binding scope;
+- no claimed lexical/module scope before a real producer exists;
+- import-unit mapping unable to mint an implicit binding scope;
 - no post-binding name substitution;
 - unrelated allocation/insertion/reordering independence;
 - one source declaration with multiple semantic specializations;
