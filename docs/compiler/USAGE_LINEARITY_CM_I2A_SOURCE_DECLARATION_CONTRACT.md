@@ -1,8 +1,8 @@
 # UL-CM-I2A: Source/User Stable Declaration Authority
 
-Status: documentation-only contract checkpoint with the bounded I2A-C1
-binding-scope correction applied. UL-CM-I1 is frozen. General UL-CM-I2, V5
-production publication, EffectAudit migration, UsageLinearity, and every
+Status: documentation-only contract checkpoint with the bounded I2A-C2
+declaration/context correction applied. UL-CM-I1 is frozen. General UL-CM-I2,
+V5 production publication, EffectAudit migration, UsageLinearity, and every
 target/backend phase remain unauthorized.
 
 Frozen authority:
@@ -22,6 +22,9 @@ Freeze the UsageLinearity CM I1 verification
 
 f847a289bedaef546ee1d0845e760d5c33156b18
 Specify stable source declaration authority
+
+9463d666261648a6823659573a0f528da1558873
+Separate source origin from binding scope
 ```
 
 This contract answers one question:
@@ -38,14 +41,15 @@ The exact current-source census proves that the compiler cannot construct a
 V5-safe source/user owner identity from its retained production data.
 
 Current production retains pieces of declaration information, but no complete
-stable declaration root:
+stable declaration or binding-context root:
 
 ```text
-name                         without a stable unit/binding scope
+name                         without a stable unit
 raw BoundId/CatId/DefId      snapshot-local
 SourceAnchor                 diagnostic and path/span-sensitive
 user_parameter_count         interface content, not declaration provenance
 semantic signature           semantic content, not declaration provenance
+linked binding environment   transient and not preserved as stable authority
 ```
 
 Therefore I2A freezes the smallest required upstream addition:
@@ -53,11 +57,20 @@ Therefore I2A freezes the smallest required upstream addition:
 ```text
 SourceCompilationIdentityContextV1
     -> StableSourceCompilationUnitIdentityV1
+        -> StableSourceDeclarationIdentityV1
+            + StableSemanticSpecializationIdentityV1
+                -> StableExecutableDefinitionIdentityV1
+
+SourceCompilationIdentityContextV1
     -> StableBindingScopeIdentityV1
-    -> StableSourceDeclarationIdentityV1
-    -> StableBoundDeclarationAuthorityV1
-    -> StableExecutableDefinitionIdentityV1
-    -> StableCallableOwnerDefinitionIdentityV5
+
+StableSourceDeclarationIdentityV1
+    + StableBindingScopeIdentityV1
+        -> StableBoundDeclarationAuthorityV1
+
+StableExecutableDefinitionIdentityV1
+    + StableBoundDeclarationAuthorityV1
+        -> StableCallableOwnerDefinitionIdentityV5
 ```
 
 The context is explicit compilation input. It is not inferred from a source
@@ -298,7 +311,6 @@ For the current named root function grammar:
 
 ```text
 StableSourceCompilationUnitIdentityV1
-+ StableBindingScopeIdentityV1
 + source declaration kind
 + exact bound declaration name bytes
 ```
@@ -308,14 +320,17 @@ language and therefore participates in declaration identity. Renaming a source
 function changes its declaration identity.
 
 Two independently declared functions with equal bodies and signatures retain
-distinct declaration origins whenever their unit, binding scope, kind, or
-exact bound name differs.
+distinct declaration origins whenever their unit, kind, or exact bound name
+differs.
 
 Declaration identity and binding admissibility are separate predicates:
 
 ```text
 declaration identity:
-    source unit + binding scope + declaration kind + exact bound name
+    source unit + declaration kind + exact bound name
+
+binding-session authority:
+    linked-compilation binding scope
 
 current V1 binding key:
     linked-compilation binding scope + exact bound name
@@ -324,6 +339,12 @@ current V1 binding key:
 Consequently `UnitA::f` and `UnitB::f` have distinct source origins, but if both
 units participate in one current linked compilation they collide in the same
 unqualified binding scope and must reject before authority publication.
+
+Conversely, `UnitB::f` has the same source declaration identity when `UnitB` is
+compiled as the entry unit and when another entry unit imports `UnitB`. The two
+transactions have different linked binding-scope identities and therefore may
+have different bound/context authority, but the entry unit is never an input to
+`UnitB::f`'s source declaration identity.
 
 `DefinitionKind` does not disambiguate the current binding key because the
 binder maps names directly to `BoundId`. Same-name declarations are not
@@ -358,6 +379,11 @@ does.
 
 The record is produced once during binding and preserved through later graphs.
 No later phase may rebuild it from `MonoCatDefinition::name`.
+
+The binding scope is contextual authority for this bound compilation, not an
+input to `StableSourceDeclarationIdentityV1`. The same source declaration may
+therefore retain one source identity while receiving different bound authority
+when compiled under different entry-unit scopes.
 
 ### 3.6 `StableSemanticSpecializationIdentityV1`
 
@@ -581,7 +607,9 @@ prove:
 manifest unit mapping is total and unambiguous
 linked-compilation binding scope is unique and immutable
 each source root has exactly one declaration coordinate
-each bound root preserves the same source declaration identity
+each bound root preserves the same source declaration identity and binds the
+    exact current linked-compilation scope
+source declaration reconstruction never consults the linked entry-unit scope
 each categorical root preserves the bound origin
 each MonoCat source definition preserves source + specialization lineage
 generated helpers have one complete acyclic owner-relative origin set
@@ -629,33 +657,38 @@ The later I2A implementation review must include at least:
    distinct source declaration identities;
 5. same name in two source units compiled independently -> distinct declaration
    identities;
-6. same name in two source units linked into one current V1 program -> distinct
+6. in namespace `N`, the same `UnitB::f` compiled once with `UnitB` as entry and
+   once with `UnitA` as entry importing `UnitB` -> identical unit and source
+   declaration identities, distinct linked binding scopes, appropriately
+   distinct bound/context authority, and no entry-unit input to declaration
+   reconstruction;
+7. same name in two source units linked into one current V1 program -> distinct
    source origins but one binding-key collision that rejects before publication;
-7. same name in genuinely different lexical/module binding scopes is not
+8. same name in genuinely different lexical/module binding scopes is not
    claimed as a current production capability; enable it only with a reviewed
    scope producer and new variant/schema;
-8. changing the host import-unit mapping cannot create a second implicit binding
+9. changing the host import-unit mapping cannot create a second implicit binding
    scope for an unqualified imported declaration;
-9. post-binding name lookup cannot substitute another declaration;
-10. unrelated graph-node allocation does not perturb identity;
-11. unrelated named declaration insertion and declaration reordering do not
+10. post-binding name lookup cannot substitute another declaration;
+11. unrelated graph-node allocation does not perturb identity;
+12. unrelated named declaration insertion and declaration reordering do not
    perturb existing identities;
-12. one source declaration with two semantic specializations retains one source
+13. one source declaration with two semantic specializations retains one source
     identity and receives two executable identities;
-13. current nongeneric source uses the explicit no-substitution identity;
-14. generated helper identity derives from the V5-safe executable owner, never
+14. current nongeneric source uses the explicit no-substitution identity;
+15. generated helper identity derives from the V5-safe executable owner, never
     V2/V4 identity or arena-generated names;
-15. one interned callable semantic signature supports multiple exact declaration
+16. one interned callable semantic signature supports multiple exact declaration
     identities;
-16. wrong local protocol with right semantic/declaration content rejects later
+17. wrong local protocol with right semantic/declaration content rejects later
     relation reconstruction;
-17. path/span/whole-file digest offered as authority rejects;
-18. missing namespace, entry-unit, import-edge, binding-scope, or root authority
+18. path/span/whole-file digest offered as authority rejects;
+19. missing namespace, entry-unit, import-edge, binding-scope, or root authority
     fails closed;
-19. anonymous top-level `_` declaration fails closed under V1;
-20. complete-byte collision closure for every new domain;
-21. independent reverse-order reconstruction produces identical bytes;
-22. exact resource boundaries, one-over, checked overflow, 512 KiB success, and
+20. anonymous top-level `_` declaration fails closed under V1;
+21. complete-byte collision closure for every new domain;
+22. independent reverse-order reconstruction produces identical bytes;
+23. exact resource boundaries, one-over, checked overflow, 512 KiB success, and
     late-failure cleanup.
 
 ## 11. Migration compatibility

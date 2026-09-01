@@ -1,8 +1,8 @@
 # UL-CM-I2A Source Declaration Authority Review Input
 
-Status: bounded I2A-C1 binding-scope correction applied; documentation-only
-contract resubmitted for narrow adversarial review. No Rust implementation is
-authorized by this package.
+Status: bounded I2A-C2 declaration/context correction applied;
+documentation-only contract resubmitted for narrow adversarial review. No Rust
+implementation is authorized by this package.
 
 ## 1. Authority and scope
 
@@ -13,6 +13,7 @@ authorized by this package.
 | I1 recursive-current verification | `28434fa8a40daa13cf2057df4e181e3a9749c7b8` |
 | I1 final freeze record | `566a4a5cf2a407e02f6745c168b1fd6ff10c8477` |
 | Original I2A contract package | `f847a289bedaef546ee1d0845e760d5c33156b18` |
+| I2A-C1 binding-scope correction | `9463d666261648a6823659573a0f528da1558873` |
 
 Review target:
 
@@ -135,7 +136,7 @@ StableBindingScopeIdentityV1
     one linked unqualified scope for the current compilation
 
 StableSourceDeclarationIdentityV1
-    source unit + binding scope + source declaration kind + exact bound name
+    source unit + source declaration kind + exact bound name
 
 StableBoundDeclarationAuthorityV1
     source declaration + exact bound parameter/binding-scope relation
@@ -179,7 +180,7 @@ The source unit identifies where a declaration originated. Current binding does
 not give each unit a namespace: imported roots are merged, then predeclared by
 exact name in one environment.
 
-I2A-C1 therefore freezes:
+I2A-C1 established:
 
 ```text
 LinkedCompilationScope(namespace, entry unit)
@@ -189,20 +190,32 @@ for every root in the current linked compilation. The import mapping cannot
 create an implicit child scope. Future lexical/module scopes require a new
 reviewed producer and variant/schema.
 
-Declaration identity includes source unit and binding scope. Binding
-admissibility uses only:
+Source declaration identity includes source unit, source declaration kind, and
+exact bound name. It deliberately excludes the linked binding scope, so the
+same declaration remains stable when its unit is compiled standalone or
+imported by another entry program.
+
+Binding-session authority remains separate. Binding admissibility uses:
 
 ```text
 linked-compilation binding scope + exact bound name
 ```
 
 `DefinitionKind` and source unit do not disambiguate that current binder key.
+The exact linked scope is retained in `StableBoundDeclarationAuthorityV1`, not
+in `StableSourceDeclarationIdentityV1`.
+
+Thus the same `UnitB::f` in namespace `N` has one source declaration identity
+whether `UnitB` is the entry unit or `UnitA` imports it. The two transactions
+have different linked binding scopes and may have different bound/context
+authority. Entry-unit identity never feeds declaration reconstruction.
 
 ### 5.4 No declaration ordinal
 
-Named declarations are coordinated by stable unit, binding scope, declaration
-kind, and exact bound name. Unrelated declarations may be inserted or reordered
-without changing existing identities.
+Named source declarations are coordinated by stable unit, declaration kind,
+and exact bound name. Unrelated declarations may be inserted or reordered
+without changing existing identities. The separate binding key remains linked
+scope plus exact name.
 
 Same name in one linked binding scope rejects as a duplicate, even when the
 declarations originate in different source units or have different later
@@ -296,19 +309,22 @@ Reviewers should challenge these exact decisions:
    authority than the census identifies?
 3. Does the contract correctly model current V1 as one linked unqualified
    binding scope, without laundering distinct source units into module scopes?
-4. Should exact bound function name remain part of V1 declaration identity, or
+4. Does the same logical `UnitB::f` retain one source declaration identity when
+   compiled standalone and when imported under another entry unit, while its
+   bound/context authority records the different linked scope?
+5. Should exact bound function name remain part of V1 declaration identity, or
    is there a stronger already-implemented semantic coordinate? If proposed,
    identify its current producer.
-5. Is rejecting same-name declarations in one linked scope preferable to
+6. Is rejecting same-name declarations in one linked scope preferable to
    introducing an unstable source ordinal?
-6. Is fail-closed treatment of anonymous top-level `_` declarations complete,
+7. Is fail-closed treatment of anonymous top-level `_` declarations complete,
    or does committed source contain a stable coordinate the contract missed?
-7. Does the no-substitution specialization tag preserve a clean future generic
+8. Does the no-substitution specialization tag preserve a clean future generic
    boundary without fabricating generic support today?
-8. Can the unit/binding-scope/root/bound/origin tables be preserved atomically
+9. Can the unit/binding-scope/root/bound/origin tables be preserved atomically
    through the current merge and transform APIs without making diagnostic
    provenance authoritative?
-9. Does any identity dependency accidentally flow backward from semantic
+10. Does any identity dependency accidentally flow backward from semantic
    content, V4 topology, EffectAudit, UsageLinearity, target, or backend data?
 
 Any proposed alternative must satisfy relocation, arena renumbering,
@@ -317,12 +333,14 @@ resolution, and complete-byte collision closure simultaneously.
 
 ## 9. Required later crucibles
 
-The contract requires twenty-two implementation crucibles covering:
+The contract requires twenty-three implementation crucibles covering:
 
 - arena/`DefId` renumbering;
 - filesystem and diagnostic-span perturbation;
 - equal content in distinct declarations;
 - same names in source units compiled independently;
+- the same unit/declaration compiled standalone and imported retaining identical
+  source identity while linked scope and bound/context authority differ;
 - same names from different units colliding in one linked binding scope;
 - no claimed lexical/module scope before a real producer exists;
 - import-unit mapping unable to mint an implicit binding scope;
@@ -334,7 +352,7 @@ The contract requires twenty-two implementation crucibles covering:
 - contextual protocol declarations over shared local interning;
 - wrong-local-protocol rejection;
 - path/span/file-digest rejection;
-- missing namespace/unit/import/root failure;
+- missing namespace/unit/import/binding-scope/root failure;
 - anonymous-root failure;
 - full-byte collision closure;
 - reverse-order independent reconstruction;
