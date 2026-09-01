@@ -3029,23 +3029,122 @@ mod tests {
         let w = closed_origin_arm(&replay, &[0, 1, 1, 0]);
         assert_eq!(u.definition, v.definition);
         assert_eq!(u.definition, w.definition);
-        assert_eq!(u.origins.len(), 1);
-        assert_eq!(v.origins.len(), 1);
-        assert_eq!(w.origins.len(), 2);
+        assert_eq!(u.origins.len(), 2);
+        assert_eq!(v.origins.len(), 2);
+        assert_eq!(w.origins.len(), 3);
+
+        let direct_u = u
+            .origins
+            .iter()
+            .find(|origin| {
+                matches!(
+                    origin,
+                    i2b_candidate_origin::CallableCandidateOriginV1::DirectDefinition { .. }
+                )
+            })
+            .expect("U must retain the direct-definition subject");
+        let direct_v = v
+            .origins
+            .iter()
+            .find(|origin| {
+                matches!(
+                    origin,
+                    i2b_candidate_origin::CallableCandidateOriginV1::DirectDefinition { .. }
+                )
+            })
+            .expect("V must retain the direct-definition subject");
+        let direct_w = w
+            .origins
+            .iter()
+            .find(|origin| {
+                matches!(
+                    origin,
+                    i2b_candidate_origin::CallableCandidateOriginV1::DirectDefinition { .. }
+                )
+            })
+            .expect("W must retain the direct-definition subject");
+        assert_eq!(direct_u, direct_v);
+        assert_eq!(direct_u, direct_w);
+
+        let construction_u = u
+            .origins
+            .iter()
+            .find(|origin| {
+                matches!(
+                    origin,
+                    i2b_candidate_origin::CallableCandidateOriginV1::Construction { .. }
+                )
+            })
+            .expect("U must retain C0");
+        let construction_v = v
+            .origins
+            .iter()
+            .find(|origin| {
+                matches!(
+                    origin,
+                    i2b_candidate_origin::CallableCandidateOriginV1::Construction { .. }
+                )
+            })
+            .expect("V must retain C1");
         assert_ne!(
-            u.origins[0].identity().canonical_bytes(),
-            v.origins[0].identity().canonical_bytes()
+            direct_u.identity().canonical_bytes(),
+            construction_u.identity().canonical_bytes()
+        );
+        assert_ne!(
+            construction_u.identity().canonical_bytes(),
+            construction_v.identity().canonical_bytes()
         );
         assert_eq!(
             w.origins
                 .iter()
+                .filter(|origin| {
+                    matches!(
+                        origin,
+                        i2b_candidate_origin::CallableCandidateOriginV1::Construction { .. }
+                    )
+                })
                 .map(|origin| origin.identity().canonical_bytes())
                 .collect::<BTreeSet<_>>(),
             BTreeSet::from([
-                u.origins[0].identity().canonical_bytes(),
-                v.origins[0].identity().canonical_bytes(),
+                construction_u.identity().canonical_bytes(),
+                construction_v.identity().canonical_bytes(),
             ])
         );
+
+        for retain_direct_definition_only in [false, true] {
+            let mut incomplete_u = replay.clone();
+            let invocation = incomplete_u
+                .invocations
+                .iter_mut()
+                .find(|invocation| invocation.structural_occurrence.as_ref() == [0, 0, 0])
+                .unwrap();
+            let i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Closed { arms } =
+                &mut invocation.candidates
+            else {
+                unreachable!()
+            };
+            arms[0].origins = arms[0]
+                .origins
+                .iter()
+                .filter(|origin| {
+                    matches!(
+                        origin,
+                        i2b_candidate_origin::CallableCandidateOriginV1::DirectDefinition { .. }
+                    ) == retain_direct_definition_only
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+                .into_boxed_slice();
+            assert_eq!(arms[0].origins.len(), 1);
+            assert_eq!(
+                i2b_candidate_origin::independently_reconstruct_origin_replay(
+                    &module,
+                    &shadow,
+                    &incomplete_u,
+                ),
+                Err(i2b_candidate_origin::I2bOriginError::ReconstructionMismatch)
+            );
+        }
 
         let mut global_union_at_u = replay.clone();
         let w_origins = closed_origin_arm(&global_union_at_u, &[0, 1, 1, 0])
@@ -3110,6 +3209,7 @@ mod tests {
         let perturbed_shadow = derive_shadow(&perturbed, &perturbed_sources).unwrap();
         let perturbed_replay =
             i2b_candidate_origin::derive_origin_replay(&perturbed, &perturbed_shadow).unwrap();
+        assert_eq!(plain_replay.invocations, perturbed_replay.invocations);
         assert_eq!(
             plain_replay.root.canonical_bytes(),
             perturbed_replay.root.canonical_bytes()
@@ -3121,16 +3221,25 @@ mod tests {
     }
 
     #[test]
-    fn i2b_a_origin_erasure_requires_exact_v4_candidate_projection() {
+    fn i2b_a_v4_ordinals_are_projection_only_and_never_seed_v5_identity() {
         let (mut module, owner) = occurrence_origin_fixture(0);
         let source_authority = sources(&module, &[(owner, 1)]);
         let shadow = derive_shadow(&module, &source_authority).unwrap();
+        let sealed_before =
+            i2b_candidate_origin::derive_native_origin_replay_for_test(&module, &shadow).unwrap();
         assert!(
             module
                 .callable_topology
                 .as_mut()
                 .unwrap()
                 .change_first_traversal_ordinal_for_test()
+        );
+        let sealed_after =
+            i2b_candidate_origin::derive_native_origin_replay_for_test(&module, &shadow).unwrap();
+        assert_eq!(sealed_before.invocations, sealed_after.invocations);
+        assert_eq!(
+            sealed_before.root.canonical_bytes(),
+            sealed_after.root.canonical_bytes()
         );
         assert_eq!(
             i2b_candidate_origin::derive_origin_replay(&module, &shadow),
@@ -3148,7 +3257,7 @@ mod tests {
             &module,
             &shadow,
             baseline.readiness,
-            2,
+            3,
         )
         .unwrap();
 
@@ -3191,7 +3300,7 @@ mod tests {
         ] {
             assert!(matches!(
                 i2b_candidate_origin::derive_origin_replay_with_limits_for_test(
-                    &module, &shadow, limits, 2,
+                    &module, &shadow, limits, 3,
                 ),
                 Err(i2b_candidate_origin::I2bOriginError::ResourceLimitExceeded {
                     resource: actual,
@@ -3204,12 +3313,12 @@ mod tests {
                 &module,
                 &shadow,
                 baseline.readiness,
-                1,
+                2,
             ),
             Err(
                 i2b_candidate_origin::I2bOriginError::ResourceLimitExceeded {
                     resource: "origins per candidate",
-                    limit: 1,
+                    limit: 2,
                 }
             )
         ));

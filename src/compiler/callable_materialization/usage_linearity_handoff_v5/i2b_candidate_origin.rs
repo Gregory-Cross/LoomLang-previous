@@ -646,7 +646,16 @@ fn construction_origins(
                 .clone(),
         ]
     };
-    let mut origins = BTreeSet::new();
+    // A closed candidate arm carries both requirement-subject layers:
+    // the produced definition itself and every exact construction that made
+    // that definition reach this occurrence.  Origin erasure intentionally
+    // collapses both layers back to the one V4 candidate definition only
+    // after the richer replay has been sealed.
+    let mut origins = BTreeSet::from([CallableCandidateOriginV1::direct(
+        produced.clone(),
+        session,
+        budget,
+    )?]);
     for stable in stable_origins {
         let origin =
             CallableCandidateOriginV1::construction(stable, produced.clone(), session, budget)?;
@@ -1243,7 +1252,7 @@ fn canonical_replay_payload(
     Ok(payload)
 }
 
-fn derive_origin_replay_with_order(
+fn derive_native_origin_replay_with_order(
     module: &MonoCatModule,
     shadow: &ShadowCallableUsageAuthorityV1,
     limits: I2bOriginLimits,
@@ -1274,7 +1283,6 @@ fn derive_origin_replay_with_order(
             .canonical_bytes()
             .cmp(right.identity.canonical_bytes())
     });
-    compare_v4_projection(topology, &invocations)?;
     let payload = canonical_replay_payload(&invocations)?;
     budget.canonical_bytes(StableCandidateOriginReplayIdentityV1::DOMAIN.len() + payload.len())?;
     let root = StableCandidateOriginReplayIdentityV1::mint(&mut identity_session, payload)?;
@@ -1283,6 +1291,38 @@ fn derive_origin_replay_with_order(
         root,
         readiness: budget.counters,
     })
+}
+
+fn derive_origin_replay_with_order(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    limits: I2bOriginLimits,
+    order: TraversalOrder,
+) -> Result<PrivateCandidateOriginReplayV1, I2bOriginError> {
+    // Seal the complete V5-safe replay before consulting V4 candidate
+    // knowledge.  V4 is a terminal regression oracle only: neither its
+    // candidate ordinals nor its canonical definition bytes can participate
+    // in occurrence, origin-set, invocation, or replay-root identity.
+    let replay = derive_native_origin_replay_with_order(module, shadow, limits, order)?;
+    let topology = module
+        .callable_topology
+        .as_ref()
+        .ok_or(I2bOriginError::MissingTopology)?;
+    compare_v4_projection(topology, &replay.invocations)?;
+    Ok(replay)
+}
+
+#[cfg(test)]
+pub(super) fn derive_native_origin_replay_for_test(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+) -> Result<PrivateCandidateOriginReplayV1, I2bOriginError> {
+    derive_native_origin_replay_with_order(
+        module,
+        shadow,
+        I2bOriginLimits::default(),
+        TraversalOrder::Forward,
+    )
 }
 
 pub(super) fn derive_origin_replay(
