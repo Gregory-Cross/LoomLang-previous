@@ -1,7 +1,7 @@
 # UL-CM-I2B-A Private Origin Replay Review Input
 
-Status: implementation complete for adversarial review. No production V5
-publication is claimed.
+Status: bounded I2B-A verification gate complete and ready to freeze. No
+production V5 publication is claimed.
 
 ## Authority lineage
 
@@ -10,6 +10,7 @@ publication is claimed.
 | Frozen UL-CM handoff contract | `65a1560f34b93106ca56a8e4fb27f1a08e13da55` |
 | Frozen I2A implementation | `e28b9d151a86edfe1955d417b3500f139bd0ac9f` |
 | I2B-A private replay implementation | `c0e0b964e1447cb7cd91540cdc06c6eeb576df60` |
+| I2B-A authority verification gate | `77f4c0d51390796169aebcccfd328debc27714e9` |
 
 ## Review question
 
@@ -31,28 +32,31 @@ crucibles. The second owns the complete private replay implementation.
 ## Review invariants
 
 1. V4 candidate sets are never used as provenance input.
-2. Exact origins arise only from sealed construction/recursive-current
-   relations encountered by flow replay.
+2. Each closed candidate contains its exact direct-definition subject plus
+   every sealed construction/recursive-current subject encountered by flow replay.
 3. Candidate origins are retained per structural occurrence and candidate arm.
 4. Equal helper definitions do not merge distinct constructions.
 5. Missing returned-origin authority becomes `Open`, never guessed.
-6. Erasing origins exactly reproduces V4 definitions and dense arm ordinals.
-7. Stable bytes exclude local arena IDs and worklist order.
-8. Reverse-order independent reconstruction compares complete records and
+6. Native replay records and root identity seal before V4 is consulted.
+7. Erasing origins then exactly reproduces V4 definitions and dense arm ordinals.
+8. V4 candidate ordinals and V2 definition bytes never seed V5 identities.
+9. Stable bytes exclude local arena IDs and worklist order.
+10. Reverse-order independent reconstruction compares complete records and
    canonical bytes.
-9. Production V4, EffectAudit, UsageLinearity, and backend authority are
+11. Production V4, EffectAudit, UsageLinearity, and backend authority are
    unchanged.
 
 ## Crucible results
 
 | Concern | Executable evidence |
 | --- | --- |
-| C0 reaches only U; C1 reaches only V; both reach W | `i2b_a_replay_retains_exact_occurrence_local_origins_and_erases_to_v4` |
+| DirectDefinition(D) coexists with C0 at U and C1 at V | `i2b_a_replay_retains_exact_occurrence_local_origins_and_erases_to_v4` |
 | W retains the same exact C0/C1 identities | same test compares the full origin identity set |
+| removing either mixed origin or retaining definition-only rejects | same test; reverse reconstruction mismatch |
 | global helper-origin union at U rejects | same test; reverse reconstruction mismatch |
 | missing origin at W rejects | same test; reverse reconstruction mismatch |
 | allocation/worklist perturbation is canonical | `i2b_a_replay_is_stable_under_monocat_allocation_perturbation` plus reverse replay |
-| V4 projection is exact | `i2b_a_origin_erasure_requires_exact_v4_candidate_projection` |
+| V4 ordinal mutation leaves sealed V5 bytes unchanged and fails only projection | `i2b_a_v4_ordinals_are_projection_only_and_never_seed_v5_identity` |
 | exact resource limits and aggregate ceiling | `i2b_a_origin_replay_resource_limits_are_exact_and_fail_closed` |
 | bounded stack and private boundary | `i2b_a_origin_replay_is_bounded_stack_and_private` |
 | open source/result authority stays conservative | existing callable-parameter, invocation-result, and open-join CM tests, all run through the private validator |
@@ -71,7 +75,7 @@ toolchain=stable-x86_64-pc-windows-msvc
 Executed before documentation commit:
 
 ```text
-cargo test --lib i2b_a -j 2 -- --test-threads=1
+cargo test --lib i2b_a_ -j 2 -- --test-threads=1
     5 passed
 
 cargo test --lib usage_linearity_handoff_v5 -j 2 -- --test-threads=1

@@ -1,7 +1,8 @@
 # UL-CM-I2B-A: Private Origin-Aware Candidate Replay
 
 Status: bounded private prerequisite implemented at
-`c0e0b964e1447cb7cd91540cdc06c6eeb576df60`. This checkpoint does not
+`c0e0b964e1447cb7cd91540cdc06c6eeb576df60` and authority-separated by the
+verification gate at `77f4c0d51390796169aebcccfd328debc27714e9`. This checkpoint does not
 authorize general UL-CM-I2, CallableTopology V5 publication, EffectAudit
 migration, or UsageLinearity.
 
@@ -59,9 +60,11 @@ Construction {
 ```
 
 Current closed CM flows are introduced by exact construction relations,
-including static-definition references. Initial callable parameters and
-callable results without an exact returned-origin contract remain `Open`.
-No global scan by helper `DefId` is permitted.
+including static-definition references. Each such closed candidate retains
+both its exact `DirectDefinition` subject and every exact `Construction`
+subject that made it reach the occurrence. Initial callable parameters and
+callable results without an exact returned-origin contract remain `Open`. No
+global scan by helper `DefId` is permitted.
 
 Each closed candidate arm retains a canonical ordered set of origins. Multiple
 construction occurrences that produce the same helper remain distinct. A
@@ -85,7 +88,8 @@ stable owner identity
 + owner-relative structural occurrence path
 + traversal primitive kind
 + callback component path
-+ dense candidate arm ordinal
++ canonical V5 candidate-arm ordinal derived after ordering candidates by
+  stable I2A/V5 owner-definition bytes
 ```
 
 Canonical bytes exclude `MonoCatId`, `DefId`, worklist order, physical target
@@ -100,8 +104,9 @@ and open join remains open. Call results with no exact returned-origin
 authority remain open instead of borrowing the V4 definition set or guessing
 an origin.
 
-After all invocation records are finalized, origin erasure must reproduce for
-every traversal occurrence:
+The complete origin-aware invocation records and replay root are sealed before
+V4 candidate knowledge is consulted. Only afterward may origin erasure
+reproduce for every traversal occurrence:
 
 ```text
 candidate definition
@@ -110,7 +115,9 @@ candidate definition
 
 exactly as published by V4. A missing occurrence, open/closed disagreement,
 candidate mismatch, order mismatch, or ordinal mismatch rejects with
-`V4ProjectionMismatch`.
+`V4ProjectionMismatch`. V4 candidate ordinals and V2 canonical definition
+bytes are never seeds for V5 occurrence, origin-set, invocation, or root
+identity.
 
 Independent reconstruction reruns the complete replay with reverse worklist
 and definition traversal order. It compares the full invocation records,
@@ -138,19 +145,27 @@ controlled fixture.
 ## 7. Required crucible
 
 One helper `D` is constructed exactly twice as `C0` and `C1`, then flowed to
-three distinct traversal occurrences:
+three distinct traversal occurrences. Each occurrence also retains the exact
+direct-definition subject `DirectDefinition(D)`:
 
 ```text
-U / D -> {C0}
-V / D -> {C1}
-W / D -> {C0, C1}
+U / D -> {DirectDefinition(D), Construction(C0 -> D)}
+V / D -> {DirectDefinition(D), Construction(C1 -> D)}
+W / D -> {DirectDefinition(D), Construction(C0 -> D), Construction(C1 -> D)}
 ```
 
-The test proves that W contains the same exact C0 and C1 identities observed
-at U and V. Substituting the global union at U, removing one origin at W, or
-tampering with the V4 arm ordinal fails independent reconstruction or exact
-projection validation. Perturbing MonoCat allocation with unrelated nodes
-changes local IDs but leaves the complete replay root bytes unchanged.
+The test proves that W contains the same exact direct subject and the same C0
+and C1 identities observed at U and V. Direct and construction identities are
+distinct. Removing either subject from U, replacing the mixed set with only
+the definition subject, substituting the global union at U, or removing one
+origin at W fails independent reconstruction. Perturbing MonoCat allocation
+with unrelated nodes leaves all complete invocation records and replay-root
+bytes unchanged.
+
+Changing a V4 candidate ordinal leaves the already-sealed native replay
+records and root bytes unchanged, then fails only the terminal V4 projection
+check. This executable gate proves the dependency direction is V5 replay to
+V4 oracle, never V4 ordinal to V5 identity.
 
 ## 8. Next authorized boundary
 
