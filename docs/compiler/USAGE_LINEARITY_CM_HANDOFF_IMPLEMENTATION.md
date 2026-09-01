@@ -172,6 +172,9 @@ Replay callable candidate origins privately
 
 77f4c0d51390796169aebcccfd328debc27714e9
 Prove I2B-A origin and projection authority
+
+7c480daac3700415f84df3e6ab336066b81aad21
+Make I2B-A origins occurrence-proven
 ```
 
 ### UL-CM-I3 — EffectAudit predecessor reconstruction

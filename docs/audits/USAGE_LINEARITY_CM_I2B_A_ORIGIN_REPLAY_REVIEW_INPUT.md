@@ -1,7 +1,7 @@
 # UL-CM-I2B-A Private Origin Replay Review Input
 
-Status: bounded I2B-A verification gate complete and ready to freeze. No
-production V5 publication is claimed.
+Status: bounded I2B-A occurrence-origin correction and verification matrix
+complete and ready to freeze. No production V5 publication is claimed.
 
 ## Authority lineage
 
@@ -11,6 +11,7 @@ production V5 publication is claimed.
 | Frozen I2A implementation | `e28b9d151a86edfe1955d417b3500f139bd0ac9f` |
 | I2B-A private replay implementation | `c0e0b964e1447cb7cd91540cdc06c6eeb576df60` |
 | I2B-A authority verification gate | `77f4c0d51390796169aebcccfd328debc27714e9` |
+| I2B-A occurrence-proven origin correction | `7c480daac3700415f84df3e6ab336066b81aad21` |
 
 ## Review question
 
@@ -106,19 +107,21 @@ Executed before documentation commit:
 
 ```text
 cargo test --lib i2b_a_ -j 2 -- --test-threads=1
-    5 passed
+    6 passed
 
 cargo test --lib usage_linearity_handoff_v5 -j 2 -- --test-threads=1
-    20 passed
+    21 passed
 
 cargo test --lib compiler::callable_materialization -j 2 -- --test-threads=1
-    76 passed
+    77 passed
 
-cargo test --lib -j 2 -- --test-threads=1
-    1239 passed
+cargo test --all-targets -j 2 -- --test-threads=1
+    library: 1240 passed
+    binary: 1 passed
+    negative_abi: 2 passed
 
 cargo test --all-features --lib -j 2 -- --test-threads=1
-    1637 passed; 1 ignored
+    1638 passed; 1 ignored
 ```
 
 Final documentation/conformance gates:

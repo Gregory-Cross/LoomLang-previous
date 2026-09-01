@@ -2,8 +2,9 @@
 
 Status: bounded private prerequisite implemented at
 `c0e0b964e1447cb7cd91540cdc06c6eeb576df60` and authority-separated by the
-verification gate at `77f4c0d51390796169aebcccfd328debc27714e9`. This checkpoint does not
-authorize general UL-CM-I2, CallableTopology V5 publication, EffectAudit
+verification gate at `77f4c0d51390796169aebcccfd328debc27714e9`, with occurrence-proven
+origin authority corrected at `7c480daac3700415f84df3e6ab336066b81aad21`. This checkpoint does
+not authorize general UL-CM-I2, CallableTopology V5 publication, EffectAudit
 migration, or UsageLinearity.
 
 ## 1. Purpose
