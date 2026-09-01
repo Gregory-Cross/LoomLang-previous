@@ -1,8 +1,12 @@
 use crate::pcg::ids::*;
+use crate::pcg::source_identity::{
+    BoundRootDeclarationAuthorityV1, SourceCompilationIdentityContextV1,
+    SourceRootDeclarationOriginV1,
+};
 use crate::pcg::surface_node::SurfaceNode;
 use crate::pcg::types::Span;
 use cranelift_entity::{EntityRef, PrimaryMap, SecondaryMap};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Elaboration-issued authority for the source of a Curry capture. The
 /// authority is deliberately relative to the callable construction site;
@@ -32,6 +36,11 @@ pub struct SurfaceGraph {
     pub nodes: PrimaryMap<SurfaceId, SurfaceNode>,
     pub provenance: SecondaryMap<SurfaceId, SourceAnchor>,
     pub roots: Vec<SurfaceId>,
+    /// Present only on the explicit I2A source-authority path. The path-only
+    /// V4 API never synthesizes this context.
+    pub(crate) source_identity_context: Option<SourceCompilationIdentityContextV1>,
+    /// Declaring-unit/source identity established before imports are merged.
+    pub(crate) source_root_origins: BTreeMap<SurfaceId, SourceRootDeclarationOriginV1>,
 }
 
 impl SurfaceGraph {
@@ -40,6 +49,8 @@ impl SurfaceGraph {
             nodes: PrimaryMap::new(),
             provenance: SecondaryMap::new(),
             roots: Vec::new(),
+            source_identity_context: None,
+            source_root_origins: BTreeMap::new(),
         }
     }
 
@@ -48,6 +59,8 @@ impl SurfaceGraph {
             nodes: PrimaryMap::with_capacity(capacity),
             provenance: SecondaryMap::with_capacity(capacity),
             roots: Vec::with_capacity(capacity),
+            source_identity_context: None,
+            source_root_origins: BTreeMap::new(),
         }
     }
 
@@ -91,6 +104,9 @@ pub struct BoundGraph {
     pub nodes: PrimaryMap<BoundId, crate::pcg::bound_node::BoundNode>,
     pub provenance: SecondaryMap<BoundId, SourceAnchor>,
     pub roots: Vec<BoundId>,
+    pub(crate) source_identity_context: Option<SourceCompilationIdentityContextV1>,
+    pub(crate) source_root_authorities: BTreeMap<BoundId, BoundRootDeclarationAuthorityV1>,
+    pub(crate) source_authority_required_roots: BTreeSet<BoundId>,
 }
 
 impl BoundGraph {
@@ -99,6 +115,9 @@ impl BoundGraph {
             nodes: PrimaryMap::new(),
             provenance: SecondaryMap::new(),
             roots: Vec::new(),
+            source_identity_context: None,
+            source_root_authorities: BTreeMap::new(),
+            source_authority_required_roots: BTreeSet::new(),
         }
     }
 
@@ -107,6 +126,9 @@ impl BoundGraph {
             nodes: PrimaryMap::with_capacity(capacity),
             provenance: SecondaryMap::with_capacity(capacity),
             roots: Vec::with_capacity(capacity),
+            source_identity_context: None,
+            source_root_authorities: BTreeMap::new(),
+            source_authority_required_roots: BTreeSet::new(),
         }
     }
 
@@ -160,6 +182,9 @@ pub struct CatGraph {
     /// source lambda. This authorizes CurrentClosure in its helper body.
     pub recursive_callable_sites: SecondaryMap<CatId, bool>,
     pub roots: Vec<CatId>,
+    pub(crate) source_identity_context: Option<SourceCompilationIdentityContextV1>,
+    pub(crate) source_root_authorities: BTreeMap<CatId, BoundRootDeclarationAuthorityV1>,
+    pub(crate) source_authority_required_roots: BTreeSet<CatId>,
 }
 
 impl CatGraph {
@@ -173,6 +198,9 @@ impl CatGraph {
             capture_source_authorities: BTreeMap::new(),
             recursive_callable_sites: SecondaryMap::new(),
             roots: Vec::new(),
+            source_identity_context: None,
+            source_root_authorities: BTreeMap::new(),
+            source_authority_required_roots: BTreeSet::new(),
         }
     }
 
@@ -186,6 +214,9 @@ impl CatGraph {
             capture_source_authorities: BTreeMap::new(),
             recursive_callable_sites: SecondaryMap::with_capacity(capacity),
             roots: Vec::with_capacity(capacity),
+            source_identity_context: None,
+            source_root_authorities: BTreeMap::new(),
+            source_authority_required_roots: BTreeSet::new(),
         }
     }
 

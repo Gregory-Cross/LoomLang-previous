@@ -3,6 +3,9 @@ use crate::pcg::callable_signature::CallableSignatureTable;
 use crate::pcg::callable_topology::CallableTopology;
 use crate::pcg::dictionary::DictionarySchemaTable;
 use crate::pcg::ids::{BoundId, DefId, EvidenceId, ModelId, MonoCatId};
+use crate::pcg::source_identity::{
+    SourceCompilationIdentityContextV1, SourceDeclarationKindV1, SourceExecutableDefinitionOriginV1,
+};
 use cranelift_entity::{PrimaryMap, SecondaryMap};
 use std::collections::BTreeMap;
 
@@ -58,6 +61,13 @@ pub struct MonoCatModule {
 
     /// Exact Curry sites authorized to construct a self-recursive callable.
     pub recursive_callable_sites: SecondaryMap<MonoCatId, bool>,
+
+    /// I2A source/executable lineage. This is independent of the later
+    /// executable `DefinitionKind` and remains unused by production V4.
+    pub(crate) source_identity_context: Option<SourceCompilationIdentityContextV1>,
+    pub(crate) source_definition_origins:
+        SecondaryMap<DefId, Option<SourceExecutableDefinitionOriginV1>>,
+    pub(crate) source_definition_authority_required: std::collections::BTreeSet<DefId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,7 +93,63 @@ impl MonoCatModule {
             static_definition_targets: SecondaryMap::new(),
             capture_source_authorities: BTreeMap::new(),
             recursive_callable_sites: SecondaryMap::new(),
+            source_identity_context: None,
+            source_definition_origins: SecondaryMap::new(),
+            source_definition_authority_required: std::collections::BTreeSet::new(),
         }
+    }
+
+    pub fn has_source_declaration_authority(&self) -> bool {
+        self.source_identity_context.is_some()
+    }
+
+    pub fn source_declaration_identity_bytes(&self, definition: DefId) -> Option<&[u8]> {
+        self.source_definition_origins
+            .get(definition)
+            .and_then(Option::as_ref)
+            .map(|origin| origin.source_declaration().canonical_bytes())
+    }
+
+    pub fn source_unit_identity_bytes(&self, definition: DefId) -> Option<&[u8]> {
+        self.source_definition_origins
+            .get(definition)
+            .and_then(Option::as_ref)
+            .map(|origin| origin.bound().source().unit_identity().canonical_bytes())
+    }
+
+    pub fn source_bound_authority_bytes(&self, definition: DefId) -> Option<&[u8]> {
+        self.source_definition_origins
+            .get(definition)
+            .and_then(Option::as_ref)
+            .map(|origin| origin.bound().authority().canonical_bytes())
+    }
+
+    pub fn source_binding_scope_identity_bytes(&self, definition: DefId) -> Option<&[u8]> {
+        self.source_definition_origins
+            .get(definition)
+            .and_then(Option::as_ref)
+            .map(|origin| origin.bound().binding_scope().canonical_bytes())
+    }
+
+    pub fn source_executable_identity_bytes(&self, definition: DefId) -> Option<&[u8]> {
+        self.source_definition_origins
+            .get(definition)
+            .and_then(Option::as_ref)
+            .map(|origin| origin.executable().canonical_bytes())
+    }
+
+    pub fn source_specialization_identity_bytes(&self, definition: DefId) -> Option<&[u8]> {
+        self.source_definition_origins
+            .get(definition)
+            .and_then(Option::as_ref)
+            .map(|origin| origin.specialization().canonical_bytes())
+    }
+
+    pub fn source_declaration_kind(&self, definition: DefId) -> Option<SourceDeclarationKindV1> {
+        self.source_definition_origins
+            .get(definition)
+            .and_then(Option::as_ref)
+            .map(SourceExecutableDefinitionOriginV1::source_kind)
     }
 }
 

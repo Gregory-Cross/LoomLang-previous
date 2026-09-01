@@ -112,6 +112,9 @@ pub enum ElaborationError {
         binder: BoundId,
         provenance: SourceAnchor,
     },
+
+    #[error("bound declaration root {node:?} is missing I2A source authority")]
+    MissingBoundSourceAuthority { node: BoundId },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +167,7 @@ impl BinderEnvironment {
 pub fn elaborate(graph: &BoundGraph) -> Result<CatGraph, ElaborationError> {
     let capacity = graph.node_count() * 2;
     let mut out = CatGraph::new_with_capacity(capacity);
+    out.source_identity_context = graph.source_identity_context.clone();
 
     let mut ctx = ElabCtx {
         src: graph,
@@ -178,6 +182,14 @@ pub fn elaborate(graph: &BoundGraph) -> Result<CatGraph, ElaborationError> {
         let new_root = ctx.abstract_node(root_id, &env)?;
         categorical_roots.insert(root_id, new_root);
         ctx.out.mark_as_root(new_root);
+        if let Some(authority) = graph.source_root_authorities.get(&root_id) {
+            ctx.out
+                .source_root_authorities
+                .insert(new_root, authority.clone());
+            ctx.out.source_authority_required_roots.insert(new_root);
+        } else if graph.source_authority_required_roots.contains(&root_id) {
+            return Err(ElaborationError::MissingBoundSourceAuthority { node: root_id });
+        }
         let root_metadata = if let BoundNode::Lambda {
             name: Some(n),
             params,

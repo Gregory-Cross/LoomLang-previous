@@ -10,10 +10,22 @@ pub fn desugar_match(graph: &SurfaceGraph) -> Result<SurfaceGraph> {
     // Reginald's Optimization: lower bound * 2 to accommodate cascade expansion
     let mut new_graph = SurfaceGraph::new_with_capacity(graph.nodes.len() * 2);
     let mut node_map = HashMap::new();
+    new_graph.source_identity_context = graph.source_identity_context.clone();
 
     for &root in &graph.roots {
         let new_root = transform_recursive(graph, &mut new_graph, &mut node_map, root)?;
         new_graph.mark_as_root(new_root);
+        if let Some(origin) = graph.source_root_origins.get(&root) {
+            new_graph
+                .source_root_origins
+                .insert(new_root, origin.clone());
+        } else if graph.source_identity_context.is_some()
+            && !matches!(graph.get_node(root), Some(SurfaceNode::Import { .. }))
+        {
+            return Err(anyhow!(
+                "I2A source root {root:?} lost declaration authority during HIR transformation"
+            ));
+        }
     }
 
     Ok(new_graph)

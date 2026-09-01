@@ -5,9 +5,10 @@ use crate::pcg::ids::{CatId, DefId, MonoCatId};
 use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::primitive::PrimitiveId;
+use crate::pcg::source_identity::{SourceExecutableDefinitionOriginV1, SourceIdentityError};
 use crate::structure_graph::StructureGraph;
 use anyhow::{Result, anyhow};
-use cranelift_entity::PrimaryMap;
+use cranelift_entity::{PrimaryMap, SecondaryMap};
 use std::collections::{HashMap, VecDeque};
 
 pub struct Monomorphizer {
@@ -35,6 +36,7 @@ impl Monomorphizer {
         self.worklist.clear();
         let mut mono_graph = MonoCatGraph::new_with_capacity(cat_graph.node_count());
         let mut definitions = PrimaryMap::new();
+        let mut source_definition_origins = SecondaryMap::new();
         let mut root_definitions = Vec::new();
 
         for &root_id in &cat_graph.roots {
@@ -63,6 +65,12 @@ impl Monomorphizer {
                 });
                 self.root_definitions.insert(root_id, def_id);
                 root_definitions.push((def_id, mono_id));
+                if let Some(bound) = cat_graph.source_root_authorities.get(&root_id).cloned() {
+                    source_definition_origins[def_id] =
+                        Some(SourceExecutableDefinitionOriginV1::monomorphic(bound)?);
+                } else if cat_graph.source_authority_required_roots.contains(&root_id) {
+                    return Err(SourceIdentityError::MissingSourceRootAuthority.into());
+                }
             }
         }
 
@@ -97,6 +105,13 @@ impl Monomorphizer {
 
         let mut module = MonoCatModule::new(mono_graph);
         module.definitions = definitions;
+        module.source_identity_context = cat_graph.source_identity_context.clone();
+        module.source_definition_origins = source_definition_origins;
+        module.source_definition_authority_required = cat_graph
+            .source_authority_required_roots
+            .iter()
+            .filter_map(|root| self.root_definitions.get(root).copied())
+            .collect();
         for (reference, target_root) in cat_graph.static_definition_roots.iter() {
             let Some(target_root) = target_root else {
                 continue;

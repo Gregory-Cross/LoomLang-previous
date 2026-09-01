@@ -24,9 +24,13 @@ use crate::parser::lexer::Lexer;
 use crate::parser::parser::Parser;
 use crate::pcg::arena::{SourceAnchor, SurfaceGraph};
 use crate::pcg::ids::SurfaceId;
+use crate::pcg::source_identity::{
+    LogicalSourceUnitCoordinateV1, SourceCompilationIdentityContextV1, SourceIdentityError,
+    SourceRootDeclarationOriginV1,
+};
 use crate::pcg::surface_node::SurfaceNode;
 use anyhow::{Context, Result, anyhow};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -42,6 +46,11 @@ pub struct Linker {
 
     /// Set of modules currently being compiled (for cycle detection)
     compilation_stack: HashSet<PathBuf>,
+
+    /// Physical-path associations are transaction checks only. They never
+    /// enter source identity bytes.
+    identity_unit_paths: BTreeMap<LogicalSourceUnitCoordinateV1, PathBuf>,
+    identity_path_units: BTreeMap<PathBuf, LogicalSourceUnitCoordinateV1>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -58,6 +67,10 @@ enum SurfaceMergeError {
     MissingImportedRootMapping { root: SurfaceId },
     #[error("source node {node:?} has no provenance")]
     MissingImportedProvenance { node: SurfaceId },
+    #[error("surface merge mixed distinct or missing source identity contexts")]
+    SourceIdentityContextMismatch,
+    #[error("source root {root:?} has no I2A declaration origin")]
+    MissingSourceRootOrigin { root: SurfaceId },
 }
 
 #[derive(Debug)]
@@ -72,6 +85,7 @@ struct ValidatedMergePlan {
     nodes: Vec<PlannedSurfaceNode>,
     roots: Vec<SurfaceId>,
     omitted_imports: HashSet<SurfaceId>,
+    root_origins: Vec<(SurfaceId, SourceRootDeclarationOriginV1)>,
 }
 
 impl Linker {
@@ -81,6 +95,8 @@ impl Linker {
             resolver: ModuleResolver::new(),
             module_cache: HashSet::new(),
             compilation_stack: HashSet::new(),
+            identity_unit_paths: BTreeMap::new(),
+            identity_path_units: BTreeMap::new(),
         }
     }
 
@@ -90,6 +106,8 @@ impl Linker {
             resolver,
             module_cache: HashSet::new(),
             compilation_stack: HashSet::new(),
+            identity_unit_paths: BTreeMap::new(),
+            identity_path_units: BTreeMap::new(),
         }
     }
 
@@ -110,6 +128,18 @@ impl Linker {
     /// the final target-independent effect-audit authority.
     pub fn link_effect_audited(self, entry_file: &str) -> Result<EffectAuditedCompilation> {
         let monomorphized = self.link_unclassified(entry_file)?;
+        EffectAuditPipeline::run(monomorphized)
+            .with_context(|| format!("effect audit failed for {entry_file}"))
+    }
+
+    /// Explicit I2A source-authority entry. The manifest is semantic input;
+    /// the physical path remains lookup/provenance only.
+    pub fn link_effect_audited_with_source_identity(
+        self,
+        entry_file: &str,
+        context: SourceCompilationIdentityContextV1,
+    ) -> Result<EffectAuditedCompilation> {
+        let monomorphized = self.link_unclassified_with_source_identity(entry_file, context)?;
         EffectAuditPipeline::run(monomorphized)
             .with_context(|| format!("effect audit failed for {entry_file}"))
     }
@@ -150,6 +180,25 @@ impl Linker {
         // Compile entry file and all dependencies
         let unified_pcg = self.compile_module(&entry_path)?;
 
+        Self::finish_unclassified(unified_pcg)
+    }
+
+    /// Opt-in I2A authority path. No default context is synthesized by
+    /// `link_unclassified`; callers must supply the complete logical manifest.
+    pub fn link_unclassified_with_source_identity(
+        mut self,
+        entry_file: &str,
+        context: SourceCompilationIdentityContextV1,
+    ) -> Result<MonomorphizedMonoCatProgram> {
+        context.validate()?;
+        let entry_path = std::path::PathBuf::from(entry_file).canonicalize()?;
+        let entry_unit = context.entry_unit().clone();
+        let unified_pcg =
+            self.compile_module_with_source_identity(&entry_path, &context, &entry_unit)?;
+        Self::finish_unclassified(unified_pcg)
+    }
+
+    fn finish_unclassified(unified_pcg: SurfaceGraph) -> Result<MonomorphizedMonoCatProgram> {
         // Phase 1.5: Pure Functional HIR Transforms (Match Desugaring)
         let unified_pcg = crate::compiler::hir_transform::desugar_match(&unified_pcg)?;
 
@@ -172,6 +221,13 @@ impl Linker {
             .monomorphize(&poly_pcg, crate::structure_graph::StructureGraph::new())
             .map_err(|e| anyhow::anyhow!("Monomorphization failed: {}", e))?;
 
+        if monomorphized.module().has_source_declaration_authority() {
+            crate::pcg::source_identity::independently_validate_module_source_authority(
+                monomorphized.module(),
+            )
+            .context("I2A source declaration authority validation failed")?;
+        }
+
         Ok(monomorphized)
     }
 
@@ -179,7 +235,31 @@ impl Linker {
     ///
     /// This is the core recursive compilation function.
     fn compile_module(&mut self, module_path: &Path) -> Result<SurfaceGraph> {
+        self.compile_module_impl(module_path, None)
+    }
+
+    fn compile_module_with_source_identity(
+        &mut self,
+        module_path: &Path,
+        context: &SourceCompilationIdentityContextV1,
+        logical_unit: &LogicalSourceUnitCoordinateV1,
+    ) -> Result<SurfaceGraph> {
+        self.compile_module_impl(module_path, Some((context, logical_unit)))
+    }
+
+    fn compile_module_impl(
+        &mut self,
+        module_path: &Path,
+        source_identity: Option<(
+            &SourceCompilationIdentityContextV1,
+            &LogicalSourceUnitCoordinateV1,
+        )>,
+    ) -> Result<SurfaceGraph> {
         let module_path = module_path.canonicalize()?;
+
+        if let Some((_, logical_unit)) = source_identity {
+            self.bind_logical_unit_to_path(logical_unit, &module_path)?;
+        }
 
         // Check cache first
         // Note: We can't return cached PCG directly because ProgramCausalGraph doesn't implement Clone
@@ -189,7 +269,11 @@ impl Linker {
             // Module already compiled as part of this linking session
             // For now, just return an empty PCG (imports are already resolved)
             // Later: Implement proper module sharing
-            return Ok(SurfaceGraph::new());
+            let mut empty = SurfaceGraph::new();
+            if let Some((context, _)) = source_identity {
+                empty.source_identity_context = Some(context.clone());
+            }
+            return Ok(empty);
         }
 
         // Check for cyclic dependency
@@ -225,6 +309,10 @@ impl Linker {
             )
         })?;
 
+        if let Some((context, logical_unit)) = source_identity {
+            Self::attach_source_root_origins(&mut pcg, context, logical_unit)?;
+        }
+
         // Extract import declarations
         let imports = self.extract_imports(&pcg);
 
@@ -242,7 +330,16 @@ impl Linker {
                 .map_err(|e| anyhow!("In {}: {}", module_path.display(), e))?;
 
             // Recursively compile the imported module
-            let imported_pcg = self.compile_module(&import_file_path)?;
+            let imported_pcg = if let Some((context, logical_unit)) = source_identity {
+                let imported_unit = context.resolve_import(logical_unit, &import.module_path)?;
+                self.compile_module_with_source_identity(
+                    &import_file_path,
+                    context,
+                    &imported_unit,
+                )?
+            } else {
+                self.compile_module(&import_file_path)?
+            };
 
             // Merge imported PCG into current PCG
             // Phase 15 Week 1: For now, just add all nodes from imported module
@@ -263,6 +360,63 @@ impl Linker {
         self.module_cache.insert(module_path.clone());
 
         Ok(pcg)
+    }
+
+    fn bind_logical_unit_to_path(
+        &mut self,
+        logical_unit: &LogicalSourceUnitCoordinateV1,
+        module_path: &Path,
+    ) -> Result<()> {
+        if let Some(previous) = self
+            .identity_unit_paths
+            .insert(logical_unit.clone(), module_path.to_path_buf())
+            && previous != module_path
+        {
+            return Err(SourceIdentityError::LogicalUnitPathAlias.into());
+        }
+        if let Some(previous) = self
+            .identity_path_units
+            .insert(module_path.to_path_buf(), logical_unit.clone())
+            && previous != *logical_unit
+        {
+            return Err(SourceIdentityError::ParsedPathUnitAlias.into());
+        }
+        Ok(())
+    }
+
+    fn attach_source_root_origins(
+        graph: &mut SurfaceGraph,
+        context: &SourceCompilationIdentityContextV1,
+        logical_unit: &LogicalSourceUnitCoordinateV1,
+    ) -> Result<()> {
+        graph.source_identity_context = Some(context.clone());
+        for &root in &graph.roots {
+            let Some(node) = graph.get_node(root) else {
+                return Err(SourceIdentityError::MissingSourceRootAuthority.into());
+            };
+            if matches!(node, SurfaceNode::Import { .. }) {
+                continue;
+            }
+            let SurfaceNode::Structure { head, body, .. } = node else {
+                return Err(SourceIdentityError::UnsupportedSourceRoot.into());
+            };
+            let Some(SurfaceNode::Atom(form)) = graph.get_node(*head) else {
+                return Err(SourceIdentityError::UnsupportedSourceRoot.into());
+            };
+            if form != "fn" || body.len() != 3 {
+                return Err(SourceIdentityError::UnsupportedSourceRoot.into());
+            }
+            let Some(SurfaceNode::Atom(name)) = graph.get_node(body[0]) else {
+                return Err(SourceIdentityError::UnsupportedSourceRoot.into());
+            };
+            let origin = SourceRootDeclarationOriginV1::named_root(
+                context,
+                logical_unit.clone(),
+                name.clone(),
+            )?;
+            graph.source_root_origins.insert(root, origin);
+        }
+        Ok(())
     }
 
     /// Extract all import declarations from a PCG
@@ -295,9 +449,20 @@ impl Linker {
 
     /// Validates the complete imported topology without mutable target access.
     fn plan_merge(
-        _target: &SurfaceGraph,
+        target: &SurfaceGraph,
         source: &SurfaceGraph,
     ) -> Result<ValidatedMergePlan, SurfaceMergeError> {
+        if target
+            .source_identity_context
+            .as_ref()
+            .map(|value| value.canonical_bytes())
+            != source
+                .source_identity_context
+                .as_ref()
+                .map(|value| value.canonical_bytes())
+        {
+            return Err(SurfaceMergeError::SourceIdentityContextMismatch);
+        }
         let mut nodes = Vec::with_capacity(source.nodes.len());
         let mut copied_ids = HashSet::with_capacity(source.nodes.len());
         let mut omitted_imports = HashSet::new();
@@ -336,10 +501,21 @@ impl Linker {
         }
 
         let mut roots = Vec::with_capacity(source.roots.len());
+        let mut root_origins = Vec::with_capacity(source.source_root_origins.len());
         for &root in &source.roots {
             match source.nodes.get(root) {
                 Some(SurfaceNode::Import { .. }) if omitted_imports.contains(&root) => {}
-                Some(_) if copied_ids.contains(&root) => roots.push(root),
+                Some(_) if copied_ids.contains(&root) => {
+                    roots.push(root);
+                    if source.source_identity_context.is_some() {
+                        let origin = source
+                            .source_root_origins
+                            .get(&root)
+                            .cloned()
+                            .ok_or(SurfaceMergeError::MissingSourceRootOrigin { root })?;
+                        root_origins.push((root, origin));
+                    }
+                }
                 Some(_) | None => {
                     return Err(SurfaceMergeError::MissingImportedRootMapping { root });
                 }
@@ -350,6 +526,7 @@ impl Linker {
             nodes,
             roots,
             omitted_imports,
+            root_origins,
         })
     }
 
@@ -359,6 +536,7 @@ impl Linker {
             nodes,
             roots,
             omitted_imports,
+            root_origins,
         } = plan;
         debug_assert!(roots.iter().all(|root| !omitted_imports.contains(root)));
 
@@ -383,6 +561,9 @@ impl Linker {
         for root in roots {
             target.mark_as_root(id_map[&root]);
         }
+        for (root, origin) in root_origins {
+            target.source_root_origins.insert(id_map[&root], origin);
+        }
     }
 }
 
@@ -402,7 +583,44 @@ struct ImportDeclaration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pcg::module::DefinitionKind;
+    use crate::pcg::source_identity::{
+        SourceCompilationIdentityContextV1, SourceDeclarationKindV1, SourceImportIdentityMappingV1,
+    };
     use std::fs;
+
+    fn source_context(
+        entry: &str,
+        imports: Vec<(&str, &[&str], &str)>,
+    ) -> SourceCompilationIdentityContextV1 {
+        SourceCompilationIdentityContextV1::new(
+            vec!["N".into()],
+            vec![entry.into()],
+            imports
+                .into_iter()
+                .map(|(importer, edge, imported)| {
+                    SourceImportIdentityMappingV1::new(
+                        vec![importer.into()],
+                        edge.iter().map(|segment| (*segment).to_string()).collect(),
+                        vec![imported.into()],
+                    )
+                    .unwrap()
+                })
+                .collect(),
+        )
+        .unwrap()
+    }
+
+    fn definition_named(
+        module: &crate::pcg::module::MonoCatModule,
+        name: &str,
+    ) -> crate::pcg::ids::DefId {
+        module
+            .definitions
+            .iter()
+            .find_map(|(definition, data)| (data.name == name).then_some(definition))
+            .unwrap_or_else(|| panic!("missing definition {name}"))
+    }
 
     fn graph_snapshot(
         graph: &SurfaceGraph,
@@ -656,6 +874,368 @@ mod tests {
         );
 
         // Clean up
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn i2a_same_imported_declaration_retains_source_identity_across_entry_contexts() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "loom_test_i2a_entry_context_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        let unit_b = temp_dir.join("b.loom");
+        let unit_a = temp_dir.join("a.loom");
+        fs::write(&unit_b, "fn{f,{x},add{x,1}}").unwrap();
+        fs::write(&unit_a, "import b\nfn{a,{},f{1}}").unwrap();
+        let resolver = || ModuleResolver::with_search_paths(vec![temp_dir.clone()]);
+
+        let standalone = Linker::with_resolver(resolver())
+            .link_unclassified_with_source_identity(
+                unit_b.to_str().unwrap(),
+                source_context("B", Vec::new()),
+            )
+            .unwrap();
+        let imported = Linker::with_resolver(resolver())
+            .link_unclassified_with_source_identity(
+                unit_a.to_str().unwrap(),
+                source_context("A", vec![("A", &["b"], "B")]),
+            )
+            .unwrap();
+        let standalone_f = definition_named(standalone.module(), "f");
+        let imported_f = definition_named(imported.module(), "f");
+
+        assert_eq!(
+            standalone.module().source_unit_identity_bytes(standalone_f),
+            imported.module().source_unit_identity_bytes(imported_f)
+        );
+        assert_eq!(
+            standalone
+                .module()
+                .source_declaration_identity_bytes(standalone_f),
+            imported
+                .module()
+                .source_declaration_identity_bytes(imported_f)
+        );
+        assert_ne!(
+            standalone
+                .module()
+                .source_binding_scope_identity_bytes(standalone_f),
+            imported
+                .module()
+                .source_binding_scope_identity_bytes(imported_f)
+        );
+        assert_ne!(
+            standalone
+                .module()
+                .source_bound_authority_bytes(standalone_f),
+            imported.module().source_bound_authority_bytes(imported_f)
+        );
+        let imported_a = definition_named(imported.module(), "a");
+        assert_eq!(
+            imported
+                .module()
+                .source_binding_scope_identity_bytes(imported_a),
+            imported
+                .module()
+                .source_binding_scope_identity_bytes(imported_f)
+        );
+        assert_ne!(standalone_f.as_u32(), imported_f.as_u32());
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn i2a_relocation_and_declaration_reordering_do_not_perturb_existing_identity() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("loom_test_i2a_relocation_{}", std::process::id()));
+        let first_dir = temp_dir.join("physical-one");
+        let second_dir = temp_dir.join("physical-two");
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&first_dir).unwrap();
+        fs::create_dir_all(&second_dir).unwrap();
+        let first = first_dir.join("arbitrary.loom");
+        let second = second_dir.join("renamed-file.loom");
+        fs::write(&first, "fn{f,{x},add{x,1}}\nfn{g,{},2}").unwrap();
+        fs::write(&second, "fn{g,{},2}\nfn{f,{renamed},add{renamed,1}}").unwrap();
+        let compile = |path: &Path| {
+            Linker::new()
+                .link_unclassified_with_source_identity(
+                    path.to_str().unwrap(),
+                    source_context("Unit", Vec::new()),
+                )
+                .unwrap()
+        };
+        let left = compile(&first);
+        let right = compile(&second);
+        let left_f = definition_named(left.module(), "f");
+        let right_f = definition_named(right.module(), "f");
+        assert_eq!(
+            left.module().source_declaration_identity_bytes(left_f),
+            right.module().source_declaration_identity_bytes(right_f)
+        );
+        assert_eq!(
+            left.module().source_bound_authority_bytes(left_f),
+            right.module().source_bound_authority_bytes(right_f)
+        );
+        let left_g = definition_named(left.module(), "g");
+        assert_ne!(
+            left.module().source_declaration_identity_bytes(left_f),
+            left.module().source_declaration_identity_bytes(left_g)
+        );
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn i2a_rejects_missing_manifest_edges_duplicate_linked_names_and_anonymous_roots() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("loom_test_i2a_rejections_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        fs::write(temp_dir.join("b.loom"), "fn{same,{},2}").unwrap();
+        fs::write(temp_dir.join("a.loom"), "import b\nfn{same,{},1}").unwrap();
+        let resolver = || ModuleResolver::with_search_paths(vec![temp_dir.clone()]);
+        let missing = Linker::with_resolver(resolver())
+            .link_unclassified_with_source_identity(
+                temp_dir.join("a.loom").to_str().unwrap(),
+                source_context("A", Vec::new()),
+            )
+            .unwrap_err();
+        assert!(format!("{missing:#}").contains("missing import identity edge"));
+
+        let duplicate = Linker::with_resolver(resolver())
+            .link_unclassified_with_source_identity(
+                temp_dir.join("a.loom").to_str().unwrap(),
+                source_context("A", vec![("A", &["b"], "B")]),
+            )
+            .unwrap_err();
+        assert!(format!("{duplicate:#}").contains("duplicate exact name"));
+
+        let anonymous_path = temp_dir.join("anonymous.loom");
+        fs::write(&anonymous_path, "fn{_,{},1}").unwrap();
+        let anonymous = Linker::new()
+            .link_unclassified_with_source_identity(
+                anonymous_path.to_str().unwrap(),
+                source_context("Anonymous", Vec::new()),
+            )
+            .unwrap_err();
+        assert!(format!("{anonymous:#}").contains("anonymous top-level"));
+
+        let mut nested = "0".to_string();
+        for _ in 0..258 {
+            nested = ["fn{_,{},", &nested, "}"].concat();
+        }
+        let deep_path = temp_dir.join("deep.loom");
+        fs::write(&deep_path, ["fn{deep,{},", &nested, "}"].concat()).unwrap();
+        let deep = Linker::new()
+            .link_unclassified_with_source_identity(
+                deep_path.to_str().unwrap(),
+                source_context("Deep", Vec::new()),
+            )
+            .unwrap_err();
+        assert!(format!("{deep:#}").contains("I2A lexical depth"));
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn i2a_source_kind_survives_global_initializer_reclassification() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("loom_test_i2a_source_kind_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        let source = temp_dir.join("factory.loom");
+        let plain_source = temp_dir.join("plain.loom");
+        fs::write(&source, "fn{factory,{},fn{inner,{x},add{x,1}}}").unwrap();
+        fs::write(&plain_source, "fn{factory,{},1}").unwrap();
+        let program = Linker::new()
+            .link_unclassified_with_source_identity(
+                source.to_str().unwrap(),
+                source_context("Factory", Vec::new()),
+            )
+            .unwrap();
+        let factory = definition_named(program.module(), "factory");
+        assert_eq!(
+            program.module().definitions[factory].kind,
+            DefinitionKind::GlobalInitializer
+        );
+        assert_eq!(
+            program.module().source_declaration_kind(factory),
+            Some(SourceDeclarationKindV1::NamedRootFunction)
+        );
+        assert!(
+            program
+                .module()
+                .source_specialization_identity_bytes(factory)
+                .unwrap()
+                .windows("SEMANTIC_SPECIALIZATION".len())
+                .any(|window| window == b"SEMANTIC_SPECIALIZATION")
+        );
+        assert!(
+            program
+                .module()
+                .source_declaration_identity_bytes(factory)
+                .unwrap()
+                .windows("SOURCE_DECLARATION".len())
+                .any(|window| window == b"SOURCE_DECLARATION")
+        );
+        let plain = Linker::new()
+            .link_unclassified_with_source_identity(
+                plain_source.to_str().unwrap(),
+                source_context("Factory", Vec::new()),
+            )
+            .unwrap();
+        let plain_factory = definition_named(plain.module(), "factory");
+        assert_eq!(
+            plain.module().definitions[plain_factory].kind,
+            DefinitionKind::Function
+        );
+        assert_eq!(
+            plain
+                .module()
+                .source_declaration_identity_bytes(plain_factory),
+            program.module().source_declaration_identity_bytes(factory)
+        );
+        assert_eq!(
+            plain
+                .module()
+                .source_executable_identity_bytes(plain_factory),
+            program.module().source_executable_identity_bytes(factory)
+        );
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn i2a_independent_reconstruction_rejects_removed_origin() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "loom_test_i2a_reconstruction_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        let source = temp_dir.join("main.loom");
+        fs::write(&source, "fn{main,{},42}").unwrap();
+        let program = Linker::new()
+            .link_unclassified_with_source_identity(
+                source.to_str().unwrap(),
+                source_context("Main", Vec::new()),
+            )
+            .unwrap();
+        let definition = definition_named(program.module(), "main");
+        let mut tampered = program.module().clone();
+        tampered.source_definition_origins[definition] = None;
+        assert!(matches!(
+            crate::pcg::source_identity::independently_validate_module_source_authority(
+                &tampered
+            ),
+            Err(SourceIdentityError::MissingDefinitionOrigin(missing)) if missing == definition
+        ));
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn i2a_merge_rejects_missing_root_origin_without_partial_publication() {
+        let context = source_context("Main", Vec::new());
+        let linker = Linker::new();
+        let mut target = SurfaceGraph::new();
+        target.source_identity_context = Some(context.clone());
+        let before = graph_snapshot(&target);
+        let mut source = SurfaceGraph::new();
+        source.source_identity_context = Some(context);
+        let root = source.add_node(SurfaceNode::Atom("missing".into()), SourceAnchor::Synthetic);
+        source.mark_as_root(root);
+        assert!(matches!(
+            linker.merge_pcg(&mut target, &source),
+            Err(SurfaceMergeError::MissingSourceRootOrigin { root: missing }) if missing == root
+        ));
+        assert_eq!(graph_snapshot(&target), before);
+        assert!(target.source_root_origins.is_empty());
+    }
+
+    #[test]
+    fn i2a_logical_unit_and_physical_lookup_relations_are_one_to_one() {
+        let unit_a = LogicalSourceUnitCoordinateV1::new(vec!["A".into()]).unwrap();
+        let unit_b = LogicalSourceUnitCoordinateV1::new(vec!["B".into()]).unwrap();
+        let path_a = PathBuf::from("C:/physical/a.loom");
+        let path_b = PathBuf::from("C:/physical/b.loom");
+
+        let mut logical_alias = Linker::new();
+        logical_alias
+            .bind_logical_unit_to_path(&unit_a, &path_a)
+            .unwrap();
+        assert!(matches!(
+            logical_alias.bind_logical_unit_to_path(&unit_a, &path_b),
+            Err(error)
+                if error.downcast_ref::<SourceIdentityError>()
+                    == Some(&SourceIdentityError::LogicalUnitPathAlias)
+        ));
+
+        let mut physical_alias = Linker::new();
+        physical_alias
+            .bind_logical_unit_to_path(&unit_a, &path_a)
+            .unwrap();
+        assert!(matches!(
+            physical_alias.bind_logical_unit_to_path(&unit_b, &path_a),
+            Err(error)
+                if error.downcast_ref::<SourceIdentityError>()
+                    == Some(&SourceIdentityError::ParsedPathUnitAlias)
+        ));
+    }
+
+    #[test]
+    fn i2a_is_non_authoritative_to_v4_effect_audit_and_drives_private_v5_shadow() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("loom_test_i2a_nonauthority_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        let source = temp_dir.join("main.loom");
+        fs::write(&source, "fn{main,{},42}").unwrap();
+        let source_text = source.to_str().unwrap();
+
+        let old = Linker::new().link_effect_audited(source_text).unwrap();
+        let new = Linker::new()
+            .link_effect_audited_with_source_identity(
+                source_text,
+                source_context("Main", Vec::new()),
+            )
+            .unwrap();
+        assert_eq!(old.program_identity_bytes(), new.program_identity_bytes());
+        assert_eq!(old.evidence_manifest_bytes(), new.evidence_manifest_bytes());
+        assert_eq!(old.readiness_counts(), new.readiness_counts());
+
+        let monomorphized = Linker::new()
+            .link_unclassified_with_source_identity(source_text, source_context("Main", Vec::new()))
+            .unwrap();
+        let erased =
+            crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
+                .unwrap();
+        let typed = crate::compiler::semantic_signature::derive(erased).unwrap();
+        let materialized =
+            crate::compiler::callable_materialization::CallableMaterialization::run(typed).unwrap();
+        crate::compiler::callable_materialization::validate_private_v5_usage_authority_shadow(
+            &materialized,
+        )
+        .unwrap();
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn path_only_v4_entry_never_synthesizes_i2a_authority() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("loom_test_i2a_path_only_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        let source = temp_dir.join("main.loom");
+        fs::write(&source, "fn{main,{},42}").unwrap();
+        let program = Linker::new()
+            .link_unclassified(source.to_str().unwrap())
+            .unwrap();
+        assert!(!program.module().has_source_declaration_authority());
+        assert!(
+            crate::pcg::source_identity::independently_validate_module_source_authority(
+                program.module()
+            )
+            .is_err()
+        );
         let _ = fs::remove_dir_all(&temp_dir);
     }
 

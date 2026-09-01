@@ -1,6 +1,7 @@
 use crate::pcg::arena::{BoundGraph, SurfaceGraph};
 use crate::pcg::bound_node::BoundNode;
 use crate::pcg::ids::{BoundId, SurfaceId};
+use crate::pcg::source_identity::{BoundRootDeclarationAuthorityV1, SourceIdentityError};
 use crate::pcg::surface_node::SurfaceNode;
 use crate::pcg::types::{DelimiterPair, EscapeAnalysis, Intrinsic};
 use anyhow::{Result, anyhow};
@@ -80,8 +81,11 @@ fn resolve_intrinsic(name: &str) -> Option<Intrinsic> {
 impl BindingResolver {
     pub fn resolve(surface_graph: &SurfaceGraph) -> Result<BoundGraph> {
         let mut poly_graph = BoundGraph::new_with_capacity(surface_graph.nodes.len());
+        poly_graph.source_identity_context = surface_graph.source_identity_context.clone();
         let mut env = Env::new();
         let mut node_map = HashMap::new();
+        let mut bound_roots = HashMap::new();
+        let mut linked_names = HashMap::<String, SurfaceId>::new();
 
         let mut lambda_captures = HashMap::new();
 
@@ -104,7 +108,15 @@ impl BindingResolver {
                 continue;
             };
             if name == "_" {
+                if surface_graph.source_identity_context.is_some() {
+                    return Err(SourceIdentityError::AnonymousSourceDeclaration.into());
+                }
                 continue;
+            }
+            if surface_graph.source_identity_context.is_some()
+                && linked_names.insert(name.clone(), root).is_some()
+            {
+                return Err(SourceIdentityError::DuplicateBoundName(name.clone()).into());
             }
             let placeholder = poly_graph.add_node(
                 BoundNode::Literal("placeholder".to_string()),
@@ -126,12 +138,39 @@ impl BindingResolver {
                 &mut lambda_captures,
             )?;
             poly_graph.mark_as_root(new_root);
+            bound_roots.insert(root, new_root);
         }
 
         // Resolve captures for Lambda nodes
         for (lam_id, captures) in lambda_captures {
             if let Some(BoundNode::Lambda { captures: c, .. }) = poly_graph.nodes.get_mut(lam_id) {
                 *c = captures.into();
+            }
+        }
+
+        if let Some(context) = surface_graph.source_identity_context.as_ref() {
+            for (&surface_root, &bound_root) in &bound_roots {
+                let Some(source) = surface_graph
+                    .source_root_origins
+                    .get(&surface_root)
+                    .cloned()
+                else {
+                    // Parsed Import roots remain in the frozen V4 graph but
+                    // are not source declarations and mint no I2A authority.
+                    continue;
+                };
+                let parameter_count = match poly_graph.get_node(bound_root) {
+                    Some(BoundNode::Lambda { params, .. }) => params.len(),
+                    _ => return Err(SourceIdentityError::UnsupportedSourceRoot.into()),
+                };
+                let authority =
+                    BoundRootDeclarationAuthorityV1::bind(context, source, parameter_count)?;
+                poly_graph
+                    .source_root_authorities
+                    .insert(bound_root, authority);
+                poly_graph
+                    .source_authority_required_roots
+                    .insert(bound_root);
             }
         }
 
@@ -149,6 +188,9 @@ impl BindingResolver {
         current_lambda: Option<BoundId>,
         lambda_captures: &mut HashMap<BoundId, Vec<BoundId>>,
     ) -> Result<BoundId> {
+        if surface.source_identity_context.is_some() {
+            crate::pcg::source_identity::validate_i2a_lexical_depth(depth)?;
+        }
         // Since lexical scope dictates that a node evaluates differently based on the environment,
         // we can't memoize AST nodes globally if they contain variables.
         // For simplicity and correctness in this pure compiler, we'll recreate nodes unless they are truly stateless.

@@ -336,6 +336,8 @@ enum I1Error {
     RecursiveSemanticObject,
     #[error("source definition {0:?} has no sealed bound-declaration authority")]
     MissingSourceOwnerAuthority(DefId),
+    #[error("production I2A source authority failed independent reconstruction")]
+    InvalidProductionSourceAuthority,
     #[error("generated definition {0:?} has no grounded construction origin")]
     MissingGeneratedOwnerOrigin(DefId),
     #[error("generated owner origins do not converge")]
@@ -558,7 +560,30 @@ fn derive_semantic_identities(
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SourceOwnerAuthoritySetV1 {
-    by_definition: BTreeMap<DefId, StableBoundDeclarationAuthorityV1>,
+    by_definition: BTreeMap<DefId, SourceOwnerAuthorityV1>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SourceOwnerAuthorityV1 {
+    Fixture(StableBoundDeclarationAuthorityV1),
+    Production {
+        bound: Box<[u8]>,
+        executable: Box<[u8]>,
+    },
+}
+impl SourceOwnerAuthorityV1 {
+    fn bound_bytes(&self) -> &[u8] {
+        match self {
+            Self::Fixture(identity) => identity.canonical_bytes(),
+            Self::Production { bound, .. } => bound,
+        }
+    }
+
+    fn executable_bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Fixture(_) => None,
+            Self::Production { executable, .. } => Some(executable),
+        }
+    }
 }
 impl SourceOwnerAuthoritySetV1 {
     #[cfg(test)]
@@ -576,7 +601,34 @@ impl SourceOwnerAuthoritySetV1 {
             payload.extend_from_slice(&data.user_parameter_count.to_le_bytes());
             by_definition.insert(
                 *definition,
-                StableBoundDeclarationAuthorityV1::mint(&mut session, payload)?,
+                SourceOwnerAuthorityV1::Fixture(StableBoundDeclarationAuthorityV1::mint(
+                    &mut session,
+                    payload,
+                )?),
+            );
+        }
+        Ok(Self { by_definition })
+    }
+
+    fn production(module: &MonoCatModule) -> Result<Self, I1Error> {
+        crate::pcg::source_identity::independently_validate_module_source_authority(module)
+            .map_err(|_| I1Error::InvalidProductionSourceAuthority)?;
+        let mut by_definition = BTreeMap::new();
+        for (definition, data) in module.definitions.iter() {
+            if data.kind == DefinitionKind::Closure {
+                continue;
+            }
+            let origin = module
+                .source_definition_origins
+                .get(definition)
+                .and_then(Option::as_ref)
+                .ok_or(I1Error::MissingSourceOwnerAuthority(definition))?;
+            by_definition.insert(
+                definition,
+                SourceOwnerAuthorityV1::Production {
+                    bound: origin.bound().authority().canonical_bytes().into(),
+                    executable: origin.executable().canonical_bytes().into(),
+                },
             );
         }
         Ok(Self { by_definition })
@@ -627,9 +679,16 @@ fn derive_owner_identities(
             .by_definition
             .get(&definition)
             .ok_or(I1Error::MissingSourceOwnerAuthority(definition))?;
-        let mut payload = vec![1, definition_kind_tag(data.kind)];
+        let mut payload = if source.executable_bytes().is_some() {
+            vec![3, definition_kind_tag(data.kind)]
+        } else {
+            vec![1, definition_kind_tag(data.kind)]
+        };
         payload.extend_from_slice(&data.user_parameter_count.to_le_bytes());
-        write_bytes(&mut payload, source.canonical_bytes())?;
+        if let Some(executable) = source.executable_bytes() {
+            write_bytes(&mut payload, executable)?;
+        }
+        write_bytes(&mut payload, source.bound_bytes())?;
         owners.insert(
             definition,
             StableCallableOwnerDefinitionIdentityV5::mint(session, payload)?,
@@ -1547,20 +1606,23 @@ pub(super) fn validate_materialized_shadow_non_authority(
     let topology = program.callable_topology();
     let before_bytes = topology.canonical_bytes().to_vec();
     let before_fingerprint = topology.fingerprint();
-    let mut ordinals = BTreeMap::new();
-    for (ordinal, (definition, _)) in module
-        .definitions
-        .iter()
-        .filter(|(_, data)| data.kind != DefinitionKind::Closure)
-        .enumerate()
-    {
-        ordinals.insert(
-            definition,
-            u32::try_from(ordinal + 1).map_err(|_| "fixture source ordinal overflow")?,
-        );
-    }
-    let sources =
-        SourceOwnerAuthoritySetV1::fixture(module, &ordinals).map_err(|error| error.to_string())?;
+    let sources = if module.has_source_declaration_authority() {
+        SourceOwnerAuthoritySetV1::production(module).map_err(|error| error.to_string())?
+    } else {
+        let mut ordinals = BTreeMap::new();
+        for (ordinal, (definition, _)) in module
+            .definitions
+            .iter()
+            .filter(|(_, data)| data.kind != DefinitionKind::Closure)
+            .enumerate()
+        {
+            ordinals.insert(
+                definition,
+                u32::try_from(ordinal + 1).map_err(|_| "fixture source ordinal overflow")?,
+            );
+        }
+        SourceOwnerAuthoritySetV1::fixture(module, &ordinals).map_err(|error| error.to_string())?
+    };
     let shadow = derive_shadow(module, &sources).map_err(|error| error.to_string())?;
     independently_reconstruct(module, &sources, &shadow).map_err(|error| error.to_string())?;
     let after = program.callable_topology();
