@@ -1,8 +1,8 @@
 # UL-CM-HANDOFF-I: Callable Usage Authority V5 Implementation
 
-Status: implementation checkpoint frozen after bounded review. UL-CM-I1 alone
-is authorized. UL-CM-I2, UL-CM-I3, UsageLinearity, and every physical/backend
-phase remain unauthorized.
+Status: UL-CM-I1 is frozen and UL-CM-I2A source-declaration authority is
+implemented for bounded review. General UL-CM-I2, UL-CM-I3, UsageLinearity,
+and every physical/backend phase remain unauthorized.
 
 Frozen authority:
 
@@ -65,6 +65,59 @@ and the sole production V5 CallableMaterialization publication.
 
 V4 then ceases to be selectable production authority. Historical V4 machinery
 may remain only for private regression comparison. Stop for review after I2.
+
+### UL-CM-I2A — stable source-declaration authority
+
+The accepted I2A correction is implemented as a predecessor-only authority
+slice before general I2. Its explicit host manifest supplies a semantic source
+namespace, an entry logical unit, and exact import-edge-to-logical-unit
+mappings. Physical paths remain lookup and diagnostic inputs only.
+
+The implemented preservation chain is:
+
+```text
+SourceCompilationIdentityContextV1
+    -> parsed source root origin
+    -> bound declaration authority in one linked-compilation scope
+    -> categorical root origin
+    -> monomorphic executable origin
+    -> private V5 callable-owner shadow input
+```
+
+The path-only compatibility APIs do not synthesize I2A authority. Atomic graph
+merge carries source-root authority with copied roots. The binder issues the
+contextual bound authority once, and later phases preserve it without name
+re-resolution.
+
+`SourceDeclarationKindV1::NamedRootFunction` is issued before
+monomorphization and remains distinct from executable `DefinitionKind`.
+Reclassification from `Function` to `GlobalInitializer` therefore cannot flow
+back into source-declaration or executable-lineage identity. The exact later
+executable kind remains a separate field in the private V5 owner grammar.
+
+I2A supports only the current explicit
+`MonomorphicNoSubstitutionV1` specialization producer. Generic substitution
+producers and multiple executable specializations remain part of general I2;
+I2A does not fabricate them.
+
+Independent validation reconstructs the context and every required source,
+bound, specialization, and executable record in reverse stable order. Complete
+canonical bytes are authoritative over fingerprints. Resource counters cover
+source units, import edges, declarations, binder records, binding scope,
+specializations, identity work, canonical bytes, aggregate work, and lexical
+depth; construction and replay pass the 512 KiB stack crucible.
+
+I2A is deliberately nonauthoritative to production V4 and EffectAudit. The
+controlled source crucible proves identical V4 EffectAudit program identity,
+evidence manifest, and readiness with and without I2A, while exercising the
+real source-issued records only through the private V5 shadow validator.
+
+Implementation authority:
+
+```text
+f2bb6a31acc8ba4961d5752900e6f78477d913d2
+Implement stable source declaration authority
+```
 
 ### UL-CM-I3 — EffectAudit predecessor reconstruction
 
