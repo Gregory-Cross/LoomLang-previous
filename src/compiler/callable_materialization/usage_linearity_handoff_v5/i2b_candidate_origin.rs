@@ -24,8 +24,12 @@ pub(super) enum I2bOriginError {
     MissingOccurrenceState,
     CandidateFlowShapeMismatch,
     CandidateFlowProtocolMismatch,
+    OrdinaryCandidateFlowProtocolMismatch,
+    OrdinaryProtocolReferenceMismatch,
     MissingConstructionOrigin,
     MissingRecursiveCurrentOrigin,
+    MissingOrdinaryCallSite,
+    UnexpectedOrdinaryCallEdge,
     DuplicateCandidateOrigin,
     EmptyClosedCandidateOriginSet,
     UnsupportedTraversalPrimitive,
@@ -568,6 +572,23 @@ pub(super) struct PrivateCandidateOriginReplayV1 {
     pub(super) readiness: I2bOriginReadiness,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct OriginAwareOrdinaryInvocationV1 {
+    pub(super) owner_definition: DefId,
+    pub(super) structural_occurrence: Box<[u16]>,
+    pub(super) protocol_declarations: Box<[StableCallableProtocolDeclarationIdentity]>,
+    pub(super) semantic_protocol: CallableSemanticProtocolIdentity,
+    pub(super) candidates: OriginAwareCandidateKnowledgeV1,
+    pub(super) identity: StableOrdinaryOriginInvocationIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PrivateOrdinaryOriginReplayV1 {
+    pub(super) invocations: Box<[OriginAwareOrdinaryInvocationV1]>,
+    pub(super) root: StableOrdinaryOriginReplayIdentityV1,
+    pub(super) readiness: I2bOriginReadiness,
+}
+
 fn traversal_primitive_tag(primitive: PrimitiveId) -> Result<u8, I2bOriginError> {
     match primitive {
         PrimitiveId::OptionMap => Ok(1),
@@ -584,6 +605,20 @@ struct RawOriginInvocation {
     primitive: PrimitiveId,
     callable_protocol: CallableEntrySignatureId,
     candidates: OriginKnowledgeState,
+}
+
+#[derive(Clone, Debug)]
+struct RawOrdinaryOriginInvocation {
+    owner_definition: DefId,
+    structural_occurrence: Box<[u16]>,
+    callable_protocol: CallableEntrySignatureId,
+    candidates: OriginKnowledgeState,
+}
+
+#[derive(Default)]
+struct RawOriginReplays {
+    traversals: Vec<RawOriginInvocation>,
+    ordinary: Vec<RawOrdinaryOriginInvocation>,
 }
 
 fn open_source_shape(
@@ -703,11 +738,13 @@ fn replay_raw_origins(
     session: &mut I1Session,
     budget: &mut I2bOriginBudget,
     order: TraversalOrder,
-) -> Result<Vec<RawOriginInvocation>, I2bOriginError> {
+    include_ordinary: bool,
+) -> Result<RawOriginReplays, I2bOriginError> {
     let occurrence_paths =
         collect_occurrence_paths(module).map_err(|_| I2bOriginError::PredecessorReplayFailure)?;
     validate_occurrence_index(topology, &occurrence_paths)?;
     let mut invocations = BTreeMap::<(DefId, Vec<u16>), RawOriginInvocation>::new();
+    let mut ordinary = BTreeMap::<(DefId, Vec<u16>), RawOrdinaryOriginInvocation>::new();
 
     for definition in ordered(module.definitions.keys().collect(), order) {
         let data = &module.definitions[definition];
@@ -737,7 +774,16 @@ fn replay_raw_origins(
                 }
             )
         });
-        if !has_traversal {
+        let has_ordinary = include_ordinary
+            && node_by_path.values().any(|node| {
+                topology.call_at(definition, *node).is_some_and(|call| {
+                    matches!(
+                        topology.call_sites()[call].edge,
+                        CallableEdge::Indirect { .. }
+                    )
+                })
+            });
+        if !has_traversal && !has_ordinary {
             continue;
         }
         let root_path = Vec::new();
@@ -992,9 +1038,53 @@ fn replay_raw_origins(
                         return Err(I2bOriginError::MissingConstructionOrigin);
                     }
                     MonoCatNode::CatEval { arguments, .. } => {
-                        assign!(0, input.clone());
+                        let closure_path = child_path(&path, 0)?;
+                        assign_origin_input(
+                            &mut states,
+                            &mut pending,
+                            budget,
+                            closure_path.clone(),
+                            input.clone(),
+                        )?;
                         for index in 0..arguments.len() {
                             assign!(index + 1, input.clone());
+                        }
+                        if include_ordinary {
+                            let call = topology
+                                .call_at(definition, node)
+                                .ok_or(I2bOriginError::MissingOrdinaryCallSite)?;
+                            if let CallableEdge::Indirect { protocol, .. } =
+                                &topology.call_sites()[call].edge
+                            {
+                                let Some(closure_output) = states
+                                    .get(&closure_path)
+                                    .and_then(|state| state.output.as_ref())
+                                else {
+                                    continue;
+                                };
+                                let OriginFlowTree::Callable {
+                                    protocol: actual_protocol,
+                                    knowledge,
+                                } = closure_output
+                                else {
+                                    return Err(I2bOriginError::CandidateFlowShapeMismatch);
+                                };
+                                if actual_protocol != protocol {
+                                    return Err(
+                                        I2bOriginError::OrdinaryCandidateFlowProtocolMismatch,
+                                    );
+                                }
+                                ordinary.insert(
+                                    (definition, path.clone()),
+                                    RawOrdinaryOriginInvocation {
+                                        owner_definition: definition,
+                                        structural_occurrence: path.clone().into_boxed_slice(),
+                                        callable_protocol: *protocol,
+                                        candidates: knowledge.clone(),
+                                    },
+                                );
+                                budget.path_ordinals(path.len())?;
+                            }
                         }
                         // Call results carry no exact returned-origin contract
                         // in current CM, so every callable leaf remains Open.
@@ -1079,7 +1169,10 @@ fn replay_raw_origins(
             }
         }
     }
-    Ok(invocations.into_values().collect())
+    Ok(RawOriginReplays {
+        traversals: invocations.into_values().collect(),
+        ordinary: ordinary.into_values().collect(),
+    })
 }
 
 fn finalize_invocation(
@@ -1226,6 +1319,216 @@ fn finalize_invocation(
     })
 }
 
+fn direct_declaration_bytes(
+    definition: &StableCallableOwnerDefinitionIdentityV5,
+) -> Result<Vec<u8>, I2bOriginError> {
+    let mut session = I1Session::new(I1Limits::default());
+    let producer = producer_identity(&mut session, GeneratedCallableRuleV1::DirectDefinition)?;
+    let mut payload = vec![1];
+    write_bytes(&mut payload, definition.canonical_bytes())?;
+    write_bytes(&mut payload, producer.canonical_bytes())?;
+    Ok(
+        StableCallableProtocolDeclarationIdentity::mint(&mut session, payload)?
+            .canonical_bytes()
+            .to_vec(),
+    )
+}
+
+fn declarations_for_candidates(
+    shadow: &ShadowCallableUsageAuthorityV1,
+    local: CallableEntrySignatureId,
+    candidates: &OriginAwareCandidateKnowledgeV1,
+) -> Result<Box<[StableCallableProtocolDeclarationIdentity]>, I2bOriginError> {
+    let OriginAwareCandidateKnowledgeV1::Closed { arms } = candidates else {
+        return Ok(Box::new([]));
+    };
+    let mut declarations = Vec::new();
+    for arm in arms.iter() {
+        for origin in arm.origins.iter() {
+            let declaration = match origin {
+                CallableCandidateOriginV1::DirectDefinition { definition, .. } => {
+                    let expected = direct_declaration_bytes(definition)?;
+                    shadow
+                        .relations
+                        .references
+                        .iter()
+                        .find(|reference| {
+                            reference.local == local
+                                && reference.declaration.canonical_bytes() == expected
+                        })
+                        .map(|reference| reference.declaration.clone())
+                        .ok_or(I2bOriginError::OrdinaryProtocolReferenceMismatch)?
+                }
+                CallableCandidateOriginV1::Construction { construction, .. } => shadow
+                    .relations
+                    .constructions
+                    .iter()
+                    .find(|relation| {
+                        relation.protocol_ref.local == local
+                            && relation.construction.canonical_bytes()
+                                == construction.canonical_bytes()
+                    })
+                    .map(|relation| relation.protocol_ref.declaration.clone())
+                    .ok_or(I2bOriginError::OrdinaryProtocolReferenceMismatch)?,
+            };
+            declarations.push(declaration);
+        }
+    }
+    declarations.sort_by(|left, right| left.canonical_bytes().cmp(right.canonical_bytes()));
+    declarations.dedup_by(|left, right| left.canonical_bytes() == right.canonical_bytes());
+    if declarations.is_empty() {
+        return Err(I2bOriginError::OrdinaryProtocolReferenceMismatch);
+    }
+    Ok(declarations.into_boxed_slice())
+}
+
+fn finalize_ordinary_invocation(
+    raw: RawOrdinaryOriginInvocation,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    session: &mut I1Session,
+    budget: &mut I2bOriginBudget,
+) -> Result<OriginAwareOrdinaryInvocationV1, I2bOriginError> {
+    let owner = shadow
+        .owners
+        .get(&raw.owner_definition)
+        .ok_or(I2bOriginError::MissingConstructionOrigin)?;
+    let semantic = shadow
+        .semantic
+        .protocols
+        .get(&raw.callable_protocol)
+        .ok_or(I2bOriginError::OrdinaryProtocolReferenceMismatch)?
+        .clone();
+    let candidates = match raw.candidates {
+        OriginKnowledgeState::NoFlowYet => {
+            return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
+        }
+        OriginKnowledgeState::Open => OriginAwareCandidateKnowledgeV1::Open,
+        OriginKnowledgeState::Closed(candidates) => {
+            if candidates.is_empty() {
+                return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
+            }
+            let mut ordered = candidates.into_iter().collect::<Vec<_>>();
+            ordered.sort_by(|(left, _), (right, _)| {
+                shadow.owners[left]
+                    .canonical_bytes()
+                    .cmp(shadow.owners[right].canonical_bytes())
+            });
+            let mut arms = Vec::with_capacity(ordered.len());
+            for (ordinal, (definition, origins)) in ordered.into_iter().enumerate() {
+                if origins.is_empty() {
+                    return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
+                }
+                if origins.len() > budget.limits.origins_per_candidate {
+                    return Err(I2bOriginError::ResourceLimitExceeded {
+                        resource: "origins per candidate",
+                        limit: budget.limits.origins_per_candidate,
+                    });
+                }
+                let ordinal =
+                    u32::try_from(ordinal).map_err(|_| I2bOriginError::CanonicalLengthOverflow)?;
+                let candidate = shadow
+                    .owners
+                    .get(&definition)
+                    .ok_or(I2bOriginError::MissingConstructionOrigin)?
+                    .clone();
+                let mut occurrence_payload = Vec::new();
+                write_bytes(&mut occurrence_payload, owner.canonical_bytes())?;
+                write_path(&mut occurrence_payload, &raw.structural_occurrence)?;
+                occurrence_payload.push(0x80);
+                occurrence_payload.extend_from_slice(&ordinal.to_le_bytes());
+                budget.canonical_bytes(
+                    StableCallableFlowOccurrenceIdentityV1::DOMAIN.len() + occurrence_payload.len(),
+                )?;
+                let occurrence =
+                    StableCallableFlowOccurrenceIdentityV1::mint(session, occurrence_payload)?;
+
+                let mut origins = origins.into_iter().collect::<Vec<_>>();
+                origins.sort_by(|left, right| {
+                    left.identity()
+                        .canonical_bytes()
+                        .cmp(right.identity().canonical_bytes())
+                });
+                let mut previous = None::<&[u8]>;
+                for origin in &origins {
+                    origin.identity().validate()?;
+                    if previous.is_some_and(|bytes| bytes >= origin.identity().canonical_bytes()) {
+                        return Err(I2bOriginError::DuplicateCandidateOrigin);
+                    }
+                    let produced = match origin {
+                        CallableCandidateOriginV1::DirectDefinition { definition, .. } => {
+                            definition
+                        }
+                        CallableCandidateOriginV1::Construction {
+                            produced_definition,
+                            ..
+                        } => produced_definition,
+                    };
+                    if produced.canonical_bytes() != candidate.canonical_bytes() {
+                        return Err(I2bOriginError::MissingConstructionOrigin);
+                    }
+                    previous = Some(origin.identity().canonical_bytes());
+                }
+                let mut origin_set_payload = Vec::new();
+                write_bytes(&mut origin_set_payload, occurrence.canonical_bytes())?;
+                write_bytes(&mut origin_set_payload, candidate.canonical_bytes())?;
+                write_len(&mut origin_set_payload, origins.len())?;
+                for origin in &origins {
+                    write_bytes(&mut origin_set_payload, origin.identity().canonical_bytes())?;
+                }
+                budget.canonical_bytes(
+                    StableCallableCandidateOriginSetIdentityV1::DOMAIN.len()
+                        + origin_set_payload.len(),
+                )?;
+                let identity =
+                    StableCallableCandidateOriginSetIdentityV1::mint(session, origin_set_payload)?;
+                arms.push(CandidateOriginArmV1 {
+                    ordinal,
+                    definition,
+                    occurrence,
+                    candidate,
+                    origins: origins.into_boxed_slice(),
+                    identity,
+                });
+            }
+            OriginAwareCandidateKnowledgeV1::Closed {
+                arms: arms.into_boxed_slice(),
+            }
+        }
+    };
+    let protocol_declarations =
+        declarations_for_candidates(shadow, raw.callable_protocol, &candidates)?;
+
+    let mut payload = Vec::new();
+    write_bytes(&mut payload, owner.canonical_bytes())?;
+    write_path(&mut payload, &raw.structural_occurrence)?;
+    write_len(&mut payload, protocol_declarations.len())?;
+    for declaration in protocol_declarations.iter() {
+        write_bytes(&mut payload, declaration.canonical_bytes())?;
+    }
+    write_bytes(&mut payload, semantic.canonical_bytes())?;
+    match &candidates {
+        OriginAwareCandidateKnowledgeV1::Open => payload.push(1),
+        OriginAwareCandidateKnowledgeV1::Closed { arms } => {
+            payload.push(2);
+            write_len(&mut payload, arms.len())?;
+            for arm in arms.iter() {
+                write_bytes(&mut payload, arm.identity.canonical_bytes())?;
+            }
+        }
+    }
+    budget
+        .canonical_bytes(StableOrdinaryOriginInvocationIdentityV1::DOMAIN.len() + payload.len())?;
+    let identity = StableOrdinaryOriginInvocationIdentityV1::mint(session, payload)?;
+    Ok(OriginAwareOrdinaryInvocationV1 {
+        owner_definition: raw.owner_definition,
+        structural_occurrence: raw.structural_occurrence,
+        protocol_declarations,
+        semantic_protocol: semantic,
+        candidates,
+        identity,
+    })
+}
+
 fn compare_v4_projection(
     topology: &CallableTopology,
     shadow: &ShadowCallableUsageAuthorityV1,
@@ -1318,6 +1621,128 @@ fn canonical_replay_payload(
     Ok(payload)
 }
 
+fn ordinary_call_for_occurrence<'a>(
+    topology: &'a CallableTopology,
+    invocation: &OriginAwareOrdinaryInvocationV1,
+) -> Result<&'a CallableCallSite, I2bOriginError> {
+    let mut matching = topology.call_sites().values().filter(|call| {
+        call.owner_definition == invocation.owner_definition
+            && matches!(call.edge, CallableEdge::Indirect { .. })
+            && topology
+                .structural_occurrences()
+                .at(call.owner_definition, call.node)
+                .is_some_and(|paths| {
+                    paths
+                        .iter()
+                        .any(|path| path.as_ref() == invocation.structural_occurrence.as_ref())
+                })
+    });
+    let result = matching
+        .next()
+        .ok_or(I2bOriginError::MissingOrdinaryCallSite)?;
+    if matching.next().is_some() {
+        return Err(I2bOriginError::MissingOrdinaryCallSite);
+    }
+    Ok(result)
+}
+
+fn compare_ordinary_v4_projection(
+    topology: &CallableTopology,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    replay: &[OriginAwareOrdinaryInvocationV1],
+) -> Result<(), I2bOriginError> {
+    let expected = topology
+        .call_sites()
+        .values()
+        .filter(|call| matches!(call.edge, CallableEdge::Indirect { .. }))
+        .try_fold(0usize, |count, call| {
+            let occurrences = topology
+                .structural_occurrences()
+                .at(call.owner_definition, call.node)
+                .ok_or(I2bOriginError::V4ProjectionMismatch)?;
+            count
+                .checked_add(occurrences.len())
+                .ok_or(I2bOriginError::ResourceCounterOverflow(
+                    "ordinary invocation count",
+                ))
+        })?;
+    if expected != replay.len() {
+        return Err(I2bOriginError::V4ProjectionMismatch);
+    }
+    for invocation in replay {
+        let call = ordinary_call_for_occurrence(topology, invocation)?;
+        let CallableEdge::Indirect {
+            protocol,
+            closed_candidates,
+        } = &call.edge
+        else {
+            return Err(I2bOriginError::UnexpectedOrdinaryCallEdge);
+        };
+        let semantic = shadow
+            .semantic
+            .protocols
+            .get(protocol)
+            .ok_or(I2bOriginError::V4ProjectionMismatch)?;
+        if semantic.canonical_bytes() != invocation.semantic_protocol.canonical_bytes() {
+            return Err(I2bOriginError::V4ProjectionMismatch);
+        }
+        match (closed_candidates, &invocation.candidates) {
+            (None, OriginAwareCandidateKnowledgeV1::Open) => {}
+            (Some(v4), OriginAwareCandidateKnowledgeV1::Closed { arms })
+                if v4.len() == arms.len() =>
+            {
+                let v4_set = v4.iter().copied().collect::<BTreeSet<_>>();
+                let v5_set = arms
+                    .iter()
+                    .map(|arm| arm.definition)
+                    .collect::<BTreeSet<_>>();
+                if v4_set.len() != v4.len() || v4_set != v5_set {
+                    return Err(I2bOriginError::V4ProjectionMismatch);
+                }
+                let mut previous = None::<&[u8]>;
+                for (position, arm) in arms.iter().enumerate() {
+                    let ordinal = u32::try_from(position)
+                        .map_err(|_| I2bOriginError::CanonicalLengthOverflow)?;
+                    let owner = shadow
+                        .owners
+                        .get(&arm.definition)
+                        .ok_or(I2bOriginError::V4ProjectionMismatch)?;
+                    if arm.ordinal != ordinal
+                        || owner.canonical_bytes() != arm.candidate.canonical_bytes()
+                        || previous.is_some_and(|value| value >= arm.candidate.canonical_bytes())
+                    {
+                        return Err(I2bOriginError::V4ProjectionMismatch);
+                    }
+                    previous = Some(arm.candidate.canonical_bytes());
+                }
+            }
+            _ => return Err(I2bOriginError::V4ProjectionMismatch),
+        }
+        if declarations_for_candidates(shadow, *protocol, &invocation.candidates)?
+            != invocation.protocol_declarations
+        {
+            return Err(I2bOriginError::V4ProjectionMismatch);
+        }
+    }
+    Ok(())
+}
+
+fn canonical_ordinary_replay_payload(
+    invocations: &[OriginAwareOrdinaryInvocationV1],
+) -> Result<Vec<u8>, I2bOriginError> {
+    let mut identities = invocations
+        .iter()
+        .map(|invocation| invocation.identity.canonical_bytes().to_vec())
+        .collect::<Vec<_>>();
+    identities.sort();
+    let mut payload = Vec::new();
+    write_len(&mut payload, identities.len())?;
+    for identity in identities {
+        write_bytes(&mut payload, &identity)?;
+    }
+    Ok(payload)
+}
+
 fn derive_native_origin_replay_with_order(
     module: &MonoCatModule,
     shadow: &ShadowCallableUsageAuthorityV1,
@@ -1337,8 +1762,10 @@ fn derive_native_origin_replay_with_order(
         &mut identity_session,
         &mut budget,
         order,
+        false,
     )?;
     let mut invocations = raw
+        .traversals
         .into_iter()
         .map(|invocation| {
             finalize_invocation(invocation, shadow, &mut identity_session, &mut budget)
@@ -1472,5 +1899,114 @@ pub(super) fn independently_reconstruct_origin_replay(
         return Err(I2bOriginError::ReconstructionMismatch);
     }
     stored.root.validate()?;
+    Ok(())
+}
+
+fn derive_ordinary_origin_replay_with_order(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    limits: I2bOriginLimits,
+    order: TraversalOrder,
+) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
+    let topology = module
+        .callable_topology
+        .as_ref()
+        .ok_or(I2bOriginError::MissingTopology)?;
+    let mut identity_session = I1Session::new(I1Limits::default());
+    let mut budget = I2bOriginBudget::new(limits);
+    let raw = replay_raw_origins(
+        module,
+        topology,
+        shadow,
+        &mut identity_session,
+        &mut budget,
+        order,
+        true,
+    )?;
+    let mut invocations = raw
+        .ordinary
+        .into_iter()
+        .map(|invocation| {
+            finalize_ordinary_invocation(invocation, shadow, &mut identity_session, &mut budget)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    invocations.sort_by(|left, right| {
+        left.identity
+            .canonical_bytes()
+            .cmp(right.identity.canonical_bytes())
+    });
+    let payload = canonical_ordinary_replay_payload(&invocations)?;
+    budget.canonical_bytes(StableOrdinaryOriginReplayIdentityV1::DOMAIN.len() + payload.len())?;
+    let root = StableOrdinaryOriginReplayIdentityV1::mint(&mut identity_session, payload)?;
+    let replay = PrivateOrdinaryOriginReplayV1 {
+        invocations: invocations.into_boxed_slice(),
+        root,
+        readiness: budget.counters,
+    };
+    compare_ordinary_v4_projection(topology, shadow, &replay.invocations)?;
+    Ok(replay)
+}
+
+pub(super) fn derive_ordinary_origin_replay(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
+    derive_ordinary_origin_replay_with_order(
+        module,
+        shadow,
+        I2bOriginLimits::default(),
+        TraversalOrder::Forward,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn derive_ordinary_origin_replay_with_limits_for_test(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    readiness: I2bOriginReadiness,
+    origins_per_candidate: usize,
+) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
+    derive_ordinary_origin_replay_with_order(
+        module,
+        shadow,
+        I2bOriginLimits {
+            coordinates: readiness.coordinates,
+            work: readiness.work,
+            memberships: readiness.memberships,
+            path_ordinals: readiness.path_ordinals,
+            origins_per_candidate,
+            canonical_bytes: readiness.canonical_bytes,
+            aggregate: readiness.aggregate,
+        },
+        TraversalOrder::Forward,
+    )
+}
+
+pub(super) fn independently_reconstruct_ordinary_origin_replay(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    stored: &PrivateOrdinaryOriginReplayV1,
+) -> Result<(), I2bOriginError> {
+    let reconstructed = derive_ordinary_origin_replay_with_order(
+        module,
+        shadow,
+        I2bOriginLimits::default(),
+        TraversalOrder::Reverse,
+    )?;
+    if stored.invocations != reconstructed.invocations
+        || stored.root != reconstructed.root
+        || canonical_ordinary_replay_payload(&stored.invocations)?
+            != canonical_ordinary_replay_payload(&reconstructed.invocations)?
+    {
+        return Err(I2bOriginError::ReconstructionMismatch);
+    }
+    stored.root.validate()?;
+    for invocation in &stored.invocations {
+        invocation.identity.validate()?;
+        for declaration in invocation.protocol_declarations.iter() {
+            declaration.validate()?;
+        }
+        invocation.semantic_protocol.validate()?;
+    }
     Ok(())
 }

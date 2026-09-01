@@ -1,9 +1,10 @@
 # UL-CM-HANDOFF-I: Callable Usage Authority V5 Implementation
 
-Status: UL-CM-I1 and UL-CM-I2A source-declaration authority are frozen after
-bounded verification. The bounded private UL-CM-I2B-A origin-aware replay is
-implemented for review. General UL-CM-I2, UL-CM-I3, UsageLinearity, and every
-physical/backend phase remain unauthorized.
+Status: UL-CM-I1, UL-CM-I2A, and private UL-CM-I2B-A are frozen after bounded
+verification. UL-CM-I2B-B privately derives ordinary-call provenance and
+per-origin subject requirements for review. Candidate/protocol meets, general
+UL-CM-I2 publication, UL-CM-I3, UsageLinearity, and every physical/backend
+phase remain unauthorized.
 
 Frozen authority:
 
@@ -179,6 +180,47 @@ Make I2B-A origins occurrence-proven
 5727a1d120007b7715e94586b407d89fc54ded30
 Separate I2B-A candidate order authorities
 ```
+
+### UL-CM-I2B-B — private subject-requirement derivation
+
+I2B-B extends the occurrence-sensitive replay to ordinary indirect `CatEval`
+sites. The closure child is replayed before V4 comparison; a closed call retains
+the exact direct/construction origin set at each structural occurrence, while
+open calls remain open. V4 closed candidates are consulted only by the terminal
+compatibility adapter.
+
+Because one local callable protocol coordinate can be shared by distinct exact
+declarations, ordinary invocations retain the complete canonical declaration
+set proven by their origins. Traversal projections likewise produce one
+declaration-bound projection per exact contributing declaration. Local protocol
+IDs never select a declaration by themselves.
+
+The private subject derivation constructs independently reconstructible
+requirements for direct definitions, static references, Curry, Uncurry, Fix,
+and CurrentClosure references. CurrentClosure is a replay-source rule: each
+record binds the exact CurrentClosure occurrence and one exact inherited
+recursive Fix/Curry construction, without minting a new flow-origin variant.
+Traversal projections mint no candidate usage field.
+
+Each occurrence origin maps to exactly one separately retained subject
+requirement. The requirement binds the exact subject, producer rule, stable
+declaration, semantic protocol, source-application parameter profile, result
+mode, invocation/environment/capability/lifetime/escape fields, applicable
+construction capture contract, applicable recursive-current authority, and
+cross-field disposition. I2B-B does not combine these requirements.
+
+Canonical records use new domain-separated identities, complete bytes,
+collision closure, checked resource budgets, deterministic ordering, reverse
+reconstruction, and 512 KiB success/late-failure lifecycle tests. Shared-call,
+open-call, multi-origin, declaration multiplicity, allocation perturbation,
+tamper, and production-firewall crucibles pass.
+
+See
+`docs/compiler/USAGE_LINEARITY_CM_I2B_B_SUBJECT_REQUIREMENTS.md` and
+`docs/audits/USAGE_LINEARITY_CM_I2B_B_SUBJECT_REQUIREMENTS_REVIEW_INPUT.md`.
+
+Production V4, EffectAudit identities, the UsageLinearity cutoff, and all
+physical/backend authority remain unchanged.
 
 ### UL-CM-I3 — EffectAudit predecessor reconstruction
 

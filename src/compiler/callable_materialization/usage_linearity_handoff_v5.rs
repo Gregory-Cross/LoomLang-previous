@@ -166,8 +166,33 @@ stable_identity_type!(
     StableCandidateOriginReplayIdentityV1,
     b"LOOM\0CALLABLE_CANDIDATE_ORIGIN_REPLAY\0V1"
 );
+stable_identity_type!(
+    StableOrdinaryOriginInvocationIdentityV1,
+    b"LOOM\0ORDINARY_ORIGIN_INVOCATION\0V1"
+);
+stable_identity_type!(
+    StableOrdinaryOriginReplayIdentityV1,
+    b"LOOM\0ORDINARY_ORIGIN_REPLAY\0V1"
+);
+stable_identity_type!(
+    StableCallableRequirementSubjectIdentityV1,
+    b"LOOM\0CALLABLE_REQUIREMENT_SUBJECT\0V1"
+);
+stable_identity_type!(
+    StableCandidateSubjectRequirementIdentityV1,
+    b"LOOM\0CANDIDATE_SUBJECT_REQUIREMENT\0V1"
+);
+stable_identity_type!(
+    StableTraversalProtocolProjectionIdentityV1,
+    b"LOOM\0TRAVERSAL_PROTOCOL_PROJECTION\0V1"
+);
+stable_identity_type!(
+    StablePrivateSubjectRequirementDerivationIdentityV1,
+    b"LOOM\0PRIVATE_SUBJECT_REQUIREMENT_DERIVATION\0I2B_B"
+);
 
 mod i2b_candidate_origin;
+mod i2b_subject_requirement;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct I1Limits {
@@ -818,6 +843,7 @@ enum GeneratedCallableRuleV1 {
     UncurryConstruction,
     FixConstruction,
     CurrentClosureReference,
+    TraversalProtocolProjection,
 }
 impl GeneratedCallableRuleV1 {
     fn tag(self) -> u8 {
@@ -828,6 +854,7 @@ impl GeneratedCallableRuleV1 {
             Self::UncurryConstruction => 4,
             Self::FixConstruction => 5,
             Self::CurrentClosureReference => 6,
+            Self::TraversalProtocolProjection => 7,
         }
     }
 }
@@ -1651,6 +1678,29 @@ pub(super) fn validate_materialized_shadow_non_authority(
         .map_err(|error| format!("{error:?}"))?;
     i2b_candidate_origin::independently_reconstruct_origin_replay(module, &shadow, &origin_replay)
         .map_err(|error| format!("{error:?}"))?;
+    let ordinary_replay = i2b_candidate_origin::derive_ordinary_origin_replay(module, &shadow)
+        .map_err(|error| format!("{error:?}"))?;
+    i2b_candidate_origin::independently_reconstruct_ordinary_origin_replay(
+        module,
+        &shadow,
+        &ordinary_replay,
+    )
+    .map_err(|error| format!("{error:?}"))?;
+    let subject_requirements = i2b_subject_requirement::derive_subject_requirements(
+        module,
+        &shadow,
+        &origin_replay,
+        &ordinary_replay,
+    )
+    .map_err(|error| format!("{error:?}"))?;
+    i2b_subject_requirement::independently_reconstruct_subject_requirements(
+        module,
+        &shadow,
+        &origin_replay,
+        &ordinary_replay,
+        &subject_requirements,
+    )
+    .map_err(|error| format!("{error:?}"))?;
     let after = program.callable_topology();
     if before_bytes != after.canonical_bytes() || before_fingerprint != after.fingerprint() {
         return Err("private V5 shadow derivation changed production V4 authority".into());
@@ -2611,6 +2661,12 @@ mod tests {
             StableCallableCandidateOriginSetIdentityV1::DOMAIN,
             StableOriginAwareInvocationIdentityV1::DOMAIN,
             StableCandidateOriginReplayIdentityV1::DOMAIN,
+            StableOrdinaryOriginInvocationIdentityV1::DOMAIN,
+            StableOrdinaryOriginReplayIdentityV1::DOMAIN,
+            StableCallableRequirementSubjectIdentityV1::DOMAIN,
+            StableCandidateSubjectRequirementIdentityV1::DOMAIN,
+            StableTraversalProtocolProjectionIdentityV1::DOMAIN,
+            StablePrivateSubjectRequirementDerivationIdentityV1::DOMAIN,
         ] {
             let mut session = I1Session::new(I1Limits::default());
             session.force_digest = Some(StableDigestV1([7; 4]));
@@ -3218,6 +3274,219 @@ mod tests {
         module.node_semantic_signatures[traversal] = Some(SemanticMorphismSignature {
             source: traversal_source,
             target: i64_object,
+        });
+        publish_v4(&mut module);
+        (module, owner)
+    }
+
+    fn ordinary_indirect_origin_fixture(noise_nodes: usize) -> (MonoCatModule, DefId, DefId) {
+        let mut graph = MonoCatGraph::new();
+        for _ in 0..noise_nodes {
+            graph.add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
+        }
+        let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let curry = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let eval = graph.add_node(
+            MonoCatNode::CatEval {
+                closure: curry,
+                arguments: smallvec![argument],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "ordinary.helper",
+            DefinitionKind::Closure,
+            1,
+            helper_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "ordinary.owner",
+            DefinitionKind::Function,
+            1,
+            eval,
+        );
+        assert_eq!(helper, DefId::new(0));
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let environment = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![i64_object]));
+        let helper_domain = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![environment, i64_object]));
+        let helper_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: helper_domain,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(helper_protocol));
+        let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[helper] = Some(helper_protocol);
+        module.callable_signatures.outputs_by_definition[helper] = Some(i64_object);
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(i64_object);
+        module.node_semantic_signatures[curry] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: callable_object,
+        });
+        module.node_semantic_signatures[eval] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: i64_object,
+        });
+        publish_v4(&mut module);
+        (module, owner, helper)
+    }
+
+    fn shared_ordinary_indirect_origin_fixture() -> (MonoCatModule, DefId, DefId) {
+        let (mut module, owner, helper) = ordinary_indirect_origin_fixture(0);
+        let eval = module.definitions[owner].root;
+        let condition = module
+            .graph
+            .add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
+        let root = module.graph.add_node(
+            MonoCatNode::CatSelect {
+                cond: condition,
+                then_branch: eval,
+                else_branch: eval,
+            },
+            SourceAnchor::Synthetic,
+        );
+        module.definitions[owner].root = root;
+        publish_v4(&mut module);
+        (module, owner, helper)
+    }
+
+    fn open_ordinary_indirect_origin_fixture() -> (MonoCatModule, DefId) {
+        let mut graph = MonoCatGraph::new();
+        let closure = graph.add_node(MonoCatNode::CatFst, SourceAnchor::Synthetic);
+        let argument = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::Synthetic);
+        let eval = graph.add_node(
+            MonoCatNode::CatEval {
+                closure,
+                arguments: smallvec![argument],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let owner = add_definition(
+            &mut module,
+            "ordinary.open.owner",
+            DefinitionKind::Function,
+            2,
+            eval,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let callback_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(callback_protocol));
+        let owner_domain = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![
+                callable_object,
+                i64_object,
+            ]));
+        let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: owner_domain,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(i64_object);
+        module.node_semantic_signatures[closure] = Some(SemanticMorphismSignature {
+            source: owner_domain,
+            target: callable_object,
+        });
+        module.node_semantic_signatures[eval] = Some(SemanticMorphismSignature {
+            source: owner_domain,
+            target: i64_object,
+        });
+        publish_v4(&mut module);
+        (module, owner)
+    }
+
+    fn uncurry_subject_fixture() -> (MonoCatModule, DefId) {
+        let mut graph = MonoCatGraph::new();
+        let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let site = graph.add_node(
+            MonoCatNode::CatUncurry {
+                func: DefId::new(0),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "uncurry.helper",
+            DefinitionKind::Function,
+            1,
+            helper_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "uncurry.owner",
+            DefinitionKind::Function,
+            1,
+            site,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let helper_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(helper_protocol));
+        let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: callable_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[helper] = Some(helper_protocol);
+        module.callable_signatures.outputs_by_definition[helper] = Some(i64_object);
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(callable_object);
+        module.node_semantic_signatures[site] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: callable_object,
         });
         publish_v4(&mut module);
         (module, owner)
@@ -3949,5 +4218,495 @@ mod tests {
         assert!(!production.contains("OriginKnowledgeState"));
         assert!(!include_str!("../pipeline.rs").contains("derive_origin_replay"));
         assert!(!include_str!("../effect_audit.rs").contains("derive_origin_replay"));
+    }
+
+    fn derive_i2b_b(
+        module: &MonoCatModule,
+        owner_ordinals: &[(DefId, u32)],
+    ) -> (
+        ShadowCallableUsageAuthorityV1,
+        i2b_candidate_origin::PrivateCandidateOriginReplayV1,
+        i2b_candidate_origin::PrivateOrdinaryOriginReplayV1,
+        i2b_subject_requirement::PrivateSubjectRequirementDerivationV1,
+    ) {
+        let shadow = derive_shadow(module, &sources(module, owner_ordinals)).unwrap();
+        let traversal = i2b_candidate_origin::derive_origin_replay(module, &shadow).unwrap();
+        let ordinary =
+            i2b_candidate_origin::derive_ordinary_origin_replay(module, &shadow).unwrap();
+        let requirements = i2b_subject_requirement::derive_subject_requirements(
+            module, &shadow, &traversal, &ordinary,
+        )
+        .unwrap();
+        (shadow, traversal, ordinary, requirements)
+    }
+
+    #[test]
+    fn i2b_b_ordinary_indirect_call_retains_exact_occurrence_origin() {
+        let (module, owner, helper) = ordinary_indirect_origin_fixture(0);
+        let (shadow, traversal, ordinary, requirements) = derive_i2b_b(&module, &[(owner, 1)]);
+        assert!(traversal.invocations.is_empty());
+        let [invocation] = ordinary.invocations.as_ref() else {
+            panic!("expected one ordinary indirect invocation");
+        };
+        let i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Closed { arms } =
+            &invocation.candidates
+        else {
+            panic!("expected closed ordinary candidate knowledge");
+        };
+        let [arm] = arms.as_ref() else {
+            panic!("expected one ordinary candidate");
+        };
+        assert_eq!(arm.definition, helper);
+        assert_eq!(arm.origins.len(), 1);
+        assert!(matches!(
+            arm.origins[0],
+            i2b_candidate_origin::CallableCandidateOriginV1::Construction { .. }
+        ));
+        assert_eq!(requirements.origin_bindings.len(), 1);
+        assert!(requirements.projections.is_empty());
+        assert!(requirements.requirements.iter().any(|requirement| {
+            requirement.rule == GeneratedCallableRuleV1::CurryConstruction
+                && requirement.capture_lifetime == CaptureLifetimeClass::NoCaptures
+                && requirement.invocation == InvocationMultiplicity::Multiple
+                && requirement.environment == EnvironmentConsumption::Borrowed
+                && requirement.escape == CallableEscapePolicy::MayEscape
+                && !requirement.capability.guarantees_duplicable
+                && !requirement.capability.guarantees_discardable
+                && requirement.disposition
+                    == i2b_subject_requirement::PreUlRequirementDispositionV1::PreUlWellFormed
+        }));
+        i2b_candidate_origin::independently_reconstruct_ordinary_origin_replay(
+            &module, &shadow, &ordinary,
+        )
+        .unwrap();
+        i2b_subject_requirement::independently_reconstruct_subject_requirements(
+            &module,
+            &shadow,
+            &traversal,
+            &ordinary,
+            &requirements,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn i2b_b_shared_ordinary_call_is_occurrence_local() {
+        let (module, owner, helper) = shared_ordinary_indirect_origin_fixture();
+        let (_, _, ordinary, requirements) = derive_i2b_b(&module, &[(owner, 1)]);
+        assert_eq!(ordinary.invocations.len(), 2);
+        assert_ne!(
+            ordinary.invocations[0].identity,
+            ordinary.invocations[1].identity
+        );
+        assert_ne!(
+            ordinary.invocations[0].structural_occurrence,
+            ordinary.invocations[1].structural_occurrence
+        );
+        let occurrences = ordinary
+            .invocations
+            .iter()
+            .flat_map(|invocation| match &invocation.candidates {
+                i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Closed { arms } => arms
+                    .iter()
+                    .map(|arm| {
+                        assert_eq!(arm.definition, helper);
+                        assert_eq!(arm.origins.len(), 1);
+                        arm.occurrence.clone()
+                    })
+                    .collect::<Vec<_>>(),
+                i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Open => Vec::new(),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(occurrences.len(), 2);
+        assert_ne!(occurrences[0], occurrences[1]);
+        assert_eq!(requirements.origin_bindings.len(), 2);
+    }
+
+    #[test]
+    fn i2b_b_open_ordinary_call_does_not_invent_provenance() {
+        let (module, owner) = open_ordinary_indirect_origin_fixture();
+        let (_, _, ordinary, requirements) = derive_i2b_b(&module, &[(owner, 1)]);
+        let [invocation] = ordinary.invocations.as_ref() else {
+            panic!("expected one open ordinary invocation");
+        };
+        assert!(matches!(
+            invocation.candidates,
+            i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Open
+        ));
+        assert!(invocation.protocol_declarations.is_empty());
+        assert!(requirements.origin_bindings.is_empty());
+    }
+
+    #[test]
+    fn i2b_b_multiple_origins_remain_separate_subject_requirements() {
+        let (module, owner) = occurrence_origin_fixture(0);
+        let (_, traversal, ordinary, requirements) = derive_i2b_b(&module, &[(owner, 1)]);
+        assert!(ordinary.invocations.is_empty());
+        assert_eq!(traversal.invocations.len(), 3);
+        assert_eq!(requirements.origin_bindings.len(), 4);
+        assert_eq!(requirements.projections.len(), 4);
+        let construction_requirements = requirements
+            .requirements
+            .iter()
+            .filter(|value| value.rule == GeneratedCallableRuleV1::CurryConstruction)
+            .collect::<Vec<_>>();
+        assert_eq!(construction_requirements.len(), 2);
+        assert_ne!(
+            construction_requirements[0].subject.identity(),
+            construction_requirements[1].subject.identity()
+        );
+        let two_origin_invocation = traversal
+            .invocations
+            .iter()
+            .find(|invocation| match &invocation.candidates {
+                i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Closed { arms } => {
+                    arms.iter().any(|arm| arm.origins.len() == 2)
+                }
+                i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Open => false,
+            })
+            .unwrap();
+        let invocation_key = {
+            let mut bytes = vec![1];
+            write_bytes(&mut bytes, two_origin_invocation.identity.canonical_bytes()).unwrap();
+            bytes
+        };
+        let bound = requirements
+            .origin_bindings
+            .iter()
+            .filter(|binding| binding.invocation.as_ref() == invocation_key.as_slice())
+            .collect::<Vec<_>>();
+        assert_eq!(bound.len(), 2);
+        assert_ne!(bound[0].origin, bound[1].origin);
+        assert_ne!(bound[0].requirement, bound[1].requirement);
+    }
+
+    #[test]
+    fn i2b_b_subject_rule_registry_is_exhaustive_over_controlled_fixtures() {
+        let (ordinary_module, ordinary_owner, _) = ordinary_indirect_origin_fixture(0);
+        let (_, _, _, ordinary) = derive_i2b_b(&ordinary_module, &[(ordinary_owner, 1)]);
+        assert!(
+            ordinary
+                .requirements
+                .iter()
+                .any(|value| value.rule == GeneratedCallableRuleV1::CurryConstruction)
+        );
+
+        let (static_module, static_owner, static_helper) = static_reference_origin_fixture();
+        let (_, _, _, static_requirements) =
+            derive_i2b_b(&static_module, &[(static_owner, 1), (static_helper, 2)]);
+        assert!(static_requirements.requirements.iter().any(|value| {
+            value.rule == GeneratedCallableRuleV1::StaticDefinitionReference
+                && value.capture_lifetime == CaptureLifetimeClass::Static
+        }));
+        assert_eq!(static_requirements.projections.len(), 1);
+
+        let (uncurry_module, uncurry_owner) = uncurry_subject_fixture();
+        let (_, _, _, uncurry) =
+            derive_i2b_b(&uncurry_module, &[(DefId::new(0), 1), (uncurry_owner, 2)]);
+        assert!(
+            uncurry
+                .requirements
+                .iter()
+                .any(|value| value.rule == GeneratedCallableRuleV1::UncurryConstruction)
+        );
+
+        let (recursive_module, recursive_owner, _) = recursive_current_origin_fixture();
+        let (_, _, _, recursive) = derive_i2b_b(&recursive_module, &[(recursive_owner, 1)]);
+        assert!(recursive.requirements.iter().any(|value| {
+            value.rule == GeneratedCallableRuleV1::FixConstruction
+                && value.recursive_current.is_some()
+        }));
+        assert!(recursive.requirements.iter().any(|value| {
+            value.rule == GeneratedCallableRuleV1::CurrentClosureReference
+                && value.recursive_current.is_some()
+                && matches!(
+                    value.subject,
+                    i2b_subject_requirement::CallableRequirementSubjectV1::CurrentClosureReference { .. }
+                )
+        }));
+        assert!(
+            recursive
+                .requirements
+                .iter()
+                .all(|value| value.rule != GeneratedCallableRuleV1::TraversalProtocolProjection)
+        );
+    }
+
+    #[test]
+    fn i2b_b_reconstruction_rejects_origin_and_requirement_tamper() {
+        let (module, owner, _) = ordinary_indirect_origin_fixture(0);
+        let (shadow, traversal, ordinary, requirements) = derive_i2b_b(&module, &[(owner, 1)]);
+
+        let mut missing_origin = ordinary.clone();
+        let i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Closed { arms } =
+            &mut missing_origin.invocations[0].candidates
+        else {
+            panic!("expected closed ordinary candidate");
+        };
+        arms[0].origins = Box::new([]);
+        assert_eq!(
+            i2b_candidate_origin::independently_reconstruct_ordinary_origin_replay(
+                &module,
+                &shadow,
+                &missing_origin,
+            ),
+            Err(i2b_candidate_origin::I2bOriginError::ReconstructionMismatch)
+        );
+
+        let mut wrong_lifetime = requirements.clone();
+        let construction = wrong_lifetime
+            .requirements
+            .iter_mut()
+            .find(|value| value.rule == GeneratedCallableRuleV1::CurryConstruction)
+            .unwrap();
+        construction.capture_lifetime = CaptureLifetimeClass::Static;
+        assert_eq!(
+            i2b_subject_requirement::independently_reconstruct_subject_requirements(
+                &module,
+                &shadow,
+                &traversal,
+                &ordinary,
+                &wrong_lifetime,
+            ),
+            Err(i2b_subject_requirement::I2bSubjectError::RequirementReconstructionMismatch)
+        );
+
+        let mut wrong_root = requirements.clone();
+        wrong_root.root.0.corrupt_first_byte_for_test();
+        assert_eq!(
+            i2b_subject_requirement::independently_reconstruct_subject_requirements(
+                &module,
+                &shadow,
+                &traversal,
+                &ordinary,
+                &wrong_root,
+            ),
+            Err(i2b_subject_requirement::I2bSubjectError::RootReconstructionMismatch)
+        );
+    }
+
+    #[test]
+    fn i2b_b_stable_bytes_ignore_monocat_allocation() {
+        let (plain, plain_owner, _) = ordinary_indirect_origin_fixture(0);
+        let (_, _, plain_ordinary, plain_requirements) = derive_i2b_b(&plain, &[(plain_owner, 1)]);
+        let (perturbed, perturbed_owner, _) = ordinary_indirect_origin_fixture(7);
+        let (_, _, perturbed_ordinary, perturbed_requirements) =
+            derive_i2b_b(&perturbed, &[(perturbed_owner, 1)]);
+        assert_eq!(plain_ordinary.root, perturbed_ordinary.root);
+        assert_eq!(plain_requirements.root, perturbed_requirements.root);
+        assert_eq!(
+            plain_requirements.requirements,
+            perturbed_requirements.requirements
+        );
+    }
+
+    #[test]
+    fn i2b_b_resource_limits_and_bounded_stack_fail_closed() {
+        let (module, owner, _) = ordinary_indirect_origin_fixture(0);
+        let (shadow, traversal, ordinary, baseline) = derive_i2b_b(&module, &[(owner, 1)]);
+        i2b_candidate_origin::derive_ordinary_origin_replay_with_limits_for_test(
+            &module,
+            &shadow,
+            ordinary.readiness,
+            1,
+        )
+        .unwrap();
+        for (resource, limits) in [
+            (
+                "origin-flow coordinates",
+                i2b_candidate_origin::I2bOriginReadiness {
+                    coordinates: ordinary.readiness.coordinates - 1,
+                    ..ordinary.readiness
+                },
+            ),
+            (
+                "origin-flow work",
+                i2b_candidate_origin::I2bOriginReadiness {
+                    work: ordinary.readiness.work - 1,
+                    ..ordinary.readiness
+                },
+            ),
+            (
+                "origin memberships",
+                i2b_candidate_origin::I2bOriginReadiness {
+                    memberships: ordinary.readiness.memberships - 1,
+                    ..ordinary.readiness
+                },
+            ),
+            (
+                "origin structural-path ordinals",
+                i2b_candidate_origin::I2bOriginReadiness {
+                    path_ordinals: ordinary.readiness.path_ordinals - 1,
+                    ..ordinary.readiness
+                },
+            ),
+            (
+                "origin canonical bytes",
+                i2b_candidate_origin::I2bOriginReadiness {
+                    canonical_bytes: ordinary.readiness.canonical_bytes - 1,
+                    ..ordinary.readiness
+                },
+            ),
+            (
+                "aggregate origin-replay work",
+                i2b_candidate_origin::I2bOriginReadiness {
+                    aggregate: ordinary.readiness.aggregate - 1,
+                    ..ordinary.readiness
+                },
+            ),
+        ] {
+            assert!(matches!(
+                i2b_candidate_origin::derive_ordinary_origin_replay_with_limits_for_test(
+                    &module,
+                    &shadow,
+                    limits,
+                    1,
+                ),
+                Err(i2b_candidate_origin::I2bOriginError::ResourceLimitExceeded {
+                    resource: actual,
+                    ..
+                }) if actual == resource
+            ));
+        }
+        assert!(matches!(
+            i2b_candidate_origin::derive_ordinary_origin_replay_with_limits_for_test(
+                &module,
+                &shadow,
+                ordinary.readiness,
+                0,
+            ),
+            Err(
+                i2b_candidate_origin::I2bOriginError::ResourceLimitExceeded {
+                    resource: "origins per candidate",
+                    limit: 0,
+                }
+            )
+        ));
+        i2b_subject_requirement::derive_with_limits_for_test(
+            &module,
+            &shadow,
+            &traversal,
+            &ordinary,
+            baseline.readiness,
+        )
+        .unwrap();
+        for (resource, limits) in [
+            (
+                "subject requirements",
+                i2b_subject_requirement::I2bSubjectReadiness {
+                    requirements: baseline.readiness.requirements - 1,
+                    ..baseline.readiness
+                },
+            ),
+            (
+                "origin requirement bindings",
+                i2b_subject_requirement::I2bSubjectReadiness {
+                    origin_bindings: baseline.readiness.origin_bindings - 1,
+                    ..baseline.readiness
+                },
+            ),
+            (
+                "cross-field validation work",
+                i2b_subject_requirement::I2bSubjectReadiness {
+                    cross_field_work: baseline.readiness.cross_field_work - 1,
+                    ..baseline.readiness
+                },
+            ),
+            (
+                "subject canonical bytes",
+                i2b_subject_requirement::I2bSubjectReadiness {
+                    canonical_bytes: baseline.readiness.canonical_bytes - 1,
+                    ..baseline.readiness
+                },
+            ),
+            (
+                "aggregate subject-requirement work",
+                i2b_subject_requirement::I2bSubjectReadiness {
+                    aggregate: baseline.readiness.aggregate - 1,
+                    ..baseline.readiness
+                },
+            ),
+        ] {
+            assert!(matches!(
+                i2b_subject_requirement::derive_with_limits_for_test(
+                    &module,
+                    &shadow,
+                    &traversal,
+                    &ordinary,
+                    limits,
+                ),
+                Err(i2b_subject_requirement::I2bSubjectError::ResourceLimitExceeded {
+                    resource: actual,
+                    ..
+                }) if actual == resource
+            ));
+        }
+
+        let (projection_module, projection_owner, projection_helper) =
+            static_reference_origin_fixture();
+        let (projection_shadow, projection_traversal, projection_ordinary, projection_baseline) =
+            derive_i2b_b(
+                &projection_module,
+                &[(projection_owner, 1), (projection_helper, 2)],
+            );
+        assert!(projection_baseline.readiness.projections > 0);
+        assert!(matches!(
+            i2b_subject_requirement::derive_with_limits_for_test(
+                &projection_module,
+                &projection_shadow,
+                &projection_traversal,
+                &projection_ordinary,
+                i2b_subject_requirement::I2bSubjectReadiness {
+                    projections: projection_baseline.readiness.projections - 1,
+                    ..projection_baseline.readiness
+                },
+            ),
+            Err(
+                i2b_subject_requirement::I2bSubjectError::ResourceLimitExceeded {
+                    resource: "traversal protocol projections",
+                    ..
+                }
+            )
+        ));
+
+        std::thread::Builder::new()
+            .name("i2b-b-subject-requirements".into())
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let (module, owner, _) = ordinary_indirect_origin_fixture(0);
+                let (shadow, traversal, ordinary, mut requirements) =
+                    derive_i2b_b(&module, &[(owner, 1)]);
+                i2b_subject_requirement::independently_reconstruct_subject_requirements(
+                    &module,
+                    &shadow,
+                    &traversal,
+                    &ordinary,
+                    &requirements,
+                )
+                .unwrap();
+                requirements.root.0.corrupt_first_byte_for_test();
+                assert_eq!(
+                    i2b_subject_requirement::independently_reconstruct_subject_requirements(
+                        &module,
+                        &shadow,
+                        &traversal,
+                        &ordinary,
+                        &requirements,
+                    ),
+                    Err(i2b_subject_requirement::I2bSubjectError::RootReconstructionMismatch)
+                );
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn i2b_b_private_firewall_has_no_production_consumer() {
+        let production = include_str!("../callable_materialization.rs");
+        assert!(!production.contains("derive_subject_requirements"));
+        assert!(!include_str!("../pipeline.rs").contains("derive_subject_requirements"));
+        assert!(!include_str!("../effect_audit.rs").contains("derive_subject_requirements"));
+        assert!(!include_str!("../../lir/mod.rs").contains("derive_subject_requirements"));
     }
 }
