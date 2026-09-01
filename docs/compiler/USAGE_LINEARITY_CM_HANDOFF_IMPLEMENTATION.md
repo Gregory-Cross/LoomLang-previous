@@ -1,8 +1,8 @@
 # UL-CM-HANDOFF-I: Callable Usage Authority V5 Implementation
 
-Status: UL-CM-I1 is frozen and UL-CM-I2A source-declaration authority is
-implemented for bounded review. General UL-CM-I2, UL-CM-I3, UsageLinearity,
-and every physical/backend phase remain unauthorized.
+Status: UL-CM-I1 and UL-CM-I2A source-declaration authority are frozen after
+bounded verification. General UL-CM-I2, UL-CM-I3, UsageLinearity, and every
+physical/backend phase remain unauthorized.
 
 Frozen authority:
 
@@ -100,6 +100,15 @@ I2A supports only the current explicit
 producers and multiple executable specializations remain part of general I2;
 I2A does not fabricate them.
 
+The frozen specialization identity grammar nevertheless contains a sealed
+`ExplicitSemanticSubstitutionV1` form over dense ordered semantic-parameter
+coordinates and stable semantic-object identities. Its constructor exists only
+under `cfg(test)`, no production source/compiler phase references it, and
+production module validation rejects it. The private verification proves that
+distinct substitutions preserve one source declaration while producing
+distinct specialization and executable identities. This is identity-layer
+future separation, not generic monomorphization.
+
 Independent validation reconstructs the context and every required source,
 bound, specialization, and executable record in reverse stable order. Complete
 canonical bytes are authoritative over fingerprints. Resource counters cover
@@ -117,6 +126,9 @@ Implementation authority:
 ```text
 f2bb6a31acc8ba4961d5752900e6f78477d913d2
 Implement stable source declaration authority
+
+e827317684b0e2130d97ef4947c68897808c3e1c
+Prove source specialization identity multiplicity
 ```
 
 ### UL-CM-I3 — EffectAudit predecessor reconstruction

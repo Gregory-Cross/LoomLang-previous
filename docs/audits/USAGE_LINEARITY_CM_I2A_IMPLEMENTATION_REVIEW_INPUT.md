@@ -1,7 +1,8 @@
 # UL-CM-I2A Implementation Review Input
 
-Status: bounded source-declaration-authority implementation complete and
-submitted for adversarial review. General UL-CM-I2 remains blocked.
+Status: bounded source-declaration-authority implementation and mandatory
+specialization-multiplicity verification complete. UL-CM-I2A is frozen;
+general UL-CM-I2 remains blocked.
 
 ## Authority lineage
 
@@ -12,6 +13,7 @@ submitted for adversarial review. General UL-CM-I2 remains blocked.
 | I2A binding-scope correction | `9463d666261648a6823659573a0f528da1558873` |
 | I2A declaration/context correction | `97c5325df9df696ec4de10caf6c9506fdb6bbc5e` |
 | I2A implementation | `f2bb6a31acc8ba4961d5752900e6f78477d913d2` |
+| I2A specialization verification | `e827317684b0e2130d97ef4947c68897808c3e1c` |
 
 The implementation adds source identity authority only. It does not publish
 CallableTopology V5, change EffectAudit, implement UsageLinearity, or reopen
@@ -75,7 +77,8 @@ namespace + entry unit
 source declaration + binding scope + bound kind + parameter boundary
     -> bound declaration authority
 
-explicit MonomorphicNoSubstitutionV1
+explicit MonomorphicNoSubstitutionV1 production form
+or sealed identity-only ordered explicit-substitution form
     -> semantic specialization
 
 source declaration + semantic specialization
@@ -92,7 +95,9 @@ source declaration, bound authority source kind, and executable lineage
 unchanged; only the separate V5 owner kind field observes the later class.
 
 I2A implements only the current nongeneric no-substitution producer. It does
-not claim generic substitution semantics or multiple specialization producers.
+not claim generic substitution semantics or expose multiple specialization
+producers. A `cfg(test)`-only sealed constructor exercises the frozen explicit
+substitution identity grammar; production reconstruction rejects that form.
 
 ## Preservation and atomicity
 
@@ -167,7 +172,8 @@ late validation failure.
 | linked cross-unit duplicate rejection | `i2a_rejects_missing_manifest_edges_duplicate_linked_names_and_anonymous_roots` |
 | exact import mapping and no implicit unit scope | same imported-declaration and rejection tests |
 | no post-binding name substitution | binding retains exact root relations; full library forward/mutual-reference tests; independent reconstruction verifies exact definition name/origin |
-| current explicit specialization | `i2a_source_kind_survives_global_initializer_reclassification` checks the specialization domain and executable identity |
+| current explicit monomorphic specialization | `i2a_source_kind_survives_global_initializer_reclassification` checks the specialization domain and executable identity |
+| future specialization multiplicity without a production producer | `specialization_multiplicity_is_private_canonical_and_source_preserving` proves ordered substitution separation, source stability, executable separation, monomorphic/explicit nonaliasing, canonical-order rejection, reconstruction, tamper rejection, collision closure, and the production-consumer firewall |
 | source kind distinct from executable kind | same global-initializer crucible plus `source_kind_is_distinct_from_executable_kind` |
 | generated V5 owner lineage and shared local signatures | the frozen 15-test private I1 suite, now driven from real production authority by the I2A nonauthority crucible |
 | missing/path-shaped/anonymous authority rejection | `path_shaped_coordinates_and_missing_edges_fail_closed`; linker rejection and path-only tests |
@@ -193,13 +199,13 @@ Results:
 
 ```text
 cargo test --lib -j 2
-    1233 passed
+    1234 passed
 
 cargo test --all-features --lib -j 2
-    1631 passed; 1 ignored
+    1632 passed; 1 ignored
 
 cargo test --lib pcg::source_identity::tests -j 2
-    6 passed
+    7 passed
 
 cargo test --lib i2a -j 2
     9 passed
@@ -242,7 +248,7 @@ library matrices.
 
 ```text
 UL-CM-I1:                         FROZEN
-UL-CM-I2A implementation:         READY FOR REVIEW
+UL-CM-I2A implementation:         FROZEN
 
 General UL-CM-I2:                 BLOCKED
 CallableTopology V5 publication:  NOT AUTHORIZED
