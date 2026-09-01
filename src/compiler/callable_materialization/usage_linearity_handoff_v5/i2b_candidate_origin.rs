@@ -1,0 +1,1342 @@
+//! Private UL-CM-I2B-A origin-aware candidate replay.
+//!
+//! This module deliberately does not modify or feed production V4 candidate
+//! recovery. It replays candidate flow from sealed MonoCat/CM predecessor
+//! facts and retains the exact direct/construction origin set at each
+//! structural traversal occurrence. Erasing the additional origin detail is
+//! checked against published V4 candidate knowledge only after replay.
+
+use super::*;
+use crate::pcg::primitive::PrimitiveId;
+use std::collections::VecDeque;
+
+const MAX_ORIGIN_FLOW_COORDINATES: usize = 262_144;
+const MAX_ORIGIN_FLOW_WORK: usize = 1_048_576;
+const MAX_ORIGIN_MEMBERSHIPS: usize = 1_048_576;
+const MAX_ORIGINS_PER_CANDIDATE: usize = 16_384;
+const MAX_ORIGIN_CANONICAL_BYTES: usize = 67_108_864;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum I2bOriginError {
+    MissingTopology,
+    PredecessorReplayFailure,
+    MissingOccurrenceState,
+    CandidateFlowShapeMismatch,
+    CandidateFlowProtocolMismatch,
+    MissingConstructionOrigin,
+    MissingRecursiveCurrentOrigin,
+    DuplicateCandidateOrigin,
+    EmptyClosedCandidateOriginSet,
+    UnsupportedTraversalPrimitive,
+    V4ProjectionMismatch,
+    ReconstructionMismatch,
+    CanonicalLengthOverflow,
+    ResourceCounterOverflow(&'static str),
+    ResourceLimitExceeded {
+        resource: &'static str,
+        limit: usize,
+    },
+    Identity(I1Error),
+}
+
+impl From<I1Error> for I2bOriginError {
+    fn from(value: I1Error) -> Self {
+        Self::Identity(value)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct I2bOriginReadiness {
+    pub(super) coordinates: usize,
+    pub(super) work: usize,
+    pub(super) memberships: usize,
+    pub(super) canonical_bytes: usize,
+    pub(super) aggregate: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct I2bOriginLimits {
+    coordinates: usize,
+    work: usize,
+    memberships: usize,
+    origins_per_candidate: usize,
+    canonical_bytes: usize,
+    aggregate: usize,
+}
+
+impl Default for I2bOriginLimits {
+    fn default() -> Self {
+        Self {
+            coordinates: MAX_ORIGIN_FLOW_COORDINATES,
+            work: MAX_ORIGIN_FLOW_WORK,
+            memberships: MAX_ORIGIN_MEMBERSHIPS,
+            origins_per_candidate: MAX_ORIGINS_PER_CANDIDATE,
+            canonical_bytes: MAX_ORIGIN_CANONICAL_BYTES,
+            aggregate: MAX_AGGREGATE_WORK,
+        }
+    }
+}
+
+struct I2bOriginBudget {
+    limits: I2bOriginLimits,
+    counters: I2bOriginReadiness,
+}
+
+impl I2bOriginBudget {
+    fn new(limits: I2bOriginLimits) -> Self {
+        Self {
+            limits,
+            counters: I2bOriginReadiness::default(),
+        }
+    }
+
+    fn charge(
+        value: &mut usize,
+        amount: usize,
+        resource: &'static str,
+        limit: usize,
+    ) -> Result<(), I2bOriginError> {
+        *value = value
+            .checked_add(amount)
+            .ok_or(I2bOriginError::ResourceCounterOverflow(resource))?;
+        if *value > limit {
+            return Err(I2bOriginError::ResourceLimitExceeded { resource, limit });
+        }
+        Ok(())
+    }
+
+    fn coordinate(&mut self) -> Result<(), I2bOriginError> {
+        Self::charge(
+            &mut self.counters.coordinates,
+            1,
+            "origin-flow coordinates",
+            self.limits.coordinates,
+        )?;
+        self.aggregate(1)
+    }
+
+    fn work(&mut self) -> Result<(), I2bOriginError> {
+        Self::charge(
+            &mut self.counters.work,
+            1,
+            "origin-flow work",
+            self.limits.work,
+        )?;
+        self.aggregate(1)
+    }
+
+    fn memberships(&mut self, amount: usize) -> Result<(), I2bOriginError> {
+        Self::charge(
+            &mut self.counters.memberships,
+            amount,
+            "origin memberships",
+            self.limits.memberships,
+        )?;
+        self.aggregate(amount)
+    }
+
+    fn canonical_bytes(&mut self, amount: usize) -> Result<(), I2bOriginError> {
+        Self::charge(
+            &mut self.counters.canonical_bytes,
+            amount,
+            "origin canonical bytes",
+            self.limits.canonical_bytes,
+        )?;
+        self.aggregate(amount)
+    }
+
+    fn aggregate(&mut self, amount: usize) -> Result<(), I2bOriginError> {
+        Self::charge(
+            &mut self.counters.aggregate,
+            amount,
+            "aggregate origin-replay work",
+            self.limits.aggregate,
+        )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum CallableCandidateOriginV1 {
+    DirectDefinition {
+        definition: StableCallableOwnerDefinitionIdentityV5,
+        identity: StableCallableCandidateOriginIdentityV1,
+    },
+    Construction {
+        construction: StableCallableConstructionIdentityV5,
+        produced_definition: StableCallableOwnerDefinitionIdentityV5,
+        identity: StableCallableCandidateOriginIdentityV1,
+    },
+}
+
+impl CallableCandidateOriginV1 {
+    fn direct(
+        definition: StableCallableOwnerDefinitionIdentityV5,
+        session: &mut I1Session,
+        budget: &mut I2bOriginBudget,
+    ) -> Result<Self, I2bOriginError> {
+        let mut payload = vec![1];
+        write_bytes(&mut payload, definition.canonical_bytes())?;
+        budget.canonical_bytes(
+            StableCallableCandidateOriginIdentityV1::DOMAIN.len() + payload.len(),
+        )?;
+        let identity = StableCallableCandidateOriginIdentityV1::mint(session, payload)?;
+        Ok(Self::DirectDefinition {
+            definition,
+            identity,
+        })
+    }
+
+    fn construction(
+        construction: StableCallableConstructionIdentityV5,
+        produced_definition: StableCallableOwnerDefinitionIdentityV5,
+        session: &mut I1Session,
+        budget: &mut I2bOriginBudget,
+    ) -> Result<Self, I2bOriginError> {
+        let mut payload = vec![2];
+        write_bytes(&mut payload, construction.canonical_bytes())?;
+        write_bytes(&mut payload, produced_definition.canonical_bytes())?;
+        budget.canonical_bytes(
+            StableCallableCandidateOriginIdentityV1::DOMAIN.len() + payload.len(),
+        )?;
+        let identity = StableCallableCandidateOriginIdentityV1::mint(session, payload)?;
+        Ok(Self::Construction {
+            construction,
+            produced_definition,
+            identity,
+        })
+    }
+
+    pub(super) fn identity(&self) -> &StableCallableCandidateOriginIdentityV1 {
+        match self {
+            Self::DirectDefinition { identity, .. } | Self::Construction { identity, .. } => {
+                identity
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum OriginKnowledgeState {
+    NoFlowYet,
+    Closed(BTreeMap<DefId, BTreeSet<CallableCandidateOriginV1>>),
+    Open,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum OriginFlowTree {
+    NonCallable,
+    Callable {
+        protocol: CallableEntrySignatureId,
+        knowledge: OriginKnowledgeState,
+    },
+    Product(Box<[OriginFlowTree]>),
+    Sum(Box<[OriginFlowTree]>),
+}
+
+impl OriginFlowTree {
+    fn from_predecessor_shape(shape: &CandidateFlowTree) -> Self {
+        match shape {
+            CandidateFlowTree::NonCallable => Self::NonCallable,
+            CandidateFlowTree::Callable { protocol, .. } => Self::Callable {
+                protocol: *protocol,
+                // The predecessor's collapsed candidate set is intentionally
+                // not imported as provenance authority.
+                knowledge: OriginKnowledgeState::Open,
+            },
+            CandidateFlowTree::Product(fields) => Self::Product(
+                fields
+                    .iter()
+                    .map(Self::from_predecessor_shape)
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+            ),
+            CandidateFlowTree::Sum(fields) => Self::Sum(
+                fields
+                    .iter()
+                    .map(Self::from_predecessor_shape)
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+            ),
+        }
+    }
+
+    fn closed(
+        protocol: CallableEntrySignatureId,
+        definition: DefId,
+        origins: BTreeSet<CallableCandidateOriginV1>,
+    ) -> Result<Self, I2bOriginError> {
+        if origins.is_empty() {
+            return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
+        }
+        Ok(Self::Callable {
+            protocol,
+            knowledge: OriginKnowledgeState::Closed(BTreeMap::from([(definition, origins)])),
+        })
+    }
+
+    fn product(fields: Vec<Self>) -> Self {
+        Self::Product(fields.into_boxed_slice())
+    }
+
+    fn product_fields(&self) -> Option<&[Self]> {
+        match self {
+            Self::Product(fields) => Some(fields),
+            Self::NonCallable | Self::Callable { .. } | Self::Sum(_) => None,
+        }
+    }
+
+    fn sum_fields(&self) -> Option<&[Self]> {
+        match self {
+            Self::Sum(fields) => Some(fields),
+            Self::NonCallable | Self::Callable { .. } | Self::Product(_) => None,
+        }
+    }
+
+    fn open_callable_leaves(&self) -> Self {
+        match self {
+            Self::NonCallable => Self::NonCallable,
+            Self::Callable { protocol, .. } => Self::Callable {
+                protocol: *protocol,
+                knowledge: OriginKnowledgeState::Open,
+            },
+            Self::Product(fields) => Self::Product(
+                fields
+                    .iter()
+                    .map(Self::open_callable_leaves)
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+            ),
+            Self::Sum(fields) => Self::Sum(
+                fields
+                    .iter()
+                    .map(Self::open_callable_leaves)
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+            ),
+        }
+    }
+
+    fn open_flattened_product_suffix(
+        &self,
+        capture_components: usize,
+    ) -> Result<Self, I2bOriginError> {
+        fn rewrite(
+            flow: &OriginFlowTree,
+            capture_components: usize,
+            leaf: &mut usize,
+        ) -> Result<OriginFlowTree, I2bOriginError> {
+            match flow {
+                OriginFlowTree::Product(fields) => Ok(OriginFlowTree::Product(
+                    fields
+                        .iter()
+                        .map(|field| rewrite(field, capture_components, leaf))
+                        .collect::<Result<Vec<_>, _>>()?
+                        .into_boxed_slice(),
+                )),
+                value => {
+                    let exact = *leaf < capture_components;
+                    *leaf = leaf
+                        .checked_add(1)
+                        .ok_or(I2bOriginError::ResourceCounterOverflow(
+                            "origin-flow flattened leaves",
+                        ))?;
+                    Ok(if exact {
+                        value.clone()
+                    } else {
+                        value.open_callable_leaves()
+                    })
+                }
+            }
+        }
+        if !matches!(self, Self::Product(_)) {
+            return Err(I2bOriginError::CandidateFlowShapeMismatch);
+        }
+        let mut leaves = 0;
+        let result = rewrite(self, capture_components, &mut leaves)?;
+        if leaves <= capture_components {
+            return Err(I2bOriginError::CandidateFlowShapeMismatch);
+        }
+        Ok(result)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct OriginOccurrenceState {
+    input: Option<OriginFlowTree>,
+    output: Option<OriginFlowTree>,
+}
+
+fn join_origin_flows(
+    left: &OriginFlowTree,
+    right: &OriginFlowTree,
+    budget: &mut I2bOriginBudget,
+) -> Result<OriginFlowTree, I2bOriginError> {
+    budget.work()?;
+    match (left, right) {
+        (OriginFlowTree::NonCallable, OriginFlowTree::NonCallable) => {
+            Ok(OriginFlowTree::NonCallable)
+        }
+        (
+            OriginFlowTree::Callable {
+                protocol: left_protocol,
+                knowledge: left_knowledge,
+            },
+            OriginFlowTree::Callable {
+                protocol: right_protocol,
+                knowledge: right_knowledge,
+            },
+        ) => {
+            if left_protocol != right_protocol {
+                return Err(I2bOriginError::CandidateFlowProtocolMismatch);
+            }
+            let knowledge = match (left_knowledge, right_knowledge) {
+                (OriginKnowledgeState::Open, _) | (_, OriginKnowledgeState::Open) => {
+                    OriginKnowledgeState::Open
+                }
+                (OriginKnowledgeState::NoFlowYet, right) => right.clone(),
+                (left, OriginKnowledgeState::NoFlowYet) => left.clone(),
+                (OriginKnowledgeState::Closed(left), OriginKnowledgeState::Closed(right)) => {
+                    let mut joined = left.clone();
+                    for (candidate, origins) in right {
+                        let destination = joined.entry(*candidate).or_default();
+                        for origin in origins {
+                            destination.insert(origin.clone());
+                        }
+                        if destination.len() > budget.limits.origins_per_candidate {
+                            return Err(I2bOriginError::ResourceLimitExceeded {
+                                resource: "origins per candidate",
+                                limit: budget.limits.origins_per_candidate,
+                            });
+                        }
+                    }
+                    OriginKnowledgeState::Closed(joined)
+                }
+            };
+            Ok(OriginFlowTree::Callable {
+                protocol: *left_protocol,
+                knowledge,
+            })
+        }
+        _ => Err(I2bOriginError::CandidateFlowShapeMismatch),
+    }
+}
+
+fn join_origin_flows_exact(
+    left: &OriginFlowTree,
+    right: &OriginFlowTree,
+    budget: &mut I2bOriginBudget,
+) -> Result<OriginFlowTree, I2bOriginError> {
+    match (left, right) {
+        (OriginFlowTree::Product(left_fields), OriginFlowTree::Product(right_fields)) => {
+            budget.work()?;
+            if left_fields.len() != right_fields.len() {
+                return Err(I2bOriginError::CandidateFlowShapeMismatch);
+            }
+            Ok(OriginFlowTree::Product(
+                left_fields
+                    .iter()
+                    .zip(right_fields)
+                    .map(|(left, right)| join_origin_flows_exact(left, right, budget))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into_boxed_slice(),
+            ))
+        }
+        (OriginFlowTree::Sum(left_fields), OriginFlowTree::Sum(right_fields)) => {
+            budget.work()?;
+            if left_fields.len() != right_fields.len() {
+                return Err(I2bOriginError::CandidateFlowShapeMismatch);
+            }
+            Ok(OriginFlowTree::Sum(
+                left_fields
+                    .iter()
+                    .zip(right_fields)
+                    .map(|(left, right)| join_origin_flows_exact(left, right, budget))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into_boxed_slice(),
+            ))
+        }
+        _ => join_origin_flows(left, right, budget),
+    }
+}
+
+fn origin_memberships(flow: &OriginFlowTree) -> Result<usize, I2bOriginError> {
+    let mut total = 0usize;
+    let mut pending = vec![flow];
+    while let Some(flow) = pending.pop() {
+        match flow {
+            OriginFlowTree::Callable {
+                knowledge: OriginKnowledgeState::Closed(candidates),
+                ..
+            } => {
+                for origins in candidates.values() {
+                    total = total.checked_add(origins.len()).ok_or(
+                        I2bOriginError::ResourceCounterOverflow("origin memberships"),
+                    )?;
+                }
+            }
+            OriginFlowTree::Product(fields) | OriginFlowTree::Sum(fields) => {
+                pending.extend(fields.iter());
+            }
+            OriginFlowTree::NonCallable
+            | OriginFlowTree::Callable {
+                knowledge: OriginKnowledgeState::NoFlowYet | OriginKnowledgeState::Open,
+                ..
+            } => {}
+        }
+    }
+    Ok(total)
+}
+
+fn merge_origin_slot(
+    slot: &mut Option<OriginFlowTree>,
+    incoming: OriginFlowTree,
+    budget: &mut I2bOriginBudget,
+) -> Result<bool, I2bOriginError> {
+    let merged = match slot.as_ref() {
+        Some(existing) => join_origin_flows_exact(existing, &incoming, budget)?,
+        None => incoming,
+    };
+    if slot.as_ref() == Some(&merged) {
+        return Ok(false);
+    }
+    budget.memberships(origin_memberships(&merged)?)?;
+    *slot = Some(merged);
+    Ok(true)
+}
+
+fn assign_origin_input(
+    states: &mut BTreeMap<Vec<u16>, OriginOccurrenceState>,
+    pending: &mut VecDeque<Vec<u16>>,
+    budget: &mut I2bOriginBudget,
+    child_path: Vec<u16>,
+    incoming: OriginFlowTree,
+) -> Result<(), I2bOriginError> {
+    let state = states
+        .get_mut(&child_path)
+        .ok_or(I2bOriginError::MissingOccurrenceState)?;
+    if merge_origin_slot(&mut state.input, incoming, budget)? {
+        pending.push_back(child_path);
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CandidateOriginArmV1 {
+    pub(super) ordinal: u32,
+    pub(super) definition: DefId,
+    pub(super) occurrence: StableCallableFlowOccurrenceIdentityV1,
+    pub(super) candidate: StableCallableOwnerDefinitionIdentityV5,
+    pub(super) origins: Box<[CallableCandidateOriginV1]>,
+    pub(super) identity: StableCallableCandidateOriginSetIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum OriginAwareCandidateKnowledgeV1 {
+    Closed { arms: Box<[CandidateOriginArmV1]> },
+    Open,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct OriginAwareTraversalInvocationV1 {
+    pub(super) owner_definition: DefId,
+    pub(super) structural_occurrence: Box<[u16]>,
+    pub(super) callback_component_path: Box<[u16]>,
+    pub(super) primitive: PrimitiveId,
+    pub(super) semantic_protocol: CallableSemanticProtocolIdentity,
+    pub(super) candidates: OriginAwareCandidateKnowledgeV1,
+    pub(super) identity: StableOriginAwareInvocationIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PrivateCandidateOriginReplayV1 {
+    pub(super) invocations: Box<[OriginAwareTraversalInvocationV1]>,
+    pub(super) root: StableCandidateOriginReplayIdentityV1,
+    pub(super) readiness: I2bOriginReadiness,
+}
+
+fn traversal_primitive_tag(primitive: PrimitiveId) -> Result<u8, I2bOriginError> {
+    match primitive {
+        PrimitiveId::OptionMap => Ok(1),
+        PrimitiveId::VectorMap => Ok(2),
+        _ => Err(I2bOriginError::UnsupportedTraversalPrimitive),
+    }
+}
+
+#[derive(Clone, Debug)]
+struct RawOriginInvocation {
+    owner_definition: DefId,
+    structural_occurrence: Box<[u16]>,
+    callback_component_path: Box<[u16]>,
+    primitive: PrimitiveId,
+    callable_protocol: CallableEntrySignatureId,
+    candidates: OriginKnowledgeState,
+}
+
+fn open_source_shape(
+    module: &MonoCatModule,
+    definition: DefId,
+    node: MonoCatId,
+) -> Result<OriginFlowTree, I2bOriginError> {
+    candidate_source_flow(module, definition, node)
+        .map(|shape| OriginFlowTree::from_predecessor_shape(&shape))
+        .map_err(|_| I2bOriginError::PredecessorReplayFailure)
+}
+
+fn open_target_shape(
+    module: &MonoCatModule,
+    node: MonoCatId,
+) -> Result<OriginFlowTree, I2bOriginError> {
+    candidate_target_flow(module, node)
+        .map(|shape| OriginFlowTree::from_predecessor_shape(&shape))
+        .map_err(|_| I2bOriginError::PredecessorReplayFailure)
+}
+
+fn child_path(path: &[u16], ordinal: usize) -> Result<Vec<u16>, I2bOriginError> {
+    append_occurrence(path, ordinal).map_err(|_| I2bOriginError::CanonicalLengthOverflow)
+}
+
+fn construction_origins(
+    topology: &CallableTopology,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    owner: DefId,
+    node: MonoCatId,
+    path: &[u16],
+    session: &mut I1Session,
+    budget: &mut I2bOriginBudget,
+) -> Result<
+    Option<(
+        CallableEntrySignatureId,
+        DefId,
+        BTreeSet<CallableCandidateOriginV1>,
+    )>,
+    I2bOriginError,
+> {
+    let Some(construction_id) = topology.construction_at(owner, node) else {
+        return Ok(None);
+    };
+    let construction = &topology.constructions()[construction_id];
+    let produced = shadow
+        .owners
+        .get(&construction.helper_definition)
+        .ok_or(I2bOriginError::MissingConstructionOrigin)?
+        .clone();
+    let stable_origins = if construction.kind == CallableConstructionKind::CurrentClosure {
+        shadow
+            .recursive_current
+            .iter()
+            .find(|authority| authority.helper == construction.helper_definition)
+            .ok_or(I2bOriginError::MissingRecursiveCurrentOrigin)?
+            .origins
+            .to_vec()
+    } else {
+        vec![
+            shadow
+                .relations
+                .constructions
+                .iter()
+                .find(|relation| {
+                    relation.owner == owner
+                        && relation.node == node
+                        && relation.path.as_ref() == path
+                        && relation.helper == construction.helper_definition
+                        && relation.kind == construction.kind
+                })
+                .ok_or(I2bOriginError::MissingConstructionOrigin)?
+                .construction
+                .clone(),
+        ]
+    };
+    let mut origins = BTreeSet::new();
+    for stable in stable_origins {
+        let origin =
+            CallableCandidateOriginV1::construction(stable, produced.clone(), session, budget)?;
+        if !origins.insert(origin) {
+            return Err(I2bOriginError::DuplicateCandidateOrigin);
+        }
+    }
+    Ok(Some((
+        construction.protocol,
+        construction.helper_definition,
+        origins,
+    )))
+}
+
+fn validate_occurrence_index(
+    topology: &CallableTopology,
+    occurrences: &BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>,
+) -> Result<(), I2bOriginError> {
+    for ((owner, node), paths) in occurrences {
+        let stored = topology
+            .structural_occurrences()
+            .at(*owner, *node)
+            .ok_or(I2bOriginError::MissingOccurrenceState)?;
+        if stored.as_ref() != paths.as_slice() {
+            return Err(I2bOriginError::ReconstructionMismatch);
+        }
+    }
+    Ok(())
+}
+
+fn replay_raw_origins(
+    module: &MonoCatModule,
+    topology: &CallableTopology,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    session: &mut I1Session,
+    budget: &mut I2bOriginBudget,
+    order: TraversalOrder,
+) -> Result<Vec<RawOriginInvocation>, I2bOriginError> {
+    let occurrence_paths =
+        collect_occurrence_paths(module).map_err(|_| I2bOriginError::PredecessorReplayFailure)?;
+    validate_occurrence_index(topology, &occurrence_paths)?;
+    let mut invocations = BTreeMap::<(DefId, Vec<u16>), RawOriginInvocation>::new();
+
+    for definition in ordered(module.definitions.keys().collect(), order) {
+        let data = &module.definitions[definition];
+        let mut node_by_path = BTreeMap::<Vec<u16>, MonoCatId>::new();
+        for ((owner, node), paths) in &occurrence_paths {
+            if *owner != definition {
+                continue;
+            }
+            for path in paths {
+                budget.coordinate()?;
+                if node_by_path.insert(path.to_vec(), *node).is_some() {
+                    return Err(I2bOriginError::MissingOccurrenceState);
+                }
+            }
+        }
+        let has_traversal = node_by_path.values().any(|node| {
+            matches!(
+                module.graph.nodes[*node],
+                MonoCatNode::CatPrimitive {
+                    primitive: PrimitiveId::OptionMap | PrimitiveId::VectorMap,
+                    ..
+                }
+            )
+        });
+        if !has_traversal {
+            continue;
+        }
+        let root_path = Vec::new();
+        let root_input = open_source_shape(module, definition, data.root)?;
+        let root = node_by_path
+            .contains_key(&root_path)
+            .then_some(())
+            .ok_or(I2bOriginError::MissingOccurrenceState)?;
+        let _ = root;
+        let mut states = node_by_path
+            .keys()
+            .cloned()
+            .map(|path| (path, OriginOccurrenceState::default()))
+            .collect::<BTreeMap<_, _>>();
+        merge_origin_slot(
+            &mut states
+                .get_mut(&root_path)
+                .ok_or(I2bOriginError::MissingOccurrenceState)?
+                .input,
+            root_input,
+            budget,
+        )?;
+        let mut pending = VecDeque::from([root_path]);
+
+        while let Some(path) = match order {
+            TraversalOrder::Forward => pending.pop_front(),
+            TraversalOrder::Reverse => pending.pop_back(),
+        } {
+            budget.work()?;
+            let node = *node_by_path
+                .get(&path)
+                .ok_or(I2bOriginError::MissingOccurrenceState)?;
+            let Some(input) = states.get(&path).and_then(|state| state.input.clone()) else {
+                continue;
+            };
+
+            macro_rules! assign {
+                ($ordinal:expr, $incoming:expr) => {{
+                    let child = child_path(&path, $ordinal)?;
+                    assign_origin_input(&mut states, &mut pending, budget, child, $incoming)?;
+                }};
+            }
+
+            let output = if let Some((protocol, helper, origins)) =
+                construction_origins(topology, shadow, definition, node, &path, session, budget)?
+            {
+                Some(OriginFlowTree::closed(protocol, helper, origins)?)
+            } else {
+                match module
+                    .graph
+                    .nodes
+                    .get(node)
+                    .ok_or(I2bOriginError::MissingOccurrenceState)?
+                {
+                    MonoCatNode::CatIdentity => Some(input.clone()),
+                    MonoCatNode::CatCompose { .. } => {
+                        let inner = child_path(&path, 1)?;
+                        assign_origin_input(
+                            &mut states,
+                            &mut pending,
+                            budget,
+                            inner.clone(),
+                            input.clone(),
+                        )?;
+                        if let Some(inner_output) =
+                            states.get(&inner).and_then(|state| state.output.clone())
+                        {
+                            let outer = child_path(&path, 0)?;
+                            assign_origin_input(
+                                &mut states,
+                                &mut pending,
+                                budget,
+                                outer.clone(),
+                                inner_output,
+                            )?;
+                            states.get(&outer).and_then(|state| state.output.clone())
+                        } else {
+                            None
+                        }
+                    }
+                    MonoCatNode::CatFanout { .. } => {
+                        let left = child_path(&path, 0)?;
+                        let right = child_path(&path, 1)?;
+                        assign_origin_input(
+                            &mut states,
+                            &mut pending,
+                            budget,
+                            left.clone(),
+                            input.clone(),
+                        )?;
+                        assign_origin_input(
+                            &mut states,
+                            &mut pending,
+                            budget,
+                            right.clone(),
+                            input.clone(),
+                        )?;
+                        match (
+                            states.get(&left).and_then(|state| state.output.clone()),
+                            states.get(&right).and_then(|state| state.output.clone()),
+                        ) {
+                            (Some(left), Some(right)) => {
+                                Some(OriginFlowTree::product(vec![left, right]))
+                            }
+                            _ => None,
+                        }
+                    }
+                    MonoCatNode::CatFst => Some(
+                        input
+                            .product_fields()
+                            .and_then(|fields| fields.first())
+                            .cloned()
+                            .ok_or(I2bOriginError::CandidateFlowShapeMismatch)?,
+                    ),
+                    MonoCatNode::CatSnd => Some(
+                        input
+                            .product_fields()
+                            .and_then(|fields| fields.get(1))
+                            .cloned()
+                            .ok_or(I2bOriginError::CandidateFlowShapeMismatch)?,
+                    ),
+                    MonoCatNode::CatUnit => Some(OriginFlowTree::NonCallable),
+                    MonoCatNode::CatInl | MonoCatNode::CatInr => {
+                        let mut target = open_target_shape(module, node)?;
+                        let OriginFlowTree::Sum(fields) = &mut target else {
+                            return Err(I2bOriginError::CandidateFlowShapeMismatch);
+                        };
+                        let selected =
+                            usize::from(matches!(module.graph.nodes[node], MonoCatNode::CatInr));
+                        *fields
+                            .get_mut(selected)
+                            .ok_or(I2bOriginError::CandidateFlowShapeMismatch)? = input.clone();
+                        Some(target)
+                    }
+                    MonoCatNode::CatCase { .. } => {
+                        let fields = input
+                            .sum_fields()
+                            .ok_or(I2bOriginError::CandidateFlowShapeMismatch)?;
+                        let [left_input, right_input] = fields else {
+                            return Err(I2bOriginError::CandidateFlowShapeMismatch);
+                        };
+                        let left = child_path(&path, 0)?;
+                        let right = child_path(&path, 1)?;
+                        assign_origin_input(
+                            &mut states,
+                            &mut pending,
+                            budget,
+                            left.clone(),
+                            left_input.clone(),
+                        )?;
+                        assign_origin_input(
+                            &mut states,
+                            &mut pending,
+                            budget,
+                            right.clone(),
+                            right_input.clone(),
+                        )?;
+                        match (
+                            states.get(&left).and_then(|state| state.output.clone()),
+                            states.get(&right).and_then(|state| state.output.clone()),
+                        ) {
+                            (Some(left), Some(right)) => {
+                                Some(join_origin_flows_exact(&left, &right, budget)?)
+                            }
+                            _ => None,
+                        }
+                    }
+                    MonoCatNode::CatSelect { .. } | MonoCatNode::CatIf { .. } => {
+                        assign!(0, input.clone());
+                        let then_path = child_path(&path, 1)?;
+                        let else_path = child_path(&path, 2)?;
+                        assign_origin_input(
+                            &mut states,
+                            &mut pending,
+                            budget,
+                            then_path.clone(),
+                            input.clone(),
+                        )?;
+                        assign_origin_input(
+                            &mut states,
+                            &mut pending,
+                            budget,
+                            else_path.clone(),
+                            input.clone(),
+                        )?;
+                        match (
+                            states
+                                .get(&then_path)
+                                .and_then(|state| state.output.clone()),
+                            states
+                                .get(&else_path)
+                                .and_then(|state| state.output.clone()),
+                        ) {
+                            (Some(left), Some(right)) => {
+                                Some(join_origin_flows_exact(&left, &right, budget)?)
+                            }
+                            _ => None,
+                        }
+                    }
+                    MonoCatNode::CatPrimitive { primitive, .. }
+                        if matches!(primitive, PrimitiveId::OptionMap | PrimitiveId::VectorMap) =>
+                    {
+                        let protocol = traversal_callable_protocol(module, definition, node)
+                            .map_err(|_| I2bOriginError::PredecessorReplayFailure)?;
+                        let fields = input
+                            .product_fields()
+                            .ok_or(I2bOriginError::CandidateFlowShapeMismatch)?;
+                        let [callback, _argument] = fields else {
+                            return Err(I2bOriginError::CandidateFlowShapeMismatch);
+                        };
+                        let OriginFlowTree::Callable {
+                            protocol: actual_protocol,
+                            knowledge,
+                        } = callback
+                        else {
+                            return Err(I2bOriginError::CandidateFlowShapeMismatch);
+                        };
+                        if *actual_protocol != protocol {
+                            return Err(I2bOriginError::CandidateFlowProtocolMismatch);
+                        }
+                        invocations.insert(
+                            (definition, path.clone()),
+                            RawOriginInvocation {
+                                owner_definition: definition,
+                                structural_occurrence: path.clone().into_boxed_slice(),
+                                callback_component_path: Box::new([0]),
+                                primitive: *primitive,
+                                callable_protocol: protocol,
+                                candidates: knowledge.clone(),
+                            },
+                        );
+                        Some(open_target_shape(module, node)?)
+                    }
+                    MonoCatNode::CatPrimitive { .. } | MonoCatNode::CatConstant(_) => {
+                        Some(open_target_shape(module, node)?)
+                    }
+                    MonoCatNode::CatEvidenceOperation { .. } => {
+                        return Err(I2bOriginError::PredecessorReplayFailure);
+                    }
+                    MonoCatNode::CatCurry { .. }
+                    | MonoCatNode::CatFix { .. }
+                    | MonoCatNode::CatUncurry { .. }
+                    | MonoCatNode::CatCurrentClosure => {
+                        return Err(I2bOriginError::MissingConstructionOrigin);
+                    }
+                    MonoCatNode::CatEval { arguments, .. } => {
+                        assign!(0, input.clone());
+                        for index in 0..arguments.len() {
+                            assign!(index + 1, input.clone());
+                        }
+                        // Call results carry no exact returned-origin contract
+                        // in current CM, so every callable leaf remains Open.
+                        Some(open_target_shape(module, node)?)
+                    }
+                    MonoCatNode::CatApplyStatic { .. } => {
+                        assign!(0, input.clone());
+                        Some(open_target_shape(module, node)?)
+                    }
+                    MonoCatNode::CatTailRec { .. } => Some(open_target_shape(module, node)?),
+                    MonoCatNode::CatIterate {
+                        capture_components, ..
+                    } => {
+                        let step_input = input
+                            .open_flattened_product_suffix(usize::from(*capture_components))?;
+                        assign!(0, step_input);
+                        Some(open_target_shape(module, node)?)
+                    }
+                    MonoCatNode::CatCaptureAccess { capture_index, .. } => {
+                        let environment = child_path(&path, 0)?;
+                        assign_origin_input(
+                            &mut states,
+                            &mut pending,
+                            budget,
+                            environment.clone(),
+                            input.clone(),
+                        )?;
+                        states
+                            .get(&environment)
+                            .and_then(|state| state.output.as_ref())
+                            .and_then(OriginFlowTree::product_fields)
+                            .and_then(|fields| fields.get(*capture_index))
+                            .cloned()
+                    }
+                    MonoCatNode::Drop { cascade, .. } => {
+                        assign!(0, input.clone());
+                        if cascade.is_some() {
+                            assign!(1, input.clone());
+                        }
+                        Some(open_target_shape(module, node)?)
+                    }
+                    MonoCatNode::RcInc { cascade, .. } => {
+                        let value = child_path(&path, 0)?;
+                        assign_origin_input(
+                            &mut states,
+                            &mut pending,
+                            budget,
+                            value.clone(),
+                            input.clone(),
+                        )?;
+                        if cascade.is_some() {
+                            assign!(1, input.clone());
+                        }
+                        states.get(&value).and_then(|state| state.output.clone())
+                    }
+                    MonoCatNode::Metadata { .. } => {
+                        let target = child_path(&path, 0)?;
+                        assign_origin_input(
+                            &mut states,
+                            &mut pending,
+                            budget,
+                            target.clone(),
+                            input.clone(),
+                        )?;
+                        states.get(&target).and_then(|state| state.output.clone())
+                    }
+                }
+            };
+
+            if let Some(output) = output {
+                let changed = merge_origin_slot(
+                    &mut states
+                        .get_mut(&path)
+                        .ok_or(I2bOriginError::MissingOccurrenceState)?
+                        .output,
+                    output,
+                    budget,
+                )?;
+                if changed && !path.is_empty() {
+                    pending.push_back(path[..path.len() - 1].to_vec());
+                }
+            }
+        }
+    }
+    Ok(invocations.into_values().collect())
+}
+
+fn finalize_invocation(
+    raw: RawOriginInvocation,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    session: &mut I1Session,
+    budget: &mut I2bOriginBudget,
+) -> Result<OriginAwareTraversalInvocationV1, I2bOriginError> {
+    let owner = shadow
+        .owners
+        .get(&raw.owner_definition)
+        .ok_or(I2bOriginError::MissingConstructionOrigin)?;
+    let semantic = shadow
+        .semantic
+        .protocols
+        .get(&raw.callable_protocol)
+        .ok_or(I2bOriginError::CandidateFlowProtocolMismatch)?
+        .clone();
+    let primitive_tag = traversal_primitive_tag(raw.primitive)?;
+    let candidates = match raw.candidates {
+        OriginKnowledgeState::NoFlowYet => {
+            return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
+        }
+        OriginKnowledgeState::Open => OriginAwareCandidateKnowledgeV1::Open,
+        OriginKnowledgeState::Closed(candidates) => {
+            if candidates.is_empty() {
+                return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
+            }
+            let mut ordered = candidates.into_iter().collect::<Vec<_>>();
+            ordered.sort_by(|(left, _), (right, _)| {
+                shadow.owners[left]
+                    .canonical_bytes()
+                    .cmp(shadow.owners[right].canonical_bytes())
+            });
+            let mut arms = Vec::with_capacity(ordered.len());
+            for (ordinal, (definition, origins)) in ordered.into_iter().enumerate() {
+                if origins.is_empty() {
+                    return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
+                }
+                if origins.len() > budget.limits.origins_per_candidate {
+                    return Err(I2bOriginError::ResourceLimitExceeded {
+                        resource: "origins per candidate",
+                        limit: budget.limits.origins_per_candidate,
+                    });
+                }
+                let ordinal =
+                    u32::try_from(ordinal).map_err(|_| I2bOriginError::CanonicalLengthOverflow)?;
+                let candidate = shadow
+                    .owners
+                    .get(&definition)
+                    .ok_or(I2bOriginError::MissingConstructionOrigin)?
+                    .clone();
+                let mut occurrence_payload = Vec::new();
+                write_bytes(&mut occurrence_payload, owner.canonical_bytes())?;
+                write_path(&mut occurrence_payload, &raw.structural_occurrence)?;
+                occurrence_payload.push(primitive_tag);
+                write_path(&mut occurrence_payload, &raw.callback_component_path)?;
+                occurrence_payload.extend_from_slice(&ordinal.to_le_bytes());
+                budget.canonical_bytes(
+                    StableCallableFlowOccurrenceIdentityV1::DOMAIN.len() + occurrence_payload.len(),
+                )?;
+                let occurrence =
+                    StableCallableFlowOccurrenceIdentityV1::mint(session, occurrence_payload)?;
+
+                let mut origins = origins.into_iter().collect::<Vec<_>>();
+                origins.sort_by(|left, right| {
+                    left.identity()
+                        .canonical_bytes()
+                        .cmp(right.identity().canonical_bytes())
+                });
+                let mut seen = BTreeSet::new();
+                for origin in &origins {
+                    origin.identity().validate()?;
+                    if !seen.insert(origin.identity().canonical_bytes().to_vec()) {
+                        return Err(I2bOriginError::DuplicateCandidateOrigin);
+                    }
+                    let produced = match origin {
+                        CallableCandidateOriginV1::DirectDefinition { definition, .. } => {
+                            definition
+                        }
+                        CallableCandidateOriginV1::Construction {
+                            produced_definition,
+                            ..
+                        } => produced_definition,
+                    };
+                    if produced.canonical_bytes() != candidate.canonical_bytes() {
+                        return Err(I2bOriginError::MissingConstructionOrigin);
+                    }
+                }
+                let mut origin_set_payload = Vec::new();
+                write_bytes(&mut origin_set_payload, occurrence.canonical_bytes())?;
+                write_bytes(&mut origin_set_payload, candidate.canonical_bytes())?;
+                write_len(&mut origin_set_payload, origins.len())?;
+                for origin in &origins {
+                    write_bytes(&mut origin_set_payload, origin.identity().canonical_bytes())?;
+                }
+                budget.canonical_bytes(
+                    StableCallableCandidateOriginSetIdentityV1::DOMAIN.len()
+                        + origin_set_payload.len(),
+                )?;
+                let identity =
+                    StableCallableCandidateOriginSetIdentityV1::mint(session, origin_set_payload)?;
+                arms.push(CandidateOriginArmV1 {
+                    ordinal,
+                    definition,
+                    occurrence,
+                    candidate,
+                    origins: origins.into_boxed_slice(),
+                    identity,
+                });
+            }
+            OriginAwareCandidateKnowledgeV1::Closed {
+                arms: arms.into_boxed_slice(),
+            }
+        }
+    };
+
+    let mut payload = Vec::new();
+    write_bytes(&mut payload, owner.canonical_bytes())?;
+    write_path(&mut payload, &raw.structural_occurrence)?;
+    payload.push(primitive_tag);
+    write_path(&mut payload, &raw.callback_component_path)?;
+    write_bytes(&mut payload, semantic.canonical_bytes())?;
+    match &candidates {
+        OriginAwareCandidateKnowledgeV1::Open => payload.push(1),
+        OriginAwareCandidateKnowledgeV1::Closed { arms } => {
+            payload.push(2);
+            write_len(&mut payload, arms.len())?;
+            for arm in arms.iter() {
+                write_bytes(&mut payload, arm.identity.canonical_bytes())?;
+            }
+        }
+    }
+    budget.canonical_bytes(StableOriginAwareInvocationIdentityV1::DOMAIN.len() + payload.len())?;
+    let identity = StableOriginAwareInvocationIdentityV1::mint(session, payload)?;
+    Ok(OriginAwareTraversalInvocationV1 {
+        owner_definition: raw.owner_definition,
+        structural_occurrence: raw.structural_occurrence,
+        callback_component_path: raw.callback_component_path,
+        primitive: raw.primitive,
+        semantic_protocol: semantic,
+        candidates,
+        identity,
+    })
+}
+
+fn compare_v4_projection(
+    topology: &CallableTopology,
+    replay: &[OriginAwareTraversalInvocationV1],
+) -> Result<(), I2bOriginError> {
+    if topology.traversal_invocations().len() != replay.len() {
+        return Err(I2bOriginError::V4ProjectionMismatch);
+    }
+    for invocation in replay {
+        let predecessor = topology
+            .traversal_invocations()
+            .iter()
+            .find(|candidate| {
+                candidate.owner_definition == invocation.owner_definition
+                    && candidate.structural_occurrence == invocation.structural_occurrence
+                    && candidate.callback_component_path == invocation.callback_component_path
+                    && candidate.primitive == invocation.primitive
+            })
+            .ok_or(I2bOriginError::V4ProjectionMismatch)?;
+        match (&predecessor.candidates, &invocation.candidates) {
+            (CallableCandidateKnowledge::Open, OriginAwareCandidateKnowledgeV1::Open) => {}
+            (
+                CallableCandidateKnowledge::Closed { candidates },
+                OriginAwareCandidateKnowledgeV1::Closed { arms },
+            ) if candidates.len() == arms.len()
+                && candidates.iter().zip(arms.iter()).all(|(candidate, arm)| {
+                    candidate.ordinal == arm.ordinal && candidate.definition == arm.definition
+                }) => {}
+            _ => return Err(I2bOriginError::V4ProjectionMismatch),
+        }
+    }
+    Ok(())
+}
+
+fn canonical_replay_payload(
+    invocations: &[OriginAwareTraversalInvocationV1],
+) -> Result<Vec<u8>, I2bOriginError> {
+    let mut identities = invocations
+        .iter()
+        .map(|invocation| invocation.identity.canonical_bytes().to_vec())
+        .collect::<Vec<_>>();
+    identities.sort();
+    let mut payload = Vec::new();
+    write_len(&mut payload, identities.len())?;
+    for identity in identities {
+        write_bytes(&mut payload, &identity)?;
+    }
+    Ok(payload)
+}
+
+fn derive_origin_replay_with_order(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    limits: I2bOriginLimits,
+    order: TraversalOrder,
+) -> Result<PrivateCandidateOriginReplayV1, I2bOriginError> {
+    let topology = module
+        .callable_topology
+        .as_ref()
+        .ok_or(I2bOriginError::MissingTopology)?;
+    let mut identity_session = I1Session::new(I1Limits::default());
+    let mut budget = I2bOriginBudget::new(limits);
+    let raw = replay_raw_origins(
+        module,
+        topology,
+        shadow,
+        &mut identity_session,
+        &mut budget,
+        order,
+    )?;
+    let mut invocations = raw
+        .into_iter()
+        .map(|invocation| {
+            finalize_invocation(invocation, shadow, &mut identity_session, &mut budget)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    invocations.sort_by(|left, right| {
+        left.identity
+            .canonical_bytes()
+            .cmp(right.identity.canonical_bytes())
+    });
+    compare_v4_projection(topology, &invocations)?;
+    let payload = canonical_replay_payload(&invocations)?;
+    budget.canonical_bytes(StableCandidateOriginReplayIdentityV1::DOMAIN.len() + payload.len())?;
+    let root = StableCandidateOriginReplayIdentityV1::mint(&mut identity_session, payload)?;
+    Ok(PrivateCandidateOriginReplayV1 {
+        invocations: invocations.into_boxed_slice(),
+        root,
+        readiness: budget.counters,
+    })
+}
+
+pub(super) fn derive_origin_replay(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+) -> Result<PrivateCandidateOriginReplayV1, I2bOriginError> {
+    derive_origin_replay_with_order(
+        module,
+        shadow,
+        I2bOriginLimits::default(),
+        TraversalOrder::Forward,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn derive_origin_replay_with_limits_for_test(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    readiness: I2bOriginReadiness,
+    origins_per_candidate: usize,
+) -> Result<PrivateCandidateOriginReplayV1, I2bOriginError> {
+    derive_origin_replay_with_order(
+        module,
+        shadow,
+        I2bOriginLimits {
+            coordinates: readiness.coordinates,
+            work: readiness.work,
+            memberships: readiness.memberships,
+            origins_per_candidate,
+            canonical_bytes: readiness.canonical_bytes,
+            aggregate: readiness.aggregate,
+        },
+        TraversalOrder::Forward,
+    )
+}
+
+pub(super) fn independently_reconstruct_origin_replay(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    stored: &PrivateCandidateOriginReplayV1,
+) -> Result<(), I2bOriginError> {
+    let reconstructed = derive_origin_replay_with_order(
+        module,
+        shadow,
+        I2bOriginLimits::default(),
+        TraversalOrder::Reverse,
+    )?;
+    if stored.invocations != reconstructed.invocations
+        || stored.root != reconstructed.root
+        || canonical_replay_payload(&stored.invocations)?
+            != canonical_replay_payload(&reconstructed.invocations)?
+    {
+        return Err(I2bOriginError::ReconstructionMismatch);
+    }
+    stored.root.validate()?;
+    Ok(())
+}

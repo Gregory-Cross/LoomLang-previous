@@ -146,6 +146,28 @@ stable_identity_type!(
     StableShadowAuthorityIdentityV1,
     b"LOOM\0CALLABLE_USAGE_SHADOW_AUTHORITY\0I1"
 );
+stable_identity_type!(
+    StableCallableFlowOccurrenceIdentityV1,
+    b"LOOM\0CALLABLE_FLOW_OCCURRENCE\0V1"
+);
+stable_identity_type!(
+    StableCallableCandidateOriginIdentityV1,
+    b"LOOM\0CALLABLE_CANDIDATE_ORIGIN\0V1"
+);
+stable_identity_type!(
+    StableCallableCandidateOriginSetIdentityV1,
+    b"LOOM\0CALLABLE_CANDIDATE_ORIGIN_SET\0V1"
+);
+stable_identity_type!(
+    StableOriginAwareInvocationIdentityV1,
+    b"LOOM\0CALLABLE_ORIGIN_AWARE_INVOCATION\0V1"
+);
+stable_identity_type!(
+    StableCandidateOriginReplayIdentityV1,
+    b"LOOM\0CALLABLE_CANDIDATE_ORIGIN_REPLAY\0V1"
+);
+
+mod i2b_candidate_origin;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct I1Limits {
@@ -1625,6 +1647,10 @@ pub(super) fn validate_materialized_shadow_non_authority(
     };
     let shadow = derive_shadow(module, &sources).map_err(|error| error.to_string())?;
     independently_reconstruct(module, &sources, &shadow).map_err(|error| error.to_string())?;
+    let origin_replay = i2b_candidate_origin::derive_origin_replay(module, &shadow)
+        .map_err(|error| format!("{error:?}"))?;
+    i2b_candidate_origin::independently_reconstruct_origin_replay(module, &shadow, &origin_replay)
+        .map_err(|error| format!("{error:?}"))?;
     let after = program.callable_topology();
     if before_bytes != after.canonical_bytes() || before_fingerprint != after.fingerprint() {
         return Err("private V5 shadow derivation changed production V4 authority".into());
@@ -2580,6 +2606,11 @@ mod tests {
             StableRecursiveCurrentRequirementIdentityV1::DOMAIN,
             StableSemanticResultUsageModeIdentityV1::DOMAIN,
             StableShadowAuthorityIdentityV1::DOMAIN,
+            StableCallableFlowOccurrenceIdentityV1::DOMAIN,
+            StableCallableCandidateOriginIdentityV1::DOMAIN,
+            StableCallableCandidateOriginSetIdentityV1::DOMAIN,
+            StableOriginAwareInvocationIdentityV1::DOMAIN,
+            StableCandidateOriginReplayIdentityV1::DOMAIN,
         ] {
             let mut session = I1Session::new(I1Limits::default());
             session.force_digest = Some(StableDigestV1([7; 4]));
@@ -2741,5 +2772,472 @@ mod tests {
         let parent = include_str!("../callable_materialization.rs");
         assert!(parent.contains("mod usage_linearity_handoff_v5;"));
         assert!(!parent.contains("pub mod usage_linearity_handoff_v5;"));
+    }
+
+    fn occurrence_origin_fixture(noise_nodes: usize) -> (MonoCatModule, DefId) {
+        let mut graph = MonoCatGraph::new();
+        for _ in 0..noise_nodes {
+            graph.add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
+        }
+        let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let condition = graph.add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
+        let curry_zero = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let curry_one = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let constructed_pair = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: curry_zero,
+                right: curry_one,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let source_argument = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::Synthetic);
+        let constructed_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: constructed_pair,
+                right: source_argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let callable_pair = graph.add_node(MonoCatNode::CatFst, SourceAnchor::Synthetic);
+        let first_callable = graph.add_node(MonoCatNode::CatFst, SourceAnchor::Synthetic);
+        let callback_zero = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: first_callable,
+                inner: callable_pair,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let callable_pair = graph.add_node(MonoCatNode::CatFst, SourceAnchor::Synthetic);
+        let second_callable = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::Synthetic);
+        let callback_one = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: second_callable,
+                inner: callable_pair,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::Synthetic);
+        let input_zero = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: callback_zero,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let input_one = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: callback_one,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let joined_callback = graph.add_node(
+            MonoCatNode::CatSelect {
+                cond: condition,
+                then_branch: callback_zero,
+                else_branch: callback_one,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let joined_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: joined_callback,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::VectorMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let occurrence_u = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: input_zero,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let occurrence_v = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: input_one,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let occurrence_w = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: joined_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let right = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: occurrence_v,
+                right: occurrence_w,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal_consumers = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: occurrence_u,
+                right,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal_consumers,
+                inner: constructed_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "origin.helper",
+            DefinitionKind::Closure,
+            1,
+            helper_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "origin.owner",
+            DefinitionKind::Function,
+            2,
+            root,
+        );
+        assert_eq!(helper, DefId::new(0));
+
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let environment = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![i64_object]));
+        let helper_domain = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![environment, i64_object]));
+        let helper_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: helper_domain,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(helper_protocol));
+        let owner_domain = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![i64_object, i64_object]));
+        let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: owner_domain,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[helper] = Some(helper_protocol);
+        module.callable_signatures.outputs_by_definition[helper] = Some(i64_object);
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(i64_object);
+        for curry in [curry_zero, curry_one] {
+            module.node_semantic_signatures[curry] = Some(SemanticMorphismSignature {
+                source: owner_domain,
+                target: callable_object,
+            });
+        }
+        let traversal_source = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![
+                callable_object,
+                i64_object,
+            ]));
+        module.node_semantic_signatures[traversal] = Some(SemanticMorphismSignature {
+            source: traversal_source,
+            target: i64_object,
+        });
+        publish_v4(&mut module);
+        (module, owner)
+    }
+
+    fn closed_origin_arm<'a>(
+        replay: &'a i2b_candidate_origin::PrivateCandidateOriginReplayV1,
+        path: &[u16],
+    ) -> &'a i2b_candidate_origin::CandidateOriginArmV1 {
+        let invocation = replay
+            .invocations
+            .iter()
+            .find(|invocation| invocation.structural_occurrence.as_ref() == path)
+            .unwrap_or_else(|| {
+                panic!(
+                    "controlled traversal occurrence {path:?}; available: {:?}",
+                    replay
+                        .invocations
+                        .iter()
+                        .map(|invocation| invocation.structural_occurrence.as_ref())
+                        .collect::<Vec<_>>()
+                )
+            });
+        let i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Closed { arms } =
+            &invocation.candidates
+        else {
+            panic!("controlled occurrence must remain closed");
+        };
+        assert_eq!(arms.len(), 1);
+        &arms[0]
+    }
+
+    #[test]
+    fn i2b_a_replay_retains_exact_occurrence_local_origins_and_erases_to_v4() {
+        let (module, owner) = occurrence_origin_fixture(0);
+        let sources = sources(&module, &[(owner, 1)]);
+        let shadow = derive_shadow(&module, &sources).unwrap();
+        let before_bytes = module
+            .callable_topology
+            .as_ref()
+            .unwrap()
+            .canonical_bytes()
+            .to_vec();
+        let replay = i2b_candidate_origin::derive_origin_replay(&module, &shadow).unwrap();
+        i2b_candidate_origin::independently_reconstruct_origin_replay(&module, &shadow, &replay)
+            .unwrap();
+        assert_eq!(replay.invocations.len(), 3);
+
+        let u = closed_origin_arm(&replay, &[0, 0, 0]);
+        let v = closed_origin_arm(&replay, &[0, 1, 0, 0]);
+        let w = closed_origin_arm(&replay, &[0, 1, 1, 0]);
+        assert_eq!(u.definition, v.definition);
+        assert_eq!(u.definition, w.definition);
+        assert_eq!(u.origins.len(), 1);
+        assert_eq!(v.origins.len(), 1);
+        assert_eq!(w.origins.len(), 2);
+        assert_ne!(
+            u.origins[0].identity().canonical_bytes(),
+            v.origins[0].identity().canonical_bytes()
+        );
+        assert_eq!(
+            w.origins
+                .iter()
+                .map(|origin| origin.identity().canonical_bytes())
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from([
+                u.origins[0].identity().canonical_bytes(),
+                v.origins[0].identity().canonical_bytes(),
+            ])
+        );
+
+        let mut global_union_at_u = replay.clone();
+        let w_origins = closed_origin_arm(&global_union_at_u, &[0, 1, 1, 0])
+            .origins
+            .clone();
+        let invocation = global_union_at_u
+            .invocations
+            .iter_mut()
+            .find(|invocation| invocation.structural_occurrence.as_ref() == [0, 0, 0])
+            .unwrap();
+        let i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Closed { arms } =
+            &mut invocation.candidates
+        else {
+            unreachable!()
+        };
+        arms[0].origins = w_origins;
+        assert_eq!(
+            i2b_candidate_origin::independently_reconstruct_origin_replay(
+                &module,
+                &shadow,
+                &global_union_at_u,
+            ),
+            Err(i2b_candidate_origin::I2bOriginError::ReconstructionMismatch)
+        );
+
+        let mut missing_at_w = replay.clone();
+        let invocation = missing_at_w
+            .invocations
+            .iter_mut()
+            .find(|invocation| invocation.structural_occurrence.as_ref() == [0, 1, 1, 0])
+            .unwrap();
+        let i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Closed { arms } =
+            &mut invocation.candidates
+        else {
+            unreachable!()
+        };
+        arms[0].origins = vec![arms[0].origins[0].clone()].into_boxed_slice();
+        assert_eq!(
+            i2b_candidate_origin::independently_reconstruct_origin_replay(
+                &module,
+                &shadow,
+                &missing_at_w,
+            ),
+            Err(i2b_candidate_origin::I2bOriginError::ReconstructionMismatch)
+        );
+        assert_eq!(
+            before_bytes,
+            module.callable_topology.as_ref().unwrap().canonical_bytes()
+        );
+    }
+
+    #[test]
+    fn i2b_a_replay_is_stable_under_monocat_allocation_perturbation() {
+        let (plain, plain_owner) = occurrence_origin_fixture(0);
+        let plain_sources = sources(&plain, &[(plain_owner, 1)]);
+        let plain_shadow = derive_shadow(&plain, &plain_sources).unwrap();
+        let plain_replay =
+            i2b_candidate_origin::derive_origin_replay(&plain, &plain_shadow).unwrap();
+
+        let (perturbed, perturbed_owner) = occurrence_origin_fixture(7);
+        let perturbed_sources = sources(&perturbed, &[(perturbed_owner, 1)]);
+        let perturbed_shadow = derive_shadow(&perturbed, &perturbed_sources).unwrap();
+        let perturbed_replay =
+            i2b_candidate_origin::derive_origin_replay(&perturbed, &perturbed_shadow).unwrap();
+        assert_eq!(
+            plain_replay.root.canonical_bytes(),
+            perturbed_replay.root.canonical_bytes()
+        );
+        assert_ne!(
+            plain.definitions[plain_owner].root,
+            perturbed.definitions[perturbed_owner].root
+        );
+    }
+
+    #[test]
+    fn i2b_a_origin_erasure_requires_exact_v4_candidate_projection() {
+        let (mut module, owner) = occurrence_origin_fixture(0);
+        let source_authority = sources(&module, &[(owner, 1)]);
+        let shadow = derive_shadow(&module, &source_authority).unwrap();
+        assert!(
+            module
+                .callable_topology
+                .as_mut()
+                .unwrap()
+                .change_first_traversal_ordinal_for_test()
+        );
+        assert_eq!(
+            i2b_candidate_origin::derive_origin_replay(&module, &shadow),
+            Err(i2b_candidate_origin::I2bOriginError::V4ProjectionMismatch)
+        );
+    }
+
+    #[test]
+    fn i2b_a_origin_replay_resource_limits_are_exact_and_fail_closed() {
+        let (module, owner) = occurrence_origin_fixture(0);
+        let source_authority = sources(&module, &[(owner, 1)]);
+        let shadow = derive_shadow(&module, &source_authority).unwrap();
+        let baseline = i2b_candidate_origin::derive_origin_replay(&module, &shadow).unwrap();
+        i2b_candidate_origin::derive_origin_replay_with_limits_for_test(
+            &module,
+            &shadow,
+            baseline.readiness,
+            2,
+        )
+        .unwrap();
+
+        for (resource, limits) in [
+            (
+                "origin-flow coordinates",
+                i2b_candidate_origin::I2bOriginReadiness {
+                    coordinates: baseline.readiness.coordinates - 1,
+                    ..baseline.readiness
+                },
+            ),
+            (
+                "origin-flow work",
+                i2b_candidate_origin::I2bOriginReadiness {
+                    work: baseline.readiness.work - 1,
+                    ..baseline.readiness
+                },
+            ),
+            (
+                "origin memberships",
+                i2b_candidate_origin::I2bOriginReadiness {
+                    memberships: baseline.readiness.memberships - 1,
+                    ..baseline.readiness
+                },
+            ),
+            (
+                "origin canonical bytes",
+                i2b_candidate_origin::I2bOriginReadiness {
+                    canonical_bytes: baseline.readiness.canonical_bytes - 1,
+                    ..baseline.readiness
+                },
+            ),
+            (
+                "aggregate origin-replay work",
+                i2b_candidate_origin::I2bOriginReadiness {
+                    aggregate: baseline.readiness.aggregate - 1,
+                    ..baseline.readiness
+                },
+            ),
+        ] {
+            assert!(matches!(
+                i2b_candidate_origin::derive_origin_replay_with_limits_for_test(
+                    &module, &shadow, limits, 2,
+                ),
+                Err(i2b_candidate_origin::I2bOriginError::ResourceLimitExceeded {
+                    resource: actual,
+                    ..
+                }) if actual == resource
+            ));
+        }
+        assert!(matches!(
+            i2b_candidate_origin::derive_origin_replay_with_limits_for_test(
+                &module,
+                &shadow,
+                baseline.readiness,
+                1,
+            ),
+            Err(
+                i2b_candidate_origin::I2bOriginError::ResourceLimitExceeded {
+                    resource: "origins per candidate",
+                    limit: 1,
+                }
+            )
+        ));
+    }
+
+    #[test]
+    fn i2b_a_origin_replay_is_bounded_stack_and_private() {
+        std::thread::Builder::new()
+            .name("i2b-a-origin-replay".into())
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let (module, owner) = occurrence_origin_fixture(0);
+                let source_authority = sources(&module, &[(owner, 1)]);
+                let shadow = derive_shadow(&module, &source_authority).unwrap();
+                let replay = i2b_candidate_origin::derive_origin_replay(&module, &shadow).unwrap();
+                i2b_candidate_origin::independently_reconstruct_origin_replay(
+                    &module, &shadow, &replay,
+                )
+                .unwrap();
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+
+        let production = include_str!("../callable_materialization.rs");
+        assert!(!production.contains("CallableCandidateOriginV1"));
+        assert!(!production.contains("OriginKnowledgeState"));
+        assert!(!include_str!("../pipeline.rs").contains("derive_origin_replay"));
+        assert!(!include_str!("../effect_audit.rs").contains("derive_origin_replay"));
     }
 }
