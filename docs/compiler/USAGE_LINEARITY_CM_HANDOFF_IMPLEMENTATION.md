@@ -175,6 +175,9 @@ Prove I2B-A origin and projection authority
 
 7c480daac3700415f84df3e6ab336066b81aad21
 Make I2B-A origins occurrence-proven
+
+5727a1d120007b7715e94586b407d89fc54ded30
+Separate I2B-A candidate order authorities
 ```
 
 ### UL-CM-I3 — EffectAudit predecessor reconstruction

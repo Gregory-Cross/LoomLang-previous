@@ -3,7 +3,8 @@
 Status: bounded private prerequisite implemented at
 `c0e0b964e1447cb7cd91540cdc06c6eeb576df60` and authority-separated by the
 verification gate at `77f4c0d51390796169aebcccfd328debc27714e9`, with occurrence-proven
-origin authority corrected at `7c480daac3700415f84df3e6ab336066b81aad21`. This checkpoint does
+origin authority corrected at `7c480daac3700415f84df3e6ab336066b81aad21` and independent V4/V5
+candidate-order authority proved at `5727a1d120007b7715e94586b407d89fc54ded30`. This checkpoint does
 not authorize general UL-CM-I2, CallableTopology V5 publication, EffectAudit
 migration, or UsageLinearity.
 
@@ -102,6 +103,12 @@ Canonical bytes exclude `MonoCatId`, `DefId`, worklist order, physical target
 facts, and any future CallableTopology V5 root. Stable digests are indexes
 only; existing full-byte collision checks cover every new domain.
 
+`V5CanonicalCandidateArmOrdinal` is the ordinal stored in the private replay
+and used by V5-safe occurrence identity. It is derived solely from complete
+V5 owner-identity bytes. `V4ProjectionCandidateArmOrdinal` is validated only
+inside the terminal compatibility adapter against V4's independently ordered
+candidate sequence. The two numeric ordinals are never compared.
+
 ## 5. Replay and projection
 
 The replay uses an explicit occurrence worklist and a structural
@@ -120,10 +127,12 @@ candidate definition
 ```
 
 exactly as published by V4. A missing occurrence, open/closed disagreement,
-candidate mismatch, order mismatch, or ordinal mismatch rejects with
-`V4ProjectionMismatch`. V4 candidate ordinals and V2 canonical definition
-bytes are never seeds for V5 occurrence, origin-set, invocation, or root
-identity.
+candidate-relation mismatch, invalid V4 order, or invalid V4 ordinal rejects
+with `V4ProjectionMismatch`. The adapter validates V4 and V5 ordering in their
+own identity domains, then maps each V4 definition through the sealed I2A
+definition-to-owner relation to exactly one V5 arm. V4 candidate ordinals and
+V2 canonical definition bytes are never seeds for V5 occurrence, origin-set,
+invocation, or root identity.
 
 Independent reconstruction reruns the complete replay with reverse worklist
 and definition traversal order. It compares the full invocation records,
@@ -138,6 +147,7 @@ Checked limits cover:
 origin-flow coordinates
 origin-flow work
 origin memberships
+retained structural-path ordinals
 origins per candidate
 canonical identity bytes, including domain bytes
 aggregate origin-replay work
@@ -188,12 +198,30 @@ records and root bytes unchanged, then fails only the terminal V4 projection
 check. This executable gate proves the dependency direction is V5 replay to
 V4 oracle, never V4 ordinal to V5 identity.
 
+A two-candidate fixture deliberately produces opposite canonical orders:
+
+```text
+V4: A, Z
+V5: Z, A
+```
+
+The native replay seals and reconstructs in V5 order while the terminal
+adapter independently validates and accepts V4 order. Reordering only the V4
+table leaves native replay bytes unchanged but makes the terminal V4 check
+fail. Tampering a V5 ordinal fails native reconstruction; tampering the exact
+V4-definition-to-V5-owner correspondence fails projection.
+
 ## 8. Next authorized boundary
 
-I2B-A supplies only the occurrence-local provenance substrate. General private
-I2B still must derive and independently reconstruct candidate usage
-requirements, closed-candidate meets, cross-field well-formedness, and complete
-prospective V5 records before any publication cutover is considered.
+I2B-A supplies only the occurrence-local provenance substrate for the
+currently implemented traversal-candidate domain. General private I2B must
+either extend equally strong occurrence-local origin authority to ordinary
+closed indirect calls or consume another sealed predecessor relation that
+already proves it. Candidate definition sets are not sufficient provenance.
+General private I2B also still must derive and independently reconstruct
+candidate usage requirements, closed-candidate meets, cross-field
+well-formedness, and complete prospective V5 records before any publication
+cutover is considered.
 
 Production must remain on V4 until V5 publication and EffectAudit predecessor
 migration can land atomically.

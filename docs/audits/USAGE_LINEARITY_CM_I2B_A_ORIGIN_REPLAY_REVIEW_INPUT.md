@@ -1,7 +1,8 @@
 # UL-CM-I2B-A Private Origin Replay Review Input
 
-Status: bounded I2B-A occurrence-origin correction and verification matrix
-complete and ready to freeze. No production V5 publication is claimed.
+Status: bounded I2B-A traversal-origin replay, occurrence correction,
+independent V4/V5 ordering gate, and verification matrix complete. Freeze is
+authorized; no production V5 publication is claimed.
 
 ## Authority lineage
 
@@ -12,6 +13,7 @@ complete and ready to freeze. No production V5 publication is claimed.
 | I2B-A private replay implementation | `c0e0b964e1447cb7cd91540cdc06c6eeb576df60` |
 | I2B-A authority verification gate | `77f4c0d51390796169aebcccfd328debc27714e9` |
 | I2B-A occurrence-proven origin correction | `7c480daac3700415f84df3e6ab336066b81aad21` |
+| I2B-A independent candidate-order correction | `5727a1d120007b7715e94586b407d89fc54ded30` |
 
 ## Review question
 
@@ -42,10 +44,12 @@ crucibles. The second owns the complete private replay implementation.
 6. Native replay records and root identity seal before V4 is consulted.
 7. Erasing origins then exactly reproduces V4 definitions and dense arm ordinals.
 8. V4 candidate ordinals and V2 definition bytes never seed V5 identities.
-9. Stable bytes exclude local arena IDs and worklist order.
-10. Reverse-order independent reconstruction compares complete records and
+9. V4 and V5 candidate orders are validated independently and bridged by the
+   exact sealed definition-to-owner relation, never numeric ordinal equality.
+10. Stable bytes exclude local arena IDs and worklist order.
+11. Reverse-order independent reconstruction compares complete records and
    canonical bytes.
-11. Production V4, EffectAudit, UsageLinearity, and backend authority are
+12. Production V4, EffectAudit, UsageLinearity, and backend authority are
     unchanged.
 
 The current production replay has exact construction, static-reference, and
@@ -88,6 +92,7 @@ therefore remain terminal comparison data only.
 | direct-only, mixed, static-reference, CurrentClosure, and Open dispositions remain distinct | `i2b_a_origin_kind_matrix_is_exact_and_never_definition_inferred` |
 | allocation/worklist perturbation is canonical | `i2b_a_replay_is_stable_under_monocat_allocation_perturbation` plus reverse replay |
 | V4 ordinal mutation leaves sealed V5 bytes unchanged and fails only projection | `i2b_a_v4_ordinals_are_projection_only_and_never_seed_v5_identity` |
+| legitimate opposite V4/V5 order succeeds; order and correspondence tampers reject | `i2b_a_v4_and_v5_candidate_orders_are_independently_canonical` |
 | exact resource limits and aggregate ceiling | `i2b_a_origin_replay_resource_limits_are_exact_and_fail_closed` |
 | bounded stack and private boundary | `i2b_a_origin_replay_is_bounded_stack_and_private` |
 | open source/result authority stays conservative | existing callable-parameter, invocation-result, and open-join CM tests, all run through the private validator |
@@ -107,21 +112,21 @@ Executed before documentation commit:
 
 ```text
 cargo test --lib i2b_a_ -j 2 -- --test-threads=1
-    6 passed
+    7 passed
 
 cargo test --lib usage_linearity_handoff_v5 -j 2 -- --test-threads=1
-    21 passed
+    22 passed
 
 cargo test --lib compiler::callable_materialization -j 2 -- --test-threads=1
-    77 passed
+    78 passed
 
 cargo test --all-targets -j 2 -- --test-threads=1
-    library: 1240 passed
+    library: 1241 passed
     binary: 1 passed
     negative_abi: 2 passed
 
 cargo test --all-features --lib -j 2 -- --test-threads=1
-    1638 passed; 1 ignored
+    1639 passed; 1 ignored
 ```
 
 Final documentation/conformance gates:
