@@ -222,6 +222,13 @@ See
 Production V4, EffectAudit identities, the UsageLinearity cutoff, and all
 physical/backend authority remain unchanged.
 
+Implementation authority:
+
+```text
+faa7b1b
+Derive private callable subject requirements
+```
+
 ### UL-CM-I3 — EffectAudit predecessor reconstruction
 
 Only after I2 acceptance, rerun/reconstruct EA-1 through EA-4 over V5, validate
