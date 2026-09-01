@@ -646,16 +646,12 @@ fn construction_origins(
                 .clone(),
         ]
     };
-    // A closed candidate arm carries both requirement-subject layers:
-    // the produced definition itself and every exact construction that made
-    // that definition reach this occurrence.  Origin erasure intentionally
-    // collapses both layers back to the one V4 candidate definition only
-    // after the richer replay has been sealed.
-    let mut origins = BTreeSet::from([CallableCandidateOriginV1::direct(
-        produced.clone(),
-        session,
-        budget,
-    )?]);
+    // Construction replay contributes only the exact construction subjects
+    // proven at this occurrence.  The produced definition identifies the
+    // candidate arm separately; it does not prove a DirectDefinition flow
+    // origin.  A direct origin may participate only when some sealed flow
+    // producer proves that exact origin independently.
+    let mut origins = BTreeSet::new();
     for stable in stable_origins {
         let origin =
             CallableCandidateOriginV1::construction(stable, produced.clone(), session, budget)?;
@@ -1322,6 +1318,31 @@ pub(super) fn derive_native_origin_replay_for_test(
         shadow,
         I2bOriginLimits::default(),
         TraversalOrder::Forward,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn direct_origin_for_test(
+    definition: StableCallableOwnerDefinitionIdentityV5,
+) -> Result<CallableCandidateOriginV1, I2bOriginError> {
+    CallableCandidateOriginV1::direct(
+        definition,
+        &mut I1Session::new(I1Limits::default()),
+        &mut I2bOriginBudget::new(I2bOriginLimits::default()),
+    )
+}
+
+#[cfg(test)]
+pub(super) fn compare_v4_projection_for_test(
+    module: &MonoCatModule,
+    replay: &PrivateCandidateOriginReplayV1,
+) -> Result<(), I2bOriginError> {
+    compare_v4_projection(
+        module
+            .callable_topology
+            .as_ref()
+            .ok_or(I2bOriginError::MissingTopology)?,
+        &replay.invocations,
     )
 }
 

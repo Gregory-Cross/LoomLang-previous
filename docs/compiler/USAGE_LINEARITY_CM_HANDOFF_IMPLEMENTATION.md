@@ -139,12 +139,15 @@ already erased which exact construction produced a helper at one callable-flow
 occurrence. I2B-A therefore replays candidate flow independently from sealed
 MonoCat/CM relations and the real I2A/I1 owner/construction authority.
 
-The private replay retains one exact `DirectDefinition` subject together with
-every exact `Construction` subject for a closed candidate, complete
-occurrence-local origin sets, stable flow-occurrence identities, and a
-canonical replay root. It never scans globally by helper definition and does
-not import V4 candidate sets as provenance. Unproved source or returned
-callable origins remain open.
+The private replay retains exactly the complete occurrence-proven direct,
+construction, and inherited recursive-current subjects for a closed candidate,
+plus stable flow-occurrence identities and a canonical replay root. Candidate
+definition identity does not mint a direct origin. Current construction flows
+therefore contain only their exact construction subjects; static references
+remain distinct construction identities and CurrentClosure inherits enclosing
+recursive-construction origins. The replay never scans globally by helper
+definition and does not import V4 candidate sets as provenance. Unproved source
+or returned callable origins remain open.
 
 Origin erasure is permitted only after the complete native replay records and
 root have been sealed, and must then reproduce the exact V4
@@ -152,8 +155,10 @@ candidate-definition/ordinal projection. V5 candidate-arm ordering comes from
 stable I2A/V5 owner bytes; V4 ordinals and V2 definition bytes are terminal
 comparison data only. Independent reconstruction uses the opposite
 deterministic worklist order and compares complete records and bytes. The
-C0/C1 crucible proves `{D,C0}`, `{D,C1}`, and `{D,C0,C1}` at U, V, and W,
-respectively, with the same exact direct and construction identities.
+C0/C1 crucible proves `{C0}`, `{C1}`, and `{C0,C1}` at U, V, and W,
+respectively. Adding a synthetic direct origin at construction-only U rejects
+independent reconstruction even though both sets erase to the same V4
+candidate definition.
 
 I2B-A remains private test-only shadow authority. It does not change V4 bytes,
 publish V5, migrate EffectAudit, or implement candidate requirements and meets.

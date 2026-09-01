@@ -2981,6 +2981,248 @@ mod tests {
         (module, owner)
     }
 
+    fn static_reference_origin_fixture() -> (MonoCatModule, DefId, DefId) {
+        let mut graph = MonoCatGraph::new();
+        let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let static_reference = graph.add_node(
+            MonoCatNode::CatConstant("origin.static.helper".into()),
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let callback_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: static_reference,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::VectorMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: callback_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "origin.static.helper",
+            DefinitionKind::Function,
+            1,
+            helper_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "origin.static.owner",
+            DefinitionKind::Function,
+            1,
+            root,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let helper_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(helper_protocol));
+        let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[helper] = Some(helper_protocol);
+        module.callable_signatures.outputs_by_definition[helper] = Some(i64_object);
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(i64_object);
+        module.static_definition_targets[static_reference] = Some(helper);
+        module.node_semantic_signatures[static_reference] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: callable_object,
+        });
+        let traversal_source = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![
+                callable_object,
+                i64_object,
+            ]));
+        module.node_semantic_signatures[traversal] = Some(SemanticMorphismSignature {
+            source: traversal_source,
+            target: i64_object,
+        });
+        publish_v4(&mut module);
+        (module, owner, helper)
+    }
+
+    fn recursive_current_origin_fixture() -> (MonoCatModule, DefId, DefId) {
+        let mut graph = MonoCatGraph::new();
+        let current = graph.add_node(MonoCatNode::CatCurrentClosure, SourceAnchor::Synthetic);
+        let argument = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::Synthetic);
+        let callback_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: current,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::VectorMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let helper_root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: callback_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let fix = graph.add_node(
+            MonoCatNode::CatFix {
+                func: DefId::new(0),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "origin.current.helper",
+            DefinitionKind::Closure,
+            1,
+            helper_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "origin.current.owner",
+            DefinitionKind::Function,
+            1,
+            fix,
+        );
+        assert_eq!(helper, DefId::new(0));
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let environment = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![i64_object]));
+        let helper_domain = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![environment, i64_object]));
+        let helper_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: helper_domain,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(helper_protocol));
+        let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: callable_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[helper] = Some(helper_protocol);
+        module.callable_signatures.outputs_by_definition[helper] = Some(i64_object);
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(callable_object);
+        module.node_semantic_signatures[current] = Some(SemanticMorphismSignature {
+            source: helper_domain,
+            target: callable_object,
+        });
+        let traversal_source = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![
+                callable_object,
+                i64_object,
+            ]));
+        module.node_semantic_signatures[traversal] = Some(SemanticMorphismSignature {
+            source: traversal_source,
+            target: i64_object,
+        });
+        module.node_semantic_signatures[fix] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: callable_object,
+        });
+        module.recursive_callable_sites[fix] = true;
+        publish_v4(&mut module);
+        (module, owner, helper)
+    }
+
+    fn open_origin_fixture() -> (MonoCatModule, DefId) {
+        let mut graph = MonoCatGraph::new();
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::VectorMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let owner = add_definition(
+            &mut module,
+            "origin.open.owner",
+            DefinitionKind::Function,
+            2,
+            traversal,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let callback_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(callback_protocol));
+        let traversal_source = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![
+                callable_object,
+                i64_object,
+            ]));
+        let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: traversal_source,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(i64_object);
+        module.node_semantic_signatures[traversal] = Some(SemanticMorphismSignature {
+            source: traversal_source,
+            target: i64_object,
+        });
+        publish_v4(&mut module);
+        (module, owner)
+    }
+
     fn closed_origin_arm<'a>(
         replay: &'a i2b_candidate_origin::PrivateCandidateOriginReplayV1,
         path: &[u16],
@@ -3029,42 +3271,21 @@ mod tests {
         let w = closed_origin_arm(&replay, &[0, 1, 1, 0]);
         assert_eq!(u.definition, v.definition);
         assert_eq!(u.definition, w.definition);
-        assert_eq!(u.origins.len(), 2);
-        assert_eq!(v.origins.len(), 2);
-        assert_eq!(w.origins.len(), 3);
-
-        let direct_u = u
-            .origins
-            .iter()
-            .find(|origin| {
-                matches!(
-                    origin,
-                    i2b_candidate_origin::CallableCandidateOriginV1::DirectDefinition { .. }
-                )
-            })
-            .expect("U must retain the direct-definition subject");
-        let direct_v = v
-            .origins
-            .iter()
-            .find(|origin| {
-                matches!(
-                    origin,
-                    i2b_candidate_origin::CallableCandidateOriginV1::DirectDefinition { .. }
-                )
-            })
-            .expect("V must retain the direct-definition subject");
-        let direct_w = w
-            .origins
-            .iter()
-            .find(|origin| {
-                matches!(
-                    origin,
-                    i2b_candidate_origin::CallableCandidateOriginV1::DirectDefinition { .. }
-                )
-            })
-            .expect("W must retain the direct-definition subject");
-        assert_eq!(direct_u, direct_v);
-        assert_eq!(direct_u, direct_w);
+        assert_eq!(u.origins.len(), 1);
+        assert_eq!(v.origins.len(), 1);
+        assert_eq!(w.origins.len(), 2);
+        assert!(u.origins.iter().all(|origin| matches!(
+            origin,
+            i2b_candidate_origin::CallableCandidateOriginV1::Construction { .. }
+        )));
+        assert!(v.origins.iter().all(|origin| matches!(
+            origin,
+            i2b_candidate_origin::CallableCandidateOriginV1::Construction { .. }
+        )));
+        assert!(w.origins.iter().all(|origin| matches!(
+            origin,
+            i2b_candidate_origin::CallableCandidateOriginV1::Construction { .. }
+        )));
 
         let construction_u = u
             .origins
@@ -3087,10 +3308,6 @@ mod tests {
             })
             .expect("V must retain C1");
         assert_ne!(
-            direct_u.identity().canonical_bytes(),
-            construction_u.identity().canonical_bytes()
-        );
-        assert_ne!(
             construction_u.identity().canonical_bytes(),
             construction_v.identity().canonical_bytes()
         );
@@ -3111,40 +3328,51 @@ mod tests {
             ])
         );
 
-        for retain_direct_definition_only in [false, true] {
-            let mut incomplete_u = replay.clone();
-            let invocation = incomplete_u
-                .invocations
-                .iter_mut()
-                .find(|invocation| invocation.structural_occurrence.as_ref() == [0, 0, 0])
-                .unwrap();
-            let i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Closed { arms } =
-                &mut invocation.candidates
-            else {
-                unreachable!()
-            };
-            arms[0].origins = arms[0]
-                .origins
-                .iter()
-                .filter(|origin| {
-                    matches!(
-                        origin,
-                        i2b_candidate_origin::CallableCandidateOriginV1::DirectDefinition { .. }
-                    ) == retain_direct_definition_only
-                })
-                .cloned()
-                .collect::<Vec<_>>()
-                .into_boxed_slice();
-            assert_eq!(arms[0].origins.len(), 1);
-            assert_eq!(
-                i2b_candidate_origin::independently_reconstruct_origin_replay(
-                    &module,
-                    &shadow,
-                    &incomplete_u,
-                ),
-                Err(i2b_candidate_origin::I2bOriginError::ReconstructionMismatch)
-            );
-        }
+        let direct = i2b_candidate_origin::direct_origin_for_test(u.candidate.clone()).unwrap();
+        assert!(matches!(
+            &direct,
+            i2b_candidate_origin::CallableCandidateOriginV1::DirectDefinition { .. }
+        ));
+        assert_ne!(
+            direct.identity().canonical_bytes(),
+            construction_u.identity().canonical_bytes()
+        );
+        let direct_only = BTreeSet::from([direct.clone()]);
+        let mixed = BTreeSet::from([direct.clone(), construction_u.clone()]);
+        assert_eq!(direct_only.len(), 1);
+        assert_eq!(mixed.len(), 2);
+
+        let mut synthetic_direct_at_u = replay.clone();
+        let invocation = synthetic_direct_at_u
+            .invocations
+            .iter_mut()
+            .find(|invocation| invocation.structural_occurrence.as_ref() == [0, 0, 0])
+            .unwrap();
+        let i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Closed { arms } =
+            &mut invocation.candidates
+        else {
+            unreachable!()
+        };
+        let mut tampered = arms[0].origins.to_vec();
+        tampered.push(direct);
+        tampered.sort_by(|left, right| {
+            left.identity()
+                .canonical_bytes()
+                .cmp(right.identity().canonical_bytes())
+        });
+        arms[0].origins = tampered.into_boxed_slice();
+        assert_eq!(
+            i2b_candidate_origin::compare_v4_projection_for_test(&module, &synthetic_direct_at_u,),
+            Ok(())
+        );
+        assert_eq!(
+            i2b_candidate_origin::independently_reconstruct_origin_replay(
+                &module,
+                &shadow,
+                &synthetic_direct_at_u,
+            ),
+            Err(i2b_candidate_origin::I2bOriginError::ReconstructionMismatch)
+        );
 
         let mut global_union_at_u = replay.clone();
         let w_origins = closed_origin_arm(&global_union_at_u, &[0, 1, 1, 0])
@@ -3194,6 +3422,139 @@ mod tests {
             before_bytes,
             module.callable_topology.as_ref().unwrap().canonical_bytes()
         );
+    }
+
+    #[test]
+    fn i2b_a_origin_kind_matrix_is_exact_and_never_definition_inferred() {
+        let (construction_module, construction_owner) = occurrence_origin_fixture(0);
+        let construction_sources = sources(&construction_module, &[(construction_owner, 1)]);
+        let construction_shadow =
+            derive_shadow(&construction_module, &construction_sources).unwrap();
+        let construction_replay =
+            i2b_candidate_origin::derive_origin_replay(&construction_module, &construction_shadow)
+                .unwrap();
+        let construction_arm = closed_origin_arm(&construction_replay, &[0, 0, 0]);
+        assert_eq!(construction_arm.origins.len(), 1);
+        let construction_origin = construction_arm.origins[0].clone();
+        assert!(matches!(
+            &construction_origin,
+            i2b_candidate_origin::CallableCandidateOriginV1::Construction { .. }
+        ));
+
+        let direct_origin =
+            i2b_candidate_origin::direct_origin_for_test(construction_arm.candidate.clone())
+                .unwrap();
+        let direct_only = BTreeSet::from([direct_origin.clone()]);
+        let mixed = BTreeSet::from([direct_origin, construction_origin]);
+        assert_eq!(direct_only.len(), 1);
+        assert!(direct_only.iter().all(|origin| matches!(
+            origin,
+            i2b_candidate_origin::CallableCandidateOriginV1::DirectDefinition { .. }
+        )));
+        assert_eq!(mixed.len(), 2);
+        assert_eq!(
+            mixed
+                .iter()
+                .filter(|origin| matches!(
+                    origin,
+                    i2b_candidate_origin::CallableCandidateOriginV1::DirectDefinition { .. }
+                ))
+                .count(),
+            1
+        );
+        assert_eq!(
+            mixed
+                .iter()
+                .filter(|origin| matches!(
+                    origin,
+                    i2b_candidate_origin::CallableCandidateOriginV1::Construction { .. }
+                ))
+                .count(),
+            1
+        );
+
+        let (static_module, static_owner, static_helper) = static_reference_origin_fixture();
+        let static_sources = sources(&static_module, &[(static_helper, 1), (static_owner, 2)]);
+        let static_shadow = derive_shadow(&static_module, &static_sources).unwrap();
+        let static_replay =
+            i2b_candidate_origin::derive_origin_replay(&static_module, &static_shadow).unwrap();
+        assert_eq!(static_replay.invocations.len(), 1);
+        let i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Closed { arms } =
+            &static_replay.invocations[0].candidates
+        else {
+            panic!("static reference must remain closed")
+        };
+        assert_eq!(arms.len(), 1);
+        assert_eq!(arms[0].origins.len(), 1);
+        let static_relation = static_shadow
+            .relations
+            .constructions
+            .iter()
+            .find(|relation| relation.kind == CallableConstructionKind::StaticDefinitionReference)
+            .unwrap();
+        match &arms[0].origins[0] {
+            i2b_candidate_origin::CallableCandidateOriginV1::Construction {
+                construction, ..
+            } => assert_eq!(
+                construction.canonical_bytes(),
+                static_relation.construction.canonical_bytes()
+            ),
+            i2b_candidate_origin::CallableCandidateOriginV1::DirectDefinition { .. } => {
+                panic!("a static reference must not collapse into a direct definition")
+            }
+        }
+
+        let (current_module, current_owner, current_helper) = recursive_current_origin_fixture();
+        let current_sources = sources(&current_module, &[(current_owner, 1)]);
+        let current_shadow = derive_shadow(&current_module, &current_sources).unwrap();
+        let current_replay =
+            i2b_candidate_origin::derive_origin_replay(&current_module, &current_shadow).unwrap();
+        assert_eq!(current_replay.invocations.len(), 1);
+        let i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Closed { arms } =
+            &current_replay.invocations[0].candidates
+        else {
+            panic!("recursive current must inherit a closed construction origin")
+        };
+        assert_eq!(arms.len(), 1);
+        let inherited = current_shadow
+            .recursive_current
+            .iter()
+            .find(|authority| authority.helper == current_helper)
+            .unwrap();
+        assert_eq!(arms[0].origins.len(), inherited.origins.len());
+        assert_eq!(
+            arms[0]
+                .origins
+                .iter()
+                .map(|origin| match origin {
+                    i2b_candidate_origin::CallableCandidateOriginV1::Construction {
+                        construction,
+                        ..
+                    } => construction.canonical_bytes(),
+                    i2b_candidate_origin::CallableCandidateOriginV1::DirectDefinition {
+                        ..
+                    } => {
+                        panic!("CurrentClosure must not mint direct-definition authority")
+                    }
+                })
+                .collect::<BTreeSet<_>>(),
+            inherited
+                .origins
+                .iter()
+                .map(StableCallableConstructionIdentityV5::canonical_bytes)
+                .collect::<BTreeSet<_>>()
+        );
+
+        let (open_module, open_owner) = open_origin_fixture();
+        let open_sources = sources(&open_module, &[(open_owner, 1)]);
+        let open_shadow = derive_shadow(&open_module, &open_sources).unwrap();
+        let open_replay =
+            i2b_candidate_origin::derive_origin_replay(&open_module, &open_shadow).unwrap();
+        assert_eq!(open_replay.invocations.len(), 1);
+        assert!(matches!(
+            &open_replay.invocations[0].candidates,
+            i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Open
+        ));
     }
 
     #[test]
@@ -3257,7 +3618,7 @@ mod tests {
             &module,
             &shadow,
             baseline.readiness,
-            3,
+            2,
         )
         .unwrap();
 
@@ -3300,7 +3661,7 @@ mod tests {
         ] {
             assert!(matches!(
                 i2b_candidate_origin::derive_origin_replay_with_limits_for_test(
-                    &module, &shadow, limits, 3,
+                    &module, &shadow, limits, 2,
                 ),
                 Err(i2b_candidate_origin::I2bOriginError::ResourceLimitExceeded {
                     resource: actual,
@@ -3313,12 +3674,12 @@ mod tests {
                 &module,
                 &shadow,
                 baseline.readiness,
-                2,
+                1,
             ),
             Err(
                 i2b_candidate_origin::I2bOriginError::ResourceLimitExceeded {
                     resource: "origins per candidate",
-                    limit: 2,
+                    limit: 1,
                 }
             )
         ));

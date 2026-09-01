@@ -32,8 +32,9 @@ crucibles. The second owns the complete private replay implementation.
 ## Review invariants
 
 1. V4 candidate sets are never used as provenance input.
-2. Each closed candidate contains its exact direct-definition subject plus
-   every sealed construction/recursive-current subject encountered by flow replay.
+2. Each closed candidate contains exactly the complete occurrence-local direct,
+   construction, and inherited recursive-current origins proven by sealed flow
+   replay. Candidate-definition identity never inserts an origin.
 3. Candidate origins are retained per structural occurrence and candidate arm.
 4. Equal helper definitions do not merge distinct constructions.
 5. Missing returned-origin authority becomes `Open`, never guessed.
@@ -44,17 +45,46 @@ crucibles. The second owns the complete private replay implementation.
 10. Reverse-order independent reconstruction compares complete records and
    canonical bytes.
 11. Production V4, EffectAudit, UsageLinearity, and backend authority are
-   unchanged.
+    unchanged.
+
+The current production replay has exact construction, static-reference, and
+inherited recursive-current producers. It does not have a production event that
+proves a direct callable value at a traversal occurrence, so it never inserts a
+`DirectDefinition` merely because the candidate arm names D. Direct-only and
+mixed sets remain representable and are exercised with explicit private
+test-only proof inputs; this does not create production authority.
+
+## Native ordering before V4 comparison
+
+The source order is explicit in
+`i2b_candidate_origin::derive_origin_replay_with_order`:
+
+```rust
+let replay = derive_native_origin_replay_with_order(module, shadow, limits, order)?;
+let topology = module
+    .callable_topology
+    .as_ref()
+    .ok_or(I2bOriginError::MissingTopology)?;
+compare_v4_projection(topology, &replay.invocations)?;
+```
+
+Inside native sealing, candidate arms are ordered by complete V5-safe owner
+bytes. Their occurrence payload uses the V5-safe owner, owner-relative path,
+traversal kind, callback path, and the resulting native arm ordinal. Origin
+sets, invocation identities, the sorted invocation list, and the replay root
+are all minted before `compare_v4_projection` is called. V4 candidate ordinals
+therefore remain terminal comparison data only.
 
 ## Crucible results
 
 | Concern | Executable evidence |
 | --- | --- |
-| DirectDefinition(D) coexists with C0 at U and C1 at V | `i2b_a_replay_retains_exact_occurrence_local_origins_and_erases_to_v4` |
+| construction-only U and V contain only C0 and C1 | `i2b_a_replay_retains_exact_occurrence_local_origins_and_erases_to_v4` |
 | W retains the same exact C0/C1 identities | same test compares the full origin identity set |
-| removing either mixed origin or retaining definition-only rejects | same test; reverse reconstruction mismatch |
+| synthetic DirectDefinition(D) at construction-only U rejects while V4 erasure remains equal | same test; terminal projection passes and reverse native reconstruction rejects |
 | global helper-origin union at U rejects | same test; reverse reconstruction mismatch |
 | missing origin at W rejects | same test; reverse reconstruction mismatch |
+| direct-only, mixed, static-reference, CurrentClosure, and Open dispositions remain distinct | `i2b_a_origin_kind_matrix_is_exact_and_never_definition_inferred` |
 | allocation/worklist perturbation is canonical | `i2b_a_replay_is_stable_under_monocat_allocation_perturbation` plus reverse replay |
 | V4 ordinal mutation leaves sealed V5 bytes unchanged and fails only projection | `i2b_a_v4_ordinals_are_projection_only_and_never_seed_v5_identity` |
 | exact resource limits and aggregate ceiling | `i2b_a_origin_replay_resource_limits_are_exact_and_fail_closed` |

@@ -61,15 +61,20 @@ Construction {
 
 Current closed CM flows are introduced by exact construction relations,
 including static-definition references. Each such closed candidate retains
-both its exact `DirectDefinition` subject and every exact `Construction`
-subject that made it reach the occurrence. Initial callable parameters and
-callable results without an exact returned-origin contract remain `Open`. No
-global scan by helper `DefId` is permitted.
+only the exact `Construction` subjects that made it reach the occurrence. The
+candidate arm already records its produced definition; that identity does not
+also prove a `DirectDefinition` flow origin. A `DirectDefinition` origin may be
+present only when an exact direct-definition producer reaches that occurrence.
+Initial callable parameters and callable results without an exact
+returned-origin contract remain `Open`. No global scan by helper `DefId` is
+permitted.
 
 Each closed candidate arm retains a canonical ordered set of origins. Multiple
 construction occurrences that produce the same helper remain distinct. A
-recursive-current construction inherits the complete exact origin set already
-proved by the I1 recursive-current authority.
+static definition reference remains its exact construction/reference identity
+instead of collapsing to `DirectDefinition`. A recursive-current construction
+inherits the complete exact enclosing recursive-construction origin set already
+proved by the I1 recursive-current authority and mints no direct origin.
 
 ## 4. Stable coordinates and identities
 
@@ -145,22 +150,37 @@ controlled fixture.
 ## 7. Required crucible
 
 One helper `D` is constructed exactly twice as `C0` and `C1`, then flowed to
-three distinct traversal occurrences. Each occurrence also retains the exact
-direct-definition subject `DirectDefinition(D)`:
+three distinct traversal occurrences:
 
 ```text
-U / D -> {DirectDefinition(D), Construction(C0 -> D)}
-V / D -> {DirectDefinition(D), Construction(C1 -> D)}
-W / D -> {DirectDefinition(D), Construction(C0 -> D), Construction(C1 -> D)}
+U / D -> {Construction(C0 -> D)}
+V / D -> {Construction(C1 -> D)}
+W / D -> {Construction(C0 -> D), Construction(C1 -> D)}
 ```
 
-The test proves that W contains the same exact direct subject and the same C0
-and C1 identities observed at U and V. Direct and construction identities are
-distinct. Removing either subject from U, replacing the mixed set with only
-the definition subject, substituting the global union at U, or removing one
-origin at W fails independent reconstruction. Perturbing MonoCat allocation
-with unrelated nodes leaves all complete invocation records and replay-root
-bytes unchanged.
+The test proves that W contains the same exact C0 and C1 identities observed at
+U and V. Substituting the global union at U or removing one origin at W fails
+independent reconstruction. Adding a synthetic `DirectDefinition(D)` at the
+construction-only U occurrence also fails independent reconstruction even
+though the original and tampered sets both erase to the same V4 candidate D.
+This proves that V4 erasure cannot validate richer origin completeness.
+Perturbing MonoCat allocation with unrelated nodes leaves all complete
+invocation records and replay-root bytes unchanged.
+
+An additional origin-kind matrix proves separately:
+
+```text
+construction-only   -> exact Construction(C0)
+direct-only         -> exact DirectDefinition(D), given an explicit direct proof
+mixed               -> both explicitly supplied exact origins
+static reference    -> exact StaticDefinitionReference construction identity
+CurrentClosure      -> inherited enclosing recursive-construction identities
+no exact origin     -> Open
+```
+
+The direct-only and mixed cases exercise the private origin grammar using
+explicit test-only proof inputs. They do not expose a new production direct
+producer or permit candidate-definition identity to mint provenance.
 
 Changing a V4 candidate ordinal leaves the already-sealed native replay
 records and root bytes unchanged, then fails only the terminal V4 projection
