@@ -3223,6 +3223,119 @@ mod tests {
         (module, owner)
     }
 
+    fn opposite_candidate_order_fixture() -> (MonoCatModule, DefId, [DefId; 2]) {
+        let mut graph = MonoCatGraph::new();
+        let a_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let z_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let a_reference = graph.add_node(
+            MonoCatNode::CatConstant("a-order-candidate".into()),
+            SourceAnchor::Synthetic,
+        );
+        let z_reference = graph.add_node(
+            MonoCatNode::CatConstant("z-order-candidate".into()),
+            SourceAnchor::Synthetic,
+        );
+        let condition = graph.add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
+        let callback = graph.add_node(
+            MonoCatNode::CatSelect {
+                cond: condition,
+                then_branch: a_reference,
+                else_branch: z_reference,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let callback_input = graph.add_node(
+            MonoCatNode::CatFanout {
+                left: callback,
+                right: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let traversal = graph.add_node(
+            MonoCatNode::CatPrimitive {
+                primitive: crate::pcg::primitive::PrimitiveId::VectorMap,
+                arity: 2,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: traversal,
+                inner: callback_input,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let a = add_definition(
+            &mut module,
+            "a-order-candidate",
+            DefinitionKind::Function,
+            1,
+            a_root,
+        );
+        let z = add_definition(
+            &mut module,
+            "z-order-candidate",
+            DefinitionKind::Function,
+            1,
+            z_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "opposite-order-owner",
+            DefinitionKind::Function,
+            1,
+            root,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let callback_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(callback_protocol));
+        let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        for definition in [a, z] {
+            module.callable_signatures.by_definition[definition] = Some(callback_protocol);
+            module.callable_signatures.outputs_by_definition[definition] = Some(i64_object);
+        }
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(i64_object);
+        for reference in [a_reference, z_reference] {
+            module.node_semantic_signatures[reference] = Some(SemanticMorphismSignature {
+                source: i64_object,
+                target: callable_object,
+            });
+        }
+        let traversal_source = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![
+                callable_object,
+                i64_object,
+            ]));
+        module.node_semantic_signatures[traversal] = Some(SemanticMorphismSignature {
+            source: traversal_source,
+            target: i64_object,
+        });
+        module.static_definition_targets[a_reference] = Some(a);
+        module.static_definition_targets[z_reference] = Some(z);
+        publish_v4(&mut module);
+        (module, owner, [a, z])
+    }
+
     fn closed_origin_arm<'a>(
         replay: &'a i2b_candidate_origin::PrivateCandidateOriginReplayV1,
         path: &[u16],
@@ -3362,7 +3475,11 @@ mod tests {
         });
         arms[0].origins = tampered.into_boxed_slice();
         assert_eq!(
-            i2b_candidate_origin::compare_v4_projection_for_test(&module, &synthetic_direct_at_u,),
+            i2b_candidate_origin::compare_v4_projection_for_test(
+                &module,
+                &shadow,
+                &synthetic_direct_at_u,
+            ),
             Ok(())
         );
         assert_eq!(
@@ -3609,6 +3726,122 @@ mod tests {
     }
 
     #[test]
+    fn i2b_a_v4_and_v5_candidate_orders_are_independently_canonical() {
+        let (module, owner, [a, z]) = opposite_candidate_order_fixture();
+        // Source declaration ordinals deliberately reverse the V5 owner order
+        // relative to V4's canonical definition/name order.
+        let source_authority = sources(&module, &[(a, 2), (z, 1), (owner, 3)]);
+        let shadow = derive_shadow(&module, &source_authority).unwrap();
+        let replay = i2b_candidate_origin::derive_origin_replay(&module, &shadow).unwrap();
+        i2b_candidate_origin::independently_reconstruct_origin_replay(&module, &shadow, &replay)
+            .unwrap();
+
+        let [v4_invocation] = module
+            .callable_topology
+            .as_ref()
+            .unwrap()
+            .traversal_invocations()
+        else {
+            panic!("controlled fixture must contain one V4 traversal")
+        };
+        let CallableCandidateKnowledge::Closed {
+            candidates: v4_arms,
+        } = &v4_invocation.candidates
+        else {
+            panic!("controlled V4 traversal must remain closed")
+        };
+        let [v5_invocation] = replay.invocations.as_ref() else {
+            panic!("controlled fixture must contain one V5 traversal")
+        };
+        let i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Closed { arms: v5_arms } =
+            &v5_invocation.candidates
+        else {
+            panic!("controlled V5 traversal must remain closed")
+        };
+        assert_eq!(
+            v4_arms
+                .iter()
+                .map(|arm| (arm.ordinal, arm.definition))
+                .collect::<Vec<_>>(),
+            vec![(0, a), (1, z)]
+        );
+        assert_eq!(
+            v5_arms
+                .iter()
+                .map(|arm| (arm.ordinal, arm.definition))
+                .collect::<Vec<_>>(),
+            vec![(0, z), (1, a)]
+        );
+        assert_eq!(
+            v4_arms
+                .iter()
+                .map(|arm| arm.definition)
+                .collect::<BTreeSet<_>>(),
+            v5_arms
+                .iter()
+                .map(|arm| arm.definition)
+                .collect::<BTreeSet<_>>()
+        );
+
+        let native_before =
+            i2b_candidate_origin::derive_native_origin_replay_for_test(&module, &shadow).unwrap();
+        let mut reordered_v4 = module.clone();
+        assert!(
+            reordered_v4
+                .callable_topology
+                .as_mut()
+                .unwrap()
+                .reverse_first_closed_traversal_candidates_for_test()
+        );
+        let native_after =
+            i2b_candidate_origin::derive_native_origin_replay_for_test(&reordered_v4, &shadow)
+                .unwrap();
+        assert_eq!(native_before.invocations, native_after.invocations);
+        assert_eq!(
+            native_before.root.canonical_bytes(),
+            native_after.root.canonical_bytes()
+        );
+        assert_eq!(
+            i2b_candidate_origin::derive_origin_replay(&reordered_v4, &shadow),
+            Err(i2b_candidate_origin::I2bOriginError::V4ProjectionMismatch)
+        );
+
+        let mut wrong_v5_ordinal = replay.clone();
+        let i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Closed { arms } =
+            &mut wrong_v5_ordinal.invocations[0].candidates
+        else {
+            unreachable!()
+        };
+        arms[0].ordinal = arms[0].ordinal.saturating_add(1);
+        assert_eq!(
+            i2b_candidate_origin::independently_reconstruct_origin_replay(
+                &module,
+                &shadow,
+                &wrong_v5_ordinal,
+            ),
+            Err(i2b_candidate_origin::I2bOriginError::ReconstructionMismatch)
+        );
+
+        let mut wrong_correspondence = replay.clone();
+        let i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Closed { arms } =
+            &mut wrong_correspondence.invocations[0].candidates
+        else {
+            unreachable!()
+        };
+        let first_definition = arms[0].definition;
+        arms[0].definition = arms[1].definition;
+        arms[1].definition = first_definition;
+        assert_eq!(
+            i2b_candidate_origin::compare_v4_projection_for_test(
+                &module,
+                &shadow,
+                &wrong_correspondence,
+            ),
+            Err(i2b_candidate_origin::I2bOriginError::V4ProjectionMismatch)
+        );
+    }
+
+    #[test]
     fn i2b_a_origin_replay_resource_limits_are_exact_and_fail_closed() {
         let (module, owner) = occurrence_origin_fixture(0);
         let source_authority = sources(&module, &[(owner, 1)]);
@@ -3641,6 +3874,13 @@ mod tests {
                 "origin memberships",
                 i2b_candidate_origin::I2bOriginReadiness {
                     memberships: baseline.readiness.memberships - 1,
+                    ..baseline.readiness
+                },
+            ),
+            (
+                "origin structural-path ordinals",
+                i2b_candidate_origin::I2bOriginReadiness {
+                    path_ordinals: baseline.readiness.path_ordinals - 1,
                     ..baseline.readiness
                 },
             ),

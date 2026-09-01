@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 const MAX_ORIGIN_FLOW_COORDINATES: usize = 262_144;
 const MAX_ORIGIN_FLOW_WORK: usize = 1_048_576;
 const MAX_ORIGIN_MEMBERSHIPS: usize = 1_048_576;
+const MAX_ORIGIN_PATH_ORDINALS: usize = 4_194_304;
 const MAX_ORIGINS_PER_CANDIDATE: usize = 16_384;
 const MAX_ORIGIN_CANONICAL_BYTES: usize = 67_108_864;
 
@@ -50,6 +51,7 @@ pub(super) struct I2bOriginReadiness {
     pub(super) coordinates: usize,
     pub(super) work: usize,
     pub(super) memberships: usize,
+    pub(super) path_ordinals: usize,
     pub(super) canonical_bytes: usize,
     pub(super) aggregate: usize,
 }
@@ -59,6 +61,7 @@ struct I2bOriginLimits {
     coordinates: usize,
     work: usize,
     memberships: usize,
+    path_ordinals: usize,
     origins_per_candidate: usize,
     canonical_bytes: usize,
     aggregate: usize,
@@ -70,6 +73,7 @@ impl Default for I2bOriginLimits {
             coordinates: MAX_ORIGIN_FLOW_COORDINATES,
             work: MAX_ORIGIN_FLOW_WORK,
             memberships: MAX_ORIGIN_MEMBERSHIPS,
+            path_ordinals: MAX_ORIGIN_PATH_ORDINALS,
             origins_per_candidate: MAX_ORIGINS_PER_CANDIDATE,
             canonical_bytes: MAX_ORIGIN_CANONICAL_BYTES,
             aggregate: MAX_AGGREGATE_WORK,
@@ -131,6 +135,16 @@ impl I2bOriginBudget {
             amount,
             "origin memberships",
             self.limits.memberships,
+        )?;
+        self.aggregate(amount)
+    }
+
+    fn path_ordinals(&mut self, amount: usize) -> Result<(), I2bOriginError> {
+        Self::charge(
+            &mut self.counters.path_ordinals,
+            amount,
+            "origin structural-path ordinals",
+            self.limits.path_ordinals,
         )?;
         self.aggregate(amount)
     }
@@ -704,6 +718,11 @@ fn replay_raw_origins(
             }
             for path in paths {
                 budget.coordinate()?;
+                // Charge the complete indexed path corpus once. The replay's
+                // maps and worklist may hold constant-factor copies of these
+                // already bounded coordinates, but no uncharged longer path
+                // can enter the replay.
+                budget.path_ordinals(path.len())?;
                 if node_by_path.insert(path.to_vec(), *node).is_some() {
                     return Err(I2bOriginError::MissingOccurrenceState);
                 }
@@ -950,6 +969,14 @@ fn replay_raw_origins(
                                 candidates: knowledge.clone(),
                             },
                         );
+                        // The published private record retains both paths.
+                        // Charge those ordinals separately from the working
+                        // occurrence index above.
+                        budget.path_ordinals(path.len().checked_add(1).ok_or(
+                            I2bOriginError::ResourceCounterOverflow(
+                                "origin structural-path ordinals",
+                            ),
+                        )?)?;
                         Some(open_target_shape(module, node)?)
                     }
                     MonoCatNode::CatPrimitive { .. } | MonoCatNode::CatConstant(_) => {
@@ -1201,6 +1228,7 @@ fn finalize_invocation(
 
 fn compare_v4_projection(
     topology: &CallableTopology,
+    shadow: &ShadowCallableUsageAuthorityV1,
     replay: &[OriginAwareTraversalInvocationV1],
 ) -> Result<(), I2bOriginError> {
     if topology.traversal_invocations().len() != replay.len() {
@@ -1222,10 +1250,52 @@ fn compare_v4_projection(
             (
                 CallableCandidateKnowledge::Closed { candidates },
                 OriginAwareCandidateKnowledgeV1::Closed { arms },
-            ) if candidates.len() == arms.len()
-                && candidates.iter().zip(arms.iter()).all(|(candidate, arm)| {
-                    candidate.ordinal == arm.ordinal && candidate.definition == arm.definition
-                }) => {}
+            ) if candidates.len() == arms.len() => {
+                // V4 and V5 have independent canonical orderings. Validate
+                // the legacy V4 sequence in its own domain, then bridge every
+                // V4 definition to exactly one V5 arm through the sealed I2A
+                // owner identity. Numeric ordinals are never compared across
+                // the two domains.
+                let mut v5_by_definition = BTreeMap::new();
+                let mut previous_v5_owner = None::<&[u8]>;
+                for (v5_position, arm) in arms.iter().enumerate() {
+                    let expected_v5_ordinal = u32::try_from(v5_position)
+                        .map_err(|_| I2bOriginError::CanonicalLengthOverflow)?;
+                    let expected_owner = shadow
+                        .owners
+                        .get(&arm.definition)
+                        .ok_or(I2bOriginError::V4ProjectionMismatch)?;
+                    if arm.ordinal != expected_v5_ordinal
+                        || arm.candidate.canonical_bytes() != expected_owner.canonical_bytes()
+                        || previous_v5_owner
+                            .is_some_and(|previous| previous >= arm.candidate.canonical_bytes())
+                        || v5_by_definition
+                            .insert(arm.definition, v5_position)
+                            .is_some()
+                    {
+                        return Err(I2bOriginError::V4ProjectionMismatch);
+                    }
+                    previous_v5_owner = Some(arm.candidate.canonical_bytes());
+                }
+                let mut seen_v4_definitions = BTreeSet::new();
+                let mut previous_v4_identity = None::<&[u8]>;
+                for (v4_position, candidate) in candidates.iter().enumerate() {
+                    let expected_v4_ordinal = u32::try_from(v4_position)
+                        .map_err(|_| I2bOriginError::CanonicalLengthOverflow)?;
+                    let v4_identity = topology
+                        .canonical_definition_identity(candidate.definition)
+                        .ok_or(I2bOriginError::V4ProjectionMismatch)?
+                        .canonical_bytes();
+                    if candidate.ordinal != expected_v4_ordinal
+                        || previous_v4_identity.is_some_and(|previous| previous >= v4_identity)
+                        || !seen_v4_definitions.insert(candidate.definition)
+                        || !v5_by_definition.contains_key(&candidate.definition)
+                    {
+                        return Err(I2bOriginError::V4ProjectionMismatch);
+                    }
+                    previous_v4_identity = Some(v4_identity);
+                }
+            }
             _ => return Err(I2bOriginError::V4ProjectionMismatch),
         }
     }
@@ -1304,7 +1374,7 @@ fn derive_origin_replay_with_order(
         .callable_topology
         .as_ref()
         .ok_or(I2bOriginError::MissingTopology)?;
-    compare_v4_projection(topology, &replay.invocations)?;
+    compare_v4_projection(topology, shadow, &replay.invocations)?;
     Ok(replay)
 }
 
@@ -1335,6 +1405,7 @@ pub(super) fn direct_origin_for_test(
 #[cfg(test)]
 pub(super) fn compare_v4_projection_for_test(
     module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
     replay: &PrivateCandidateOriginReplayV1,
 ) -> Result<(), I2bOriginError> {
     compare_v4_projection(
@@ -1342,6 +1413,7 @@ pub(super) fn compare_v4_projection_for_test(
             .callable_topology
             .as_ref()
             .ok_or(I2bOriginError::MissingTopology)?,
+        shadow,
         &replay.invocations,
     )
 }
@@ -1372,6 +1444,7 @@ pub(super) fn derive_origin_replay_with_limits_for_test(
             coordinates: readiness.coordinates,
             work: readiness.work,
             memberships: readiness.memberships,
+            path_ordinals: readiness.path_ordinals,
             origins_per_candidate,
             canonical_bytes: readiness.canonical_bytes,
             aggregate: readiness.aggregate,
