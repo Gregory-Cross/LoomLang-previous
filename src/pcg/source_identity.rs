@@ -28,6 +28,7 @@ const DECLARATION_DOMAIN: &[u8] = b"LOOM\0SOURCE_DECLARATION\0V1";
 const BOUND_DOMAIN: &[u8] = b"LOOM\0BOUND_DECLARATION_AUTHORITY\0V1";
 const SPECIALIZATION_DOMAIN: &[u8] = b"LOOM\0SEMANTIC_SPECIALIZATION\0V1";
 const EXECUTABLE_DOMAIN: &[u8] = b"LOOM\0EXECUTABLE_DEFINITION\0V1";
+const SEMANTIC_OBJECT_DOMAIN: &[u8] = b"LOOM\0SEMANTIC_OBJECT\0V1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StableSourceIdentityFingerprintV1([u64; 4]);
@@ -579,13 +580,123 @@ impl BoundRootDeclarationAuthorityV1 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SemanticSpecializationKindV1 {
     MonomorphicNoSubstitutionV1,
+    ExplicitSemanticSubstitutionV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StableSpecializationSemanticObjectIdentityV1(StableIdentityV1);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SemanticSubstitutionEntryV1 {
+    parameter_ordinal: u32,
+    semantic_object: StableSpecializationSemanticObjectIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SemanticSpecializationCanonicalFormV1 {
+    MonomorphicNoSubstitutionV1,
+    // Frozen identity grammar only. Current production deliberately has no
+    // constructor or consumer for explicit substitutions.
+    #[allow(dead_code)]
+    ExplicitSemanticSubstitutionV1(Box<[SemanticSubstitutionEntryV1]>),
+}
+
+impl SemanticSpecializationCanonicalFormV1 {
+    fn kind(&self) -> SemanticSpecializationKindV1 {
+        match self {
+            Self::MonomorphicNoSubstitutionV1 => {
+                SemanticSpecializationKindV1::MonomorphicNoSubstitutionV1
+            }
+            Self::ExplicitSemanticSubstitutionV1(_) => {
+                SemanticSpecializationKindV1::ExplicitSemanticSubstitutionV1
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SemanticSpecializationRecordV1 {
+    form: SemanticSpecializationCanonicalFormV1,
+    identity: StableSemanticSpecializationIdentityV1,
+}
+
+impl SemanticSpecializationRecordV1 {
+    fn monomorphic() -> Result<Self, SourceIdentityError> {
+        Self::mint(SemanticSpecializationCanonicalFormV1::MonomorphicNoSubstitutionV1)
+    }
+
+    #[cfg(test)]
+    fn explicit(entries: Vec<SemanticSubstitutionEntryV1>) -> Result<Self, SourceIdentityError> {
+        Self::mint(
+            SemanticSpecializationCanonicalFormV1::ExplicitSemanticSubstitutionV1(
+                entries.into_boxed_slice(),
+            ),
+        )
+    }
+
+    fn mint(form: SemanticSpecializationCanonicalFormV1) -> Result<Self, SourceIdentityError> {
+        let mut payload = vec![1];
+        match &form {
+            SemanticSpecializationCanonicalFormV1::MonomorphicNoSubstitutionV1 => {
+                payload.push(1);
+            }
+            SemanticSpecializationCanonicalFormV1::ExplicitSemanticSubstitutionV1(entries) => {
+                if entries.is_empty() {
+                    return Err(SourceIdentityError::EmptyExplicitSemanticSubstitution);
+                }
+                enforce_limit(
+                    "semantic substitution entries",
+                    entries.len(),
+                    MAX_PARAMETER_BINDERS,
+                )?;
+                payload.push(2);
+                write_len(&mut payload, entries.len())?;
+                for (index, entry) in entries.iter().enumerate() {
+                    let expected = u32::try_from(index)
+                        .map_err(|_| SourceIdentityError::CanonicalLengthOverflow)?;
+                    if entry.parameter_ordinal != expected {
+                        return Err(SourceIdentityError::NonCanonicalSemanticSubstitution {
+                            expected,
+                            actual: entry.parameter_ordinal,
+                        });
+                    }
+                    entry.semantic_object.0.validate()?;
+                    if !entry
+                        .semantic_object
+                        .0
+                        .canonical_bytes()
+                        .starts_with(SEMANTIC_OBJECT_DOMAIN)
+                    {
+                        return Err(SourceIdentityError::InvalidSemanticObjectIdentity);
+                    }
+                    let mut record = vec![1]; // declared semantic-parameter role
+                    record.extend_from_slice(&entry.parameter_ordinal.to_le_bytes());
+                    write_bytes(&mut record, entry.semantic_object.0.canonical_bytes())?;
+                    write_bytes(&mut payload, &record)?;
+                }
+            }
+        }
+        let identity = StableSemanticSpecializationIdentityV1(StableIdentityV1::mint(
+            SPECIALIZATION_DOMAIN,
+            payload,
+        )?);
+        Ok(Self { form, identity })
+    }
+
+    fn reconstruct(&self) -> Result<Self, SourceIdentityError> {
+        self.identity.0.validate()?;
+        let reconstructed = Self::mint(self.form.clone())?;
+        if reconstructed != *self {
+            return Err(SourceIdentityError::ReconstructionMismatch);
+        }
+        Ok(reconstructed)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SourceExecutableDefinitionOriginV1 {
     bound: BoundRootDeclarationAuthorityV1,
-    specialization_kind: SemanticSpecializationKindV1,
-    specialization: StableSemanticSpecializationIdentityV1,
+    specialization: SemanticSpecializationRecordV1,
     executable: StableExecutableDefinitionIdentityV1,
 }
 
@@ -593,24 +704,28 @@ impl SourceExecutableDefinitionOriginV1 {
     pub(crate) fn monomorphic(
         bound: BoundRootDeclarationAuthorityV1,
     ) -> Result<Self, SourceIdentityError> {
-        let specialization_kind = SemanticSpecializationKindV1::MonomorphicNoSubstitutionV1;
-        let specialization = StableSemanticSpecializationIdentityV1(StableIdentityV1::mint(
-            SPECIALIZATION_DOMAIN,
-            vec![1, 1],
-        )?);
+        Self::with_specialization(bound, SemanticSpecializationRecordV1::monomorphic()?)
+    }
+
+    fn with_specialization(
+        bound: BoundRootDeclarationAuthorityV1,
+        specialization: SemanticSpecializationRecordV1,
+    ) -> Result<Self, SourceIdentityError> {
         let mut executable_payload = vec![1];
         write_bytes(
             &mut executable_payload,
             bound.source().declaration_identity().canonical_bytes(),
         )?;
-        write_bytes(&mut executable_payload, specialization.canonical_bytes())?;
+        write_bytes(
+            &mut executable_payload,
+            specialization.identity.canonical_bytes(),
+        )?;
         let executable = StableExecutableDefinitionIdentityV1(StableIdentityV1::mint(
             EXECUTABLE_DOMAIN,
             executable_payload,
         )?);
         Ok(Self {
             bound,
-            specialization_kind,
             specialization,
             executable,
         })
@@ -625,7 +740,11 @@ impl SourceExecutableDefinitionOriginV1 {
     }
 
     pub fn specialization(&self) -> &StableSemanticSpecializationIdentityV1 {
-        &self.specialization
+        &self.specialization.identity
+    }
+
+    pub fn specialization_kind(&self) -> SemanticSpecializationKindV1 {
+        self.specialization.form.kind()
     }
 
     pub fn executable(&self) -> &StableExecutableDefinitionIdentityV1 {
@@ -640,10 +759,10 @@ impl SourceExecutableDefinitionOriginV1 {
         &self,
         context: &SourceCompilationIdentityContextV1,
     ) -> Result<Self, SourceIdentityError> {
-        if self.specialization_kind != SemanticSpecializationKindV1::MonomorphicNoSubstitutionV1 {
-            return Err(SourceIdentityError::UnsupportedSpecialization);
-        }
-        Self::monomorphic(self.bound.reconstruct(context)?)
+        Self::with_specialization(
+            self.bound.reconstruct(context)?,
+            self.specialization.reconstruct()?,
+        )
     }
 }
 
@@ -695,6 +814,12 @@ pub(crate) fn independently_validate_module_source_authority(
         if origin.bound().logical_parameter_count() != data.user_parameter_count {
             return Err(SourceIdentityError::ExecutableBoundaryMismatch(definition));
         }
+        if origin.specialization_kind() != SemanticSpecializationKindV1::MonomorphicNoSubstitutionV1
+        {
+            return Err(SourceIdentityError::UnsupportedProductionSpecialization(
+                definition,
+            ));
+        }
         let reconstructed = origin.reconstruct(context)?;
         if reconstructed != *origin {
             return Err(SourceIdentityError::ReconstructionMismatch);
@@ -724,7 +849,7 @@ pub(crate) fn independently_validate_module_source_authority(
             &origin.bound().source().declaration_identity.0,
             &origin.bound().binding_scope.0,
             &origin.bound().authority.0,
-            &origin.specialization.0,
+            &origin.specialization.identity.0,
             &origin.executable.0,
         ]);
     }
@@ -863,8 +988,16 @@ pub enum SourceIdentityError {
     ExecutableBoundaryMismatch(DefId),
     #[error("definition {0:?} changed its exact source declaration name")]
     DefinitionNameMismatch(DefId),
-    #[error("the requested semantic specialization is not implemented in I2A")]
-    UnsupportedSpecialization,
+    #[error("an explicit semantic substitution must contain at least one entry")]
+    EmptyExplicitSemanticSubstitution,
+    #[error(
+        "semantic substitution coordinates are not dense and ordered: expected {expected}, got {actual}"
+    )]
+    NonCanonicalSemanticSubstitution { expected: u32, actual: u32 },
+    #[error("semantic substitution refers to an invalid semantic-object identity")]
+    InvalidSemanticObjectIdentity,
+    #[error("definition {0:?} uses an explicit specialization with no production I2A producer")]
+    UnsupportedProductionSpecialization(DefId),
     #[error("surface transform or merge mixed distinct source identity contexts")]
     SourceIdentityContextMismatch,
 }
@@ -872,6 +1005,26 @@ pub enum SourceIdentityError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn semantic_object(tag: u8) -> StableSpecializationSemanticObjectIdentityV1 {
+        StableSpecializationSemanticObjectIdentityV1(
+            StableIdentityV1::mint(SEMANTIC_OBJECT_DOMAIN, vec![tag]).unwrap(),
+        )
+    }
+
+    fn substitution(
+        entries: impl IntoIterator<Item = (u32, u8)>,
+    ) -> Vec<SemanticSubstitutionEntryV1> {
+        entries
+            .into_iter()
+            .map(
+                |(parameter_ordinal, object_tag)| SemanticSubstitutionEntryV1 {
+                    parameter_ordinal,
+                    semantic_object: semantic_object(object_tag),
+                },
+            )
+            .collect()
+    }
 
     fn context(entry: &str) -> SourceCompilationIdentityContextV1 {
         SourceCompilationIdentityContextV1::new(
@@ -938,6 +1091,112 @@ mod tests {
             "DefinitionKind::Global",
             "Initializer => SourceDeclarationKindV1"
         )));
+    }
+
+    #[test]
+    fn specialization_multiplicity_is_private_canonical_and_source_preserving() {
+        let context = context("A");
+        let source = SourceRootDeclarationOriginV1::named_root(
+            &context,
+            context.entry_unit().clone(),
+            "generic_future".into(),
+        )
+        .unwrap();
+        let declaration = source.declaration_identity().clone();
+        let bound = BoundRootDeclarationAuthorityV1::bind(&context, source, 2).unwrap();
+
+        let monomorphic = SemanticSpecializationRecordV1::monomorphic().unwrap();
+        let first = SemanticSpecializationRecordV1::explicit(substitution([
+            (0, 0x02), // I64
+            (1, 0x03), // Bool
+        ]))
+        .unwrap();
+        let reordered_association = SemanticSpecializationRecordV1::explicit(substitution([
+            (0, 0x03), // Bool
+            (1, 0x02), // I64
+        ]))
+        .unwrap();
+        let changed_component = SemanticSpecializationRecordV1::explicit(substitution([
+            (0, 0x02), // I64
+            (1, 0x01), // Unit
+        ]))
+        .unwrap();
+
+        assert_eq!(
+            monomorphic.form.kind(),
+            SemanticSpecializationKindV1::MonomorphicNoSubstitutionV1
+        );
+        assert_eq!(
+            first.form.kind(),
+            SemanticSpecializationKindV1::ExplicitSemanticSubstitutionV1
+        );
+        assert_ne!(monomorphic.identity, first.identity);
+        assert_ne!(first.identity, reordered_association.identity);
+        assert_ne!(first.identity, changed_component.identity);
+
+        let first_executable =
+            SourceExecutableDefinitionOriginV1::with_specialization(bound.clone(), first.clone())
+                .unwrap();
+        let reordered_executable = SourceExecutableDefinitionOriginV1::with_specialization(
+            bound.clone(),
+            reordered_association,
+        )
+        .unwrap();
+        let changed_executable =
+            SourceExecutableDefinitionOriginV1::with_specialization(bound, changed_component)
+                .unwrap();
+        assert_eq!(first_executable.source_declaration(), &declaration);
+        assert_eq!(reordered_executable.source_declaration(), &declaration);
+        assert_eq!(changed_executable.source_declaration(), &declaration);
+        assert_ne!(first_executable.executable, reordered_executable.executable);
+        assert_ne!(first_executable.executable, changed_executable.executable);
+        assert_eq!(
+            first_executable.reconstruct(&context).unwrap(),
+            first_executable
+        );
+
+        assert_eq!(
+            SemanticSpecializationRecordV1::explicit(Vec::new()),
+            Err(SourceIdentityError::EmptyExplicitSemanticSubstitution)
+        );
+        assert!(matches!(
+            SemanticSpecializationRecordV1::explicit(substitution([(1, 0x02), (0, 0x03)])),
+            Err(SourceIdentityError::NonCanonicalSemanticSubstitution {
+                expected: 0,
+                actual: 1
+            })
+        ));
+
+        let mut tampered = first.clone();
+        tampered.identity.0.digest = stable_digest(b"tampered-specialization");
+        assert_eq!(
+            tampered.reconstruct(),
+            Err(SourceIdentityError::CorruptStoredIdentity)
+        );
+        let mut digest_collision = monomorphic.clone();
+        digest_collision.identity.0.digest = first.identity.0.digest;
+        assert_eq!(
+            collision_check([&first.identity.0, &digest_collision.identity.0]),
+            Err(SourceIdentityError::StableDigestCollision)
+        );
+
+        for (name, production_source) in [
+            ("linker", include_str!("../compiler/linker.rs")),
+            ("binding", include_str!("phases/binding.rs")),
+            (
+                "monomorphization",
+                include_str!("../compiler/monomorphization.rs"),
+            ),
+            (
+                "callable materialization",
+                include_str!("../compiler/callable_materialization.rs"),
+            ),
+        ] {
+            assert!(
+                !production_source.contains("ExplicitSemanticSubstitutionV1"),
+                "{name} gained an unauthorized explicit-specialization producer"
+            );
+        }
     }
 
     #[test]
