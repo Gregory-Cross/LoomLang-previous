@@ -1,6 +1,6 @@
 # UL-CM-I2B-D: Private Prospective CallableTopology V5 and SCC Authority
 
-Status: C2-corrected documentation contract. Rust implementation is not yet
+Status: C3-corrected documentation contract. Rust implementation is not yet
 authorized. Production remains on `CallableTopology` V4 and stops at
 `UsageLinearityAuditUnavailable`.
 
@@ -30,6 +30,9 @@ worktree at contract entry:
 
 I2B-D-C1 reviewed contract:
     4064e9b2d4496102e1876025a95f33c3a603a417
+
+I2B-D-C2 reviewed contract:
+    c3319423afdcac92dbd668e2d053c03b354376c0
 ```
 
 I2B-D consumes the frozen I2A, I2B-A, I2B-B, and I2B-C-R1 authority. It must
@@ -105,48 +108,107 @@ Every occurrence binds:
 - the exact semantic protocol content used at the site;
 - its concrete target, complete candidates, or open relation, as appropriate.
 
-### 3.1 Direct-call target-interface authority
+### 3.1 Direct-call code-target authority
 
-Current V1 supports exactly the callee-owned direct protocol form already
-issued by the I1 `DirectDefinition` producer:
+Current V1 supports exactly the callee-owned definition protocol already
+issued for each stable V5 owner. This is code-target authority, not callable
+value/construction authority:
 
 ```text
-DirectCallTargetInterfaceV1 =
-    CalleeOwnedProtocol {
-        target_owner,
-        exact_protocol_ref: TopologyBoundCallableProtocolRefV5,
-        declaration_producer: DirectDefinition,
-    }
+DirectCallCodeTargetAuthorityV1 {
+    target_owner,
+    target_definition_protocol_ref: TopologyBoundCallableProtocolRefV5,
+    target_declaration_producer:
+        StableCallableProtocolDeclarationProducerIdentityV1::
+            GeneratedDefinitionProtocolDeclarationV1 { target_owner },
+    canonical_bytes,
+    identity,
+}
 ```
+
+The declaration-producer identity is in the declaration-creation namespace. It
+is not the `GeneratedCallableRuleV1::DirectDefinition` requirement producer,
+even when the frozen I1 canonical payload transitively binds that rule identity.
+The two domains must not cross-decode or substitute.
 
 The selection chain is exact and owner-relative:
 
 ```text
 stable target owner
-    -> unique DirectDefinition declaration payload
+    -> unique generated-definition declaration producer
     -> exact TopologyBoundCallableProtocolRefV5
     -> separate semantic protocol content
 ```
 
-Current V1 does not define a `DirectOnlyInterface` alternative. Adding one
-requires a separately versioned future contract. A direct call must never mint
-`GeneratedClosedProtocolUseDeclarationV1`; that producer belongs only to the
-I2B-C closed indirect/traversal-use boundary.
+Current V1 does not define a direct-only interface alternative. A direct call
+must never mint `GeneratedClosedProtocolUseDeclarationV1`; that producer
+belongs only to the I2B-C closed indirect/traversal-use boundary.
 
-None of these may select a direct target interface:
+Local `CallableEntrySignatureId`, semantic content equality, canonical-first
+lookup, signature-first lookup, and call-site declaration generation are
+forbidden selectors. Zero or multiple exact owner-to-definition protocol refs
+is malformed predecessor authority and therefore an error.
+
+### 3.2 Direct invocation-subject authority
+
+The code definition that executes and the callable value that authorizes its
+invocation are separate facts:
 
 ```text
-artifact-local CallableEntrySignatureId
-semantic protocol content equality
-first declaration in canonical order
-first declaration associated with a local signature
-call-site-generated closed-use declaration
+DirectCallInvocationSubjectV1 =
+    StaticDefinitionApplication {
+        exact_definition_authority,
+    }
+  | TailDefinitionApplication {
+        caller_entry_input_authority,
+    }
+  | TailSelfRecurrence {
+        caller_entry_input_authority,
+        exact_owner_recurrence_authority,
+    }
+  | CurrentClosureValue {
+        current_closure_occurrence,
+        exact_recursive_helper,
+        ordered_inherited_recursive_constructions: [
+            { construction_authority,
+              construction_protocol_ref,
+              capture_contract }
+        ],
+        recursive_current_requirement,
+        capture_lifetime_class: CapturedEnvironment,
+        capture_lifetime_rule: RecursiveCurrentLifetimeV1,
+    }
 ```
 
-Zero or multiple exact owner-to-`DirectDefinition` protocol references is
-malformed predecessor authority and therefore an error.
+The exhaustive mapping is:
 
-### 3.2 Direct-call actual/formal authority
+```text
+ApplyStatic              -> StaticDefinitionApplication
+TailCallToDefinition     -> TailDefinitionApplication
+TailSelfRecurrence       -> TailSelfRecurrence
+CurrentClosureInvocation -> CurrentClosureValue
+```
+
+Every `CurrentClosureValue` retains every compatible inherited Fix/recursive-
+Curry origin in complete construction-identity order, the corresponding
+construction-origin protocol ref for each origin, the exact recursive helper,
+capture contracts, and the complete recursive-current requirement. Each
+construction protocol's semantic content must equal the code target's semantic
+protocol, but construction declarations remain distinct from the helper's
+definition declaration. Helper equality cannot mint, select, or replace any
+construction authority.
+
+Dropping or selecting one of multiple inherited origins is an error. Replacing
+the construction-bound subject with only the helper definition ref is an error.
+These facts enter the full direct application relation, not graph/SCC identity.
+
+A `TailCallToDefinition` targeting a distinct `DefinitionKind::Closure` needs
+exact environment-transfer invocation-subject authority. Current V1 has no
+such authority, so the occurrence is an Error for missing required environment
+authority; the definition protocol alone cannot authorize it. A future direct
+zero-capture closure rule requires a separately versioned contract.
+
+### 3.3 Direct-call actual/formal authority
 
 Direct and recursive direct-use records carry a call-scoped tagged argument
 relation over stable semantic coordinates:
@@ -187,35 +249,132 @@ different convention requires an explicitly frozen semantic adapter; current
 V1 has no implicit flattening adapter.
 
 ```text
-DirectCallUsageRelationV1 {
+ApplicationConventionAdapterRequestV1 {
+    source_convention,
+    target_convention,
+    ordered_source_logical_values,
+    ordered_target_logical_parameters,
+    exact_semantic_object_correspondence,
+    required_adapter_rule_class,
+    canonical_bytes,
+    identity,
+}
+
+ApplicationConventionAdapterRuleClassV1 =
+    UnitInsertion
+  | UnitElision
+  | ProductSpread
+  | ProductGather
+
+DirectCallApplicationMatchV1 =
+    ExactApplicationMatch
+  | AdapterRequired(ApplicationConventionAdapterRequestV1)
+
+DirectCallApplicationAuthorityV1 {
     call_occurrence,
     call_site_kind,
-    target_owner,
-    target_protocol_authority: DirectCallTargetInterfaceV1,
+    code_target_authority: DirectCallCodeTargetAuthorityV1,
+    invocation_subject_authority: DirectCallInvocationSubjectV1,
     expected_parameter_profile,
     semantic_result_mode,
     actual_argument_relation,
-    direct_call_rule,
-    disposition,
+    application_match,
+    canonical_bytes,
+    identity,
 }
+
+DirectCallUsageOutcomeV1 =
+    Requirement {
+        application: DirectCallApplicationAuthorityV1,
+        direct_call_rule:
+            StableCallableRequirementProducerIdentity,
+        disposition:
+            PreUlWellFormed
+          | PostUlConformanceRequired
+          | UnsupportedInV1,
+        canonical_bytes,
+        identity,
+    }
+  | RuleUnavailable {
+        application: DirectCallApplicationAuthorityV1,
+        missing_rule_class,
+        required_rule_or_adapter_identity,
+        canonical_bytes,
+        identity,
+    }
 ```
 
-Missing signatures, actual occurrences, formal profiles, or application
-relations are errors. A complete, internally consistent convention for which
-the V1 registry has no adapter/rule must produce
-`Blocked(DirectCallUsageRuleUnavailable)` as specified in Section 9.
+`DirectCallUsageRelationV1` exists only for a `Requirement` outcome and binds
+that outcome, rule producer, and disposition. `RuleUnavailable` never fabricates
+a successful relation.
 
-### 3.3 Two distinct recursive-current meanings
+The actual/formal decision procedure is total:
+
+1. Independently validate actual and formal profiles. Missing, foreign,
+   malformed, internally contradictory, non-dense, or noncanonical authority
+   is Error.
+2. Exact convention, logical arity, ordinals, semantic objects, and usage modes
+   produce `ExactApplicationMatch`.
+3. Otherwise construct a complete canonical adapter request only when every
+   source and target logical coordinate has a total semantic-object
+   correspondence and a defined adapter rule class.
+4. A valid adapter request without a registered producer produces
+   `RuleUnavailable` and the `DirectCallUsageRuleUnavailable` blocker.
+5. If no total semantic correspondence exists, return Error.
+
+The bounded V1 classification is:
+
+```text
+zero parameters <-> one Unit parameter
+    -> UnitInsertion or UnitElision request when correspondence is total;
+       otherwise Error
+
+one product-valued parameter <-> multiple product-convention parameters
+    -> ProductSpread or ProductGather request when exact product-member
+       semantic objects correspond densely; otherwise Error
+
+different logical arities
+    -> adapter request only for one of the two Unit or two Product classes
+       above with total dense correspondence; every other mismatch is Error
+
+different per-ordinal semantic objects
+    -> Error
+
+different parameter usage modes
+    -> Error
+```
+
+No adapter producer is implemented by I2B-D V1. A well-formed adapter request
+therefore becomes `RuleUnavailable`; it is never treated as an exact match.
+
+Code-target, invocation-subject, argument, adapter-request, application,
+outcome, and successful usage-relation records each use distinct domains,
+complete canonical bytes, identities, and complete-byte collision closure.
+
+### 3.4 Two distinct recursive-current meanings
 
 `TailSelfRecurrence` binds the exact owner, exact tail-call occurrence, current
 semantic input, and tail-recurrence rule. It does not require a recursive
 construction origin merely because V4 calls the edge `RecursiveCurrent`.
 
 `CurrentClosureInvocation` binds the exact `CatCurrentClosure` occurrence, the
-exact enclosing Fix or recursive-Curry construction authority, the exact
-recursive helper, explicit call arguments, and `RecursiveCurrentLifetimeV1`.
-Helper equality alone is insufficient. Missing, foreign, or ambiguous enclosing
-construction authority is an error.
+complete `CurrentClosureValue` invocation subject, explicit call arguments, and
+the helper code target. Helper equality alone is insufficient. Missing,
+foreign, ambiguous, or incomplete inherited construction authority is an
+error.
+
+### 3.5 Direct application and outcome cardinality
+
+Every concrete direct edge has exactly:
+
+```text
+one DirectCallApplicationAuthorityV1
+one DirectCallUsageOutcomeV1
+```
+
+A `Requirement` outcome has exactly one `DirectCallUsageRelationV1`. A
+`RuleUnavailable` outcome has none. The complete application and outcome remain
+in the common semantic core even when publication is blocked.
 
 ## 4. Inputs, errors, and outcomes
 
@@ -243,11 +402,13 @@ Both outcomes retain the same complete core:
 PrivateProspectiveCallableTopologyV5Outcome =
     Eligible {
         core: PrivateCallableTopologyV5AssemblyCore,
+        evaluation_profile: CallableTopologyEvaluationProfileIdentityV1,
         prospective_topology_identity,
         readiness,
     }
   | Blocked {
         core: PrivateCallableTopologyV5AssemblyCore,
+        evaluation_profile: CallableTopologyEvaluationProfileIdentityV1,
         blockers,
         blocked_assembly_identity,
         readiness,
@@ -266,7 +427,8 @@ gaps:
 2. semantic protocol content, stable declarations, and topology-bound refs;
 3. producer identities and source parameter/result authority;
 4. all callable constructions and construction-local capture contracts;
-5. all direct-call usage records and argument relations;
+5. all direct-call code targets, invocation subjects, application authorities,
+   argument relations, usage outcomes, and successful usage relations;
 6. all frozen I2B-C ordinary closed/open use records;
 7. all OptionMap and VectorMap closed/open callback records;
 8. all Iterate sites and occurrence-sensitive calls beneath each step;
@@ -302,7 +464,9 @@ complete canonical record bytes:
 4. declaration and requirement producers;
 5. construction-local capture contracts;
 6. callable constructions;
-7. direct-call usage relations;
+7. direct-call code-target and invocation-subject authority, application
+   authorities, argument relations, usage outcomes, and successful usage
+   relations;
 8. frozen I2B-C ordinary-use records;
 9. frozen I2B-C traversal-use records;
 10. Iterate records;
@@ -316,19 +480,39 @@ complete canonical record bytes:
 18. graph-to-usage/provenance cross-relations.
 
 Derived lookup indexes, the reconstruction witness, readiness, resource/peak
-counts, V4 correspondence, failure-injection state, and diagnostic formatting
-remain inseparably owned and independently validated but do not enter semantic
-core identity.
+counts, blocker identities and blocker-membership indexes, V4 correspondence,
+failure-injection state, and diagnostic formatting remain inseparably owned and
+independently validated but do not enter semantic core identity.
+
+Outcome evaluation uses a separate domain:
+
+```text
+LOOM\0CALLABLE_TOPOLOGY_EVALUATION_PROFILE\0V1
+
+CallableTopologyEvaluationProfileIdentityV1 {
+    rule_registry_identity,
+    adapter_registry_identity,
+    eligibility_policy_version,
+    blocker_classification_profile,
+}
+```
 
 ```text
 ProspectiveCallableTopologyIdentityV5 =
-    eligible_profile_and_version
+    CallableTopologyEvaluationProfileIdentityV1
     + exact PrivateCallableTopologyV5AssemblyCoreIdentityV1
 
 BlockedAssemblyIdentityV5 =
-    exact same PrivateCallableTopologyV5AssemblyCoreIdentityV1
+    CallableTopologyEvaluationProfileIdentityV1
+    + exact same PrivateCallableTopologyV5AssemblyCoreIdentityV1
     + complete canonical blocker sequence
 ```
+
+`CallableTopologyEvaluationProfileIdentityV1` binds the exact V1 rule registry,
+adapter registry, eligibility policy version, and blocker-classification
+profile. It is outcome-policy authority, not behavior/core authority. Changing
+only this profile preserves the common core and changes both eligible and
+blocked root identities.
 
 Eligible and Blocked may not separately rebuild, filter, or re-encode the core.
 A tampered derived index leaves the recomputed semantic identity unchanged but
@@ -416,11 +600,13 @@ traversal occurrences require the exact domain-appropriate callback path.
 `open_kind` must equal the occurrence kind. Multiple origins for one candidate
 arm produce one executable edge, not one edge per origin.
 
-Every concrete direct edge has exactly one direct usage relation. Every
-candidate edge has exactly one occurrence-local origin/requirement/outcome
-relation. Every open dependency has exactly one complete open-use relation.
-No relation may cover two occurrence identities. Runtime-control, descriptor
-drop, cleanup, fatal, RC, target, and backend edges are outside this graph.
+Every concrete direct edge has exactly one application authority and one total
+usage outcome; only a `Requirement` outcome has one successful usage relation.
+Every candidate edge has exactly one occurrence-local
+origin/requirement/outcome relation. Every open dependency has exactly one
+complete open-use relation. No relation may cover two occurrence identities.
+Runtime-control, descriptor drop, cleanup, fatal, RC, target, and backend edges
+are outside this graph.
 
 Validation matches every call kind exhaustively without a wildcard/default arm.
 
@@ -450,12 +636,26 @@ ConcreteCandidateCallEdgeV5
     -> exact candidate requirement and I2B-C outcome
 
 ConcreteDirectCallEdgeV5
-    -> exact DirectCallUsageRelationV1
+    -> exact DirectCallApplicationAuthorityV1
+    -> exact DirectCallUsageOutcomeV1
+    -> exact DirectCallUsageRelationV1 only for Requirement outcome
 
 OpenCallableDependencyV5
     -> complete I2B-C open relation
-    -> admission blocker when applicable
 ```
+
+Blockers are outcome-layer derivations, never encoded core cross-references:
+
+```text
+CallableTopologyEvaluationProfileIdentityV1
+    + complete semantic fact retained by the common core
+    -> canonical blocker when the profile classifies that fact as blocked
+```
+
+For example, the common core encodes only
+`OpenCallableDependencyV5 -> exact I2B-C open relation`. The outcome layer may
+derive `OpenAdmissionAuthorityMissing`. No blocker identity or blocker-membership
+index enters common-core bytes. The same rule applies to every blocker kind.
 
 Every graph fact must have the complete relation required by its kind. Every
 relation must point back to exactly one behavior occurrence/edge. These indexes
@@ -480,7 +680,7 @@ CallableSccAuthorityIdentityV5
     + condensation authority
 
 ProspectiveCallableTopologyIdentityV5
-    eligible profile/version
+    CallableTopologyEvaluationProfileIdentityV1
     + exact PrivateCallableTopologyV5AssemblyCoreIdentityV1
 ```
 
@@ -492,8 +692,9 @@ LOOM\0CALLABLE_TOPOLOGY\0V5
 
 Separate domain tags and complete canonical encodings are required for graph,
 call occurrence, concrete edge, open dependency, SCC, SCC authority,
-condensation, assembly core, prospective topology, blocked assembly, blocker,
-V4 correspondence, readiness, and reconstruction witness records.
+condensation, assembly core, evaluation profile, prospective topology, blocked
+assembly, blocker, V4 correspondence, readiness, and reconstruction witness
+records.
 
 Encodings use fixed variant tags, fixed-width integer fields, explicit lengths,
 domain-separated nested records, deterministic complete-byte ordering, and
@@ -501,9 +702,9 @@ fail-closed digest collision checks against complete canonical bytes. Identity
 dependencies form an acyclic grammar; no root recursively contains itself.
 
 Successful topology identity excludes blocker records, correspondence reports,
-readiness, and resource counters. `BlockedAssemblyIdentityV5` binds the exact
-common core identity plus the canonical blocker sequence. Blocked identity is
-not a substitute successful topology identity.
+readiness, and resource counters. `BlockedAssemblyIdentityV5` binds the same
+evaluation profile, exact common-core identity, and canonical blocker sequence.
+Blocked identity is not a substitute successful topology identity.
 
 All V5 identity layers exclude process-local `DefId`, `MonoCatId`, protocol IDs,
 callable-entry IDs, SCC/arena IDs, allocation/worklist order, physical source
@@ -518,6 +719,7 @@ paths, diagnostic spans, and physical compiler data.
 | Same open call shape, changed admission/declaration authority | unchanged | changed |
 | Same open occurrence, changed semantic callable protocol | changed | changed |
 | Changed target, owner-relative path, callback kind, or V5 call kind | changed | changed |
+| Same core/outcome facts, changed evaluation profile | unchanged | changed |
 
 Because the graph is typed, changing only an open semantic protocol changes
 the open dependency, graph identity, SCC authority identity, and full outcome
@@ -598,6 +800,13 @@ CallableSccAuthorityIdentityV5 {
 }
 ```
 
+`CallableSccAuthorityIdentityV5` is retained and independently validated as a
+deterministic derived identity. The assembly-core payload already encodes its
+three authoritative inputs and therefore does not redundantly encode the final
+SCC-authority identity as another semantic family. Stored final identity bytes
+must equal independent derivation; tampering rejects without changing the
+recomputed core identity.
+
 The condensation graph uses one node per canonical SCC record and canonical
 deduplicated SCC dependency pairs. It must be acyclic. A deterministic
 Kahn-style callee-first order uses only the complete pre-condensation
@@ -640,14 +849,12 @@ UnsupportedCallableConstruction {
 
 DirectCallUsageRuleUnavailable {
     direct_call_site,
-    complete_signature_and_application_authority,
-    unavailable_v1_rule_producer,
+    rule_unavailable_outcome_identity,
 }
 
 UnsupportedDirectCallRequirement {
     direct_call_site,
-    complete_direct_call_usage_relation,
-    unsupported_disposition_or_rule,
+    complete_requirement_outcome_identity,
 }
 ```
 
@@ -656,15 +863,17 @@ use. Candidate-level no-common failures remain complete nested evidence inside
 the I2B-C closed-use record; they are not duplicated as top-level blockers.
 
 `DirectCallUsageRuleUnavailable` means all source, target-interface, signature,
-and application authority is complete but the current V1 registry has no rule
-producer for that direct form. `UnsupportedDirectCallRequirement` means a
-complete direct-call relation was produced with `UnsupportedInV1`.
+invocation-subject, and application authority is complete but the current V1
+registry has no required rule/adapter producer. It binds the exact
+`RuleUnavailable` outcome. `UnsupportedDirectCallRequirement` binds the exact
+complete `Requirement` outcome whose disposition is `UnsupportedInV1`.
 
 Missing semantic signatures, foreign callee owners, missing argument
-occurrences, actual/formal arity or semantic-object mismatches, contradictory
-application conventions, malformed declarations, wrong recursive-current
-origins, absent capture origins, and incomplete predecessor records are errors.
-Complete but unsupported direct-use or captured-construction rules are
+occurrences, application profiles that cannot form a total adapter request,
+semantic-object or usage-mode mismatches, malformed declarations, wrong
+recursive-current origins, absent capture/environment origins, and incomplete
+predecessor records are errors. A complete valid adapter request without a
+producer and complete unsupported direct-use/captured-construction rules are
 blockers.
 
 `PostUlConformanceRequired` is complete pre-UL authority and is not an I2B-D
@@ -677,6 +886,10 @@ checked aggregate work. Limits cover at least:
 
 - definitions, constructions, captures, and capture memberships;
 - direct, ordinary, traversal, Iterate, and recursive occurrences;
+- direct code targets, invocation subjects, inherited construction memberships,
+  arguments, application authorities, adapter requests, outcomes, and
+  successful relations;
+- evaluation profiles and outcome-policy work;
 - candidate records, origin/declaration memberships, and requirements;
 - concrete edges, open dependencies, adjacency memberships, and SCC work;
 - SCCs, SCC members, condensation edges, and ordering work;
@@ -695,6 +908,11 @@ Every resource has exact-limit acceptance, one-under rejection, arithmetic
 overflow rejection, aggregate-work rejection, deterministic late-failure
 cleanup, and a bounded 512 KiB stack success/failure crucible. No recursive Rust
 walk is permitted on adversarial graph or expression depth.
+
+The SCC/condensation stack crucible includes an explicitly deep acyclic chain
+of at least 16,384 singleton SCCs under a 512 KiB thread stack, including a late
+failure after the complete pre-condensation record set exists. Success and
+failure must use iterative traversal and deterministic destruction.
 
 ## 11. Terminal V4 correspondence
 
@@ -736,8 +954,9 @@ An implementation review must include at least:
 1. `CatApplyStatic` and tail-call-to-other with one target produce distinct V5
    call records and exactly one direct edge each.
 2. Tail-self recurrence needs no recursive-construction origin.
-3. Current-closure invocation requires the exact enclosing Fix/recursive-Curry
-   authority and lifetime.
+3. Current-closure invocation requires every exact enclosing Fix/recursive-
+   Curry authority, its construction protocol ref/capture contract, and the
+   recursive-current lifetime requirement.
 4. Tail-self and current-closure remain distinct although both project to V4
    `RecursiveCurrent`.
 5. Explicit-expression and current-input argument relations cannot substitute
@@ -780,8 +999,8 @@ An implementation review must include at least:
     the other, using local/content lookup, or minting a closed-use declaration
     rejects.
 27. Equal product-shaped caller/callee domains with different source
-    application conventions require an exact adapter or reject; flattening is
-    never authority.
+    application conventions produce a canonical adapter request only with
+    total semantic correspondence; no-producer blocks and contradiction errors.
 28. One argument node reused at two structural call paths produces two
     call-scoped actual-argument relations.
 29. Changing only open semantic protocol content changes graph, SCC authority,
@@ -794,21 +1013,65 @@ An implementation review must include at least:
 32. Complete rule-unavailable, complete `UnsupportedInV1`, malformed authority,
     and complete `PostUlConformanceRequired` cases respectively produce the
     two distinct blockers, Error, and Eligible outcomes.
+33. A current-closure invocation retains both the helper definition interface
+    and exact construction-bound invocation subject; replacing the latter with
+    only the helper declaration rejects.
+34. One current-closure helper inherited from two compatible recursive
+    constructions retains both ordered origins; dropping/selecting one rejects,
+    preserves graph/SCC bytes, and changes full authority.
+35. A rule-unavailable direct edge retains one application authority and one
+    unavailable outcome but no fabricated successful usage relation.
+36. An `UnsupportedInV1` direct call retains its complete Requirement outcome
+    and successful relation, distinct from rule-unavailable.
+37. A tail call to a distinct captured closure cannot be authorized by its
+    definition protocol without exact environment-transfer authority.
+38. Exact application match, valid adapter request without producer, and
+    contradictory actual/formal authority produce Requirement, RuleUnavailable,
+    and Error respectively.
+39. Declaration-producer and direct-rule-producer identities cannot cross-
+    decode or substitute.
+40. Changing only `CallableTopologyEvaluationProfileIdentityV1` preserves the
+    core and changes both eligible and blocked identities.
+41. Injecting a blocker identity or blocker-membership index into a common-core
+    cross-relation rejects.
+42. An acyclic chain of at least 16,384 singleton SCCs succeeds iteratively on
+    a 512 KiB stack; a bounded late failure after SCC-record construction also
+    cleans up without recursive unwinding.
 
-## 13. Future atomic cutover
+## 13. Direct-interface source-verification gate
+
+Before private I2B-D implementation may freeze, an executable census must cover:
+
+```text
+source/user function owner
+global-initializer owner
+generated nonclosure helper
+generated closure helper
+tail-self owner
+tail-call-to-other target
+current-closure helper
+```
+
+For every direct occurrence, prove exactly one definition-owned code interface
+selected by stable target owner. Separately prove whether the invocation subject
+is admissible. Possessing a protocol declaration does not prove that a closure
+may be invoked without environment authority. Zero/multiple code interfaces or
+missing invocation-subject authority fails closed.
+
+## 14. Future atomic cutover
 
 After I2B-D contract and private implementation review, production must remain
 on V4 until CallableMaterialization V5 publication and EffectAudit predecessor
 migration can land atomically. No checked-in production state may emit only V5
 while EffectAudit accepts only V4.
 
-## 14. Stop rule
+## 15. Stop rule
 
 This checkpoint changes documentation and conformance bookkeeping only. Stop
 for adversarial contract review before adding Rust.
 
 ```text
-I2B-D-C2 corrected contract:         READY FOR NARROW REVIEW
+I2B-D-C3 corrected contract:         READY FOR NARROW REVIEW
 I2B-D Rust implementation:           WAIT
 CallableTopology V5 publication:     NO
 EffectAudit migration:               NO

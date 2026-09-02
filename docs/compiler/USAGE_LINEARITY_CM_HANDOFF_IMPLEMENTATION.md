@@ -2,7 +2,7 @@
 
 Status: UL-CM-I1, UL-CM-I2A, UL-CM-I2B-A, UL-CM-I2B-B, and the corrected
 private UL-CM-I2B-C-R1 implementation are frozen. UL-CM-I2B-D now has a
-documentation-only C2-corrected contract for private prospective V5 topology
+documentation-only C3-corrected contract for private prospective V5 topology
 and SCC authority. I2B-D Rust, general UL-CM-I2 publication, UL-CM-I3,
 UsageLinearity, and every physical/backend phase remain unauthorized.
 
@@ -277,7 +277,7 @@ See
 
 ### UL-CM-I2B-D — private prospective topology and SCC authority
 
-I2B-D is currently a contract-only checkpoint. Its C2-corrected contract freezes
+I2B-D is currently a contract-only checkpoint. Its C3-corrected contract freezes
 the exhaustive current V5 call-site taxonomy, explicit direct-call argument
 authority, behavior-only graph/open-dependency identities, iterative SCC and
 condensation reconstruction, and one complete assembly core shared by eligible
@@ -289,6 +289,14 @@ declaration or select by local signature/content equality. Actual arguments use
 stable call-scoped semantic coordinates and must exactly match callee formals.
 The edge/cardinality matrix is exhaustive.
 
+Direct authority separately retains the executing definition interface and the
+invoked callable-value subject. Current-closure invocation therefore keeps all
+exact inherited recursive constructions, their protocol/capture authority, and
+the recursive-current lifetime requirement. A pre-rule application record and
+total usage-outcome sum represent rule-unavailable calls without fabricating a
+successful usage relation. Application mismatch uses a total exact/adapter/
+error decision procedure.
+
 The graph answers only which runtime calls may occur, where, and through which
 language call form. Provenance, usage requirements, meet outcomes, admission,
 and blockers remain separate relations. Requirement incompatibility therefore
@@ -299,7 +307,10 @@ error. Complete but unsupported V1 rules produce canonical blockers. The
 successful prospective root, blocked assembly, graph, SCC authority,
 condensation, semantic assembly core, readiness, and V4 correspondence use
 separate identity domains. Pre-condensation SCC records make the condensation
-tie key noncircular; semantic core identity excludes validation adjuncts.
+tie key noncircular; semantic core identity excludes validation adjuncts and
+blockers. Both eligible and blocked roots bind the same exact evaluation-profile
+identity. Final SCC authority is a retained, independently checked derivation
+over graph, pre-condensation records, and condensation authority.
 
 See
 `docs/compiler/USAGE_LINEARITY_CM_I2B_D_PROSPECTIVE_TOPOLOGY_V5.md` and
