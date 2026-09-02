@@ -1,4 +1,4 @@
-# UL-CM-I2B-C Corrected Contract Review Input
+# UL-CM-I2B-C C1-Corrected Contract Review Input
 
 Status: contract-only adversarial review. No I2B-C Rust has been implemented.
 
@@ -7,6 +7,7 @@ Status: contract-only adversarial review. No I2B-C Rust has been implemented.
 ```text
 entry tag:    loom-v0.3.2-ul-cm-i2b-b
 entry commit: f581032597afa6e3735ea44eb89cc21244c255d7
+initial I2B-C contract: 9b94962
 ```
 
 Review:
@@ -38,6 +39,23 @@ The contract also defines total propagation of candidate-level
 reclassified as unsupported/malformed/open, or filtered from the candidate
 set.
 
+The bounded C1 correction additionally freezes four distinctions:
+
+1. declaration creation uses a separate
+   `StableCallableProtocolDeclarationProducerIdentityV1` namespace;
+   requirement production remains under
+   `StableCallableRequirementProducerIdentityV1` with distinct candidate and
+   protocol meet-stage tags;
+2. the protocol-use relation is an explicit `Closed`, `OpenUnresolved`, or
+   `OpenDeclared` sum, and current open uses produce declaration-free
+   `OpenUnresolved` only;
+3. candidate and closed-use no-common outcomes retain complete canonically
+   sorted all-field mismatch facts, exact stage, participants, values,
+   contributors, candidate outcomes, and origin-declaration provenance;
+4. a separately implemented satisfaction validator proves every contributor
+   satisfies every successful stored meet result without reusing the meet
+   constructor.
+
 ## Adversarial questions
 
 Reject the contract if it permits any of the following:
@@ -51,7 +69,15 @@ Reject the contract if it permits any of the following:
 7. traversal projection references to mint candidate usage fields;
 8. V4 order, ordinals, or candidates to seed V5 identity;
 9. a production consumer, V5 publication, EffectAudit migration,
-   UsageLinearity, or physical/backend authority.
+   UsageLinearity, or physical/backend authority;
+10. declaration-producer and requirement-producer identities to share a
+    namespace or substitute;
+11. an unresolved open relation to contain any declaration;
+12. first-mismatch or evaluation-order-dependent no-common identity;
+13. a candidate mismatch record to omit contributor or origin-declaration
+    provenance;
+14. a successful meet to rely only on the same function that constructed it
+    rather than independent satisfaction validation.
 
 ## Proposed implementation boundary after approval
 
