@@ -190,8 +190,61 @@ stable_identity_type!(
     StablePrivateSubjectRequirementDerivationIdentityV1,
     b"LOOM\0PRIVATE_SUBJECT_REQUIREMENT_DERIVATION\0I2B_B"
 );
+stable_identity_type!(
+    StableCallableProtocolUseSiteIdentityV1,
+    b"LOOM\0CALLABLE_PROTOCOL_USE_SITE\0V1"
+);
+stable_identity_type!(
+    StableCallableProtocolDeclarationProducerIdentityV1,
+    b"LOOM\0CALLABLE_PROTOCOL_DECLARATION_PRODUCER\0V1"
+);
+stable_identity_type!(
+    StableCallableProtocolUseRelationIdentityV1,
+    b"LOOM\0CALLABLE_PROTOCOL_USE_RELATION\0V1"
+);
+stable_identity_type!(
+    StableCandidateDefinitionSubjectIdentityV1,
+    b"LOOM\0CALLABLE_CANDIDATE_DEFINITION_SUBJECT\0V1"
+);
+stable_identity_type!(
+    StableCandidateDefinitionRequirementIdentityV1,
+    b"LOOM\0CALLABLE_CANDIDATE_DEFINITION_MEET\0V1"
+);
+stable_identity_type!(
+    StableMeetMismatchFactIdentityV1,
+    b"LOOM\0CALLABLE_MEET_MISMATCH_FACT\0V1"
+);
+stable_identity_type!(
+    StableCandidateNoCommonProtocolIdentityV1,
+    b"LOOM\0CALLABLE_CANDIDATE_NO_COMMON_PROTOCOL\0V1"
+);
+stable_identity_type!(
+    StableProtocolUsageRequirementIdentityV1,
+    b"LOOM\0CALLABLE_PROTOCOL_MEET\0V1"
+);
+stable_identity_type!(
+    StableClosedUseNoCommonProtocolIdentityV1,
+    b"LOOM\0CALLABLE_CLOSED_USE_NO_COMMON_PROTOCOL\0V1"
+);
+stable_identity_type!(
+    StableOpenProtocolUseOutcomeIdentityV1,
+    b"LOOM\0CALLABLE_OPEN_PROTOCOL_USE_OUTCOME\0V1"
+);
+stable_identity_type!(
+    StableProspectiveOrdinaryProtocolUseIdentityV1,
+    b"LOOM\0PROSPECTIVE_ORDINARY_PROTOCOL_USE\0V1"
+);
+stable_identity_type!(
+    StableProspectiveTraversalProtocolUseIdentityV1,
+    b"LOOM\0PROSPECTIVE_TRAVERSAL_PROTOCOL_USE\0V1"
+);
+stable_identity_type!(
+    StablePrivateCandidateProtocolMeetIdentityV1,
+    b"LOOM\0CALLABLE_I2B_C_ROOT\0V1"
+);
 
 mod i2b_candidate_origin;
+mod i2b_candidate_protocol_meet;
 mod i2b_subject_requirement;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1701,6 +1754,23 @@ pub(super) fn validate_materialized_shadow_non_authority(
         &subject_requirements,
     )
     .map_err(|error| format!("{error:?}"))?;
+    let candidate_protocol_meets = i2b_candidate_protocol_meet::derive_candidate_protocol_meets(
+        module,
+        &shadow,
+        &origin_replay,
+        &ordinary_replay,
+        &subject_requirements,
+    )
+    .map_err(|error| format!("{error:?}"))?;
+    i2b_candidate_protocol_meet::independently_reconstruct_candidate_protocol_meets(
+        module,
+        &shadow,
+        &origin_replay,
+        &ordinary_replay,
+        &subject_requirements,
+        &candidate_protocol_meets,
+    )
+    .map_err(|error| format!("{error:?}"))?;
     let after = program.callable_topology();
     if before_bytes != after.canonical_bytes() || before_fingerprint != after.fingerprint() {
         return Err("private V5 shadow derivation changed production V4 authority".into());
@@ -1737,7 +1807,10 @@ mod tests {
     fn publish_v4(module: &mut MonoCatModule) {
         module.callable_topology = Some(build_topology(module).unwrap());
     }
-    fn sources(module: &MonoCatModule, pairs: &[(DefId, u32)]) -> SourceOwnerAuthoritySetV1 {
+    pub(super) fn sources(
+        module: &MonoCatModule,
+        pairs: &[(DefId, u32)],
+    ) -> SourceOwnerAuthoritySetV1 {
         SourceOwnerAuthoritySetV1::fixture(module, &pairs.iter().copied().collect()).unwrap()
     }
 
@@ -2830,7 +2903,7 @@ mod tests {
         assert!(!parent.contains("pub mod usage_linearity_handoff_v5;"));
     }
 
-    fn occurrence_origin_fixture(noise_nodes: usize) -> (MonoCatModule, DefId) {
+    pub(super) fn occurrence_origin_fixture(noise_nodes: usize) -> (MonoCatModule, DefId) {
         let mut graph = MonoCatGraph::new();
         for _ in 0..noise_nodes {
             graph.add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
@@ -3226,7 +3299,7 @@ mod tests {
         (module, owner, helper)
     }
 
-    fn open_origin_fixture() -> (MonoCatModule, DefId) {
+    pub(super) fn open_origin_fixture() -> (MonoCatModule, DefId) {
         let mut graph = MonoCatGraph::new();
         let traversal = graph.add_node(
             MonoCatNode::CatPrimitive {
@@ -3496,7 +3569,7 @@ mod tests {
         (module, owner, [a, z], shared_protocol)
     }
 
-    fn ordinary_shared_candidate_declaration_fixture(
+    pub(super) fn ordinary_shared_candidate_declaration_fixture(
         protocol_noise: usize,
     ) -> (MonoCatModule, DefId, DefId, CallableEntrySignatureId) {
         let mut graph = MonoCatGraph::new();
@@ -3633,7 +3706,7 @@ mod tests {
         (module, owner, helper)
     }
 
-    fn open_ordinary_indirect_origin_fixture() -> (MonoCatModule, DefId) {
+    pub(super) fn open_ordinary_indirect_origin_fixture() -> (MonoCatModule, DefId) {
         let mut graph = MonoCatGraph::new();
         let closure = graph.add_node(MonoCatNode::CatFst, SourceAnchor::Synthetic);
         let argument = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::Synthetic);
@@ -4475,7 +4548,7 @@ mod tests {
         assert!(!include_str!("../effect_audit.rs").contains("derive_origin_replay"));
     }
 
-    fn derive_i2b_b(
+    pub(super) fn derive_i2b_b(
         module: &MonoCatModule,
         owner_ordinals: &[(DefId, u32)],
     ) -> (

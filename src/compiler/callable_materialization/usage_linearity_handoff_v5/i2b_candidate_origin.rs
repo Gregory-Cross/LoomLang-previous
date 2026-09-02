@@ -555,16 +555,31 @@ pub(super) enum OriginAwareCandidateKnowledgeV1 {
     Open,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(super) struct OriginAwareTraversalInvocationV1 {
     pub(super) owner_definition: DefId,
     pub(super) structural_occurrence: Box<[u16]>,
     pub(super) callback_component_path: Box<[u16]>,
     pub(super) primitive: PrimitiveId,
+    pub(super) local_protocol: CallableEntrySignatureId,
     pub(super) semantic_protocol: CallableSemanticProtocolIdentity,
     pub(super) candidates: OriginAwareCandidateKnowledgeV1,
     pub(super) identity: StableOriginAwareInvocationIdentityV1,
 }
+
+impl PartialEq for OriginAwareTraversalInvocationV1 {
+    fn eq(&self, other: &Self) -> bool {
+        self.owner_definition == other.owner_definition
+            && self.structural_occurrence == other.structural_occurrence
+            && self.callback_component_path == other.callback_component_path
+            && self.primitive == other.primitive
+            && self.semantic_protocol == other.semantic_protocol
+            && self.candidates == other.candidates
+            && self.identity == other.identity
+    }
+}
+
+impl Eq for OriginAwareTraversalInvocationV1 {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PrivateCandidateOriginReplayV1 {
@@ -592,16 +607,31 @@ impl OrdinaryProtocolUseDeclarationV1 {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(super) struct OriginAwareOrdinaryInvocationV1 {
     pub(super) owner_definition: DefId,
     pub(super) structural_occurrence: Box<[u16]>,
+    pub(super) local_protocol: CallableEntrySignatureId,
     pub(super) protocol_use_declaration: OrdinaryProtocolUseDeclarationV1,
     pub(super) candidate_origin_declarations: Box<[StableCallableProtocolDeclarationIdentity]>,
     pub(super) semantic_protocol: CallableSemanticProtocolIdentity,
     pub(super) candidates: OriginAwareCandidateKnowledgeV1,
     pub(super) identity: StableOrdinaryOriginInvocationIdentityV1,
 }
+
+impl PartialEq for OriginAwareOrdinaryInvocationV1 {
+    fn eq(&self, other: &Self) -> bool {
+        self.owner_definition == other.owner_definition
+            && self.structural_occurrence == other.structural_occurrence
+            && self.protocol_use_declaration == other.protocol_use_declaration
+            && self.candidate_origin_declarations == other.candidate_origin_declarations
+            && self.semantic_protocol == other.semantic_protocol
+            && self.candidates == other.candidates
+            && self.identity == other.identity
+    }
+}
+
+impl Eq for OriginAwareOrdinaryInvocationV1 {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PrivateOrdinaryOriginReplayV1 {
@@ -1334,6 +1364,7 @@ fn finalize_invocation(
         structural_occurrence: raw.structural_occurrence,
         callback_component_path: raw.callback_component_path,
         primitive: raw.primitive,
+        local_protocol: raw.callable_protocol,
         semantic_protocol: semantic,
         candidates,
         identity,
@@ -1562,6 +1593,7 @@ fn finalize_ordinary_invocation(
     Ok(OriginAwareOrdinaryInvocationV1 {
         owner_definition: raw.owner_definition,
         structural_occurrence: raw.structural_occurrence,
+        local_protocol: raw.callable_protocol,
         protocol_use_declaration,
         candidate_origin_declarations,
         semantic_protocol: semantic,
@@ -1570,7 +1602,7 @@ fn finalize_ordinary_invocation(
     })
 }
 
-fn compare_v4_projection(
+pub(super) fn compare_v4_projection(
     topology: &CallableTopology,
     shadow: &ShadowCallableUsageAuthorityV1,
     replay: &[OriginAwareTraversalInvocationV1],
@@ -1687,7 +1719,7 @@ fn ordinary_call_for_occurrence<'a>(
     Ok(result)
 }
 
-fn compare_ordinary_v4_projection(
+pub(super) fn compare_ordinary_v4_projection(
     topology: &CallableTopology,
     shadow: &ShadowCallableUsageAuthorityV1,
     replay: &[OriginAwareOrdinaryInvocationV1],
@@ -1962,6 +1994,16 @@ pub(super) fn independently_reconstruct_origin_replay(
         return Err(I2bOriginError::ReconstructionMismatch);
     }
     stored.root.validate()?;
+    for invocation in &stored.invocations {
+        let semantic = shadow
+            .semantic
+            .protocols
+            .get(&invocation.local_protocol)
+            .ok_or(I2bOriginError::CandidateFlowProtocolMismatch)?;
+        if semantic.canonical_bytes() != invocation.semantic_protocol.canonical_bytes() {
+            return Err(I2bOriginError::CandidateFlowProtocolMismatch);
+        }
+    }
     Ok(())
 }
 
@@ -2110,6 +2152,14 @@ pub(super) fn independently_reconstruct_ordinary_origin_replay(
     }
     stored.root.validate()?;
     for invocation in &stored.invocations {
+        let semantic = shadow
+            .semantic
+            .protocols
+            .get(&invocation.local_protocol)
+            .ok_or(I2bOriginError::OrdinaryCandidateFlowProtocolMismatch)?;
+        if semantic.canonical_bytes() != invocation.semantic_protocol.canonical_bytes() {
+            return Err(I2bOriginError::OrdinaryCandidateFlowProtocolMismatch);
+        }
         invocation.identity.validate()?;
         for declaration in invocation.candidate_origin_declarations.iter() {
             declaration.validate()?;
