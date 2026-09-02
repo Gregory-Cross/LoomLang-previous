@@ -1,11 +1,15 @@
 # UL-CM-I2B-C: Private Candidate-Definition and Protocol Meets
 
-Status: bounded C1-corrected contract for adversarial review. No I2B-C Rust
-authority is implemented by this document. Initial contract: `9b94962`.
-Correction authority: `0aa29b2ed4ad8e7470781c0ff22466b38b92e609`.
+Status: frozen private I2B-C implementation contract. Initial contract:
+`9b94962`. C1 correction authority:
+`0aa29b2ed4ad8e7470781c0ff22466b38b92e609`. Final canonical-exactness
+authority: `0e903ea26f3023fb8a290186a07acefea955a3d2`.
 Authority base:
 `loom-v0.3.2-ul-cm-i2b-b` at
 `f581032597afa6e3735ea44eb89cc21244c255d7`.
+
+This freeze authorizes private I2B-C implementation only. It does not itself
+claim that I2B-C Rust exists.
 
 ## 1. Purpose and boundary
 

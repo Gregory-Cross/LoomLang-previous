@@ -1,7 +1,7 @@
 # UL-CM-I2B-C C1-Corrected Contract Review Input
 
-Status: final bounded exactness amendment for contract freeze. No I2B-C Rust
-has been implemented.
+Status: frozen private I2B-C contract; private implementation only is
+authorized. No I2B-C Rust has yet been implemented.
 
 ## Authority
 
@@ -10,6 +10,7 @@ entry tag:    loom-v0.3.2-ul-cm-i2b-b
 entry commit: f581032597afa6e3735ea44eb89cc21244c255d7
 initial I2B-C contract: 9b94962
 C1 corrected contract: 0aa29b2ed4ad8e7470781c0ff22466b38b92e609
+final exactness amendment: 0e903ea26f3023fb8a290186a07acefea955a3d2
 ```
 
 Review:
@@ -98,9 +99,9 @@ Reject the contract if it permits any of the following:
     declaration, semantic protocol, stage/producer, contributors, origin
     declarations, or mismatch facts.
 
-## Proposed implementation boundary after approval
+## Authorized implementation boundary
 
-After this amendment is frozen, implementation is authorized to add only
-private I2B-C records, independent reconstruction, resource/failure gates,
-controlled crucibles, and review documentation beneath the existing test-only
-shadow. It must stop before full V5 topology assembly.
+Implementation is authorized to add only private I2B-C records, independent
+reconstruction, resource/failure gates, controlled crucibles, and review
+documentation beneath the existing test-only shadow. It must stop before full
+V5 topology assembly.
