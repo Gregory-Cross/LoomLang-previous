@@ -1,7 +1,8 @@
 # UL-CM-I2B-D: Private Prospective CallableTopology V5 and SCC Authority
 
-Status: C4-corrected documentation contract. Rust implementation is not yet
-authorized. Production remains on `CallableTopology` V4 and stops at
+Status: C4-corrected documentation contract approved and frozen after narrow
+adversarial review. Private I2B-D implementation is authorized; production
+remains on `CallableTopology` V4 and stops at
 `UsageLinearityAuditUnavailable`.
 
 ## 1. Frozen entry authority
@@ -1179,8 +1180,8 @@ This checkpoint changes documentation and conformance bookkeeping only. Stop
 for adversarial contract review before adding Rust.
 
 ```text
-I2B-D-C4 corrected contract:         READY FOR NARROW REVIEW
-I2B-D Rust implementation:           WAIT
+I2B-D-C4 corrected contract:         APPROVED / FROZEN
+I2B-D Rust implementation:           AUTHORIZED PRIVATE ONLY
 CallableTopology V5 publication:     NO
 EffectAudit migration:               NO
 UsageLinearity:                      NO

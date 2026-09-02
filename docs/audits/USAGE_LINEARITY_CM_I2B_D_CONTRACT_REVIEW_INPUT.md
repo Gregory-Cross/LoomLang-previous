@@ -1,7 +1,8 @@
 # UL-CM-I2B-D-C4 Contract Review Input
 
-Status: bounded documentation-only C4 reconciliation complete; stop for narrow
-adversarial review. No I2B-D Rust is authorized by this package.
+Status: bounded documentation-only C4 reconciliation approved and frozen after
+narrow adversarial review. Private I2B-D implementation is authorized; no
+production V5 publication is authorized.
 
 ## Authority under review
 
@@ -296,8 +297,8 @@ NO-GO
 Current state:
 
 ```text
-I2B-D-C4 documentation:            READY FOR NARROW REVIEW
-I2B-D Rust:                        WAIT
+I2B-D-C4 documentation:            APPROVED / FROZEN
+I2B-D Rust:                        AUTHORIZED PRIVATE ONLY
 CallableTopology V5 publication:  NO
 EffectAudit migration:            NO
 UsageLinearity:                    NO

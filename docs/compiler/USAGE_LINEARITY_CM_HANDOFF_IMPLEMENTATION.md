@@ -1,9 +1,9 @@
 # UL-CM-HANDOFF-I: Callable Usage Authority V5 Implementation
 
 Status: UL-CM-I1, UL-CM-I2A, UL-CM-I2B-A, UL-CM-I2B-B, and the corrected
-private UL-CM-I2B-C-R1 implementation are frozen. UL-CM-I2B-D now has a
-documentation-only C4-corrected contract for private prospective V5 topology
-and SCC authority. I2B-D Rust, general UL-CM-I2 publication, UL-CM-I3,
+private UL-CM-I2B-C-R1 implementation are frozen. UL-CM-I2B-D's C4-corrected
+contract for private prospective V5 topology and SCC authority is frozen, and
+private I2B-D Rust is authorized. General UL-CM-I2 publication, UL-CM-I3,
 UsageLinearity, and every physical/backend phase remain unauthorized.
 
 Frozen authority:
@@ -325,7 +325,7 @@ See
 `docs/compiler/USAGE_LINEARITY_CM_I2B_D_PROSPECTIVE_TOPOLOGY_V5.md` and
 `docs/audits/USAGE_LINEARITY_CM_I2B_D_CONTRACT_REVIEW_INPUT.md`.
 
-No I2B-D Rust is authorized until adversarial review freezes this contract.
+Private I2B-D Rust is authorized after adversarial review froze this contract.
 Production remains V4 and stops at `UsageLinearityAuditUnavailable`.
 
 ### UL-CM-I3 — EffectAudit predecessor reconstruction
