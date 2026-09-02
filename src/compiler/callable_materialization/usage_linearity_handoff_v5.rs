@@ -3432,7 +3432,7 @@ mod tests {
         (module, owner, helper)
     }
 
-    fn ordinary_declaration_multiplicity_fixture(
+    pub(super) fn ordinary_declaration_multiplicity_fixture(
         protocol_noise: usize,
     ) -> (MonoCatModule, DefId, [DefId; 2], CallableEntrySignatureId) {
         let mut graph = MonoCatGraph::new();
@@ -3820,7 +3820,7 @@ mod tests {
         (module, owner)
     }
 
-    fn opposite_candidate_order_fixture() -> (MonoCatModule, DefId, [DefId; 2]) {
+    pub(super) fn opposite_candidate_order_fixture() -> (MonoCatModule, DefId, [DefId; 2]) {
         let mut graph = MonoCatGraph::new();
         let a_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
         let z_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
