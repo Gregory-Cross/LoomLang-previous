@@ -1,6 +1,6 @@
 # UL-CM-I2B-C Implementation Review Input
 
-Status: bounded private implementation complete; stop for adversarial review
+Status: bounded private I2B-C-R1 repair complete; stop for adversarial review
 before CallableTopology V5 publication, EffectAudit migration, or
 UsageLinearity implementation.
 
@@ -13,6 +13,7 @@ UsageLinearity implementation.
 | I2B-C contract lineage | `9b94962`, `0aa29b2`, `0e903ea` |
 | Frozen I2B-C contract | `1d4be8d` |
 | I2B-C implementation | `e3382e917f22960951f71e9df5bcc6bb076a422f` |
+| I2B-C-R1 source and crucibles | `30e5a1a` |
 | Toolchain | `stable-x86_64-pc-windows-msvc` |
 | Target directory | `C:\\Users\\gregg\\Loom-target-compiler-msvc` |
 | Build jobs | `2` |
@@ -78,7 +79,8 @@ field algebra:
 | escape policy | `CallBound` if any contributor requires it; otherwise `MayEscape` |
 | pre-UL disposition | canonical maximum: `PreUlWellFormed < PostUlConformanceRequired < UnsupportedInV1` |
 
-Validation is deliberately split into two independent obligations:
+Successful-meet validation is deliberately split into two independent
+obligations:
 
 ```text
 IndependentMeetValidationV1
@@ -113,6 +115,21 @@ set, and candidate-origin declaration set. Protocol-level no-common records
 retain every dense candidate arm and its exact outcome. Independent
 reconstruction regenerates and compares the complete normal form.
 
+R1 adds separate semantic exactness validators for candidate-level and
+closed-use no-common outcomes. These validators do not call the construction
+mismatch helpers. They independently resolve predecessor subject authority,
+decide every mismatching field, reconstruct exact participants and typed
+observed values, reconstruct contributor and origin-declaration membership,
+validate dense lifted candidate-arm authority, and decide candidate-stage
+versus protocol-stage failure. Low-level canonical encoders are shared only
+after the expected semantic records have been independently derived.
+
+Reminted tamper crucibles rebuild canonical bytes and stable identities before
+validation. They reject wrong stage, field, participant, value, lifted
+ordinal, lifted arm identity, candidate outcome, missing or extra contributor,
+missing or extra origin declaration, omitted real mismatch, and fabricated
+mismatch authority.
+
 ## Canonical identity and reconstruction
 
 Domain-separated stable identities cover:
@@ -136,22 +153,37 @@ digests with unequal complete canonical bytes fail closed.
 
 Independent reconstruction reruns the derivation in a different deterministic
 order, re-resolves every local semantic coordinate, reconstructs all records
-and identities, reruns both meet validations at both levels, and compares the
-entire private root. Native I2B-C authority seals before the terminal V4
-compatibility adapter runs.
+and identities, reruns successful and no-common exactness validation at both
+levels, and compares the entire private root. Native I2B-C authority seals
+before the terminal V4 compatibility adapter runs.
 
 ## Resource and lifecycle authority
 
-Checked counters cover use sites, declarations, relations, candidate meets,
-memberships, mismatch facts and observations, protocol meets, prospective
-uses, validation work, reconstruction work, canonical bytes, and aggregate
-work. Exact-limit, one-under-limit, overflow, collision, reconstruction, and
-512 KiB stack construction/reconstruction/drop paths are tested. Failure
-returns no partially published private derivation.
+Checked counters separately cover use sites, declaration producers, closed
+declarations, relations, candidate meets, subject/declaration/candidate
+memberships, candidate and closed-use no-common records, mismatch facts and
+observations, protocol meets, prospective ordinary/traversal uses, open
+outcomes, satisfaction work, field/disposition work, canonical bytes,
+reconstruction work, and aggregate work.
+
+R1 reconstruction metering walks every reconstructed semantic record,
+membership, mismatch observation, prospective outcome, canonical comparison,
+root, and final relational-validation unit. Its measured nonzero usage is
+published only as private readiness data and contributes exactly once to the
+aggregate counter; it does not enter semantic identity. Independent
+reconstruction repeats this metering and rejects a tampered stored count.
+
+The resource crucible derives measured usage, accepts every exact local limit,
+rejects one below every nonzero local charge, checks canonical-byte and
+aggregate boundaries, directly exercises checked counter overflow, and
+rejects readiness tampering. A 512 KiB thread covers construction,
+reconstruction, normal destruction, and a late terminal V4-adapter failure
+after the native private root has been built. Failure returns no partially
+published private derivation.
 
 ## Focused crucibles
 
-Fourteen `i2b_c_` tests cover the required contract classes:
+Nineteen `i2b_c_` tests cover the required contract classes:
 
 1. protocol-level exactness rejects all four legal underclaims;
 2. candidate-level exactness rejects the same four underclaims;
@@ -163,24 +195,42 @@ Fourteen `i2b_c_` tests cover the required contract classes:
 8. open ordinary and traversal uses remain declaration-free;
 9. local protocol-coordinate renumbering preserves every stable root byte;
 10. native authority seals before the terminal V4 adapter;
-11. resource limits accept the exact boundary and reject one below it;
-12. construction, reconstruction, and destruction succeed on a 512 KiB stack;
+11. every measured resource limit accepts the exact boundary and rejects one
+    below it, with checked overflow and readiness-tamper coverage;
+12. construction, reconstruction, destruction, and late V4-adapter failure are
+    safe on a 512 KiB stack;
 13. simultaneous equality mismatches are complete and canonically ordered;
-14. reminted noncanonical candidate and protocol meets reject independently.
+14. reminted noncanonical successful candidate and protocol meets reject
+    independently;
+15. a real candidate-level lifetime conflict retains complete provenance,
+    yields candidate no-common, propagates to closed-use no-common, and retains
+    every candidate arm;
+16. individually valid candidate requirements with simultaneous exact-field
+    conflicts produce complete protocol-stage no-common authority;
+17. a real two-candidate success exercises capability conjunction, invocation
+    and escape minima, exact fields, and disposition propagation through
+    `PostUlConformanceRequired` and `UnsupportedInV1`;
+18. deliberate opposite V4/V5 candidate ordering succeeds independently for
+    both ordinary and traversal domains;
+19. reminted candidate and closed-use no-common records reject all semantic
+    stage, participant, lifted-arm, membership, omission, and fabrication
+    tampering through the independent validators.
 
-The fourteen grouped tests cover the contract's enumerated positive, negative,
-identity, exactness, resource, lifecycle, and firewall crucibles; they are not
-claimed to be eighty-four separately named Rust test functions.
+Malformed predecessor authority remains a structured derivation error through
+the complete 51-test private handoff module, including missing source
+authority, foreign or incomplete origin membership, and ambiguous/orphan
+recursive-current cases. `UnsupportedInV1` remains a valid stored semantic
+disposition; it is not an error fallback.
 
 ## Validation record
 
 | Gate | Result |
 | --- | --- |
-| focused I2B-C | 14 passed |
-| complete private handoff module | 46 passed |
-| callable materialization | 102 passed |
-| `cargo test --all-targets` | 1265 library + 1 binary + 2 negative-ABI passed |
-| `cargo test --all-features --lib` | 1663 passed, 1 ignored |
+| focused I2B-C | 19 passed |
+| complete private handoff module | 51 passed |
+| callable materialization | 107 passed |
+| `cargo test --all-targets` | 1270 library + 1 binary + 2 negative-ABI passed |
+| `cargo test --all-features --lib` | 1668 passed, 1 ignored |
 | default doctests | 6 passed |
 | all-feature doctests | 11 passed |
 | LIR golden module filter | 24 passed |
