@@ -1,6 +1,6 @@
-# UL-CM-I2B-D-C3 Contract Review Input
+# UL-CM-I2B-D-C4 Contract Review Input
 
-Status: bounded documentation-only C3 reconciliation complete; stop for narrow
+Status: bounded documentation-only C4 reconciliation complete; stop for narrow
 adversarial review. No I2B-D Rust is authorized by this package.
 
 ## Authority under review
@@ -18,285 +18,253 @@ docs/compiler/USAGE_LINEARITY_CM_I2B_D_PROSPECTIVE_TOPOLOGY_V5.md
 | I2B-C-R1 audit | `b91c30949ae14521b3e314f214eeb8fd0ca0d538` |
 | Reviewed I2B-D-C1 | `4064e9b2d4496102e1876025a95f33c3a603a417` |
 | Reviewed I2B-D-C2 | `c3319423afdcac92dbd668e2d053c03b354376c0` |
+| Reviewed I2B-D-C3 | `ce3722c1535381e6ce8198cd75e4c849b5c34564` |
 
-I2B-C-R1 is frozen and not under review. C3 preserves the accepted seven-kind
-taxonomy, typed behavior graph, common eligible/blocked core, noncircular SCC
-authority, blocker normal form, terminal V4 projection, and atomic future
-cutover.
+I2B-C-R1 is frozen and not under review. C4 preserves every accepted C3 call,
+graph, SCC, direct-application, current-closure, core/firewall, source-census,
+and lifecycle rule.
 
 Production remains V4 through EffectAudit and stops at
 `UsageLinearityAuditUnavailable`.
 
-## C3 corrections
+## Remaining C3 contradiction closed by C4
 
-### 1. Executing code target and invocation subject are distinct
+C3 stored `Requirement | RuleUnavailable` outcomes in the common core while
+placing the rule and adapter registries only in an external evaluation profile.
+That was contradictory because producer absence is negative authority relative
+to a complete registry and matching semantics.
 
-Every direct occurrence retains one definition-owned code interface:
+C4 separates:
 
 ```text
-DirectCallCodeTargetAuthorityV1 {
-    target_owner,
-    target_definition_protocol_ref,
-    target_declaration_producer:
-        StableCallableProtocolDeclarationProducerIdentityV1::
-            GeneratedDefinitionProtocolDeclarationV1 { target_owner },
+derivation authority
+    = registries + matching semantics
+    -> lives in common core and every direct outcome
+
+eligibility policy
+    = blocker classification under a hard admissibility floor
+    -> lives outside common core and binds both final roots
+```
+
+## 1. Derivation profile and registry authority
+
+```text
+LOOM\0CALLABLE_TOPOLOGY_DERIVATION_PROFILE\0V1
+
+CallableTopologyDerivationProfileIdentityV1 {
+    direct_rule_registry_identity,
+    application_adapter_registry_identity,
 }
 ```
 
-This declaration producer lives in the declaration-creation namespace. It is
-not the `GeneratedCallableRuleV1::DirectDefinition` requirement producer. The
-types and canonical domains cannot cross-decode.
+Each strongly typed registry identity commits to:
 
-The invoked callable-value subject is separate:
+- registry schema and version;
+- matching/selection semantics version;
+- complete ordered producer census;
+- producer classes and supported request classes;
+- strict duplicate/ambiguity rejection;
+- complete canonical bytes and collision-checked fingerprint.
 
-```text
-StaticDefinitionApplication
-TailDefinitionApplication
-TailSelfRecurrence
-CurrentClosureValue
-```
+Two accepted producers for one V1 request without an explicitly frozen
+precedence rule is Error. Current V1 has no precedence rule and never chooses
+the canonical-first entry.
 
-The call-kind mapping is exact and exhaustive. `CurrentClosureValue` retains:
+The derivation profile is an exact semantic family in the common-core identity
+immediately before direct application/outcome families. Every direct outcome in
+one core binds this one profile. Mixed-profile outcome sets reject.
 
-- exact current-closure occurrence and recursive helper;
-- every compatible inherited Fix/recursive-Curry construction in canonical
-  order;
-- the matching construction-origin protocol ref and capture contract for every
-  inherited construction;
-- complete recursive-current requirement;
-- `CapturedEnvironment` under `RecursiveCurrentLifetimeV1`.
+Both profiles remain excluded from graph, SCC-record, SCC-authority, and
+condensation identities.
 
-Construction declarations remain distinct from the helper definition
-declaration even when semantic protocol content is equal. Helper equality
-cannot mint or select construction authority. Dropping one of several inherited
-origins or substituting only the helper declaration is Error. These subject
-facts remain outside graph/SCC identity.
-
-`TailCallToDefinition` to a distinct closure target requires exact environment-
-transfer subject authority. Current V1 supplies none, so it is Error for missing
-required environment authority; a definition protocol alone never authorizes
-the call.
-
-### 2. Direct application exists before rule selection
-
-C3 introduces a complete pre-rule record:
+## 2. Direct outcomes carry complete positive or negative authority
 
 ```text
-DirectCallApplicationAuthorityV1 {
-    call occurrence and kind,
-    code-target authority,
-    invocation-subject authority,
-    expected parameter profile and result mode,
-    actual argument relation,
-    exact or adapter-required application match,
-    complete bytes and identity,
+DirectCallDerivationEvidenceV1::ExactRule {
+    rule_request,
+    exact_rule_producer,
+    exact_rule_registry_membership,
+}
+
+CompleteProducerClassCensusV1 {
+    derivation_profile,
+    registry_kind: DirectRule | ApplicationAdapter,
+    exact_request,
+    requested_class,
+    complete_matching_producers,
+    matching_semantics_version,
 }
 ```
-
-and a total result:
 
 ```text
 DirectCallUsageOutcomeV1 =
     Requirement {
         application,
-        exact requirement/rule producer,
-        PreUlWellFormed | PostUlConformanceRequired | UnsupportedInV1,
+        derivation_profile,
+        derivation_evidence,
+        disposition,
     }
   | RuleUnavailable {
         application,
-        missing rule class,
-        required rule/adapter identity,
+        derivation_profile,
+        unavailable_stage,
+        exact_request,
+        complete_matching_producer_census,
     }
 ```
 
-Every direct edge owns exactly one application and one outcome. Requirement
-owns exactly one successful `DirectCallUsageRelationV1`. RuleUnavailable owns
-none and cannot fabricate one. Both remain in the common core.
+Independent validation of Requirement proves that the exact producer is
+present, matches the exact request, and is the unique accepted producer.
+Independent validation of RuleUnavailable reconstructs the complete bound
+registry or exact class-scoped census and proves the matching list is empty.
+Failed lookup alone is never absence authority.
 
-The blockers bind outcome identities:
+Changing registry authority requires reminting every affected outcome and the
+core. Pairing a stale outcome with a changed profile rejects.
+
+## 3. Adapter execution remains outside V1
+
+C4 adopts the narrower boundary requested by the second review:
 
 ```text
-DirectCallUsageRuleUnavailable
-    -> exact RuleUnavailable outcome
+valid Unit/Product adapter request
++ complete empty matching adapter census
+    -> RuleUnavailable
 
-UnsupportedDirectCallRequirement
-    -> exact Requirement(UnsupportedInV1) outcome
+profile claiming an accepted matching adapter producer
+    -> invalid C4/V1 derivation profile or reconstruction Error
+    -> never Requirement
 ```
 
-### 3. Actual/formal decision procedure is total
+An adapter-success path would need a separately frozen chain containing the
+adapter producer/membership, canonical adapted application, resulting direct-
+rule request, and exact direct-rule producer/membership. C4 defines none and
+claims none.
 
-Step 1 validates actual and formal profiles independently. Missing, foreign,
-malformed, non-dense, noncanonical, or internally contradictory authority is
-Error.
-
-Step 2 returns `ExactApplicationMatch` only for exact convention, arity,
-ordinals, semantic objects, and usage modes.
-
-Step 3 may construct a canonical adapter request only for total semantic
-correspondence under one of:
+RuleUnavailable→Requirement transition crucibles therefore use an exact-match
+direct-rule request:
 
 ```text
-UnitInsertion
-UnitElision
-ProductSpread
-ProductGather
+complete empty direct-rule census
+    -> RuleUnavailable
+
+exactly one accepted direct-rule producer
+    -> Requirement
 ```
 
-Step 4 returns RuleUnavailable when a complete adapter request has no producer.
-No adapter producer is implemented in I2B-D V1.
-
-Step 5 returns Error if no total correspondence exists.
-
-Consequences:
-
-- zero parameters versus one Unit parameter can form only Unit insertion/
-  elision with exact Unit correspondence;
-- one product-valued parameter versus several product-convention parameters can
-  form only dense exact Product spread/gather;
-- other arity mismatch is Error;
-- per-ordinal semantic-object mismatch is Error;
-- parameter-usage-mode mismatch is Error.
-
-Thus a well-formed unsupported adaptation is no longer conflated with
-contradictory application authority.
-
-### 4. Declaration and requirement producer namespaces stay separate
-
-Definition and construction protocol refs bind exact
-`StableCallableProtocolDeclarationProducerIdentityV1` variants. Direct usage
-rules bind exact `StableCallableRequirementProducerIdentity` values. A bare
-`DirectDefinition` tag cannot be accepted in both namespaces.
-
-For current-closure invocation, construction refs must prove generated-
-construction declaration origin. A generated-definition declaration cannot
-substitute even when semantic bytes agree.
-
-### 5. One evaluation profile binds both outcome roots
+## 4. Eligibility profile remains outside the core
 
 ```text
-LOOM\0CALLABLE_TOPOLOGY_EVALUATION_PROFILE\0V1
+LOOM\0CALLABLE_TOPOLOGY_ELIGIBILITY_PROFILE\0V1
 
-CallableTopologyEvaluationProfileIdentityV1 {
-    rule_registry_identity,
-    adapter_registry_identity,
+CallableTopologyEligibilityProfileIdentityV1 {
     eligibility_policy_version,
     blocker_classification_profile,
 }
 ```
 
 ```text
-Eligible identity = evaluation profile + exact core identity
-Blocked identity  = evaluation profile + exact same core + blockers
+ProspectiveCallableTopologyIdentityV5 =
+    eligibility profile
+    + exact derivation-bound common-core identity
+
+BlockedAssemblyIdentityV5 =
+    eligibility profile
+    + exact same derivation-bound common-core identity
+    + canonical blocker sequence
 ```
 
-Changing only the profile preserves the graph/core and changes either root.
-Blocker completeness is therefore explicitly profile-relative.
+The core retains RuleUnavailable, NoCommonProtocol, UnsupportedInV1, and open
+semantic facts. The eligibility profile classifies them into outcome-layer
+blockers. Blocker identities and memberships remain outside common-core bytes.
 
-### 6. Blockers are outside common-core bytes
-
-Core cross-relations stop at complete semantic facts:
+Every valid V1 eligibility profile preserves this floor:
 
 ```text
-OpenCallableDependencyV5
-    -> exact I2B-C open relation
+RuleUnavailable                            -> blocking
+NoCommonProtocol                           -> blocking
+UnsupportedInV1                            -> blocking
+OpenUnresolved without universal admission -> blocking
+PostUlConformanceRequired                  -> nonblocking passage to UsageLinearity
 ```
 
-Outcome classification derives blockers from:
+A profile weakening the floor is invalid authority and returns Error, never
+Eligible.
 
-```text
-evaluation profile + complete core fact
-```
+## 5. Correct identity consequences
 
-No blocker identity or blocker-membership index enters common-core bytes. This
-applies to closed-use, open-admission, construction, and direct-call blockers.
+| Change | Graph/SCC | Common core | Final identity |
+| --- | --- | --- | --- |
+| Direct-rule registry | unchanged | changed | changed |
+| Adapter registry | unchanged | changed | changed |
+| Matching/selection semantics | unchanged | changed | changed |
+| Exact selected producer | unchanged | changed | changed |
+| Derivation profile changed without reminted outcomes | unchanged | reject | no result |
+| Eligibility policy version | unchanged | unchanged | changed |
+| Blocker-classification profile | unchanged | unchanged | changed |
+| Blocker inserted into core | unchanged | reject | no result |
 
-### 7. Final SCC authority is a retained derivation
+Typed open semantic-protocol changes and the other C3 identity consequences are
+unchanged.
 
-`CallableSccAuthorityIdentityV5` is deterministically derived from:
+## 6. Preserved C3 authority
 
-```text
-LanguageCallGraphIdentityV5
-+ ordered pre-condensation CanonicalCallableSccRecordV5 identities
-+ CondensationAuthorityV5
-```
+C4 does not reopen:
 
-It is retained and independently validated but is not redundantly encoded as an
-additional assembly-core semantic family. The core already contains those
-three inputs. Tampering with the stored final identity rejects while the
-recomputed semantic core identity remains unchanged.
-
-### 8. Source-verification gate is explicit
-
-Private implementation review must execute a census covering:
-
-```text
-source/user function owner
-global-initializer owner
-generated nonclosure helper
-generated closure helper
-tail-self owner
-tail-call-to-other target
-current-closure helper
-```
-
-Each direct occurrence must have exactly one definition-owned code interface,
-selected by stable owner. Invocation-subject admissibility is proved separately.
-A declaration does not imply that a closure environment is available.
-
-## Preserved C2 authority
-
-C3 leaves unchanged:
-
-- seven call kinds and exact V4 projection;
-- call-scoped actual-expression/current-input coordinates;
-- exhaustive edge/cardinality and callback-path matrix;
-- typed open semantic protocol in graph identity;
-- provenance/usage/blocker exclusion from graph/SCC identity;
-- incompatible candidate retention in blocked graph authority;
-- one semantic assembly core shared by Eligible and Blocked;
-- pre-condensation SCC records and noncircular Kahn tie key;
-- exact semantic assembly-core payload order;
-- iterative bounded reconstruction and complete-byte collision closure;
-- terminal V4 correspondence;
+- the seven call kinds, edge cardinalities, or V4 projection;
+- code target versus callable-value invocation subject;
+- complete inherited CurrentClosure construction authority;
+- call-scoped actual/formal coordinates and exact/adapter/Error comparison;
+- declaration-producer versus requirement-producer namespaces;
+- behavior graph versus provenance/usage/eligibility separation;
+- retention of incompatible candidates in blocked graph authority;
+- one common semantic core for Eligible and Blocked;
+- blocker-free core cross-relations;
+- typed open-protocol graph identity;
+- pre-condensation SCC records and noncircular tie keys;
+- retained derived final SCC authority;
+- direct-interface source census and 16,384-SCC/512 KiB-stack gates;
+- complete-byte collision closure and terminal V4 comparison;
 - private/nonproduction boundary and future atomic V5/EffectAudit cutover.
 
-## Additional C3 crucibles
+## 7. C4 crucibles
 
-The 32 prior groups remain. C3 adds:
+The 42 prior groups remain. C4 adds:
 
-1. current-closure application retains both helper code interface and complete
-   construction-bound subject; helper-only substitution rejects;
-2. a helper inherited from two compatible recursive constructions retains both
-   origins; selecting/dropping one rejects while graph/SCC stays unchanged;
-3. rule-unavailable retains application plus unavailable outcome but no
-   successful relation;
-4. UnsupportedInV1 retains complete Requirement plus successful relation;
-5. tail call to a distinct captured closure cannot use definition protocol as
-   environment authority;
-6. exact match, valid unimplemented adapter, and contradictory profiles yield
-   Requirement, RuleUnavailable, and Error;
-7. declaration-producer and rule-producer identities cannot cross-decode;
-8. evaluation-profile mutation changes both eligible and blocked identities;
-9. blocker injection into a core relation rejects;
-10. at least 16,384 singleton SCCs execute iteratively on a 512 KiB stack,
-    including bounded late failure after pre-condensation records exist.
+1. exact application plus empty direct-rule census produces RuleUnavailable;
+   adding one exact accepted producer produces Requirement; graph/SCC equal,
+   core/final unequal;
+2. RuleUnavailable paired with a profile containing an accepted matching direct
+   producer rejects;
+3. Requirement paired with a profile omitting its producer rejects;
+4. two accepted producers without frozen precedence is Error;
+5. valid ProductSpread plus empty adapter census produces RuleUnavailable;
+   claiming a matching adapter producer is invalid under C4/V1 and cannot mint
+   Requirement;
+6. eligibility-only change preserves graph/SCC/core and changes final identity;
+7. an eligibility profile weakening the hard floor is invalid and never
+   produces Eligible;
+8. digest-equal/full-byte-different registry authority rejects;
+9. mixed derivation profiles inside one core reject;
+10. RuleUnavailable remains a derivation-bound core fact while its blocker is
+    eligibility-derived; injecting the blocker into core rejects.
 
-## Adversarial questions
+## 8. Adversarial questions
 
 Reviewers should attempt to show:
 
-1. a current-closure construction can still be replaced by its helper
-   definition declaration;
-2. one inherited recursive origin can be lost without rejection;
-3. a rule-unavailable edge can lack an outcome or fabricate a relation;
-4. one valid profile mismatch can classify as either blocker or Error;
-5. declaration and requirement producer bytes can alias;
-6. changing evaluation profile can preserve a final outcome identity;
-7. any blocker identity can enter core bytes through a cross-relation;
-8. final SCC identity can be encoded twice or become circular;
-9. a closure target can be invoked merely because it owns a definition
-   protocol;
-10. the deep SCC fixture requires recursive traversal/unwinding.
+1. any direct outcome can be interpreted without its exact derivation profile;
+2. negative RuleUnavailable authority can rely on a failed lookup rather than a
+   complete census;
+3. registry ambiguity can resolve by ordering;
+4. adapter producer presence can mint Requirement without an adapted-
+   application/direct-rule chain;
+5. registry change can preserve stale outcomes or core identity;
+6. eligibility-policy change can mutate common-core semantic facts;
+7. an eligibility profile can launder incomplete authority into Eligible;
+8. blocker identity can reenter core bytes;
+9. either profile can alter graph/SCC identity;
+10. registry identity collision can avoid complete-byte comparison.
 
 ## Changed files
 
@@ -313,7 +281,7 @@ No Rust, tests, snapshots, or production pipeline files may change.
 
 ```text
 GO
-    -> freeze I2B-D-C3
+    -> freeze I2B-D-C4
     -> authorize private I2B-D implementation only
 
 GO WITH BOUNDED CORRECTIONS
@@ -328,7 +296,7 @@ NO-GO
 Current state:
 
 ```text
-I2B-D-C3 documentation:            READY FOR NARROW REVIEW
+I2B-D-C4 documentation:            READY FOR NARROW REVIEW
 I2B-D Rust:                        WAIT
 CallableTopology V5 publication:  NO
 EffectAudit migration:            NO
