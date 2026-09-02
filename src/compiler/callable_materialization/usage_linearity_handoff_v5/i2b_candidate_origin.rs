@@ -26,6 +26,7 @@ pub(super) enum I2bOriginError {
     CandidateFlowProtocolMismatch,
     OrdinaryCandidateFlowProtocolMismatch,
     OrdinaryProtocolReferenceMismatch,
+    AmbiguousOrdinaryProtocolDeclaration,
     MissingConstructionOrigin,
     MissingRecursiveCurrentOrigin,
     MissingOrdinaryCallSite,
@@ -572,11 +573,31 @@ pub(super) struct PrivateCandidateOriginReplayV1 {
     pub(super) readiness: I2bOriginReadiness,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OrdinaryProtocolUseDeclarationV1 {
+    /// A closed invocation has candidate-origin declarations, but no exact
+    /// use-site declaration may be selected until the later meet slice.
+    PendingClosedMeetDeclaration,
+    /// An open invocation has neither closed candidate provenance nor
+    /// authority to manufacture a declaration before admission.
+    OpenAdmissionRequired,
+}
+
+impl OrdinaryProtocolUseDeclarationV1 {
+    fn tag(self) -> u8 {
+        match self {
+            Self::PendingClosedMeetDeclaration => 1,
+            Self::OpenAdmissionRequired => 2,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct OriginAwareOrdinaryInvocationV1 {
     pub(super) owner_definition: DefId,
     pub(super) structural_occurrence: Box<[u16]>,
-    pub(super) protocol_declarations: Box<[StableCallableProtocolDeclarationIdentity]>,
+    pub(super) protocol_use_declaration: OrdinaryProtocolUseDeclarationV1,
+    pub(super) candidate_origin_declarations: Box<[StableCallableProtocolDeclarationIdentity]>,
     pub(super) semantic_protocol: CallableSemanticProtocolIdentity,
     pub(super) candidates: OriginAwareCandidateKnowledgeV1,
     pub(super) identity: StableOrdinaryOriginInvocationIdentityV1,
@@ -1382,6 +1403,16 @@ fn declarations_for_candidates(
     Ok(declarations.into_boxed_slice())
 }
 
+#[cfg(test)]
+pub(super) fn unique_candidate_origin_declaration_for_semantic_for_test(
+    invocation: &OriginAwareOrdinaryInvocationV1,
+) -> Result<&StableCallableProtocolDeclarationIdentity, I2bOriginError> {
+    let [declaration] = invocation.candidate_origin_declarations.as_ref() else {
+        return Err(I2bOriginError::AmbiguousOrdinaryProtocolDeclaration);
+    };
+    Ok(declaration)
+}
+
 fn finalize_ordinary_invocation(
     raw: RawOrdinaryOriginInvocation,
     shadow: &ShadowCallableUsageAuthorityV1,
@@ -1495,14 +1526,23 @@ fn finalize_ordinary_invocation(
             }
         }
     };
-    let protocol_declarations =
+    let protocol_use_declaration = match &candidates {
+        OriginAwareCandidateKnowledgeV1::Closed { .. } => {
+            OrdinaryProtocolUseDeclarationV1::PendingClosedMeetDeclaration
+        }
+        OriginAwareCandidateKnowledgeV1::Open => {
+            OrdinaryProtocolUseDeclarationV1::OpenAdmissionRequired
+        }
+    };
+    let candidate_origin_declarations =
         declarations_for_candidates(shadow, raw.callable_protocol, &candidates)?;
 
     let mut payload = Vec::new();
     write_bytes(&mut payload, owner.canonical_bytes())?;
     write_path(&mut payload, &raw.structural_occurrence)?;
-    write_len(&mut payload, protocol_declarations.len())?;
-    for declaration in protocol_declarations.iter() {
+    payload.push(protocol_use_declaration.tag());
+    write_len(&mut payload, candidate_origin_declarations.len())?;
+    for declaration in candidate_origin_declarations.iter() {
         write_bytes(&mut payload, declaration.canonical_bytes())?;
     }
     write_bytes(&mut payload, semantic.canonical_bytes())?;
@@ -1522,7 +1562,8 @@ fn finalize_ordinary_invocation(
     Ok(OriginAwareOrdinaryInvocationV1 {
         owner_definition: raw.owner_definition,
         structural_occurrence: raw.structural_occurrence,
-        protocol_declarations,
+        protocol_use_declaration,
+        candidate_origin_declarations,
         semantic_protocol: semantic,
         candidates,
         identity,
@@ -1691,15 +1732,11 @@ fn compare_ordinary_v4_projection(
             (Some(v4), OriginAwareCandidateKnowledgeV1::Closed { arms })
                 if v4.len() == arms.len() =>
             {
-                let v4_set = v4.iter().copied().collect::<BTreeSet<_>>();
-                let v5_set = arms
-                    .iter()
-                    .map(|arm| arm.definition)
-                    .collect::<BTreeSet<_>>();
-                if v4_set.len() != v4.len() || v4_set != v5_set {
-                    return Err(I2bOriginError::V4ProjectionMismatch);
-                }
-                let mut previous = None::<&[u8]>;
+                // The legacy and V5 sequences are independently canonical.
+                // Bridge by exact DefId -> sealed I2A owner authority; never
+                // compare ordinals across the two identity domains.
+                let mut v5_by_definition = BTreeMap::new();
+                let mut previous_v5_owner = None::<&[u8]>;
                 for (position, arm) in arms.iter().enumerate() {
                     let ordinal = u32::try_from(position)
                         .map_err(|_| I2bOriginError::CanonicalLengthOverflow)?;
@@ -1709,17 +1746,43 @@ fn compare_ordinary_v4_projection(
                         .ok_or(I2bOriginError::V4ProjectionMismatch)?;
                     if arm.ordinal != ordinal
                         || owner.canonical_bytes() != arm.candidate.canonical_bytes()
-                        || previous.is_some_and(|value| value >= arm.candidate.canonical_bytes())
+                        || previous_v5_owner
+                            .is_some_and(|value| value >= arm.candidate.canonical_bytes())
+                        || v5_by_definition.insert(arm.definition, position).is_some()
                     {
                         return Err(I2bOriginError::V4ProjectionMismatch);
                     }
-                    previous = Some(arm.candidate.canonical_bytes());
+                    previous_v5_owner = Some(arm.candidate.canonical_bytes());
+                }
+                let mut previous_v4_identity = None::<&[u8]>;
+                let mut seen_v4_definitions = BTreeSet::new();
+                for definition in v4.iter().copied() {
+                    let v4_identity = topology
+                        .canonical_definition_identity(definition)
+                        .ok_or(I2bOriginError::V4ProjectionMismatch)?
+                        .canonical_bytes();
+                    if previous_v4_identity.is_some_and(|previous| previous >= v4_identity)
+                        || !seen_v4_definitions.insert(definition)
+                        || !v5_by_definition.contains_key(&definition)
+                    {
+                        return Err(I2bOriginError::V4ProjectionMismatch);
+                    }
+                    previous_v4_identity = Some(v4_identity);
                 }
             }
             _ => return Err(I2bOriginError::V4ProjectionMismatch),
         }
-        if declarations_for_candidates(shadow, *protocol, &invocation.candidates)?
-            != invocation.protocol_declarations
+        let expected_use_declaration = match invocation.candidates {
+            OriginAwareCandidateKnowledgeV1::Closed { .. } => {
+                OrdinaryProtocolUseDeclarationV1::PendingClosedMeetDeclaration
+            }
+            OriginAwareCandidateKnowledgeV1::Open => {
+                OrdinaryProtocolUseDeclarationV1::OpenAdmissionRequired
+            }
+        };
+        if invocation.protocol_use_declaration != expected_use_declaration
+            || declarations_for_candidates(shadow, *protocol, &invocation.candidates)?
+                != invocation.candidate_origin_declarations
         {
             return Err(I2bOriginError::V4ProjectionMismatch);
         }
@@ -1902,7 +1965,7 @@ pub(super) fn independently_reconstruct_origin_replay(
     Ok(())
 }
 
-fn derive_ordinary_origin_replay_with_order(
+fn derive_native_ordinary_origin_replay_with_order(
     module: &MonoCatModule,
     shadow: &ShadowCallableUsageAuthorityV1,
     limits: I2bOriginLimits,
@@ -1938,11 +2001,27 @@ fn derive_ordinary_origin_replay_with_order(
     let payload = canonical_ordinary_replay_payload(&invocations)?;
     budget.canonical_bytes(StableOrdinaryOriginReplayIdentityV1::DOMAIN.len() + payload.len())?;
     let root = StableOrdinaryOriginReplayIdentityV1::mint(&mut identity_session, payload)?;
-    let replay = PrivateOrdinaryOriginReplayV1 {
+    Ok(PrivateOrdinaryOriginReplayV1 {
         invocations: invocations.into_boxed_slice(),
         root,
         readiness: budget.counters,
-    };
+    })
+}
+
+fn derive_ordinary_origin_replay_with_order(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    limits: I2bOriginLimits,
+    order: TraversalOrder,
+) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
+    // Seal the complete ordinary V5 replay before consulting legacy V4.
+    // Candidate declarations remain plural provenance evidence and cannot be
+    // promoted to the singular use-site declaration by this adapter.
+    let replay = derive_native_ordinary_origin_replay_with_order(module, shadow, limits, order)?;
+    let topology = module
+        .callable_topology
+        .as_ref()
+        .ok_or(I2bOriginError::MissingTopology)?;
     compare_ordinary_v4_projection(topology, shadow, &replay.invocations)?;
     Ok(replay)
 }
@@ -1956,6 +2035,35 @@ pub(super) fn derive_ordinary_origin_replay(
         shadow,
         I2bOriginLimits::default(),
         TraversalOrder::Forward,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn derive_native_ordinary_origin_replay_for_test(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
+    derive_native_ordinary_origin_replay_with_order(
+        module,
+        shadow,
+        I2bOriginLimits::default(),
+        TraversalOrder::Forward,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn compare_ordinary_v4_projection_for_test(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    replay: &PrivateOrdinaryOriginReplayV1,
+) -> Result<(), I2bOriginError> {
+    compare_ordinary_v4_projection(
+        module
+            .callable_topology
+            .as_ref()
+            .ok_or(I2bOriginError::MissingTopology)?,
+        shadow,
+        &replay.invocations,
     )
 }
 
@@ -2003,7 +2111,7 @@ pub(super) fn independently_reconstruct_ordinary_origin_replay(
     stored.root.validate()?;
     for invocation in &stored.invocations {
         invocation.identity.validate()?;
-        for declaration in invocation.protocol_declarations.iter() {
+        for declaration in invocation.candidate_origin_declarations.iter() {
             declaration.validate()?;
         }
         invocation.semantic_protocol.validate()?;

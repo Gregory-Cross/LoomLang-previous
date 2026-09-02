@@ -429,6 +429,48 @@ impl CallableTopology {
     }
 
     #[cfg(test)]
+    pub(crate) fn set_first_indirect_candidates_for_test(
+        &mut self,
+        candidates: Box<[DefId]>,
+    ) -> bool {
+        let Some(call) = self
+            .call_sites
+            .values_mut()
+            .find(|call| matches!(call.edge, CallableEdge::Indirect { .. }))
+        else {
+            return false;
+        };
+        let CallableEdge::Indirect {
+            closed_candidates, ..
+        } = &mut call.edge
+        else {
+            return false;
+        };
+        *closed_candidates = Some(candidates);
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reverse_first_indirect_candidates_for_test(&mut self) -> bool {
+        let Some(call) = self
+            .call_sites
+            .values_mut()
+            .find(|call| matches!(call.edge, CallableEdge::Indirect { .. }))
+        else {
+            return false;
+        };
+        let CallableEdge::Indirect {
+            closed_candidates: Some(candidates),
+            ..
+        } = &mut call.edge
+        else {
+            return false;
+        };
+        candidates.reverse();
+        true
+    }
+
+    #[cfg(test)]
     pub(crate) fn flip_first_scc_completeness_for_test(&mut self) -> bool {
         let Some((_, scc)) = self.recursion_sccs.iter_mut().next() else {
             return false;

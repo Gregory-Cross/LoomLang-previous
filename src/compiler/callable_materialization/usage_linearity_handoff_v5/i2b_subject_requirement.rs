@@ -28,7 +28,7 @@ pub(super) enum I2bSubjectError {
     DuplicateSubjectRequirement,
     DuplicateOriginBinding,
     DuplicateProjection,
-    UnsupportedInV1,
+    ContradictoryAuthority,
     ReconstructionMismatch,
     RequirementReconstructionMismatch,
     BindingReconstructionMismatch,
@@ -427,6 +427,27 @@ fn escape_tag(value: CallableEscapePolicy) -> u8 {
     }
 }
 
+fn classify_disposition(
+    invocation: InvocationMultiplicity,
+    environment: EnvironmentConsumption,
+) -> PreUlRequirementDispositionV1 {
+    if invocation == InvocationMultiplicity::Multiple
+        && environment == EnvironmentConsumption::Consumed
+    {
+        PreUlRequirementDispositionV1::UnsupportedInV1
+    } else {
+        PreUlRequirementDispositionV1::PreUlWellFormed
+    }
+}
+
+#[cfg(test)]
+pub(super) fn classify_disposition_for_test(
+    invocation: InvocationMultiplicity,
+    environment: EnvironmentConsumption,
+) -> PreUlRequirementDispositionV1 {
+    classify_disposition(invocation, environment)
+}
+
 fn encode_optional_identity<T>(
     bytes: &mut Vec<u8>,
     value: Option<&T>,
@@ -469,12 +490,10 @@ fn mint_requirement(
     }) || capture_contract.is_some_and(|contract| {
         capture_lifetime == CaptureLifetimeClass::Static
             && contract.lifetime != SemanticCaptureLifetimeV1::Static
-    }) || (invocation == InvocationMultiplicity::Multiple
-        && environment == EnvironmentConsumption::Consumed)
-    {
-        return Err(I2bSubjectError::UnsupportedInV1);
+    }) {
+        return Err(I2bSubjectError::ContradictoryAuthority);
     }
-    let disposition = PreUlRequirementDispositionV1::PreUlWellFormed;
+    let disposition = classify_disposition(invocation, environment);
     let producer = producer_identity(session, rule)?;
     let mut payload = Vec::new();
     write_bytes(&mut payload, subject.identity().canonical_bytes())?;

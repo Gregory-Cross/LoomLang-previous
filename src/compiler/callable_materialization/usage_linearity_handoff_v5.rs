@@ -3359,6 +3359,261 @@ mod tests {
         (module, owner, helper)
     }
 
+    fn ordinary_declaration_multiplicity_fixture(
+        protocol_noise: usize,
+    ) -> (MonoCatModule, DefId, [DefId; 2], CallableEntrySignatureId) {
+        let mut graph = MonoCatGraph::new();
+        let a_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let z_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let curry_a = graph.add_node(
+            MonoCatNode::CatConstant("a-ordinary-candidate".into()),
+            SourceAnchor::Synthetic,
+        );
+        let curry_z = graph.add_node(
+            MonoCatNode::CatConstant("z-ordinary-candidate".into()),
+            SourceAnchor::Synthetic,
+        );
+        let condition = graph.add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
+        // The test supplies source ordinals that deliberately reverse the V5
+        // owner order relative to this V4 definition-identity order.
+        let closure = graph.add_node(
+            MonoCatNode::CatSelect {
+                cond: condition,
+                then_branch: curry_a,
+                else_branch: curry_z,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let eval = graph.add_node(
+            MonoCatNode::CatEval {
+                closure,
+                arguments: smallvec![argument],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let a = add_definition(
+            &mut module,
+            "a-ordinary-candidate",
+            DefinitionKind::Function,
+            1,
+            a_root,
+        );
+        let z = add_definition(
+            &mut module,
+            "z-ordinary-candidate",
+            DefinitionKind::Function,
+            1,
+            z_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "ordinary-declaration-owner",
+            DefinitionKind::Function,
+            1,
+            eval,
+        );
+        assert_eq!([a, z], [DefId::new(0), DefId::new(1)]);
+
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        for _ in 0..protocol_noise {
+            module.callable_signatures.declare(CallableEntrySignature {
+                domain: i64_object,
+                codomain: i64_object,
+                parameter_ownership: OwnershipConvention::Consumed,
+                result_ownership: OwnershipConvention::Produced,
+                effects: module.callable_signatures.pure_effects,
+            });
+        }
+        let shared_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(shared_protocol));
+        let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        for helper in [a, z] {
+            module.callable_signatures.by_definition[helper] = Some(shared_protocol);
+            module.callable_signatures.outputs_by_definition[helper] = Some(i64_object);
+        }
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(i64_object);
+        for curry in [curry_a, curry_z] {
+            module.node_semantic_signatures[curry] = Some(SemanticMorphismSignature {
+                source: i64_object,
+                target: callable_object,
+            });
+        }
+        module.static_definition_targets[curry_a] = Some(a);
+        module.static_definition_targets[curry_z] = Some(z);
+        module.node_semantic_signatures[closure] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: callable_object,
+        });
+        module.node_semantic_signatures[eval] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: i64_object,
+        });
+        publish_v4(&mut module);
+        let mut v4_candidates = vec![a, z];
+        v4_candidates.sort_by(|left, right| {
+            module
+                .callable_topology
+                .as_ref()
+                .unwrap()
+                .canonical_definition_identity(*left)
+                .unwrap()
+                .canonical_bytes()
+                .cmp(
+                    module
+                        .callable_topology
+                        .as_ref()
+                        .unwrap()
+                        .canonical_definition_identity(*right)
+                        .unwrap()
+                        .canonical_bytes(),
+                )
+        });
+        assert!(
+            module
+                .callable_topology
+                .as_mut()
+                .unwrap()
+                .set_first_indirect_candidates_for_test(v4_candidates.into_boxed_slice())
+        );
+        (module, owner, [a, z], shared_protocol)
+    }
+
+    fn ordinary_shared_candidate_declaration_fixture(
+        protocol_noise: usize,
+    ) -> (MonoCatModule, DefId, DefId, CallableEntrySignatureId) {
+        let mut graph = MonoCatGraph::new();
+        let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let curry_left = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let curry_right = graph.add_node(
+            MonoCatNode::CatCurry {
+                func: DefId::new(0),
+                captures: smallvec![],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let condition = graph.add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
+        let closure = graph.add_node(
+            MonoCatNode::CatSelect {
+                cond: condition,
+                then_branch: curry_left,
+                else_branch: curry_right,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let eval = graph.add_node(
+            MonoCatNode::CatEval {
+                closure,
+                arguments: smallvec![argument],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "ordinary-shared.helper",
+            DefinitionKind::Closure,
+            1,
+            helper_root,
+        );
+        let owner = add_definition(
+            &mut module,
+            "ordinary-shared.owner",
+            DefinitionKind::Function,
+            1,
+            eval,
+        );
+        assert_eq!(helper, DefId::new(0));
+
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let environment = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![i64_object]));
+        let helper_domain = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![environment, i64_object]));
+        for _ in 0..protocol_noise {
+            module.callable_signatures.declare(CallableEntrySignature {
+                domain: i64_object,
+                codomain: i64_object,
+                parameter_ownership: OwnershipConvention::Consumed,
+                result_ownership: OwnershipConvention::Produced,
+                effects: module.callable_signatures.pure_effects,
+            });
+        }
+        let shared_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: helper_domain,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(shared_protocol));
+        let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[helper] = Some(shared_protocol);
+        module.callable_signatures.outputs_by_definition[helper] = Some(i64_object);
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(i64_object);
+        for curry in [curry_left, curry_right] {
+            module.node_semantic_signatures[curry] = Some(SemanticMorphismSignature {
+                source: i64_object,
+                target: callable_object,
+            });
+        }
+        module.node_semantic_signatures[closure] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: callable_object,
+        });
+        module.node_semantic_signatures[eval] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: i64_object,
+        });
+        publish_v4(&mut module);
+        assert!(
+            module
+                .callable_topology
+                .as_mut()
+                .unwrap()
+                .set_first_indirect_candidates_for_test(Box::new([helper]))
+        );
+        (module, owner, helper, shared_protocol)
+    }
+
     fn shared_ordinary_indirect_origin_fixture() -> (MonoCatModule, DefId, DefId) {
         let (mut module, owner, helper) = ordinary_indirect_origin_fixture(0);
         let eval = module.definitions[owner].root;
@@ -4333,7 +4588,11 @@ mod tests {
             invocation.candidates,
             i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Open
         ));
-        assert!(invocation.protocol_declarations.is_empty());
+        assert_eq!(
+            invocation.protocol_use_declaration,
+            i2b_candidate_origin::OrdinaryProtocolUseDeclarationV1::OpenAdmissionRequired
+        );
+        assert!(invocation.candidate_origin_declarations.is_empty());
         assert!(requirements.origin_bindings.is_empty());
     }
 
@@ -4378,6 +4637,295 @@ mod tests {
         assert_eq!(bound.len(), 2);
         assert_ne!(bound[0].origin, bound[1].origin);
         assert_ne!(bound[0].requirement, bound[1].requirement);
+    }
+
+    #[test]
+    fn i2b_b_ordinary_declaration_roles_and_v4_v5_orders_are_independent() {
+        let (module, owner, _, local_protocol) = ordinary_shared_candidate_declaration_fixture(0);
+        let source_authority = sources(&module, &[(owner, 1)]);
+        let shadow = derive_shadow(&module, &source_authority).unwrap();
+        let ordinary =
+            i2b_candidate_origin::derive_ordinary_origin_replay(&module, &shadow).unwrap();
+        let traversal = i2b_candidate_origin::derive_origin_replay(&module, &shadow).unwrap();
+        let requirements = i2b_subject_requirement::derive_subject_requirements(
+            &module, &shadow, &traversal, &ordinary,
+        )
+        .unwrap();
+
+        let [invocation] = ordinary.invocations.as_ref() else {
+            panic!("expected one ordinary invocation")
+        };
+        assert_eq!(
+            invocation.protocol_use_declaration,
+            i2b_candidate_origin::OrdinaryProtocolUseDeclarationV1::PendingClosedMeetDeclaration
+        );
+        assert_eq!(invocation.candidate_origin_declarations.len(), 2);
+        assert_ne!(
+            invocation.candidate_origin_declarations[0].canonical_bytes(),
+            invocation.candidate_origin_declarations[1].canonical_bytes()
+        );
+        let mut ordinary_invocation_key = vec![2];
+        write_bytes(
+            &mut ordinary_invocation_key,
+            invocation.identity.canonical_bytes(),
+        )
+        .unwrap();
+        let bound_requirement_bytes = requirements
+            .origin_bindings
+            .iter()
+            .filter(|binding| binding.invocation.as_ref() == ordinary_invocation_key.as_slice())
+            .map(|binding| binding.requirement.canonical_bytes().to_vec())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(bound_requirement_bytes.len(), 2);
+        let candidate_requirements = requirements
+            .requirements
+            .iter()
+            .filter(|requirement| {
+                bound_requirement_bytes.contains(requirement.identity.canonical_bytes())
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(candidate_requirements.len(), 2);
+        let mut requirement_declarations = candidate_requirements
+            .iter()
+            .map(|requirement| requirement.protocol_declaration.canonical_bytes().to_vec())
+            .collect::<Vec<_>>();
+        requirement_declarations.sort();
+        assert_eq!(
+            requirement_declarations,
+            invocation
+                .candidate_origin_declarations
+                .iter()
+                .map(|declaration| declaration.canonical_bytes().to_vec())
+                .collect::<Vec<_>>()
+        );
+        let [left, right] = candidate_requirements.as_slice() else {
+            panic!("expected two subject requirements")
+        };
+        assert_eq!(left.rule, right.rule);
+        assert_eq!(left.producer, right.producer);
+        assert_eq!(left.semantic_protocol, right.semantic_protocol);
+        assert_eq!(left.invocation, right.invocation);
+        assert_eq!(left.environment, right.environment);
+        assert_eq!(left.capability, right.capability);
+        assert_eq!(left.capture_lifetime, right.capture_lifetime);
+        assert_eq!(left.escape, right.escape);
+        assert_eq!(left.parameter_profile, right.parameter_profile);
+        assert_eq!(left.result_mode, right.result_mode);
+        assert_eq!(left.disposition, right.disposition);
+        assert_ne!(left.subject.identity(), right.subject.identity());
+        assert_ne!(left.protocol_declaration, right.protocol_declaration);
+        assert_eq!(
+            i2b_candidate_origin::unique_candidate_origin_declaration_for_semantic_for_test(
+                invocation,
+            ),
+            Err(i2b_candidate_origin::I2bOriginError::AmbiguousOrdinaryProtocolDeclaration)
+        );
+
+        let (order_module, order_owner, [a, z], order_local_protocol) =
+            ordinary_declaration_multiplicity_fixture(0);
+        let order_shadow = derive_shadow(
+            &order_module,
+            &sources(&order_module, &[(a, 2), (z, 1), (order_owner, 3)]),
+        )
+        .unwrap();
+        let order_ordinary =
+            i2b_candidate_origin::derive_ordinary_origin_replay(&order_module, &order_shadow)
+                .unwrap();
+        let order_traversal =
+            i2b_candidate_origin::derive_origin_replay(&order_module, &order_shadow).unwrap();
+        let [order_invocation] = order_ordinary.invocations.as_ref() else {
+            panic!("expected one ordered ordinary invocation")
+        };
+        let call = order_module
+            .callable_topology
+            .as_ref()
+            .unwrap()
+            .call_sites()
+            .values()
+            .find(|call| matches!(call.edge, CallableEdge::Indirect { .. }))
+            .unwrap();
+        let CallableEdge::Indirect {
+            protocol,
+            closed_candidates: Some(v4_candidates),
+        } = &call.edge
+        else {
+            panic!("expected a closed ordinary V4 call")
+        };
+        assert_eq!(*protocol, order_local_protocol);
+        let i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Closed { arms } =
+            &order_invocation.candidates
+        else {
+            panic!("expected closed V5 candidate knowledge")
+        };
+        let v4_order = v4_candidates.to_vec();
+        let v5_order = arms.iter().map(|arm| arm.definition).collect::<Vec<_>>();
+        assert_eq!(
+            v4_order.iter().copied().collect::<BTreeSet<_>>(),
+            [a, z].into()
+        );
+        assert_eq!(
+            v5_order.iter().copied().collect::<BTreeSet<_>>(),
+            [a, z].into()
+        );
+        assert_eq!(v4_order, v5_order.iter().rev().copied().collect::<Vec<_>>());
+
+        let native_before = i2b_candidate_origin::derive_native_ordinary_origin_replay_for_test(
+            &order_module,
+            &order_shadow,
+        )
+        .unwrap();
+        let native_requirements_before = i2b_subject_requirement::derive_subject_requirements(
+            &order_module,
+            &order_shadow,
+            &order_traversal,
+            &native_before,
+        )
+        .unwrap();
+        let mut reordered_v4 = order_module.clone();
+        assert!(
+            reordered_v4
+                .callable_topology
+                .as_mut()
+                .unwrap()
+                .reverse_first_indirect_candidates_for_test()
+        );
+        let native_after = i2b_candidate_origin::derive_native_ordinary_origin_replay_for_test(
+            &reordered_v4,
+            &order_shadow,
+        )
+        .unwrap();
+        let native_requirements_after = i2b_subject_requirement::derive_subject_requirements(
+            &reordered_v4,
+            &order_shadow,
+            &order_traversal,
+            &native_after,
+        )
+        .unwrap();
+        assert_eq!(native_before.invocations, native_after.invocations);
+        assert_eq!(native_before.root, native_after.root);
+        assert_eq!(
+            native_requirements_before.requirements,
+            native_requirements_after.requirements
+        );
+        assert_eq!(
+            native_requirements_before.root,
+            native_requirements_after.root
+        );
+        assert_eq!(
+            i2b_candidate_origin::compare_ordinary_v4_projection_for_test(
+                &reordered_v4,
+                &order_shadow,
+                &native_after,
+            ),
+            Err(i2b_candidate_origin::I2bOriginError::V4ProjectionMismatch)
+        );
+
+        let mut duplicate_declaration = ordinary.clone();
+        let first = duplicate_declaration.invocations[0].candidate_origin_declarations[0].clone();
+        duplicate_declaration.invocations[0].candidate_origin_declarations[1] = first;
+        assert!(
+            i2b_candidate_origin::independently_reconstruct_ordinary_origin_replay(
+                &module,
+                &shadow,
+                &duplicate_declaration,
+            )
+            .is_err()
+        );
+        let mut missing_declaration = ordinary.clone();
+        missing_declaration.invocations[0].candidate_origin_declarations =
+            Box::new([missing_declaration.invocations[0].candidate_origin_declarations[0].clone()]);
+        assert!(
+            i2b_candidate_origin::independently_reconstruct_ordinary_origin_replay(
+                &module,
+                &shadow,
+                &missing_declaration,
+            )
+            .is_err()
+        );
+        let mut crossed_requirements = requirements.clone();
+        let candidate_indexes = crossed_requirements
+            .requirements
+            .iter()
+            .enumerate()
+            .filter_map(|(index, requirement)| {
+                bound_requirement_bytes
+                    .contains(requirement.identity.canonical_bytes())
+                    .then_some(index)
+            })
+            .collect::<Vec<_>>();
+        let [left_index, right_index] = candidate_indexes.as_slice() else {
+            panic!("expected two candidate requirement indexes")
+        };
+        let first = crossed_requirements.requirements[*left_index]
+            .protocol_declaration
+            .clone();
+        crossed_requirements.requirements[*left_index].protocol_declaration = crossed_requirements
+            .requirements[*right_index]
+            .protocol_declaration
+            .clone();
+        crossed_requirements.requirements[*right_index].protocol_declaration = first;
+        assert!(
+            i2b_subject_requirement::independently_reconstruct_subject_requirements(
+                &module,
+                &shadow,
+                &traversal,
+                &ordinary,
+                &crossed_requirements,
+            )
+            .is_err()
+        );
+        let mut wrong_v5_order = order_ordinary.clone();
+        let i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Closed { arms } =
+            &mut wrong_v5_order.invocations[0].candidates
+        else {
+            unreachable!()
+        };
+        arms.reverse();
+        assert!(
+            i2b_candidate_origin::independently_reconstruct_ordinary_origin_replay(
+                &order_module,
+                &order_shadow,
+                &wrong_v5_order,
+            )
+            .is_err()
+        );
+
+        let (renumbered, renumbered_owner, _, renumbered_protocol) =
+            ordinary_shared_candidate_declaration_fixture(3);
+        assert_ne!(local_protocol, renumbered_protocol);
+        let renumbered_shadow =
+            derive_shadow(&renumbered, &sources(&renumbered, &[(renumbered_owner, 1)])).unwrap();
+        let renumbered_traversal =
+            i2b_candidate_origin::derive_origin_replay(&renumbered, &renumbered_shadow).unwrap();
+        let renumbered_ordinary =
+            i2b_candidate_origin::derive_ordinary_origin_replay(&renumbered, &renumbered_shadow)
+                .unwrap();
+        let renumbered_requirements = i2b_subject_requirement::derive_subject_requirements(
+            &renumbered,
+            &renumbered_shadow,
+            &renumbered_traversal,
+            &renumbered_ordinary,
+        )
+        .unwrap();
+        assert_eq!(ordinary.invocations, renumbered_ordinary.invocations);
+        assert_eq!(ordinary.root, renumbered_ordinary.root);
+        assert_eq!(
+            requirements.requirements,
+            renumbered_requirements.requirements
+        );
+        assert_eq!(requirements.root, renumbered_requirements.root);
+
+        assert_eq!(
+            i2b_subject_requirement::classify_disposition_for_test(
+                InvocationMultiplicity::Multiple,
+                EnvironmentConsumption::Consumed,
+            ),
+            i2b_subject_requirement::PreUlRequirementDispositionV1::UnsupportedInV1
+        );
+        assert!(requirements.requirements.iter().all(|requirement| {
+            requirement.rule != GeneratedCallableRuleV1::TraversalProtocolProjection
+        }));
+        assert!(requirements.projections.is_empty());
     }
 
     #[test]
