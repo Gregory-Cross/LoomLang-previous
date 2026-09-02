@@ -15,6 +15,22 @@ use super::i2b_subject_requirement::{
 use super::*;
 use crate::pcg::primitive::PrimitiveId;
 
+mod i2b_prospective_topology;
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn validate_private_prospective_topology_non_authority(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    subjects: &PrivateSubjectRequirementDerivationV1,
+    meets: &PrivateCandidateProtocolMeetDerivationV1,
+) -> Result<(), String> {
+    i2b_prospective_topology::validate_private_prospective_topology_non_authority(
+        module, shadow, traversal, ordinary, subjects, meets,
+    )
+}
+
 const MAX_USE_SITES: usize = 262_144;
 const MAX_DECLARATION_PRODUCERS: usize = 262_144;
 const MAX_CLOSED_DECLARATIONS: usize = 262_144;

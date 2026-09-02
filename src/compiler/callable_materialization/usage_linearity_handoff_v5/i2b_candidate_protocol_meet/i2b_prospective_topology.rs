@@ -1,0 +1,6142 @@
+//! Private UL-CM-I2B-D prospective CallableTopology V5 assembly.
+//!
+//! This module is a child of the private I2B-C meet implementation so it can
+//! consume the complete sealed C records without widening their visibility.
+//! It runs only as a private shadow validator and publishes no
+//! `CallableTopology` value or successor production typestate.
+
+use super::*;
+use crate::pcg::callable_signature::SemanticMorphismSignature;
+use crate::pcg::ids::{DefId, MonoCatId};
+use crate::pcg::module::DefinitionKind;
+use crate::pcg::mono_cat_node::MonoCatNode;
+use std::collections::{BTreeMap, BTreeSet};
+
+const MAX_D_RECORDS: usize = 4_194_304;
+const MAX_D_PATH_COMPONENTS: usize = 16_777_216;
+const MAX_D_GRAPH_EDGES: usize = 1_048_576;
+const MAX_D_SCC_VERTICES: usize = 1_048_576;
+const MAX_D_SCC_EDGES: usize = 4_194_304;
+const MAX_D_CANONICAL_BYTES: usize = 134_217_728;
+const MAX_D_AGGREGATE_WORK: usize = 67_108_864;
+
+stable_identity_type!(
+    StableLanguageCallOccurrenceIdentityV5,
+    b"LOOM\0LANGUAGE_CALL_OCCURRENCE\0V5"
+);
+stable_identity_type!(
+    StableConcreteDirectCallEdgeIdentityV5,
+    b"LOOM\0CONCRETE_DIRECT_CALL_EDGE\0V5"
+);
+stable_identity_type!(
+    StableConcreteCandidateCallEdgeIdentityV5,
+    b"LOOM\0CONCRETE_CANDIDATE_CALL_EDGE\0V5"
+);
+stable_identity_type!(
+    StableOpenCallableDependencyIdentityV5,
+    b"LOOM\0OPEN_CALLABLE_DEPENDENCY\0V5"
+);
+stable_identity_type!(
+    StableLanguageCallGraphIdentityV5,
+    b"LOOM\0LANGUAGE_CALL_GRAPH\0V5"
+);
+stable_identity_type!(
+    StableCanonicalCallableSccRecordIdentityV5,
+    b"LOOM\0CALLABLE_SCC_RECORD\0V5"
+);
+stable_identity_type!(
+    StableCondensationAuthorityIdentityV5,
+    b"LOOM\0CALLABLE_CONDENSATION\0V5"
+);
+stable_identity_type!(
+    StableCallableSccAuthorityIdentityV5,
+    b"LOOM\0CALLABLE_SCC_AUTHORITY\0V5"
+);
+stable_identity_type!(
+    StableDirectProtocolDeclarationProducerIdentityV1,
+    b"LOOM\0DIRECT_PROTOCOL_DECLARATION_PRODUCER\0V1"
+);
+stable_identity_type!(
+    StableDirectCallCodeTargetAuthorityIdentityV1,
+    b"LOOM\0DIRECT_CALL_CODE_TARGET\0V1"
+);
+stable_identity_type!(
+    StableCallerEntryInputAuthorityIdentityV1,
+    b"LOOM\0CALLER_ENTRY_INPUT_AUTHORITY\0V1"
+);
+stable_identity_type!(
+    StableTailSelfRecurrenceAuthorityIdentityV1,
+    b"LOOM\0TAIL_SELF_RECURRENCE_AUTHORITY\0V1"
+);
+stable_identity_type!(
+    StableCurrentClosureOccurrenceIdentityV1,
+    b"LOOM\0CURRENT_CLOSURE_OCCURRENCE\0V1"
+);
+stable_identity_type!(
+    StableDirectCallInvocationSubjectIdentityV1,
+    b"LOOM\0DIRECT_CALL_INVOCATION_SUBJECT\0V1"
+);
+stable_identity_type!(
+    StableSemanticValueCoordinateIdentityV1,
+    b"LOOM\0DIRECT_CALL_SEMANTIC_VALUE_COORDINATE\0V1"
+);
+stable_identity_type!(
+    StableDirectCallArgumentRelationIdentityV1,
+    b"LOOM\0DIRECT_CALL_ARGUMENT_RELATION\0V1"
+);
+stable_identity_type!(
+    StableApplicationConventionAdapterRequestIdentityV1,
+    b"LOOM\0APPLICATION_CONVENTION_ADAPTER_REQUEST\0V1"
+);
+stable_identity_type!(
+    StableDirectCallApplicationAuthorityIdentityV1,
+    b"LOOM\0DIRECT_CALL_APPLICATION_AUTHORITY\0V1"
+);
+stable_identity_type!(
+    StableDirectRuleRequestIdentityV1,
+    b"LOOM\0DIRECT_CALL_RULE_REQUEST\0V1"
+);
+stable_identity_type!(
+    StableDirectRuleProducerIdentityV1,
+    b"LOOM\0DIRECT_CALL_RULE_PRODUCER\0V1"
+);
+stable_identity_type!(
+    StableApplicationAdapterProducerIdentityV1,
+    b"LOOM\0APPLICATION_ADAPTER_PRODUCER\0V1"
+);
+stable_identity_type!(
+    StableDirectRuleRegistryIdentityV1,
+    b"LOOM\0DIRECT_CALL_RULE_REGISTRY\0V1"
+);
+stable_identity_type!(
+    StableApplicationAdapterRegistryIdentityV1,
+    b"LOOM\0APPLICATION_ADAPTER_REGISTRY\0V1"
+);
+stable_identity_type!(
+    StableCallableTopologyDerivationProfileIdentityV1,
+    b"LOOM\0CALLABLE_TOPOLOGY_DERIVATION_PROFILE\0V1"
+);
+stable_identity_type!(
+    StableProducerClassCensusIdentityV1,
+    b"LOOM\0COMPLETE_PRODUCER_CLASS_CENSUS\0V1"
+);
+stable_identity_type!(
+    StableDirectCallUsageOutcomeIdentityV1,
+    b"LOOM\0DIRECT_CALL_USAGE_OUTCOME\0V1"
+);
+stable_identity_type!(
+    StableDirectCallUsageRelationIdentityV1,
+    b"LOOM\0DIRECT_CALL_USAGE_RELATION\0V1"
+);
+stable_identity_type!(
+    StableBehaviorCrossRelationIdentityV1,
+    b"LOOM\0CALLABLE_TOPOLOGY_BEHAVIOR_CROSS_RELATION\0V1"
+);
+stable_identity_type!(
+    StableCallableIterationIdentityV5,
+    b"LOOM\0CALLABLE_ITERATION\0V5"
+);
+stable_identity_type!(
+    StablePrivateCallableTopologyV5AssemblyCoreIdentityV1,
+    b"LOOM\0CALLABLE_TOPOLOGY_ASSEMBLY_CORE\0V1"
+);
+stable_identity_type!(
+    StableCallableTopologyEligibilityProfileIdentityV1,
+    b"LOOM\0CALLABLE_TOPOLOGY_ELIGIBILITY_PROFILE\0V1"
+);
+stable_identity_type!(
+    StableProspectiveCallableTopologyIdentityV5,
+    b"LOOM\0CALLABLE_TOPOLOGY\0V5"
+);
+stable_identity_type!(
+    StableCallableTopologyBlockerIdentityV1,
+    b"LOOM\0CALLABLE_TOPOLOGY_BLOCKER\0V1"
+);
+stable_identity_type!(
+    StableBlockedAssemblyIdentityV5,
+    b"LOOM\0BLOCKED_CALLABLE_TOPOLOGY_ASSEMBLY\0V5"
+);
+stable_identity_type!(
+    StableV4CorrespondenceIdentityV1,
+    b"LOOM\0CALLABLE_TOPOLOGY_V4_CORRESPONDENCE\0V1"
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum CallableLanguageCallSiteKindV5 {
+    ApplyStatic,
+    TailCallToDefinition,
+    TailSelfRecurrence,
+    CurrentClosureInvocation,
+    OrdinaryIndirectEval,
+    OptionTraversalCallback,
+    VectorTraversalCallback,
+}
+
+impl CallableLanguageCallSiteKindV5 {
+    fn tag(self) -> u8 {
+        match self {
+            Self::ApplyStatic => 1,
+            Self::TailCallToDefinition => 2,
+            Self::TailSelfRecurrence => 3,
+            Self::CurrentClosureInvocation => 4,
+            Self::OrdinaryIndirectEval => 5,
+            Self::OptionTraversalCallback => 6,
+            Self::VectorTraversalCallback => 7,
+        }
+    }
+
+    fn direct(self) -> bool {
+        matches!(
+            self,
+            Self::ApplyStatic
+                | Self::TailCallToDefinition
+                | Self::TailSelfRecurrence
+                | Self::CurrentClosureInvocation
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum DirectRuleClassV1 {
+    StaticDefinitionApplication,
+    TailDefinitionApplication,
+    TailSelfRecurrence,
+    CurrentClosureInvocation,
+}
+
+impl DirectRuleClassV1 {
+    fn tag(self) -> u8 {
+        match self {
+            Self::StaticDefinitionApplication => 1,
+            Self::TailDefinitionApplication => 2,
+            Self::TailSelfRecurrence => 3,
+            Self::CurrentClosureInvocation => 4,
+        }
+    }
+
+    fn for_call(kind: CallableLanguageCallSiteKindV5) -> Result<Self, I2bDTopologyError> {
+        match kind {
+            CallableLanguageCallSiteKindV5::ApplyStatic => Ok(Self::StaticDefinitionApplication),
+            CallableLanguageCallSiteKindV5::TailCallToDefinition => {
+                Ok(Self::TailDefinitionApplication)
+            }
+            CallableLanguageCallSiteKindV5::TailSelfRecurrence => Ok(Self::TailSelfRecurrence),
+            CallableLanguageCallSiteKindV5::CurrentClosureInvocation => {
+                Ok(Self::CurrentClosureInvocation)
+            }
+            _ => Err(I2bDTopologyError::MalformedDirectAuthority),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ApplicationConventionAdapterRuleClassV1 {
+    UnitInsertion,
+    UnitElision,
+    ProductSpread,
+    ProductGather,
+}
+
+impl ApplicationConventionAdapterRuleClassV1 {
+    fn tag(self) -> u8 {
+        match self {
+            Self::UnitInsertion => 1,
+            Self::UnitElision => 2,
+            Self::ProductSpread => 3,
+            Self::ProductGather => 4,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RegistryKindV1 {
+    DirectRule,
+    ApplicationAdapter,
+}
+
+impl RegistryKindV1 {
+    fn tag(self) -> u8 {
+        match self {
+            Self::DirectRule => 1,
+            Self::ApplicationAdapter => 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DirectCallUnavailableStageV1 {
+    DirectRule,
+    ApplicationAdapter,
+}
+
+impl DirectCallUnavailableStageV1 {
+    fn tag(self) -> u8 {
+        match self {
+            Self::DirectRule => 1,
+            Self::ApplicationAdapter => 2,
+        }
+    }
+}
+
+fn pre_ul_disposition_tag(value: PreUlRequirementDispositionV1) -> u8 {
+    match value {
+        PreUlRequirementDispositionV1::PreUlWellFormed => 1,
+        PreUlRequirementDispositionV1::PostUlConformanceRequired => 2,
+        PreUlRequirementDispositionV1::UnsupportedInV1 => 3,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct I2bDTopologyLimits {
+    records: usize,
+    path_components: usize,
+    graph_edges: usize,
+    scc_vertices: usize,
+    scc_edges: usize,
+    canonical_bytes: usize,
+    aggregate_work: usize,
+}
+
+impl Default for I2bDTopologyLimits {
+    fn default() -> Self {
+        Self {
+            records: MAX_D_RECORDS,
+            path_components: MAX_D_PATH_COMPONENTS,
+            graph_edges: MAX_D_GRAPH_EDGES,
+            scc_vertices: MAX_D_SCC_VERTICES,
+            scc_edges: MAX_D_SCC_EDGES,
+            canonical_bytes: MAX_D_CANONICAL_BYTES,
+            aggregate_work: MAX_D_AGGREGATE_WORK,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct I2bDTopologyReadiness {
+    records: usize,
+    path_components: usize,
+    graph_edges: usize,
+    scc_vertices: usize,
+    scc_edges: usize,
+    canonical_bytes: usize,
+    aggregate_work: usize,
+    reconstruction_work: usize,
+    peak_live_records: usize,
+}
+
+#[derive(Clone, Debug)]
+struct I2bDTopologyBudget {
+    limits: I2bDTopologyLimits,
+    counters: I2bDTopologyReadiness,
+}
+
+impl I2bDTopologyBudget {
+    fn new(limits: I2bDTopologyLimits) -> Self {
+        Self {
+            limits,
+            counters: I2bDTopologyReadiness::default(),
+        }
+    }
+
+    fn charge(
+        &mut self,
+        field: fn(&mut I2bDTopologyReadiness) -> &mut usize,
+        limit: usize,
+        amount: usize,
+        resource: &'static str,
+    ) -> Result<(), I2bDTopologyError> {
+        let counter = field(&mut self.counters);
+        *counter = counter
+            .checked_add(amount)
+            .ok_or(I2bDTopologyError::ResourceCounterOverflow(resource))?;
+        if *counter > limit {
+            return Err(I2bDTopologyError::ResourceLimitExceeded { resource, limit });
+        }
+        self.counters.aggregate_work = self.counters.aggregate_work.checked_add(amount).ok_or(
+            I2bDTopologyError::ResourceCounterOverflow("I2B-D aggregate work"),
+        )?;
+        if self.counters.aggregate_work > self.limits.aggregate_work {
+            return Err(I2bDTopologyError::ResourceLimitExceeded {
+                resource: "I2B-D aggregate work",
+                limit: self.limits.aggregate_work,
+            });
+        }
+        Ok(())
+    }
+
+    fn records(&mut self, amount: usize) -> Result<(), I2bDTopologyError> {
+        self.charge(
+            |value| &mut value.records,
+            self.limits.records,
+            amount,
+            "I2B-D records",
+        )?;
+        self.counters.peak_live_records =
+            self.counters.peak_live_records.max(self.counters.records);
+        Ok(())
+    }
+
+    fn paths(&mut self, amount: usize) -> Result<(), I2bDTopologyError> {
+        self.charge(
+            |value| &mut value.path_components,
+            self.limits.path_components,
+            amount,
+            "I2B-D path components",
+        )
+    }
+
+    fn edges(&mut self, amount: usize) -> Result<(), I2bDTopologyError> {
+        self.charge(
+            |value| &mut value.graph_edges,
+            self.limits.graph_edges,
+            amount,
+            "I2B-D graph edges",
+        )
+    }
+
+    fn vertices(&mut self, amount: usize) -> Result<(), I2bDTopologyError> {
+        self.charge(
+            |value| &mut value.scc_vertices,
+            self.limits.scc_vertices,
+            amount,
+            "I2B-D SCC vertices",
+        )
+    }
+
+    fn scc_edges(&mut self, amount: usize) -> Result<(), I2bDTopologyError> {
+        self.charge(
+            |value| &mut value.scc_edges,
+            self.limits.scc_edges,
+            amount,
+            "I2B-D SCC edges",
+        )
+    }
+
+    fn canonical(&mut self, amount: usize) -> Result<(), I2bDTopologyError> {
+        self.charge(
+            |value| &mut value.canonical_bytes,
+            self.limits.canonical_bytes,
+            amount,
+            "I2B-D canonical bytes",
+        )
+    }
+
+    fn reconstruction(&mut self, amount: usize) -> Result<(), I2bDTopologyError> {
+        self.counters.reconstruction_work = self
+            .counters
+            .reconstruction_work
+            .checked_add(amount)
+            .ok_or(I2bDTopologyError::ResourceCounterOverflow(
+            "I2B-D reconstruction work",
+        ))?;
+        self.counters.aggregate_work = self.counters.aggregate_work.checked_add(amount).ok_or(
+            I2bDTopologyError::ResourceCounterOverflow("I2B-D aggregate work"),
+        )?;
+        if self.counters.aggregate_work > self.limits.aggregate_work {
+            return Err(I2bDTopologyError::ResourceLimitExceeded {
+                resource: "I2B-D aggregate work",
+                limit: self.limits.aggregate_work,
+            });
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum I2bDTopologyError {
+    MissingNode {
+        owner: DefId,
+        node: MonoCatId,
+    },
+    CyclicStructuralGraph {
+        owner: DefId,
+        node: MonoCatId,
+    },
+    MissingOwner,
+    DuplicateOwner,
+    MissingProtocol,
+    MissingDefinitionUsage,
+    MissingDirectInterface,
+    AmbiguousDirectInterface,
+    InvalidDirectClosureCall,
+    MissingInvocationSubject,
+    IncompleteCurrentClosureAuthority,
+    MalformedDirectAuthority,
+    MalformedArgumentAuthority,
+    ApplicationMismatch,
+    AmbiguousRuleRegistry,
+    InvalidAdapterExecutionAuthority,
+    MixedDerivationProfiles,
+    InvalidEligibilityProfile,
+    DuplicateOccurrence,
+    DuplicateEdge,
+    DuplicateOpenDependency,
+    GraphRelationMismatch,
+    SccReconstructionMismatch,
+    CondensationCycle,
+    NonCanonicalBlockers,
+    V4ProjectionMismatch,
+    ReconstructionMismatch,
+    CanonicalLengthOverflow,
+    ResourceCounterOverflow(&'static str),
+    ResourceLimitExceeded {
+        resource: &'static str,
+        limit: usize,
+    },
+    Identity(I1Error),
+}
+
+impl From<I1Error> for I2bDTopologyError {
+    fn from(value: I1Error) -> Self {
+        Self::Identity(value)
+    }
+}
+
+fn mint<T>(
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+    domain: &'static [u8],
+    payload: Vec<u8>,
+    wrap: impl FnOnce(StableCanonicalIdentityV1) -> T,
+) -> Result<T, I2bDTopologyError> {
+    // Every D-owned canonical identity corresponds to one retained authority
+    // record (including registries, profiles, censuses, blockers, and roots).
+    // Charge it here so newly introduced record families cannot bypass the
+    // lifecycle/resource account by forgetting a call-site charge.
+    budget.records(1)?;
+    budget.canonical(
+        domain
+            .len()
+            .checked_add(payload.len())
+            .ok_or(I2bDTopologyError::CanonicalLengthOverflow)?,
+    )?;
+    Ok(wrap(session.mint(domain, payload)?))
+}
+
+fn write_identity<T>(
+    bytes: &mut Vec<u8>,
+    value: &T,
+    canonical: impl Fn(&T) -> &[u8],
+) -> Result<(), I2bDTopologyError> {
+    write_bytes(bytes, canonical(value)).map_err(Into::into)
+}
+
+fn write_record_set<T>(
+    bytes: &mut Vec<u8>,
+    values: &[T],
+    canonical: impl Fn(&T) -> &[u8],
+) -> Result<(), I2bDTopologyError> {
+    write_len(bytes, values.len())?;
+    for value in values {
+        write_bytes(bytes, canonical(value))?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LanguageCallOccurrenceV5 {
+    source_definition: DefId,
+    source_owner: StableCallableOwnerDefinitionIdentityV5,
+    node: MonoCatId,
+    structural_path: Box<[u16]>,
+    kind: CallableLanguageCallSiteKindV5,
+    callback_component_path: Option<Box<[u16]>>,
+    identity: StableLanguageCallOccurrenceIdentityV5,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ConcreteDirectCallEdgeV5 {
+    occurrence: StableLanguageCallOccurrenceIdentityV5,
+    source_owner: StableCallableOwnerDefinitionIdentityV5,
+    target_owner: StableCallableOwnerDefinitionIdentityV5,
+    identity: StableConcreteDirectCallEdgeIdentityV5,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ConcreteCandidateCallEdgeV5 {
+    occurrence: StableLanguageCallOccurrenceIdentityV5,
+    source_owner: StableCallableOwnerDefinitionIdentityV5,
+    ordinal: u32,
+    target_owner: StableCallableOwnerDefinitionIdentityV5,
+    candidate_arm: StableCallableCandidateOriginSetIdentityV1,
+    identity: StableConcreteCandidateCallEdgeIdentityV5,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OpenCallableDependencyV5 {
+    occurrence: StableLanguageCallOccurrenceIdentityV5,
+    source_owner: StableCallableOwnerDefinitionIdentityV5,
+    semantic_protocol: CallableSemanticProtocolIdentity,
+    kind: CallableLanguageCallSiteKindV5,
+    i2b_c_relation: StableCallableProtocolUseRelationIdentityV1,
+    identity: StableOpenCallableDependencyIdentityV5,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CallableIterationV5 {
+    owner: StableCallableOwnerDefinitionIdentityV5,
+    occurrence_path: Box<[u16]>,
+    capture_components: u16,
+    identity: StableCallableIterationIdentityV5,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DirectCallCodeTargetAuthorityV1 {
+    target_definition: DefId,
+    target_owner: StableCallableOwnerDefinitionIdentityV5,
+    target_protocol_ref: TopologyBoundCallableProtocolRefV5,
+    declaration_producer: StableDirectProtocolDeclarationProducerIdentityV1,
+    identity: StableDirectCallCodeTargetAuthorityIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct InheritedRecursiveConstructionV1 {
+    construction: StableCallableConstructionIdentityV5,
+    protocol_declaration: StableCallableProtocolDeclarationIdentity,
+    capture_contract: StableConstructionCaptureContractIdentityV1,
+    current_requirement: StableCandidateSubjectRequirementIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DirectCallInvocationSubjectV1 {
+    StaticDefinitionApplication {
+        definition_authority: StableDirectCallCodeTargetAuthorityIdentityV1,
+        identity: StableDirectCallInvocationSubjectIdentityV1,
+    },
+    TailDefinitionApplication {
+        caller_entry_input: StableCallerEntryInputAuthorityIdentityV1,
+        identity: StableDirectCallInvocationSubjectIdentityV1,
+    },
+    TailSelfRecurrence {
+        caller_entry_input: StableCallerEntryInputAuthorityIdentityV1,
+        recurrence: StableTailSelfRecurrenceAuthorityIdentityV1,
+        identity: StableDirectCallInvocationSubjectIdentityV1,
+    },
+    CurrentClosureValue {
+        current_closure_occurrence: StableCurrentClosureOccurrenceIdentityV1,
+        helper: StableCallableOwnerDefinitionIdentityV5,
+        inherited: Box<[InheritedRecursiveConstructionV1]>,
+        recursive_current: StableRecursiveCurrentRequirementIdentityV1,
+        identity: StableDirectCallInvocationSubjectIdentityV1,
+    },
+}
+
+impl DirectCallInvocationSubjectV1 {
+    fn identity(&self) -> &StableDirectCallInvocationSubjectIdentityV1 {
+        match self {
+            Self::StaticDefinitionApplication { identity, .. }
+            | Self::TailDefinitionApplication { identity, .. }
+            | Self::TailSelfRecurrence { identity, .. }
+            | Self::CurrentClosureValue { identity, .. } => identity,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DirectCallLogicalValueV1 {
+    ordinal: u32,
+    coordinate: StableSemanticValueCoordinateIdentityV1,
+    semantic_object: StableSemanticObjectIdentityV1,
+    mode: SemanticParameterUsageMode,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DirectCallArgumentRelationV1 {
+    ExplicitArgumentExpression {
+        occurrence: StableLanguageCallOccurrenceIdentityV5,
+        application_convention: StableSourceApplicationConventionIdentity,
+        values: Box<[DirectCallLogicalValueV1]>,
+        identity: StableDirectCallArgumentRelationIdentityV1,
+    },
+    CurrentMorphismInput {
+        occurrence: StableLanguageCallOccurrenceIdentityV5,
+        caller_entry_input: StableCallerEntryInputAuthorityIdentityV1,
+        application_convention: StableSourceApplicationConventionIdentity,
+        values: Box<[DirectCallLogicalValueV1]>,
+        identity: StableDirectCallArgumentRelationIdentityV1,
+    },
+}
+
+impl DirectCallArgumentRelationV1 {
+    fn identity(&self) -> &StableDirectCallArgumentRelationIdentityV1 {
+        match self {
+            Self::ExplicitArgumentExpression { identity, .. }
+            | Self::CurrentMorphismInput { identity, .. } => identity,
+        }
+    }
+
+    fn application_convention(&self) -> &StableSourceApplicationConventionIdentity {
+        match self {
+            Self::ExplicitArgumentExpression {
+                application_convention,
+                ..
+            }
+            | Self::CurrentMorphismInput {
+                application_convention,
+                ..
+            } => application_convention,
+        }
+    }
+
+    fn values(&self) -> &[DirectCallLogicalValueV1] {
+        match self {
+            Self::ExplicitArgumentExpression { values, .. }
+            | Self::CurrentMorphismInput { values, .. } => values,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ApplicationConventionAdapterRequestV1 {
+    class: ApplicationConventionAdapterRuleClassV1,
+    source_convention: StableSourceApplicationConventionIdentity,
+    target_convention: StableSourceApplicationConventionIdentity,
+    source_values: Box<[StableSemanticObjectIdentityV1]>,
+    target_values: Box<[StableSemanticObjectIdentityV1]>,
+    identity: StableApplicationConventionAdapterRequestIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DirectCallApplicationMatchV1 {
+    ExactApplicationMatch,
+    AdapterRequired(ApplicationConventionAdapterRequestV1),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DirectCallApplicationAuthorityV1 {
+    occurrence: StableLanguageCallOccurrenceIdentityV5,
+    kind: CallableLanguageCallSiteKindV5,
+    code_target: DirectCallCodeTargetAuthorityV1,
+    invocation_subject: DirectCallInvocationSubjectV1,
+    expected_parameter_profile: SemanticParameterUsageProfileV1,
+    semantic_result_mode: StableSemanticResultUsageModeIdentityV1,
+    arguments: DirectCallArgumentRelationV1,
+    application_match: DirectCallApplicationMatchV1,
+    identity: StableDirectCallApplicationAuthorityIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DirectRuleRequestV1 {
+    class: DirectRuleClassV1,
+    application: StableDirectCallApplicationAuthorityIdentityV1,
+    identity: StableDirectRuleRequestIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DirectRuleProducerV1 {
+    class: DirectRuleClassV1,
+    identity: StableDirectRuleProducerIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ApplicationAdapterProducerV1 {
+    class: ApplicationConventionAdapterRuleClassV1,
+    identity: StableApplicationAdapterProducerIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DirectRuleRegistryV1 {
+    schema_version: u32,
+    matching_semantics_version: u32,
+    producers: Box<[DirectRuleProducerV1]>,
+    identity: StableDirectRuleRegistryIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ApplicationAdapterRegistryV1 {
+    schema_version: u32,
+    matching_semantics_version: u32,
+    producers: Box<[ApplicationAdapterProducerV1]>,
+    identity: StableApplicationAdapterRegistryIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CallableTopologyDerivationProfileV1 {
+    direct: DirectRuleRegistryV1,
+    adapters: ApplicationAdapterRegistryV1,
+    identity: StableCallableTopologyDerivationProfileIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ProducerClassCensusRequestV1 {
+    Direct(DirectRuleRequestV1),
+    Adapter(ApplicationConventionAdapterRequestV1),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CompleteProducerClassCensusV1 {
+    derivation_profile: StableCallableTopologyDerivationProfileIdentityV1,
+    registry_kind: RegistryKindV1,
+    request: ProducerClassCensusRequestV1,
+    matching_producers: Box<[Box<[u8]>]>,
+    matching_semantics_version: u32,
+    identity: StableProducerClassCensusIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DirectCallUsageOutcomeV1 {
+    Requirement {
+        application: StableDirectCallApplicationAuthorityIdentityV1,
+        derivation_profile: StableCallableTopologyDerivationProfileIdentityV1,
+        request: DirectRuleRequestV1,
+        producer: StableDirectRuleProducerIdentityV1,
+        census: CompleteProducerClassCensusV1,
+        disposition: PreUlRequirementDispositionV1,
+        identity: StableDirectCallUsageOutcomeIdentityV1,
+    },
+    RuleUnavailable {
+        application: StableDirectCallApplicationAuthorityIdentityV1,
+        derivation_profile: StableCallableTopologyDerivationProfileIdentityV1,
+        unavailable_stage: DirectCallUnavailableStageV1,
+        census: CompleteProducerClassCensusV1,
+        identity: StableDirectCallUsageOutcomeIdentityV1,
+    },
+}
+
+impl DirectCallUsageOutcomeV1 {
+    fn identity(&self) -> &StableDirectCallUsageOutcomeIdentityV1 {
+        match self {
+            Self::Requirement { identity, .. } | Self::RuleUnavailable { identity, .. } => identity,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DirectCallUsageRelationV1 {
+    occurrence: StableLanguageCallOccurrenceIdentityV5,
+    application: StableDirectCallApplicationAuthorityIdentityV1,
+    outcome: StableDirectCallUsageOutcomeIdentityV1,
+    producer: StableDirectRuleProducerIdentityV1,
+    disposition: PreUlRequirementDispositionV1,
+    identity: StableDirectCallUsageRelationIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DirectCallAuthorityBundleV1 {
+    application: DirectCallApplicationAuthorityV1,
+    outcome: DirectCallUsageOutcomeV1,
+    relation: Option<DirectCallUsageRelationV1>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BehaviorCrossRelationV1 {
+    Direct {
+        edge: StableConcreteDirectCallEdgeIdentityV5,
+        application: StableDirectCallApplicationAuthorityIdentityV1,
+        outcome: StableDirectCallUsageOutcomeIdentityV1,
+        relation: Option<StableDirectCallUsageRelationIdentityV1>,
+        identity: StableBehaviorCrossRelationIdentityV1,
+    },
+    Candidate {
+        edge: StableConcreteCandidateCallEdgeIdentityV5,
+        arm: StableCallableCandidateOriginSetIdentityV1,
+        outcome: Box<[u8]>,
+        identity: StableBehaviorCrossRelationIdentityV1,
+    },
+    Open {
+        dependency: StableOpenCallableDependencyIdentityV5,
+        relation: StableCallableProtocolUseRelationIdentityV1,
+        identity: StableBehaviorCrossRelationIdentityV1,
+    },
+}
+
+enum BehaviorCrossRelationInputV1 {
+    Direct {
+        edge: StableConcreteDirectCallEdgeIdentityV5,
+        application: StableDirectCallApplicationAuthorityIdentityV1,
+        outcome: StableDirectCallUsageOutcomeIdentityV1,
+        relation: Option<StableDirectCallUsageRelationIdentityV1>,
+    },
+    Candidate {
+        edge: StableConcreteCandidateCallEdgeIdentityV5,
+        arm: StableCallableCandidateOriginSetIdentityV1,
+        outcome: Box<[u8]>,
+    },
+    Open {
+        dependency: StableOpenCallableDependencyIdentityV5,
+        relation: StableCallableProtocolUseRelationIdentityV1,
+    },
+}
+
+impl BehaviorCrossRelationV1 {
+    fn identity(&self) -> &StableBehaviorCrossRelationIdentityV1 {
+        match self {
+            Self::Direct { identity, .. }
+            | Self::Candidate { identity, .. }
+            | Self::Open { identity, .. } => identity,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CallTopologyCompletenessV5 {
+    Closed,
+    ContainsOpenIndirect,
+}
+
+impl CallTopologyCompletenessV5 {
+    fn tag(self) -> u8 {
+        match self {
+            Self::Closed => 1,
+            Self::ContainsOpenIndirect => 2,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CanonicalCallableSccRecordV5 {
+    completeness: CallTopologyCompletenessV5,
+    members: Box<[StableCallableOwnerDefinitionIdentityV5]>,
+    internal_references: Box<[Box<[u8]>]>,
+    external_references: Box<[Box<[u8]>]>,
+    open_references: Box<[Box<[u8]>]>,
+    identity: StableCanonicalCallableSccRecordIdentityV5,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CondensationAuthorityV5 {
+    dependency_pairs: Box<[(u32, u32)]>,
+    callee_first_order: Box<[u32]>,
+    identity: StableCondensationAuthorityIdentityV5,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CallableSccAuthorityV5 {
+    graph: StableLanguageCallGraphIdentityV5,
+    records: Box<[CanonicalCallableSccRecordV5]>,
+    condensation: CondensationAuthorityV5,
+    identity: StableCallableSccAuthorityIdentityV5,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CallableTopologyEligibilityProfileV1 {
+    policy_version: u32,
+    blocker_profile_version: u32,
+    block_rule_unavailable: bool,
+    block_no_common: bool,
+    block_unsupported: bool,
+    block_unadmitted_open: bool,
+    identity: StableCallableTopologyEligibilityProfileIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EligibilitySpecV1 {
+    policy_version: u32,
+    blocker_profile_version: u32,
+    block_rule_unavailable: bool,
+    block_no_common: bool,
+    block_unsupported: bool,
+    block_unadmitted_open: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CallableTopologyBlockerV1 {
+    ClosedUseNoCommonProtocol {
+        use_site: StableCallableProtocolUseSiteIdentityV1,
+        no_common: StableClosedUseNoCommonProtocolIdentityV1,
+        identity: StableCallableTopologyBlockerIdentityV1,
+    },
+    UnsupportedClosedUseRequirement {
+        use_site: StableCallableProtocolUseSiteIdentityV1,
+        requirement: StableProtocolUsageRequirementIdentityV1,
+        identity: StableCallableTopologyBlockerIdentityV1,
+    },
+    OpenAdmissionAuthorityMissing {
+        dependency: StableOpenCallableDependencyIdentityV5,
+        relation: StableCallableProtocolUseRelationIdentityV1,
+        identity: StableCallableTopologyBlockerIdentityV1,
+    },
+    UnsupportedCallableConstruction {
+        requirement: StableCandidateSubjectRequirementIdentityV1,
+        identity: StableCallableTopologyBlockerIdentityV1,
+    },
+    DirectCallUsageRuleUnavailable {
+        occurrence: StableLanguageCallOccurrenceIdentityV5,
+        outcome: StableDirectCallUsageOutcomeIdentityV1,
+        identity: StableCallableTopologyBlockerIdentityV1,
+    },
+    UnsupportedDirectCallRequirement {
+        occurrence: StableLanguageCallOccurrenceIdentityV5,
+        outcome: StableDirectCallUsageOutcomeIdentityV1,
+        identity: StableCallableTopologyBlockerIdentityV1,
+    },
+}
+
+impl CallableTopologyBlockerV1 {
+    fn identity(&self) -> &StableCallableTopologyBlockerIdentityV1 {
+        match self {
+            Self::ClosedUseNoCommonProtocol { identity, .. }
+            | Self::UnsupportedClosedUseRequirement { identity, .. }
+            | Self::OpenAdmissionAuthorityMissing { identity, .. }
+            | Self::UnsupportedCallableConstruction { identity, .. }
+            | Self::DirectCallUsageRuleUnavailable { identity, .. }
+            | Self::UnsupportedDirectCallRequirement { identity, .. } => identity,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PrivateCallableTopologyV5AssemblyCore {
+    derivation_profile: CallableTopologyDerivationProfileV1,
+    occurrences: Box<[LanguageCallOccurrenceV5]>,
+    direct_edges: Box<[ConcreteDirectCallEdgeV5]>,
+    candidate_edges: Box<[ConcreteCandidateCallEdgeV5]>,
+    open_dependencies: Box<[OpenCallableDependencyV5]>,
+    iterations: Box<[CallableIterationV5]>,
+    direct_authority: Box<[DirectCallAuthorityBundleV1]>,
+    graph_identity: StableLanguageCallGraphIdentityV5,
+    scc_authority: CallableSccAuthorityV5,
+    cross_relations: Box<[BehaviorCrossRelationV1]>,
+    identity: StablePrivateCallableTopologyV5AssemblyCoreIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PrivateProspectiveCallableTopologyV5Outcome {
+    Eligible {
+        core: PrivateCallableTopologyV5AssemblyCore,
+        eligibility_profile: CallableTopologyEligibilityProfileV1,
+        identity: StableProspectiveCallableTopologyIdentityV5,
+        v4_correspondence: StableV4CorrespondenceIdentityV1,
+        readiness: I2bDTopologyReadiness,
+    },
+    Blocked {
+        core: PrivateCallableTopologyV5AssemblyCore,
+        eligibility_profile: CallableTopologyEligibilityProfileV1,
+        blockers: Box<[CallableTopologyBlockerV1]>,
+        identity: StableBlockedAssemblyIdentityV5,
+        v4_correspondence: StableV4CorrespondenceIdentityV1,
+        readiness: I2bDTopologyReadiness,
+    },
+}
+
+impl PrivateProspectiveCallableTopologyV5Outcome {
+    fn core(&self) -> &PrivateCallableTopologyV5AssemblyCore {
+        match self {
+            Self::Eligible { core, .. } | Self::Blocked { core, .. } => core,
+        }
+    }
+
+    fn readiness(&self) -> I2bDTopologyReadiness {
+        match self {
+            Self::Eligible { readiness, .. } | Self::Blocked { readiness, .. } => *readiness,
+        }
+    }
+
+    fn eligibility_profile(&self) -> &CallableTopologyEligibilityProfileV1 {
+        match self {
+            Self::Eligible {
+                eligibility_profile,
+                ..
+            }
+            | Self::Blocked {
+                eligibility_profile,
+                ..
+            } => eligibility_profile,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RegistrySpecV1 {
+    direct_classes: Box<[DirectRuleClassV1]>,
+    adapter_classes: Box<[ApplicationConventionAdapterRuleClassV1]>,
+    matching_semantics_version: u32,
+}
+
+impl Default for RegistrySpecV1 {
+    fn default() -> Self {
+        Self {
+            direct_classes: Box::new([
+                DirectRuleClassV1::StaticDefinitionApplication,
+                DirectRuleClassV1::TailDefinitionApplication,
+                DirectRuleClassV1::TailSelfRecurrence,
+                DirectRuleClassV1::CurrentClosureInvocation,
+            ]),
+            adapter_classes: Box::new([]),
+            matching_semantics_version: 1,
+        }
+    }
+}
+
+impl Default for EligibilitySpecV1 {
+    fn default() -> Self {
+        Self {
+            policy_version: 1,
+            blocker_profile_version: 1,
+            block_rule_unavailable: true,
+            block_no_common: true,
+            block_unsupported: true,
+            block_unadmitted_open: true,
+        }
+    }
+}
+
+fn child_ids(node: &MonoCatNode) -> Vec<MonoCatId> {
+    let mut children = Vec::new();
+    node.visit_children(|child| children.push(child));
+    children
+}
+
+fn validate_definition_acyclic(
+    module: &MonoCatModule,
+    owner: DefId,
+) -> Result<(), I2bDTopologyError> {
+    let root = module
+        .definitions
+        .get(owner)
+        .ok_or(I2bDTopologyError::MissingOwner)?
+        .root;
+    if module.graph.nodes.get(root).is_none() {
+        return Err(I2bDTopologyError::MissingNode { owner, node: root });
+    }
+    let mut active = BTreeSet::new();
+    let mut complete = BTreeSet::new();
+    let mut stack = vec![(root, false)];
+    while let Some((node, exiting)) = stack.pop() {
+        if exiting {
+            active.remove(&node);
+            complete.insert(node);
+            continue;
+        }
+        if complete.contains(&node) {
+            continue;
+        }
+        if !active.insert(node) {
+            return Err(I2bDTopologyError::CyclicStructuralGraph { owner, node });
+        }
+        let value = module
+            .graph
+            .nodes
+            .get(node)
+            .ok_or(I2bDTopologyError::MissingNode { owner, node })?;
+        stack.push((node, true));
+        let children = child_ids(value);
+        for child in children.into_iter().rev() {
+            if active.contains(&child) {
+                return Err(I2bDTopologyError::CyclicStructuralGraph { owner, node: child });
+            }
+            if module.graph.nodes.get(child).is_none() {
+                return Err(I2bDTopologyError::MissingNode { owner, node: child });
+            }
+            if !complete.contains(&child) {
+                stack.push((child, false));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn structural_occurrences(
+    module: &MonoCatModule,
+    order: TraversalOrder,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<Vec<(DefId, MonoCatId, Box<[u16]>)>, I2bDTopologyError> {
+    let mut definitions = module.definitions.keys().collect::<Vec<_>>();
+    if order == TraversalOrder::Reverse {
+        definitions.reverse();
+    }
+    let mut occurrences = Vec::new();
+    for owner in definitions {
+        validate_definition_acyclic(module, owner)?;
+        let root = module.definitions[owner].root;
+        let mut pending = vec![(root, Vec::<u16>::new())];
+        while let Some((node, path)) = pending.pop() {
+            budget.records(1)?;
+            budget.paths(path.len())?;
+            occurrences.push((owner, node, path.clone().into_boxed_slice()));
+            let value = module
+                .graph
+                .nodes
+                .get(node)
+                .ok_or(I2bDTopologyError::MissingNode { owner, node })?;
+            let mut children = child_ids(value)
+                .into_iter()
+                .enumerate()
+                .map(|(ordinal, child)| {
+                    let mut child_path = path.clone();
+                    child_path.push(
+                        u16::try_from(ordinal)
+                            .map_err(|_| I2bDTopologyError::CanonicalLengthOverflow)?,
+                    );
+                    Ok((child, child_path))
+                })
+                .collect::<Result<Vec<_>, I2bDTopologyError>>()?;
+            if order == TraversalOrder::Forward {
+                children.reverse();
+            }
+            pending.extend(children);
+        }
+    }
+    Ok(occurrences)
+}
+
+fn owner_for_stable<'a>(
+    shadow: &'a ShadowCallableUsageAuthorityV1,
+    owner: &StableCallableOwnerDefinitionIdentityV5,
+) -> Result<(DefId, &'a StableCallableOwnerDefinitionIdentityV5), I2bDTopologyError> {
+    let mut matches = shadow
+        .owners
+        .iter()
+        .filter(|(_, candidate)| candidate.canonical_bytes() == owner.canonical_bytes());
+    let first = matches.next().ok_or(I2bDTopologyError::MissingOwner)?;
+    if matches.next().is_some() {
+        return Err(I2bDTopologyError::DuplicateOwner);
+    }
+    Ok((*first.0, first.1))
+}
+
+fn mint_occurrence(
+    source_definition: DefId,
+    source_owner: StableCallableOwnerDefinitionIdentityV5,
+    node: MonoCatId,
+    structural_path: Box<[u16]>,
+    kind: CallableLanguageCallSiteKindV5,
+    callback_component_path: Option<Box<[u16]>>,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<LanguageCallOccurrenceV5, I2bDTopologyError> {
+    if kind.direct() || kind == CallableLanguageCallSiteKindV5::OrdinaryIndirectEval {
+        if callback_component_path.is_some() {
+            return Err(I2bDTopologyError::MalformedDirectAuthority);
+        }
+    } else if callback_component_path.is_none() {
+        return Err(I2bDTopologyError::GraphRelationMismatch);
+    }
+    budget.paths(structural_path.len())?;
+    budget.paths(
+        callback_component_path
+            .as_ref()
+            .map_or(0, |path| path.len()),
+    )?;
+    let mut payload = Vec::new();
+    write_bytes(&mut payload, source_owner.canonical_bytes())?;
+    write_path(&mut payload, &structural_path)?;
+    payload.push(kind.tag());
+    match &callback_component_path {
+        Some(path) => {
+            payload.push(1);
+            write_path(&mut payload, path)?;
+        }
+        None => payload.push(0),
+    }
+    let identity = mint(
+        session,
+        budget,
+        StableLanguageCallOccurrenceIdentityV5::DOMAIN,
+        payload,
+        StableLanguageCallOccurrenceIdentityV5,
+    )?;
+    Ok(LanguageCallOccurrenceV5 {
+        source_definition,
+        source_owner,
+        node,
+        structural_path,
+        kind,
+        callback_component_path,
+        identity,
+    })
+}
+
+fn mint_direct_edge(
+    occurrence: &LanguageCallOccurrenceV5,
+    target_owner: StableCallableOwnerDefinitionIdentityV5,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<ConcreteDirectCallEdgeV5, I2bDTopologyError> {
+    budget.edges(1)?;
+    let mut payload = Vec::new();
+    write_bytes(&mut payload, occurrence.identity.canonical_bytes())?;
+    write_bytes(&mut payload, target_owner.canonical_bytes())?;
+    let identity = mint(
+        session,
+        budget,
+        StableConcreteDirectCallEdgeIdentityV5::DOMAIN,
+        payload,
+        StableConcreteDirectCallEdgeIdentityV5,
+    )?;
+    Ok(ConcreteDirectCallEdgeV5 {
+        occurrence: occurrence.identity.clone(),
+        source_owner: occurrence.source_owner.clone(),
+        target_owner,
+        identity,
+    })
+}
+
+fn mint_candidate_edge(
+    occurrence: &LanguageCallOccurrenceV5,
+    arm: &CandidateArmOutcomeV1,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<ConcreteCandidateCallEdgeV5, I2bDTopologyError> {
+    budget.edges(1)?;
+    let mut payload = Vec::new();
+    write_bytes(&mut payload, occurrence.identity.canonical_bytes())?;
+    payload.extend_from_slice(&arm.ordinal.to_le_bytes());
+    write_bytes(&mut payload, arm.candidate.canonical_bytes())?;
+    let identity = mint(
+        session,
+        budget,
+        StableConcreteCandidateCallEdgeIdentityV5::DOMAIN,
+        payload,
+        StableConcreteCandidateCallEdgeIdentityV5,
+    )?;
+    Ok(ConcreteCandidateCallEdgeV5 {
+        occurrence: occurrence.identity.clone(),
+        source_owner: occurrence.source_owner.clone(),
+        ordinal: arm.ordinal,
+        target_owner: arm.candidate.clone(),
+        candidate_arm: arm.arm.clone(),
+        identity,
+    })
+}
+
+fn mint_open_dependency(
+    occurrence: &LanguageCallOccurrenceV5,
+    semantic_protocol: CallableSemanticProtocolIdentity,
+    relation: StableCallableProtocolUseRelationIdentityV1,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<OpenCallableDependencyV5, I2bDTopologyError> {
+    let mut payload = Vec::new();
+    write_bytes(&mut payload, occurrence.identity.canonical_bytes())?;
+    write_bytes(&mut payload, semantic_protocol.canonical_bytes())?;
+    payload.push(occurrence.kind.tag());
+    let identity = mint(
+        session,
+        budget,
+        StableOpenCallableDependencyIdentityV5::DOMAIN,
+        payload,
+        StableOpenCallableDependencyIdentityV5,
+    )?;
+    Ok(OpenCallableDependencyV5 {
+        occurrence: occurrence.identity.clone(),
+        source_owner: occurrence.source_owner.clone(),
+        semantic_protocol,
+        kind: occurrence.kind,
+        i2b_c_relation: relation,
+        identity,
+    })
+}
+
+fn candidate_outcome_bytes(outcome: &CandidateDefinitionMeetOutcomeV1) -> Box<[u8]> {
+    outcome.canonical_bytes().to_vec().into_boxed_slice()
+}
+
+fn mint_cross_relation(
+    relation: BehaviorCrossRelationInputV1,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<BehaviorCrossRelationV1, I2bDTopologyError> {
+    let mut payload = Vec::new();
+    match &relation {
+        BehaviorCrossRelationInputV1::Direct {
+            edge,
+            application,
+            outcome,
+            relation,
+        } => {
+            payload.push(1);
+            write_bytes(&mut payload, edge.canonical_bytes())?;
+            write_bytes(&mut payload, application.canonical_bytes())?;
+            write_bytes(&mut payload, outcome.canonical_bytes())?;
+            match relation {
+                Some(relation) => {
+                    payload.push(1);
+                    write_bytes(&mut payload, relation.canonical_bytes())?;
+                }
+                None => payload.push(0),
+            }
+        }
+        BehaviorCrossRelationInputV1::Candidate { edge, arm, outcome } => {
+            payload.push(2);
+            write_bytes(&mut payload, edge.canonical_bytes())?;
+            write_bytes(&mut payload, arm.canonical_bytes())?;
+            write_bytes(&mut payload, outcome)?;
+        }
+        BehaviorCrossRelationInputV1::Open {
+            dependency,
+            relation,
+        } => {
+            payload.push(3);
+            write_bytes(&mut payload, dependency.canonical_bytes())?;
+            write_bytes(&mut payload, relation.canonical_bytes())?;
+        }
+    }
+    let identity = mint(
+        session,
+        budget,
+        StableBehaviorCrossRelationIdentityV1::DOMAIN,
+        payload,
+        StableBehaviorCrossRelationIdentityV1,
+    )?;
+    Ok(match relation {
+        BehaviorCrossRelationInputV1::Direct {
+            edge,
+            application,
+            outcome,
+            relation,
+        } => BehaviorCrossRelationV1::Direct {
+            edge,
+            application,
+            outcome,
+            relation,
+            identity,
+        },
+        BehaviorCrossRelationInputV1::Candidate { edge, arm, outcome } => {
+            BehaviorCrossRelationV1::Candidate {
+                edge,
+                arm,
+                outcome,
+                identity,
+            }
+        }
+        BehaviorCrossRelationInputV1::Open {
+            dependency,
+            relation,
+        } => BehaviorCrossRelationV1::Open {
+            dependency,
+            relation,
+            identity,
+        },
+    })
+}
+
+fn derive_profiles(
+    registry: &RegistrySpecV1,
+    eligibility: &EligibilitySpecV1,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<
+    (
+        CallableTopologyDerivationProfileV1,
+        CallableTopologyEligibilityProfileV1,
+    ),
+    I2bDTopologyError,
+> {
+    let mut direct_producers = Vec::new();
+    for class in registry.direct_classes.iter().copied() {
+        let payload = vec![1, class.tag()];
+        let identity = mint(
+            session,
+            budget,
+            StableDirectRuleProducerIdentityV1::DOMAIN,
+            payload,
+            StableDirectRuleProducerIdentityV1,
+        )?;
+        direct_producers.push(DirectRuleProducerV1 { class, identity });
+    }
+    direct_producers.sort_by(|left, right| left.identity.cmp(&right.identity));
+    if direct_producers
+        .windows(2)
+        .any(|pair| pair[0].identity == pair[1].identity)
+    {
+        return Err(I2bDTopologyError::AmbiguousRuleRegistry);
+    }
+    let mut direct_payload = Vec::new();
+    direct_payload.extend_from_slice(&1u32.to_le_bytes());
+    direct_payload.extend_from_slice(&registry.matching_semantics_version.to_le_bytes());
+    write_len(&mut direct_payload, direct_producers.len())?;
+    for producer in &direct_producers {
+        direct_payload.push(producer.class.tag());
+        write_bytes(&mut direct_payload, producer.identity.canonical_bytes())?;
+    }
+    let direct_identity = mint(
+        session,
+        budget,
+        StableDirectRuleRegistryIdentityV1::DOMAIN,
+        direct_payload,
+        StableDirectRuleRegistryIdentityV1,
+    )?;
+    let direct = DirectRuleRegistryV1 {
+        schema_version: 1,
+        matching_semantics_version: registry.matching_semantics_version,
+        producers: direct_producers.into_boxed_slice(),
+        identity: direct_identity,
+    };
+
+    let mut adapter_producers = Vec::new();
+    for class in registry.adapter_classes.iter().copied() {
+        let payload = vec![1, class.tag()];
+        let identity = mint(
+            session,
+            budget,
+            StableApplicationAdapterProducerIdentityV1::DOMAIN,
+            payload,
+            StableApplicationAdapterProducerIdentityV1,
+        )?;
+        adapter_producers.push(ApplicationAdapterProducerV1 { class, identity });
+    }
+    adapter_producers.sort_by(|left, right| left.identity.cmp(&right.identity));
+    if adapter_producers
+        .windows(2)
+        .any(|pair| pair[0].identity == pair[1].identity)
+    {
+        return Err(I2bDTopologyError::AmbiguousRuleRegistry);
+    }
+    let mut adapter_payload = Vec::new();
+    adapter_payload.extend_from_slice(&1u32.to_le_bytes());
+    adapter_payload.extend_from_slice(&registry.matching_semantics_version.to_le_bytes());
+    write_len(&mut adapter_payload, adapter_producers.len())?;
+    for producer in &adapter_producers {
+        adapter_payload.push(producer.class.tag());
+        write_bytes(&mut adapter_payload, producer.identity.canonical_bytes())?;
+    }
+    let adapter_identity = mint(
+        session,
+        budget,
+        StableApplicationAdapterRegistryIdentityV1::DOMAIN,
+        adapter_payload,
+        StableApplicationAdapterRegistryIdentityV1,
+    )?;
+    let adapters = ApplicationAdapterRegistryV1 {
+        schema_version: 1,
+        matching_semantics_version: registry.matching_semantics_version,
+        producers: adapter_producers.into_boxed_slice(),
+        identity: adapter_identity,
+    };
+    let mut profile_payload = Vec::new();
+    write_bytes(&mut profile_payload, direct.identity.canonical_bytes())?;
+    write_bytes(&mut profile_payload, adapters.identity.canonical_bytes())?;
+    let identity = mint(
+        session,
+        budget,
+        StableCallableTopologyDerivationProfileIdentityV1::DOMAIN,
+        profile_payload,
+        StableCallableTopologyDerivationProfileIdentityV1,
+    )?;
+    let derivation = CallableTopologyDerivationProfileV1 {
+        direct,
+        adapters,
+        identity,
+    };
+
+    if !eligibility.block_rule_unavailable
+        || !eligibility.block_no_common
+        || !eligibility.block_unsupported
+        || !eligibility.block_unadmitted_open
+    {
+        return Err(I2bDTopologyError::InvalidEligibilityProfile);
+    }
+    let mut eligibility_payload = Vec::new();
+    eligibility_payload.extend_from_slice(&eligibility.policy_version.to_le_bytes());
+    eligibility_payload.extend_from_slice(&eligibility.blocker_profile_version.to_le_bytes());
+    eligibility_payload.extend_from_slice(&[
+        u8::from(eligibility.block_rule_unavailable),
+        u8::from(eligibility.block_no_common),
+        u8::from(eligibility.block_unsupported),
+        u8::from(eligibility.block_unadmitted_open),
+    ]);
+    let eligibility_identity = mint(
+        session,
+        budget,
+        StableCallableTopologyEligibilityProfileIdentityV1::DOMAIN,
+        eligibility_payload,
+        StableCallableTopologyEligibilityProfileIdentityV1,
+    )?;
+    let eligibility = CallableTopologyEligibilityProfileV1 {
+        policy_version: eligibility.policy_version,
+        blocker_profile_version: eligibility.blocker_profile_version,
+        block_rule_unavailable: eligibility.block_rule_unavailable,
+        block_no_common: eligibility.block_no_common,
+        block_unsupported: eligibility.block_unsupported,
+        block_unadmitted_open: eligibility.block_unadmitted_open,
+        identity: eligibility_identity,
+    };
+    Ok((derivation, eligibility))
+}
+
+fn direct_protocol_ref(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    target: DefId,
+    session: &mut I1Session,
+) -> Result<TopologyBoundCallableProtocolRefV5, I2bDTopologyError> {
+    let owner = shadow
+        .owners
+        .get(&target)
+        .ok_or(I2bDTopologyError::MissingOwner)?;
+    let local = module
+        .callable_signatures
+        .by_definition
+        .get(target)
+        .and_then(|value| *value)
+        .ok_or(I2bDTopologyError::MissingProtocol)?;
+    let semantic = shadow
+        .semantic
+        .protocols
+        .get(&local)
+        .ok_or(I2bDTopologyError::MissingProtocol)?;
+    let producer = producer_identity(session, GeneratedCallableRuleV1::DirectDefinition)?;
+    let mut declaration_payload = vec![1];
+    write_bytes(&mut declaration_payload, owner.canonical_bytes())?;
+    write_bytes(&mut declaration_payload, producer.canonical_bytes())?;
+    let expected = StableCallableProtocolDeclarationIdentity::mint(session, declaration_payload)?;
+    let mut matches =
+        shadow.relations.references.iter().filter(|reference| {
+            reference.declaration.canonical_bytes() == expected.canonical_bytes()
+        });
+    let reference = matches
+        .next()
+        .ok_or(I2bDTopologyError::MissingDirectInterface)?;
+    if matches.next().is_some() {
+        return Err(I2bDTopologyError::AmbiguousDirectInterface);
+    }
+    if reference.local != local
+        || reference.semantic.canonical_bytes() != semantic.canonical_bytes()
+    {
+        return Err(I2bDTopologyError::MissingDirectInterface);
+    }
+    Ok(reference.clone())
+}
+
+fn definition_usage<'a>(
+    shadow: &'a ShadowCallableUsageAuthorityV1,
+    definition: DefId,
+) -> Result<&'a DefinitionUsageV1, I2bDTopologyError> {
+    shadow
+        .definition_usage
+        .iter()
+        .find(|usage| usage.definition == definition)
+        .ok_or(I2bDTopologyError::MissingDefinitionUsage)
+}
+
+fn direct_subject_requirement<'a>(
+    subjects: &'a PrivateSubjectRequirementDerivationV1,
+    owner: &StableCallableOwnerDefinitionIdentityV5,
+) -> Result<&'a CandidateSubjectRequirementV1, I2bDTopologyError> {
+    let mut matches = subjects.requirements.iter().filter(|requirement| {
+        matches!(
+            &requirement.subject,
+            CallableRequirementSubjectV1::DirectDefinition { definition, .. }
+                if definition.canonical_bytes() == owner.canonical_bytes()
+        )
+    });
+    let first = matches
+        .next()
+        .ok_or(I2bDTopologyError::MissingInvocationSubject)?;
+    if matches.next().is_some() {
+        return Err(I2bDTopologyError::MissingInvocationSubject);
+    }
+    Ok(first)
+}
+
+fn code_target(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    target: DefId,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<DirectCallCodeTargetAuthorityV1, I2bDTopologyError> {
+    let target_owner = shadow
+        .owners
+        .get(&target)
+        .ok_or(I2bDTopologyError::MissingOwner)?
+        .clone();
+    let target_protocol_ref = direct_protocol_ref(module, shadow, target, session)?;
+    let mut producer_payload = vec![1];
+    write_bytes(&mut producer_payload, target_owner.canonical_bytes())?;
+    let declaration_producer = mint(
+        session,
+        budget,
+        StableDirectProtocolDeclarationProducerIdentityV1::DOMAIN,
+        producer_payload,
+        StableDirectProtocolDeclarationProducerIdentityV1,
+    )?;
+    let mut payload = Vec::new();
+    write_bytes(&mut payload, target_owner.canonical_bytes())?;
+    write_bytes(
+        &mut payload,
+        target_protocol_ref.declaration.canonical_bytes(),
+    )?;
+    write_bytes(&mut payload, target_protocol_ref.semantic.canonical_bytes())?;
+    write_bytes(&mut payload, declaration_producer.canonical_bytes())?;
+    let identity = mint(
+        session,
+        budget,
+        StableDirectCallCodeTargetAuthorityIdentityV1::DOMAIN,
+        payload,
+        StableDirectCallCodeTargetAuthorityIdentityV1,
+    )?;
+    Ok(DirectCallCodeTargetAuthorityV1 {
+        target_definition: target,
+        target_owner,
+        target_protocol_ref,
+        declaration_producer,
+        identity,
+    })
+}
+
+fn caller_entry_input(
+    shadow: &ShadowCallableUsageAuthorityV1,
+    caller: DefId,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<StableCallerEntryInputAuthorityIdentityV1, I2bDTopologyError> {
+    let owner = shadow
+        .owners
+        .get(&caller)
+        .ok_or(I2bDTopologyError::MissingOwner)?;
+    let usage = definition_usage(shadow, caller)?;
+    let mut payload = Vec::new();
+    write_bytes(&mut payload, owner.canonical_bytes())?;
+    write_bytes(
+        &mut payload,
+        usage.parameter_profile.identity.canonical_bytes(),
+    )?;
+    mint(
+        session,
+        budget,
+        StableCallerEntryInputAuthorityIdentityV1::DOMAIN,
+        payload,
+        StableCallerEntryInputAuthorityIdentityV1,
+    )
+}
+
+fn invocation_subject(
+    occurrence: &LanguageCallOccurrenceV5,
+    code_target: &DirectCallCodeTargetAuthorityV1,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    subjects: &PrivateSubjectRequirementDerivationV1,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<DirectCallInvocationSubjectV1, I2bDTopologyError> {
+    let mut payload = Vec::new();
+    match occurrence.kind {
+        CallableLanguageCallSiteKindV5::ApplyStatic => {
+            payload.push(1);
+            write_bytes(&mut payload, code_target.identity.canonical_bytes())?;
+            let identity = mint(
+                session,
+                budget,
+                StableDirectCallInvocationSubjectIdentityV1::DOMAIN,
+                payload,
+                StableDirectCallInvocationSubjectIdentityV1,
+            )?;
+            Ok(DirectCallInvocationSubjectV1::StaticDefinitionApplication {
+                definition_authority: code_target.identity.clone(),
+                identity,
+            })
+        }
+        CallableLanguageCallSiteKindV5::TailCallToDefinition => {
+            let caller_entry_input =
+                caller_entry_input(shadow, occurrence.source_definition, session, budget)?;
+            payload.push(2);
+            write_bytes(&mut payload, caller_entry_input.canonical_bytes())?;
+            let identity = mint(
+                session,
+                budget,
+                StableDirectCallInvocationSubjectIdentityV1::DOMAIN,
+                payload,
+                StableDirectCallInvocationSubjectIdentityV1,
+            )?;
+            Ok(DirectCallInvocationSubjectV1::TailDefinitionApplication {
+                caller_entry_input,
+                identity,
+            })
+        }
+        CallableLanguageCallSiteKindV5::TailSelfRecurrence => {
+            let caller_entry_input =
+                caller_entry_input(shadow, occurrence.source_definition, session, budget)?;
+            let mut recurrence_payload = Vec::new();
+            write_bytes(
+                &mut recurrence_payload,
+                occurrence.source_owner.canonical_bytes(),
+            )?;
+            write_bytes(
+                &mut recurrence_payload,
+                occurrence.identity.canonical_bytes(),
+            )?;
+            write_bytes(
+                &mut recurrence_payload,
+                caller_entry_input.canonical_bytes(),
+            )?;
+            let recurrence = mint(
+                session,
+                budget,
+                StableTailSelfRecurrenceAuthorityIdentityV1::DOMAIN,
+                recurrence_payload,
+                StableTailSelfRecurrenceAuthorityIdentityV1,
+            )?;
+            payload.push(3);
+            write_bytes(&mut payload, caller_entry_input.canonical_bytes())?;
+            write_bytes(&mut payload, recurrence.canonical_bytes())?;
+            let identity = mint(
+                session,
+                budget,
+                StableDirectCallInvocationSubjectIdentityV1::DOMAIN,
+                payload,
+                StableDirectCallInvocationSubjectIdentityV1,
+            )?;
+            Ok(DirectCallInvocationSubjectV1::TailSelfRecurrence {
+                caller_entry_input,
+                recurrence,
+                identity,
+            })
+        }
+        CallableLanguageCallSiteKindV5::CurrentClosureInvocation => {
+            let recursive = shadow
+                .recursive_current
+                .iter()
+                .find(|authority| authority.helper == code_target.target_definition)
+                .ok_or(I2bDTopologyError::IncompleteCurrentClosureAuthority)?;
+            let mut closure_path = occurrence.structural_path.to_vec();
+            closure_path.push(0);
+            let mut closure_payload = Vec::new();
+            write_bytes(
+                &mut closure_payload,
+                occurrence.source_owner.canonical_bytes(),
+            )?;
+            write_path(&mut closure_payload, &closure_path)?;
+            write_bytes(&mut closure_payload, occurrence.identity.canonical_bytes())?;
+            let current_closure_occurrence = mint(
+                session,
+                budget,
+                StableCurrentClosureOccurrenceIdentityV1::DOMAIN,
+                closure_payload,
+                StableCurrentClosureOccurrenceIdentityV1,
+            )?;
+            let mut inherited = Vec::new();
+            for construction in recursive.origins.iter() {
+                let relation = shadow
+                    .relations
+                    .constructions
+                    .iter()
+                    .find(|relation| {
+                        relation.helper == code_target.target_definition
+                            && relation.construction.canonical_bytes()
+                                == construction.canonical_bytes()
+                    })
+                    .ok_or(I2bDTopologyError::IncompleteCurrentClosureAuthority)?;
+                if relation.protocol_ref.semantic.canonical_bytes()
+                    != code_target.target_protocol_ref.semantic.canonical_bytes()
+                {
+                    return Err(I2bDTopologyError::IncompleteCurrentClosureAuthority);
+                }
+                let capture = shadow
+                    .capture_contracts
+                    .iter()
+                    .find(|capture| {
+                        capture.construction.canonical_bytes() == construction.canonical_bytes()
+                    })
+                    .ok_or(I2bDTopologyError::IncompleteCurrentClosureAuthority)?;
+                let mut requirements = subjects.requirements.iter().filter(|requirement| {
+                    matches!(
+                        &requirement.subject,
+                        CallableRequirementSubjectV1::CurrentClosureReference {
+                            produced_definition,
+                            inherited_construction,
+                            ..
+                        } if produced_definition.canonical_bytes()
+                            == code_target.target_owner.canonical_bytes()
+                            && inherited_construction.canonical_bytes()
+                                == construction.canonical_bytes()
+                    )
+                });
+                let requirement = requirements
+                    .next()
+                    .ok_or(I2bDTopologyError::IncompleteCurrentClosureAuthority)?;
+                if requirements.next().is_some()
+                    || requirement
+                        .recursive_current
+                        .as_ref()
+                        .map(|value| value.canonical_bytes())
+                        != Some(recursive.identity.canonical_bytes())
+                    || requirement
+                        .capture_contract
+                        .as_ref()
+                        .map(|value| value.canonical_bytes())
+                        != Some(capture.identity.canonical_bytes())
+                {
+                    return Err(I2bDTopologyError::IncompleteCurrentClosureAuthority);
+                }
+                inherited.push(InheritedRecursiveConstructionV1 {
+                    construction: construction.clone(),
+                    protocol_declaration: relation.protocol_ref.declaration.clone(),
+                    capture_contract: capture.identity.clone(),
+                    current_requirement: requirement.identity.clone(),
+                });
+            }
+            inherited.sort_by(|left, right| left.construction.cmp(&right.construction));
+            if inherited.len() != recursive.origins.len() {
+                return Err(I2bDTopologyError::IncompleteCurrentClosureAuthority);
+            }
+            payload.push(4);
+            write_bytes(&mut payload, current_closure_occurrence.canonical_bytes())?;
+            write_bytes(&mut payload, code_target.target_owner.canonical_bytes())?;
+            write_len(&mut payload, inherited.len())?;
+            for item in &inherited {
+                write_bytes(&mut payload, item.construction.canonical_bytes())?;
+                write_bytes(&mut payload, item.protocol_declaration.canonical_bytes())?;
+                write_bytes(&mut payload, item.capture_contract.canonical_bytes())?;
+                write_bytes(&mut payload, item.current_requirement.canonical_bytes())?;
+            }
+            write_bytes(&mut payload, recursive.identity.canonical_bytes())?;
+            payload.extend_from_slice(b"CAPTURED_ENVIRONMENT\0RECURSIVE_CURRENT_LIFETIME_V1");
+            let identity = mint(
+                session,
+                budget,
+                StableDirectCallInvocationSubjectIdentityV1::DOMAIN,
+                payload,
+                StableDirectCallInvocationSubjectIdentityV1,
+            )?;
+            Ok(DirectCallInvocationSubjectV1::CurrentClosureValue {
+                current_closure_occurrence,
+                helper: code_target.target_owner.clone(),
+                inherited: inherited.into_boxed_slice(),
+                recursive_current: recursive.identity.clone(),
+                identity,
+            })
+        }
+        _ => Err(I2bDTopologyError::MalformedDirectAuthority),
+    }
+}
+
+fn semantic_signature(
+    module: &MonoCatModule,
+    node: MonoCatId,
+) -> Result<SemanticMorphismSignature, I2bDTopologyError> {
+    module
+        .node_semantic_signatures
+        .get(node)
+        .and_then(|value| *value)
+        .ok_or(I2bDTopologyError::MalformedArgumentAuthority)
+}
+
+fn logical_value(
+    occurrence: &LanguageCallOccurrenceV5,
+    ordinal: usize,
+    expression_path: &[u16],
+    semantic_object: StableSemanticObjectIdentityV1,
+    mode: SemanticParameterUsageMode,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<DirectCallLogicalValueV1, I2bDTopologyError> {
+    let ordinal = u32::try_from(ordinal).map_err(|_| I2bDTopologyError::CanonicalLengthOverflow)?;
+    let mut payload = Vec::new();
+    write_bytes(&mut payload, occurrence.identity.canonical_bytes())?;
+    payload.extend_from_slice(&ordinal.to_le_bytes());
+    write_path(&mut payload, expression_path)?;
+    write_bytes(&mut payload, semantic_object.canonical_bytes())?;
+    let coordinate = mint(
+        session,
+        budget,
+        StableSemanticValueCoordinateIdentityV1::DOMAIN,
+        payload,
+        StableSemanticValueCoordinateIdentityV1,
+    )?;
+    Ok(DirectCallLogicalValueV1 {
+        ordinal,
+        coordinate,
+        semantic_object,
+        mode,
+    })
+}
+
+fn encode_logical_values(
+    bytes: &mut Vec<u8>,
+    values: &[DirectCallLogicalValueV1],
+) -> Result<(), I2bDTopologyError> {
+    write_len(bytes, values.len())?;
+    for value in values {
+        bytes.extend_from_slice(&value.ordinal.to_le_bytes());
+        write_bytes(bytes, value.coordinate.canonical_bytes())?;
+        write_bytes(bytes, value.semantic_object.canonical_bytes())?;
+        bytes.push(value.mode.tag());
+    }
+    Ok(())
+}
+
+fn explicit_arguments(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    occurrence: &LanguageCallOccurrenceV5,
+    expected: &SemanticParameterUsageProfileV1,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<DirectCallArgumentRelationV1, I2bDTopologyError> {
+    let node = module
+        .graph
+        .nodes
+        .get(occurrence.node)
+        .ok_or(I2bDTopologyError::MissingNode {
+            owner: occurrence.source_definition,
+            node: occurrence.node,
+        })?;
+    let expression_nodes = match node {
+        MonoCatNode::CatApplyStatic { args, .. } => {
+            let target = semantic_signature(module, *args)?.target;
+            let target_identity = shadow
+                .semantic
+                .objects
+                .get(&target)
+                .ok_or(I2bDTopologyError::MalformedArgumentAuthority)?;
+            let protocol = module
+                .callable_signatures
+                .semantic(
+                    module
+                        .callable_signatures
+                        .by_definition
+                        .get(match node {
+                            MonoCatNode::CatApplyStatic { callee, .. } => *callee,
+                            _ => unreachable!(),
+                        })
+                        .and_then(|value| *value)
+                        .ok_or(I2bDTopologyError::MissingProtocol)?,
+                )
+                .map_err(|_| I2bDTopologyError::MissingProtocol)?;
+            let domain_identity = shadow
+                .semantic
+                .objects
+                .get(&protocol.domain)
+                .ok_or(I2bDTopologyError::MalformedArgumentAuthority)?;
+            if target_identity.canonical_bytes() != domain_identity.canonical_bytes() {
+                return Err(I2bDTopologyError::MalformedArgumentAuthority);
+            }
+            vec![(*args, 0u16)]
+        }
+        MonoCatNode::CatEval { arguments, .. } => arguments
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(ordinal, node)| {
+                Ok((
+                    node,
+                    u16::try_from(ordinal + 1)
+                        .map_err(|_| I2bDTopologyError::CanonicalLengthOverflow)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, I2bDTopologyError>>()?,
+        _ => return Err(I2bDTopologyError::MalformedArgumentAuthority),
+    };
+    let mut values = Vec::new();
+    if matches!(node, MonoCatNode::CatApplyStatic { .. }) {
+        for (ordinal, expected_value) in expected.logical_parameters.iter().enumerate() {
+            let mut path = occurrence.structural_path.to_vec();
+            path.push(expression_nodes[0].1);
+            values.push(logical_value(
+                occurrence,
+                ordinal,
+                &path,
+                expected_value.semantic_object.clone(),
+                expected_value.mode,
+                session,
+                budget,
+            )?);
+        }
+    } else {
+        if expression_nodes.len() != expected.logical_parameters.len() {
+            return Err(I2bDTopologyError::ApplicationMismatch);
+        }
+        for (ordinal, ((node, child_ordinal), expected_value)) in expression_nodes
+            .iter()
+            .zip(expected.logical_parameters.iter())
+            .enumerate()
+        {
+            let actual = semantic_signature(module, *node)?.target;
+            let actual = shadow
+                .semantic
+                .objects
+                .get(&actual)
+                .ok_or(I2bDTopologyError::MalformedArgumentAuthority)?;
+            if actual.canonical_bytes() != expected_value.semantic_object.canonical_bytes() {
+                return Err(I2bDTopologyError::ApplicationMismatch);
+            }
+            let mut path = occurrence.structural_path.to_vec();
+            path.push(*child_ordinal);
+            values.push(logical_value(
+                occurrence,
+                ordinal,
+                &path,
+                actual.clone(),
+                expected_value.mode,
+                session,
+                budget,
+            )?);
+        }
+    }
+    let mut payload = vec![1];
+    write_bytes(&mut payload, occurrence.identity.canonical_bytes())?;
+    write_bytes(
+        &mut payload,
+        expected.application_convention.canonical_bytes(),
+    )?;
+    encode_logical_values(&mut payload, &values)?;
+    let identity = mint(
+        session,
+        budget,
+        StableDirectCallArgumentRelationIdentityV1::DOMAIN,
+        payload,
+        StableDirectCallArgumentRelationIdentityV1,
+    )?;
+    Ok(DirectCallArgumentRelationV1::ExplicitArgumentExpression {
+        occurrence: occurrence.identity.clone(),
+        application_convention: expected.application_convention.clone(),
+        values: values.into_boxed_slice(),
+        identity,
+    })
+}
+
+fn current_input_arguments(
+    shadow: &ShadowCallableUsageAuthorityV1,
+    occurrence: &LanguageCallOccurrenceV5,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<DirectCallArgumentRelationV1, I2bDTopologyError> {
+    let usage = definition_usage(shadow, occurrence.source_definition)?;
+    let caller_entry = caller_entry_input(shadow, occurrence.source_definition, session, budget)?;
+    let mut values = Vec::new();
+    for (ordinal, parameter) in usage
+        .parameter_profile
+        .logical_parameters
+        .iter()
+        .enumerate()
+    {
+        values.push(logical_value(
+            occurrence,
+            ordinal,
+            &occurrence.structural_path,
+            parameter.semantic_object.clone(),
+            parameter.mode,
+            session,
+            budget,
+        )?);
+    }
+    let mut payload = vec![2];
+    write_bytes(&mut payload, occurrence.identity.canonical_bytes())?;
+    write_bytes(&mut payload, caller_entry.canonical_bytes())?;
+    write_bytes(
+        &mut payload,
+        usage
+            .parameter_profile
+            .application_convention
+            .canonical_bytes(),
+    )?;
+    encode_logical_values(&mut payload, &values)?;
+    let identity = mint(
+        session,
+        budget,
+        StableDirectCallArgumentRelationIdentityV1::DOMAIN,
+        payload,
+        StableDirectCallArgumentRelationIdentityV1,
+    )?;
+    Ok(DirectCallArgumentRelationV1::CurrentMorphismInput {
+        occurrence: occurrence.identity.clone(),
+        caller_entry_input: caller_entry,
+        application_convention: usage.parameter_profile.application_convention.clone(),
+        values: values.into_boxed_slice(),
+        identity,
+    })
+}
+
+fn exact_application_match(
+    arguments: &DirectCallArgumentRelationV1,
+    expected: &SemanticParameterUsageProfileV1,
+) -> bool {
+    arguments.application_convention().canonical_bytes()
+        == expected.application_convention.canonical_bytes()
+        && arguments.values().len() == expected.logical_parameters.len()
+        && arguments
+            .values()
+            .iter()
+            .zip(expected.logical_parameters.iter())
+            .all(|(actual, expected)| {
+                actual.ordinal == expected.ordinal
+                    && actual.semantic_object.canonical_bytes()
+                        == expected.semantic_object.canonical_bytes()
+                    && actual.mode == expected.mode
+            })
+}
+
+fn local_object_for_stable<'a>(
+    module: &'a MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    stable: &StableSemanticObjectIdentityV1,
+) -> Result<&'a crate::pcg::callable_signature::SemanticObject, I2bDTopologyError> {
+    let mut matching = shadow
+        .semantic
+        .objects
+        .iter()
+        .filter_map(|(local, candidate)| {
+            (candidate.canonical_bytes() == stable.canonical_bytes()).then_some(local)
+        });
+    let local = matching
+        .next()
+        .ok_or(I2bDTopologyError::ApplicationMismatch)?;
+    let value = module
+        .callable_signatures
+        .objects
+        .get(*local)
+        .ok_or(I2bDTopologyError::ApplicationMismatch)?;
+    for duplicate in matching {
+        if module.callable_signatures.objects.get(*duplicate) != Some(value) {
+            return Err(I2bDTopologyError::ApplicationMismatch);
+        }
+    }
+    Ok(value)
+}
+
+fn stable_product_members(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    stable: &StableSemanticObjectIdentityV1,
+) -> Result<Option<Vec<StableSemanticObjectIdentityV1>>, I2bDTopologyError> {
+    let crate::pcg::callable_signature::SemanticObject::Product(fields) =
+        local_object_for_stable(module, shadow, stable)?
+    else {
+        return Ok(None);
+    };
+    fields
+        .iter()
+        .map(|field| {
+            shadow
+                .semantic
+                .objects
+                .get(field)
+                .cloned()
+                .ok_or(I2bDTopologyError::ApplicationMismatch)
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
+fn is_unit_object(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    stable: &StableSemanticObjectIdentityV1,
+) -> Result<bool, I2bDTopologyError> {
+    Ok(matches!(
+        local_object_for_stable(module, shadow, stable)?,
+        crate::pcg::callable_signature::SemanticObject::Unit
+    ))
+}
+
+fn application_match(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    arguments: &DirectCallArgumentRelationV1,
+    expected: &SemanticParameterUsageProfileV1,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<DirectCallApplicationMatchV1, I2bDTopologyError> {
+    if exact_application_match(arguments, expected) {
+        return Ok(DirectCallApplicationMatchV1::ExactApplicationMatch);
+    }
+    let actual = arguments.values();
+    let formal = &expected.logical_parameters;
+    let class = match (actual.len(), formal.len()) {
+        (0, 1)
+            if formal[0].ordinal == 0
+                && formal[0].mode == SemanticParameterUsageMode::Trivial
+                && is_unit_object(module, shadow, &formal[0].semantic_object)? =>
+        {
+            ApplicationConventionAdapterRuleClassV1::UnitInsertion
+        }
+        (1, 0)
+            if actual[0].ordinal == 0
+                && actual[0].mode == SemanticParameterUsageMode::Trivial
+                && is_unit_object(module, shadow, &actual[0].semantic_object)? =>
+        {
+            ApplicationConventionAdapterRuleClassV1::UnitElision
+        }
+        (1, count)
+            if count > 1
+                && stable_product_members(module, shadow, &actual[0].semantic_object)?
+                    .is_some_and(|members| {
+                        members.len() == formal.len()
+                            && members
+                                .iter()
+                                .zip(formal.iter())
+                                .all(|(member, parameter)| {
+                                    member.canonical_bytes()
+                                        == parameter.semantic_object.canonical_bytes()
+                                        && parameter.mode == actual[0].mode
+                                })
+                    }) =>
+        {
+            ApplicationConventionAdapterRuleClassV1::ProductSpread
+        }
+        (count, 1)
+            if count > 1
+                && stable_product_members(module, shadow, &formal[0].semantic_object)?
+                    .is_some_and(|members| {
+                        members.len() == actual.len()
+                            && members.iter().zip(actual.iter()).all(|(member, value)| {
+                                member.canonical_bytes() == value.semantic_object.canonical_bytes()
+                                    && value.mode == formal[0].mode
+                            })
+                    }) =>
+        {
+            ApplicationConventionAdapterRuleClassV1::ProductGather
+        }
+        _ => return Err(I2bDTopologyError::ApplicationMismatch),
+    };
+    let source_values = actual
+        .iter()
+        .map(|value| value.semantic_object.clone())
+        .collect::<Vec<_>>()
+        .into_boxed_slice();
+    let target_values = formal
+        .iter()
+        .map(|value| value.semantic_object.clone())
+        .collect::<Vec<_>>()
+        .into_boxed_slice();
+    let mut payload = vec![class.tag()];
+    write_bytes(
+        &mut payload,
+        arguments.application_convention().canonical_bytes(),
+    )?;
+    write_bytes(
+        &mut payload,
+        expected.application_convention.canonical_bytes(),
+    )?;
+    write_record_set(&mut payload, &source_values, |value| {
+        value.canonical_bytes()
+    })?;
+    write_record_set(&mut payload, &target_values, |value| {
+        value.canonical_bytes()
+    })?;
+    let identity = mint(
+        session,
+        budget,
+        StableApplicationConventionAdapterRequestIdentityV1::DOMAIN,
+        payload,
+        StableApplicationConventionAdapterRequestIdentityV1,
+    )?;
+    Ok(DirectCallApplicationMatchV1::AdapterRequired(
+        ApplicationConventionAdapterRequestV1 {
+            class,
+            source_convention: arguments.application_convention().clone(),
+            target_convention: expected.application_convention.clone(),
+            source_values,
+            target_values,
+            identity,
+        },
+    ))
+}
+
+fn mint_application(
+    occurrence: &LanguageCallOccurrenceV5,
+    code_target: DirectCallCodeTargetAuthorityV1,
+    invocation_subject: DirectCallInvocationSubjectV1,
+    expected: &DefinitionUsageV1,
+    arguments: DirectCallArgumentRelationV1,
+    application_match: DirectCallApplicationMatchV1,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<DirectCallApplicationAuthorityV1, I2bDTopologyError> {
+    let mut payload = Vec::new();
+    write_bytes(&mut payload, occurrence.identity.canonical_bytes())?;
+    payload.push(occurrence.kind.tag());
+    write_bytes(&mut payload, code_target.identity.canonical_bytes())?;
+    write_bytes(
+        &mut payload,
+        invocation_subject.identity().canonical_bytes(),
+    )?;
+    write_bytes(
+        &mut payload,
+        expected.parameter_profile.identity.canonical_bytes(),
+    )?;
+    write_bytes(&mut payload, expected.result_identity.canonical_bytes())?;
+    write_bytes(&mut payload, arguments.identity().canonical_bytes())?;
+    match &application_match {
+        DirectCallApplicationMatchV1::ExactApplicationMatch => payload.push(1),
+        DirectCallApplicationMatchV1::AdapterRequired(request) => {
+            payload.push(2);
+            write_bytes(&mut payload, request.identity.canonical_bytes())?;
+        }
+    }
+    let identity = mint(
+        session,
+        budget,
+        StableDirectCallApplicationAuthorityIdentityV1::DOMAIN,
+        payload,
+        StableDirectCallApplicationAuthorityIdentityV1,
+    )?;
+    Ok(DirectCallApplicationAuthorityV1 {
+        occurrence: occurrence.identity.clone(),
+        kind: occurrence.kind,
+        code_target,
+        invocation_subject,
+        expected_parameter_profile: expected.parameter_profile.clone(),
+        semantic_result_mode: expected.result_identity.clone(),
+        arguments,
+        application_match,
+        identity,
+    })
+}
+
+fn direct_rule_request(
+    application: &DirectCallApplicationAuthorityV1,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<DirectRuleRequestV1, I2bDTopologyError> {
+    let class = DirectRuleClassV1::for_call(application.kind)?;
+    let mut payload = vec![class.tag()];
+    write_bytes(&mut payload, application.identity.canonical_bytes())?;
+    let identity = mint(
+        session,
+        budget,
+        StableDirectRuleRequestIdentityV1::DOMAIN,
+        payload,
+        StableDirectRuleRequestIdentityV1,
+    )?;
+    Ok(DirectRuleRequestV1 {
+        class,
+        application: application.identity.clone(),
+        identity,
+    })
+}
+
+fn mint_census(
+    profile: &CallableTopologyDerivationProfileV1,
+    registry_kind: RegistryKindV1,
+    request: ProducerClassCensusRequestV1,
+    matching_producers: Vec<Box<[u8]>>,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<CompleteProducerClassCensusV1, I2bDTopologyError> {
+    let matching_semantics_version = match registry_kind {
+        RegistryKindV1::DirectRule => profile.direct.matching_semantics_version,
+        RegistryKindV1::ApplicationAdapter => profile.adapters.matching_semantics_version,
+    };
+    let mut payload = Vec::new();
+    write_bytes(&mut payload, profile.identity.canonical_bytes())?;
+    payload.push(registry_kind.tag());
+    match &request {
+        ProducerClassCensusRequestV1::Direct(request) => {
+            payload.push(1);
+            write_bytes(&mut payload, request.identity.canonical_bytes())?;
+            payload.push(request.class.tag());
+        }
+        ProducerClassCensusRequestV1::Adapter(request) => {
+            payload.push(2);
+            write_bytes(&mut payload, request.identity.canonical_bytes())?;
+            payload.push(request.class.tag());
+        }
+    }
+    payload.extend_from_slice(&matching_semantics_version.to_le_bytes());
+    write_len(&mut payload, matching_producers.len())?;
+    for producer in &matching_producers {
+        write_bytes(&mut payload, producer)?;
+    }
+    let identity = mint(
+        session,
+        budget,
+        StableProducerClassCensusIdentityV1::DOMAIN,
+        payload,
+        StableProducerClassCensusIdentityV1,
+    )?;
+    Ok(CompleteProducerClassCensusV1 {
+        derivation_profile: profile.identity.clone(),
+        registry_kind,
+        request,
+        matching_producers: matching_producers.into_boxed_slice(),
+        matching_semantics_version,
+        identity,
+    })
+}
+
+fn derive_direct_outcome(
+    occurrence: &LanguageCallOccurrenceV5,
+    application: &DirectCallApplicationAuthorityV1,
+    disposition: PreUlRequirementDispositionV1,
+    profile: &CallableTopologyDerivationProfileV1,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<(DirectCallUsageOutcomeV1, Option<DirectCallUsageRelationV1>), I2bDTopologyError> {
+    match &application.application_match {
+        DirectCallApplicationMatchV1::ExactApplicationMatch => {
+            let request = direct_rule_request(application, session, budget)?;
+            let matches = profile
+                .direct
+                .producers
+                .iter()
+                .filter(|producer| producer.class == request.class)
+                .collect::<Vec<_>>();
+            if matches.len() > 1 {
+                return Err(I2bDTopologyError::AmbiguousRuleRegistry);
+            }
+            let census = mint_census(
+                profile,
+                RegistryKindV1::DirectRule,
+                ProducerClassCensusRequestV1::Direct(request.clone()),
+                matches
+                    .iter()
+                    .map(|producer| producer.identity.canonical_bytes().into())
+                    .collect(),
+                session,
+                budget,
+            )?;
+            let Some(producer) = matches.first() else {
+                let mut payload = vec![2, DirectCallUnavailableStageV1::DirectRule.tag()];
+                write_bytes(&mut payload, application.identity.canonical_bytes())?;
+                write_bytes(&mut payload, profile.identity.canonical_bytes())?;
+                write_bytes(&mut payload, census.identity.canonical_bytes())?;
+                let identity = mint(
+                    session,
+                    budget,
+                    StableDirectCallUsageOutcomeIdentityV1::DOMAIN,
+                    payload,
+                    StableDirectCallUsageOutcomeIdentityV1,
+                )?;
+                return Ok((
+                    DirectCallUsageOutcomeV1::RuleUnavailable {
+                        application: application.identity.clone(),
+                        derivation_profile: profile.identity.clone(),
+                        unavailable_stage: DirectCallUnavailableStageV1::DirectRule,
+                        census,
+                        identity,
+                    },
+                    None,
+                ));
+            };
+            let mut payload = vec![1];
+            write_bytes(&mut payload, application.identity.canonical_bytes())?;
+            write_bytes(&mut payload, profile.identity.canonical_bytes())?;
+            write_bytes(&mut payload, request.identity.canonical_bytes())?;
+            write_bytes(&mut payload, producer.identity.canonical_bytes())?;
+            write_bytes(&mut payload, census.identity.canonical_bytes())?;
+            payload.push(pre_ul_disposition_tag(disposition));
+            let outcome_identity = mint(
+                session,
+                budget,
+                StableDirectCallUsageOutcomeIdentityV1::DOMAIN,
+                payload,
+                StableDirectCallUsageOutcomeIdentityV1,
+            )?;
+            let outcome = DirectCallUsageOutcomeV1::Requirement {
+                application: application.identity.clone(),
+                derivation_profile: profile.identity.clone(),
+                request,
+                producer: producer.identity.clone(),
+                census,
+                disposition,
+                identity: outcome_identity.clone(),
+            };
+            let mut relation_payload = Vec::new();
+            write_bytes(&mut relation_payload, occurrence.identity.canonical_bytes())?;
+            write_bytes(
+                &mut relation_payload,
+                application.identity.canonical_bytes(),
+            )?;
+            write_bytes(&mut relation_payload, outcome_identity.canonical_bytes())?;
+            write_bytes(&mut relation_payload, producer.identity.canonical_bytes())?;
+            relation_payload.push(pre_ul_disposition_tag(disposition));
+            let relation_identity = mint(
+                session,
+                budget,
+                StableDirectCallUsageRelationIdentityV1::DOMAIN,
+                relation_payload,
+                StableDirectCallUsageRelationIdentityV1,
+            )?;
+            let relation = DirectCallUsageRelationV1 {
+                occurrence: occurrence.identity.clone(),
+                application: application.identity.clone(),
+                outcome: outcome_identity,
+                producer: producer.identity.clone(),
+                disposition,
+                identity: relation_identity,
+            };
+            Ok((outcome, Some(relation)))
+        }
+        DirectCallApplicationMatchV1::AdapterRequired(request) => {
+            let matches = profile
+                .adapters
+                .producers
+                .iter()
+                .filter(|producer| producer.class == request.class)
+                .collect::<Vec<_>>();
+            if !matches.is_empty() {
+                return Err(I2bDTopologyError::InvalidAdapterExecutionAuthority);
+            }
+            let census = mint_census(
+                profile,
+                RegistryKindV1::ApplicationAdapter,
+                ProducerClassCensusRequestV1::Adapter(request.clone()),
+                Vec::new(),
+                session,
+                budget,
+            )?;
+            let mut payload = vec![2, DirectCallUnavailableStageV1::ApplicationAdapter.tag()];
+            write_bytes(&mut payload, application.identity.canonical_bytes())?;
+            write_bytes(&mut payload, profile.identity.canonical_bytes())?;
+            write_bytes(&mut payload, census.identity.canonical_bytes())?;
+            let identity = mint(
+                session,
+                budget,
+                StableDirectCallUsageOutcomeIdentityV1::DOMAIN,
+                payload,
+                StableDirectCallUsageOutcomeIdentityV1,
+            )?;
+            Ok((
+                DirectCallUsageOutcomeV1::RuleUnavailable {
+                    application: application.identity.clone(),
+                    derivation_profile: profile.identity.clone(),
+                    unavailable_stage: DirectCallUnavailableStageV1::ApplicationAdapter,
+                    census,
+                    identity,
+                },
+                None,
+            ))
+        }
+    }
+}
+
+fn derive_direct_bundle(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    subjects: &PrivateSubjectRequirementDerivationV1,
+    occurrence: &LanguageCallOccurrenceV5,
+    target: DefId,
+    profile: &CallableTopologyDerivationProfileV1,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<DirectCallAuthorityBundleV1, I2bDTopologyError> {
+    let code_target = code_target(module, shadow, target, session, budget)?;
+    let invocation_subject =
+        invocation_subject(occurrence, &code_target, shadow, subjects, session, budget)?;
+    let expected = definition_usage(shadow, target)?;
+    let arguments = match occurrence.kind {
+        CallableLanguageCallSiteKindV5::ApplyStatic
+        | CallableLanguageCallSiteKindV5::CurrentClosureInvocation => explicit_arguments(
+            module,
+            shadow,
+            occurrence,
+            &expected.parameter_profile,
+            session,
+            budget,
+        )?,
+        CallableLanguageCallSiteKindV5::TailCallToDefinition
+        | CallableLanguageCallSiteKindV5::TailSelfRecurrence => {
+            current_input_arguments(shadow, occurrence, session, budget)?
+        }
+        _ => return Err(I2bDTopologyError::MalformedDirectAuthority),
+    };
+    let application_match = application_match(
+        module,
+        shadow,
+        &arguments,
+        &expected.parameter_profile,
+        session,
+        budget,
+    )?;
+    let application = mint_application(
+        occurrence,
+        code_target,
+        invocation_subject,
+        expected,
+        arguments,
+        application_match,
+        session,
+        budget,
+    )?;
+    let disposition = match &application.invocation_subject {
+        DirectCallInvocationSubjectV1::CurrentClosureValue { inherited, .. } => {
+            let mut disposition = PreUlRequirementDispositionV1::PreUlWellFormed;
+            for inherited in inherited.iter() {
+                let requirement = subjects
+                    .requirements
+                    .iter()
+                    .find(|requirement| requirement.identity == inherited.current_requirement)
+                    .ok_or(I2bDTopologyError::IncompleteCurrentClosureAuthority)?;
+                if requirement.disposition == PreUlRequirementDispositionV1::UnsupportedInV1 {
+                    disposition = PreUlRequirementDispositionV1::UnsupportedInV1;
+                } else if requirement.disposition
+                    == PreUlRequirementDispositionV1::PostUlConformanceRequired
+                    && disposition != PreUlRequirementDispositionV1::UnsupportedInV1
+                {
+                    disposition = PreUlRequirementDispositionV1::PostUlConformanceRequired;
+                }
+            }
+            disposition
+        }
+        _ => {
+            direct_subject_requirement(subjects, &application.code_target.target_owner)?.disposition
+        }
+    };
+    let (outcome, relation) = derive_direct_outcome(
+        occurrence,
+        &application,
+        disposition,
+        profile,
+        session,
+        budget,
+    )?;
+    Ok(DirectCallAuthorityBundleV1 {
+        application,
+        outcome,
+        relation,
+    })
+}
+
+#[derive(Clone, Debug)]
+struct BehaviorAssembly {
+    occurrences: Vec<LanguageCallOccurrenceV5>,
+    direct_edges: Vec<ConcreteDirectCallEdgeV5>,
+    candidate_edges: Vec<ConcreteCandidateCallEdgeV5>,
+    open_dependencies: Vec<OpenCallableDependencyV5>,
+    iterations: Vec<CallableIterationV5>,
+    direct_authority: Vec<DirectCallAuthorityBundleV1>,
+    cross_relations: Vec<BehaviorCrossRelationV1>,
+}
+
+fn call_kind_for_protocol_use(kind: ProtocolUseKindV1) -> CallableLanguageCallSiteKindV5 {
+    match kind {
+        ProtocolUseKindV1::OrdinaryIndirectCall => {
+            CallableLanguageCallSiteKindV5::OrdinaryIndirectEval
+        }
+        ProtocolUseKindV1::OptionTraversalCallback => {
+            CallableLanguageCallSiteKindV5::OptionTraversalCallback
+        }
+        ProtocolUseKindV1::VectorTraversalCallback => {
+            CallableLanguageCallSiteKindV5::VectorTraversalCallback
+        }
+    }
+}
+
+fn direct_kind_and_target(
+    module: &MonoCatModule,
+    owner: DefId,
+    node: MonoCatId,
+) -> Result<Option<(CallableLanguageCallSiteKindV5, DefId)>, I2bDTopologyError> {
+    let value = module
+        .graph
+        .nodes
+        .get(node)
+        .ok_or(I2bDTopologyError::MissingNode { owner, node })?;
+    match value {
+        MonoCatNode::CatApplyStatic { callee, .. } => {
+            let definition = module
+                .definitions
+                .get(*callee)
+                .ok_or(I2bDTopologyError::MissingOwner)?;
+            if definition.kind == DefinitionKind::Closure {
+                return Err(I2bDTopologyError::InvalidDirectClosureCall);
+            }
+            Ok(Some((CallableLanguageCallSiteKindV5::ApplyStatic, *callee)))
+        }
+        MonoCatNode::CatTailRec { func } if *func == owner => Ok(Some((
+            CallableLanguageCallSiteKindV5::TailSelfRecurrence,
+            *func,
+        ))),
+        MonoCatNode::CatTailRec { func } => {
+            let definition = module
+                .definitions
+                .get(*func)
+                .ok_or(I2bDTopologyError::MissingOwner)?;
+            if definition.kind == DefinitionKind::Closure {
+                return Err(I2bDTopologyError::InvalidDirectClosureCall);
+            }
+            Ok(Some((
+                CallableLanguageCallSiteKindV5::TailCallToDefinition,
+                *func,
+            )))
+        }
+        MonoCatNode::CatEval { closure, .. }
+            if matches!(
+                module.graph.nodes.get(*closure),
+                Some(MonoCatNode::CatCurrentClosure)
+            ) =>
+        {
+            Ok(Some((
+                CallableLanguageCallSiteKindV5::CurrentClosureInvocation,
+                owner,
+            )))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn mint_iteration(
+    owner: &StableCallableOwnerDefinitionIdentityV5,
+    path: &[u16],
+    capture_components: u16,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<CallableIterationV5, I2bDTopologyError> {
+    let mut payload = Vec::new();
+    write_bytes(&mut payload, owner.canonical_bytes())?;
+    write_path(&mut payload, path)?;
+    payload.extend_from_slice(&capture_components.to_le_bytes());
+    let identity = mint(
+        session,
+        budget,
+        StableCallableIterationIdentityV5::DOMAIN,
+        payload,
+        StableCallableIterationIdentityV5,
+    )?;
+    Ok(CallableIterationV5 {
+        owner: owner.clone(),
+        occurrence_path: path.into(),
+        capture_components,
+        identity,
+    })
+}
+
+fn assemble_protocol_use(
+    site: &CallableProtocolUseSiteV1,
+    outcome: &ProspectiveUseOutcomeV1,
+    primitive_node: MonoCatId,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+    assembly: &mut BehaviorAssembly,
+) -> Result<(), I2bDTopologyError> {
+    let (owner_definition, owner) = owner_for_stable(shadow, &site.owner)?;
+    let kind = call_kind_for_protocol_use(site.kind);
+    let callback = match kind {
+        CallableLanguageCallSiteKindV5::OptionTraversalCallback
+        | CallableLanguageCallSiteKindV5::VectorTraversalCallback => {
+            Some(site.callback_component_path.clone())
+        }
+        CallableLanguageCallSiteKindV5::OrdinaryIndirectEval => None,
+        _ => return Err(I2bDTopologyError::GraphRelationMismatch),
+    };
+    let occurrence = mint_occurrence(
+        owner_definition,
+        owner.clone(),
+        primitive_node,
+        site.structural_occurrence.clone(),
+        kind,
+        callback,
+        session,
+        budget,
+    )?;
+    match outcome {
+        ProspectiveUseOutcomeV1::Closed { candidates, .. } => {
+            if candidates.is_empty() {
+                return Err(I2bDTopologyError::GraphRelationMismatch);
+            }
+            for (expected, arm) in candidates.iter().enumerate() {
+                if arm.ordinal
+                    != u32::try_from(expected)
+                        .map_err(|_| I2bDTopologyError::CanonicalLengthOverflow)?
+                {
+                    return Err(I2bDTopologyError::GraphRelationMismatch);
+                }
+                let edge = mint_candidate_edge(&occurrence, arm, session, budget)?;
+                let relation = mint_cross_relation(
+                    BehaviorCrossRelationInputV1::Candidate {
+                        edge: edge.identity.clone(),
+                        arm: arm.arm.clone(),
+                        outcome: candidate_outcome_bytes(&arm.outcome),
+                    },
+                    session,
+                    budget,
+                )?;
+                assembly.candidate_edges.push(edge);
+                assembly.cross_relations.push(relation);
+            }
+        }
+        ProspectiveUseOutcomeV1::Open { relation, .. } => {
+            let dependency = mint_open_dependency(
+                &occurrence,
+                relation.semantic().clone(),
+                relation.identity().clone(),
+                session,
+                budget,
+            )?;
+            let cross = mint_cross_relation(
+                BehaviorCrossRelationInputV1::Open {
+                    dependency: dependency.identity.clone(),
+                    relation: relation.identity().clone(),
+                },
+                session,
+                budget,
+            )?;
+            assembly.open_dependencies.push(dependency);
+            assembly.cross_relations.push(cross);
+        }
+    }
+    assembly.occurrences.push(occurrence);
+    Ok(())
+}
+
+fn assemble_behavior(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    subjects: &PrivateSubjectRequirementDerivationV1,
+    meets: &PrivateCandidateProtocolMeetDerivationV1,
+    profile: &CallableTopologyDerivationProfileV1,
+    order: TraversalOrder,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<BehaviorAssembly, I2bDTopologyError> {
+    let source_occurrences = structural_occurrences(module, order, budget)?;
+    let by_coordinate = source_occurrences
+        .iter()
+        .map(|(owner, node, path)| ((*owner, path.to_vec()), *node))
+        .collect::<BTreeMap<_, _>>();
+    let mut assembly = BehaviorAssembly {
+        occurrences: Vec::new(),
+        direct_edges: Vec::new(),
+        candidate_edges: Vec::new(),
+        open_dependencies: Vec::new(),
+        iterations: Vec::new(),
+        direct_authority: Vec::new(),
+        cross_relations: Vec::new(),
+    };
+
+    for (owner, node, path) in source_occurrences.iter() {
+        let owner_identity = shadow
+            .owners
+            .get(owner)
+            .ok_or(I2bDTopologyError::MissingOwner)?;
+        if let Some((kind, target)) = direct_kind_and_target(module, *owner, *node)? {
+            let occurrence = mint_occurrence(
+                *owner,
+                owner_identity.clone(),
+                *node,
+                path.clone(),
+                kind,
+                None,
+                session,
+                budget,
+            )?;
+            let target_owner = shadow
+                .owners
+                .get(&target)
+                .ok_or(I2bDTopologyError::MissingOwner)?
+                .clone();
+            let edge = mint_direct_edge(&occurrence, target_owner, session, budget)?;
+            let authority = derive_direct_bundle(
+                module,
+                shadow,
+                subjects,
+                &occurrence,
+                target,
+                profile,
+                session,
+                budget,
+            )?;
+            let cross = mint_cross_relation(
+                BehaviorCrossRelationInputV1::Direct {
+                    edge: edge.identity.clone(),
+                    application: authority.application.identity.clone(),
+                    outcome: authority.outcome.identity().clone(),
+                    relation: authority
+                        .relation
+                        .as_ref()
+                        .map(|relation| relation.identity.clone()),
+                },
+                session,
+                budget,
+            )?;
+            assembly.occurrences.push(occurrence);
+            assembly.direct_edges.push(edge);
+            assembly.direct_authority.push(authority);
+            assembly.cross_relations.push(cross);
+        }
+        if let MonoCatNode::CatIterate {
+            capture_components, ..
+        } = module.graph.nodes[*node]
+        {
+            assembly.iterations.push(mint_iteration(
+                owner_identity,
+                path,
+                capture_components,
+                session,
+                budget,
+            )?);
+        }
+    }
+
+    for use_record in meets.ordinary.iter() {
+        let (owner, _) = owner_for_stable(shadow, &use_record.site.owner)?;
+        let node = by_coordinate
+            .get(&(owner, use_record.site.structural_occurrence.to_vec()))
+            .copied()
+            .ok_or(I2bDTopologyError::GraphRelationMismatch)?;
+        if !matches!(module.graph.nodes[node], MonoCatNode::CatEval { .. }) {
+            return Err(I2bDTopologyError::GraphRelationMismatch);
+        }
+        assemble_protocol_use(
+            &use_record.site,
+            &use_record.outcome,
+            node,
+            shadow,
+            session,
+            budget,
+            &mut assembly,
+        )?;
+    }
+    for use_record in meets.traversal.iter() {
+        let (owner, _) = owner_for_stable(shadow, &use_record.site.owner)?;
+        let node = by_coordinate
+            .get(&(owner, use_record.site.structural_occurrence.to_vec()))
+            .copied()
+            .ok_or(I2bDTopologyError::GraphRelationMismatch)?;
+        if !matches!(
+            module.graph.nodes[node],
+            MonoCatNode::CatPrimitive { primitive, .. } if primitive == use_record.primitive
+        ) {
+            return Err(I2bDTopologyError::GraphRelationMismatch);
+        }
+        assemble_protocol_use(
+            &use_record.site,
+            &use_record.outcome,
+            node,
+            shadow,
+            session,
+            budget,
+            &mut assembly,
+        )?;
+    }
+
+    assembly
+        .occurrences
+        .sort_by(|left, right| left.identity.cmp(&right.identity));
+    assembly
+        .direct_edges
+        .sort_by(|left, right| left.identity.cmp(&right.identity));
+    assembly
+        .candidate_edges
+        .sort_by(|left, right| left.identity.cmp(&right.identity));
+    assembly
+        .open_dependencies
+        .sort_by(|left, right| left.identity.cmp(&right.identity));
+    assembly
+        .iterations
+        .sort_by(|left, right| left.identity.cmp(&right.identity));
+    assembly
+        .direct_authority
+        .sort_by(|left, right| left.application.identity.cmp(&right.application.identity));
+    assembly
+        .cross_relations
+        .sort_by(|left, right| left.identity().cmp(right.identity()));
+
+    if assembly
+        .occurrences
+        .windows(2)
+        .any(|pair| pair[0].identity == pair[1].identity)
+    {
+        return Err(I2bDTopologyError::DuplicateOccurrence);
+    }
+    if assembly
+        .direct_edges
+        .windows(2)
+        .any(|pair| pair[0].identity == pair[1].identity)
+        || assembly
+            .candidate_edges
+            .windows(2)
+            .any(|pair| pair[0].identity == pair[1].identity)
+    {
+        return Err(I2bDTopologyError::DuplicateEdge);
+    }
+    if assembly
+        .open_dependencies
+        .windows(2)
+        .any(|pair| pair[0].identity == pair[1].identity)
+    {
+        return Err(I2bDTopologyError::DuplicateOpenDependency);
+    }
+    Ok(assembly)
+}
+
+fn derive_graph_identity(
+    shadow: &ShadowCallableUsageAuthorityV1,
+    assembly: &BehaviorAssembly,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<StableLanguageCallGraphIdentityV5, I2bDTopologyError> {
+    let mut definitions = shadow.owners.values().cloned().collect::<Vec<_>>();
+    definitions.sort();
+    if definitions.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(I2bDTopologyError::DuplicateOwner);
+    }
+    let mut payload = Vec::new();
+    write_record_set(&mut payload, &definitions, |value| value.canonical_bytes())?;
+    write_record_set(&mut payload, &assembly.occurrences, |value| {
+        value.identity.canonical_bytes()
+    })?;
+    write_record_set(&mut payload, &assembly.direct_edges, |value| {
+        value.identity.canonical_bytes()
+    })?;
+    write_record_set(&mut payload, &assembly.candidate_edges, |value| {
+        value.identity.canonical_bytes()
+    })?;
+    write_record_set(&mut payload, &assembly.open_dependencies, |value| {
+        value.identity.canonical_bytes()
+    })?;
+    mint(
+        session,
+        budget,
+        StableLanguageCallGraphIdentityV5::DOMAIN,
+        payload,
+        StableLanguageCallGraphIdentityV5,
+    )
+}
+
+fn postorder(adjacency: &[Vec<usize>], order: TraversalOrder) -> Vec<usize> {
+    let mut visited = vec![false; adjacency.len()];
+    let mut result = Vec::with_capacity(adjacency.len());
+    let vertices: Box<dyn Iterator<Item = usize>> = match order {
+        TraversalOrder::Forward => Box::new(0..adjacency.len()),
+        TraversalOrder::Reverse => Box::new((0..adjacency.len()).rev()),
+    };
+    for root in vertices {
+        if visited[root] {
+            continue;
+        }
+        visited[root] = true;
+        let mut stack = vec![(root, 0usize)];
+        while let Some((vertex, next)) = stack.pop() {
+            if next < adjacency[vertex].len() {
+                stack.push((vertex, next + 1));
+                let index = match order {
+                    TraversalOrder::Forward => next,
+                    TraversalOrder::Reverse => adjacency[vertex].len() - 1 - next,
+                };
+                let successor = adjacency[vertex][index];
+                if !visited[successor] {
+                    visited[successor] = true;
+                    stack.push((successor, 0));
+                }
+            } else {
+                result.push(vertex);
+            }
+        }
+    }
+    result
+}
+
+fn strongly_connected_components(
+    adjacency: &[Vec<usize>],
+    order: TraversalOrder,
+) -> Vec<Vec<usize>> {
+    let finish = postorder(adjacency, order);
+    let mut reverse = vec![Vec::new(); adjacency.len()];
+    for (source, successors) in adjacency.iter().enumerate() {
+        for target in successors {
+            reverse[*target].push(source);
+        }
+    }
+    for predecessors in reverse.iter_mut() {
+        predecessors.sort_unstable();
+        predecessors.dedup();
+    }
+    let mut assigned = vec![false; adjacency.len()];
+    let mut components = Vec::new();
+    for root in finish.into_iter().rev() {
+        if assigned[root] {
+            continue;
+        }
+        assigned[root] = true;
+        let mut component = Vec::new();
+        let mut pending = vec![root];
+        while let Some(vertex) = pending.pop() {
+            component.push(vertex);
+            let predecessors = &reverse[vertex];
+            let iterator: Box<dyn Iterator<Item = &usize>> = match order {
+                TraversalOrder::Forward => Box::new(predecessors.iter().rev()),
+                TraversalOrder::Reverse => Box::new(predecessors.iter()),
+            };
+            for predecessor in iterator {
+                if !assigned[*predecessor] {
+                    assigned[*predecessor] = true;
+                    pending.push(*predecessor);
+                }
+            }
+        }
+        component.sort_unstable();
+        components.push(component);
+    }
+    components
+}
+
+fn encoded_reference(
+    source_member: u32,
+    occurrence: &[u8],
+    kind: CallableLanguageCallSiteKindV5,
+    candidate: Option<u32>,
+    target: &[u8],
+) -> Result<Box<[u8]>, I2bDTopologyError> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&source_member.to_le_bytes());
+    write_bytes(&mut bytes, occurrence)?;
+    bytes.push(kind.tag());
+    match candidate {
+        Some(candidate) => {
+            bytes.push(1);
+            bytes.extend_from_slice(&candidate.to_le_bytes());
+        }
+        None => bytes.push(0),
+    }
+    write_bytes(&mut bytes, target)?;
+    Ok(bytes.into_boxed_slice())
+}
+
+fn occurrence_kind<'a>(
+    assembly: &'a BehaviorAssembly,
+    identity: &StableLanguageCallOccurrenceIdentityV5,
+) -> Result<&'a LanguageCallOccurrenceV5, I2bDTopologyError> {
+    assembly
+        .occurrences
+        .binary_search_by(|value| value.identity.cmp(identity))
+        .ok()
+        .map(|index| &assembly.occurrences[index])
+        .ok_or(I2bDTopologyError::GraphRelationMismatch)
+}
+
+fn derive_scc_authority(
+    shadow: &ShadowCallableUsageAuthorityV1,
+    assembly: &BehaviorAssembly,
+    graph: StableLanguageCallGraphIdentityV5,
+    order: TraversalOrder,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<CallableSccAuthorityV5, I2bDTopologyError> {
+    let mut owners = shadow.owners.values().cloned().collect::<Vec<_>>();
+    owners.sort();
+    budget.vertices(owners.len())?;
+    let owner_index = owners
+        .iter()
+        .enumerate()
+        .map(|(index, owner)| (owner.canonical_bytes().to_vec(), index))
+        .collect::<BTreeMap<_, _>>();
+    let mut adjacency_sets = vec![BTreeSet::new(); owners.len()];
+    for (source, target) in assembly
+        .direct_edges
+        .iter()
+        .map(|edge| (&edge.source_owner, &edge.target_owner))
+        .chain(
+            assembly
+                .candidate_edges
+                .iter()
+                .map(|edge| (&edge.source_owner, &edge.target_owner)),
+        )
+    {
+        let source = *owner_index
+            .get(source.canonical_bytes())
+            .ok_or(I2bDTopologyError::MissingOwner)?;
+        let target = *owner_index
+            .get(target.canonical_bytes())
+            .ok_or(I2bDTopologyError::MissingOwner)?;
+        adjacency_sets[source].insert(target);
+    }
+    let adjacency = adjacency_sets
+        .into_iter()
+        .map(|values| values.into_iter().collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    budget.scc_edges(adjacency.iter().map(Vec::len).sum())?;
+    // Preserve every exact edge independently, but index it once by source
+    // owner so SCC record construction remains linear in the reachable graph.
+    // Scanning the complete edge set for every SCC is observably quadratic for
+    // the mandatory 16,384-definition chain even though the SCC algorithm
+    // itself is iterative.
+    let mut direct_by_source = vec![Vec::<usize>::new(); owners.len()];
+    for (edge_index, edge) in assembly.direct_edges.iter().enumerate() {
+        let source = *owner_index
+            .get(edge.source_owner.canonical_bytes())
+            .ok_or(I2bDTopologyError::MissingOwner)?;
+        direct_by_source[source].push(edge_index);
+    }
+    let mut candidate_by_source = vec![Vec::<usize>::new(); owners.len()];
+    for (edge_index, edge) in assembly.candidate_edges.iter().enumerate() {
+        let source = *owner_index
+            .get(edge.source_owner.canonical_bytes())
+            .ok_or(I2bDTopologyError::MissingOwner)?;
+        candidate_by_source[source].push(edge_index);
+    }
+    let mut open_by_source = vec![Vec::<usize>::new(); owners.len()];
+    for (dependency_index, dependency) in assembly.open_dependencies.iter().enumerate() {
+        let source = *owner_index
+            .get(dependency.source_owner.canonical_bytes())
+            .ok_or(I2bDTopologyError::MissingOwner)?;
+        open_by_source[source].push(dependency_index);
+    }
+    let components = strongly_connected_components(&adjacency, order);
+    let mut raw_records = Vec::new();
+    for component in components {
+        let member_set = component.iter().copied().collect::<BTreeSet<_>>();
+        let members = component
+            .iter()
+            .map(|index| owners[*index].clone())
+            .collect::<Vec<_>>();
+        let member_ordinal = component
+            .iter()
+            .enumerate()
+            .map(|(ordinal, index)| (*index, ordinal as u32))
+            .collect::<BTreeMap<_, _>>();
+        let mut internal = Vec::new();
+        let mut external = Vec::new();
+        for source in component.iter().copied() {
+            for edge_index in direct_by_source[source].iter().copied() {
+                let edge = &assembly.direct_edges[edge_index];
+                let target = owner_index[edge.target_owner.canonical_bytes()];
+                let occurrence = occurrence_kind(assembly, &edge.occurrence)?;
+                let target_bytes = if member_set.contains(&target) {
+                    member_ordinal[&target].to_le_bytes().to_vec()
+                } else {
+                    edge.target_owner.canonical_bytes().to_vec()
+                };
+                let reference = encoded_reference(
+                    member_ordinal[&source],
+                    edge.occurrence.canonical_bytes(),
+                    occurrence.kind,
+                    None,
+                    &target_bytes,
+                )?;
+                if member_set.contains(&target) {
+                    internal.push(reference);
+                } else {
+                    external.push(reference);
+                }
+            }
+        }
+        for source in component.iter().copied() {
+            for edge_index in candidate_by_source[source].iter().copied() {
+                let edge = &assembly.candidate_edges[edge_index];
+                let target = owner_index[edge.target_owner.canonical_bytes()];
+                let occurrence = occurrence_kind(assembly, &edge.occurrence)?;
+                let target_bytes = if member_set.contains(&target) {
+                    member_ordinal[&target].to_le_bytes().to_vec()
+                } else {
+                    edge.target_owner.canonical_bytes().to_vec()
+                };
+                let reference = encoded_reference(
+                    member_ordinal[&source],
+                    edge.occurrence.canonical_bytes(),
+                    occurrence.kind,
+                    Some(edge.ordinal),
+                    &target_bytes,
+                )?;
+                if member_set.contains(&target) {
+                    internal.push(reference);
+                } else {
+                    external.push(reference);
+                }
+            }
+        }
+        let mut open = Vec::new();
+        for source in component.iter().copied() {
+            for dependency_index in open_by_source[source].iter().copied() {
+                let dependency = &assembly.open_dependencies[dependency_index];
+                open.push(encoded_reference(
+                    member_ordinal[&source],
+                    dependency.occurrence.canonical_bytes(),
+                    dependency.kind,
+                    None,
+                    dependency.identity.canonical_bytes(),
+                )?);
+            }
+        }
+        internal.sort();
+        external.sort();
+        open.sort();
+        let completeness = if open.is_empty() {
+            CallTopologyCompletenessV5::Closed
+        } else {
+            CallTopologyCompletenessV5::ContainsOpenIndirect
+        };
+        let mut payload = vec![completeness.tag()];
+        write_record_set(&mut payload, &members, |value| value.canonical_bytes())?;
+        write_record_set(&mut payload, &internal, |value| value)?;
+        write_record_set(&mut payload, &external, |value| value)?;
+        write_record_set(&mut payload, &open, |value| value)?;
+        let identity = mint(
+            session,
+            budget,
+            StableCanonicalCallableSccRecordIdentityV5::DOMAIN,
+            payload,
+            StableCanonicalCallableSccRecordIdentityV5,
+        )?;
+        raw_records.push(CanonicalCallableSccRecordV5 {
+            completeness,
+            members: members.into_boxed_slice(),
+            internal_references: internal.into_boxed_slice(),
+            external_references: external.into_boxed_slice(),
+            open_references: open.into_boxed_slice(),
+            identity,
+        });
+    }
+    raw_records.sort_by(|left, right| left.identity.cmp(&right.identity));
+    let mut owner_to_scc = BTreeMap::new();
+    for (scc, record) in raw_records.iter().enumerate() {
+        for owner in record.members.iter() {
+            if owner_to_scc
+                .insert(owner.canonical_bytes().to_vec(), scc)
+                .is_some()
+            {
+                return Err(I2bDTopologyError::SccReconstructionMismatch);
+            }
+        }
+    }
+    if owner_to_scc.len() != owners.len() {
+        return Err(I2bDTopologyError::SccReconstructionMismatch);
+    }
+    let mut dependency_pairs = BTreeSet::new();
+    for (source, targets) in adjacency.iter().enumerate() {
+        for target in targets {
+            let source_scc = owner_to_scc[owners[source].canonical_bytes()];
+            let target_scc = owner_to_scc[owners[*target].canonical_bytes()];
+            if source_scc != target_scc {
+                dependency_pairs.insert((source_scc, target_scc));
+            }
+        }
+    }
+    let mut remaining_dependencies = vec![0usize; raw_records.len()];
+    let mut callers = vec![Vec::<usize>::new(); raw_records.len()];
+    for (caller, callee) in dependency_pairs.iter().copied() {
+        remaining_dependencies[caller] += 1;
+        callers[callee].push(caller);
+    }
+    let mut ready = BTreeSet::new();
+    for (index, count) in remaining_dependencies.iter().enumerate() {
+        if *count == 0 {
+            ready.insert((
+                raw_records[index].identity.canonical_bytes().to_vec(),
+                index,
+            ));
+        }
+    }
+    let mut callee_first = Vec::new();
+    while let Some((key, scc)) = ready.iter().next().cloned() {
+        ready.remove(&(key, scc));
+        callee_first
+            .push(u32::try_from(scc).map_err(|_| I2bDTopologyError::CanonicalLengthOverflow)?);
+        for caller in callers[scc].iter().copied() {
+            remaining_dependencies[caller] -= 1;
+            if remaining_dependencies[caller] == 0 {
+                ready.insert((
+                    raw_records[caller].identity.canonical_bytes().to_vec(),
+                    caller,
+                ));
+            }
+        }
+    }
+    if callee_first.len() != raw_records.len() {
+        return Err(I2bDTopologyError::CondensationCycle);
+    }
+    let dependency_pairs_u32 = dependency_pairs
+        .into_iter()
+        .map(|(caller, callee)| {
+            Ok((
+                u32::try_from(caller).map_err(|_| I2bDTopologyError::CanonicalLengthOverflow)?,
+                u32::try_from(callee).map_err(|_| I2bDTopologyError::CanonicalLengthOverflow)?,
+            ))
+        })
+        .collect::<Result<Vec<_>, I2bDTopologyError>>()?;
+    let mut condensation_payload = Vec::new();
+    write_len(&mut condensation_payload, dependency_pairs_u32.len())?;
+    for (caller, callee) in dependency_pairs_u32.iter() {
+        condensation_payload.extend_from_slice(&caller.to_le_bytes());
+        condensation_payload.extend_from_slice(&callee.to_le_bytes());
+    }
+    write_len(&mut condensation_payload, callee_first.len())?;
+    for scc in callee_first.iter() {
+        condensation_payload.extend_from_slice(&scc.to_le_bytes());
+    }
+    let condensation_identity = mint(
+        session,
+        budget,
+        StableCondensationAuthorityIdentityV5::DOMAIN,
+        condensation_payload,
+        StableCondensationAuthorityIdentityV5,
+    )?;
+    let condensation = CondensationAuthorityV5 {
+        dependency_pairs: dependency_pairs_u32.into_boxed_slice(),
+        callee_first_order: callee_first.into_boxed_slice(),
+        identity: condensation_identity,
+    };
+    let mut authority_payload = Vec::new();
+    write_bytes(&mut authority_payload, graph.canonical_bytes())?;
+    write_record_set(&mut authority_payload, &raw_records, |value| {
+        value.identity.canonical_bytes()
+    })?;
+    write_bytes(
+        &mut authority_payload,
+        condensation.identity.canonical_bytes(),
+    )?;
+    let identity = mint(
+        session,
+        budget,
+        StableCallableSccAuthorityIdentityV5::DOMAIN,
+        authority_payload,
+        StableCallableSccAuthorityIdentityV5,
+    )?;
+    Ok(CallableSccAuthorityV5 {
+        graph,
+        records: raw_records.into_boxed_slice(),
+        condensation,
+        identity,
+    })
+}
+
+fn section<T>(
+    payload: &mut Vec<u8>,
+    tag: u8,
+    values: &[T],
+    canonical: impl Fn(&T) -> &[u8],
+) -> Result<(), I2bDTopologyError> {
+    payload.push(tag);
+    write_record_set(payload, values, canonical)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn derive_core_identity(
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    subjects: &PrivateSubjectRequirementDerivationV1,
+    meets: &PrivateCandidateProtocolMeetDerivationV1,
+    profile: &CallableTopologyDerivationProfileV1,
+    assembly: &BehaviorAssembly,
+    graph: &StableLanguageCallGraphIdentityV5,
+    scc: &CallableSccAuthorityV5,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<StablePrivateCallableTopologyV5AssemblyCoreIdentityV1, I2bDTopologyError> {
+    let mut owners = shadow.owners.values().cloned().collect::<Vec<_>>();
+    owners.sort();
+    let mut protocols = shadow
+        .semantic
+        .protocols
+        .values()
+        .cloned()
+        .collect::<Vec<_>>();
+    protocols.sort();
+    let mut declarations = shadow
+        .relations
+        .references
+        .iter()
+        .map(|reference| reference.declaration.clone())
+        .collect::<Vec<_>>();
+    declarations.sort();
+    let mut captures = shadow
+        .capture_contracts
+        .iter()
+        .map(|capture| capture.identity.clone())
+        .collect::<Vec<_>>();
+    captures.sort();
+    let mut constructions = shadow
+        .relations
+        .constructions
+        .iter()
+        .map(|construction| construction.construction.clone())
+        .collect::<Vec<_>>();
+    constructions.sort();
+    let mut direct_records = Vec::<Vec<u8>>::new();
+    for bundle in assembly.direct_authority.iter() {
+        direct_records.push(bundle.application.identity.canonical_bytes().to_vec());
+        direct_records.push(bundle.outcome.identity().canonical_bytes().to_vec());
+        if let Some(relation) = &bundle.relation {
+            direct_records.push(relation.identity.canonical_bytes().to_vec());
+        }
+    }
+    direct_records.sort();
+    let mut roots = vec![
+        shadow.root.canonical_bytes().to_vec(),
+        traversal.root.canonical_bytes().to_vec(),
+        ordinary.root.canonical_bytes().to_vec(),
+        subjects.root.canonical_bytes().to_vec(),
+        meets.root.canonical_bytes().to_vec(),
+    ];
+    roots.sort();
+    let mut payload = Vec::new();
+    section(&mut payload, 1, &owners, |value| value.canonical_bytes())?;
+    section(&mut payload, 2, &protocols, |value| value.canonical_bytes())?;
+    section(&mut payload, 3, &declarations, |value| {
+        value.canonical_bytes()
+    })?;
+    section(&mut payload, 4, &roots, |value| value)?;
+    section(&mut payload, 5, &captures, |value| value.canonical_bytes())?;
+    section(&mut payload, 6, &constructions, |value| {
+        value.canonical_bytes()
+    })?;
+    payload.push(7);
+    write_bytes(&mut payload, profile.identity.canonical_bytes())?;
+    section(&mut payload, 8, &direct_records, |value| value)?;
+    section(&mut payload, 9, &meets.ordinary, |value| {
+        value.identity.canonical_bytes()
+    })?;
+    section(&mut payload, 10, &meets.traversal, |value| {
+        value.identity.canonical_bytes()
+    })?;
+    section(&mut payload, 11, &assembly.iterations, |value| {
+        value.identity.canonical_bytes()
+    })?;
+    section(&mut payload, 12, &assembly.occurrences, |value| {
+        value.identity.canonical_bytes()
+    })?;
+    let mut edges = assembly
+        .direct_edges
+        .iter()
+        .map(|value| value.identity.canonical_bytes().to_vec())
+        .chain(
+            assembly
+                .candidate_edges
+                .iter()
+                .map(|value| value.identity.canonical_bytes().to_vec()),
+        )
+        .collect::<Vec<_>>();
+    edges.sort();
+    section(&mut payload, 13, &edges, |value| value)?;
+    section(&mut payload, 14, &assembly.open_dependencies, |value| {
+        value.identity.canonical_bytes()
+    })?;
+    payload.push(15);
+    write_bytes(&mut payload, graph.canonical_bytes())?;
+    section(&mut payload, 16, &scc.records, |value| {
+        value.identity.canonical_bytes()
+    })?;
+    payload.push(17);
+    write_bytes(&mut payload, scc.condensation.identity.canonical_bytes())?;
+    section(&mut payload, 18, &assembly.cross_relations, |value| {
+        value.identity().canonical_bytes()
+    })?;
+    mint(
+        session,
+        budget,
+        StablePrivateCallableTopologyV5AssemblyCoreIdentityV1::DOMAIN,
+        payload,
+        StablePrivateCallableTopologyV5AssemblyCoreIdentityV1,
+    )
+}
+
+fn blocker_identity(
+    tag: u8,
+    fields: &[&[u8]],
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<StableCallableTopologyBlockerIdentityV1, I2bDTopologyError> {
+    let mut payload = vec![tag];
+    for field in fields {
+        write_bytes(&mut payload, field)?;
+    }
+    mint(
+        session,
+        budget,
+        StableCallableTopologyBlockerIdentityV1::DOMAIN,
+        payload,
+        StableCallableTopologyBlockerIdentityV1,
+    )
+}
+
+fn derive_blockers(
+    subjects: &PrivateSubjectRequirementDerivationV1,
+    meets: &PrivateCandidateProtocolMeetDerivationV1,
+    assembly: &BehaviorAssembly,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<Vec<CallableTopologyBlockerV1>, I2bDTopologyError> {
+    let mut blockers = Vec::new();
+    for value in meets
+        .ordinary
+        .iter()
+        .map(|value| (&value.site, &value.outcome))
+        .chain(
+            meets
+                .traversal
+                .iter()
+                .map(|value| (&value.site, &value.outcome)),
+        )
+    {
+        let (site, outcome) = value;
+        if let ProspectiveUseOutcomeV1::Closed { outcome, .. } = outcome {
+            match outcome {
+                ClosedProtocolUseMeetOutcomeV1::NoCommonProtocol(no_common) => {
+                    let identity = blocker_identity(
+                        1,
+                        &[
+                            site.identity.canonical_bytes(),
+                            no_common.identity.canonical_bytes(),
+                        ],
+                        session,
+                        budget,
+                    )?;
+                    blockers.push(CallableTopologyBlockerV1::ClosedUseNoCommonProtocol {
+                        use_site: site.identity.clone(),
+                        no_common: no_common.identity.clone(),
+                        identity,
+                    });
+                }
+                ClosedProtocolUseMeetOutcomeV1::Requirement(requirement)
+                    if requirement.fields.disposition
+                        == PreUlRequirementDispositionV1::UnsupportedInV1 =>
+                {
+                    let identity = blocker_identity(
+                        2,
+                        &[
+                            site.identity.canonical_bytes(),
+                            requirement.identity.canonical_bytes(),
+                        ],
+                        session,
+                        budget,
+                    )?;
+                    blockers.push(CallableTopologyBlockerV1::UnsupportedClosedUseRequirement {
+                        use_site: site.identity.clone(),
+                        requirement: requirement.identity.clone(),
+                        identity,
+                    });
+                }
+                ClosedProtocolUseMeetOutcomeV1::Requirement(_) => {}
+            }
+        }
+    }
+    for dependency in assembly.open_dependencies.iter() {
+        let identity = blocker_identity(
+            3,
+            &[
+                dependency.identity.canonical_bytes(),
+                dependency.i2b_c_relation.canonical_bytes(),
+            ],
+            session,
+            budget,
+        )?;
+        blockers.push(CallableTopologyBlockerV1::OpenAdmissionAuthorityMissing {
+            dependency: dependency.identity.clone(),
+            relation: dependency.i2b_c_relation.clone(),
+            identity,
+        });
+    }
+    for requirement in subjects.requirements.iter() {
+        if requirement.disposition != PreUlRequirementDispositionV1::UnsupportedInV1
+            || matches!(
+                requirement.subject,
+                CallableRequirementSubjectV1::DirectDefinition { .. }
+            )
+        {
+            continue;
+        }
+        let identity = blocker_identity(
+            4,
+            &[requirement.identity.canonical_bytes()],
+            session,
+            budget,
+        )?;
+        blockers.push(CallableTopologyBlockerV1::UnsupportedCallableConstruction {
+            requirement: requirement.identity.clone(),
+            identity,
+        });
+    }
+    for bundle in assembly.direct_authority.iter() {
+        let occurrence = &bundle.application.occurrence;
+        match &bundle.outcome {
+            DirectCallUsageOutcomeV1::RuleUnavailable {
+                identity: outcome, ..
+            } => {
+                let identity = blocker_identity(
+                    5,
+                    &[occurrence.canonical_bytes(), outcome.canonical_bytes()],
+                    session,
+                    budget,
+                )?;
+                blockers.push(CallableTopologyBlockerV1::DirectCallUsageRuleUnavailable {
+                    occurrence: occurrence.clone(),
+                    outcome: outcome.clone(),
+                    identity,
+                });
+            }
+            DirectCallUsageOutcomeV1::Requirement {
+                disposition: PreUlRequirementDispositionV1::UnsupportedInV1,
+                identity: outcome,
+                ..
+            } => {
+                let identity = blocker_identity(
+                    6,
+                    &[occurrence.canonical_bytes(), outcome.canonical_bytes()],
+                    session,
+                    budget,
+                )?;
+                blockers.push(
+                    CallableTopologyBlockerV1::UnsupportedDirectCallRequirement {
+                        occurrence: occurrence.clone(),
+                        outcome: outcome.clone(),
+                        identity,
+                    },
+                );
+            }
+            DirectCallUsageOutcomeV1::Requirement { .. } => {}
+        }
+    }
+    blockers.sort_by(|left, right| left.identity().cmp(right.identity()));
+    if blockers
+        .windows(2)
+        .any(|pair| pair[0].identity() == pair[1].identity())
+    {
+        return Err(I2bDTopologyError::NonCanonicalBlockers);
+    }
+    Ok(blockers)
+}
+
+fn compare_v4(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    assembly: &BehaviorAssembly,
+    scc: &CallableSccAuthorityV5,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<StableV4CorrespondenceIdentityV1, I2bDTopologyError> {
+    let topology = module
+        .callable_topology
+        .as_ref()
+        .ok_or(I2bDTopologyError::V4ProjectionMismatch)?;
+    i2b_candidate_origin::compare_v4_projection(topology, shadow, &traversal.invocations)
+        .map_err(|_| I2bDTopologyError::V4ProjectionMismatch)?;
+    i2b_candidate_origin::compare_ordinary_v4_projection(topology, shadow, &ordinary.invocations)
+        .map_err(|_| I2bDTopologyError::V4ProjectionMismatch)?;
+    for occurrence in assembly.occurrences.iter() {
+        let paths = topology
+            .structural_occurrences()
+            .at(occurrence.source_definition, occurrence.node)
+            .ok_or(I2bDTopologyError::V4ProjectionMismatch)?;
+        if !paths
+            .iter()
+            .any(|path| path.as_ref() == occurrence.structural_path.as_ref())
+        {
+            return Err(I2bDTopologyError::V4ProjectionMismatch);
+        }
+        if occurrence.kind.direct()
+            || occurrence.kind == CallableLanguageCallSiteKindV5::OrdinaryIndirectEval
+        {
+            let call = topology
+                .call_at(occurrence.source_definition, occurrence.node)
+                .and_then(|id| topology.call_sites().get(id))
+                .ok_or(I2bDTopologyError::V4ProjectionMismatch)?;
+            let valid = match (occurrence.kind, &call.edge) {
+                (
+                    CallableLanguageCallSiteKindV5::ApplyStatic
+                    | CallableLanguageCallSiteKindV5::TailCallToDefinition,
+                    CallableEdge::Direct(_),
+                )
+                | (
+                    CallableLanguageCallSiteKindV5::TailSelfRecurrence
+                    | CallableLanguageCallSiteKindV5::CurrentClosureInvocation,
+                    CallableEdge::RecursiveCurrent(_),
+                )
+                | (
+                    CallableLanguageCallSiteKindV5::OrdinaryIndirectEval,
+                    CallableEdge::Indirect { .. },
+                ) => true,
+                _ => false,
+            };
+            if !valid {
+                return Err(I2bDTopologyError::V4ProjectionMismatch);
+            }
+        }
+    }
+    for (definition, owner) in shadow.owners.iter() {
+        let v4_scc = topology
+            .scc_for_definition(*definition)
+            .and_then(|id| topology.recursion_sccs().get(id))
+            .ok_or(I2bDTopologyError::V4ProjectionMismatch)?;
+        let record = scc
+            .records
+            .iter()
+            .find(|record| record.members.iter().any(|member| member == owner))
+            .ok_or(I2bDTopologyError::V4ProjectionMismatch)?;
+        let mut v4_members = v4_scc
+            .members
+            .iter()
+            .map(|member| {
+                shadow
+                    .owners
+                    .get(member)
+                    .map(|owner| owner.canonical_bytes().to_vec())
+                    .ok_or(I2bDTopologyError::V4ProjectionMismatch)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        v4_members.sort();
+        let v5_members = record
+            .members
+            .iter()
+            .map(|owner| owner.canonical_bytes().to_vec())
+            .collect::<Vec<_>>();
+        if v4_members != v5_members
+            || matches!(
+                v4_scc.completeness,
+                crate::pcg::callable_topology::CallTopologyCompleteness::ContainsOpenIndirect
+            ) != (record.completeness == CallTopologyCompletenessV5::ContainsOpenIndirect)
+        {
+            return Err(I2bDTopologyError::V4ProjectionMismatch);
+        }
+    }
+    let mut payload = Vec::new();
+    write_bytes(&mut payload, scc.graph.canonical_bytes())?;
+    write_bytes(&mut payload, scc.identity.canonical_bytes())?;
+    write_bytes(&mut payload, topology.canonical_bytes())?;
+    mint(
+        session,
+        budget,
+        StableV4CorrespondenceIdentityV1::DOMAIN,
+        payload,
+        StableV4CorrespondenceIdentityV1,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn derive_with_order(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    subjects: &PrivateSubjectRequirementDerivationV1,
+    meets: &PrivateCandidateProtocolMeetDerivationV1,
+    registry_spec: &RegistrySpecV1,
+    eligibility_spec: &EligibilitySpecV1,
+    limits: I2bDTopologyLimits,
+    order: TraversalOrder,
+    consult_v4: bool,
+) -> Result<PrivateProspectiveCallableTopologyV5Outcome, I2bDTopologyError> {
+    if meets.subject_requirement_root != subjects.root {
+        return Err(I2bDTopologyError::GraphRelationMismatch);
+    }
+    let mut session = I1Session::new(I1Limits::default());
+    let mut budget = I2bDTopologyBudget::new(limits);
+    let (derivation_profile, eligibility_profile) =
+        derive_profiles(registry_spec, eligibility_spec, &mut session, &mut budget)?;
+    let assembly = assemble_behavior(
+        module,
+        shadow,
+        subjects,
+        meets,
+        &derivation_profile,
+        order,
+        &mut session,
+        &mut budget,
+    )?;
+    if assembly
+        .direct_authority
+        .iter()
+        .any(|bundle| match &bundle.outcome {
+            DirectCallUsageOutcomeV1::Requirement {
+                derivation_profile: profile,
+                ..
+            }
+            | DirectCallUsageOutcomeV1::RuleUnavailable {
+                derivation_profile: profile,
+                ..
+            } => profile != &derivation_profile.identity,
+        })
+    {
+        return Err(I2bDTopologyError::MixedDerivationProfiles);
+    }
+    let graph_identity = derive_graph_identity(shadow, &assembly, &mut session, &mut budget)?;
+    let scc_authority = derive_scc_authority(
+        shadow,
+        &assembly,
+        graph_identity.clone(),
+        order,
+        &mut session,
+        &mut budget,
+    )?;
+    let core_identity = derive_core_identity(
+        shadow,
+        traversal,
+        ordinary,
+        subjects,
+        meets,
+        &derivation_profile,
+        &assembly,
+        &graph_identity,
+        &scc_authority,
+        &mut session,
+        &mut budget,
+    )?;
+    let blockers = derive_blockers(subjects, meets, &assembly, &mut session, &mut budget)?;
+    let core = PrivateCallableTopologyV5AssemblyCore {
+        derivation_profile,
+        occurrences: assembly.occurrences.clone().into_boxed_slice(),
+        direct_edges: assembly.direct_edges.clone().into_boxed_slice(),
+        candidate_edges: assembly.candidate_edges.clone().into_boxed_slice(),
+        open_dependencies: assembly.open_dependencies.clone().into_boxed_slice(),
+        iterations: assembly.iterations.clone().into_boxed_slice(),
+        direct_authority: assembly.direct_authority.clone().into_boxed_slice(),
+        graph_identity,
+        scc_authority,
+        cross_relations: assembly.cross_relations.clone().into_boxed_slice(),
+        identity: core_identity,
+    };
+
+    // Reconstruction work is readiness-only but is measured before publication.
+    budget.reconstruction(
+        core.occurrences
+            .len()
+            .checked_add(core.direct_edges.len())
+            .and_then(|value| value.checked_add(core.candidate_edges.len()))
+            .and_then(|value| value.checked_add(core.open_dependencies.len()))
+            .and_then(|value| value.checked_add(core.scc_authority.records.len()))
+            .and_then(|value| value.checked_add(core.cross_relations.len()))
+            .and_then(|value| value.checked_add(1))
+            .ok_or(I2bDTopologyError::ResourceCounterOverflow(
+                "I2B-D reconstruction work",
+            ))?,
+    )?;
+    let v4_correspondence = if consult_v4 {
+        compare_v4(
+            module,
+            shadow,
+            traversal,
+            ordinary,
+            &assembly,
+            &core.scc_authority,
+            &mut session,
+            &mut budget,
+        )?
+    } else {
+        let mut payload = b"V4_COMPARISON_DEFERRED_UNTIL_NATIVE_ROOT_SEALED".to_vec();
+        write_bytes(&mut payload, core.identity.canonical_bytes())?;
+        mint(
+            &mut session,
+            &mut budget,
+            StableV4CorrespondenceIdentityV1::DOMAIN,
+            payload,
+            StableV4CorrespondenceIdentityV1,
+        )?
+    };
+    if blockers.is_empty() {
+        let mut payload = Vec::new();
+        write_bytes(&mut payload, eligibility_profile.identity.canonical_bytes())?;
+        write_bytes(&mut payload, core.identity.canonical_bytes())?;
+        let identity = mint(
+            &mut session,
+            &mut budget,
+            StableProspectiveCallableTopologyIdentityV5::DOMAIN,
+            payload,
+            StableProspectiveCallableTopologyIdentityV5,
+        )?;
+        let readiness = budget.counters;
+        Ok(PrivateProspectiveCallableTopologyV5Outcome::Eligible {
+            core,
+            eligibility_profile,
+            identity,
+            v4_correspondence,
+            readiness,
+        })
+    } else {
+        let mut payload = Vec::new();
+        write_bytes(&mut payload, eligibility_profile.identity.canonical_bytes())?;
+        write_bytes(&mut payload, core.identity.canonical_bytes())?;
+        write_record_set(&mut payload, &blockers, |value| {
+            value.identity().canonical_bytes()
+        })?;
+        let identity = mint(
+            &mut session,
+            &mut budget,
+            StableBlockedAssemblyIdentityV5::DOMAIN,
+            payload,
+            StableBlockedAssemblyIdentityV5,
+        )?;
+        let readiness = budget.counters;
+        Ok(PrivateProspectiveCallableTopologyV5Outcome::Blocked {
+            core,
+            eligibility_profile,
+            blockers: blockers.into_boxed_slice(),
+            identity,
+            v4_correspondence,
+            readiness,
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn derive_private_prospective_topology(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    subjects: &PrivateSubjectRequirementDerivationV1,
+    meets: &PrivateCandidateProtocolMeetDerivationV1,
+) -> Result<PrivateProspectiveCallableTopologyV5Outcome, I2bDTopologyError> {
+    derive_with_order(
+        module,
+        shadow,
+        traversal,
+        ordinary,
+        subjects,
+        meets,
+        &RegistrySpecV1::default(),
+        &EligibilitySpecV1::default(),
+        I2bDTopologyLimits::default(),
+        TraversalOrder::Forward,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn independently_reconstruct_private_prospective_topology(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    subjects: &PrivateSubjectRequirementDerivationV1,
+    meets: &PrivateCandidateProtocolMeetDerivationV1,
+    stored: &PrivateProspectiveCallableTopologyV5Outcome,
+) -> Result<(), I2bDTopologyError> {
+    // Reconstruct the exact sealed authority carried by the artifact. Default
+    // profiles are only the production derivation entry point; using them here
+    // would make valid non-default profiles unverifiable and stale-profile
+    // rejection accidental rather than relational.
+    let profile = &stored.core().derivation_profile;
+    if profile.direct.schema_version != 1
+        || profile.adapters.schema_version != 1
+        || profile.direct.matching_semantics_version != profile.adapters.matching_semantics_version
+    {
+        return Err(I2bDTopologyError::ReconstructionMismatch);
+    }
+    let registry_spec = RegistrySpecV1 {
+        direct_classes: profile
+            .direct
+            .producers
+            .iter()
+            .map(|producer| producer.class)
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+        adapter_classes: profile
+            .adapters
+            .producers
+            .iter()
+            .map(|producer| producer.class)
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+        matching_semantics_version: profile.direct.matching_semantics_version,
+    };
+    let eligibility = stored.eligibility_profile();
+    let eligibility_spec = EligibilitySpecV1 {
+        policy_version: eligibility.policy_version,
+        blocker_profile_version: eligibility.blocker_profile_version,
+        block_rule_unavailable: eligibility.block_rule_unavailable,
+        block_no_common: eligibility.block_no_common,
+        block_unsupported: eligibility.block_unsupported,
+        block_unadmitted_open: eligibility.block_unadmitted_open,
+    };
+    let reconstructed = derive_with_order(
+        module,
+        shadow,
+        traversal,
+        ordinary,
+        subjects,
+        meets,
+        &registry_spec,
+        &eligibility_spec,
+        I2bDTopologyLimits::default(),
+        TraversalOrder::Reverse,
+        true,
+    )?;
+    if stored != &reconstructed || stored.readiness() != reconstructed.readiness() {
+        return Err(I2bDTopologyError::ReconstructionMismatch);
+    }
+    stored.core().identity.validate()?;
+    stored.core().graph_identity.validate()?;
+    stored.core().scc_authority.identity.validate()?;
+    stored
+        .core()
+        .scc_authority
+        .condensation
+        .identity
+        .validate()?;
+    for record in stored.core().scc_authority.records.iter() {
+        record.identity.validate()?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn validate_private_prospective_topology_non_authority(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    subjects: &PrivateSubjectRequirementDerivationV1,
+    meets: &PrivateCandidateProtocolMeetDerivationV1,
+) -> Result<(), String> {
+    let stored =
+        derive_private_prospective_topology(module, shadow, traversal, ordinary, subjects, meets)
+            .map_err(|error| format!("{error:?}"))?;
+    independently_reconstruct_private_prospective_topology(
+        module, shadow, traversal, ordinary, subjects, meets, &stored,
+    )
+    .map_err(|error| format!("{error:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+    use crate::pcg::callable_signature::{
+        CallableEntrySignature, OwnershipConvention, SemanticObject,
+    };
+    use crate::pcg::module::MonoCatDefinition;
+    use cranelift_entity::EntityRef;
+    use smallvec::smallvec;
+
+    #[derive(Clone, Copy)]
+    enum DirectFixtureKind {
+        Static,
+        TailOther,
+        TailSelf,
+    }
+
+    struct PrivateInputs {
+        shadow: ShadowCallableUsageAuthorityV1,
+        traversal: PrivateCandidateOriginReplayV1,
+        ordinary: PrivateOrdinaryOriginReplayV1,
+        subjects: PrivateSubjectRequirementDerivationV1,
+        meets: PrivateCandidateProtocolMeetDerivationV1,
+    }
+
+    fn add_definition(
+        module: &mut MonoCatModule,
+        name: &str,
+        kind: DefinitionKind,
+        user_parameter_count: u16,
+        root: MonoCatId,
+    ) -> DefId {
+        module.definitions.push(MonoCatDefinition {
+            name: name.into(),
+            kind,
+            user_parameter_count,
+            root,
+            signature: None,
+            provenance: SourceAnchor::Synthetic,
+        })
+    }
+
+    fn publish_v4(module: &mut MonoCatModule) {
+        module.callable_topology = Some(build_topology(module).unwrap());
+    }
+
+    fn sources(module: &MonoCatModule, ordinals: &[(DefId, u32)]) -> SourceOwnerAuthoritySetV1 {
+        SourceOwnerAuthoritySetV1::fixture(module, &ordinals.iter().copied().collect()).unwrap()
+    }
+
+    fn derive_inputs(module: &MonoCatModule, ordinals: &[(DefId, u32)]) -> PrivateInputs {
+        let shadow = derive_shadow(module, &sources(module, ordinals)).unwrap();
+        let traversal = i2b_candidate_origin::derive_origin_replay(module, &shadow).unwrap();
+        let ordinary =
+            i2b_candidate_origin::derive_ordinary_origin_replay(module, &shadow).unwrap();
+        let subjects = i2b_subject_requirement::derive_subject_requirements(
+            module, &shadow, &traversal, &ordinary,
+        )
+        .unwrap_or_else(|error| {
+            panic!(
+                "I2B-D derivation failed for definitions {:?}: {error:?}",
+                module
+                    .definitions
+                    .values()
+                    .map(|definition| definition.name.as_str())
+                    .collect::<Vec<_>>()
+            )
+        });
+        let meets =
+            derive_candidate_protocol_meets(module, &shadow, &traversal, &ordinary, &subjects)
+                .unwrap();
+        PrivateInputs {
+            shadow,
+            traversal,
+            ordinary,
+            subjects,
+            meets,
+        }
+    }
+
+    fn derive(
+        module: &MonoCatModule,
+        ordinals: &[(DefId, u32)],
+    ) -> (PrivateInputs, PrivateProspectiveCallableTopologyV5Outcome) {
+        let inputs = derive_inputs(module, ordinals);
+        let result = derive_private_prospective_topology(
+            module,
+            &inputs.shadow,
+            &inputs.traversal,
+            &inputs.ordinary,
+            &inputs.subjects,
+            &inputs.meets,
+        )
+        .unwrap_or_else(|error| {
+            panic!(
+                "I2B-D derivation failed for definitions {:?}: {error:?}",
+                module
+                    .definitions
+                    .values()
+                    .map(|definition| definition.name.as_str())
+                    .collect::<Vec<_>>()
+            )
+        });
+        independently_reconstruct_private_prospective_topology(
+            module,
+            &inputs.shadow,
+            &inputs.traversal,
+            &inputs.ordinary,
+            &inputs.subjects,
+            &inputs.meets,
+            &result,
+        )
+        .unwrap();
+        (inputs, result)
+    }
+
+    fn direct_fixture(kind: DirectFixtureKind, noise: usize) -> (MonoCatModule, Vec<(DefId, u32)>) {
+        let mut graph = MonoCatGraph::new();
+        for _ in 0..noise {
+            graph.add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
+        }
+        let callee_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let call = match kind {
+            DirectFixtureKind::Static => graph.add_node(
+                MonoCatNode::CatApplyStatic {
+                    callee: DefId::new(0),
+                    args: argument,
+                },
+                SourceAnchor::Synthetic,
+            ),
+            DirectFixtureKind::TailOther => graph.add_node(
+                MonoCatNode::CatTailRec {
+                    func: DefId::new(0),
+                },
+                SourceAnchor::Synthetic,
+            ),
+            DirectFixtureKind::TailSelf => graph.add_node(
+                MonoCatNode::CatTailRec {
+                    func: DefId::new(0),
+                },
+                SourceAnchor::Synthetic,
+            ),
+        };
+        let mut module = MonoCatModule::new(graph);
+        let (callee, caller, ordinals) = match kind {
+            DirectFixtureKind::TailSelf => {
+                let owner = add_definition(
+                    &mut module,
+                    "direct.self",
+                    DefinitionKind::Function,
+                    1,
+                    call,
+                );
+                (owner, owner, vec![(owner, 1)])
+            }
+            _ => {
+                let callee = add_definition(
+                    &mut module,
+                    "direct.callee",
+                    DefinitionKind::Function,
+                    1,
+                    callee_root,
+                );
+                let caller = add_definition(
+                    &mut module,
+                    "direct.caller",
+                    DefinitionKind::Function,
+                    1,
+                    call,
+                );
+                (callee, caller, vec![(callee, 1), (caller, 2)])
+            }
+        };
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Borrowed,
+            result_ownership: OwnershipConvention::Borrowed,
+            effects: module.callable_signatures.pure_effects,
+        });
+        for definition in BTreeSet::from([callee, caller]) {
+            module.callable_signatures.by_definition[definition] = Some(protocol);
+            module.callable_signatures.outputs_by_definition[definition] = Some(i64_object);
+        }
+        module.node_semantic_signatures[callee_root] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: i64_object,
+        });
+        module.node_semantic_signatures[argument] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: i64_object,
+        });
+        module.node_semantic_signatures[call] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: i64_object,
+        });
+        publish_v4(&mut module);
+        (module, ordinals)
+    }
+
+    fn current_closure_fixture() -> (MonoCatModule, Vec<(DefId, u32)>) {
+        let mut graph = MonoCatGraph::new();
+        let current = graph.add_node(MonoCatNode::CatCurrentClosure, SourceAnchor::Synthetic);
+        let argument = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::Synthetic);
+        let eval = graph.add_node(
+            MonoCatNode::CatEval {
+                closure: current,
+                arguments: smallvec![argument],
+            },
+            SourceAnchor::Synthetic,
+        );
+        let fix = graph.add_node(
+            MonoCatNode::CatFix {
+                func: DefId::new(0),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let helper = add_definition(
+            &mut module,
+            "current.helper",
+            DefinitionKind::Closure,
+            1,
+            eval,
+        );
+        let owner = add_definition(
+            &mut module,
+            "current.owner",
+            DefinitionKind::Function,
+            1,
+            fix,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let environment = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![i64_object]));
+        let helper_domain = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec![environment, i64_object]));
+        let helper_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: helper_domain,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let callable_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(helper_protocol));
+        let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: callable_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[helper] = Some(helper_protocol);
+        module.callable_signatures.outputs_by_definition[helper] = Some(i64_object);
+        module.callable_signatures.by_definition[owner] = Some(owner_protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(callable_object);
+        module.node_semantic_signatures[current] = Some(SemanticMorphismSignature {
+            source: helper_domain,
+            target: callable_object,
+        });
+        module.node_semantic_signatures[argument] = Some(SemanticMorphismSignature {
+            source: helper_domain,
+            target: i64_object,
+        });
+        module.node_semantic_signatures[eval] = Some(SemanticMorphismSignature {
+            source: helper_domain,
+            target: i64_object,
+        });
+        module.node_semantic_signatures[fix] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: callable_object,
+        });
+        module.recursive_callable_sites[fix] = true;
+        publish_v4(&mut module);
+        (module, vec![(helper, 1), (owner, 2)])
+    }
+
+    fn tail_adapter_fixture(
+        class: ApplicationConventionAdapterRuleClassV1,
+    ) -> (MonoCatModule, Vec<(DefId, u32)>) {
+        let mut graph = MonoCatGraph::new();
+        let callee_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let tail = graph.add_node(
+            MonoCatNode::CatTailRec {
+                func: DefId::new(0),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let (domain, callee_count, caller_count) = match class {
+            ApplicationConventionAdapterRuleClassV1::UnitInsertion => {
+                let unit = module
+                    .callable_signatures
+                    .objects
+                    .push(SemanticObject::Unit);
+                (unit, 1, 0)
+            }
+            ApplicationConventionAdapterRuleClassV1::UnitElision => {
+                let unit = module
+                    .callable_signatures
+                    .objects
+                    .push(SemanticObject::Unit);
+                (unit, 0, 1)
+            }
+            ApplicationConventionAdapterRuleClassV1::ProductSpread
+            | ApplicationConventionAdapterRuleClassV1::ProductGather => {
+                let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+                let bool_object = module
+                    .callable_signatures
+                    .objects
+                    .push(SemanticObject::Bool);
+                let product = module
+                    .callable_signatures
+                    .objects
+                    .push(SemanticObject::Product(smallvec![i64_object, bool_object]));
+                if class == ApplicationConventionAdapterRuleClassV1::ProductSpread {
+                    (product, 2, 1)
+                } else {
+                    (product, 1, 2)
+                }
+            }
+        };
+        let callee = add_definition(
+            &mut module,
+            "adapter.callee",
+            DefinitionKind::Function,
+            callee_count,
+            callee_root,
+        );
+        let caller = add_definition(
+            &mut module,
+            "adapter.caller",
+            DefinitionKind::Function,
+            caller_count,
+            tail,
+        );
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain,
+            codomain: domain,
+            parameter_ownership: OwnershipConvention::Borrowed,
+            result_ownership: OwnershipConvention::Borrowed,
+            effects: module.callable_signatures.pure_effects,
+        });
+        for definition in [callee, caller] {
+            module.callable_signatures.by_definition[definition] = Some(protocol);
+            module.callable_signatures.outputs_by_definition[definition] = Some(domain);
+        }
+        module.node_semantic_signatures[callee_root] = Some(SemanticMorphismSignature {
+            source: domain,
+            target: domain,
+        });
+        module.node_semantic_signatures[tail] = Some(SemanticMorphismSignature {
+            source: domain,
+            target: domain,
+        });
+        publish_v4(&mut module);
+        (module, vec![(callee, 1), (caller, 2)])
+    }
+
+    fn parallel_direct_fixture() -> (MonoCatModule, Vec<(DefId, u32)>) {
+        let mut graph = MonoCatGraph::new();
+        let callee_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let left = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(0),
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let right = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(0),
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatFanout { left, right },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let callee = add_definition(
+            &mut module,
+            "parallel.callee",
+            DefinitionKind::Function,
+            1,
+            callee_root,
+        );
+        let caller = add_definition(
+            &mut module,
+            "parallel.caller",
+            DefinitionKind::Function,
+            1,
+            root,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Borrowed,
+            result_ownership: OwnershipConvention::Borrowed,
+            effects: module.callable_signatures.pure_effects,
+        });
+        for definition in [callee, caller] {
+            module.callable_signatures.by_definition[definition] = Some(protocol);
+            module.callable_signatures.outputs_by_definition[definition] = Some(i64_object);
+        }
+        for node in [callee_root, argument, left, right, root] {
+            module.node_semantic_signatures[node] = Some(SemanticMorphismSignature {
+                source: i64_object,
+                target: i64_object,
+            });
+        }
+        publish_v4(&mut module);
+        (module, vec![(callee, 1), (caller, 2)])
+    }
+
+    fn iterate_direct_fixture() -> (MonoCatModule, Vec<(DefId, u32)>) {
+        let (mut module, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        let caller = DefId::new(1);
+        let step = module.definitions[caller].root;
+        let iterate = module.graph.add_node(
+            MonoCatNode::CatIterate {
+                step,
+                capture_components: 0,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let signature = module.node_semantic_signatures[step].unwrap();
+        module.node_semantic_signatures[iterate] = Some(signature);
+        module.definitions[caller].root = iterate;
+        publish_v4(&mut module);
+        (module, ordinals)
+    }
+
+    fn option_traversal_fixture() -> (MonoCatModule, DefId) {
+        let (mut module, owner) = super::super::super::tests::occurrence_origin_fixture(0);
+        for (_, node) in module.graph.nodes.iter_mut() {
+            if let MonoCatNode::CatPrimitive { primitive, .. } = node
+                && *primitive == crate::pcg::primitive::PrimitiveId::VectorMap
+            {
+                *primitive = crate::pcg::primitive::PrimitiveId::OptionMap;
+            }
+        }
+        publish_v4(&mut module);
+        (module, owner)
+    }
+
+    fn call_free_fixture() -> (MonoCatModule, Vec<(DefId, u32)>) {
+        let mut graph = MonoCatGraph::new();
+        let root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let mut module = MonoCatModule::new(graph);
+        let owner = add_definition(
+            &mut module,
+            "call.free.owner",
+            DefinitionKind::Function,
+            1,
+            root,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Borrowed,
+            result_ownership: OwnershipConvention::Borrowed,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[owner] = Some(protocol);
+        module.callable_signatures.outputs_by_definition[owner] = Some(i64_object);
+        module.node_semantic_signatures[root] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: i64_object,
+        });
+        publish_v4(&mut module);
+        (module, vec![(owner, 1)])
+    }
+
+    fn two_call_free_fixture(noise: usize) -> (MonoCatModule, Vec<(DefId, u32)>) {
+        let mut graph = MonoCatGraph::new();
+        for _ in 0..noise {
+            graph.add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
+        }
+        let first_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let second_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let mut module = MonoCatModule::new(graph);
+        let first = add_definition(
+            &mut module,
+            "call.free.first",
+            DefinitionKind::Function,
+            1,
+            first_root,
+        );
+        let second = add_definition(
+            &mut module,
+            "call.free.second",
+            DefinitionKind::Function,
+            1,
+            second_root,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Borrowed,
+            result_ownership: OwnershipConvention::Borrowed,
+            effects: module.callable_signatures.pure_effects,
+        });
+        for (definition, root) in [(first, first_root), (second, second_root)] {
+            module.callable_signatures.by_definition[definition] = Some(protocol);
+            module.callable_signatures.outputs_by_definition[definition] = Some(i64_object);
+            module.node_semantic_signatures[root] = Some(SemanticMorphismSignature {
+                source: i64_object,
+                target: i64_object,
+            });
+        }
+        publish_v4(&mut module);
+        (module, vec![(first, 2), (second, 1)])
+    }
+
+    fn global_initializer_direct_fixture() -> (MonoCatModule, Vec<(DefId, u32)>) {
+        let mut graph = MonoCatGraph::new();
+        let initializer_root = graph.add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
+        let argument = graph.add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
+        let call = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::new(0),
+                args: argument,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let initializer = add_definition(
+            &mut module,
+            "source.global.initializer",
+            DefinitionKind::GlobalInitializer,
+            0,
+            initializer_root,
+        );
+        let caller = add_definition(
+            &mut module,
+            "generated.nonclosure.helper",
+            DefinitionKind::Function,
+            0,
+            call,
+        );
+        let unit = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Unit);
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: unit,
+            codomain: unit,
+            parameter_ownership: OwnershipConvention::Borrowed,
+            result_ownership: OwnershipConvention::Borrowed,
+            effects: module.callable_signatures.pure_effects,
+        });
+        for definition in [initializer, caller] {
+            module.callable_signatures.by_definition[definition] = Some(protocol);
+            module.callable_signatures.outputs_by_definition[definition] = Some(unit);
+        }
+        for node in [initializer_root, argument, call] {
+            module.node_semantic_signatures[node] = Some(SemanticMorphismSignature {
+                source: unit,
+                target: unit,
+            });
+        }
+        publish_v4(&mut module);
+        (module, vec![(initializer, 1), (caller, 2)])
+    }
+
+    fn synthetic_scc_chain(
+        count: usize,
+        limits: I2bDTopologyLimits,
+    ) -> Result<(CallableSccAuthorityV5, I2bDTopologyReadiness), I2bDTopologyError> {
+        let mut graph = MonoCatGraph::new();
+        let root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let mut module = MonoCatModule::new(graph);
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Borrowed,
+            result_ownership: OwnershipConvention::Borrowed,
+            effects: module.callable_signatures.pure_effects,
+        });
+        let mut ordinals = Vec::with_capacity(count);
+        for ordinal in 0..count {
+            let name = format!("synthetic.chain.{ordinal}");
+            let definition = add_definition(&mut module, &name, DefinitionKind::Function, 1, root);
+            module.callable_signatures.by_definition[definition] = Some(protocol);
+            module.callable_signatures.outputs_by_definition[definition] = Some(i64_object);
+            ordinals.push((
+                definition,
+                u32::try_from(ordinal + 1)
+                    .map_err(|_| I2bDTopologyError::CanonicalLengthOverflow)?,
+            ));
+        }
+        module.node_semantic_signatures[root] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: i64_object,
+        });
+        publish_v4(&mut module);
+        let shadow = derive_shadow(&module, &sources(&module, &ordinals))?;
+        let owners = module
+            .definitions
+            .keys()
+            .map(|definition| shadow.owners[&definition].clone())
+            .collect::<Vec<_>>();
+        let mut session = I1Session::new(I1Limits::default());
+        let mut budget = I2bDTopologyBudget::new(limits);
+        let mut occurrences = Vec::with_capacity(count.saturating_sub(1));
+        let mut direct_edges = Vec::with_capacity(count.saturating_sub(1));
+        for index in 0..count.saturating_sub(1) {
+            let occurrence = mint_occurrence(
+                DefId::new(index),
+                owners[index].clone(),
+                root,
+                Box::new([]),
+                CallableLanguageCallSiteKindV5::ApplyStatic,
+                None,
+                &mut session,
+                &mut budget,
+            )?;
+            let mut edge_payload = Vec::new();
+            write_bytes(&mut edge_payload, occurrence.identity.canonical_bytes())?;
+            write_bytes(&mut edge_payload, owners[index].canonical_bytes())?;
+            write_bytes(&mut edge_payload, owners[index + 1].canonical_bytes())?;
+            let identity = mint(
+                &mut session,
+                &mut budget,
+                StableConcreteDirectCallEdgeIdentityV5::DOMAIN,
+                edge_payload,
+                StableConcreteDirectCallEdgeIdentityV5,
+            )?;
+            direct_edges.push(ConcreteDirectCallEdgeV5 {
+                occurrence: occurrence.identity.clone(),
+                source_owner: owners[index].clone(),
+                target_owner: owners[index + 1].clone(),
+                identity,
+            });
+            occurrences.push(occurrence);
+        }
+        occurrences.sort_by(|left, right| left.identity.cmp(&right.identity));
+        let graph_identity = mint(
+            &mut session,
+            &mut budget,
+            StableLanguageCallGraphIdentityV5::DOMAIN,
+            b"SYNTHETIC_CHAIN_GRAPH".to_vec(),
+            StableLanguageCallGraphIdentityV5,
+        )?;
+        let assembly = BehaviorAssembly {
+            occurrences,
+            direct_edges,
+            candidate_edges: Vec::new(),
+            open_dependencies: Vec::new(),
+            iterations: Vec::new(),
+            direct_authority: Vec::new(),
+            cross_relations: Vec::new(),
+        };
+        let authority = derive_scc_authority(
+            &shadow,
+            &assembly,
+            graph_identity,
+            TraversalOrder::Forward,
+            &mut session,
+            &mut budget,
+        )?;
+        Ok((authority, budget.counters))
+    }
+
+    fn identity_bytes(value: &PrivateProspectiveCallableTopologyV5Outcome) -> &[u8] {
+        match value {
+            PrivateProspectiveCallableTopologyV5Outcome::Eligible { identity, .. } => {
+                identity.canonical_bytes()
+            }
+            PrivateProspectiveCallableTopologyV5Outcome::Blocked { identity, .. } => {
+                identity.canonical_bytes()
+            }
+        }
+    }
+
+    fn core_mut(
+        value: &mut PrivateProspectiveCallableTopologyV5Outcome,
+    ) -> &mut PrivateCallableTopologyV5AssemblyCore {
+        match value {
+            PrivateProspectiveCallableTopologyV5Outcome::Eligible { core, .. }
+            | PrivateProspectiveCallableTopologyV5Outcome::Blocked { core, .. } => core,
+        }
+    }
+
+    #[test]
+    fn i2b_d_direct_call_taxonomy_and_subject_authority_are_exact() {
+        for (fixture, expected_kind) in [
+            (
+                DirectFixtureKind::Static,
+                CallableLanguageCallSiteKindV5::ApplyStatic,
+            ),
+            (
+                DirectFixtureKind::TailSelf,
+                CallableLanguageCallSiteKindV5::TailSelfRecurrence,
+            ),
+        ] {
+            let (module, ordinals) = direct_fixture(fixture, 0);
+            let (_, result) = derive(&module, &ordinals);
+            let [occurrence] = result.core().occurrences.as_ref() else {
+                panic!("controlled direct fixture must contain one occurrence")
+            };
+            assert_eq!(occurrence.kind, expected_kind);
+            assert_eq!(result.core().direct_edges.len(), 1);
+            let [bundle] = result.core().direct_authority.as_ref() else {
+                panic!("controlled direct fixture must contain one authority bundle")
+            };
+            assert!(matches!(
+                bundle.application.application_match,
+                DirectCallApplicationMatchV1::ExactApplicationMatch
+            ));
+            assert!(matches!(
+                bundle.outcome,
+                DirectCallUsageOutcomeV1::Requirement { .. }
+            ));
+            assert!(bundle.relation.is_some());
+        }
+
+        let (tail_module, tail_ordinals) = direct_fixture(DirectFixtureKind::TailOther, 0);
+        let caller = DefId::new(1);
+        let tail_node = tail_module.definitions[caller].root;
+        assert_eq!(
+            direct_kind_and_target(&tail_module, caller, tail_node).unwrap(),
+            Some((
+                CallableLanguageCallSiteKindV5::TailCallToDefinition,
+                DefId::new(0),
+            ))
+        );
+        let tail_inputs = derive_inputs(&tail_module, &tail_ordinals);
+        assert_eq!(
+            derive_private_prospective_topology(
+                &tail_module,
+                &tail_inputs.shadow,
+                &tail_inputs.traversal,
+                &tail_inputs.ordinary,
+                &tail_inputs.subjects,
+                &tail_inputs.meets,
+            ),
+            Err(I2bDTopologyError::ApplicationMismatch)
+        );
+
+        let (module, ordinals) = current_closure_fixture();
+        let (_, result) = derive(&module, &ordinals);
+        let current = result
+            .core()
+            .occurrences
+            .iter()
+            .find(|value| value.kind == CallableLanguageCallSiteKindV5::CurrentClosureInvocation)
+            .expect("current closure invocation must be classified");
+        let bundle = result
+            .core()
+            .direct_authority
+            .iter()
+            .find(|value| value.application.occurrence == current.identity)
+            .unwrap();
+        let DirectCallInvocationSubjectV1::CurrentClosureValue { inherited, .. } =
+            &bundle.application.invocation_subject
+        else {
+            panic!("current closure invocation must retain current authority")
+        };
+        assert!(!inherited.is_empty());
+        assert!(matches!(
+            bundle.outcome,
+            DirectCallUsageOutcomeV1::Requirement { .. }
+        ));
+    }
+
+    #[test]
+    fn i2b_d_stable_direct_identities_ignore_local_allocation_and_display_metadata() {
+        let (plain, plain_ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        let (mut perturbed, perturbed_ordinals) = direct_fixture(DirectFixtureKind::Static, 7);
+        perturbed.definitions[DefId::new(0)].name = "renamed callee".into();
+        perturbed.definitions[DefId::new(1)].name = "renamed caller".into();
+        let (_, plain_result) = derive(&plain, &plain_ordinals);
+        let (_, perturbed_result) = derive(&perturbed, &perturbed_ordinals);
+        assert_ne!(
+            plain.definitions[DefId::new(1)].root,
+            perturbed.definitions[DefId::new(1)].root
+        );
+        assert_eq!(
+            plain_result.core().occurrences[0]
+                .identity
+                .canonical_bytes(),
+            perturbed_result.core().occurrences[0]
+                .identity
+                .canonical_bytes()
+        );
+        assert_eq!(
+            plain_result.core().direct_edges[0]
+                .identity
+                .canonical_bytes(),
+            perturbed_result.core().direct_edges[0]
+                .identity
+                .canonical_bytes()
+        );
+        assert_eq!(
+            identity_bytes(&plain_result),
+            identity_bytes(&perturbed_result)
+        );
+    }
+
+    #[test]
+    fn i2b_d_candidate_and_open_calls_remain_distinct_graph_authority() {
+        let (candidate_module, owner, [a, z]) =
+            super::super::super::tests::opposite_candidate_order_fixture();
+        let (_, candidate) = derive(&candidate_module, &[(a, 2), (z, 1), (owner, 3)]);
+        assert!(candidate.core().direct_edges.is_empty());
+        assert_eq!(candidate.core().candidate_edges.len(), 2);
+        assert!(candidate.core().open_dependencies.is_empty());
+        assert!(
+            candidate
+                .core()
+                .occurrences
+                .iter()
+                .all(|value| value.kind == CallableLanguageCallSiteKindV5::VectorTraversalCallback)
+        );
+
+        let (open_module, open_owner) =
+            super::super::super::tests::open_ordinary_indirect_origin_fixture();
+        let (_, open) = derive(&open_module, &[(open_owner, 1)]);
+        assert!(open.core().candidate_edges.is_empty());
+        assert_eq!(open.core().open_dependencies.len(), 1);
+        assert!(matches!(
+            open,
+            PrivateProspectiveCallableTopologyV5Outcome::Blocked { .. }
+        ));
+        let open_owner_identity = &open.core().open_dependencies[0].source_owner;
+        let open_scc = open
+            .core()
+            .scc_authority
+            .records
+            .iter()
+            .find(|record| record.members.contains(open_owner_identity))
+            .unwrap();
+        assert_eq!(
+            open_scc.completeness,
+            CallTopologyCompletenessV5::ContainsOpenIndirect
+        );
+
+        let (option_module, option_owner) = option_traversal_fixture();
+        let (_, option) = derive(&option_module, &[(option_owner, 1)]);
+        assert!(
+            option
+                .core()
+                .occurrences
+                .iter()
+                .all(|value| value.kind == CallableLanguageCallSiteKindV5::OptionTraversalCallback)
+        );
+    }
+
+    #[test]
+    fn i2b_d_registry_census_is_total_and_ambiguity_fails_closed() {
+        let (module, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        let inputs = derive_inputs(&module, &ordinals);
+        let missing = RegistrySpecV1 {
+            direct_classes: Box::new([]),
+            ..RegistrySpecV1::default()
+        };
+        let blocked = derive_with_order(
+            &module,
+            &inputs.shadow,
+            &inputs.traversal,
+            &inputs.ordinary,
+            &inputs.subjects,
+            &inputs.meets,
+            &missing,
+            &EligibilitySpecV1::default(),
+            I2bDTopologyLimits::default(),
+            TraversalOrder::Forward,
+            true,
+        )
+        .unwrap();
+        assert!(matches!(
+            blocked,
+            PrivateProspectiveCallableTopologyV5Outcome::Blocked { .. }
+        ));
+        assert!(matches!(
+            blocked.core().direct_authority[0].outcome,
+            DirectCallUsageOutcomeV1::RuleUnavailable {
+                unavailable_stage: DirectCallUnavailableStageV1::DirectRule,
+                ..
+            }
+        ));
+
+        let ambiguous = RegistrySpecV1 {
+            direct_classes: Box::new([
+                DirectRuleClassV1::StaticDefinitionApplication,
+                DirectRuleClassV1::StaticDefinitionApplication,
+            ]),
+            ..RegistrySpecV1::default()
+        };
+        assert_eq!(
+            derive_with_order(
+                &module,
+                &inputs.shadow,
+                &inputs.traversal,
+                &inputs.ordinary,
+                &inputs.subjects,
+                &inputs.meets,
+                &ambiguous,
+                &EligibilitySpecV1::default(),
+                I2bDTopologyLimits::default(),
+                TraversalOrder::Forward,
+                true,
+            ),
+            Err(I2bDTopologyError::AmbiguousRuleRegistry)
+        );
+    }
+
+    #[test]
+    fn i2b_d_registry_bound_outcomes_reconstruct_and_stale_profiles_reject() {
+        let (module, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        let inputs = derive_inputs(&module, &ordinals);
+        let derive_registry = |registry: &RegistrySpecV1| {
+            derive_with_order(
+                &module,
+                &inputs.shadow,
+                &inputs.traversal,
+                &inputs.ordinary,
+                &inputs.subjects,
+                &inputs.meets,
+                registry,
+                &EligibilitySpecV1::default(),
+                I2bDTopologyLimits::default(),
+                TraversalOrder::Forward,
+                true,
+            )
+            .unwrap()
+        };
+        let accepted = derive_registry(&RegistrySpecV1::default());
+        let unavailable = derive_registry(&RegistrySpecV1 {
+            direct_classes: Box::new([]),
+            ..RegistrySpecV1::default()
+        });
+        for stored in [&accepted, &unavailable] {
+            independently_reconstruct_private_prospective_topology(
+                &module,
+                &inputs.shadow,
+                &inputs.traversal,
+                &inputs.ordinary,
+                &inputs.subjects,
+                &inputs.meets,
+                stored,
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            accepted.core().graph_identity.canonical_bytes(),
+            unavailable.core().graph_identity.canonical_bytes()
+        );
+        assert_eq!(
+            accepted.core().scc_authority.identity.canonical_bytes(),
+            unavailable.core().scc_authority.identity.canonical_bytes()
+        );
+        assert_ne!(
+            accepted.core().identity.canonical_bytes(),
+            unavailable.core().identity.canonical_bytes()
+        );
+        assert_ne!(identity_bytes(&accepted), identity_bytes(&unavailable));
+
+        let mut stale_negative = unavailable.clone();
+        core_mut(&mut stale_negative).derivation_profile =
+            accepted.core().derivation_profile.clone();
+        assert_eq!(
+            independently_reconstruct_private_prospective_topology(
+                &module,
+                &inputs.shadow,
+                &inputs.traversal,
+                &inputs.ordinary,
+                &inputs.subjects,
+                &inputs.meets,
+                &stale_negative,
+            ),
+            Err(I2bDTopologyError::ReconstructionMismatch)
+        );
+
+        let mut stale_positive = accepted.clone();
+        core_mut(&mut stale_positive).derivation_profile =
+            unavailable.core().derivation_profile.clone();
+        assert_eq!(
+            independently_reconstruct_private_prospective_topology(
+                &module,
+                &inputs.shadow,
+                &inputs.traversal,
+                &inputs.ordinary,
+                &inputs.subjects,
+                &inputs.meets,
+                &stale_positive,
+            ),
+            Err(I2bDTopologyError::ReconstructionMismatch)
+        );
+
+        let mut substituted = accepted.clone();
+        let foreign_producer = substituted
+            .core()
+            .derivation_profile
+            .direct
+            .producers
+            .iter()
+            .find(|producer| producer.class == DirectRuleClassV1::TailSelfRecurrence)
+            .unwrap()
+            .identity
+            .clone();
+        let DirectCallUsageOutcomeV1::Requirement { producer, .. } =
+            &mut core_mut(&mut substituted).direct_authority[0].outcome
+        else {
+            unreachable!()
+        };
+        *producer = foreign_producer;
+        assert_eq!(
+            independently_reconstruct_private_prospective_topology(
+                &module,
+                &inputs.shadow,
+                &inputs.traversal,
+                &inputs.ordinary,
+                &inputs.subjects,
+                &inputs.meets,
+                &substituted,
+            ),
+            Err(I2bDTopologyError::ReconstructionMismatch)
+        );
+
+        let mut mixed = accepted.clone();
+        let DirectCallUsageOutcomeV1::Requirement {
+            derivation_profile, ..
+        } = &mut core_mut(&mut mixed).direct_authority[0].outcome
+        else {
+            unreachable!()
+        };
+        *derivation_profile = unavailable.core().derivation_profile.identity.clone();
+        assert_eq!(
+            independently_reconstruct_private_prospective_topology(
+                &module,
+                &inputs.shadow,
+                &inputs.traversal,
+                &inputs.ordinary,
+                &inputs.subjects,
+                &inputs.meets,
+                &mixed,
+            ),
+            Err(I2bDTopologyError::ReconstructionMismatch)
+        );
+    }
+
+    #[test]
+    fn i2b_d_all_four_adapter_requests_require_total_semantic_correspondence() {
+        for class in [
+            ApplicationConventionAdapterRuleClassV1::UnitInsertion,
+            ApplicationConventionAdapterRuleClassV1::UnitElision,
+            ApplicationConventionAdapterRuleClassV1::ProductSpread,
+            ApplicationConventionAdapterRuleClassV1::ProductGather,
+        ] {
+            let (module, ordinals) = tail_adapter_fixture(class);
+            let (inputs, result) = derive(&module, &ordinals);
+            assert_eq!(result.core().direct_edges.len(), 1);
+            let [bundle] = result.core().direct_authority.as_ref() else {
+                unreachable!()
+            };
+            let DirectCallApplicationMatchV1::AdapterRequired(request) =
+                &bundle.application.application_match
+            else {
+                panic!("different application conventions require an explicit adapter request")
+            };
+            assert_eq!(request.class, class);
+            assert!(matches!(
+                bundle.outcome,
+                DirectCallUsageOutcomeV1::RuleUnavailable {
+                    unavailable_stage: DirectCallUnavailableStageV1::ApplicationAdapter,
+                    ..
+                }
+            ));
+            assert!(bundle.relation.is_none());
+
+            let invalid_registry = RegistrySpecV1 {
+                adapter_classes: Box::new([class]),
+                ..RegistrySpecV1::default()
+            };
+            assert_eq!(
+                derive_with_order(
+                    &module,
+                    &inputs.shadow,
+                    &inputs.traversal,
+                    &inputs.ordinary,
+                    &inputs.subjects,
+                    &inputs.meets,
+                    &invalid_registry,
+                    &EligibilitySpecV1::default(),
+                    I2bDTopologyLimits::default(),
+                    TraversalOrder::Forward,
+                    true,
+                ),
+                Err(I2bDTopologyError::InvalidAdapterExecutionAuthority)
+            );
+        }
+    }
+
+    #[test]
+    fn i2b_d_parallel_edges_and_iterate_nested_calls_survive_behavior_assembly() {
+        let (parallel_module, parallel_ordinals) = parallel_direct_fixture();
+        let (_, parallel) = derive(&parallel_module, &parallel_ordinals);
+        assert_eq!(parallel.core().direct_edges.len(), 2);
+        assert_ne!(
+            parallel.core().direct_edges[0].occurrence,
+            parallel.core().direct_edges[1].occurrence
+        );
+        assert_eq!(
+            parallel
+                .core()
+                .scc_authority
+                .condensation
+                .dependency_pairs
+                .len(),
+            1
+        );
+
+        let (iterate_module, iterate_ordinals) = iterate_direct_fixture();
+        let (_, iterate) = derive(&iterate_module, &iterate_ordinals);
+        assert_eq!(iterate.core().iterations.len(), 1);
+        assert_eq!(iterate.core().direct_edges.len(), 1);
+        assert!(iterate.core().occurrences[0].structural_path.len() >= 1);
+    }
+
+    #[test]
+    fn i2b_d_exact_direct_interface_selection_rejects_missing_duplicate_and_closure_targets() {
+        let (module, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        let inputs = derive_inputs(&module, &ordinals);
+        let occurrence = assemble_behavior(
+            &module,
+            &inputs.shadow,
+            &inputs.subjects,
+            &inputs.meets,
+            &derive_profiles(
+                &RegistrySpecV1::default(),
+                &EligibilitySpecV1::default(),
+                &mut I1Session::new(I1Limits::default()),
+                &mut I2bDTopologyBudget::new(I2bDTopologyLimits::default()),
+            )
+            .unwrap()
+            .0,
+            TraversalOrder::Forward,
+            &mut I1Session::new(I1Limits::default()),
+            &mut I2bDTopologyBudget::new(I2bDTopologyLimits::default()),
+        )
+        .unwrap()
+        .occurrences
+        .remove(0);
+        let target = DefId::new(0);
+        direct_protocol_ref(
+            &module,
+            &inputs.shadow,
+            target,
+            &mut I1Session::new(I1Limits::default()),
+        )
+        .unwrap();
+
+        let expected = direct_protocol_ref(
+            &module,
+            &inputs.shadow,
+            target,
+            &mut I1Session::new(I1Limits::default()),
+        )
+        .unwrap();
+        assert_eq!(occurrence.kind, CallableLanguageCallSiteKindV5::ApplyStatic);
+        assert_eq!(
+            expected.semantic,
+            inputs.shadow.semantic.protocols[&expected.local]
+        );
+
+        let mut missing = inputs.shadow.clone();
+        missing.relations.references = missing
+            .relations
+            .references
+            .iter()
+            .filter(|reference| reference.declaration != expected.declaration)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        assert_eq!(
+            direct_protocol_ref(
+                &module,
+                &missing,
+                target,
+                &mut I1Session::new(I1Limits::default())
+            ),
+            Err(I2bDTopologyError::MissingDirectInterface)
+        );
+
+        let mut duplicate = inputs.shadow.clone();
+        let reference = duplicate
+            .relations
+            .references
+            .iter()
+            .find(|reference| reference.declaration == expected.declaration)
+            .unwrap()
+            .clone();
+        let mut references = duplicate.relations.references.to_vec();
+        references.push(reference);
+        duplicate.relations.references = references.into_boxed_slice();
+        assert_eq!(
+            direct_protocol_ref(
+                &module,
+                &duplicate,
+                target,
+                &mut I1Session::new(I1Limits::default())
+            ),
+            Err(I2bDTopologyError::AmbiguousDirectInterface)
+        );
+
+        let mut closure = module.clone();
+        closure.definitions[target].kind = DefinitionKind::Closure;
+        assert_eq!(
+            direct_kind_and_target(
+                &closure,
+                DefId::new(1),
+                closure.definitions[DefId::new(1)].root
+            ),
+            Err(I2bDTopologyError::InvalidDirectClosureCall)
+        );
+    }
+
+    #[test]
+    fn i2b_d_direct_interface_source_census_covers_every_owner_role() {
+        // Source/user function owner and generated nonclosure helper both use
+        // DefinitionKind::Function at MonoCat. Stable target-owner selection,
+        // rather than the display name or local protocol identity, selects the
+        // one definition-owned interface.
+        let (function_module, function_ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        let function_inputs = derive_inputs(&function_module, &function_ordinals);
+        let function_target = direct_protocol_ref(
+            &function_module,
+            &function_inputs.shadow,
+            DefId::new(0),
+            &mut I1Session::new(I1Limits::default()),
+        )
+        .unwrap();
+        assert_eq!(
+            function_target.declaration,
+            function_inputs
+                .shadow
+                .relations
+                .references
+                .iter()
+                .find(|reference| reference.declaration == function_target.declaration)
+                .unwrap()
+                .declaration
+        );
+
+        let (global_module, global_ordinals) = global_initializer_direct_fixture();
+        let (global_inputs, global_result) = derive(&global_module, &global_ordinals);
+        assert_eq!(global_result.core().direct_edges.len(), 1);
+        assert_eq!(
+            global_result.core().direct_edges[0].target_owner,
+            global_inputs.shadow.owners[&DefId::new(0)]
+        );
+        assert_eq!(
+            global_result.core().direct_edges[0].source_owner,
+            global_inputs.shadow.owners[&DefId::new(1)]
+        );
+
+        let (tail_self, self_ordinals) = direct_fixture(DirectFixtureKind::TailSelf, 0);
+        let (_, self_result) = derive(&tail_self, &self_ordinals);
+        assert_eq!(
+            self_result.core().occurrences[0].kind,
+            CallableLanguageCallSiteKindV5::TailSelfRecurrence
+        );
+
+        let (tail_other, other_ordinals) = direct_fixture(DirectFixtureKind::TailOther, 0);
+        let other_inputs = derive_inputs(&tail_other, &other_ordinals);
+        let target = direct_protocol_ref(
+            &tail_other,
+            &other_inputs.shadow,
+            DefId::new(0),
+            &mut I1Session::new(I1Limits::default()),
+        )
+        .unwrap();
+        assert_eq!(
+            target.declaration,
+            other_inputs.shadow.relations.references[0].declaration
+        );
+        assert_eq!(
+            direct_kind_and_target(
+                &tail_other,
+                DefId::new(1),
+                tail_other.definitions[DefId::new(1)].root
+            )
+            .unwrap()
+            .unwrap()
+            .0,
+            CallableLanguageCallSiteKindV5::TailCallToDefinition
+        );
+
+        let (current_module, current_ordinals) = current_closure_fixture();
+        let (_, current_result) = derive(&current_module, &current_ordinals);
+        let current_bundle = current_result
+            .core()
+            .direct_authority
+            .iter()
+            .find(|bundle| {
+                bundle.application.kind == CallableLanguageCallSiteKindV5::CurrentClosureInvocation
+            })
+            .unwrap();
+        assert!(matches!(
+            current_bundle.application.invocation_subject,
+            DirectCallInvocationSubjectV1::CurrentClosureValue { .. }
+        ));
+
+        let mut invalid_closure_target = function_module.clone();
+        invalid_closure_target.definitions[DefId::new(0)].kind = DefinitionKind::Closure;
+        assert_eq!(
+            direct_kind_and_target(
+                &invalid_closure_target,
+                DefId::new(1),
+                invalid_closure_target.definitions[DefId::new(1)].root,
+            ),
+            Err(I2bDTopologyError::InvalidDirectClosureCall)
+        );
+    }
+
+    #[test]
+    fn i2b_d_derivation_profile_is_semantic_but_eligibility_is_not_core_authority() {
+        let (module, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        let inputs = derive_inputs(&module, &ordinals);
+        let baseline_registry = RegistrySpecV1::default();
+        let changed_registry = RegistrySpecV1 {
+            matching_semantics_version: 2,
+            ..baseline_registry.clone()
+        };
+        let baseline_eligibility = EligibilitySpecV1::default();
+        let changed_eligibility = EligibilitySpecV1 {
+            policy_version: 2,
+            ..baseline_eligibility.clone()
+        };
+        let run = |registry: &RegistrySpecV1, eligibility: &EligibilitySpecV1| {
+            derive_with_order(
+                &module,
+                &inputs.shadow,
+                &inputs.traversal,
+                &inputs.ordinary,
+                &inputs.subjects,
+                &inputs.meets,
+                registry,
+                eligibility,
+                I2bDTopologyLimits::default(),
+                TraversalOrder::Forward,
+                true,
+            )
+            .unwrap()
+        };
+        let baseline = run(&baseline_registry, &baseline_eligibility);
+        let policy_changed = run(&baseline_registry, &changed_eligibility);
+        assert_eq!(
+            baseline.core().identity.canonical_bytes(),
+            policy_changed.core().identity.canonical_bytes()
+        );
+        assert_ne!(identity_bytes(&baseline), identity_bytes(&policy_changed));
+        let derivation_changed = run(&changed_registry, &baseline_eligibility);
+        assert_ne!(
+            baseline.core().identity.canonical_bytes(),
+            derivation_changed.core().identity.canonical_bytes()
+        );
+    }
+
+    #[test]
+    fn i2b_d_call_free_profiles_and_eligibility_floor_are_authoritative() {
+        let (module, ordinals) = call_free_fixture();
+        let inputs = derive_inputs(&module, &ordinals);
+        let run = |registry: &RegistrySpecV1, eligibility: &EligibilitySpecV1| {
+            derive_with_order(
+                &module,
+                &inputs.shadow,
+                &inputs.traversal,
+                &inputs.ordinary,
+                &inputs.subjects,
+                &inputs.meets,
+                registry,
+                eligibility,
+                I2bDTopologyLimits::default(),
+                TraversalOrder::Forward,
+                true,
+            )
+        };
+        let baseline = run(&RegistrySpecV1::default(), &EligibilitySpecV1::default()).unwrap();
+        let changed_registry = RegistrySpecV1 {
+            matching_semantics_version: 2,
+            ..RegistrySpecV1::default()
+        };
+        let changed = run(&changed_registry, &EligibilitySpecV1::default()).unwrap();
+        assert!(baseline.core().direct_authority.is_empty());
+        assert_eq!(
+            baseline.core().graph_identity.canonical_bytes(),
+            changed.core().graph_identity.canonical_bytes()
+        );
+        assert_eq!(
+            baseline.core().scc_authority.identity.canonical_bytes(),
+            changed.core().scc_authority.identity.canonical_bytes()
+        );
+        assert_ne!(
+            baseline.core().identity.canonical_bytes(),
+            changed.core().identity.canonical_bytes()
+        );
+        independently_reconstruct_private_prospective_topology(
+            &module,
+            &inputs.shadow,
+            &inputs.traversal,
+            &inputs.ordinary,
+            &inputs.subjects,
+            &inputs.meets,
+            &changed,
+        )
+        .unwrap();
+
+        for invalid in [
+            EligibilitySpecV1 {
+                block_rule_unavailable: false,
+                ..EligibilitySpecV1::default()
+            },
+            EligibilitySpecV1 {
+                block_no_common: false,
+                ..EligibilitySpecV1::default()
+            },
+            EligibilitySpecV1 {
+                block_unsupported: false,
+                ..EligibilitySpecV1::default()
+            },
+            EligibilitySpecV1 {
+                block_unadmitted_open: false,
+                ..EligibilitySpecV1::default()
+            },
+        ] {
+            assert_eq!(
+                run(&RegistrySpecV1::default(), &invalid),
+                Err(I2bDTopologyError::InvalidEligibilityProfile)
+            );
+        }
+    }
+
+    #[test]
+    fn i2b_d_direct_dispositions_and_ready_scc_ties_are_exact() {
+        let (module, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        let (inputs, stored) = derive(&module, &ordinals);
+        let occurrence = &stored.core().occurrences[0];
+        let application = &stored.core().direct_authority[0].application;
+        for (disposition, expect_blocker) in [
+            (
+                PreUlRequirementDispositionV1::PostUlConformanceRequired,
+                false,
+            ),
+            (PreUlRequirementDispositionV1::UnsupportedInV1, true),
+        ] {
+            let mut session = I1Session::new(I1Limits::default());
+            let mut budget = I2bDTopologyBudget::new(I2bDTopologyLimits::default());
+            let (profile, _) = derive_profiles(
+                &RegistrySpecV1::default(),
+                &EligibilitySpecV1::default(),
+                &mut session,
+                &mut budget,
+            )
+            .unwrap();
+            let (outcome, relation) = derive_direct_outcome(
+                occurrence,
+                application,
+                disposition,
+                &profile,
+                &mut session,
+                &mut budget,
+            )
+            .unwrap();
+            assert!(matches!(
+                &outcome,
+                DirectCallUsageOutcomeV1::Requirement {
+                    disposition: actual,
+                    ..
+                } if *actual == disposition
+            ));
+            assert!(matches!(
+                &relation,
+                Some(DirectCallUsageRelationV1 {
+                    disposition: actual,
+                    ..
+                }) if *actual == disposition
+            ));
+            let assembly = BehaviorAssembly {
+                occurrences: stored.core().occurrences.to_vec(),
+                direct_edges: stored.core().direct_edges.to_vec(),
+                candidate_edges: stored.core().candidate_edges.to_vec(),
+                open_dependencies: stored.core().open_dependencies.to_vec(),
+                iterations: stored.core().iterations.to_vec(),
+                direct_authority: vec![DirectCallAuthorityBundleV1 {
+                    application: application.clone(),
+                    outcome,
+                    relation,
+                }],
+                cross_relations: Vec::new(),
+            };
+            let blockers = derive_blockers(
+                &inputs.subjects,
+                &inputs.meets,
+                &assembly,
+                &mut session,
+                &mut budget,
+            )
+            .unwrap();
+            assert_eq!(
+                blockers.iter().any(|blocker| matches!(
+                    blocker,
+                    CallableTopologyBlockerV1::UnsupportedDirectCallRequirement { .. }
+                )),
+                expect_blocker
+            );
+        }
+
+        let run = |noise, order| {
+            let (module, ordinals) = two_call_free_fixture(noise);
+            let inputs = derive_inputs(&module, &ordinals);
+            derive_with_order(
+                &module,
+                &inputs.shadow,
+                &inputs.traversal,
+                &inputs.ordinary,
+                &inputs.subjects,
+                &inputs.meets,
+                &RegistrySpecV1::default(),
+                &EligibilitySpecV1::default(),
+                I2bDTopologyLimits::default(),
+                order,
+                true,
+            )
+            .unwrap()
+        };
+        let forward = run(0, TraversalOrder::Forward);
+        let reverse = run(9, TraversalOrder::Reverse);
+        assert_eq!(
+            forward.core().scc_authority.identity.canonical_bytes(),
+            reverse.core().scc_authority.identity.canonical_bytes()
+        );
+        assert_eq!(
+            forward
+                .core()
+                .scc_authority
+                .condensation
+                .callee_first_order
+                .as_ref(),
+            &[0, 1]
+        );
+        let records = &forward.core().scc_authority.records;
+        assert!(records[0].identity < records[1].identity);
+    }
+
+    #[test]
+    fn i2b_d_independent_reconstruction_rejects_cross_relation_edge_and_scc_tamper() {
+        let (module, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        let (inputs, stored) = derive(&module, &ordinals);
+        let reject = |candidate: &PrivateProspectiveCallableTopologyV5Outcome| {
+            assert_eq!(
+                independently_reconstruct_private_prospective_topology(
+                    &module,
+                    &inputs.shadow,
+                    &inputs.traversal,
+                    &inputs.ordinary,
+                    &inputs.subjects,
+                    &inputs.meets,
+                    candidate,
+                ),
+                Err(I2bDTopologyError::ReconstructionMismatch)
+            );
+        };
+
+        let mut cross = stored.clone();
+        match &mut cross {
+            PrivateProspectiveCallableTopologyV5Outcome::Eligible { core, .. }
+            | PrivateProspectiveCallableTopologyV5Outcome::Blocked { core, .. } => {
+                core.cross_relations = Box::new([]);
+            }
+        }
+        reject(&cross);
+
+        let mut edge = stored.clone();
+        match &mut edge {
+            PrivateProspectiveCallableTopologyV5Outcome::Eligible { core, .. }
+            | PrivateProspectiveCallableTopologyV5Outcome::Blocked { core, .. } => {
+                core.direct_edges[0].target_owner = core.direct_edges[0].source_owner.clone();
+            }
+        }
+        reject(&edge);
+
+        let mut scc = stored.clone();
+        match &mut scc {
+            PrivateProspectiveCallableTopologyV5Outcome::Eligible { core, .. }
+            | PrivateProspectiveCallableTopologyV5Outcome::Blocked { core, .. } => {
+                core.scc_authority.condensation.callee_first_order.reverse();
+            }
+        }
+        reject(&scc);
+
+        let mut readiness = stored.clone();
+        match &mut readiness {
+            PrivateProspectiveCallableTopologyV5Outcome::Eligible { readiness, .. }
+            | PrivateProspectiveCallableTopologyV5Outcome::Blocked { readiness, .. } => {
+                readiness.reconstruction_work += 1;
+            }
+        }
+        reject(&readiness);
+    }
+
+    #[test]
+    fn i2b_d_argument_kinds_duplicate_blockers_and_foreign_cores_reject() {
+        let (module, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        let (inputs, stored) = derive(&module, &ordinals);
+        let reject = |candidate: &PrivateProspectiveCallableTopologyV5Outcome| {
+            assert_eq!(
+                independently_reconstruct_private_prospective_topology(
+                    &module,
+                    &inputs.shadow,
+                    &inputs.traversal,
+                    &inputs.ordinary,
+                    &inputs.subjects,
+                    &inputs.meets,
+                    candidate,
+                ),
+                Err(I2bDTopologyError::ReconstructionMismatch)
+            );
+        };
+
+        let (tail_module, tail_ordinals) = direct_fixture(DirectFixtureKind::TailSelf, 0);
+        let (_, tail) = derive(&tail_module, &tail_ordinals);
+        let tail_arguments = tail.core().direct_authority[0]
+            .application
+            .arguments
+            .clone();
+        assert!(matches!(
+            tail_arguments,
+            DirectCallArgumentRelationV1::CurrentMorphismInput { .. }
+        ));
+        let mut wrong_argument_kind = stored.clone();
+        core_mut(&mut wrong_argument_kind).direct_authority[0]
+            .application
+            .arguments = tail_arguments;
+        reject(&wrong_argument_kind);
+
+        let unavailable = derive_with_order(
+            &module,
+            &inputs.shadow,
+            &inputs.traversal,
+            &inputs.ordinary,
+            &inputs.subjects,
+            &inputs.meets,
+            &RegistrySpecV1 {
+                direct_classes: Box::new([]),
+                ..RegistrySpecV1::default()
+            },
+            &EligibilitySpecV1::default(),
+            I2bDTopologyLimits::default(),
+            TraversalOrder::Forward,
+            true,
+        )
+        .unwrap();
+        assert!(matches!(
+            unavailable.core().direct_authority[0].outcome,
+            DirectCallUsageOutcomeV1::RuleUnavailable { .. }
+        ));
+        let PrivateProspectiveCallableTopologyV5Outcome::Blocked { blockers, .. } = &unavailable
+        else {
+            unreachable!()
+        };
+        assert!(blockers.iter().any(|blocker| matches!(
+            blocker,
+            CallableTopologyBlockerV1::DirectCallUsageRuleUnavailable { .. }
+        )));
+        assert!(unavailable.core().cross_relations.iter().all(|relation| {
+            !matches!(
+                relation,
+                BehaviorCrossRelationV1::Direct {
+                    relation: Some(_),
+                    ..
+                }
+            )
+        }));
+
+        let mut duplicate_blocker = unavailable.clone();
+        let PrivateProspectiveCallableTopologyV5Outcome::Blocked { blockers, .. } =
+            &mut duplicate_blocker
+        else {
+            unreachable!()
+        };
+        let first = blockers[0].clone();
+        let mut values = blockers.to_vec();
+        values.push(first);
+        *blockers = values.into_boxed_slice();
+        reject(&duplicate_blocker);
+
+        let (foreign_module, foreign_ordinals) = call_free_fixture();
+        let (_, foreign) = derive(&foreign_module, &foreign_ordinals);
+        let mut foreign_core = stored.clone();
+        core_mut(&mut foreign_core).graph_identity = foreign.core().graph_identity.clone();
+        reject(&foreign_core);
+    }
+
+    #[test]
+    fn i2b_d_v4_is_consulted_only_after_native_authority_seals() {
+        let (mut module, owner, [a, z]) =
+            super::super::super::tests::opposite_candidate_order_fixture();
+        let ordinals = [(a, 2), (z, 1), (owner, 3)];
+        let inputs = derive_inputs(&module, &ordinals);
+        let native_before = derive_with_order(
+            &module,
+            &inputs.shadow,
+            &inputs.traversal,
+            &inputs.ordinary,
+            &inputs.subjects,
+            &inputs.meets,
+            &RegistrySpecV1::default(),
+            &EligibilitySpecV1::default(),
+            I2bDTopologyLimits::default(),
+            TraversalOrder::Forward,
+            false,
+        )
+        .unwrap();
+        assert!(
+            module
+                .callable_topology
+                .as_mut()
+                .unwrap()
+                .reverse_first_closed_traversal_candidates_for_test()
+        );
+        let native_after = derive_with_order(
+            &module,
+            &inputs.shadow,
+            &inputs.traversal,
+            &inputs.ordinary,
+            &inputs.subjects,
+            &inputs.meets,
+            &RegistrySpecV1::default(),
+            &EligibilitySpecV1::default(),
+            I2bDTopologyLimits::default(),
+            TraversalOrder::Reverse,
+            false,
+        )
+        .unwrap();
+        assert_eq!(native_before, native_after);
+        assert_eq!(
+            derive_with_order(
+                &module,
+                &inputs.shadow,
+                &inputs.traversal,
+                &inputs.ordinary,
+                &inputs.subjects,
+                &inputs.meets,
+                &RegistrySpecV1::default(),
+                &EligibilitySpecV1::default(),
+                I2bDTopologyLimits::default(),
+                TraversalOrder::Forward,
+                true,
+            ),
+            Err(I2bDTopologyError::V4ProjectionMismatch)
+        );
+    }
+
+    #[test]
+    fn i2b_d_digest_collision_requires_complete_canonical_byte_equality() {
+        let mut session = I1Session::new(I1Limits::default());
+        session.force_digest = Some(StableDigestV1([0xD; 4]));
+        let mut budget = I2bDTopologyBudget::new(I2bDTopologyLimits::default());
+        mint(
+            &mut session,
+            &mut budget,
+            StableDirectRuleRegistryIdentityV1::DOMAIN,
+            b"first registry".to_vec(),
+            StableDirectRuleRegistryIdentityV1,
+        )
+        .unwrap();
+        assert!(matches!(
+            mint(
+                &mut session,
+                &mut budget,
+                StableDirectRuleRegistryIdentityV1::DOMAIN,
+                b"different registry".to_vec(),
+                StableDirectRuleRegistryIdentityV1,
+            ),
+            Err(I2bDTopologyError::Identity(I1Error::StableDigestCollision))
+        ));
+    }
+
+    #[test]
+    fn i2b_d_large_scc_chain_is_iterative_callee_first_and_late_failure_is_safe() {
+        std::thread::Builder::new()
+            .name("i2b-d-scc-chain".into())
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let (authority, _) =
+                    synthetic_scc_chain(16_384, I2bDTopologyLimits::default()).unwrap();
+                assert_eq!(authority.records.len(), 16_384);
+                assert_eq!(authority.condensation.dependency_pairs.len(), 16_383);
+                let positions = authority
+                    .condensation
+                    .callee_first_order
+                    .iter()
+                    .enumerate()
+                    .map(|(position, scc)| (*scc, position))
+                    .collect::<BTreeMap<_, _>>();
+                for (caller, callee) in authority.condensation.dependency_pairs.iter() {
+                    assert!(positions[callee] < positions[caller]);
+                }
+
+                let (_, baseline) =
+                    synthetic_scc_chain(128, I2bDTopologyLimits::default()).unwrap();
+                let late = I2bDTopologyLimits {
+                    canonical_bytes: baseline.canonical_bytes - 1,
+                    ..I2bDTopologyLimits::default()
+                };
+                assert!(matches!(
+                    synthetic_scc_chain(128, late),
+                    Err(I2bDTopologyError::ResourceLimitExceeded {
+                        resource: "I2B-D canonical bytes",
+                        ..
+                    })
+                ));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn i2b_d_resource_limits_accept_exact_and_reject_each_one_under() {
+        let (module, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        let inputs = derive_inputs(&module, &ordinals);
+        let baseline = derive_private_prospective_topology(
+            &module,
+            &inputs.shadow,
+            &inputs.traversal,
+            &inputs.ordinary,
+            &inputs.subjects,
+            &inputs.meets,
+        )
+        .unwrap();
+        let counters = baseline.readiness();
+        assert_eq!(counters.peak_live_records, counters.records);
+        let exact = I2bDTopologyLimits {
+            records: counters.records,
+            path_components: counters.path_components,
+            graph_edges: counters.graph_edges,
+            scc_vertices: counters.scc_vertices,
+            scc_edges: counters.scc_edges,
+            canonical_bytes: counters.canonical_bytes,
+            aggregate_work: counters.aggregate_work,
+        };
+        derive_with_order(
+            &module,
+            &inputs.shadow,
+            &inputs.traversal,
+            &inputs.ordinary,
+            &inputs.subjects,
+            &inputs.meets,
+            &RegistrySpecV1::default(),
+            &EligibilitySpecV1::default(),
+            exact,
+            TraversalOrder::Forward,
+            true,
+        )
+        .unwrap();
+        for (resource, limits) in [
+            (
+                "I2B-D records",
+                I2bDTopologyLimits {
+                    records: exact.records - 1,
+                    ..exact
+                },
+            ),
+            (
+                "I2B-D path components",
+                I2bDTopologyLimits {
+                    path_components: exact.path_components - 1,
+                    ..exact
+                },
+            ),
+            (
+                "I2B-D graph edges",
+                I2bDTopologyLimits {
+                    graph_edges: exact.graph_edges - 1,
+                    ..exact
+                },
+            ),
+            (
+                "I2B-D SCC vertices",
+                I2bDTopologyLimits {
+                    scc_vertices: exact.scc_vertices - 1,
+                    ..exact
+                },
+            ),
+            (
+                "I2B-D SCC edges",
+                I2bDTopologyLimits {
+                    scc_edges: exact.scc_edges - 1,
+                    ..exact
+                },
+            ),
+            (
+                "I2B-D canonical bytes",
+                I2bDTopologyLimits {
+                    canonical_bytes: exact.canonical_bytes - 1,
+                    ..exact
+                },
+            ),
+            (
+                "I2B-D aggregate work",
+                I2bDTopologyLimits {
+                    aggregate_work: exact.aggregate_work - 1,
+                    ..exact
+                },
+            ),
+        ] {
+            assert!(matches!(
+                derive_with_order(
+                    &module,
+                    &inputs.shadow,
+                    &inputs.traversal,
+                    &inputs.ordinary,
+                    &inputs.subjects,
+                    &inputs.meets,
+                    &RegistrySpecV1::default(),
+                    &EligibilitySpecV1::default(),
+                    limits,
+                    TraversalOrder::Forward,
+                    true,
+                ),
+                Err(I2bDTopologyError::ResourceLimitExceeded { resource: actual, .. })
+                    if actual == resource
+            ));
+        }
+
+        let mut overflow = I2bDTopologyBudget::new(I2bDTopologyLimits {
+            records: usize::MAX,
+            path_components: usize::MAX,
+            graph_edges: usize::MAX,
+            scc_vertices: usize::MAX,
+            scc_edges: usize::MAX,
+            canonical_bytes: usize::MAX,
+            aggregate_work: usize::MAX,
+        });
+        overflow.records(usize::MAX).unwrap();
+        assert_eq!(
+            overflow.records(1),
+            Err(I2bDTopologyError::ResourceCounterOverflow("I2B-D records"))
+        );
+    }
+
+    #[test]
+    fn i2b_d_private_firewall_and_v4_terminal_adapter_are_enforced() {
+        let parent = include_str!("../../../callable_materialization.rs");
+        let pipeline = include_str!("../../../pipeline.rs");
+        let effect = include_str!("../../../effect_audit.rs");
+        assert!(parent.contains("mod usage_linearity_handoff_v5;"));
+        assert!(!parent.contains("pub mod usage_linearity_handoff_v5;"));
+        for production in [pipeline, effect] {
+            assert!(!production.contains("PrivateProspectiveCallableTopologyV5Outcome"));
+            assert!(!production.contains("derive_private_prospective_topology"));
+            assert!(!production.contains("StableLanguageCallGraphIdentityV5"));
+        }
+        let (module, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        let before = module
+            .callable_topology
+            .as_ref()
+            .unwrap()
+            .canonical_bytes()
+            .to_vec();
+        let (_, _) = derive(&module, &ordinals);
+        assert_eq!(
+            before,
+            module.callable_topology.as_ref().unwrap().canonical_bytes()
+        );
+    }
+}

@@ -1771,6 +1771,14 @@ pub(super) fn validate_materialized_shadow_non_authority(
         &candidate_protocol_meets,
     )
     .map_err(|error| format!("{error:?}"))?;
+    i2b_candidate_protocol_meet::validate_private_prospective_topology_non_authority(
+        module,
+        &shadow,
+        &origin_replay,
+        &ordinary_replay,
+        &subject_requirements,
+        &candidate_protocol_meets,
+    )?;
     let after = program.callable_topology();
     if before_bytes != after.canonical_bytes() || before_fingerprint != after.fingerprint() {
         return Err("private V5 shadow derivation changed production V4 authority".into());
