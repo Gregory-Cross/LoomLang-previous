@@ -8,6 +8,7 @@ Status: contract-only adversarial review. No I2B-C Rust has been implemented.
 entry tag:    loom-v0.3.2-ul-cm-i2b-b
 entry commit: f581032597afa6e3735ea44eb89cc21244c255d7
 initial I2B-C contract: 9b94962
+C1 corrected contract: 0aa29b2ed4ad8e7470781c0ff22466b38b92e609
 ```
 
 Review:

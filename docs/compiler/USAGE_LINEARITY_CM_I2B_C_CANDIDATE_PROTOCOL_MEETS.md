@@ -2,6 +2,7 @@
 
 Status: bounded C1-corrected contract for adversarial review. No I2B-C Rust
 authority is implemented by this document. Initial contract: `9b94962`.
+Correction authority: `0aa29b2ed4ad8e7470781c0ff22466b38b92e609`.
 Authority base:
 `loom-v0.3.2-ul-cm-i2b-b` at
 `f581032597afa6e3735ea44eb89cc21244c255d7`.
