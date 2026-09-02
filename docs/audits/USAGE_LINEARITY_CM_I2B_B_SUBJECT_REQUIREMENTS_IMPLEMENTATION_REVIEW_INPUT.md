@@ -10,6 +10,7 @@ before candidate-definition meets, protocol meets, or any production cutover.
 | Entry tag | `loom-v0.3.2-ul-cm-i2b-a` |
 | Entry commit | `4f4e7ecb05f789ae1b940c1878e48f1843ce8df2` |
 | I2B-B implementation | `faa7b1b` |
+| I2B-B declaration-role verification | `7439d04` |
 | Toolchain | `stable-x86_64-pc-windows-msvc` |
 | Target directory | `C:\\Users\\gregg\\Loom-target-compiler-msvc` |
 | Build jobs | `2` |
@@ -25,6 +26,7 @@ added.
 - `src/compiler/callable_materialization/usage_linearity_handoff_v5.rs`
 - `src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs`
 - `src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement.rs`
+- `src/pcg/callable_topology.rs` (`cfg(test)` verification helpers only)
 - `docs/compiler/USAGE_LINEARITY_CM_HANDOFF_IMPLEMENTATION.md`
 - `docs/compiler/USAGE_LINEARITY_CM_I2B_B_SUBJECT_REQUIREMENTS.md`
 - `docs/audits/USAGE_LINEARITY_CM_I2B_B_SUBJECT_REQUIREMENTS_REVIEW_INPUT.md`
@@ -59,15 +61,47 @@ fields, and cross-field disposition. CurrentClosure binds its exact occurrence
 and inherited recursive construction rather than minting a new origin kind.
 Multiple origins remain multiple requirements.
 
-## Declaration multiplicity correction
+## Declaration multiplicity and use-role correction
 
 The implementation does not treat a local protocol coordinate as a unique
-declaration key. One local signature may support distinct exact direct and
-construction declarations. Ordinary invocations retain the complete sorted,
-deduplicated declaration set proved by their exact origins. Subject
-requirements select the declaration through the exact origin, and traversal
-projections retain one record per exact declaration. Full declaration bytes,
-not local IDs or fingerprints, are authoritative.
+declaration key. One local signature may support distinct exact construction
+declarations. Ordinary invocations retain the complete sorted, deduplicated
+candidate-origin declaration set proved by their exact origins. That plural
+set is provenance only. It does not select or manufacture the singular
+protocol-use declaration: closed calls retain
+`PendingClosedMeetDeclaration`, while open calls retain
+`OpenAdmissionRequired`. Subject requirements bind declarations through exact
+origins. Full declaration bytes, not local IDs or fingerprints, are
+authoritative.
+
+`TraversalProtocolProjection` remains a separate declaration-bound reference
+record. It is not a candidate requirement or meet and mints no
+invocation/environment/capability/lifetime fields. Complete but unsupported V1
+requirement combinations are retained as `UnsupportedInV1`; malformed,
+missing, foreign, or contradictory authority returns a structured error and
+publishes no record.
+
+## Mandatory declaration-role and order gate
+
+The bounded verification commit proves:
+
+1. one local protocol and two exact Curry construction origins retain two
+   distinct stable declaration identities and two exact origin-bound
+   requirements with otherwise equal semantic requirement fields;
+2. the ordinary invocation's candidate declaration set is exactly those two
+   declarations while its singular use state is
+   `PendingClosedMeetDeclaration`;
+3. duplicate, dropped, and cross-substituted declaration/requirement bindings
+   fail independent reconstruction;
+4. content-only declaration lookup rejects the plural case as ambiguous;
+5. local protocol-ID renumbering preserves complete native V5 replay,
+   requirement, and root bytes;
+6. deliberately opposite V4/V5 candidate orders are accepted because each is
+   independently canonical; V5 seals before V4 comparison;
+7. mutating only V4 leaves native V5 bytes unchanged but fails the terminal
+   adapter, while mutating V5 fails independent reconstruction;
+8. the bridge uses exact definition/I2A-owner authority rather than ordinal
+   equality across identity domains.
 
 ## Canonical and lifecycle authority
 
@@ -86,7 +120,7 @@ late-failure, and atomic nonpublication paths are exercised.
 
 ## Focused crucibles
 
-Nine `i2b_b_` tests prove:
+Ten `i2b_b_` tests prove:
 
 1. exact construction provenance for one ordinary closed indirect call;
 2. occurrence-local identities for a shared ordinary call node;
@@ -97,20 +131,21 @@ Nine `i2b_b_` tests prove:
 6. field, record, and root tamper rejection;
 7. allocation/worklist perturbation stability;
 8. exact resource limits plus 512 KiB success and late failure;
-9. no production, EffectAudit, pipeline, LIR, or backend consumer.
+9. the declaration-role and independent V4/V5 ordering gate above;
+10. no production, EffectAudit, pipeline, LIR, or backend consumer.
 
-The complete private handoff module has 30 passing tests. The broader callable
-materialization surface has 86 passing tests.
+The complete private handoff module has 32 passing tests. The broader callable
+materialization surface has 88 passing tests.
 
 ## Validation record
 
 | Gate | Result |
 | --- | --- |
-| focused I2B-B | 9 passed |
-| complete private handoff module | 30 passed |
-| callable materialization | 86 passed |
-| `cargo test --all-targets` | 1250 library + 1 binary + 2 negative-ABI passed |
-| `cargo test --all-features --lib` | 1648 passed, 1 ignored |
+| focused I2B-B | 10 passed |
+| complete private handoff module | 32 passed |
+| callable materialization | 88 passed |
+| `cargo test --all-targets` | 1251 library + 1 binary + 2 negative-ABI passed |
+| `cargo test --all-features --lib` | 1649 passed, 1 ignored |
 | default doctests | 6 passed |
 | all-feature doctests | 11 passed |
 | LIR golden module filter | 24 passed |

@@ -190,10 +190,19 @@ open calls remain open. V4 closed candidates are consulted only by the terminal
 compatibility adapter.
 
 Because one local callable protocol coordinate can be shared by distinct exact
-declarations, ordinary invocations retain the complete canonical declaration
-set proven by their origins. Traversal projections likewise produce one
-declaration-bound projection per exact contributing declaration. Local protocol
-IDs never select a declaration by themselves.
+declarations, ordinary invocations retain the complete canonical
+candidate-origin declaration set proven by their origins. That plural set is
+provenance, not the singular protocol-use declaration. A closed ordinary use is
+explicitly `PendingClosedMeetDeclaration`; an open use is
+`OpenAdmissionRequired`. Traversal projections likewise produce one separate
+declaration-bound reference per exact contributing declaration and do not mint
+candidate requirement or meet fields. Local protocol IDs never select a
+declaration by themselves.
+
+Native V5 ordinary replay seals before the terminal V4 comparison. V4 and V5
+candidate sequences are independently canonical and may have opposite orders;
+the adapter relates them only through the exact definition to sealed I2A-owner
+mapping, never by cross-domain ordinal equality.
 
 The private subject derivation constructs independently reconstructible
 requirements for direct definitions, static references, Curry, Uncurry, Fix,
@@ -227,6 +236,9 @@ Implementation authority:
 ```text
 faa7b1b
 Derive private callable subject requirements
+
+7439d04
+Prove ordinary invocation declaration roles
 ```
 
 ### UL-CM-I3 — EffectAudit predecessor reconstruction
