@@ -333,11 +333,24 @@ complete canonical fact bytes. Independent reconstruction recomputes every
 mismatching field and rejects an omitted, extra, duplicated, substituted, or
 wrong-stage fact.
 
-A candidate `NoCommonProtocol` retains its complete contributor set,
-reconstructed candidate-origin declaration provenance, and complete mismatch
-facts. A closed-use `NoCommonProtocol` retains every candidate arm/outcome and
-either all lifted candidate-stage facts or all protocol-stage facts. Worklist
-or validation order never selects mismatch identity.
+A `CanonicalCandidateNoCommonProtocolV1` payload binds explicitly:
+
+```text
+exact CandidateDefinition subject
+exact use-site declaration
+exact semantic protocol
+CandidateDefinitionMeet stage and requirement-producer identity
+complete ordered contributor identities
+reconstructed candidate-origin declarations
+complete canonical mismatch-fact set
+```
+
+A candidate `NoCommonProtocol` therefore retains the same subject/use
+coordinates as a successful candidate requirement in addition to its complete
+contributor set, origin-declaration provenance, and mismatch facts. A
+closed-use `NoCommonProtocol` retains every candidate arm/outcome and either
+all lifted candidate-stage facts or all protocol-stage facts. Worklist or
+validation order never selects mismatch identity.
 
 ## 7. Field-specific meet algebra
 
@@ -364,11 +377,22 @@ arity, dense ordinals, stable semantic objects, usage modes, and profile
 rule/version. Domain flattening is forbidden. Construction-local capture paths
 and modes do not participate directly in either meet.
 
-### 7.1 Independent satisfaction validation
+### 7.1 Independent meet validation
 
-Successful meets require a separately implemented satisfaction validator. It
-must not call or share the field-combination implementation used to construct
-the meet.
+Successful meets require two independently implemented obligations:
+
+```text
+IndependentMeetValidationV1 =
+    ContributorSatisfactionValidation
+  + CanonicalMeetExactnessValidation
+```
+
+Neither validator may call or share the field-combination implementation used
+to construct the meet. Both scan the complete predecessor contributor set at
+candidate-definition and protocol level and run again during independent
+reconstruction.
+
+#### Contributor satisfaction
 
 For every successful candidate meet, each subject requirement must satisfy the
 candidate requirement. For every successful protocol meet, each candidate
@@ -406,6 +430,54 @@ disposition:
 Independent reconstruction reruns this satisfaction relation over stored
 results after validating their own bytes and fingerprints. An internally
 self-consistent but improperly stronger result therefore still rejects.
+
+#### Canonical meet exactness
+
+Satisfaction alone is insufficient because an unnecessarily restrictive value
+may still be legal for every contributor. The separate exactness validator
+must derive and compare the unique frozen result:
+
+```text
+capability:
+    stored duplicable
+        == conjunction of every contributor duplicable guarantee
+    stored discardable
+        == conjunction of every contributor discardable guarantee
+
+invocation:
+    stored value == AtMostOnce iff any contributor is AtMostOnce
+    stored value == Multiple otherwise
+
+environment:
+    successful result exists only when every contributor is equal
+    stored result == that common value
+
+capture lifetime:
+    successful result exists only when every contributor is equal
+    stored result == that common value
+
+escape:
+    stored value == CallBound iff any contributor is CallBound
+    stored value == MayEscape otherwise
+
+logical parameter profile:
+    successful result exists only when every complete profile is equal
+    stored result == that complete common profile
+
+result mode:
+    successful result exists only when every contributor is equal
+    stored result == that common value
+
+disposition:
+    stored disposition == canonical maximum contributor disposition
+```
+
+The exactness implementation must not call a shared `combine_fields`, meet, or
+normalization helper used by construction. It independently scans all
+contributors, derives each expected field, and compares the complete stored
+result. Satisfaction proves legality for every contributor; exactness proves
+that the record is precisely the canonical greatest common guarantee frozen by
+V1. Neither obligation replaces the other.
 
 ## 8. Disposition algebra
 
@@ -685,6 +757,20 @@ At minimum prove:
     `CallBound` rejects independent satisfaction validation.
 80. Changing any exact-equality environment, lifetime, parameter profile, or
     result field rejects independent satisfaction validation.
+81. When every contributor guarantees duplicable, changing stored duplicable
+    from true to false rejects canonical-exactness validation.
+82. When every contributor permits `Multiple`, changing the stored invocation
+    to `AtMostOnce` rejects canonical-exactness validation.
+83. When every contributor permits `MayEscape`, changing stored escape to
+    `CallBound` rejects canonical-exactness validation.
+84. When every contributor is `PreUlWellFormed`, changing the stored
+    disposition to `PostUlConformanceRequired` or `UnsupportedInV1` rejects
+    canonical-exactness validation.
+
+Crucibles 77 through 84 run at both candidate-definition and protocol meet
+levels wherever constructible. Each tampered record has its own canonical
+bytes and fingerprint rebuilt before validation so rejection is
+predecessor-derived, not a stale-byte check.
 
 ## 14. Validation and review artifacts
 

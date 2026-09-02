@@ -1,6 +1,7 @@
 # UL-CM-I2B-C C1-Corrected Contract Review Input
 
-Status: contract-only adversarial review. No I2B-C Rust has been implemented.
+Status: final bounded exactness amendment for contract freeze. No I2B-C Rust
+has been implemented.
 
 ## Authority
 
@@ -57,6 +58,18 @@ The bounded C1 correction additionally freezes four distinctions:
    satisfies every successful stored meet result without reusing the meet
    constructor.
 
+The final bounded amendment adds a second independent obligation:
+`CanonicalMeetExactnessValidation`. It scans every predecessor independently
+of the meet constructor and proves the stored capability conjunctions,
+invocation/escape minima, exact-equality fields, and maximum disposition are
+the unique canonical V1 result. Satisfaction and exactness both run at both
+meet levels and again during reconstruction.
+
+`CanonicalCandidateNoCommonProtocolV1` now explicitly binds its exact
+candidate subject, use-site declaration, semantic protocol, candidate-stage
+producer, complete contributors, reconstructed origin declarations, and all
+canonical mismatch facts.
+
 ## Adversarial questions
 
 Reject the contract if it permits any of the following:
@@ -78,10 +91,16 @@ Reject the contract if it permits any of the following:
 13. a candidate mismatch record to omit contributor or origin-declaration
     provenance;
 14. a successful meet to rely only on the same function that constructed it
-    rather than independent satisfaction validation.
+    rather than independent satisfaction and canonical-exactness validation;
+15. an unnecessarily restrictive but contributor-safe result to pass
+    validation;
+16. candidate `NoCommonProtocol` to omit its candidate subject, use
+    declaration, semantic protocol, stage/producer, contributors, origin
+    declarations, or mismatch facts.
 
 ## Proposed implementation boundary after approval
 
-Implementation may add only private I2B-C records, independent reconstruction,
-resource/failure gates, controlled crucibles, and review documentation beneath
-the existing test-only shadow. It must stop before full V5 topology assembly.
+After this amendment is frozen, implementation is authorized to add only
+private I2B-C records, independent reconstruction, resource/failure gates,
+controlled crucibles, and review documentation beneath the existing test-only
+shadow. It must stop before full V5 topology assembly.
