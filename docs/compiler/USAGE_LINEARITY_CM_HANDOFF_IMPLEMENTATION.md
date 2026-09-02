@@ -1,10 +1,10 @@
 # UL-CM-HANDOFF-I: Callable Usage Authority V5 Implementation
 
-Status: UL-CM-I1, UL-CM-I2A, and private UL-CM-I2B-A are frozen after bounded
-verification. UL-CM-I2B-B privately derives ordinary-call provenance and
-per-origin subject requirements for review. Candidate/protocol meets, general
-UL-CM-I2 publication, UL-CM-I3, UsageLinearity, and every physical/backend
-phase remain unauthorized.
+Status: UL-CM-I1, UL-CM-I2A, UL-CM-I2B-A, UL-CM-I2B-B, and the corrected
+private UL-CM-I2B-C-R1 implementation are frozen. UL-CM-I2B-D now has a
+documentation-only corrected contract for private prospective V5 topology and
+SCC authority. I2B-D Rust, general UL-CM-I2 publication, UL-CM-I3,
+UsageLinearity, and every physical/backend phase remain unauthorized.
 
 Frozen authority:
 
@@ -240,6 +240,65 @@ Derive private callable subject requirements
 7439d04
 Prove ordinary invocation declaration roles
 ```
+
+### UL-CM-I2B-C — private candidate-definition and protocol meets
+
+I2B-C consumes the sealed occurrence-local I2B-B requirements and derives one
+candidate-definition meet per exact closed candidate followed by one complete
+closed-use protocol meet. Candidate-stage failures remain complete nested
+evidence and are lifted into one closed-use `NoCommonProtocol` authority; they
+are not silently filtered or simplified. Open uses remain open.
+
+The bounded R1 repair independently reconstructs candidate and closed-use
+no-common records from their complete contributors and observations, meters the
+entire reverse reconstruction before readiness publication, and compares full
+canonical authority rather than digest-shaped records. V4 remains a terminal
+projection after native private authority seals. Production V4, EffectAudit,
+the UsageLinearity cutoff, and every physical/backend phase are unchanged.
+
+Frozen authority:
+
+```text
+30e5a1a7f02f3841f8524d99e5abd1a611e32030
+Harden private callable no-common validation
+
+b91c30949ae14521b3e314f214eeb8fd0ca0d538
+Document the private I2B-C-R1 repair
+
+ea3071dee4727c952273092d25318f64390188b7
+Freeze private I2B-C-R1 conformance
+
+loom-v0.3.2-ul-cm-i2b-c
+```
+
+See
+`docs/compiler/USAGE_LINEARITY_CM_I2B_C_CANDIDATE_PROTOCOL_MEETS.md` and
+`docs/audits/USAGE_LINEARITY_CM_I2B_C_R1_FREEZE.md`.
+
+### UL-CM-I2B-D — private prospective topology and SCC authority
+
+I2B-D is currently a contract-only checkpoint. Its corrected contract freezes
+the exhaustive current V5 call-site taxonomy, explicit direct-call argument
+authority, behavior-only graph/open-dependency identities, iterative SCC and
+condensation reconstruction, and one complete assembly core shared by eligible
+and blocked results.
+
+The graph answers only which runtime calls may occur, where, and through which
+language call form. Provenance, usage requirements, meet outcomes, admission,
+and blockers remain separate relations. Requirement incompatibility therefore
+cannot erase a candidate edge or falsely prove recursion absent.
+
+Missing, foreign, malformed, or contradictory predecessor authority is an
+error. Complete but unsupported V1 rules produce canonical blockers. The
+successful prospective root, blocked assembly, graph, SCC authority,
+condensation, readiness, and V4 correspondence use separate identity domains.
+
+See
+`docs/compiler/USAGE_LINEARITY_CM_I2B_D_PROSPECTIVE_TOPOLOGY_V5.md` and
+`docs/audits/USAGE_LINEARITY_CM_I2B_D_CONTRACT_REVIEW_INPUT.md`.
+
+No I2B-D Rust is authorized until adversarial review freezes this contract.
+Production remains V4 and stops at `UsageLinearityAuditUnavailable`.
 
 ### UL-CM-I3 — EffectAudit predecessor reconstruction
 
