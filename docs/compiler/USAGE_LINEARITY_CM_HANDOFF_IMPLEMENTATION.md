@@ -2,8 +2,8 @@
 
 Status: UL-CM-I1, UL-CM-I2A, UL-CM-I2B-A, UL-CM-I2B-B, and the corrected
 private UL-CM-I2B-C-R1 implementation are frozen. UL-CM-I2B-D now has a
-documentation-only corrected contract for private prospective V5 topology and
-SCC authority. I2B-D Rust, general UL-CM-I2 publication, UL-CM-I3,
+documentation-only C2-corrected contract for private prospective V5 topology
+and SCC authority. I2B-D Rust, general UL-CM-I2 publication, UL-CM-I3,
 UsageLinearity, and every physical/backend phase remain unauthorized.
 
 Frozen authority:
@@ -277,11 +277,17 @@ See
 
 ### UL-CM-I2B-D — private prospective topology and SCC authority
 
-I2B-D is currently a contract-only checkpoint. Its corrected contract freezes
+I2B-D is currently a contract-only checkpoint. Its C2-corrected contract freezes
 the exhaustive current V5 call-site taxonomy, explicit direct-call argument
 authority, behavior-only graph/open-dependency identities, iterative SCC and
 condensation reconstruction, and one complete assembly core shared by eligible
 and blocked results.
+
+Current V1 direct calls bind the exact callee-owned `DirectDefinition`
+`TopologyBoundCallableProtocolRefV5`; they never generate an I2B-C closed-use
+declaration or select by local signature/content equality. Actual arguments use
+stable call-scoped semantic coordinates and must exactly match callee formals.
+The edge/cardinality matrix is exhaustive.
 
 The graph answers only which runtime calls may occur, where, and through which
 language call form. Provenance, usage requirements, meet outcomes, admission,
@@ -291,7 +297,9 @@ cannot erase a candidate edge or falsely prove recursion absent.
 Missing, foreign, malformed, or contradictory predecessor authority is an
 error. Complete but unsupported V1 rules produce canonical blockers. The
 successful prospective root, blocked assembly, graph, SCC authority,
-condensation, readiness, and V4 correspondence use separate identity domains.
+condensation, semantic assembly core, readiness, and V4 correspondence use
+separate identity domains. Pre-condensation SCC records make the condensation
+tie key noncircular; semantic core identity excludes validation adjuncts.
 
 See
 `docs/compiler/USAGE_LINEARITY_CM_I2B_D_PROSPECTIVE_TOPOLOGY_V5.md` and

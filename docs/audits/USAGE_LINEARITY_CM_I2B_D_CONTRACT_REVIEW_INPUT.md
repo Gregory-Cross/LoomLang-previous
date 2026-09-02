@@ -1,9 +1,9 @@
-# UL-CM-I2B-D-C1 Contract Review Input
+# UL-CM-I2B-D-C2 Contract Review Input
 
-Status: documentation-only corrected contract; stop for adversarial review.
-No I2B-D Rust is authorized by this package.
+Status: bounded documentation-only C2 reconciliation complete; stop for narrow
+adversarial review. No I2B-D Rust is authorized by this package.
 
-## Review target
+## Authority under review
 
 Primary contract:
 
@@ -11,34 +11,14 @@ Primary contract:
 docs/compiler/USAGE_LINEARITY_CM_I2B_D_PROSPECTIVE_TOPOLOGY_V5.md
 ```
 
-Frozen predecessor authority:
-
 | Authority | Identity |
 | --- | --- |
-| I2B-C conformance/tag target | `ea3071dee4727c952273092d25318f64390188b7` / `loom-v0.3.2-ul-cm-i2b-c` |
+| Frozen I2B-C conformance/tag target | `ea3071dee4727c952273092d25318f64390188b7` / `loom-v0.3.2-ul-cm-i2b-c` |
 | I2B-C-R1 source | `30e5a1a7f02f3841f8524d99e5abd1a611e32030` |
 | I2B-C-R1 audit | `b91c30949ae14521b3e314f214eeb8fd0ca0d538` |
-| Entry remote comparison | ahead 10, behind 0 |
-| Entry worktree | clean |
+| Reviewed I2B-D-C1 | `4064e9b2d4496102e1876025a95f33c3a603a417` |
 
-I2B-C-R1 is frozen and is not under review. Review only whether the corrected
-I2B-D contract is sufficient to authorize a later private implementation.
-
-## Production boundary
-
-Production remains exactly:
-
-```text
-CallableMaterialization V4
-    -> EffectAudit V4 predecessor
-    -> EffectAuditedCompilation
-    -> UsageLinearityAuditUnavailable
-```
-
-The package makes no Rust change and does not authorize V5 publication,
-EffectAudit migration, UsageLinearity, target work, or backend work.
-
-## Central semantic rule
+I2B-C-R1 is frozen and not under review. C2 preserves C1's central design:
 
 ```text
 call-graph reachability
@@ -50,237 +30,277 @@ successful V5 publication
     requires every usage-authority blocker to be discharged
 ```
 
-The review should reject any design in which an incompatible, unsupported, or
-not-yet-admitted callable candidate disappears before call-graph/SCC assembly.
+Production remains V4 through EffectAudit and stops at
+`UsageLinearityAuditUnavailable`.
 
-## C1 corrections presented for review
+## C2 corrections
 
-### 1. Exact source call taxonomy
+### 1. Current V1 direct target interface is now chosen
 
-The contract freezes these seven and only these seven current semantic kinds:
+Source inspection finds an existing I1 `DirectDefinition` producer that mints
+one stable protocol declaration per stable V5 definition owner. C2 therefore
+chooses only:
+
+```text
+DirectCallTargetInterfaceV1 =
+    CalleeOwnedProtocol {
+        target_owner,
+        exact TopologyBoundCallableProtocolRefV5,
+        declaration_producer: DirectDefinition,
+    }
+```
+
+Current V1 does not introduce a speculative direct-only interface identity.
+The exact target owner selects its declaration. Local
+`CallableEntrySignatureId`, semantic-content equality, canonical-first lookup,
+and `GeneratedClosedProtocolUseDeclarationV1` are forbidden selectors.
+
+Zero or multiple exact owner-to-direct-definition references is malformed
+authority and returns Error.
+
+Review question: does every current direct target, including generated helper
+definitions, possess the sealed definition-owner protocol relation required by
+this rule without name or content lookup?
+
+### 2. Stable call-scoped actual/formal authority
+
+The two actual forms remain distinct:
+
+```text
+ExplicitArgumentExpression {
+    call_occurrence,
+    argument_expression_occurrence,
+    source_application_convention,
+    ordered_logical_actuals: [
+        ordinal,
+        stable_semantic_value_coordinate,
+        semantic_object_identity,
+    ],
+}
+
+CurrentMorphismInput {
+    call_occurrence,
+    caller_entry_input_authority,
+    caller_application_convention,
+    ordered_logical_actuals: [...],
+}
+```
+
+No `MonoCatId`, raw child ID, product flattening, or physical path enters this
+authority. Independent validation compares application convention, logical
+arity, dense ordinals, semantic objects, and usage modes to the callee-owned
+expected profile. Tail-call actuals belong to the caller while formals belong
+to the callee. Current V1 has no implicit convention adapter. Two complete,
+individually valid conventions with no registered adapter produce
+`DirectCallUsageRuleUnavailable`; a missing or contradictory relation is Error.
+
+One shared argument node at two call paths produces two occurrence-scoped
+relations.
+
+### 3. Exhaustive edge and cardinality matrix
 
 ```text
 ApplyStatic
+    -> exactly one direct edge
+
 TailCallToDefinition
+    -> exactly one direct edge; target != source
+
 TailSelfRecurrence
+    -> exactly one direct edge; target == source
+
 CurrentClosureInvocation
-OrdinaryIndirectEval
-OptionTraversalCallback
-VectorTraversalCallback
+    -> exactly one direct edge; exact enclosing construction
+
+closed ordinary / Option / Vector use
+    -> exactly one candidate edge per dense V5 candidate ordinal
+
+open ordinary / Option / Vector use
+    -> zero candidate edges
+    -> exactly one typed open dependency
 ```
 
-The source mapping is explicit:
+Concrete/open states are mutually exclusive. Direct and ordinary-indirect sites
+have no callback path; Option/Vector sites require their exact callback path.
+Open kind equals occurrence kind. Multiple origins for one arm still produce
+one executable edge. Every graph fact has exactly one relation of its kind.
+Runtime control, drop/cleanup, fatal, RC, target, and backend edges are excluded.
+The validator must use an exhaustive no-wildcard match.
 
-| Source | V5 | V4 projection |
-| --- | --- | --- |
-| `CatApplyStatic` | `ApplyStatic` | `Direct` |
-| `CatTailRec`, other target | `TailCallToDefinition` | `Direct` |
-| `CatTailRec`, self target | `TailSelfRecurrence` | `RecursiveCurrent` |
-| `CatEval(CatCurrentClosure, ...)` | `CurrentClosureInvocation` | `RecursiveCurrent` |
-| other `CatEval` | `OrdinaryIndirectEval` | `Indirect` |
-| OptionMap callback | `OptionTraversalCallback` | corresponding traversal |
-| VectorMap callback | `VectorTraversalCallback` | corresponding traversal |
+### 4. Open dependencies make the graph typed
 
-Tail-self uses current morphism input and does not require construction-origin
-authority. Current-closure invocation uses explicit arguments and must bind the
-exact enclosing Fix/recursive-Curry construction, recursive helper, and
-`RecursiveCurrentLifetimeV1`.
-
-Direct records bind either:
+C2 chooses the reviewers' recommended identity consequence:
 
 ```text
-ExplicitArgumentExpression
-CurrentMorphismInput
+LanguageCallGraphIdentityV5 answers:
+    who may invoke whom,
+    where,
+    by which language call form,
+    and, for an unresolved open call,
+    under which semantic callable protocol.
 ```
 
-with exact source application convention and logical coordinates.
-
-Questions for reviewers:
-
-- Is any current MonoCat call-bearing form absent?
-- Can generated-helper/global-initializer classification remain target metadata
-  rather than a call kind?
-- Does any direct form lack the semantic argument authority required by later
-  UsageLinearity?
-
-### 2. Behavior-only graph/SCC identity
-
-Graph-native authority is limited to:
+Therefore:
 
 ```text
-LanguageCallOccurrenceIdentityV5 {
-    source_owner,
-    owner_relative_structural_path,
-    call_site_kind,
-    callback_component_path,
-}
+changed open semantic protocol
+    -> graph changes
+    -> SCC authority changes
+    -> full outcome changes
 
-ConcreteDirectCallEdgeV5 {
-    call_occurrence,
-    target_owner,
-}
-
-ConcreteCandidateCallEdgeV5 {
-    call_occurrence,
-    v5_candidate_ordinal,
-    target_owner,
-}
-
-OpenCallableDependencyV5 {
-    call_occurrence,
-    semantic_protocol_content,
-    open_kind,
-}
+changed declaration/admission evidence only
+    -> graph/SCC unchanged
+    -> full outcome changes
 ```
 
-Graph/SCC bytes explicitly exclude candidate origin-set identity, requirements,
-meet outcomes, declaration/admission authority, I2B-C relation identity,
-captures, blockers, readiness, and V4 authority.
+Provenance, requirements, captures, declaration identities, admission, and
+blockers remain excluded from graph/SCC bytes.
 
-The common core separately relates each behavior edge/open dependency to its
-complete provenance, usage, and blocker authority. Review whether this cleanly
-preserves:
+### 5. SCC and condensation authority are noncircular
+
+The layers are now:
 
 ```text
-graph/SCC = runtime-call possibility
-full topology = runtime possibility + semantic justification/status
+CanonicalCallableSccRecordV5
+    completeness
+    ordered members
+    internal concrete references
+    external concrete references
+    open references
+
+CondensationAuthorityV5
+    canonical SCC dependency pairs
+    deterministic callee-first order
+
+CallableSccAuthorityIdentityV5
+    language graph identity
+    ordered pre-condensation SCC-record identities
+    condensation authority
 ```
 
-Required invariance:
+Internal references use source/target member ordinals. External references use
+source member, occurrence/kind/optional arm, exact target owner, and target
+member/entry ordinal; they cannot embed target SCC digest. Open references bind
+source member and exact open dependency.
 
-- changed origin with the same occurrence/target preserves graph/SCC;
-- changed guarantee preserves graph/SCC;
-- changed open admission/declaration authority preserves graph/SCC;
-- changed target/path/callback/call kind changes invocation authority.
+Condensation order/rank and all final authority are excluded from
+`CanonicalCallableSccRecordV5`. Kahn ready-set ties use only complete
+pre-condensation SCC-record bytes.
 
-### 3. One common complete core for eligible and blocked outcomes
+Reviewers should specifically seek an identity dependency cycle or an external
+reference that can recursively absorb its target SCC.
 
-Both outcomes contain an identical-shaped
-`PrivateCallableTopologyV5AssemblyCore` with the full definition, construction,
-usage, candidate, graph, SCC, condensation, index, and reconstruction inventory.
+### 6. Exact common-core semantic identity
+
+C2 introduces:
 
 ```text
-Eligible { core, prospective_topology_identity, readiness }
-Blocked  { core, blockers, blocked_assembly_identity, readiness }
+LOOM\0CALLABLE_TOPOLOGY_ASSEMBLY_CORE\0V1
+PrivateCallableTopologyV5AssemblyCoreIdentityV1
 ```
 
-Eligibility cannot trigger a second or filtered graph build. A controlled
-compatible/incompatible pair with identical candidate targets must have equal
-graph/SCC/condensation authority; the incompatible edge must remain in the
-blocked core.
+Its canonical payload order is:
 
-### 4. Blocker normal form and error boundary
+1. definitions/owners;
+2. semantic protocols;
+3. declarations/topology-bound refs;
+4. declaration/requirement producers;
+5. capture contracts;
+6. constructions;
+7. direct-call relations;
+8. frozen ordinary-use records;
+9. frozen traversal-use records;
+10. Iterate records;
+11. origins/requirements;
+12. behavior occurrences;
+13. concrete edges;
+14. open dependencies;
+15. graph identity;
+16. canonical pre-condensation SCC records;
+17. condensation authority;
+18. graph-to-usage/provenance cross-relations.
 
-Top-level blockers are limited to:
+Each family is ordered by complete canonical bytes. Derived indexes,
+reconstruction witness, readiness, resource/peak counters, V4 correspondence,
+failure injection, and diagnostic formatting are excluded from semantic
+identity but remain owned and independently validated.
 
 ```text
-ClosedUseNoCommonProtocolBlocker
-UnsupportedClosedUseRequirement
-OpenAdmissionAuthorityMissing
-UnsupportedCallableConstruction
+Eligible identity = eligible profile/version + exact core identity
+Blocked identity  = exact same core identity + canonical blockers
+```
+
+No outcome may rebuild, filter, or re-encode the core.
+
+### 7. Direct-call blocker taxonomy is complete
+
+Two complete unsupported states are distinct:
+
+```text
 DirectCallUsageRuleUnavailable
+    all semantic authority complete
+    no current V1 rule producer
+
+UnsupportedDirectCallRequirement
+    complete direct relation produced
+    disposition is UnsupportedInV1
 ```
 
-There is one top-level closed-use no-common blocker per closed use. Candidate
-failures remain nested in the complete I2B-C closed-use record.
+Missing signature, foreign owner, missing argument occurrence, actual/formal
+arity or semantic-object mismatch, contradictory convention, malformed
+declaration, or wrong recursive-current origin is Error. Complete
+`PostUlConformanceRequired` is Eligible and passes to future UsageLinearity.
 
-```text
-complete and valid but unsupported V1 rule
-    -> Blocked
+## Preserved architecture
 
-missing / foreign / contradictory / malformed authority
-    -> Error
-    -> no Eligible or Blocked result
-```
+C2 does not change:
 
-Review whether any other complete semantic condition requires a first-version
-top-level blocker rather than an error or later UL requirement.
+- the seven call kinds or their V4 terminal projection;
+- tail-self/current-closure separation;
+- behavior graph versus eligibility separation;
+- retention of incompatible candidates in blocked graph authority;
+- the identical common-core shape owned by Eligible and Blocked;
+- one canonical top-level no-common blocker per closed use;
+- iterative bounded SCC construction and callee-first condensation;
+- V4's terminal and nonauthoritative role;
+- the future atomic V5 publication/EffectAudit migration rule;
+- the production V4 and `UsageLinearityAuditUnavailable` cutoff.
 
-### 5. Path/resource authority
+## Additional C2 crucibles
 
-Records use sealed upstream occurrence identities where possible. Every
-embedded owner-relative structural-path component is separately charged.
-Resources also cover blocker memberships, cross-relations, graph/SCC work,
-canonical bytes, independent reconstruction, aggregate work, and peak live
-state. Exact-limit, one-under, overflow, late failure, and 512 KiB stack
-crucibles are mandatory.
+The 25 C1 groups remain. C2 adds focused proof that:
 
-## SCC design submitted for review
+1. an exact owner selects one of two equal-content declarations and all
+   local/content/canonical-first substitutions reject;
+2. no direct call mints a generated closed-use declaration;
+3. equal product shape with different application conventions cannot authorize
+   a tail call;
+4. a shared argument node at two paths yields two actual relations;
+5. open semantic protocol mutation changes graph/SCC, while declaration-only
+   mutation does not;
+6. pre-condensation SCC bytes break ready ties and cannot depend on rank/order;
+7. tampered indexes preserve recomputed core identity but fail validation;
+8. rule-unavailable, unsupported requirement, malformed authority, and
+   post-UL-required cases produce their four distinct outcomes;
+9. all edge/cardinality, callback-path, open-kind, and relation-bijection rules
+   reject independently.
 
-The contract requires iterative deterministic construction over vertices
-ordered by complete V5 owner bytes. Exact occurrence edges remain distinct;
-adjacency is deduplicated only for reachability/SCC traversal. Every definition
-belongs to exactly one SCC. Members receive dense ordinals in owner-byte order.
-Open dependencies create no fake vertex but mark the owner SCC
-`ContainsOpenIndirect`.
+## Adversarial questions
 
-The condensation graph is acyclic and gets deterministic callee-first order
-with complete SCC bytes as tie-break authority. External references bind target
-owner plus member/entry coordinate, not a recursively embedded target SCC
-digest. Independent reconstruction uses a different legal worklist order and
-compares complete records/bytes.
+Reviewers should attempt to show:
 
-Reviewers should challenge:
+1. a direct declaration can still be selected by local/content authority;
+2. an actual argument coordinate can still depend on arena or product shape;
+3. one occurrence can be both open and concrete or have the wrong cardinality;
+4. an open protocol can change without its typed graph identity changing;
+5. condensation rank/order can enter the SCC tie key;
+6. a redundant derived index can alter semantic core identity;
+7. Eligible and Blocked can encode different semantic cores;
+8. malformed authority can be laundered into a blocker;
+9. I2B-C, V4, EffectAudit, UsageLinearity, or physical facts can seed native D
+   identity beyond their explicitly allowed predecessor/terminal roles.
 
-- irreducible and self-recursive graphs;
-- parallel occurrence edges and deduplicated adjacency;
-- calls nested under Iterate steps;
-- open and concrete dependencies coexisting in one SCC;
-- deterministic callee-first ordering with independent SCCs;
-- dependency cycles in the identity grammar.
-
-## Canonical identity dependency graph
-
-```text
-sealed V5 owners + structural occurrences
-    -> behavior-only call occurrences
-    -> concrete edges / open dependencies
-    -> LanguageCallGraphIdentityV5
-    -> SCC records + condensation
-    -> CallableSccAuthorityIdentityV5
-
-sealed I2B-A/B/C authority + direct/capture relations
-    + graph/SCC authority
-    -> PrivateCallableTopologyV5AssemblyCore
-    -> ProspectiveCallableTopologyIdentityV5
-       or BlockedAssemblyIdentityV5 + blockers
-```
-
-No identity may recursively include itself or depend on V4, target, ABI,
-layout, RC, LIR, arena allocation, worklist order, physical source path, or
-diagnostic span.
-
-Separate canonical domains exist for occurrences, edges, open dependencies,
-graph, SCC, SCC authority, condensation, successful topology, blocked assembly,
-blocker, readiness, V4 correspondence, and reconstruction witness.
-
-## Required adversarial findings to seek
-
-The review should attempt to construct a counterexample where:
-
-1. V4 coarse `RecursiveCurrent` causes V5 tail-self/current-closure aliasing.
-2. A direct call loses its actual argument source.
-3. An origin/protocol/admission change contaminates graph or SCC identity.
-4. An incompatible candidate disappears from a blocked graph.
-5. Eligible and blocked results build different graph cores.
-6. A missing predecessor fact is laundered into a blocker.
-7. Candidate no-common evidence creates duplicate top-level blockers.
-8. An open call fabricates a vertex or concrete target.
-9. A path or nested membership evades resource accounting.
-10. V4 comparison data enters native V5 identity.
-11. a digest match avoids complete-byte collision checking.
-12. independent reconstruction trusts any derived index or stored count.
-
-## Contract crucible summary
-
-The primary contract requires 25 groups covering call-kind distinctions,
-argument relations, recursive-current authority, identity purity, shared blocked
-core, blocker normal form, error separation, open dependencies, parallel edges,
-Iterate traversal, deterministic perturbation, collision closure, tamper
-rejection, resource/stack lifecycle, terminal V4 projection, and unchanged
-production cutoff.
-
-## Files in this checkpoint
+## Changed files
 
 ```text
 docs/compiler/USAGE_LINEARITY_CM_I2B_D_PROSPECTIVE_TOPOLOGY_V5.md
@@ -289,31 +309,31 @@ docs/compiler/USAGE_LINEARITY_CM_HANDOFF_IMPLEMENTATION.md
 docs/audits/LANGUAGE_COMPILER_CONFORMANCE_MATRIX.tsv
 ```
 
-No Rust, tests, snapshots, target code, or backend files may change.
+No Rust, tests, snapshots, or production pipeline files may change.
 
 ## Requested disposition
 
 ```text
 GO
-    -> freeze the corrected I2B-D contract
+    -> freeze I2B-D-C2
     -> authorize private I2B-D implementation only
 
 GO WITH BOUNDED CORRECTIONS
     -> amend documentation only
-    -> do not implement Rust until corrected contract review
+    -> continue to withhold Rust authority
 
 NO-GO
-    -> identify a semantic authority contradiction
+    -> identify the exact semantic contradiction
     -> do not reopen frozen I2B-C without direct source evidence
 ```
 
-Current requested state:
+Current state:
 
 ```text
-I2B-D-C1 contract:                  READY FOR ADVERSARIAL REVIEW
-I2B-D Rust:                         WAIT
-CallableTopology V5 publication:   NO
-EffectAudit migration:             NO
-UsageLinearity:                     NO
+I2B-D-C2 documentation:            READY FOR NARROW REVIEW
+I2B-D Rust:                        WAIT
+CallableTopology V5 publication:  NO
+EffectAudit migration:            NO
+UsageLinearity:                    NO
 Target/backend phases:             SEALED
 ```
