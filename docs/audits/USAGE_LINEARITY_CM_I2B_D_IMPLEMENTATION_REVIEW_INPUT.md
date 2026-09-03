@@ -12,7 +12,7 @@ publication.
 | Frozen I2B-D-C4 contract | `1ec873e` / `loom-v0.3.2-ul-cm-i2b-d-c4` |
 | Initial private I2B-D implementation | `c21443d3978af67956ebfc7b1d07ba03cc0c6729` |
 | R1 entry / adversarial disposition | `fce1ed74b9eb6487c6778feefe28ce0795e453c1` |
-| Bounded R1 implementation | This commit; parent `fce1ed7` |
+| Bounded R1 implementation | `77ec5e36f7f16a791971d0e1d36ab918b93e345b` (parent `fce1ed74b9eb6487c6778feefe28ce0795e453c1`) |
 
 Normative contract:
 
@@ -295,7 +295,7 @@ CARGO_TARGET_DIR=C:\Users\gregg\Loom-target-compiler-msvc
 CARGO_BUILD_JOBS=2
 ```
 
-Focused gates at the bounded R1 working tree:
+Focused gates at `77ec5e36f7f16a791971d0e1d36ab918b93e345b`:
 
 ```text
 cargo +stable-x86_64-pc-windows-msvc test --lib i2b_d_ -j 2 -- --test-threads=1
@@ -309,7 +309,7 @@ cargo +stable-x86_64-pc-windows-msvc test --lib \
     131 callable-materialization/private-shadow tests enumerated
 ```
 
-Complete gates at the bounded R1 working tree:
+Complete gates at `77ec5e36f7f16a791971d0e1d36ab918b93e345b`:
 
 ```text
 cargo +stable-x86_64-pc-windows-msvc test --all-targets -j 2 -- --test-threads=1

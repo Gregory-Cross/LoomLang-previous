@@ -3,8 +3,8 @@
 Status: UL-CM-I1, UL-CM-I2A, UL-CM-I2B-A, UL-CM-I2B-B, and the corrected
 private UL-CM-I2B-C-R1 implementation are frozen. UL-CM-I2B-D's C4-corrected
 contract for private prospective V5 topology and SCC authority is frozen. The
-initial private I2B-D implementation at `c21443d` received a bounded R1 repair;
-the repaired implementation awaits adversarial source review. General UL-CM-I2
+initial private I2B-D implementation at `c21443d` received the bounded R1 repair
+at `77ec5e36`; that repaired implementation awaits adversarial source review. General UL-CM-I2
 publication, UL-CM-I3, UsageLinearity, and every physical/backend phase remain
 unauthorized.
 
