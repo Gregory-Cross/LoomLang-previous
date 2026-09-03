@@ -2,9 +2,10 @@
 
 Status: UL-CM-I1, UL-CM-I2A, UL-CM-I2B-A, UL-CM-I2B-B, and the corrected
 private UL-CM-I2B-C-R1 implementation are frozen. UL-CM-I2B-D's C4-corrected
-contract for private prospective V5 topology and SCC authority is frozen, and
-private I2B-D Rust is authorized. General UL-CM-I2 publication, UL-CM-I3,
-UsageLinearity, and every physical/backend phase remain unauthorized.
+contract for private prospective V5 topology and SCC authority is frozen. The
+private I2B-D implementation is complete at `c21443d` and awaits adversarial
+implementation review. General UL-CM-I2 publication, UL-CM-I3, UsageLinearity,
+and every physical/backend phase remain unauthorized.
 
 Frozen authority:
 
@@ -277,11 +278,12 @@ See
 
 ### UL-CM-I2B-D — private prospective topology and SCC authority
 
-I2B-D is currently a contract-only checkpoint. Its C4-corrected contract freezes
-the exhaustive current V5 call-site taxonomy, explicit direct-call argument
-authority, behavior-only graph/open-dependency identities, iterative SCC and
-condensation reconstruction, and one complete assembly core shared by eligible
-and blocked results.
+I2B-D now has a private implementation behind the existing shadow-validation
+firewall. Its C4-corrected contract and implementation cover the exhaustive
+current V5 call-site taxonomy, explicit direct-call argument authority,
+behavior-only graph/open-dependency identities, iterative SCC and condensation
+reconstruction, and one complete assembly core shared by eligible and blocked
+results. The implementation does not publish a topology or successor typestate.
 
 Current V1 direct calls bind the exact callee-owned generated-definition
 `TopologyBoundCallableProtocolRefV5`; they never generate an I2B-C closed-use
@@ -323,10 +325,14 @@ unavailable pending a separate adapted-application derivation contract.
 
 See
 `docs/compiler/USAGE_LINEARITY_CM_I2B_D_PROSPECTIVE_TOPOLOGY_V5.md` and
-`docs/audits/USAGE_LINEARITY_CM_I2B_D_CONTRACT_REVIEW_INPUT.md`.
+`docs/audits/USAGE_LINEARITY_CM_I2B_D_CONTRACT_REVIEW_INPUT.md`. The bounded
+implementation evidence is recorded in
+`docs/audits/USAGE_LINEARITY_CM_I2B_D_IMPLEMENTATION_REVIEW_INPUT.md`.
 
-Private I2B-D Rust is authorized after adversarial review froze this contract.
-Production remains V4 and stops at `UsageLinearityAuditUnavailable`.
+Private I2B-D Rust is implemented for review after adversarial review froze its
+contract. Production remains V4 and stops at
+`UsageLinearityAuditUnavailable`; implementation completion does not authorize
+V5 publication or the I3 predecessor migration.
 
 ### UL-CM-I3 — EffectAudit predecessor reconstruction
 
