@@ -667,6 +667,17 @@ impl I2bDTopologyBudget {
     }
 }
 
+fn checked_count_sum(
+    resource: &'static str,
+    counts: impl IntoIterator<Item = usize>,
+) -> Result<usize, I2bDTopologyError> {
+    counts.into_iter().try_fold(0usize, |total, count| {
+        total
+            .checked_add(count)
+            .ok_or(I2bDTopologyError::ResourceCounterOverflow(resource))
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum I2bDTopologyError {
     MissingNode {
@@ -1161,6 +1172,67 @@ impl BehaviorCrossRelationV1 {
     }
 }
 
+fn independently_validate_cross_relation_bijection(
+    assembly: &BehaviorAssembly,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<(), I2bDTopologyError> {
+    let expected = checked_count_sum(
+        "I2B-D reconstruction work",
+        [
+            assembly.direct_edges.len(),
+            assembly.candidate_edges.len(),
+            assembly.open_dependencies.len(),
+        ],
+    )?;
+    if assembly.cross_relations.len() != expected {
+        return Err(I2bDTopologyError::GraphRelationMismatch);
+    }
+
+    let mut direct = BTreeMap::<Vec<u8>, usize>::new();
+    let mut candidate = BTreeMap::<Vec<u8>, usize>::new();
+    let mut open = BTreeMap::<Vec<u8>, usize>::new();
+    for (index, relation) in assembly.cross_relations.iter().enumerate() {
+        budget.reconstruction(1)?;
+        let (map, key) = match relation {
+            BehaviorCrossRelationV1::Direct { edge, .. } => {
+                (&mut direct, edge.canonical_bytes().to_vec())
+            }
+            BehaviorCrossRelationV1::Candidate { edge, .. } => {
+                (&mut candidate, edge.canonical_bytes().to_vec())
+            }
+            BehaviorCrossRelationV1::Open { dependency, .. } => {
+                (&mut open, dependency.canonical_bytes().to_vec())
+            }
+        };
+        if map.insert(key, index).is_some() {
+            return Err(I2bDTopologyError::GraphRelationMismatch);
+        }
+    }
+
+    for edge in assembly.direct_edges.iter() {
+        budget.reconstruction(1)?;
+        if direct.remove(edge.identity.canonical_bytes()).is_none() {
+            return Err(I2bDTopologyError::GraphRelationMismatch);
+        }
+    }
+    for edge in assembly.candidate_edges.iter() {
+        budget.reconstruction(1)?;
+        if candidate.remove(edge.identity.canonical_bytes()).is_none() {
+            return Err(I2bDTopologyError::GraphRelationMismatch);
+        }
+    }
+    for dependency in assembly.open_dependencies.iter() {
+        budget.reconstruction(1)?;
+        if open.remove(dependency.identity.canonical_bytes()).is_none() {
+            return Err(I2bDTopologyError::GraphRelationMismatch);
+        }
+    }
+    if !direct.is_empty() || !candidate.is_empty() || !open.is_empty() {
+        return Err(I2bDTopologyError::GraphRelationMismatch);
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum CallTopologyCompletenessV5 {
     Closed,
@@ -1208,10 +1280,7 @@ struct ExternalCallableSccReferenceV5 {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct OpenCallableSccReferenceV5 {
     source_member: u32,
-    occurrence: StableLanguageCallOccurrenceIdentityV5,
-    kind: CallableLanguageCallSiteKindV5,
     dependency: StableOpenCallableDependencyIdentityV5,
-    semantic_protocol: CallableSemanticProtocolIdentity,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2863,7 +2932,10 @@ fn mint_census(
 ) -> Result<CompleteProducerClassCensusV1, I2bDTopologyError> {
     budget.family(
         I2bDResourceFamilyV1::MatchingCensusWork,
-        matching_producers.len().saturating_add(1),
+        checked_count_sum(
+            I2bDResourceFamilyV1::MatchingCensusWork.label(),
+            [matching_producers.len(), 1],
+        )?,
     )?;
     let matching_semantics = match registry_kind {
         RegistryKindV1::DirectRule => profile.direct.matching_semantics,
@@ -3647,10 +3719,7 @@ fn encode_open_reference(
 ) -> Result<(), I2bDTopologyError> {
     bytes.push(3);
     bytes.extend_from_slice(&reference.source_member.to_le_bytes());
-    write_bytes(bytes, reference.occurrence.canonical_bytes())?;
-    bytes.push(reference.kind.tag());
     write_bytes(bytes, reference.dependency.canonical_bytes())?;
-    write_bytes(bytes, reference.semantic_protocol.canonical_bytes())?;
     Ok(())
 }
 
@@ -3707,10 +3776,12 @@ fn derive_scc_authority(
         .into_iter()
         .map(|values| values.into_iter().collect::<Vec<_>>())
         .collect::<Vec<_>>();
-    budget.scc_edges(adjacency.iter().map(Vec::len).sum())?;
+    let adjacency_edge_count =
+        checked_count_sum("I2B-D SCC edges", adjacency.iter().map(Vec::len))?;
+    budget.scc_edges(adjacency_edge_count)?;
     budget.family(
         I2bDResourceFamilyV1::SccAdjacencyAndReferences,
-        adjacency.iter().map(Vec::len).sum(),
+        adjacency_edge_count,
     )?;
     // Preserve every exact edge independently, but index it once by source
     // owner so SCC record construction remains linear in the reachable graph.
@@ -3813,10 +3884,7 @@ fn derive_scc_authority(
                 let dependency = &assembly.open_dependencies[dependency_index];
                 open.push(OpenCallableSccReferenceV5 {
                     source_member: member_ordinal[&source],
-                    occurrence: dependency.occurrence.clone(),
-                    kind: dependency.kind,
                     dependency: dependency.identity.clone(),
-                    semantic_protocol: dependency.semantic_protocol.clone(),
                 });
             }
         }
@@ -3889,7 +3957,11 @@ fn derive_scc_authority(
     let mut remaining_dependencies = vec![0usize; raw_records.len()];
     let mut callers = vec![Vec::<usize>::new(); raw_records.len()];
     for (caller, callee) in dependency_pairs.iter().copied() {
-        remaining_dependencies[caller] += 1;
+        remaining_dependencies[caller] = remaining_dependencies[caller].checked_add(1).ok_or(
+            I2bDTopologyError::ResourceCounterOverflow(
+                I2bDResourceFamilyV1::CondensationPairsAndOrderWork.label(),
+            ),
+        )?;
         callers[callee].push(caller);
     }
     let mut ready = BTreeSet::new();
@@ -3930,9 +4002,10 @@ fn derive_scc_authority(
         .collect::<Result<Vec<_>, I2bDTopologyError>>()?;
     budget.family(
         I2bDResourceFamilyV1::CondensationPairsAndOrderWork,
-        dependency_pairs_u32
-            .len()
-            .saturating_add(callee_first.len()),
+        checked_count_sum(
+            I2bDResourceFamilyV1::CondensationPairsAndOrderWork.label(),
+            [dependency_pairs_u32.len(), callee_first.len()],
+        )?,
     )?;
     let mut condensation_payload = Vec::new();
     write_len(&mut condensation_payload, dependency_pairs_u32.len())?;
@@ -3990,6 +4063,423 @@ fn section<T>(
     write_record_set(payload, values, canonical)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct C4CoreFamilyEncodingV1 {
+    tag: u8,
+    records: Vec<Vec<u8>>,
+}
+
+fn core_record(tag: u8, fields: &[&[u8]]) -> Result<Vec<u8>, I2bDTopologyError> {
+    let mut bytes = vec![tag];
+    for field in fields {
+        write_bytes(&mut bytes, field)?;
+    }
+    Ok(bytes)
+}
+
+fn core_family(tag: u8, mut records: Vec<Vec<u8>>) -> C4CoreFamilyEncodingV1 {
+    records.sort();
+    C4CoreFamilyEncodingV1 { tag, records }
+}
+
+fn topology_protocol_ref_record(
+    reference: &TopologyBoundCallableProtocolRefV5,
+) -> Result<Vec<u8>, I2bDTopologyError> {
+    core_record(
+        1,
+        &[
+            reference.declaration.canonical_bytes(),
+            reference.semantic.canonical_bytes(),
+        ],
+    )
+}
+
+fn collect_meet_producers(outcome: &ProspectiveUseOutcomeV1, producers: &mut BTreeSet<Vec<u8>>) {
+    let ProspectiveUseOutcomeV1::Closed {
+        declaration,
+        candidates,
+        outcome,
+        ..
+    } = outcome
+    else {
+        return;
+    };
+    producers.insert(declaration.producer.canonical_bytes().to_vec());
+    for candidate in candidates.iter() {
+        let producer = match &candidate.outcome {
+            CandidateDefinitionMeetOutcomeV1::Requirement(value) => &value.producer,
+            CandidateDefinitionMeetOutcomeV1::NoCommonProtocol(value) => &value.producer,
+        };
+        producers.insert(producer.canonical_bytes().to_vec());
+    }
+    if let ClosedProtocolUseMeetOutcomeV1::Requirement(value) = outcome {
+        producers.insert(value.producer.canonical_bytes().to_vec());
+    }
+}
+
+fn push_origin_knowledge_records(
+    records: &mut Vec<Vec<u8>>,
+    invocation_tag: u8,
+    knowledge: &OriginAwareCandidateKnowledgeV1,
+) -> Result<(), I2bDTopologyError> {
+    let OriginAwareCandidateKnowledgeV1::Closed { arms } = knowledge else {
+        return Ok(());
+    };
+    for arm in arms.iter() {
+        let mut record = core_record(
+            invocation_tag,
+            &[
+                arm.occurrence.canonical_bytes(),
+                arm.candidate.canonical_bytes(),
+                arm.identity.canonical_bytes(),
+            ],
+        )?;
+        write_len(&mut record, arm.origins.len())?;
+        for origin in arm.origins.iter() {
+            write_bytes(&mut record, origin.identity().canonical_bytes())?;
+        }
+        records.push(record);
+    }
+    Ok(())
+}
+
+fn direct_authority_core_record(
+    bundle: &DirectCallAuthorityBundleV1,
+) -> Result<Vec<u8>, I2bDTopologyError> {
+    let mut record = core_record(
+        1,
+        &[
+            bundle.application.code_target.identity.canonical_bytes(),
+            bundle
+                .application
+                .invocation_subject
+                .identity()
+                .canonical_bytes(),
+            bundle.application.arguments.identity().canonical_bytes(),
+            bundle.application.identity.canonical_bytes(),
+            bundle.outcome.identity().canonical_bytes(),
+        ],
+    )?;
+    match &bundle.application.application_match {
+        DirectCallApplicationMatchV1::ExactApplicationMatch => record.push(0),
+        DirectCallApplicationMatchV1::AdapterRequired(adapter) => {
+            record.push(1);
+            write_bytes(&mut record, adapter.identity.canonical_bytes())?;
+        }
+    }
+    match &bundle.relation {
+        Some(relation) => {
+            record.push(1);
+            write_bytes(&mut record, relation.identity.canonical_bytes())?;
+        }
+        None => record.push(0),
+    }
+    Ok(record)
+}
+
+fn c4_core_families(
+    predecessor: &PrivateCallableTopologyV5PredecessorBundle,
+    profile: &CallableTopologyDerivationProfileV1,
+    assembly: &BehaviorAssembly,
+    graph: &StableLanguageCallGraphIdentityV5,
+    scc: &CallableSccAuthorityV5,
+) -> Result<Vec<C4CoreFamilyEncodingV1>, I2bDTopologyError> {
+    let shadow = &predecessor.shadow;
+
+    // 1. Definition records bind each stable V5 owner to its complete semantic
+    // usage authority. DefId is only a lookup coordinate and never enters bytes.
+    let mut definitions = Vec::new();
+    for (definition, owner) in shadow.owners.iter() {
+        let usage = shadow
+            .definition_usage
+            .iter()
+            .find(|usage| usage.definition == *definition)
+            .ok_or(I2bDTopologyError::MissingDefinitionUsage)?;
+        definitions.push(core_record(
+            1,
+            &[
+                owner.canonical_bytes(),
+                usage.parameter_profile.identity.canonical_bytes(),
+                usage.result_identity.canonical_bytes(),
+            ],
+        )?);
+    }
+
+    // 2. Semantic callable protocols.
+    let protocols = shadow
+        .semantic
+        .protocols
+        .values()
+        .map(|value| value.canonical_bytes().to_vec())
+        .collect::<Vec<_>>();
+
+    // 3. Stable declarations and all topology-bound protocol references.
+    let mut protocol_refs = BTreeSet::new();
+    for reference in shadow.relations.references.iter() {
+        protocol_refs.insert(topology_protocol_ref_record(reference)?);
+    }
+    for relation in shadow.relations.constructions.iter() {
+        protocol_refs.insert(topology_protocol_ref_record(&relation.protocol_ref)?);
+    }
+
+    // 4. Declaration and requirement producers, as a domain-separated set.
+    let mut producers = BTreeSet::new();
+    for contract in shadow.capture_contracts.iter() {
+        producers.insert(contract.producer.canonical_bytes().to_vec());
+    }
+    for requirement in predecessor.subjects.requirements.iter() {
+        producers.insert(requirement.producer.canonical_bytes().to_vec());
+    }
+    for projection in predecessor.subjects.projections.iter() {
+        producers.insert(projection.producer.canonical_bytes().to_vec());
+    }
+    for bundle in assembly.direct_authority.iter() {
+        producers.insert(
+            bundle
+                .application
+                .code_target
+                .declaration_producer
+                .canonical_bytes()
+                .to_vec(),
+        );
+    }
+    for use_record in predecessor.meets.ordinary.iter() {
+        collect_meet_producers(&use_record.outcome, &mut producers);
+    }
+    for use_record in predecessor.meets.traversal.iter() {
+        collect_meet_producers(&use_record.outcome, &mut producers);
+    }
+
+    // 8. One record retains every direct-call semantic authority exactly once.
+    let direct_authority = assembly
+        .direct_authority
+        .iter()
+        .map(direct_authority_core_record)
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // 12. Callable origins and requirements are retained as typed records,
+    // rather than compressed to predecessor roots.
+    let mut origins_and_requirements = Vec::new();
+    for invocation in predecessor.traversal.invocations.iter() {
+        origins_and_requirements.push(core_record(1, &[invocation.identity.canonical_bytes()])?);
+        push_origin_knowledge_records(&mut origins_and_requirements, 2, &invocation.candidates)?;
+    }
+    for invocation in predecessor.ordinary.invocations.iter() {
+        origins_and_requirements.push(core_record(3, &[invocation.identity.canonical_bytes()])?);
+        push_origin_knowledge_records(&mut origins_and_requirements, 4, &invocation.candidates)?;
+    }
+    for requirement in predecessor.subjects.requirements.iter() {
+        origins_and_requirements.push(core_record(
+            5,
+            &[
+                requirement.subject.identity().canonical_bytes(),
+                requirement.identity.canonical_bytes(),
+            ],
+        )?);
+    }
+    for binding in predecessor.subjects.origin_bindings.iter() {
+        origins_and_requirements.push(core_record(
+            6,
+            &[
+                &binding.invocation,
+                binding.candidate_arm.canonical_bytes(),
+                binding.origin.canonical_bytes(),
+                binding.requirement.canonical_bytes(),
+            ],
+        )?);
+    }
+    for projection in predecessor.subjects.projections.iter() {
+        origins_and_requirements.push(core_record(7, &[projection.identity.canonical_bytes()])?);
+    }
+    for recursive in shadow.recursive_current.iter() {
+        origins_and_requirements.push(core_record(8, &[recursive.identity.canonical_bytes()])?);
+    }
+
+    let edge_records = assembly
+        .direct_edges
+        .iter()
+        .map(|value| core_record(1, &[value.identity.canonical_bytes()]))
+        .chain(
+            assembly
+                .candidate_edges
+                .iter()
+                .map(|value| core_record(2, &[value.identity.canonical_bytes()])),
+        )
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let families = vec![
+        core_family(1, definitions),
+        core_family(2, protocols),
+        core_family(3, protocol_refs.into_iter().collect()),
+        core_family(4, producers.into_iter().collect()),
+        core_family(
+            5,
+            shadow
+                .capture_contracts
+                .iter()
+                .map(|value| value.identity.canonical_bytes().to_vec())
+                .collect(),
+        ),
+        core_family(
+            6,
+            shadow
+                .relations
+                .constructions
+                .iter()
+                .map(|value| value.construction.canonical_bytes().to_vec())
+                .collect(),
+        ),
+        core_family(7, vec![profile.identity.canonical_bytes().to_vec()]),
+        core_family(8, direct_authority),
+        core_family(
+            9,
+            predecessor
+                .meets
+                .ordinary
+                .iter()
+                .map(|value| value.identity.canonical_bytes().to_vec())
+                .collect(),
+        ),
+        core_family(
+            10,
+            predecessor
+                .meets
+                .traversal
+                .iter()
+                .map(|value| value.identity.canonical_bytes().to_vec())
+                .collect(),
+        ),
+        core_family(
+            11,
+            assembly
+                .iterations
+                .iter()
+                .map(|value| value.identity.canonical_bytes().to_vec())
+                .collect(),
+        ),
+        core_family(12, origins_and_requirements),
+        core_family(
+            13,
+            assembly
+                .occurrences
+                .iter()
+                .map(|value| value.identity.canonical_bytes().to_vec())
+                .collect(),
+        ),
+        core_family(14, edge_records),
+        core_family(
+            15,
+            assembly
+                .open_dependencies
+                .iter()
+                .map(|value| value.identity.canonical_bytes().to_vec())
+                .collect(),
+        ),
+        core_family(16, vec![graph.canonical_bytes().to_vec()]),
+        core_family(
+            17,
+            scc.records
+                .iter()
+                .map(|value| value.identity.canonical_bytes().to_vec())
+                .collect(),
+        ),
+        core_family(
+            18,
+            vec![scc.condensation.identity.canonical_bytes().to_vec()],
+        ),
+        core_family(
+            19,
+            assembly
+                .cross_relations
+                .iter()
+                .map(|value| value.identity().canonical_bytes().to_vec())
+                .collect(),
+        ),
+    ];
+    Ok(families)
+}
+
+fn encode_c4_core_families(
+    families: &[C4CoreFamilyEncodingV1],
+) -> Result<Vec<u8>, I2bDTopologyError> {
+    if families.len() != 19 {
+        return Err(I2bDTopologyError::ReconstructionMismatch);
+    }
+    let mut payload = Vec::new();
+    for (index, family) in families.iter().enumerate() {
+        let expected =
+            u8::try_from(index + 1).map_err(|_| I2bDTopologyError::CanonicalLengthOverflow)?;
+        if family.tag != expected {
+            return Err(I2bDTopologyError::ReconstructionMismatch);
+        }
+        payload.push(family.tag);
+        write_len(&mut payload, family.records.len())?;
+        for record in family.records.iter() {
+            write_bytes(&mut payload, record)?;
+        }
+    }
+    Ok(payload)
+}
+
+fn validate_c4_core_family_census(
+    families: &[C4CoreFamilyEncodingV1],
+    scc: &CallableSccAuthorityV5,
+) -> Result<(), I2bDTopologyError> {
+    if families.len() != 19
+        || families
+            .iter()
+            .enumerate()
+            .any(|(index, family)| family.tag != u8::try_from(index + 1).unwrap_or(u8::MAX))
+    {
+        return Err(I2bDTopologyError::ReconstructionMismatch);
+    }
+    let mut expected_records = scc
+        .records
+        .iter()
+        .map(|record| record.identity.canonical_bytes().to_vec())
+        .collect::<Vec<_>>();
+    expected_records.sort();
+    if families[16].records != expected_records
+        || families[17].records != vec![scc.condensation.identity.canonical_bytes().to_vec()]
+    {
+        return Err(I2bDTopologyError::SccReconstructionMismatch);
+    }
+    Ok(())
+}
+
+fn independently_validate_retained_scc_identity(
+    graph: &StableLanguageCallGraphIdentityV5,
+    scc: &CallableSccAuthorityV5,
+    session: &mut I1Session,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<(), I2bDTopologyError> {
+    if &scc.graph != graph
+        || scc
+            .records
+            .windows(2)
+            .any(|pair| pair[0].identity >= pair[1].identity)
+    {
+        return Err(I2bDTopologyError::SccReconstructionMismatch);
+    }
+    let mut payload = Vec::new();
+    write_bytes(&mut payload, graph.canonical_bytes())?;
+    write_record_set(&mut payload, &scc.records, |record| {
+        record.identity.canonical_bytes()
+    })?;
+    write_bytes(&mut payload, scc.condensation.identity.canonical_bytes())?;
+    let expected = mint(
+        session,
+        budget,
+        StableCallableSccAuthorityIdentityV5::DOMAIN,
+        payload,
+        StableCallableSccAuthorityIdentityV5,
+    )?;
+    if expected != scc.identity {
+        return Err(I2bDTopologyError::SccReconstructionMismatch);
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn derive_predecessor_bundle(
     shadow: &ShadowCallableUsageAuthorityV1,
@@ -4002,23 +4492,28 @@ fn derive_predecessor_bundle(
 ) -> Result<PrivateCallableTopologyV5PredecessorBundle, I2bDTopologyError> {
     budget.family(
         I2bDResourceFamilyV1::CandidateOriginRequirementMemberships,
-        traversal
-            .invocations
-            .len()
-            .saturating_add(ordinary.invocations.len())
-            .saturating_add(subjects.requirements.len())
-            .saturating_add(subjects.origin_bindings.len())
-            .saturating_add(meets.ordinary.len())
-            .saturating_add(meets.traversal.len()),
+        checked_count_sum(
+            I2bDResourceFamilyV1::CandidateOriginRequirementMemberships.label(),
+            [
+                traversal.invocations.len(),
+                ordinary.invocations.len(),
+                subjects.requirements.len(),
+                subjects.origin_bindings.len(),
+                meets.ordinary.len(),
+                meets.traversal.len(),
+            ],
+        )?,
     )?;
     budget.family(
         I2bDResourceFamilyV1::ConstructionCaptureRecords,
-        shadow
-            .relations
-            .constructions
-            .len()
-            .saturating_add(shadow.capture_contracts.len())
-            .saturating_add(shadow.recursive_current.len()),
+        checked_count_sum(
+            I2bDResourceFamilyV1::ConstructionCaptureRecords.label(),
+            [
+                shadow.relations.constructions.len(),
+                shadow.capture_contracts.len(),
+                shadow.recursive_current.len(),
+            ],
+        )?,
     )?;
     if subjects.traversal_replay_root != traversal.root
         || subjects.ordinary_replay_root != ordinary.root
@@ -4067,47 +4562,9 @@ fn derive_core_identity(
     session: &mut I1Session,
     budget: &mut I2bDTopologyBudget,
 ) -> Result<StablePrivateCallableTopologyV5AssemblyCoreIdentityV1, I2bDTopologyError> {
-    let mut payload = Vec::new();
-    payload.push(1);
-    write_bytes(&mut payload, predecessor.identity.canonical_bytes())?;
-    payload.push(2);
-    write_bytes(&mut payload, profile.identity.canonical_bytes())?;
-    section(&mut payload, 3, &assembly.iterations, |value| {
-        value.identity.canonical_bytes()
-    })?;
-    section(&mut payload, 4, &assembly.occurrences, |value| {
-        value.identity.canonical_bytes()
-    })?;
-    section(&mut payload, 5, &assembly.direct_authority, |value| {
-        value.application.identity.canonical_bytes()
-    })?;
-    section(&mut payload, 6, &assembly.direct_authority, |value| {
-        value.outcome.identity().canonical_bytes()
-    })?;
-    let relations = assembly
-        .direct_authority
-        .iter()
-        .filter_map(|value| value.relation.as_ref())
-        .collect::<Vec<_>>();
-    section(&mut payload, 7, &relations, |value| {
-        value.identity.canonical_bytes()
-    })?;
-    section(&mut payload, 8, &assembly.direct_edges, |value| {
-        value.identity.canonical_bytes()
-    })?;
-    section(&mut payload, 9, &assembly.candidate_edges, |value| {
-        value.identity.canonical_bytes()
-    })?;
-    section(&mut payload, 10, &assembly.open_dependencies, |value| {
-        value.identity.canonical_bytes()
-    })?;
-    payload.push(11);
-    write_bytes(&mut payload, graph.canonical_bytes())?;
-    payload.push(12);
-    write_bytes(&mut payload, scc.identity.canonical_bytes())?;
-    section(&mut payload, 13, &assembly.cross_relations, |value| {
-        value.identity().canonical_bytes()
-    })?;
+    let families = c4_core_families(predecessor, profile, assembly, graph, scc)?;
+    validate_c4_core_family_census(&families, scc)?;
+    let payload = encode_c4_core_families(&families)?;
     mint(
         session,
         budget,
@@ -4199,17 +4656,23 @@ fn derive_blockers(
             }
         }
     }
+    let mut open_relations = BTreeMap::new();
+    for cross in cross_relations.iter() {
+        if let BehaviorCrossRelationV1::Open {
+            dependency,
+            relation,
+            ..
+        } = cross
+            && open_relations
+                .insert(dependency.canonical_bytes().to_vec(), relation)
+                .is_some()
+        {
+            return Err(I2bDTopologyError::GraphRelationMismatch);
+        }
+    }
     for dependency in open_dependencies.iter() {
-        let relation = cross_relations
-            .iter()
-            .find_map(|cross| match cross {
-                BehaviorCrossRelationV1::Open {
-                    dependency: candidate,
-                    relation,
-                    ..
-                } if candidate == &dependency.identity => Some(relation),
-                _ => None,
-            })
+        let relation = open_relations
+            .remove(dependency.identity.canonical_bytes())
             .ok_or(I2bDTopologyError::GraphRelationMismatch)?;
         let identity = blocker_identity(
             3,
@@ -4225,6 +4688,9 @@ fn derive_blockers(
             relation: relation.clone(),
             identity,
         });
+    }
+    if !open_relations.is_empty() {
+        return Err(I2bDTopologyError::GraphRelationMismatch);
     }
     for requirement in subjects.requirements.iter() {
         if requirement.disposition != PreUlRequirementDispositionV1::UnsupportedInV1
@@ -4359,6 +4825,178 @@ struct ExecutableTopologyProjectionV1 {
     sccs: Box<[ProjectedSccV1]>,
 }
 
+fn add_v4_work(total: &mut usize, amount: usize) -> Result<(), I2bDTopologyError> {
+    *total = total
+        .checked_add(amount)
+        .ok_or(I2bDTopologyError::ResourceCounterOverflow(
+            "I2B-D V4 comparison work",
+        ))?;
+    Ok(())
+}
+
+fn native_projection_source_work(
+    core: &PrivateCallableTopologyV5AssemblyCore,
+) -> Result<usize, I2bDTopologyError> {
+    let mut total = checked_count_sum(
+        "I2B-D V4 comparison work",
+        [
+            core.predecessor.shadow.owners.len(),
+            core.occurrences.len(),
+            core.direct_edges.len(),
+            core.candidate_edges.len(),
+            core.open_dependencies.len(),
+            core.iterations.len(),
+            core.predecessor.shadow.relations.constructions.len(),
+            core.scc_authority.records.len(),
+        ],
+    )?;
+    for occurrence in core.occurrences.iter() {
+        add_v4_work(&mut total, occurrence.structural_path.len())?;
+        add_v4_work(
+            &mut total,
+            occurrence
+                .callback_component_path
+                .as_ref()
+                .map_or(0, |path| path.len()),
+        )?;
+    }
+    for iteration in core.iterations.iter() {
+        add_v4_work(&mut total, iteration.occurrence_path.len())?;
+    }
+    for construction in core.predecessor.shadow.relations.constructions.iter() {
+        add_v4_work(&mut total, construction.path.len())?;
+    }
+    for record in core.scc_authority.records.iter() {
+        add_v4_work(&mut total, record.members.len())?;
+    }
+    Ok(total)
+}
+
+fn v4_projection_source_work(
+    topology: &CallableTopology,
+    shadow: &ShadowCallableUsageAuthorityV1,
+) -> Result<usize, I2bDTopologyError> {
+    let mut total = shadow.owners.len();
+    for call in topology.call_sites().values() {
+        add_v4_work(&mut total, 1)?;
+        let paths = topology
+            .structural_occurrences()
+            .at(call.owner_definition, call.node)
+            .ok_or(I2bDTopologyError::V4ProjectionMismatch)?;
+        add_v4_work(&mut total, paths.len())?;
+        for path in paths.iter() {
+            add_v4_work(&mut total, path.len())?;
+        }
+        if let CallableEdge::Indirect {
+            closed_candidates: Some(candidates),
+            ..
+        } = &call.edge
+        {
+            add_v4_work(&mut total, candidates.len())?;
+        }
+    }
+    for invocation in topology.traversal_invocations() {
+        add_v4_work(&mut total, 1)?;
+        add_v4_work(&mut total, invocation.structural_occurrence.len())?;
+        add_v4_work(&mut total, invocation.callback_component_path.len())?;
+        if let crate::pcg::callable_topology::CallableCandidateKnowledge::Closed { candidates } =
+            &invocation.candidates
+        {
+            add_v4_work(&mut total, candidates.len())?;
+        }
+    }
+    for iteration in topology.iterations().values() {
+        let paths = topology
+            .structural_occurrences()
+            .at(iteration.owner_definition, iteration.node)
+            .ok_or(I2bDTopologyError::V4ProjectionMismatch)?;
+        add_v4_work(&mut total, paths.len())?;
+        for path in paths.iter() {
+            add_v4_work(&mut total, path.len())?;
+        }
+    }
+    for construction in topology.constructions().values() {
+        if construction.kind == CallableConstructionKind::CurrentClosure {
+            continue;
+        }
+        let paths = topology
+            .structural_occurrences()
+            .at(construction.owner_definition, construction.value_node)
+            .ok_or(I2bDTopologyError::V4ProjectionMismatch)?;
+        add_v4_work(&mut total, paths.len())?;
+        for path in paths.iter() {
+            add_v4_work(&mut total, path.len())?;
+        }
+    }
+    for record in topology.recursion_sccs().values() {
+        add_v4_work(&mut total, 1)?;
+        add_v4_work(&mut total, record.members.len())?;
+    }
+    Ok(total)
+}
+
+fn projection_nested_work(
+    projection: &ExecutableTopologyProjectionV1,
+) -> Result<usize, I2bDTopologyError> {
+    let mut total = checked_count_sum(
+        "I2B-D V4 comparison work",
+        [
+            projection.definition_universe.len(),
+            projection.calls.len(),
+            projection.iterations.len(),
+            projection.constructions.len(),
+            projection.sccs.len(),
+        ],
+    )?;
+    for owner in projection.definition_universe.iter() {
+        add_v4_work(&mut total, owner.canonical_bytes().len())?;
+    }
+    for call in projection.calls.iter() {
+        add_v4_work(&mut total, call.source_owner.canonical_bytes().len())?;
+        add_v4_work(&mut total, call.structural_occurrence.len())?;
+        add_v4_work(
+            &mut total,
+            call.callback_component_path
+                .as_ref()
+                .map_or(0, |path| path.len()),
+        )?;
+        match &call.target {
+            ProjectedCallTargetV1::Concrete(target) => {
+                add_v4_work(&mut total, target.canonical_bytes().len())?;
+            }
+            ProjectedCallTargetV1::ClosedCandidates(targets) => {
+                add_v4_work(&mut total, targets.len())?;
+                for target in targets.iter() {
+                    add_v4_work(&mut total, target.canonical_bytes().len())?;
+                }
+            }
+            ProjectedCallTargetV1::Open(protocol) => {
+                add_v4_work(&mut total, protocol.canonical_bytes().len())?;
+            }
+        }
+    }
+    for iteration in projection.iterations.iter() {
+        add_v4_work(&mut total, iteration.owner.canonical_bytes().len())?;
+        add_v4_work(&mut total, iteration.structural_occurrence.len())?;
+    }
+    for construction in projection.constructions.iter() {
+        add_v4_work(&mut total, construction.owner.canonical_bytes().len())?;
+        add_v4_work(&mut total, construction.structural_occurrence.len())?;
+        add_v4_work(&mut total, construction.helper.canonical_bytes().len())?;
+        add_v4_work(
+            &mut total,
+            construction.semantic_protocol.canonical_bytes().len(),
+        )?;
+    }
+    for scc in projection.sccs.iter() {
+        add_v4_work(&mut total, scc.members.len())?;
+        for member in scc.members.iter() {
+            add_v4_work(&mut total, member.canonical_bytes().len())?;
+        }
+    }
+    Ok(total)
+}
+
 fn sorted_unique<T: Ord>(mut values: Vec<T>) -> Result<Box<[T]>, I2bDTopologyError> {
     values.sort();
     if values.windows(2).any(|pair| pair[0] == pair[1]) {
@@ -4369,7 +5007,14 @@ fn sorted_unique<T: Ord>(mut values: Vec<T>) -> Result<Box<[T]>, I2bDTopologyErr
 
 fn projected_constructions_from_predecessor(
     shadow: &ShadowCallableUsageAuthorityV1,
+    budget: &mut I2bDTopologyBudget,
 ) -> Result<Box<[ProjectedConstructionV1]>, I2bDTopologyError> {
+    let mut source_work = 0usize;
+    for relation in shadow.relations.constructions.iter() {
+        add_v4_work(&mut source_work, 1)?;
+        add_v4_work(&mut source_work, relation.path.len())?;
+    }
+    budget.v4_comparison(source_work)?;
     sorted_unique(
         shadow
             .relations
@@ -4398,9 +5043,11 @@ fn projected_constructions_from_predecessor(
 
 fn project_native_executable_topology(
     native: &NativeProspectiveCallableTopologyV5Outcome,
+    budget: &mut I2bDTopologyBudget,
 ) -> Result<ExecutableTopologyProjectionV1, I2bDTopologyError> {
     let core = native.core();
     let shadow = &core.predecessor.shadow;
+    budget.v4_comparison(native_projection_source_work(core)?)?;
     let occurrences = core
         .occurrences
         .iter()
@@ -4492,7 +5139,7 @@ fn project_native_executable_topology(
         definition_universe: sorted_unique(shadow.owners.values().cloned().collect())?,
         calls: sorted_unique(calls)?,
         iterations: sorted_unique(iterations)?,
-        constructions: projected_constructions_from_predecessor(shadow)?,
+        constructions: projected_constructions_from_predecessor(shadow, budget)?,
         sccs: sorted_unique(sccs)?,
     })
 }
@@ -4512,11 +5159,13 @@ fn stable_protocol_for_local(
 fn project_v4_executable_topology(
     module: &MonoCatModule,
     shadow: &ShadowCallableUsageAuthorityV1,
+    budget: &mut I2bDTopologyBudget,
 ) -> Result<ExecutableTopologyProjectionV1, I2bDTopologyError> {
     let topology = module
         .callable_topology
         .as_ref()
         .ok_or(I2bDTopologyError::V4ProjectionMismatch)?;
+    budget.v4_comparison(v4_projection_source_work(topology, shadow)?)?;
     let mut calls = Vec::new();
     for call in topology.call_sites().values() {
         let source_owner = shadow
@@ -4553,7 +5202,7 @@ fn project_v4_executable_topology(
             } => (
                 CallableLanguageCallSiteKindV5::OrdinaryIndirectEval,
                 match closed_candidates {
-                    Some(candidates) => ProjectedCallTargetV1::ClosedCandidates(
+                    Some(candidates) => ProjectedCallTargetV1::ClosedCandidates(sorted_unique(
                         candidates
                             .iter()
                             .map(|target| {
@@ -4563,9 +5212,8 @@ fn project_v4_executable_topology(
                                     .cloned()
                                     .ok_or(I2bDTopologyError::V4ProjectionMismatch)
                             })
-                            .collect::<Result<Vec<_>, _>>()?
-                            .into_boxed_slice(),
-                    ),
+                            .collect::<Result<Vec<_>, _>>()?,
+                    )?),
                     None => {
                         ProjectedCallTargetV1::Open(stable_protocol_for_local(shadow, *protocol)?)
                     }
@@ -4721,7 +5369,12 @@ fn project_v4_executable_topology(
 
 fn encode_projection(
     projection: &ExecutableTopologyProjectionV1,
+    budget: &mut I2bDTopologyBudget,
 ) -> Result<Vec<u8>, I2bDTopologyError> {
+    // Charge the complete nested semantic and byte-bearing shape before the
+    // output buffer is allocated. A one-under ceiling therefore fails before
+    // a complete expensive projection encoding can be published.
+    budget.v4_comparison(projection_nested_work(projection)?)?;
     let mut bytes = Vec::new();
     section(&mut bytes, 1, &projection.definition_universe, |value| {
         value.canonical_bytes()
@@ -4791,26 +5444,25 @@ fn compare_native_i2b_d_with_v4(
         .callable_topology
         .as_ref()
         .ok_or(I2bDTopologyError::V4ProjectionMismatch)?;
-    let native_projection = project_native_executable_topology(native)?;
-    let v4_projection = project_v4_executable_topology(module, &core.predecessor.shadow)?;
-    let comparison_records = native_projection
-        .definition_universe
-        .len()
-        .saturating_add(native_projection.calls.len())
-        .saturating_add(native_projection.iterations.len())
-        .saturating_add(native_projection.constructions.len())
-        .saturating_add(native_projection.sccs.len())
-        .saturating_add(v4_projection.definition_universe.len())
-        .saturating_add(v4_projection.calls.len())
-        .saturating_add(v4_projection.iterations.len())
-        .saturating_add(v4_projection.constructions.len())
-        .saturating_add(v4_projection.sccs.len());
-    budget.v4_comparison(comparison_records)?;
+    let native_projection = project_native_executable_topology(native, &mut budget)?;
+    let v4_projection =
+        project_v4_executable_topology(module, &core.predecessor.shadow, &mut budget)?;
+    budget.v4_comparison(checked_count_sum(
+        "I2B-D V4 comparison work",
+        [
+            projection_nested_work(&native_projection)?,
+            projection_nested_work(&v4_projection)?,
+        ],
+    )?)?;
     if native_projection != v4_projection {
         return Err(I2bDTopologyError::V4ProjectionMismatch);
     }
-    let native_bytes = encode_projection(&native_projection)?;
-    let v4_bytes = encode_projection(&v4_projection)?;
+    let native_bytes = encode_projection(&native_projection, &mut budget)?;
+    let v4_bytes = encode_projection(&v4_projection, &mut budget)?;
+    budget.v4_comparison(checked_count_sum(
+        "I2B-D V4 comparison work",
+        [native_bytes.len(), v4_bytes.len()],
+    )?)?;
     if native_bytes != v4_bytes {
         return Err(I2bDTopologyError::V4ProjectionMismatch);
     }
@@ -4838,6 +5490,335 @@ fn compare_native_i2b_d_with_v4(
         identity,
         comparison_work: budget.counters.v4_comparison_work,
     })
+}
+
+fn independently_validate_eligibility_hard_floor(
+    profile: &CallableTopologyEligibilityProfileV1,
+) -> Result<(), I2bDTopologyError> {
+    if profile.policy_version != 1
+        || profile.blocker_profile_version != 1
+        || !profile.block_rule_unavailable
+        || !profile.block_no_common
+        || !profile.block_unsupported
+        || !profile.block_unadmitted_open
+    {
+        return Err(I2bDTopologyError::InvalidEligibilityProfile);
+    }
+    Ok(())
+}
+
+fn independently_validate_direct_outcome_registry_exactness(
+    profile: &CallableTopologyDerivationProfileV1,
+    bundles: &[DirectCallAuthorityBundleV1],
+    budget: &mut I2bDTopologyBudget,
+) -> Result<(), I2bDTopologyError> {
+    for bundle in bundles.iter() {
+        budget.reconstruction(1)?;
+        let application = &bundle.application;
+        match (&application.application_match, &bundle.outcome) {
+            (
+                DirectCallApplicationMatchV1::ExactApplicationMatch,
+                DirectCallUsageOutcomeV1::Requirement {
+                    application: outcome_application,
+                    derivation_profile,
+                    request,
+                    producer,
+                    census,
+                    disposition,
+                    identity,
+                },
+            ) => {
+                let expected_class = DirectRuleClassV1::for_call(application.kind)?;
+                let matching = profile
+                    .direct
+                    .producers
+                    .iter()
+                    .filter(|candidate| candidate.class == expected_class)
+                    .collect::<Vec<_>>();
+                budget.reconstruction(matching.len())?;
+                let [selected] = matching.as_slice() else {
+                    return Err(I2bDTopologyError::ReconstructionMismatch);
+                };
+                if outcome_application != &application.identity
+                    || derivation_profile != &profile.identity
+                    || request.class != expected_class
+                    || request.application != application.identity
+                    || producer != &selected.identity
+                    || census.derivation_profile != profile.identity
+                    || census.registry_kind != RegistryKindV1::DirectRule
+                    || census.request != ProducerClassCensusRequestV1::Direct(request.clone())
+                    || census.matching_semantics != profile.direct.matching_semantics
+                    || census.matching_producers.as_ref()
+                        != [selected.identity.canonical_bytes().into()]
+                    || bundle.relation.as_ref().is_none_or(|relation| {
+                        relation.occurrence != application.occurrence
+                            || relation.application != application.identity
+                            || relation.outcome != *identity
+                            || relation.producer != *producer
+                            || relation.disposition != *disposition
+                    })
+                {
+                    return Err(I2bDTopologyError::ReconstructionMismatch);
+                }
+                identity.validate()?;
+                census.identity.validate()?;
+                bundle.relation.as_ref().unwrap().identity.validate()?;
+            }
+            (
+                DirectCallApplicationMatchV1::ExactApplicationMatch,
+                DirectCallUsageOutcomeV1::RuleUnavailable {
+                    application: outcome_application,
+                    derivation_profile,
+                    unavailable_stage,
+                    census,
+                    identity,
+                },
+            ) => {
+                let expected_class = DirectRuleClassV1::for_call(application.kind)?;
+                let matching = profile
+                    .direct
+                    .producers
+                    .iter()
+                    .filter(|candidate| candidate.class == expected_class)
+                    .count();
+                budget.reconstruction(matching)?;
+                if matching != 0
+                    || outcome_application != &application.identity
+                    || derivation_profile != &profile.identity
+                    || unavailable_stage != &DirectCallUnavailableStageV1::DirectRule
+                    || census.derivation_profile != profile.identity
+                    || census.registry_kind != RegistryKindV1::DirectRule
+                    || census.matching_semantics != profile.direct.matching_semantics
+                    || !census.matching_producers.is_empty()
+                    || !matches!(
+                        &census.request,
+                        ProducerClassCensusRequestV1::Direct(request)
+                            if request.class == expected_class
+                                && request.application == application.identity
+                    )
+                    || bundle.relation.is_some()
+                {
+                    return Err(I2bDTopologyError::ReconstructionMismatch);
+                }
+                identity.validate()?;
+                census.identity.validate()?;
+            }
+            (
+                DirectCallApplicationMatchV1::AdapterRequired(request),
+                DirectCallUsageOutcomeV1::RuleUnavailable {
+                    application: outcome_application,
+                    derivation_profile,
+                    unavailable_stage,
+                    census,
+                    identity,
+                },
+            ) => {
+                let matching = profile
+                    .adapters
+                    .producers
+                    .iter()
+                    .filter(|candidate| candidate.class == request.class)
+                    .count();
+                budget.reconstruction(matching)?;
+                if matching != 0
+                    || outcome_application != &application.identity
+                    || derivation_profile != &profile.identity
+                    || unavailable_stage != &DirectCallUnavailableStageV1::ApplicationAdapter
+                    || census.derivation_profile != profile.identity
+                    || census.registry_kind != RegistryKindV1::ApplicationAdapter
+                    || census.request != ProducerClassCensusRequestV1::Adapter(request.clone())
+                    || census.matching_semantics != profile.adapters.matching_semantics
+                    || !census.matching_producers.is_empty()
+                    || bundle.relation.is_some()
+                {
+                    return Err(I2bDTopologyError::ReconstructionMismatch);
+                }
+                identity.validate()?;
+                census.identity.validate()?;
+            }
+            (DirectCallApplicationMatchV1::AdapterRequired(_), _) => {
+                return Err(I2bDTopologyError::ReconstructionMismatch);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn independently_validate_blocker_semantics(
+    core: &PrivateCallableTopologyV5AssemblyCore,
+    stored: Option<&[CallableTopologyBlockerV1]>,
+    budget: &mut I2bDTopologyBudget,
+) -> Result<(), I2bDTopologyError> {
+    let mut expected = Vec::new();
+    for (site, outcome) in core
+        .predecessor
+        .meets
+        .ordinary
+        .iter()
+        .map(|value| (&value.site, &value.outcome))
+        .chain(
+            core.predecessor
+                .meets
+                .traversal
+                .iter()
+                .map(|value| (&value.site, &value.outcome)),
+        )
+    {
+        budget.reconstruction(1)?;
+        if let ProspectiveUseOutcomeV1::Closed { outcome, .. } = outcome {
+            match outcome {
+                ClosedProtocolUseMeetOutcomeV1::NoCommonProtocol(no_common) => {
+                    expected.push(core_record(
+                        1,
+                        &[
+                            site.identity.canonical_bytes(),
+                            no_common.identity.canonical_bytes(),
+                        ],
+                    )?)
+                }
+                ClosedProtocolUseMeetOutcomeV1::Requirement(requirement)
+                    if requirement.fields.disposition
+                        == PreUlRequirementDispositionV1::UnsupportedInV1 =>
+                {
+                    expected.push(core_record(
+                        2,
+                        &[
+                            site.identity.canonical_bytes(),
+                            requirement.identity.canonical_bytes(),
+                        ],
+                    )?);
+                }
+                ClosedProtocolUseMeetOutcomeV1::Requirement(_) => {}
+            }
+        }
+    }
+
+    let mut open_relations = BTreeMap::new();
+    for relation in core.cross_relations.iter() {
+        budget.reconstruction(1)?;
+        if let BehaviorCrossRelationV1::Open {
+            dependency,
+            relation,
+            ..
+        } = relation
+            && open_relations
+                .insert(dependency.canonical_bytes().to_vec(), relation)
+                .is_some()
+        {
+            return Err(I2bDTopologyError::GraphRelationMismatch);
+        }
+    }
+    for dependency in core.open_dependencies.iter() {
+        budget.reconstruction(1)?;
+        let relation = open_relations
+            .remove(dependency.identity.canonical_bytes())
+            .ok_or(I2bDTopologyError::GraphRelationMismatch)?;
+        expected.push(core_record(
+            3,
+            &[
+                dependency.identity.canonical_bytes(),
+                relation.canonical_bytes(),
+            ],
+        )?);
+    }
+    if !open_relations.is_empty() {
+        return Err(I2bDTopologyError::GraphRelationMismatch);
+    }
+
+    for requirement in core.predecessor.subjects.requirements.iter() {
+        budget.reconstruction(1)?;
+        if requirement.disposition == PreUlRequirementDispositionV1::UnsupportedInV1
+            && !matches!(
+                requirement.subject,
+                CallableRequirementSubjectV1::DirectDefinition { .. }
+            )
+        {
+            expected.push(core_record(4, &[requirement.identity.canonical_bytes()])?);
+        }
+    }
+    for bundle in core.direct_authority.iter() {
+        budget.reconstruction(1)?;
+        match &bundle.outcome {
+            DirectCallUsageOutcomeV1::RuleUnavailable { identity, .. } => {
+                expected.push(core_record(
+                    5,
+                    &[
+                        bundle.application.occurrence.canonical_bytes(),
+                        identity.canonical_bytes(),
+                    ],
+                )?)
+            }
+            DirectCallUsageOutcomeV1::Requirement {
+                disposition: PreUlRequirementDispositionV1::UnsupportedInV1,
+                identity,
+                ..
+            } => expected.push(core_record(
+                6,
+                &[
+                    bundle.application.occurrence.canonical_bytes(),
+                    identity.canonical_bytes(),
+                ],
+            )?),
+            DirectCallUsageOutcomeV1::Requirement { .. } => {}
+        }
+    }
+
+    let mut actual = Vec::new();
+    for blocker in stored.unwrap_or(&[]).iter() {
+        budget.reconstruction(1)?;
+        blocker.identity().validate()?;
+        actual.push(match blocker {
+            CallableTopologyBlockerV1::ClosedUseNoCommonProtocol {
+                use_site,
+                no_common,
+                ..
+            } => core_record(
+                1,
+                &[use_site.canonical_bytes(), no_common.canonical_bytes()],
+            )?,
+            CallableTopologyBlockerV1::UnsupportedClosedUseRequirement {
+                use_site,
+                requirement,
+                ..
+            } => core_record(
+                2,
+                &[use_site.canonical_bytes(), requirement.canonical_bytes()],
+            )?,
+            CallableTopologyBlockerV1::OpenAdmissionAuthorityMissing {
+                dependency,
+                relation,
+                ..
+            } => core_record(
+                3,
+                &[dependency.canonical_bytes(), relation.canonical_bytes()],
+            )?,
+            CallableTopologyBlockerV1::UnsupportedCallableConstruction { requirement, .. } => {
+                core_record(4, &[requirement.canonical_bytes()])?
+            }
+            CallableTopologyBlockerV1::DirectCallUsageRuleUnavailable {
+                occurrence,
+                outcome,
+                ..
+            } => core_record(
+                5,
+                &[occurrence.canonical_bytes(), outcome.canonical_bytes()],
+            )?,
+            CallableTopologyBlockerV1::UnsupportedDirectCallRequirement {
+                occurrence,
+                outcome,
+                ..
+            } => core_record(
+                6,
+                &[occurrence.canonical_bytes(), outcome.canonical_bytes()],
+            )?,
+        });
+    }
+    expected.sort();
+    actual.sort();
+    if actual.windows(2).any(|pair| pair[0] == pair[1]) || actual != expected {
+        return Err(I2bDTopologyError::ReconstructionMismatch);
+    }
+    Ok(())
 }
 
 fn independently_validate_native_i2b_d(
@@ -4885,6 +5866,7 @@ fn independently_validate_native_i2b_d(
             ..
         } => (eligibility_profile, Some(blockers.as_ref())),
     };
+    independently_validate_eligibility_hard_floor(eligibility_profile)?;
     if core.derivation_profile.direct.schema_version != 1
         || core.derivation_profile.adapters.schema_version != 1
         || core.derivation_profile.direct.matching_semantics
@@ -4929,16 +5911,16 @@ fn independently_validate_native_i2b_d(
         block_unsupported: eligibility_profile.block_unsupported,
         block_unadmitted_open: eligibility_profile.block_unadmitted_open,
     };
+    budget.reconstruction(checked_count_sum(
+        "I2B-D reconstruction work",
+        [
+            registry_spec.direct_producers.len(),
+            registry_spec.adapter_producers.len(),
+            1,
+        ],
+    )?)?;
     let (reconstructed_profile, reconstructed_eligibility) =
         derive_profiles(&registry_spec, &eligibility_spec, &mut session, &mut budget)?;
-    budget.reconstruction(
-        reconstructed_profile
-            .direct
-            .producers
-            .len()
-            .saturating_add(reconstructed_profile.adapters.producers.len())
-            .saturating_add(1),
-    )?;
     if reconstructed_profile != core.derivation_profile
         || reconstructed_eligibility != *eligibility_profile
     {
@@ -4954,61 +5936,30 @@ fn independently_validate_native_i2b_d(
         direct_authority: core.direct_authority.to_vec(),
         cross_relations: core.cross_relations.to_vec(),
     };
-    if assembly.cross_relations.len()
-        != assembly
-            .direct_edges
-            .len()
-            .saturating_add(assembly.candidate_edges.len())
-            .saturating_add(assembly.open_dependencies.len())
-    {
-        return Err(I2bDTopologyError::GraphRelationMismatch);
-    }
-    for edge in assembly.direct_edges.iter() {
+    independently_validate_cross_relation_bijection(&assembly, &mut budget)?;
+    independently_validate_direct_outcome_registry_exactness(
+        &core.derivation_profile,
+        &assembly.direct_authority,
+        &mut budget,
+    )?;
+    independently_validate_blocker_semantics(core, stored_blockers, &mut budget)?;
+
+    let mut occurrence_index = BTreeMap::new();
+    for (index, occurrence) in assembly.occurrences.iter().enumerate() {
         budget.reconstruction(1)?;
-        let matches = assembly
-            .cross_relations
-            .iter()
-            .filter(|relation| {
-                matches!(relation, BehaviorCrossRelationV1::Direct { edge: value, .. } if value == &edge.identity)
-            })
-            .count();
-        if matches != 1 {
-            return Err(I2bDTopologyError::GraphRelationMismatch);
-        }
-    }
-    for edge in assembly.candidate_edges.iter() {
-        budget.reconstruction(1)?;
-        let matches = assembly
-            .cross_relations
-            .iter()
-            .filter(|relation| {
-                matches!(relation, BehaviorCrossRelationV1::Candidate { edge: value, .. } if value == &edge.identity)
-            })
-            .count();
-        if matches != 1 {
-            return Err(I2bDTopologyError::GraphRelationMismatch);
-        }
-    }
-    for dependency in assembly.open_dependencies.iter() {
-        budget.reconstruction(1)?;
-        let matches = assembly
-            .cross_relations
-            .iter()
-            .filter(|relation| {
-                matches!(relation, BehaviorCrossRelationV1::Open { dependency: value, .. } if value == &dependency.identity)
-            })
-            .count();
-        if matches != 1 {
-            return Err(I2bDTopologyError::GraphRelationMismatch);
+        if occurrence_index
+            .insert(occurrence.identity.canonical_bytes().to_vec(), index)
+            .is_some()
+        {
+            return Err(I2bDTopologyError::ReconstructionMismatch);
         }
     }
 
     for bundle in assembly.direct_authority.iter() {
         budget.reconstruction(1)?;
-        let occurrence = assembly
-            .occurrences
-            .iter()
-            .find(|occurrence| occurrence.identity == bundle.application.occurrence)
+        let occurrence = occurrence_index
+            .get(bundle.application.occurrence.canonical_bytes())
+            .and_then(|index| assembly.occurrences.get(*index))
             .ok_or(I2bDTopologyError::ReconstructionMismatch)?;
         let target = bundle.application.code_target.target_definition;
         let expected_target = code_target(
@@ -5125,8 +6076,22 @@ fn independently_validate_native_i2b_d(
         }
     }
 
+    let open_dependency_ids = core
+        .open_dependencies
+        .iter()
+        .map(|dependency| dependency.identity.canonical_bytes().to_vec())
+        .collect::<BTreeSet<_>>();
     for record in core.scc_authority.records.iter() {
-        budget.reconstruction(1)?;
+        budget.reconstruction(checked_count_sum(
+            "I2B-D reconstruction work",
+            [
+                1,
+                record.members.len(),
+                record.internal_references.len(),
+                record.external_references.len(),
+                record.open_references.len(),
+            ],
+        )?)?;
         record.identity.validate()?;
         for reference in record.internal_references.iter() {
             if usize::try_from(reference.source_member)
@@ -5155,21 +6120,28 @@ fn independently_validate_native_i2b_d(
             }
         }
         for reference in record.open_references.iter() {
-            let dependency = core
-                .open_dependencies
-                .iter()
-                .find(|dependency| dependency.identity == reference.dependency)
-                .ok_or(I2bDTopologyError::SccReconstructionMismatch)?;
             if usize::try_from(reference.source_member)
                 .ok()
                 .is_none_or(|value| value >= record.members.len())
-                || dependency.semantic_protocol != reference.semantic_protocol
+                || !open_dependency_ids.contains(reference.dependency.canonical_bytes())
             {
                 return Err(I2bDTopologyError::SccReconstructionMismatch);
             }
         }
     }
 
+    budget.reconstruction(checked_count_sum(
+        "I2B-D reconstruction work",
+        [
+            module.graph.nodes.len(),
+            predecessor.shadow.owners.len(),
+            predecessor.traversal.invocations.len(),
+            predecessor.ordinary.invocations.len(),
+            predecessor.subjects.requirements.len(),
+            predecessor.meets.ordinary.len(),
+            predecessor.meets.traversal.len(),
+        ],
+    )?)?;
     let reconstructed_assembly = assemble_behavior(
         module,
         &predecessor.shadow,
@@ -5179,17 +6151,6 @@ fn independently_validate_native_i2b_d(
         TraversalOrder::Reverse,
         &mut session,
         &mut budget,
-    )?;
-    budget.reconstruction(
-        reconstructed_assembly
-            .occurrences
-            .len()
-            .saturating_add(reconstructed_assembly.direct_edges.len())
-            .saturating_add(reconstructed_assembly.candidate_edges.len())
-            .saturating_add(reconstructed_assembly.open_dependencies.len())
-            .saturating_add(reconstructed_assembly.iterations.len())
-            .saturating_add(reconstructed_assembly.direct_authority.len())
-            .saturating_add(reconstructed_assembly.cross_relations.len()),
     )?;
     if reconstructed_assembly.occurrences != assembly.occurrences
         || reconstructed_assembly.direct_edges != assembly.direct_edges
@@ -5210,6 +6171,21 @@ fn independently_validate_native_i2b_d(
     if graph != core.graph_identity {
         return Err(I2bDTopologyError::ReconstructionMismatch);
     }
+    independently_validate_retained_scc_identity(
+        &graph,
+        &core.scc_authority,
+        &mut session,
+        &mut budget,
+    )?;
+    budget.reconstruction(checked_count_sum(
+        "I2B-D reconstruction work",
+        [
+            predecessor.shadow.owners.len(),
+            reconstructed_assembly.direct_edges.len(),
+            reconstructed_assembly.candidate_edges.len(),
+            reconstructed_assembly.open_dependencies.len(),
+        ],
+    )?)?;
     let scc = derive_scc_authority(
         &predecessor.shadow,
         &reconstructed_assembly,
@@ -5221,6 +6197,29 @@ fn independently_validate_native_i2b_d(
     if scc != core.scc_authority {
         return Err(I2bDTopologyError::SccReconstructionMismatch);
     }
+    let independent_core_families = c4_core_families(
+        &reconstructed_predecessor,
+        &reconstructed_profile,
+        &reconstructed_assembly,
+        &graph,
+        &scc,
+    )?;
+    validate_c4_core_family_census(&independent_core_families, &scc)?;
+    budget.reconstruction(checked_count_sum(
+        "I2B-D reconstruction work",
+        [
+            19,
+            predecessor.shadow.owners.len(),
+            predecessor.shadow.relations.references.len(),
+            predecessor.shadow.relations.constructions.len(),
+            reconstructed_assembly.occurrences.len(),
+            reconstructed_assembly.direct_edges.len(),
+            reconstructed_assembly.candidate_edges.len(),
+            reconstructed_assembly.open_dependencies.len(),
+            scc.records.len(),
+            reconstructed_assembly.cross_relations.len(),
+        ],
+    )?)?;
     let core_identity = derive_core_identity(
         &reconstructed_predecessor,
         &reconstructed_profile,
@@ -5233,6 +6232,17 @@ fn independently_validate_native_i2b_d(
     if core_identity != core.identity {
         return Err(I2bDTopologyError::ReconstructionMismatch);
     }
+    budget.reconstruction(checked_count_sum(
+        "I2B-D reconstruction work",
+        [
+            predecessor.subjects.requirements.len(),
+            predecessor.meets.ordinary.len(),
+            predecessor.meets.traversal.len(),
+            reconstructed_assembly.open_dependencies.len(),
+            reconstructed_assembly.cross_relations.len(),
+            reconstructed_assembly.direct_authority.len(),
+        ],
+    )?)?;
     let blockers = derive_blockers(
         &predecessor.subjects,
         &predecessor.meets,
@@ -5242,7 +6252,6 @@ fn independently_validate_native_i2b_d(
         &mut session,
         &mut budget,
     )?;
-    budget.reconstruction(blockers.len().saturating_add(1))?;
     match (stored_blockers, blockers.as_slice()) {
         (None, []) => {}
         (Some(stored), reconstructed) if stored == reconstructed => {}
@@ -5776,6 +6785,133 @@ mod tests {
             target: i64_object,
         });
         publish_v4(&mut module);
+        (module, ordinals)
+    }
+
+    fn many_parallel_direct_fixture(call_count: usize) -> (MonoCatModule, Vec<(DefId, u32)>) {
+        assert!(call_count > 0);
+        let mut graph = MonoCatGraph::new();
+        let callee_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let mut arguments = Vec::with_capacity(call_count);
+        let mut calls = Vec::with_capacity(call_count);
+        for _ in 0..call_count {
+            let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+            arguments.push(argument);
+            calls.push(graph.add_node(
+                MonoCatNode::CatApplyStatic {
+                    callee: DefId::new(0),
+                    args: argument,
+                },
+                SourceAnchor::Synthetic,
+            ));
+        }
+        let mut root = calls[call_count - 1];
+        for call in calls[..call_count - 1].iter().rev() {
+            root = graph.add_node(
+                MonoCatNode::CatFanout {
+                    left: *call,
+                    right: root,
+                },
+                SourceAnchor::Synthetic,
+            );
+        }
+        let mut module = MonoCatModule::new(graph);
+        let callee = add_definition(
+            &mut module,
+            "parallel-stress.callee",
+            DefinitionKind::Function,
+            1,
+            callee_root,
+        );
+        let caller = add_definition(
+            &mut module,
+            "parallel-stress.caller",
+            DefinitionKind::Function,
+            1,
+            root,
+        );
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Borrowed,
+            result_ownership: OwnershipConvention::Borrowed,
+            effects: module.callable_signatures.pure_effects,
+        });
+        for definition in [callee, caller] {
+            module.callable_signatures.by_definition[definition] = Some(protocol);
+            module.callable_signatures.outputs_by_definition[definition] = Some(i64_object);
+        }
+        module.node_semantic_signatures[callee_root] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: i64_object,
+        });
+        for node in arguments.into_iter().chain(calls) {
+            module.node_semantic_signatures[node] = Some(SemanticMorphismSignature {
+                source: i64_object,
+                target: i64_object,
+            });
+        }
+        publish_v4(&mut module);
+        (module, vec![(callee, 1), (caller, 2)])
+    }
+
+    fn cyclic_direct_fixture(member_count: usize) -> (MonoCatModule, Vec<(DefId, u32)>) {
+        assert!(member_count > 1);
+        let mut graph = MonoCatGraph::new();
+        let mut arguments = Vec::with_capacity(member_count);
+        let mut calls = Vec::with_capacity(member_count);
+        for index in 0..member_count {
+            let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+            arguments.push(argument);
+            calls.push(graph.add_node(
+                MonoCatNode::CatApplyStatic {
+                    callee: DefId::new((index + 1) % member_count),
+                    args: argument,
+                },
+                SourceAnchor::Synthetic,
+            ));
+        }
+        let mut module = MonoCatModule::new(graph);
+        let mut definitions = Vec::with_capacity(member_count);
+        for (index, root) in calls.iter().enumerate() {
+            definitions.push(add_definition(
+                &mut module,
+                &format!("cycle-stress.member-{index}"),
+                DefinitionKind::Function,
+                1,
+                *root,
+            ));
+        }
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Borrowed,
+            result_ownership: OwnershipConvention::Borrowed,
+            effects: module.callable_signatures.pure_effects,
+        });
+        for definition in definitions.iter().copied() {
+            module.callable_signatures.by_definition[definition] = Some(protocol);
+            module.callable_signatures.outputs_by_definition[definition] = Some(i64_object);
+        }
+        for node in arguments.into_iter().chain(calls) {
+            module.node_semantic_signatures[node] = Some(SemanticMorphismSignature {
+                source: i64_object,
+                target: i64_object,
+            });
+        }
+        publish_v4(&mut module);
+        let ordinals = definitions
+            .into_iter()
+            .enumerate()
+            .map(|(index, definition)| {
+                (
+                    definition,
+                    u32::try_from(index + 1).expect("bounded cycle fixture ordinal"),
+                )
+            })
+            .collect();
         (module, ordinals)
     }
 
@@ -7024,7 +8160,7 @@ mod tests {
     }
 
     #[test]
-    fn i2b_d_call_free_profiles_and_eligibility_floor_are_authoritative() {
+    fn i2b_d_v1_has_one_valid_eligibility_profile_and_hard_floor_is_authoritative() {
         let (module, ordinals) = call_free_fixture();
         let inputs = derive_inputs(&module, &ordinals);
         let run = |registry: &RegistrySpecV1, eligibility: &EligibilitySpecV1| {
@@ -7043,6 +8179,12 @@ mod tests {
             )
         };
         let baseline = run(&RegistrySpecV1::default(), &EligibilitySpecV1::default()).unwrap();
+        assert_eq!(baseline.eligibility_profile().policy_version, 1);
+        assert_eq!(baseline.eligibility_profile().blocker_profile_version, 1);
+        assert!(baseline.eligibility_profile().block_rule_unavailable);
+        assert!(baseline.eligibility_profile().block_no_common);
+        assert!(baseline.eligibility_profile().block_unsupported);
+        assert!(baseline.eligibility_profile().block_unadmitted_open);
         let changed_registry = RegistrySpecV1 {
             matching_semantics_version: 2,
             ..RegistrySpecV1::default()
@@ -7291,6 +8433,18 @@ mod tests {
         assert!(!source[candidate_start..candidate_end].contains("candidate_arm"));
         assert!(!source[candidate_end..open_end].contains("i2b_c_relation"));
 
+        let open_scc_start = source.find("struct OpenCallableSccReferenceV5").unwrap();
+        let open_scc_end = source[open_scc_start..]
+            .find("struct CondensationAuthorityV5")
+            .map(|offset| open_scc_start + offset)
+            .unwrap();
+        let open_scc = &source[open_scc_start..open_scc_end];
+        assert!(open_scc.contains("source_member: u32"));
+        assert!(open_scc.contains("dependency: StableOpenCallableDependencyIdentityV5"));
+        assert!(!open_scc.contains("occurrence:"));
+        assert!(!open_scc.contains("kind:"));
+        assert!(!open_scc.contains("semantic_protocol:"));
+
         let (module, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
         let (_, stored) = derive(&module, &ordinals);
         let mut ordinal_tamper = stored.clone();
@@ -7303,6 +8457,91 @@ mod tests {
         reference.target_entry_ordinal = 1;
         assert_eq!(
             independently_reconstruct_private_prospective_topology(&module, &ordinal_tamper),
+            Err(I2bDTopologyError::SccReconstructionMismatch)
+        );
+    }
+
+    #[test]
+    fn i2b_d_core_uses_exact_c4_families_and_excludes_final_scc_identity() {
+        let (module, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        let (_, stored) = derive(&module, &ordinals);
+        let core = stored.core();
+        let assembly = BehaviorAssembly {
+            occurrences: core.occurrences.to_vec(),
+            direct_edges: core.direct_edges.to_vec(),
+            candidate_edges: core.candidate_edges.to_vec(),
+            open_dependencies: core.open_dependencies.to_vec(),
+            iterations: core.iterations.to_vec(),
+            direct_authority: core.direct_authority.to_vec(),
+            cross_relations: core.cross_relations.to_vec(),
+        };
+        let families = c4_core_families(
+            &core.predecessor,
+            &core.derivation_profile,
+            &assembly,
+            &core.graph_identity,
+            &core.scc_authority,
+        )
+        .unwrap();
+        assert_eq!(
+            families.iter().map(|family| family.tag).collect::<Vec<_>>(),
+            (1u8..=19).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            families[16].records,
+            core.scc_authority
+                .records
+                .iter()
+                .map(|record| record.identity.canonical_bytes().to_vec())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            families[17].records,
+            vec![
+                core.scc_authority
+                    .condensation
+                    .identity
+                    .canonical_bytes()
+                    .to_vec()
+            ]
+        );
+
+        let mut final_identity_tamper = stored.clone();
+        let mut identity_session = I1Session::new(I1Limits::default());
+        let mut identity_budget = I2bDTopologyBudget::new(I2bDTopologyLimits::default());
+        core_mut(&mut final_identity_tamper).scc_authority.identity = mint(
+            &mut identity_session,
+            &mut identity_budget,
+            StableCallableSccAuthorityIdentityV5::DOMAIN,
+            b"independently tampered final SCC authority".to_vec(),
+            StableCallableSccAuthorityIdentityV5,
+        )
+        .unwrap();
+        let tampered_core = final_identity_tamper.core();
+        let tampered_assembly = BehaviorAssembly {
+            occurrences: tampered_core.occurrences.to_vec(),
+            direct_edges: tampered_core.direct_edges.to_vec(),
+            candidate_edges: tampered_core.candidate_edges.to_vec(),
+            open_dependencies: tampered_core.open_dependencies.to_vec(),
+            iterations: tampered_core.iterations.to_vec(),
+            direct_authority: tampered_core.direct_authority.to_vec(),
+            cross_relations: tampered_core.cross_relations.to_vec(),
+        };
+        let mut core_session = I1Session::new(I1Limits::default());
+        let mut core_budget = I2bDTopologyBudget::new(I2bDTopologyLimits::default());
+        let rederived_core = derive_core_identity(
+            &tampered_core.predecessor,
+            &tampered_core.derivation_profile,
+            &tampered_assembly,
+            &tampered_core.graph_identity,
+            &tampered_core.scc_authority,
+            &mut core_session,
+            &mut core_budget,
+        )
+        .unwrap();
+        assert_eq!(rederived_core, stored.core().identity);
+        assert_eq!(
+            independently_reconstruct_private_prospective_topology(&module, &final_identity_tamper,),
             Err(I2bDTopologyError::SccReconstructionMismatch)
         );
     }
@@ -7446,6 +8685,305 @@ mod tests {
             compare_native_i2b_d_with_v4(&module, &native_after, I2bDTopologyLimits::default(),),
             Err(I2bDTopologyError::V4ProjectionMismatch)
         );
+    }
+
+    #[test]
+    fn i2b_d_v4_ordinary_closed_candidates_are_stable_owner_sets() {
+        let (mut module, owner, [a, z], _) =
+            super::super::super::tests::ordinary_declaration_multiplicity_fixture(0);
+        assert!(
+            module
+                .callable_topology
+                .as_mut()
+                .unwrap()
+                .force_all_sccs_closed_for_test()
+        );
+        let ordinals = [(a, 2), (z, 1), (owner, 3)];
+        let inputs = derive_inputs(&module, &ordinals);
+        let native = derive_native_with_order(
+            &module,
+            &inputs.shadow,
+            &inputs.traversal,
+            &inputs.ordinary,
+            &inputs.subjects,
+            &inputs.meets,
+            &RegistrySpecV1::default(),
+            &EligibilitySpecV1::default(),
+            I2bDTopologyLimits::default(),
+            TraversalOrder::Forward,
+        )
+        .unwrap();
+        let mut diagnostic_budget = I2bDTopologyBudget::new(I2bDTopologyLimits::default());
+        assert_eq!(
+            project_native_executable_topology(&native, &mut diagnostic_budget).unwrap(),
+            project_v4_executable_topology(
+                &module,
+                &native.core().predecessor.shadow,
+                &mut diagnostic_budget,
+            )
+            .unwrap()
+        );
+        let baseline =
+            compare_native_i2b_d_with_v4(&module, &native, I2bDTopologyLimits::default()).unwrap();
+
+        assert!(
+            module
+                .callable_topology
+                .as_mut()
+                .unwrap()
+                .reverse_first_indirect_candidates_for_test()
+        );
+        let reversed =
+            compare_native_i2b_d_with_v4(&module, &native, I2bDTopologyLimits::default()).unwrap();
+        assert_eq!(baseline.identity, reversed.identity);
+        assert_eq!(baseline.comparison_work, reversed.comparison_work);
+
+        for candidates in [
+            Box::new([a]) as Box<[DefId]>,
+            Box::new([a, a]),
+            Box::new([a, owner]),
+            Box::new([a, z, owner]),
+        ] {
+            let mut malformed = module.clone();
+            assert!(
+                malformed
+                    .callable_topology
+                    .as_mut()
+                    .unwrap()
+                    .set_first_indirect_candidates_for_test(candidates)
+            );
+            assert_eq!(
+                compare_native_i2b_d_with_v4(&malformed, &native, I2bDTopologyLimits::default(),),
+                Err(I2bDTopologyError::V4ProjectionMismatch)
+            );
+        }
+    }
+
+    #[test]
+    fn i2b_d_v4_comparison_meter_covers_nested_candidate_members() {
+        let (mut candidate_module, owner, [a, z], _) =
+            super::super::super::tests::ordinary_declaration_multiplicity_fixture(0);
+        assert!(
+            candidate_module
+                .callable_topology
+                .as_mut()
+                .unwrap()
+                .force_all_sccs_closed_for_test()
+        );
+        let candidate_inputs = derive_inputs(&candidate_module, &[(a, 2), (z, 1), (owner, 3)]);
+        let candidate_native = derive_native_for_test(
+            &candidate_module,
+            &candidate_inputs,
+            I2bDTopologyLimits::default(),
+        )
+        .unwrap();
+        let candidate_report = compare_native_i2b_d_with_v4(
+            &candidate_module,
+            &candidate_native,
+            I2bDTopologyLimits::default(),
+        )
+        .unwrap();
+
+        let (direct_module, direct_ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        let direct_inputs = derive_inputs(&direct_module, &direct_ordinals);
+        let direct_native = derive_native_for_test(
+            &direct_module,
+            &direct_inputs,
+            I2bDTopologyLimits::default(),
+        )
+        .unwrap();
+        let direct_report = compare_native_i2b_d_with_v4(
+            &direct_module,
+            &direct_native,
+            I2bDTopologyLimits::default(),
+        )
+        .unwrap();
+        assert!(candidate_report.comparison_work > direct_report.comparison_work);
+
+        assert!(matches!(
+            compare_native_i2b_d_with_v4(
+                &candidate_module,
+                &candidate_native,
+                I2bDTopologyLimits {
+                    v4_comparison_work: candidate_report.comparison_work - 1,
+                    ..I2bDTopologyLimits::default()
+                },
+            ),
+            Err(I2bDTopologyError::ResourceLimitExceeded {
+                resource: "I2B-D V4 comparison work",
+                ..
+            })
+        ));
+
+        let mut large_v4 = candidate_module.clone();
+        assert!(
+            large_v4
+                .callable_topology
+                .as_mut()
+                .unwrap()
+                .set_first_indirect_candidates_for_test(vec![a; 4_096].into_boxed_slice())
+        );
+        let pre_projection_boundary = checked_count_sum(
+            "I2B-D V4 comparison work",
+            [
+                native_projection_source_work(candidate_native.core()).unwrap(),
+                v4_projection_source_work(
+                    large_v4.callable_topology.as_ref().unwrap(),
+                    &candidate_native.core().predecessor.shadow,
+                )
+                .unwrap(),
+            ],
+        )
+        .unwrap();
+        assert!(matches!(
+            compare_native_i2b_d_with_v4(
+                &large_v4,
+                &candidate_native,
+                I2bDTopologyLimits {
+                    v4_comparison_work: pre_projection_boundary - 1,
+                    ..I2bDTopologyLimits::default()
+                },
+            ),
+            Err(I2bDTopologyError::ResourceLimitExceeded {
+                resource: "I2B-D V4 comparison work",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn i2b_d_indexed_cross_relations_and_deep_paths_are_bounded() {
+        std::thread::Builder::new()
+            .name("i2b-d-indexed-cross-relations".into())
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let (module, ordinals) = many_parallel_direct_fixture(128);
+                let inputs = derive_inputs(&module, &ordinals);
+                let native =
+                    derive_native_for_test(&module, &inputs, I2bDTopologyLimits::default())
+                        .unwrap();
+                let core = native.core();
+                assert_eq!(core.direct_edges.len(), 128);
+                assert_eq!(core.cross_relations.len(), 128);
+                assert!(
+                    core.occurrences
+                        .iter()
+                        .map(|occurrence| occurrence.structural_path.len())
+                        .max()
+                        .unwrap()
+                        >= 127
+                );
+                let assembly = BehaviorAssembly {
+                    occurrences: core.occurrences.to_vec(),
+                    direct_edges: core.direct_edges.to_vec(),
+                    candidate_edges: core.candidate_edges.to_vec(),
+                    open_dependencies: core.open_dependencies.to_vec(),
+                    iterations: core.iterations.to_vec(),
+                    direct_authority: core.direct_authority.to_vec(),
+                    cross_relations: core.cross_relations.to_vec(),
+                };
+                let mut exact_budget = I2bDTopologyBudget::new(I2bDTopologyLimits::default());
+                independently_validate_cross_relation_bijection(&assembly, &mut exact_budget)
+                    .unwrap();
+                let used = exact_budget.counters.reconstruction_work;
+                assert!(used >= 256);
+                let mut one_under_budget = I2bDTopologyBudget::new(I2bDTopologyLimits {
+                    reconstruction_work: used - 1,
+                    ..I2bDTopologyLimits::default()
+                });
+                assert!(matches!(
+                    independently_validate_cross_relation_bijection(
+                        &assembly,
+                        &mut one_under_budget,
+                    ),
+                    Err(I2bDTopologyError::ResourceLimitExceeded {
+                        resource: "I2B-D reconstruction work",
+                        ..
+                    })
+                ));
+
+                let path_use = native.readiness().path_components;
+                assert!(path_use > 128);
+                assert!(matches!(
+                    derive_native_for_test(
+                        &module,
+                        &inputs,
+                        I2bDTopologyLimits {
+                            path_components: path_use - 1,
+                            ..I2bDTopologyLimits::default()
+                        },
+                    ),
+                    Err(I2bDTopologyError::ResourceLimitExceeded {
+                        resource: "I2B-D path components",
+                        ..
+                    })
+                ));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn i2b_d_one_large_scc_meters_members_references_and_comparison() {
+        std::thread::Builder::new()
+            .name("i2b-d-large-single-scc".into())
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let (module, ordinals) = cyclic_direct_fixture(128);
+                let inputs = derive_inputs(&module, &ordinals);
+                let native =
+                    derive_native_for_test(&module, &inputs, I2bDTopologyLimits::default())
+                        .unwrap();
+                let [record] = native.core().scc_authority.records.as_ref() else {
+                    panic!("the controlled direct cycle must form exactly one SCC")
+                };
+                assert_eq!(record.members.len(), 128);
+                assert_eq!(record.internal_references.len(), 128);
+                assert!(record.external_references.is_empty());
+
+                let reconstruction = independently_validate_native_i2b_d(
+                    &module,
+                    &native,
+                    I2bDTopologyLimits::default(),
+                )
+                .unwrap();
+                assert!(matches!(
+                    independently_validate_native_i2b_d(
+                        &module,
+                        &native,
+                        I2bDTopologyLimits {
+                            reconstruction_work: reconstruction.work - 1,
+                            ..I2bDTopologyLimits::default()
+                        },
+                    ),
+                    Err(I2bDTopologyError::ResourceLimitExceeded {
+                        resource: "I2B-D reconstruction work",
+                        ..
+                    })
+                ));
+
+                let comparison =
+                    compare_native_i2b_d_with_v4(&module, &native, I2bDTopologyLimits::default())
+                        .unwrap();
+                assert!(matches!(
+                    compare_native_i2b_d_with_v4(
+                        &module,
+                        &native,
+                        I2bDTopologyLimits {
+                            v4_comparison_work: comparison.comparison_work - 1,
+                            ..I2bDTopologyLimits::default()
+                        },
+                    ),
+                    Err(I2bDTopologyError::ResourceLimitExceeded {
+                        resource: "I2B-D V4 comparison work",
+                        ..
+                    })
+                ));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]
@@ -7854,6 +9392,12 @@ mod tests {
         assert_eq!(
             overflow.records(1),
             Err(I2bDTopologyError::ResourceCounterOverflow("I2B-D records"))
+        );
+        assert_eq!(
+            checked_count_sum("synthetic checked count", [usize::MAX, 1]),
+            Err(I2bDTopologyError::ResourceCounterOverflow(
+                "synthetic checked count"
+            ))
         );
     }
 

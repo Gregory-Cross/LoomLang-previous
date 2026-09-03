@@ -520,6 +520,17 @@ impl CallableTopology {
     }
 
     #[cfg(test)]
+    pub(crate) fn force_all_sccs_closed_for_test(&mut self) -> bool {
+        if self.recursion_sccs.is_empty() {
+            return false;
+        }
+        for (_, scc) in self.recursion_sccs.iter_mut() {
+            scc.completeness = CallTopologyCompleteness::Closed;
+        }
+        true
+    }
+
+    #[cfg(test)]
     pub(crate) fn flip_first_scc_completeness_for_test(&mut self) -> bool {
         let Some((_, scc)) = self.recursion_sccs.iter_mut().next() else {
             return false;
