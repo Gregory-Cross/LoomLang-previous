@@ -1,6 +1,6 @@
-# UL-CM-I2B-D-R1 Private Prospective Topology Implementation Review Input
+# UL-CM-I2B-D-R2 Private Prospective Topology Implementation Review Input
 
-Status: bounded R1 repair complete; adversarial source review requested. This
+Status: bounded R2 conformance repair complete; adversarial source review requested. This
 record does not freeze the implementation and does not authorize production V5
 publication.
 
@@ -13,6 +13,8 @@ publication.
 | Initial private I2B-D implementation | `c21443d3978af67956ebfc7b1d07ba03cc0c6729` |
 | R1 entry / adversarial disposition | `fce1ed74b9eb6487c6778feefe28ce0795e453c1` |
 | Bounded R1 implementation | `77ec5e36f7f16a791971d0e1d36ab918b93e345b` (parent `fce1ed74b9eb6487c6778feefe28ce0795e453c1`) |
+| R1 source-package binding | `538a937678cc78e276c570aa7f6d9dce39383a77` |
+| Bounded R2 source implementation | `a0efa20ac5b620d58c75df41c931215b0220c7ef` (parent `538a937678cc78e276c570aa7f6d9dce39383a77`) |
 
 Normative contract:
 
@@ -50,7 +52,7 @@ complete sealed A/B/C predecessor bundle
     -> behavior-only graph identity
     -> iterative typed SCC records with external entry ordinals
     -> deterministic condensation authority
-    -> one blocker-free common assembly core
+    -> one exact nineteen-family blocker-free common assembly core
     -> blockers derived from that sealed core
     -> complete native Eligible or Blocked identity
     -> independent semantic reconstruction report
@@ -84,12 +86,14 @@ profile, blockers, final eligible/blocked roots, the exact I1-to-D declaration
 bridge, the complete predecessor bundle, and V4 correspondence.
 
 The common core owns the complete cloned A/B/C predecessor authority through one
-sealed `PrivateCallableTopologyV5PredecessorBundle`. Its identity commits, in
-fixed typed slots, to shadow authority, traversal replay, ordinary replay,
-subject requirements, and candidate/protocol meets. The core then commits each
-D-native semantic family once in fixed section order. Readiness,
-reconstruction, and V4 comparison remain validation adjuncts outside semantic
-core bytes.
+sealed `PrivateCallableTopologyV5PredecessorBundle`. R2 does not use that
+bundle's composite identity as a substitute for the frozen semantic grammar.
+The core encodes the exact nineteen C4 families in their fixed typed order,
+including ordered pre-condensation SCC-record identities in family 17,
+condensation authority in family 18, and cross-relations in family 19. The
+retained final SCC authority is independently rederived and deliberately does
+not enter core bytes. Readiness, reconstruction, and V4 comparison remain
+validation adjuncts outside semantic core bytes.
 
 Important dependency directions are enforced in construction and replay:
 
@@ -176,9 +180,11 @@ authority.
 
 Internal, external, and open SCC references are distinct record types. External
 references include the exact target owner plus the V1 callable-entry ordinal
-`0`; substitution of that ordinal fails independent validation. Candidate-arm
-and open-origin provenance is physically absent from graph-native records and
-exists only in exact cross-relations.
+`0`; substitution of that ordinal fails independent validation. An open SCC
+reference contains only its source-member ordinal and exact open-dependency
+identity; it cannot redundantly encode occurrence, kind, or semantic protocol.
+Candidate-arm and open-origin provenance is physically absent from graph-native
+records and exists only in exact cross-relations.
 
 The 16,384-singleton acyclic-chain crucible passes on a 512 KiB thread. A late
 resource failure after SCC-record work also returns and drops on that stack.
@@ -189,10 +195,12 @@ Independent validation starts from the predecessor authority owned by the core.
 It validates the predecessor-root chain, rebuilds the exact implemented-V1
 registries from producer seeds, independently re-enumerates complete match
 censuses, reconstructs call-site actuals without accepting formals, rebuilds
-applications and total outcomes, checks graph/cross-relation bijection and typed
-SCC references, reconstructs graph/SCC/core identities, and derives the exact
-blocker sequence. A reverse-order constructor replay remains as a separate
-ordering check; it is not described as the sole independent validator.
+applications and total outcomes, checks a typed bidirectional graph/
+cross-relation index and typed SCC references, validates the exact nineteen core
+families, independently rederives the retained SCC identity, and derives the
+exact blocker multiset and V1 hard floor. A reverse-order constructor replay
+remains as a separate ordering check; it is not described as the sole
+independent validator.
 
 Every D-owned canonical identity is charged as a record. Twenty-four semantic
 work families separately meter definitions/protocols/declarations, registries,
@@ -211,12 +219,19 @@ coverage, exact-limit success, one-under rejection, and checked-overflow
 rejection. Reconstruction and V4 comparison both demonstrate nonzero measured
 work with exact/one-under gates.
 
-Native completion and V4 correspondence are separate functions. The native
+Native completion and V4 correspondence are separate functions. R2 threads
+checked meters through projection construction, nested candidate/path/SCC
+memberships, canonical projection encoding, indexed reconstruction lookups, and
+complete-byte comparison. All resource-count composition uses checked addition;
+no production resource counter saturates. Native
 Eligible or Blocked root exists before V4 is inspected. Terminal comparison
 constructs canonical V5 and mapped-V4 projections for the complete definition
 universe, exact call occurrences and targets/candidate sets/open protocols,
 Iterate sites, constructions, and SCC membership/completeness, then requires
-bidirectional equality of records and canonical bytes.
+bidirectional equality of records and canonical bytes. Ordinary and traversal
+closed candidates are both mapped through exact I2A owner relations, sorted by
+complete V5 owner bytes, duplicate-checked, and compared as sets rather than by
+V4 arena or sequence order.
 
 ## 7. Mandatory 52-group crucible map
 
@@ -235,7 +250,7 @@ independent replay then validates the composed result.
 | 7 | Usage-guarantee change preserves behavior graph | `i2b_c_successful_two_candidate_meet_uses_exact_algebra_and_disposition`; D composed reconstruction |
 | 8 | Open admission/declaration authority is not graph authority | `i2b_c_open_ordinary_and_traversal_uses_are_declaration_free`; `i2b_d_candidate_and_open_calls_remain_distinct_graph_authority` |
 | 9 | Target/path/callback/call-kind sensitivity | `i2b_d_direct_call_taxonomy_and_subject_authority_are_exact`; `i2b_d_stable_direct_identities_ignore_local_allocation_and_display_metadata`; candidate/open taxonomy test |
-| 10 | Eligible/blocked share behavior graph and SCC authority | `i2b_d_derivation_profile_is_semantic_but_eligibility_is_not_core_authority` |
+| 10 | Eligible/blocked roots are structurally downstream of shared behavior graph, SCC, and core authority | final-root constructor census plus `i2b_d_v1_has_one_valid_eligibility_profile_and_hard_floor_is_authoritative` |
 | 11 | Incompatible candidates remain graph edges | `i2b_c_candidate_no_common_is_independent_and_propagates_every_arm`; `i2b_d_candidate_and_open_calls_remain_distinct_graph_authority` |
 | 12 | Removing a blocked-core edge rejects | `i2b_d_independent_reconstruction_rejects_cross_relation_edge_and_scc_tamper` |
 | 13 | Blocker with foreign graph core rejects | `i2b_d_argument_kinds_duplicate_blockers_and_foreign_cores_reject` |
@@ -245,10 +260,10 @@ independent replay then validates the composed result.
 | 17 | Open use produces one typed dependency and open SCC | `i2b_d_candidate_and_open_calls_remain_distinct_graph_authority` |
 | 18 | Parallel edges survive while SCC adjacency deduplicates | `i2b_d_parallel_edges_and_iterate_nested_calls_survive_behavior_assembly` |
 | 19 | Iterate-nested calls enter graph and SCC | `i2b_d_parallel_edges_and_iterate_nested_calls_survive_behavior_assembly` |
-| 20 | Allocation/worklist/order perturbation stability | `i2b_d_stable_direct_identities_ignore_local_allocation_and_display_metadata`; `i2b_d_v4_is_consulted_only_after_native_authority_seals`; I2B-A/C ordering tests |
+| 20 | Allocation/worklist/order perturbation stability | `i2b_d_stable_direct_identities_ignore_local_allocation_and_display_metadata`; `i2b_d_v4_is_consulted_only_after_native_authority_seals`; `i2b_d_v4_ordinary_closed_candidates_are_stable_owner_sets`; I2B-A/C ordering tests |
 | 21 | Digest collision closes on complete bytes | `i2b_d_digest_collision_requires_complete_canonical_byte_equality`; `i2b_c_digest_collisions_compare_complete_canonical_bytes` |
-| 22 | Index/edge/SCC/readiness, predecessor-table, protocol-reference, and external-entry tampering reject | `i2b_d_independent_reconstruction_rejects_cross_relation_edge_and_scc_tamper`; `i2b_d_inseparable_predecessor_and_current_closure_reference_reject_tamper`; `i2b_d_graph_records_are_pure_and_external_entry_ordinals_are_exact` |
-| 23 | Exact/one-under/overflow/late resource behavior for every family | `i2b_d_resource_limits_accept_exact_and_reject_each_one_under`; `i2b_d_every_resource_family_has_bounded_coverage_and_checked_overflow`; `i2b_d_large_scc_chain_is_iterative_callee_first_and_late_failure_is_safe` |
+| 22 | Index/edge/SCC/readiness, predecessor-table, protocol-reference, and external-entry tampering reject | `i2b_d_independent_reconstruction_rejects_cross_relation_edge_and_scc_tamper`; `i2b_d_inseparable_predecessor_and_current_closure_reference_reject_tamper`; `i2b_d_graph_records_are_pure_and_external_entry_ordinals_are_exact`; `i2b_d_core_uses_exact_c4_families_and_excludes_final_scc_identity` |
+| 23 | Exact/one-under/overflow/late resource behavior for every family | `i2b_d_resource_limits_accept_exact_and_reject_each_one_under`; `i2b_d_every_resource_family_has_bounded_coverage_and_checked_overflow`; `i2b_d_v4_comparison_meter_covers_nested_candidate_members`; `i2b_d_indexed_cross_relations_and_deep_paths_are_bounded`; `i2b_d_one_large_scc_meters_members_references_and_comparison`; `i2b_d_large_scc_chain_is_iterative_callee_first_and_late_failure_is_safe` |
 | 24 | Native V5 seals before terminal exact V4 comparison, including 512 KiB late failure | `i2b_d_v4_is_consulted_only_after_native_authority_seals`; `i2b_d_v4_projection_is_exact_and_bidirectional_after_native_seal` |
 | 25 | V4/EffectAudit/cutoff remain unchanged | `i2b_d_private_firewall_and_v4_terminal_adapter_are_enforced`; materialized shadow non-authority comparison |
 | 26 | Exact direct-interface selection | `i2b_d_exact_direct_interface_selection_rejects_missing_duplicate_and_closure_targets` |
@@ -256,7 +271,7 @@ independent replay then validates the composed result.
 | 28 | Reused argument node gets call-scoped relations | `i2b_d_parallel_edges_and_iterate_nested_calls_survive_behavior_assembly` |
 | 29 | Open protocol content versus admission identity | I2B-C open-use identity tests; `i2b_d_candidate_and_open_calls_remain_distinct_graph_authority` |
 | 30 | Two-ready-SCC tie uses SCC-record bytes | `i2b_d_direct_dispositions_and_ready_scc_ties_are_exact` |
-| 31 | Derived-index tamper cannot change recomputed core | `i2b_d_independent_reconstruction_rejects_cross_relation_edge_and_scc_tamper` |
+| 31 | Derived-index tamper cannot change recomputed core | `i2b_d_independent_reconstruction_rejects_cross_relation_edge_and_scc_tamper`; `i2b_d_indexed_cross_relations_and_deep_paths_are_bounded` |
 | 32 | Unavailable/unsupported/malformed/post-UL taxonomy | `i2b_d_registry_census_is_total_and_ambiguity_fails_closed`; `i2b_d_direct_dispositions_and_ready_scc_ties_are_exact`; exact-interface rejection test |
 | 33 | Current-closure interface and invocation subject both retained | `i2b_d_direct_call_taxonomy_and_subject_authority_are_exact`; independent replay |
 | 34 | Multiple compatible recursive origins remain ordered | `i2b_b_multiple_origins_remain_separate_subject_requirements`; I2B-B reconstruction tamper test; D consumes the complete subject root |
@@ -265,7 +280,7 @@ independent replay then validates the composed result.
 | 37 | Captured closure cannot use bare definition protocol | `i2b_d_exact_direct_interface_selection_rejects_missing_duplicate_and_closure_targets` |
 | 38 | Exact, adapter-unavailable, and contradiction outcomes | registry census test; all-four-adapter test; direct taxonomy/application mismatch assertions |
 | 39 | Declaration and direct-rule producer domains cannot substitute; D declaration producer is bridged to the retained I1 declaration | `i2b_c_declaration_and_requirement_producer_domains_are_distinct`; D code-target reconstruction in `i2b_d_direct_call_taxonomy_and_subject_authority_are_exact` |
-| 40 | Eligibility-only identity change | `i2b_d_derivation_profile_is_semantic_but_eligibility_is_not_core_authority` |
+| 40 | Eligibility identity is outside core authority | structural core/final-root census; V1 exposes one accepted eligibility profile, so no two-profile production comparison is claimed |
 | 41 | Blockers cannot enter common-core cross-relations | `i2b_d_argument_kinds_duplicate_blockers_and_foreign_cores_reject`; distinct Rust sums make direct injection unrepresentable |
 | 42 | 16,384 SCCs on 512 KiB stack | `i2b_d_large_scc_chain_is_iterative_callee_first_and_late_failure_is_safe` |
 | 43 | Zero versus one direct-rule producer | `i2b_d_registry_census_is_total_and_ambiguity_fails_closed` |
@@ -273,15 +288,22 @@ independent replay then validates the composed result.
 | 45 | Stale positive outcome rejects | `i2b_d_registry_bound_outcomes_reconstruct_and_stale_profiles_reject` |
 | 46 | Ambiguous producer set errors | `i2b_d_registry_census_is_total_and_ambiguity_fails_closed` |
 | 47 | Empty versus populated adapter census | `i2b_d_all_four_adapter_requests_require_total_semantic_correspondence` |
-| 48 | Eligibility change preserves graph/SCC/core | `i2b_d_derivation_profile_is_semantic_but_eligibility_is_not_core_authority` |
-| 49 | Hard-floor weakening rejects | `i2b_d_call_free_profiles_and_eligibility_floor_are_authoritative` |
+| 48 | Eligibility fields are absent from graph/SCC/core bytes | `i2b_d_core_uses_exact_c4_families_and_excludes_final_scc_identity`; structural source census only because V1 exposes one valid profile |
+| 49 | Hard-floor weakening rejects | `i2b_d_v1_has_one_valid_eligibility_profile_and_hard_floor_is_authoritative` |
 | 50 | Registry-domain digest collision rejects unequal bytes | `i2b_d_digest_collision_requires_complete_canonical_byte_equality` |
 | 51 | Mixed derivation profiles reject | `i2b_d_registry_bound_outcomes_reconstruct_and_stale_profiles_reject` |
 | 52 | RuleUnavailable fact stays in core; blocker stays outside | `i2b_d_argument_kinds_duplicate_blockers_and_foreign_cores_reject` |
 
 The map is intentionally not a claim of 52 separate Rust test functions. The
-R1 implementation has 24 focused D tests and 60 focused A-through-D tests;
+R2 implementation has 29 focused D tests and 65 focused A-through-D tests;
 grouped tests assert related identity and reconstruction consequences together.
+
+The current V1 eligibility grammar has exactly one accepted profile. The test
+suite therefore proves the complete hard floor and rejects every weakened or
+version-substituted form. It does not claim an executable comparison between two
+accepted production eligibility profiles; the placement of eligibility outside
+graph/SCC/core bytes and inside both final roots is instead checked by the exact
+source/core-family census.
 
 ## 8. Validation record
 
@@ -295,28 +317,28 @@ CARGO_TARGET_DIR=C:\Users\gregg\Loom-target-compiler-msvc
 CARGO_BUILD_JOBS=2
 ```
 
-Focused gates at `77ec5e36f7f16a791971d0e1d36ab918b93e345b`:
+Focused gates for source commit `a0efa20ac5b620d58c75df41c931215b0220c7ef`:
 
 ```text
 cargo +stable-x86_64-pc-windows-msvc test --lib i2b_d_ -j 2 -- --test-threads=1
-    24 passed; 0 failed
+    29 passed; 0 failed
 
 cargo +stable-x86_64-pc-windows-msvc test --lib i2b_ -j 2 -- --test-threads=1
-    60 passed; 0 failed
+    65 passed; 0 failed
 
 cargo +stable-x86_64-pc-windows-msvc test --lib \
     'compiler::callable_materialization::' -j 2 -- --list
-    131 callable-materialization/private-shadow tests enumerated
+    136 callable-materialization/private-shadow tests enumerated
 ```
 
-Complete gates at `77ec5e36f7f16a791971d0e1d36ab918b93e345b`:
+Complete gates for source commit `a0efa20ac5b620d58c75df41c931215b0220c7ef`:
 
 ```text
 cargo +stable-x86_64-pc-windows-msvc test --all-targets -j 2 -- --test-threads=1
-    1294 library passed; 1 binary passed; 2 negative-ABI passed
+    1299 library passed; 1 binary passed; 2 negative-ABI passed
 
 cargo +stable-x86_64-pc-windows-msvc test --all-features -j 2 -- --test-threads=1
-    1692 library passed; 1 ignored manual benchmark
+    1697 library passed; 1 ignored manual benchmark
     1 binary passed; 2 negative-ABI passed; 11 doc tests passed
 
 cargo +stable-x86_64-pc-windows-msvc check --all-features -j 2
@@ -352,7 +374,7 @@ implement generic source syntax or generic monomorphization
 Requested adversarial review disposition:
 
 ```text
-UL-CM-I2B-D private implementation: REVIEW
+UL-CM-I2B-D-R2 private implementation: REVIEW
 CallableTopology V5 publication:    NOT AUTHORIZED
 EffectAudit V5 migration:           NOT AUTHORIZED
 UsageLinearity:                      NOT IMPLEMENTED
