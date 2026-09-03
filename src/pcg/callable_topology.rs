@@ -414,6 +414,55 @@ impl CallableTopology {
     }
 
     #[cfg(test)]
+    pub(crate) fn substitute_first_direct_target_for_test(&mut self, target: DefId) -> bool {
+        let Some(call) = self
+            .call_sites
+            .values_mut()
+            .find(|call| matches!(call.edge, CallableEdge::Direct(_)))
+        else {
+            return false;
+        };
+        call.edge = CallableEdge::Direct(target);
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn remove_all_call_sites_for_test(&mut self) -> bool {
+        if self.call_sites.is_empty() {
+            return false;
+        }
+        self.call_sites = PrimaryMap::new();
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn duplicate_first_call_site_for_test(&mut self) -> bool {
+        let Some(call) = self.call_sites.values().next().cloned() else {
+            return false;
+        };
+        self.call_sites.push(call);
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn remove_all_iterations_for_test(&mut self) -> bool {
+        if self.iterations.is_empty() {
+            return false;
+        }
+        self.iterations = PrimaryMap::new();
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn duplicate_first_iteration_for_test(&mut self) -> bool {
+        let Some(iteration) = self.iterations.values().next().cloned() else {
+            return false;
+        };
+        self.iterations.push(iteration);
+        true
+    }
+
+    #[cfg(test)]
     pub(crate) fn change_first_traversal_ordinal_for_test(&mut self) -> bool {
         let Some(invocation) = self.traversal_invocations.first_mut() else {
             return false;

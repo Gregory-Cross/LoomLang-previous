@@ -3,9 +3,10 @@
 Status: UL-CM-I1, UL-CM-I2A, UL-CM-I2B-A, UL-CM-I2B-B, and the corrected
 private UL-CM-I2B-C-R1 implementation are frozen. UL-CM-I2B-D's C4-corrected
 contract for private prospective V5 topology and SCC authority is frozen. The
-private I2B-D implementation is complete at `c21443d` and awaits adversarial
-implementation review. General UL-CM-I2 publication, UL-CM-I3, UsageLinearity,
-and every physical/backend phase remain unauthorized.
+initial private I2B-D implementation at `c21443d` received a bounded R1 repair;
+the repaired implementation awaits adversarial source review. General UL-CM-I2
+publication, UL-CM-I3, UsageLinearity, and every physical/backend phase remain
+unauthorized.
 
 Frozen authority:
 
@@ -278,18 +279,21 @@ See
 
 ### UL-CM-I2B-D — private prospective topology and SCC authority
 
-I2B-D now has a private implementation behind the existing shadow-validation
-firewall. Its C4-corrected contract and implementation cover the exhaustive
-current V5 call-site taxonomy, explicit direct-call argument authority,
-behavior-only graph/open-dependency identities, iterative SCC and condensation
+I2B-D now has a bounded-R1 private implementation behind the existing
+shadow-validation firewall. Its C4-corrected contract and implementation cover
+the exhaustive current V5 call-site taxonomy, independently derived explicit
+direct-call actual authority, exact actual/formal comparison, behavior-only
+graph/open-dependency identities, typed iterative SCC and condensation
 reconstruction, and one complete assembly core shared by eligible and blocked
 results. The implementation does not publish a topology or successor typestate.
 
 Current V1 direct calls bind the exact callee-owned generated-definition
-`TopologyBoundCallableProtocolRefV5`; they never generate an I2B-C closed-use
-declaration or select by local signature/content equality. Actual arguments use
-stable call-scoped semantic coordinates and are validated against callee formals
-as an exact match, a canonical adapter request, or Error. The edge/cardinality
+`TopologyBoundCallableProtocolRefV5`; an explicit D declaration-producer bridge
+relates that retained I1 declaration to the D code-target namespace. They never
+generate an I2B-C closed-use declaration or select by local signature/content
+equality. Actual arguments use stable call-scoped semantic coordinates derived
+without accepting the callee profile, and are then validated against formals as
+an exact match, a canonical adapter request, or Error. The edge/cardinality
 matrix is exhaustive.
 
 Direct authority separately retains the executing definition interface and the
@@ -306,14 +310,19 @@ and blockers remain separate relations. Requirement incompatibility therefore
 cannot erase a candidate edge or falsely prove recursion absent.
 
 Missing, foreign, malformed, or contradictory predecessor authority is an
-error. Complete but unsupported V1 rules produce canonical blockers. The
-successful prospective root, blocked assembly, graph, SCC authority,
+error. The common core owns one complete sealed A/B/C predecessor bundle and
+encodes its D-native families once in fixed typed order. Complete but
+unsupported V1 rules produce canonical blockers derived from that sealed core.
+The successful prospective root, blocked assembly, graph, SCC authority,
 condensation, semantic assembly core, readiness, and V4 correspondence use
 separate identity domains. Pre-condensation SCC records make the condensation
-tie key noncircular; semantic core identity excludes validation adjuncts and
-blockers. Both eligible and blocked roots bind the same exact eligibility-profile
-identity. Final SCC authority is a retained, independently checked derivation
-over graph, pre-condensation records, and condensation authority.
+tie key noncircular; typed external references carry entry ordinal zero;
+semantic core identity excludes validation adjuncts and blockers. Native
+eligibility seals before independent reconstruction and the terminal exact,
+bidirectional V4 projected-topology comparison. Both eligible and blocked roots
+bind the same exact eligibility-profile identity. Final SCC authority is a
+retained, independently checked derivation over graph, pre-condensation records,
+and condensation authority.
 
 Registry-dependent derivation and policy-dependent eligibility use distinct
 profiles. The rule/adapter registry and matching-semantics derivation profile
@@ -329,8 +338,8 @@ See
 implementation evidence is recorded in
 `docs/audits/USAGE_LINEARITY_CM_I2B_D_IMPLEMENTATION_REVIEW_INPUT.md`.
 
-Private I2B-D Rust is implemented for review after adversarial review froze its
-contract. Production remains V4 and stops at
+Private I2B-D Rust is repaired for renewed adversarial source review after the
+first implementation review found C4 deviations. Production remains V4 and stops at
 `UsageLinearityAuditUnavailable`; implementation completion does not authorize
 V5 publication or the I3 predecessor migration.
 
