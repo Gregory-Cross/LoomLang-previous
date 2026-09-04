@@ -8,7 +8,9 @@ initial private I2B-D implementation at `c21443d` received bounded R1 at
 binding at `4175d03`. The bounded R3 source at `153872c` and source-bound review
 record at `bfe465e` passed immutable package review with no R4 warranted. General UL-CM-I2
 publication, UL-CM-I3, UsageLinearity, and every physical/backend phase remain
-unauthorized.
+unauthorized. The documentation-only `UL-CM-I2-P / I3-CUTOVER` contract now
+specifies the proposed atomic V5 publication and EffectAudit predecessor
+migration and awaits adversarial review.
 
 Frozen authority:
 
@@ -386,6 +388,12 @@ the exact predecessor binding, compare controlled V4/V5 operational semantics,
 mint a fresh `EffectAuditedProgramIdentity`, and preserve the structured
 UsageLinearity cutoff. Do not change EffectAudit semantic rules. Stop for final
 review after I3 and do not begin UL-A.
+
+The proposed atomic production boundary, exact-source/behavior-witness split,
+private preparation sequence, and no-dual-path rule are specified in
+`docs/compiler/USAGE_LINEARITY_CM_I2_P_I3_ATOMIC_CUTOVER.md`. That contract is
+documentation-only and does not authorize Rust until adversarial review freezes
+it.
 
 ## 3. Mandatory V5-safe owner identity
 

@@ -1174,6 +1174,12 @@ on V4 until CallableMaterialization V5 publication and EffectAudit predecessor
 migration can land atomically. No checked-in production state may emit only V5
 while EffectAudit accepts only V4.
 
+The proposed successor contract is
+`docs/compiler/USAGE_LINEARITY_CM_I2_P_I3_ATOMIC_CUTOVER.md`. It distinguishes
+the complete V5 source witness from the behavior-only witness used for
+operational graph, SCC, and equation derivation. It remains under review and
+authorizes no production change.
+
 ## 15. Stop rule
 
 The private implementation is frozen. Further work begins with the separately
