@@ -1,8 +1,9 @@
 # UL-CM-I2-P / I3-CUTOVER: Atomic CallableTopology V5 and EffectAudit Migration
 
-Status: documentation-only contract proposed for adversarial review. No
-production V5 publication, EffectAudit migration, UsageLinearity, target, or
-backend implementation is authorized by this document.
+Status: C1-corrected documentation-only umbrella contract proposed for renewed
+adversarial review. No I2-P-A Rust, production V5 publication, EffectAudit
+migration, UsageLinearity, target, or backend implementation is authorized by
+this document.
 
 ## 1. Frozen entry authority
 
@@ -147,6 +148,17 @@ They do not enter the exact semantic source witness twice.
 The digest is only an index hint. Equality requires equal schema, stable
 identity, and complete canonical bytes.
 
+The exact witness is a commitment to the successful semantic source, not an
+outer artifact encoding. Its canonical bytes must not contain:
+
+```text
+the exact witness itself;
+the behavior witness;
+the source/behavior binding;
+the callable-materialized outer artifact identity;
+validation adjuncts or the terminal V4 report.
+```
+
 ### 5.2 Behavior witness
 
 Conceptually:
@@ -176,6 +188,12 @@ which behavior vertices form each SCC;
 which SCC dependencies and deterministic condensation order exist.
 ```
 
+Its vertex universe contains every callable owner in the successful V5 source,
+including an isolated definition with no incoming or outgoing call relation.
+The graph is not defined as an edge set alone. An empty program and one isolated
+identity definition therefore have different behavior bytes, graph authority,
+and SCC inventories.
+
 It includes the frozen seven-way call-kind distinction and exact stable
 owner/occurrence identities needed to avoid collapsing language semantics.
 Parallel occurrence relations remain distinct. Only adjacency may deduplicate
@@ -199,7 +217,16 @@ The behavior witness is derived from the successful V5 semantic authority, not
 from V4 and not from `MonoCatModule` graph discovery. Independent reconstruction
 must reproduce it from the exact V5 source and compare complete canonical bytes.
 
-## 6. Required witness relationships
+Every stable identity embedded in the behavior witness must itself have a
+transitively behavior-only canonical grammar. Owner, occurrence, target,
+protocol, graph, SCC, and condensation identities may not conceal origins,
+requirements, capture provenance, declaration/rule producers, eligibility, or
+evidence inside a nested full-source identity.
+
+The behavior witness must not contain the exact-source witness or the
+source/behavior binding.
+
+## 6. Required witness relationships and identity layers
 
 The successful published V5 artifact owns both witnesses and proves:
 
@@ -215,11 +242,40 @@ exact source witness
     -> one source/behavior binding record
 ```
 
+The complete acyclic dependency graph is:
+
+```text
+SuccessfulCallableTopologyV5SemanticAuthority
+    = frozen Eligible I2B-D semantic authority
+      excluding witnesses, binding, readiness, reconstruction, and V4 report
+
+ExactCallableTopologyV5SourceWitness
+    = witness(SuccessfulCallableTopologyV5SemanticAuthority)
+
+CallableBehaviorTopologyWitnessV5
+    = behavior_projection(SuccessfulCallableTopologyV5SemanticAuthority)
+
+CallableSourceBehaviorBindingV5
+    = bind(
+          ExactCallableTopologyV5SourceWitness,
+          CallableBehaviorTopologyWitnessV5
+      )
+
+CallableMaterializedMonoCatProgramV5
+    = owns the semantic authority, both witnesses, their binding,
+      and independently validated adjuncts
+```
+
+No arrow may point from the semantic source back to a witness, binding, outer
+artifact, readiness record, reconstruction record, or V4 report. Witness and
+binding construction occur only after the successful semantic source seals.
+
 The binding record must contain complete identities and canonical bytes for both
 sides or domain-separated identities whose validation compares the complete
 bytes. Digest equality alone never authorizes a binding.
 
-Changing only usage/provenance authority must:
+When two complete, valid, successful, `Eligible`, behavior-equivalent V5 sources
+differ only in usage/provenance authority, the change must:
 
 ```text
 change ExactCallableTopologyV5SourceWitness;
@@ -229,8 +285,40 @@ change the final V5-bound EffectAuditedProgramIdentity.
 ```
 
 Changing a runtime-call possibility, open semantic protocol, call kind, exact
-target, or occurrence identity must change both the behavior witness and every
-downstream operational identity that depends on it.
+target, or occurrence identity must change the aggregate behavior witness and
+aggregate operational authority. Every affected SCC, equation, control, and
+completed-component identity changes. Unaffected disconnected components may
+remain byte-stable.
+
+### 6.1 Source-bound envelopes versus behavior-derived records
+
+EffectAudit freezes two distinct identity layers:
+
+```text
+EffectAuditV5SourceBindingIdentity {
+    exact_source_witness,
+    source_behavior_binding,
+}
+
+EffectAuditOperationalBehaviorAuthorityV3 {
+    behavior_witness,
+    frozen_effect_audit_operational_schemas,
+    frozen_effect_audit_operational_profiles,
+}
+```
+
+Every EA stage artifact owns or inherits both layers inseparably. Its stage
+envelope may bind the exact source identity. Operational SCC records,
+condensation, recursive equation sets, control equations, endpoint facts, and
+completed operational behavior identities derive only from
+`EffectAuditOperationalBehaviorAuthorityV3` plus their existing semantic
+inputs.
+
+A stage envelope or final program identity may change under a valid
+usage/provenance-only source mutation. The behavior-derived semantic records
+must remain byte-identical. Exact-source binding may not become an indirect
+parent seed for those records merely because both identities are fields of one
+owning stage object.
 
 ## 7. Production V5 materialization authority
 
@@ -267,9 +355,35 @@ The cutover may retain the public typestate name
 but after cutover that name must mean V5 exclusively. It may not contain a V4/
 V5 enum or configuration-selected topology.
 
-## 8. Private implementation preparation
+The complete typed V5 semantic source is continuous ownership authority, not a
+temporary input discarded after witness construction:
 
-Before the production switch, implementation may proceed behind private types:
+```text
+CallableMaterializedMonoCatProgramV5
+    is consumed into EffectAudit
+
+every EffectAudit preparation/resolution/finalization stage
+    retains the same owning sealed typed V5 source
+
+EffectAuditedMonoCatProgramV5
+    owns that typed V5 source plus completed EffectAudit authority
+
+future UsageLinearityAudit
+    consumes the retained typed V5 source from EffectAudited
+```
+
+The exact source witness proves canonical identity but is not a substitute for
+typed semantic query authority. No later phase may reconstruct requirements
+from MonoCat, decode canonical identity bytes as an unofficial serialization,
+rerun CallableMaterialization, import V4, or attach caller-supplied semantic
+tables.
+
+## 8. Private implementation preparation after narrow contract review
+
+This umbrella contract does not authorize those types directly. After this
+umbrella freezes, a narrow `UL-CM-I2-P-A` contract must first freeze their exact
+canonical grammar, resource budgets, failure stages, and consuming surface.
+Only after that separate review may implementation begin behind private types:
 
 ```text
 PrivateCallableMaterializedV5Candidate
@@ -293,8 +407,10 @@ a broken production pipeline.
 
 ## 9. EffectAudit V5 predecessor adapter
 
-The adapter consumes or borrows only the sealed private V5 candidate through a
-pass-private capability. It must validate:
+The adapter consumes the sole owning sealed private V5 candidate through a
+pass-private capability. Validation may borrow fields internally, but the phase
+transition moves the authority forward and cannot leave two independently live
+authoritative owners. It must validate:
 
 ```text
 the exact source witness matches the complete successful V5 source;
@@ -307,16 +423,18 @@ all retained validation adjuncts independently reconstruct;
 no V4 record was used to construct either witness.
 ```
 
-It produces one versioned EffectAudit predecessor that retains the exact source
-witness and exposes only behavior authority to operational graph/SCC/equation
-construction.
+It produces one versioned EffectAudit predecessor that retains the complete
+typed V5 source, exact source witness, source/behavior binding, and validation
+adjuncts while exposing only behavior authority to operational graph/SCC/
+equation construction.
 
 No EffectAudit stage may inspect usage requirements, origins, captures,
 eligibility, blockers, or meet evidence to decide operational recursion,
 reachability, structural composition, or equation identity.
 
-EffectAudit finalization nevertheless retains the exact source witness so the
-final program identity names its complete predecessor artifact.
+EffectAudit finalization retains the complete typed V5 source and its exact
+witness so the final program identity names its complete predecessor artifact
+and future UsageLinearity receives typed pre-UL authority.
 
 ## 10. EA-1 through EA-4 reconstruction
 
@@ -324,7 +442,24 @@ The V4-bound EffectAudit authorities are historical current-production
 authorities. They remain valid for regression and must not be relabeled.
 
 The V5 migration creates versioned successors where source-binding bytes or
-types change.
+types change. It preserves one frozen EffectAudit semantic kernel:
+
+```text
+one EffectAudit semantic kernel
+    + private/test V4 regression adapter
+    + V5 production adapter after cutover
+```
+
+During private migration both adapters may feed the same internal semantic
+machinery. Do not copy the semantic rules into separate V4 and V5
+implementations. After cutover the V4 adapter is regression-only. A public or
+production-selectable generic predecessor interface is forbidden.
+
+Each V5 EA stage is an owning source-bound envelope. The envelope advances the
+same typed V5 source and `EffectAuditV5SourceBindingIdentity`; the semantic
+kernel derives its operational records only from
+`EffectAuditOperationalBehaviorAuthorityV3` and the stage's existing semantic
+inputs.
 
 ### EA-1 — local operational semantics
 
@@ -351,17 +486,20 @@ multiple kinds project to one historical V4 category.
 Create a versioned successor to EA-3B V2. V3 must retain:
 
 ```text
-ExactCallableTopologyV5SourceWitness
-CallableBehaviorTopologyWitnessV5
+complete sealed typed V5 callable source
+EffectAuditV5SourceBindingIdentity
+EffectAuditOperationalBehaviorAuthorityV3
 canonical operational SCC records
 definition/member indexes
 condensation dependencies
 deterministic sink-first resolution order
 ```
 
-The exact source witness proves predecessor identity. Only the behavior witness
-defines vertices, edges, SCC membership, and condensation. V3 must not accept a
-V4 `CallableTopologyFingerprint`, `ExactCallableTopologyWitness`, or V4 arena
+The source-binding identity proves predecessor identity. Only the operational
+behavior authority defines vertices, edges, SCC membership, and condensation.
+The V3 outer envelope may change with exact-source-only authority without
+reminting its behavior-derived SCC records. V3 must not accept a V4
+`CallableTopologyFingerprint`, `ExactCallableTopologyWitness`, or V4 arena
 identifier as authority.
 
 ### EA-3C — recursive equations
@@ -388,6 +526,20 @@ Reexecute source reconciliation, final disposition, completed behavior,
 evidence-manifest, definition-binding, readiness, and independent reconstruction
 gates. Publish a fresh V5-bound `EffectAuditedMonoCatProgram` only after every
 predecessor comparison succeeds.
+
+The published result owns the same sealed typed callable source that entered
+EffectAudit:
+
+```rust
+struct EffectAuditedMonoCatProgramV5 {
+    callable_source: SealedCallableMaterializedV5Authority,
+    effect_audit: CompletedEffectAuditAuthorityV5,
+    identity: EffectAuditedProgramIdentityV5,
+}
+```
+
+This is a conceptual ownership shape, not the final I2-P-A canonical record.
+There is no witness-only or detached-table handoff to future UsageLinearity.
 
 ## 11. EffectAudited identity versioning
 
@@ -420,7 +572,10 @@ LIR or backend artifacts.
 
 Operational SCC, equation, and completed-behavior identities depend on the
 behavior witness and their existing semantic inputs. They must not change when
-only excluded V5 usage/provenance fields change.
+only excluded V5 usage/provenance fields change between two complete valid
+`Eligible` sources. Aggregate behavior mutation changes aggregate operational
+authority and every affected component; disconnected unaffected component
+identities may remain byte-stable.
 
 ## 12. V4/V5 operational equivalence gate
 
@@ -444,6 +599,52 @@ OptionTraversalCallback and VectorTraversalCallback
     -> corresponding V4 traversal occurrence
 ```
 
+The two versioned results are compared through one migration-only semantic
+normal form:
+
+```text
+EffectAuditOperationalEquivalenceProjectionV1 {
+    canonical definition correspondence;
+    normalized call-occurrence and target relations;
+    normalized operational SCC membership and dependencies;
+    ordered effect expressions;
+    ordered recoverable-failure expressions;
+    resource expressions;
+    totality;
+    projection completeness;
+    normalized recursive callable equations;
+    normalized control equations;
+    may-failure known cases and unknown marker;
+    endpoint facts and applicability dispositions;
+    final semantic disposition per definition and use;
+}
+```
+
+The projection excludes:
+
+```text
+V4 and V5 source-witness identities;
+EA source-envelope identities;
+V4/V5 schema-version wrappers;
+evidence-manifest and final program identities;
+arena-local and numeric equation IDs;
+resource counters and budgets;
+the equivalence report itself.
+```
+
+Version-specific coordinates translate through an exact bidirectional
+comparison relation:
+
+```text
+V4 canonical definition/member/use coordinate
+    <-> exact V5 owner/member/occurrence coordinate
+```
+
+Recursive and control references normalize to semantic component/member
+coordinates, structural occurrence path, equation role, and dependency role.
+They are not compared through numeric equation IDs or version-bound equation-
+set identities.
+
 The comparison must be bidirectional and cover:
 
 ```text
@@ -464,6 +665,18 @@ V4 allocation/ordinal order is never V5 authority.
 The equivalence report is a migration gate and regression artifact only. It is
 not an input to any V5 or EffectAudit semantic identity and cannot repair either
 side.
+
+Success proves:
+
+```text
+V4 operational projection canonical bytes
+    ==
+V5 operational projection canonical bytes
+```
+
+It never claims equality of the intentionally version-distinct V4 and V5
+EffectAudit identities. A reminted report leaves both source artifacts and both
+operational projections unchanged.
 
 ## 13. Atomic production cutover
 
@@ -500,8 +713,11 @@ EffectAudit accepting both predecessors through an enum or generic bypass;
 V5 behavior reconstructed from MonoCat while full V5 is merely retained;
 EA-3B V2 relabeled as V3 without a new witness grammar;
 V4 bytes entering a V5 or V5-bound EffectAudit identity;
-usage/provenance-only changes reminting operational SCC/equation identity;
-behavior changes preserving operational SCC/equation identity;
+eligible behavior-equivalent usage/provenance-only changes reminting operational
+    SCC/equation/component identity;
+any behavior mutation preserving aggregate operational authority;
+an affected SCC/equation/component identity surviving its behavior dependency
+    change, except for equal complete semantic content;
 EffectAudited publication before exact source and behavior binding validation;
 physical phases reachable before UsageLinearity exists.
 ```
@@ -581,74 +797,120 @@ Implementation review must include at least:
 
 1. An empty program publishes one exact V5 witness, one empty behavior witness,
    and reaches a V5-bound empty `EffectAuditedCompilation`.
-2. Every frozen V5 call kind enters the behavior witness distinctly.
-3. Parallel occurrences remain distinct while SCC adjacency deduplicates.
-4. Open dependencies retain exact semantic protocol identity and create no fake
+2. One isolated callable definition with no call edge produces one behavior
+   vertex and one singleton SCC and cannot equal the empty-program witness.
+3. Every frozen V5 call kind enters the behavior witness distinctly.
+4. Parallel occurrences remain distinct while SCC adjacency deduplicates.
+5. Open dependencies retain exact semantic protocol identity and create no fake
    target.
-5. Calls below Iterate enter behavior graph and SCC authority.
-6. Changing only candidate origin changes exact source and final program identity
-   while preserving behavior, SCC, and equation bytes.
-7. Changing only a usage guarantee has the same separation.
-8. Changing only capture provenance has the same separation when runtime call
-   behavior is unchanged.
-9. Changing a call target changes exact source, behavior, SCC/equation authority
+6. Calls below Iterate enter behavior graph and SCC authority.
+7. Two complete valid `Eligible` sources differing only in candidate origin have
+   different exact source/final identities and equal behavior, SCC, and equation
+   bytes.
+8. Two complete valid `Eligible` sources differing only in a behavior-equivalent
+   usage guarantee have the same separation.
+9. Two complete valid `Eligible` sources differing only in capture provenance
+   have the same separation when runtime call behavior is unchanged.
+10. Changing a call target changes exact source, behavior, SCC/equation authority
    where applicable, and final program identity.
-10. Changing an open semantic protocol changes both witnesses and downstream
+11. Changing an open semantic protocol changes both witnesses and downstream
     operational authority.
-11. Tampered full-source bytes reject even when the digest matches.
-12. Tampered behavior bytes reject even when the digest matches.
-13. Pairing exact source from one artifact with behavior from another rejects.
-14. Missing, extra, duplicated, or noncanonically ordered behavior relations
+12. Tampered full-source bytes reject even when the digest matches.
+13. Tampered behavior bytes reject even when the digest matches.
+14. Pairing exact source from one artifact with behavior from another rejects.
+15. Missing, extra, duplicated, or noncanonically ordered behavior relations
     reject independently.
-15. Inserting usage, origin, capture, eligibility, or evidence bytes into the
+16. Inserting usage, origin, capture, eligibility, or evidence bytes into the
     behavior witness rejects its canonical grammar.
-16. EA-3B V3 rejects V4 witness bytes, V4 fingerprints, and local V4 IDs.
-17. EA-3B V2 remains byte-stable for regression fixtures and cannot enter the V5
+17. Every identity nested in the behavior witness independently proves
+    behavior-pure transitive content.
+18. EA-3B V3 rejects V4 witness bytes, V4 fingerprints, and local V4 IDs.
+19. EA-3B V2 remains byte-stable for regression fixtures and cannot enter the V5
     production path.
-18. V5 operational SCCs are reconstructed only from the behavior witness.
-19. A usage-only mutation cannot change operational SCC or equation identity.
-20. A behavior mutation cannot preserve those identities.
-21. Fresh EA-1 through EA-4 reconstruction matches frozen semantics on all
+20. V5 operational SCCs are reconstructed only from the behavior witness.
+21. A valid `Eligible` usage-only mutation cannot change operational SCC,
+    equation, control, endpoint, or completed-component identity.
+22. A behavior mutation changes aggregate operational authority and every
+    affected component while preserving disconnected unaffected components.
+23. Fresh EA-1 through EA-4 reconstruction matches frozen semantics on all
     controlled V4/V5-equivalent fixtures.
-22. The V4/V5 comparison covers definitions, occurrences, targets, candidates,
+24. The V4/V5 comparison covers definitions, occurrences, targets, candidates,
     opens, Iterate, graph, SCCs, completed summaries, and dispositions in both
     directions.
-23. Opposite V4/V5 arena and candidate ordering still compares equal.
-24. V4/V5 disagreement blocks the migration gate but cannot change either
+25. Equal operational content under different local IDs and opposite candidate/
+    SCC allocation order produces equal equivalence-projection bytes.
+26. V4/V5 disagreement blocks the migration gate but cannot change either
     artifact.
-25. The V4/V5 report is absent from every semantic identity encoding.
-26. The final V5-bound program identity differs by domain/version from the
+27. Independently change one failure case, totality value, control equation, and
+    endpoint disposition; each must change the normalized projection.
+28. A source/provenance-only V5 change preserves the operational projection.
+29. Reminting the equivalence report leaves both source artifacts and projection
+    bytes unchanged.
+30. The V4/V5 report is absent from every semantic identity encoding.
+31. The final V5-bound program identity differs by domain/version from the
     historical V4-bound identity even for equivalent behavior.
-27. The final identity binds the exact full V5 source witness.
-28. Every migrated stage rejects a predecessor from the wrong source artifact.
-29. Every failure-injection point publishes no partial successor.
-30. A blocked V5 outcome cannot enter EffectAudit and cannot fall back to V4.
-31. Production source contains exactly one callable-materialization-to-
+32. The final identity binds the exact full V5 source witness and retains the
+    same typed source authority for future UsageLinearity.
+33. Every migrated stage rejects a predecessor from the wrong source artifact.
+34. Every failure-injection point publishes no partial successor.
+35. A blocked V5 outcome cannot enter EffectAudit and cannot fall back to V4.
+36. Production source contains exactly one callable-materialization-to-
     EffectAudit path after cutover.
-32. Production source contains no V4/V5 mode switch or dual constructor.
-33. External code cannot construct, mutate, clone proof authority, deserialize,
+37. Production source contains no V4/V5 mode switch or dual constructor.
+38. External code cannot construct, mutate, clone proof authority, deserialize,
     or open the V5/EA typestates.
-34. `CompilerPipeline::audit_effects` reaches the new
+39. `CompilerPipeline::audit_effects` reaches the new
     `EffectAuditedCompilation` through the exact phase chain.
-35. `lower_to_lir` still stops with the structured
+40. `lower_to_lir` still stops with the structured
     `UsageLinearityAuditUnavailable` carrying that exact result.
-36. Optimizer, target, representation, ownership, LIR, runtime, JIT, and AOT
+41. Optimizer, target, representation, ownership, LIR, runtime, JIT, and AOT
     remain unreachable from production.
-37. All witness/reconstruction/equivalence budgets accept exact measured limits,
+42. All witness/reconstruction/equivalence budgets accept exact measured limits,
     reject one below, and reject checked overflow.
-38. A 16,384-vertex acyclic chain and one large SCC succeed on a 512 KiB stack;
+43. A 16,384-vertex acyclic chain and one large SCC succeed on a 512 KiB stack;
     late failure and drop remain stack-safe.
-39. Local arena renumbering, allocation order, map iteration order, and query
+44. Local arena renumbering, allocation order, map iteration order, and query
     order preserve every stable identity and canonical byte string.
-40. Equal digests with unequal complete bytes fail closed at every new identity
+45. Equal digests with unequal complete bytes fail closed at every new identity
     boundary.
+46. Each EA stage owns the same typed V5 source while behavior-derived records
+    exclude the source-envelope identity from their canonical seeds.
+47. The V4 regression and V5 production adapters execute one shared semantic
+    kernel and cannot select different rule implementations.
 
-## 19. Development sequence
+## 19. Development sequence and next authorization
 
-Implementation after contract freeze must proceed in these bounded slices:
+Freezing this umbrella contract authorizes only one narrower documentation
+checkpoint:
 
 ```text
-I2-P-A
+UL-CM-I2-P-A CONTRACT
+Private production-shaped V5 artifact and witness pair
+```
+
+That contract must freeze before Rust:
+
+```text
+exact domain separators and schema versions;
+exact canonical field and section order;
+complete behavior owner/vertex universe;
+record tags for every call and relation kind;
+canonical ordering and duplicate rules;
+source-witness self-exclusion and acyclic dependencies;
+behavior-pure nested identity grammars;
+source/behavior binding grammar;
+validation-adjunct identities;
+exact numeric limits and aggregate accounting;
+failure-injection boundaries;
+bounded-stack lifecycle cases;
+private consuming transition surface.
+```
+
+Only after the narrow I2-P-A contract passes adversarial review may the larger
+implementation sequence proceed in these bounded slices:
+
+```text
+I2-P-A implementation
     private production-shaped V5 artifact and exact/behavior witnesses
 
 I3-A
@@ -705,6 +967,8 @@ UL-CM-I2B-D-R3:                       APPROVED / FROZEN
 Private prospective V5 authority:     COMPLETE
 
 UL-CM-I2-P / I3-CUTOVER contract:     REVIEW
+Next authorized work:                 I2-P-A CONTRACT ONLY
+I2-P-A Rust implementation:           NOT AUTHORIZED
 Production V5 implementation:         NOT AUTHORIZED
 EffectAudit V5 migration:             NOT AUTHORIZED
 UsageLinearity:                        NOT IMPLEMENTED

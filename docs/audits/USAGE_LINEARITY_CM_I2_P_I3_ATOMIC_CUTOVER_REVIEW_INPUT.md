@@ -1,7 +1,9 @@
 # UL-CM-I2-P / I3-CUTOVER Contract Review Input
 
-Status: documentation-only atomic cutover contract ready for adversarial review.
-No Rust implementation is authorized by this record.
+Status: C1-corrected documentation-only atomic cutover contract ready for
+renewed adversarial review. No Rust implementation is authorized by this
+record. A favorable review authorizes only the narrower `UL-CM-I2-P-A`
+contract checkpoint.
 
 ## 1. Review authority
 
@@ -124,20 +126,58 @@ fields are semantically important to the exact predecessor and future usage
 audit, but they must not redefine which calls can occur or how EffectAudit
 solves recursive operational equations.
 
+The dependency graph is explicitly acyclic:
+
+```text
+successful Eligible V5 semantic source
+    -> exact source witness ------------------+
+    -> behavior projection/witness -----------+-> source/behavior binding
+
+successful Eligible V5 semantic source
+    + both witnesses
+    + source/behavior binding
+    -> owning callable-materialized artifact
+```
+
+The behavior graph's owner universe is explicit and complete, including
+isolated callable definitions. Every nested owner, occurrence, target,
+protocol, graph, SCC, and condensation identity must be transitively
+behavior-pure; it cannot conceal full-source usage, origin, capture,
+eligibility, evidence, or producer provenance.
+
+EffectAudit then retains two distinct layers:
+
+```text
+EffectAuditV5SourceBindingIdentity
+    exact source witness + source/behavior binding
+
+EffectAuditOperationalBehaviorAuthorityV3
+    behavior witness + frozen operational schemas/profiles
+```
+
+Each owning EA stage carries both. Its outer stage identity may bind exact
+source authority, while SCC, equation, control, endpoint, and completed
+operational records derive only from the behavior authority.
+
 ## 5. Identity consequences to challenge
 
-The review should verify all four cases:
+The review should verify all four cases over complete, valid, successful
+`Eligible` sources:
 
 | Mutation | Exact V5 source | Behavior witness | Operational SCC/equations | Final EffectAudited identity |
 | --- | --- | --- | --- | --- |
 | Usage guarantee only | changes | unchanged | unchanged | changes |
 | Candidate-origin provenance only | changes | unchanged | unchanged | changes |
-| Exact target or call kind | changes | changes | changes when semantically affected | changes |
+| Exact target or call kind | changes | changes | aggregate changes; affected components change | changes |
 | Open semantic protocol | changes | changes | changes | changes |
 
 A fingerprint match never substitutes for complete canonical-byte equality.
 Validation adjuncts remain checked but do not enter either semantic identity as
 duplicate content.
+
+Behavior mutation does not require unrelated disconnected component identities
+to churn. It changes the aggregate behavior/operational authority and every
+affected component; a disconnected unaffected component may remain stable.
 
 ## 6. Atomicity decision
 
@@ -170,8 +210,26 @@ assuming only EA-3B changes. This is deliberate:
    useful;
 4. only versioned successors may claim V5 source authority.
 
-EA-3B V3 is the explicit seam. It owns the exact V5 source witness but derives
-SCC authority only from the behavior witness.
+EA-3B V3 is the explicit seam. Every EA stage and the final
+`EffectAuditedMonoCatProgramV5` retain the complete typed V5 source, not merely
+its witness or detached tables. The exact witness is an identity commitment,
+not a query API. Future UsageLinearity must receive the original typed source
+authority directly.
+
+The V5 adapter consumes the sole owning source artifact through a private
+capability; it does not offer a borrow-or-consume choice. Internal validation
+may borrow while the consuming phase transition remains unique. EA-3B V3
+derives SCC authority only from the behavior witness.
+
+The migration uses one frozen EffectAudit semantic kernel with two adapters:
+
+```text
+private/test V4 regression adapter
+V5 production adapter after cutover
+```
+
+The semantic rules may not be duplicated or selected through a public generic
+predecessor interface.
 
 ## 8. V4 comparison decision
 
@@ -189,6 +247,20 @@ repair a V5 mismatch;
 remain as production fallback after cutover.
 ```
 
+Comparison is through one version-neutral
+`EffectAuditOperationalEquivalenceProjectionV1`. Its canonical bytes contain
+normalized definition correspondence; call occurrences and target relations;
+operational SCC membership and dependencies; effects, failures, resources, and
+totality; recursive and control equations; may-failure facts; endpoint facts;
+and final semantic dispositions.
+
+It excludes source witnesses, EA stage envelopes, version wrappers, evidence
+manifests, final program identities, arena/numeric equation IDs, resource
+counters, and the report itself. The gate compares complete projection bytes,
+never final V4/V5 EffectAudit identities. Independent failure, totality,
+control, endpoint, source-only, and reminted-report perturbations must prove the
+boundary.
+
 The report is a required gate before the atomic switch and a regression artifact
 afterward.
 
@@ -203,7 +275,20 @@ graph/SCC/condensation work, encodings/comparisons, independent reconstruction,
 V4/V5 comparison, and aggregate work separately with checked arithmetic.
 Adversarial traversal and drop remain bounded on a 512 KiB thread stack.
 
-## 10. Proposed implementation checkpoints after contract approval
+## 10. Next authorized checkpoint and later implementation sequence
+
+Freezing this umbrella contract authorizes documentation work only:
+
+```text
+UL-CM-I2-P-A CONTRACT ONLY
+```
+
+That narrow contract must freeze exact tags, section/field order, owner vertex
+universe, identity grammar, numeric budgets, failure stages, bounded-stack
+lifecycle, and the private consuming transition surface before Rust begins.
+
+Only after that contract passes adversarial review may the implementation
+sequence begin:
 
 ```text
 I2-P-A  private production-shaped V5 artifact and witness pair
@@ -214,8 +299,8 @@ I3-D    complete V4/V5 operational-equivalence gate
 I3-E    atomic production cutover
 ```
 
-Only I3-E may change production. Every earlier checkpoint stops for source
-review and keeps the canonical V4 route intact.
+Only I3-E may change production. Every earlier implementation checkpoint stops
+for source review and keeps the canonical V4 route intact.
 
 ## 11. Requested adversarial focus
 
@@ -233,13 +318,21 @@ Reviewers should search specifically for:
 9. a dual-path or configuration-selected V4/V5 escape hatch;
 10. an identity that changes under local arena/order perturbation;
 11. unmetered reconstruction, sorting, encoding, comparison, or destruction;
-12. any route from this cutover to UsageLinearity or physical phases.
+12. any route from this cutover to UsageLinearity or physical phases;
+13. any behavior record whose identity transitively includes exact-source
+    authority;
+14. an edge-only behavior graph that drops isolated callable owners;
+15. an EffectAudit successor that discards the typed V5 source and retains only
+    a witness;
+16. comparison by versioned final IDs rather than the version-neutral semantic
+    projection;
+17. any wording that authorizes I2-P-A Rust before its narrow contract freezes.
 
 ## 12. Review disposition requested
 
 ```text
 GO
-    freeze the contract and authorize I2-P-A private implementation only
+    freeze the umbrella contract and authorize I2-P-A contract drafting only
 
 GO WITH BOUNDED CONTRACT CORRECTIONS
     amend documentation only; do not add Rust
@@ -254,6 +347,8 @@ Current disposition:
 ```text
 UL-CM-I2B-D-R3:                    APPROVED / FROZEN
 I2-P / I3-CUTOVER contract:        REVIEW
+Next authorized work:              I2-P-A CONTRACT ONLY
+I2-P-A Rust implementation:        NOT AUTHORIZED
 Production V5 implementation:      NOT AUTHORIZED
 EffectAudit migration:             NOT AUTHORIZED
 UsageLinearity:                     NOT IMPLEMENTED
