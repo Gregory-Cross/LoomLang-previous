@@ -2650,6 +2650,59 @@ pub(super) fn independently_reconstruct_candidate_protocol_meets(
     Ok(())
 }
 
+/// Reconstructs and validates the native candidate/protocol meet authority
+/// without consulting the terminal V4 correspondence oracle.
+///
+/// I2B-D owns the already-sealed A/B/C predecessor records and must validate
+/// their semantic contents before assembling prospective V5 authority.  V4 is
+/// compared only after the complete native D artifact has sealed, so this
+/// boundary deliberately uses the native meet derivation (`consult_v4 =
+/// false`) while retaining the same record, canonical, and outcome checks as
+/// the public predecessor validator above.
+pub(super) fn independently_reconstruct_native_candidate_protocol_meets(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    subjects: &PrivateSubjectRequirementDerivationV1,
+    stored: &PrivateCandidateProtocolMeetDerivationV1,
+) -> Result<(), I2bCandidateMeetError> {
+    let reconstructed = derive_with_order(
+        module,
+        shadow,
+        traversal,
+        ordinary,
+        subjects,
+        I2bCandidateMeetLimits::default(),
+        TraversalOrder::Reverse,
+        false,
+    )?;
+    if stored != &reconstructed {
+        return Err(I2bCandidateMeetError::ReconstructionMismatch);
+    }
+    let mut reconstruction_budget = I2bCandidateMeetBudget::new(I2bCandidateMeetLimits::default());
+    charge_reconstruction_work(stored, &mut reconstruction_budget)?;
+    if reconstruction_budget.counters.reconstruction_work != stored.readiness.reconstruction_work {
+        return Err(I2bCandidateMeetError::ReconstructionMismatch);
+    }
+    stored.root.validate()?;
+    if stored.subject_requirement_root != subjects.root {
+        return Err(I2bCandidateMeetError::ReconstructionMismatch);
+    }
+    let mut validation_budget = I2bCandidateMeetBudget::new(I2bCandidateMeetLimits::default());
+    for value in stored.ordinary.iter() {
+        value.site.identity.validate()?;
+        value.identity.validate()?;
+        validate_outcome(&value.outcome, subjects, &mut validation_budget)?;
+    }
+    for value in stored.traversal.iter() {
+        value.site.identity.validate()?;
+        value.identity.validate()?;
+        validate_outcome(&value.outcome, subjects, &mut validation_budget)?;
+    }
+    Ok(())
+}
+
 fn validate_outcome(
     outcome: &ProspectiveUseOutcomeV1,
     subjects: &PrivateSubjectRequirementDerivationV1,

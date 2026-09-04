@@ -163,6 +163,13 @@ impl Monomorphizer {
 
         let anchor = cat_graph.provenance[id].clone();
         let mono_id = mono_graph.add_node(MonoCatNode::CatIdentity, anchor);
+        if let Some(count) = cat_graph
+            .application_argument_counts
+            .get(id)
+            .and_then(|value| *value)
+        {
+            mono_graph.set_application_argument_count(mono_id, count);
+        }
         self.node_map.insert(id, mono_id);
         self.worklist.push_back(id);
         mono_id

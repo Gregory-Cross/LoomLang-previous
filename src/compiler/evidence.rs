@@ -552,6 +552,12 @@ impl EvidenceErasure {
                 }
             };
             module.graph.nodes[node] = replacement;
+            if matches!(module.graph.nodes[node], MonoCatNode::CatApplyStatic { .. }) {
+                // Static evidence erasure synthesizes one explicit argument:
+                // the current categorical input. Preserve that construction
+                // boundary rather than asking the selected callee later.
+                module.graph.set_application_argument_count(node, 1);
+            }
             module.static_operation_evidence[node] = Some(StaticOperationEvidenceSelection {
                 model: evidence.model,
                 evidence: evidence_id,

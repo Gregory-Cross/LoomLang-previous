@@ -2007,6 +2007,42 @@ pub(super) fn independently_reconstruct_origin_replay(
     Ok(())
 }
 
+/// Reconstructs traversal origin authority without running the terminal V4
+/// correspondence check.  Prospective V5 assembly uses this after A has
+/// sealed; the legacy ordering oracle is consulted only after the complete
+/// native D artifact exists.
+pub(super) fn independently_reconstruct_native_origin_replay(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    stored: &PrivateCandidateOriginReplayV1,
+) -> Result<(), I2bOriginError> {
+    let reconstructed = derive_native_origin_replay_with_order(
+        module,
+        shadow,
+        I2bOriginLimits::default(),
+        TraversalOrder::Reverse,
+    )?;
+    if stored.invocations != reconstructed.invocations
+        || stored.root != reconstructed.root
+        || canonical_replay_payload(&stored.invocations)?
+            != canonical_replay_payload(&reconstructed.invocations)?
+    {
+        return Err(I2bOriginError::ReconstructionMismatch);
+    }
+    stored.root.validate()?;
+    for invocation in &stored.invocations {
+        let semantic = shadow
+            .semantic
+            .protocols
+            .get(&invocation.local_protocol)
+            .ok_or(I2bOriginError::CandidateFlowProtocolMismatch)?;
+        if semantic.canonical_bytes() != invocation.semantic_protocol.canonical_bytes() {
+            return Err(I2bOriginError::CandidateFlowProtocolMismatch);
+        }
+    }
+    Ok(())
+}
+
 fn derive_native_ordinary_origin_replay_with_order(
     module: &MonoCatModule,
     shadow: &ShadowCallableUsageAuthorityV1,
@@ -2138,6 +2174,46 @@ pub(super) fn independently_reconstruct_ordinary_origin_replay(
     stored: &PrivateOrdinaryOriginReplayV1,
 ) -> Result<(), I2bOriginError> {
     let reconstructed = derive_ordinary_origin_replay_with_order(
+        module,
+        shadow,
+        I2bOriginLimits::default(),
+        TraversalOrder::Reverse,
+    )?;
+    if stored.invocations != reconstructed.invocations
+        || stored.root != reconstructed.root
+        || canonical_ordinary_replay_payload(&stored.invocations)?
+            != canonical_ordinary_replay_payload(&reconstructed.invocations)?
+    {
+        return Err(I2bOriginError::ReconstructionMismatch);
+    }
+    stored.root.validate()?;
+    for invocation in &stored.invocations {
+        let semantic = shadow
+            .semantic
+            .protocols
+            .get(&invocation.local_protocol)
+            .ok_or(I2bOriginError::OrdinaryCandidateFlowProtocolMismatch)?;
+        if semantic.canonical_bytes() != invocation.semantic_protocol.canonical_bytes() {
+            return Err(I2bOriginError::OrdinaryCandidateFlowProtocolMismatch);
+        }
+        invocation.identity.validate()?;
+        for declaration in invocation.candidate_origin_declarations.iter() {
+            declaration.validate()?;
+        }
+        invocation.semantic_protocol.validate()?;
+    }
+    Ok(())
+}
+
+/// Reconstructs ordinary origin authority without running the terminal V4
+/// correspondence check.  It otherwise performs the same canonical and
+/// semantic validation as the frozen ordinary predecessor validator.
+pub(super) fn independently_reconstruct_native_ordinary_origin_replay(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    stored: &PrivateOrdinaryOriginReplayV1,
+) -> Result<(), I2bOriginError> {
+    let reconstructed = derive_native_ordinary_origin_replay_with_order(
         module,
         shadow,
         I2bOriginLimits::default(),

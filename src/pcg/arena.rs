@@ -170,6 +170,14 @@ pub struct CatGraph {
     pub provenance: SecondaryMap<CatId, SourceAnchor>,
     pub names: SecondaryMap<CatId, String>,
     pub parameter_counts: SecondaryMap<CatId, u16>,
+    /// Source-level logical argument count retained at each application node.
+    ///
+    /// This is distinct from the physical/product shape of the categorical
+    /// argument value: zero arguments, one Unit argument, one product-valued
+    /// argument, and several arguments must remain distinguishable after
+    /// elaboration. `None` means that no source application boundary is
+    /// authoritative for the node.
+    pub(crate) application_argument_counts: SecondaryMap<CatId, Option<usize>>,
     /// Exact declaration root selected by BoundGraph resolution for a
     /// constant-shaped static callable reference. Literal constants have no
     /// entry. This prevents later phases from rediscovering declarations by
@@ -194,6 +202,7 @@ impl CatGraph {
             provenance: SecondaryMap::new(),
             names: SecondaryMap::new(),
             parameter_counts: SecondaryMap::new(),
+            application_argument_counts: SecondaryMap::new(),
             static_definition_roots: SecondaryMap::new(),
             capture_source_authorities: BTreeMap::new(),
             recursive_callable_sites: SecondaryMap::new(),
@@ -210,6 +219,7 @@ impl CatGraph {
             provenance: SecondaryMap::with_capacity(capacity),
             names: SecondaryMap::with_capacity(capacity),
             parameter_counts: SecondaryMap::with_capacity(capacity),
+            application_argument_counts: SecondaryMap::with_capacity(capacity),
             static_definition_roots: SecondaryMap::with_capacity(capacity),
             capture_source_authorities: BTreeMap::new(),
             recursive_callable_sites: SecondaryMap::with_capacity(capacity),
@@ -244,6 +254,10 @@ impl CatGraph {
 pub struct MonoCatGraph {
     pub nodes: PrimaryMap<MonoCatId, crate::pcg::mono_cat_node::MonoCatNode>,
     pub provenance: SecondaryMap<MonoCatId, SourceAnchor>,
+    /// Preserved source logical-argument boundary for application nodes.
+    /// Execution still uses the node payload; this side authority exists only
+    /// so semantic audits never reconstruct source grouping from a callee.
+    pub(crate) application_argument_counts: SecondaryMap<MonoCatId, Option<usize>>,
     pub roots: Vec<MonoCatId>,
 }
 
@@ -252,6 +266,7 @@ impl MonoCatGraph {
         Self {
             nodes: PrimaryMap::new(),
             provenance: SecondaryMap::new(),
+            application_argument_counts: SecondaryMap::new(),
             roots: Vec::new(),
         }
     }
@@ -260,6 +275,7 @@ impl MonoCatGraph {
         Self {
             nodes: PrimaryMap::with_capacity(capacity),
             provenance: SecondaryMap::with_capacity(capacity),
+            application_argument_counts: SecondaryMap::with_capacity(capacity),
             roots: Vec::with_capacity(capacity),
         }
     }
@@ -272,6 +288,10 @@ impl MonoCatGraph {
         let id = self.nodes.push(node);
         self.provenance[id] = anchor;
         id
+    }
+
+    pub(crate) fn set_application_argument_count(&mut self, id: MonoCatId, count: usize) {
+        self.application_argument_counts[id] = Some(count);
     }
 
     pub fn mark_as_root(&mut self, id: MonoCatId) {

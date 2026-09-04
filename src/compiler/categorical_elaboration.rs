@@ -929,16 +929,28 @@ impl<'a> ElabCtx<'a> {
                 let a = self.abstract_node_with_tail(args, env, None, recursive_context)?;
                 let is_primitive = matches!(self.bound_node(func)?, BoundNode::HIR(_));
 
+                // Preserve the source application boundary independently of
+                // the packed categorical argument value. The callee must not
+                // later be consulted to decide zero-vs-Unit or product
+                // grouping.
+                let logical_argument_count = match self.bound_node(args)? {
+                    BoundNode::Structure { body, .. } => body.len(),
+                    _ => 1,
+                };
+
                 let mut res = if is_primitive {
                     self.add_cat(CatNode::Compose { outer: f, inner: a }, anchor.clone())
                 } else {
-                    self.add_cat(
+                    let application = self.add_cat(
                         CatNode::Eval {
                             closure: f,
                             arguments: smallvec::smallvec![a],
                         },
                         anchor.clone(),
-                    )
+                    );
+                    self.out.application_argument_counts[application] =
+                        Some(logical_argument_count);
+                    application
                 };
 
                 if tail_context.is_some() {
