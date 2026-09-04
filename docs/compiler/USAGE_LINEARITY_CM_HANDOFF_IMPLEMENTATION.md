@@ -4,8 +4,9 @@ Status: UL-CM-I1, UL-CM-I2A, UL-CM-I2B-A, UL-CM-I2B-B, and the corrected
 private UL-CM-I2B-C-R1 implementation are frozen. UL-CM-I2B-D's C4-corrected
 contract for private prospective V5 topology and SCC authority is frozen. The
 initial private I2B-D implementation at `c21443d` received bounded R1 at
-`77ec5e36` and the exact C4/source-conformance R2 at `a0efa20`; R2 awaits
-adversarial source review. General UL-CM-I2
+`77ec5e36`, the exact C4/source-conformance R2 at `a0efa20`, and the R2 package
+binding at `4175d03`. The bounded R3 source at `153872c` awaits adversarial
+source review. General UL-CM-I2
 publication, UL-CM-I3, UsageLinearity, and every physical/backend phase remain
 unauthorized.
 
@@ -280,7 +281,7 @@ See
 
 ### UL-CM-I2B-D — private prospective topology and SCC authority
 
-I2B-D now has a bounded-R2 private implementation behind the existing
+I2B-D now has a bounded-R3 private implementation behind the existing
 shadow-validation firewall. Its C4-corrected contract and implementation cover
 the exhaustive current V5 call-site taxonomy, independently derived explicit
 direct-call actual authority, exact actual/formal comparison, behavior-only
@@ -292,10 +293,14 @@ Current V1 direct calls bind the exact callee-owned generated-definition
 `TopologyBoundCallableProtocolRefV5`; an explicit D declaration-producer bridge
 relates that retained I1 declaration to the D code-target namespace. They never
 generate an I2B-C closed-use declaration or select by local signature/content
-equality. Actual arguments use stable call-scoped semantic coordinates derived
-without accepting the callee profile, and are then validated against formals as
-an exact match, a canonical adapter request, or Error. The edge/cardinality
-matrix is exhaustive.
+equality. Categorical elaboration and monomorphization now preserve the source
+logical-application boundary. Actual arguments use a distinct D call-boundary
+identity derived solely from call-site and argument semantic authority, never
+from the target owner, kind, formal count, or domain. Zero arguments, one
+explicit `Unit`, one packed product, and multiple logical actuals therefore
+remain distinct before formals are consulted. Actuals are then validated
+against formals as an exact match, a canonical adapter request, or Error. The
+edge/cardinality matrix is exhaustive.
 
 Direct authority separately retains the executing definition interface and the
 invoked callable-value subject. Current-closure invocation therefore keeps all
@@ -310,7 +315,11 @@ language call form. Provenance, usage requirements, meet outcomes, admission,
 and blockers remain separate relations. Requirement incompatibility therefore
 cannot erase a candidate edge or falsely prove recursion absent.
 
-R2 restores the frozen nineteen-family core grammar exactly. Ordered
+R3 retains R2's frozen nineteen-family section grammar and completes its typed
+membership. Family 3 contains definition, construction, ordinary-use, and
+traversal-use declarations/references; family 4 contains their exact producer
+roles. All nineteen families are independently enumerated without calling the
+production family constructor. Ordered
 pre-condensation SCC-record identities and condensation authority enter the
 core separately; the retained final SCC identity is independently rederived and
 excluded from core bytes. Open SCC references retain only source-member and
@@ -326,7 +335,10 @@ The successful prospective root, blocked assembly, graph, SCC authority,
 condensation, semantic assembly core, readiness, and V4 correspondence use
 separate identity domains. Pre-condensation SCC records make the condensation
 tie key noncircular; typed external references carry entry ordinal zero;
-semantic core identity excludes validation adjuncts and blockers. Native
+semantic core identity excludes validation adjuncts and blockers. Complete
+derived indexes, a canonical readiness record, and a canonical reconstruction
+witness are retained as inseparable validation adjuncts outside the core and
+independently rebuilt. Native
 eligibility seals before independent reconstruction and the terminal exact,
 bidirectional V4 projected-topology comparison. Both eligible and blocked roots
 bind the same exact eligibility-profile identity. Final SCC authority is a
@@ -341,13 +353,16 @@ remains outside the core and binds both final roots. The V1 eligibility floor
 cannot reclassify incomplete authority as publishable. Adapter execution remains
 unavailable pending a separate adapted-application derivation contract.
 
-Independent R2 validators check typed bidirectional graph/cross-relation
-indexes, exact direct-outcome registry semantics, blocker completeness, the V1
-eligibility hard floor, the nineteen core families, and the retained SCC
-derivation. Reconstruction and V4 comparison now meter actual nested walks,
-lookups, projection encoding, and complete-byte comparisons with checked
-arithmetic. The V1 schema intentionally exposes one accepted eligibility
-profile; no two-valid-profile runtime crucible is claimed.
+Independent R3 validators first semantically reconstruct the complete owned
+A/B/C predecessor, then check typed bidirectional graph/cross-relation indexes,
+exact direct-outcome registry semantics, blocker completeness, the V1
+eligibility hard floor, all nineteen core families, retained adjuncts, and the
+retained SCC derivation. Transaction-local typed indexes replace repeated
+semantic scans; matching charges every producer examined, sorting is precharged
+by a checked deterministic bound, and reconstruction/V4 comparison meter
+actual nested walks, lookups, projection encoding, and complete-byte comparisons
+with checked arithmetic. The V1 schema intentionally exposes one accepted
+eligibility profile; no two-valid-profile runtime crucible is claimed.
 
 See
 `docs/compiler/USAGE_LINEARITY_CM_I2B_D_PROSPECTIVE_TOPOLOGY_V5.md` and
@@ -355,9 +370,10 @@ See
 implementation evidence is recorded in
 `docs/audits/USAGE_LINEARITY_CM_I2B_D_IMPLEMENTATION_REVIEW_INPUT.md`.
 
-Private I2B-D-R2 Rust at `a0efa20ac5b620d58c75df41c931215b0220c7ef`
-is repaired for renewed adversarial source review after the R1 review found
-remaining C4 conformance defects. Production remains V4 and stops at
+Private I2B-D-R3 Rust at `153872cfe63d703a75f664dc4e3ba2a022da4b6c` is
+ready for renewed adversarial source review after closing the four
+source-verified R2 blockers.
+Production remains V4 and stops at
 `UsageLinearityAuditUnavailable`; implementation completion does not authorize
 V5 publication or the I3 predecessor migration.
 
