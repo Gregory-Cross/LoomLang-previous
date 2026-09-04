@@ -1,8 +1,8 @@
 # UL-CM-I2B-D: Private Prospective CallableTopology V5 and SCC Authority
 
-Status: C4-corrected documentation contract approved and frozen after narrow
-adversarial review. Private I2B-D implementation is authorized; production
-remains on `CallableTopology` V4 and stops at
+Status: C4-corrected documentation contract and bounded R3 private
+implementation approved and frozen after immutable source-package review;
+production remains on `CallableTopology` V4 and stops at
 `UsageLinearityAuditUnavailable`.
 
 ## 1. Frozen entry authority
@@ -1169,19 +1169,21 @@ missing invocation-subject authority fails closed.
 
 ## 14. Future atomic cutover
 
-After I2B-D contract and private implementation review, production must remain
+After the frozen I2B-D contract and private implementation, production must remain
 on V4 until CallableMaterialization V5 publication and EffectAudit predecessor
 migration can land atomically. No checked-in production state may emit only V5
 while EffectAudit accepts only V4.
 
 ## 15. Stop rule
 
-This checkpoint changes documentation and conformance bookkeeping only. Stop
-for adversarial contract review before adding Rust.
+The private implementation is frozen. Further work begins with the separately
+reviewed documentation-only atomic cutover contract; do not add production V5
+or EffectAudit migration Rust before that contract freezes.
 
 ```text
 I2B-D-C4 corrected contract:         APPROVED / FROZEN
-I2B-D Rust implementation:           AUTHORIZED PRIVATE ONLY
+I2B-D-R3 private implementation:     APPROVED / FROZEN
+Further I2B-D repair:                NOT WARRANTED
 CallableTopology V5 publication:     NO
 EffectAudit migration:               NO
 UsageLinearity:                      NO

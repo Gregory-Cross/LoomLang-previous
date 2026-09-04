@@ -2,11 +2,11 @@
 
 Status: UL-CM-I1, UL-CM-I2A, UL-CM-I2B-A, UL-CM-I2B-B, and the corrected
 private UL-CM-I2B-C-R1 implementation are frozen. UL-CM-I2B-D's C4-corrected
-contract for private prospective V5 topology and SCC authority is frozen. The
+contract and R3 private prospective V5 topology/SCC implementation are frozen. The
 initial private I2B-D implementation at `c21443d` received bounded R1 at
 `77ec5e36`, the exact C4/source-conformance R2 at `a0efa20`, and the R2 package
-binding at `4175d03`. The bounded R3 source at `153872c` awaits adversarial
-source review. General UL-CM-I2
+binding at `4175d03`. The bounded R3 source at `153872c` and source-bound review
+record at `bfe465e` passed immutable package review with no R4 warranted. General UL-CM-I2
 publication, UL-CM-I3, UsageLinearity, and every physical/backend phase remain
 unauthorized.
 
@@ -371,8 +371,10 @@ implementation evidence is recorded in
 `docs/audits/USAGE_LINEARITY_CM_I2B_D_IMPLEMENTATION_REVIEW_INPUT.md`.
 
 Private I2B-D-R3 Rust at `153872cfe63d703a75f664dc4e3ba2a022da4b6c` is
-ready for renewed adversarial source review after closing the four
-source-verified R2 blockers.
+approved and frozen after immutable source-package review. The source-bound
+execution record is `bfe465e232438a3b1442d1e5f74585c23e3efa9c`; the final
+disposition is recorded in
+`docs/audits/USAGE_LINEARITY_CM_I2B_D_R3_FREEZE.md`.
 Production remains V4 and stops at
 `UsageLinearityAuditUnavailable`; implementation completion does not authorize
 V5 publication or the I3 predecessor migration.

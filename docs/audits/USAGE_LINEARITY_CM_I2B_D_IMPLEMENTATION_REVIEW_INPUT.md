@@ -1,8 +1,7 @@
 # UL-CM-I2B-D-R3 Private Prospective Topology Implementation Review Input
 
-Status: bounded R3 conformance repair complete; adversarial source review requested. This
-record does not freeze the implementation and does not authorize production V5
-publication.
+Status: bounded R3 conformance repair approved and frozen after immutable
+source-package review. This record does not authorize production V5 publication.
 
 ## 1. Authority and implementation lineage
 
@@ -17,7 +16,8 @@ publication.
 | Bounded R2 source implementation | `a0efa20ac5b620d58c75df41c931215b0220c7ef` (parent `538a937678cc78e276c570aa7f6d9dce39383a77`) |
 | R2 package/source binding | `4175d034315b0ae854fca2de8180e72e2ee10a6e` |
 | Bounded R3 source implementation | `153872cfe63d703a75f664dc4e3ba2a022da4b6c` (parent `4175d034315b0ae854fca2de8180e72e2ee10a6e`) |
-| R3 source-bound review record | this documentation commit |
+| R3 source-bound review record | `bfe465e232438a3b1442d1e5f74585c23e3efa9c` |
+| Final freeze record | `docs/audits/USAGE_LINEARITY_CM_I2B_D_R3_FREEZE.md` |
 
 Normative contract:
 
@@ -412,7 +412,7 @@ not presented as R3 execution evidence.
 Pre-existing compiler warnings remain unchanged and are outside this bounded
 checkpoint.
 
-## 9. Explicit nonclaims and review request
+## 9. Explicit nonclaims and freeze disposition
 
 This checkpoint does not:
 
@@ -426,12 +426,14 @@ implement adapter execution
 implement generic source syntax or generic monomorphization
 ```
 
-Requested adversarial review disposition:
+The immutable source-package review found no surviving source contradiction and
+no reason for R4. The approved disposition is:
 
 ```text
-UL-CM-I2B-D-R3 private implementation: REVIEW
-CallableTopology V5 publication:    NOT AUTHORIZED
-EffectAudit V5 migration:           NOT AUTHORIZED
-UsageLinearity:                      NOT IMPLEMENTED
-Target/backend phases:              SEALED
+UL-CM-I2B-D-R3 private implementation: APPROVED / FROZEN
+Further I2B-D repair:                   NOT WARRANTED
+CallableTopology V5 publication:       NOT AUTHORIZED
+EffectAudit V5 migration:              NOT AUTHORIZED
+UsageLinearity:                         NOT IMPLEMENTED
+Target/backend phases:                 SEALED
 ```
