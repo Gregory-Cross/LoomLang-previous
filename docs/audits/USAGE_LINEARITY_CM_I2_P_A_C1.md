@@ -1,9 +1,9 @@
 # UL-CM-I2-P-A-C1 Contract Correction and Review Input
 
-Status: bounded documentation-only correction complete and ready for narrow
-adversarial review. No Rust implementation, production CallableTopology V5
-publication, EffectAudit migration, UsageLinearity, target, or backend work is
-authorized.
+Status: bounded documentation-only correction approved and frozen after two
+favorable adversarial reviews. Exactly one private I2-P-A implementation
+checkpoint is authorized; production V5 publication, I3-A, UsageLinearity,
+target, and backend work remain unauthorized.
 
 ## 1. Authority and lineage
 
@@ -252,8 +252,8 @@ STOP
 ```text
 UL-CM-I2-P / I3-CUTOVER umbrella:     APPROVED / FROZEN
 UL-CM-I2-P-A architecture:            APPROVED
-UL-CM-I2-P-A-C1 exact contract:       REVIEW
-UL-CM-I2-P-A Rust:                    NOT AUTHORIZED
+UL-CM-I2-P-A-C1 exact contract:       APPROVED / FROZEN
+UL-CM-I2-P-A Rust:                    AUTHORIZED PRIVATE ONLY
 I3-A:                                 NOT AUTHORIZED
 Production CallableTopology:          V4
 Production EffectAudit:               V4-bound

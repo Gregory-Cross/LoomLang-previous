@@ -1,9 +1,10 @@
 # UL-CM-I2-P-A: Private Production-Shaped CallableTopology V5 Authority
 
-Status: C1-corrected documentation-only implementation contract proposed for
-adversarial review. No Rust implementation, production CallableTopology V5
-publication, EffectAudit migration, UsageLinearity, target, or backend work is
-authorized by this document.
+Status: C1-corrected contract approved and frozen after two favorable
+adversarial reviews. Exactly one bounded private I2-P-A implementation
+checkpoint is authorized. Production CallableTopology V5 publication,
+EffectAudit migration, UsageLinearity, target, and backend work remain
+unauthorized.
 
 ## 1. Frozen entry authority
 
@@ -1068,8 +1069,8 @@ for adversarial contract review before adding Rust.
 
 ```text
 UL-CM-I2-P / I3-CUTOVER umbrella:     APPROVED / FROZEN
-UL-CM-I2-P-A contract:                C1 REVIEW
-UL-CM-I2-P-A Rust:                    NOT AUTHORIZED
+UL-CM-I2-P-A contract:                APPROVED / FROZEN
+UL-CM-I2-P-A Rust:                    AUTHORIZED PRIVATE ONLY
 Production CallableTopology:          V4
 Production EffectAudit:               V4-bound
 EffectAudit V5 migration:             NOT AUTHORIZED

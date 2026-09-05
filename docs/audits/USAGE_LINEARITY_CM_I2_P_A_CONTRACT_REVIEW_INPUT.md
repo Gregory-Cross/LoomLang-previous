@@ -315,8 +315,8 @@ Current disposition:
 
 ```text
 UL-CM-I2-P / I3-CUTOVER umbrella:     APPROVED / FROZEN
-UL-CM-I2-P-A contract:                C1 REVIEW
-UL-CM-I2-P-A Rust:                    NOT AUTHORIZED
+UL-CM-I2-P-A contract:                APPROVED / FROZEN AT C1
+UL-CM-I2-P-A Rust:                    AUTHORIZED PRIVATE ONLY
 Production CallableTopology:          V4
 Production EffectAudit:               V4-bound
 EffectAudit V5 migration:             NOT AUTHORIZED
