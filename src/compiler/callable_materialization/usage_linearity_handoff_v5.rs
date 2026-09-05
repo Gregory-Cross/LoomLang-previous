@@ -1787,6 +1787,13 @@ pub(super) fn validate_materialized_shadow_non_authority(
 }
 
 #[cfg(test)]
+pub(super) fn production_i2pa_roundtrip_for_test(
+    source: SemanticallyTypedMonoCatProgram,
+) -> Result<SemanticallyTypedMonoCatProgram, String> {
+    i2b_candidate_protocol_meet::production_i2pa_roundtrip_for_test(source)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
@@ -1876,7 +1883,7 @@ mod tests {
         (module, first, second)
     }
 
-    fn curry_fixture(recursive: bool, capture_count: usize) -> (MonoCatModule, DefId) {
+    pub(super) fn curry_fixture(recursive: bool, capture_count: usize) -> (MonoCatModule, DefId) {
         let mut graph = MonoCatGraph::new();
         let helper_root = if recursive {
             graph.add_node(MonoCatNode::CatCurrentClosure, SourceAnchor::Synthetic)

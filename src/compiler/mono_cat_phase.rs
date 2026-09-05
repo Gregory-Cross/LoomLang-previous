@@ -182,6 +182,16 @@ impl SemanticallyTypedMonoCatProgram {
     ) -> (MonoCatModule, StructureGraph) {
         (self.artifact.module, self.artifact.structures)
     }
+
+    pub(crate) fn restore_after_private_i2pa(
+        module: MonoCatModule,
+        structures: StructureGraph,
+        _certificate: crate::compiler::callable_materialization::PrivateI2paSourceReturnCertificate,
+    ) -> Self {
+        Self {
+            artifact: MonoCatArtifact::new(module, structures),
+        }
+    }
 }
 
 #[derive(Clone)]

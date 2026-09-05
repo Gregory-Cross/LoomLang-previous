@@ -31,6 +31,13 @@ pub(super) fn validate_private_prospective_topology_non_authority(
     )
 }
 
+#[cfg(test)]
+pub(super) fn production_i2pa_roundtrip_for_test(
+    source: crate::compiler::mono_cat_phase::SemanticallyTypedMonoCatProgram,
+) -> Result<crate::compiler::mono_cat_phase::SemanticallyTypedMonoCatProgram, String> {
+    i2b_prospective_topology::production_i2pa_roundtrip_for_test(source)
+}
+
 const MAX_USE_SITES: usize = 262_144;
 const MAX_DECLARATION_PRODUCERS: usize = 262_144;
 const MAX_CLOSED_DECLARATIONS: usize = 262_144;

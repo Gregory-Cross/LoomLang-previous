@@ -30,6 +30,13 @@ pub(crate) fn validate_private_v5_usage_authority_shadow(
     usage_linearity_handoff_v5::validate_materialized_shadow_non_authority(program)
 }
 
+#[cfg(test)]
+pub(crate) fn production_i2pa_roundtrip_for_test(
+    source: SemanticallyTypedMonoCatProgram,
+) -> Result<SemanticallyTypedMonoCatProgram, String> {
+    usage_linearity_handoff_v5::production_i2pa_roundtrip_for_test(source)
+}
+
 pub struct CallableMaterialization;
 
 const MAX_STRUCTURAL_OCCURRENCES: usize = 65_536;
@@ -225,6 +232,20 @@ pub(crate) struct CallableMaterializationCertificate {
 }
 
 impl CallableMaterializationCertificate {
+    fn new() -> Self {
+        Self { _private: () }
+    }
+}
+
+/// Capability for returning a semantically typed artifact from the private
+/// I2-P-A validation transaction.  Only descendants of callable
+/// materialization can mint it; the semantic typestate cannot otherwise be
+/// repackaged after it has been consumed.
+pub(crate) struct PrivateI2paSourceReturnCertificate {
+    _private: (),
+}
+
+impl PrivateI2paSourceReturnCertificate {
     fn new() -> Self {
         Self { _private: () }
     }

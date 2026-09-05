@@ -214,6 +214,12 @@ impl EffectAuditPipeline {
                 error,
             )
         })?;
+        Self::finish_typed(typed)
+    }
+
+    fn finish_typed(
+        typed: crate::compiler::mono_cat_phase::SemanticallyTypedMonoCatProgram,
+    ) -> Result<EffectAuditedCompilation, EffectAuditPipelineError> {
         let materialized =
             crate::compiler::callable_materialization::CallableMaterialization::run(typed)
                 .map_err(|error| {
@@ -879,6 +885,18 @@ mod tests {
                 .link_unclassified(self.source.to_str().unwrap())
                 .unwrap()
         }
+
+        fn program_with_source_authority(&self) -> MonomorphizedMonoCatProgram {
+            let context = crate::pcg::source_identity::SourceCompilationIdentityContextV1::new(
+                vec!["LoomRegression".into()],
+                vec!["Main".into()],
+                Vec::new(),
+            )
+            .unwrap();
+            crate::compiler::linker::Linker::new()
+                .link_unclassified_with_source_identity(self.source.to_str().unwrap(), context)
+                .unwrap()
+        }
     }
 
     impl Drop for SourceFixture {
@@ -1445,6 +1463,45 @@ mod tests {
             baseline.evidence_manifest_bytes(),
             cutoff_audit.evidence_manifest_bytes()
         );
+    }
+
+    #[test]
+    fn private_i2pa_validation_preserves_production_v4_and_effect_audit_authority() {
+        let fixture = SourceFixture::identity();
+        let baseline = EffectAuditPipeline::run(fixture.program_with_source_authority()).unwrap();
+
+        let erased =
+            EvidenceErasedMonoCatProgram::validate(fixture.program_with_source_authority())
+                .unwrap();
+        let typed = crate::compiler::semantic_signature::derive(erased).unwrap();
+        assert!(typed.module().has_source_declaration_authority());
+        assert!(typed.module().callable_topology.is_none());
+        let typed =
+            crate::compiler::callable_materialization::production_i2pa_roundtrip_for_test(typed)
+                .unwrap();
+        assert!(typed.module().has_source_declaration_authority());
+        assert!(typed.module().callable_topology.is_none());
+        let after = EffectAuditPipeline::finish_typed(typed).unwrap();
+
+        assert_eq!(
+            baseline.program_identity_bytes(),
+            after.program_identity_bytes()
+        );
+        assert_eq!(
+            baseline.evidence_manifest_bytes(),
+            after.evidence_manifest_bytes()
+        );
+        assert_eq!(
+            baseline.completed_component_count(),
+            after.completed_component_count()
+        );
+        assert_eq!(
+            baseline.definition_binding_count(),
+            after.definition_binding_count()
+        );
+        assert_eq!(baseline.final_record_count(), after.final_record_count());
+        assert_eq!(baseline.readiness_counts(), after.readiness_counts());
+        assert_eq!(baseline.aggregate_work(), after.aggregate_work());
     }
 
     #[test]

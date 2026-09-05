@@ -1545,6 +1545,8 @@ struct PrivateProspectiveCallableTopologyV5Outcome {
     v4_correspondence: V4CorrespondenceReportV1,
 }
 
+mod i2p_private_candidate;
+
 impl PrivateProspectiveCallableTopologyV5Outcome {
     fn core(&self) -> &PrivateCallableTopologyV5AssemblyCore {
         self.native.core()
@@ -7667,6 +7669,13 @@ pub(super) fn validate_private_prospective_topology_non_authority(
 }
 
 #[cfg(test)]
+pub(super) fn production_i2pa_roundtrip_for_test(
+    source: crate::compiler::mono_cat_phase::SemanticallyTypedMonoCatProgram,
+) -> Result<crate::compiler::mono_cat_phase::SemanticallyTypedMonoCatProgram, String> {
+    i2p_private_candidate::production_roundtrip_for_test(source)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
@@ -7678,7 +7687,7 @@ mod tests {
     use smallvec::smallvec;
 
     #[derive(Clone, Copy)]
-    enum DirectFixtureKind {
+    pub(super) enum DirectFixtureKind {
         Static,
         TailOther,
         TailSelf,
@@ -7820,7 +7829,10 @@ mod tests {
         )
     }
 
-    fn direct_fixture(kind: DirectFixtureKind, noise: usize) -> (MonoCatModule, Vec<(DefId, u32)>) {
+    pub(super) fn direct_fixture(
+        kind: DirectFixtureKind,
+        noise: usize,
+    ) -> (MonoCatModule, Vec<(DefId, u32)>) {
         let mut graph = MonoCatGraph::new();
         for _ in 0..noise {
             graph.add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
@@ -7906,7 +7918,9 @@ mod tests {
         (module, ordinals)
     }
 
-    fn many_parallel_direct_fixture(call_count: usize) -> (MonoCatModule, Vec<(DefId, u32)>) {
+    pub(super) fn many_parallel_direct_fixture(
+        call_count: usize,
+    ) -> (MonoCatModule, Vec<(DefId, u32)>) {
         assert!(call_count > 0);
         let mut graph = MonoCatGraph::new();
         let callee_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
@@ -7974,7 +7988,7 @@ mod tests {
         (module, vec![(callee, 1), (caller, 2)])
     }
 
-    fn cyclic_direct_fixture(member_count: usize) -> (MonoCatModule, Vec<(DefId, u32)>) {
+    pub(super) fn cyclic_direct_fixture(member_count: usize) -> (MonoCatModule, Vec<(DefId, u32)>) {
         assert!(member_count > 1);
         let mut graph = MonoCatGraph::new();
         let mut arguments = Vec::with_capacity(member_count);
@@ -11045,5 +11059,171 @@ mod tests {
             before,
             module.callable_topology.as_ref().unwrap().canonical_bytes()
         );
+    }
+
+    #[test]
+    fn i2pa_private_candidate_separates_exact_and_behavior_authority() {
+        let (call_free, call_free_ordinals) = call_free_fixture();
+        let isolated = i2p_private_candidate::prepare_and_commit_fixture_for_test(
+            call_free,
+            &call_free_ordinals,
+        )
+        .unwrap();
+        assert_eq!(isolated.owners, 1);
+        assert_eq!(isolated.occurrences, 0);
+        assert_eq!(isolated.direct, 0);
+        assert_eq!(isolated.candidate, 0);
+        assert_eq!(isolated.open, 0);
+        assert_eq!(isolated.readiness_bytes, 132);
+        assert!(isolated.source_restored_without_v4);
+        assert_ne!(isolated.exact, isolated.behavior);
+        assert_ne!(isolated.binding, isolated.behavior);
+
+        let (direct, direct_ordinals) = direct_fixture(DirectFixtureKind::Static, 17);
+        let called =
+            i2p_private_candidate::prepare_and_commit_fixture_for_test(direct, &direct_ordinals)
+                .unwrap();
+        assert_eq!(called.owners, 2);
+        assert_eq!(called.occurrences, 1);
+        assert_eq!(called.direct, 1);
+        assert_ne!(isolated.behavior, called.behavior);
+
+        let (same_behavior, same_ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        let same = i2p_private_candidate::prepare_and_commit_fixture_for_test(
+            same_behavior,
+            &same_ordinals,
+        )
+        .unwrap();
+        assert_eq!(called.exact, same.exact);
+        assert_eq!(called.behavior, same.behavior);
+        assert_eq!(called.binding, same.binding);
+    }
+
+    #[test]
+    fn i2pa_source_only_capture_mutation_preserves_behavior_authority() {
+        let (one_capture, owner) = super::super::super::tests::curry_fixture(false, 1);
+        let one =
+            i2p_private_candidate::prepare_and_commit_fixture_for_test(one_capture, &[(owner, 1)])
+                .unwrap();
+        let (two_captures, owner) = super::super::super::tests::curry_fixture(false, 2);
+        let two =
+            i2p_private_candidate::prepare_and_commit_fixture_for_test(two_captures, &[(owner, 1)])
+                .unwrap();
+
+        assert_ne!(one.exact, two.exact);
+        assert_ne!(one.binding, two.binding);
+        assert_eq!(one.behavior, two.behavior);
+    }
+
+    #[test]
+    fn i2pa_empty_program_and_isolated_owner_have_distinct_behavior() {
+        let empty = MonoCatModule::new(MonoCatGraph::new());
+        let empty = i2p_private_candidate::prepare_and_commit_fixture_for_test(empty, &[]).unwrap();
+        assert_eq!(empty.owners, 0);
+        assert_eq!(empty.occurrences, 0);
+        assert_eq!(empty.scc_records, 0);
+
+        let (isolated, ordinals) = call_free_fixture();
+        let isolated =
+            i2p_private_candidate::prepare_and_commit_fixture_for_test(isolated, &ordinals)
+                .unwrap();
+        assert_eq!(isolated.owners, 1);
+        assert_eq!(isolated.scc_records, 1);
+        assert_ne!(empty.behavior, isolated.behavior);
+    }
+
+    #[test]
+    fn i2pa_seven_call_kinds_and_three_relation_domains_remain_distinct() {
+        let mut kinds = BTreeSet::new();
+        for kind in [
+            DirectFixtureKind::Static,
+            DirectFixtureKind::TailOther,
+            DirectFixtureKind::TailSelf,
+        ] {
+            let (module, ordinals) = direct_fixture(kind, 0);
+            let snapshot =
+                i2p_private_candidate::prepare_and_commit_fixture_for_test(module, &ordinals)
+                    .unwrap();
+            kinds.extend(snapshot.call_kind_tags);
+        }
+        let (module, ordinals) = current_closure_fixture();
+        let current =
+            i2p_private_candidate::prepare_and_commit_fixture_for_test(module, &ordinals).unwrap();
+        kinds.extend(current.call_kind_tags);
+
+        let (module, owner, [a, z]) =
+            super::super::super::tests::opposite_candidate_order_fixture();
+        let (candidate_kinds, candidate_domains) =
+            i2p_private_candidate::frozen_source_tags_for_test(
+                &module,
+                &[(a, 2), (z, 1), (owner, 3)],
+            )
+            .unwrap();
+        kinds.extend(candidate_kinds);
+        assert!(candidate_domains.contains(&2));
+
+        let (module, owner) = option_traversal_fixture();
+        let (option_kinds, _) =
+            i2p_private_candidate::frozen_source_tags_for_test(&module, &[(owner, 1)]).unwrap();
+        kinds.extend(option_kinds);
+
+        let (module, owner) = super::super::super::tests::occurrence_origin_fixture(0);
+        let (vector_kinds, _) =
+            i2p_private_candidate::frozen_source_tags_for_test(&module, &[(owner, 1)]).unwrap();
+        kinds.extend(vector_kinds);
+
+        let (direct, direct_ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        let direct =
+            i2p_private_candidate::prepare_and_commit_fixture_for_test(direct, &direct_ordinals)
+                .unwrap();
+        assert!(direct.relation_domain_tags.contains(&1));
+        let (open, owner) = super::super::super::tests::open_ordinary_indirect_origin_fixture();
+        let (open_kinds, open_domains) =
+            i2p_private_candidate::frozen_source_tags_for_test(&open, &[(owner, 1)]).unwrap();
+        kinds.extend(open_kinds);
+        assert!(open_domains.contains(&3));
+        assert_eq!(kinds, BTreeSet::from([1, 2, 3, 4, 5, 6, 7]));
+        i2p_private_candidate::blocked_fixture_returns_sum_eliminated_authority_for_test(
+            open,
+            &[(owner, 1)],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn i2pa_nested_iterate_and_opposite_allocation_order_are_canonical() {
+        let (module, ordinals) = iterate_direct_fixture();
+        let first =
+            i2p_private_candidate::prepare_and_commit_fixture_for_test(module.clone(), &ordinals)
+                .unwrap();
+        let second =
+            i2p_private_candidate::prepare_and_commit_fixture_for_test(module, &ordinals).unwrap();
+        assert_eq!(first, second);
+        assert_eq!(first.iterations, 1);
+        assert_eq!(first.direct, 1);
+    }
+
+    #[test]
+    fn i2pa_all_sixteen_failures_return_the_original_typed_source() {
+        let (module, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        i2p_private_candidate::every_failure_stage_returns_source_for_test(&module, &ordinals)
+            .unwrap();
+    }
+
+    #[test]
+    fn i2pa_exact_limits_accept_and_each_used_category_rejects_one_under() {
+        let (module, ordinals) = iterate_direct_fixture();
+        i2p_private_candidate::readiness_limits_for_test(module, &ordinals).unwrap();
+    }
+
+    #[test]
+    fn i2pa_private_ownership_and_commit_firewall_are_source_enforced() {
+        i2p_private_candidate::architecture_guard_for_test();
+    }
+
+    #[test]
+    fn i2pa_tamper_collision_and_checked_overflow_fail_closed() {
+        let (module, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        i2p_private_candidate::tamper_and_collision_rejection_for_test(module, &ordinals).unwrap();
     }
 }
