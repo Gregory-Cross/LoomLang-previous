@@ -1,9 +1,10 @@
 # UL-CM-I2-P-A Contract Review Input
 
-Status: documentation-only private production-shaped CallableTopology V5
-authority contract ready for adversarial review. No Rust implementation,
-production V5 publication, EffectAudit migration, UsageLinearity, target, or
-backend work is authorized by this record.
+Status: initial documentation-only review package. The first adversarial review
+returned `GO WITH BOUNDED CONTRACT CORRECTIONS`; the corrected C1 package is
+recorded in `docs/audits/USAGE_LINEARITY_CM_I2_P_A_C1.md`. No Rust
+implementation, production V5 publication, EffectAudit migration,
+UsageLinearity, target, or backend work is authorized by this record.
 
 ## 1. Review authority
 
@@ -314,7 +315,7 @@ Current disposition:
 
 ```text
 UL-CM-I2-P / I3-CUTOVER umbrella:     APPROVED / FROZEN
-UL-CM-I2-P-A contract:                REVIEW
+UL-CM-I2-P-A contract:                C1 REVIEW
 UL-CM-I2-P-A Rust:                    NOT AUTHORIZED
 Production CallableTopology:          V4
 Production EffectAudit:               V4-bound

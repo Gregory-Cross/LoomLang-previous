@@ -14,7 +14,11 @@ and EffectAudit predecessor migration and is approved and frozen by owner
 direction. It authorizes no Rust. The narrower documentation-only
 `UL-CM-I2-P-A` contract now defines the private production-shaped V5 candidate,
 its exact-source and behavior witnesses, transactional preparation, resource
-limits, and independent reconstruction for adversarial review.
+limits, and independent reconstruction. Its first review approved the
+architecture and required bounded C1 corrections to adjunct ownership,
+precommit reconstruction, and readiness accounting. The corrected contract and
+`docs/audits/USAGE_LINEARITY_CM_I2_P_A_C1.md` now await narrow review. Rust
+remains unauthorized.
 
 Frozen authority:
 
@@ -404,7 +408,9 @@ review record is
 These documents are documentation-only. The umbrella is approved and frozen.
 The current review target is
 `docs/compiler/USAGE_LINEARITY_CM_I2_P_A_PRODUCTION_SHAPED_V5_AUTHORITY.md`;
-Rust remains unauthorized until that contract separately freezes.
+its C1 correction record is
+`docs/audits/USAGE_LINEARITY_CM_I2_P_A_C1.md`. Rust remains unauthorized until
+that corrected contract separately freezes.
 
 ## 3. Mandatory V5-safe owner identity
 

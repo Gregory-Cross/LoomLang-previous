@@ -1,9 +1,9 @@
 # UL-CM-I2-P-A: Private Production-Shaped CallableTopology V5 Authority
 
-Status: documentation-only implementation contract proposed for adversarial
-review. No Rust implementation, production CallableTopology V5 publication,
-EffectAudit migration, UsageLinearity, target, or backend work is authorized by
-this document.
+Status: C1-corrected documentation-only implementation contract proposed for
+adversarial review. No Rust implementation, production CallableTopology V5
+publication, EffectAudit migration, UsageLinearity, target, or backend work is
+authorized by this document.
 
 ## 1. Frozen entry authority
 
@@ -20,6 +20,12 @@ C2-corrected umbrella at that source state. Its controlling documents are:
 ```text
 docs/compiler/USAGE_LINEARITY_CM_I2_P_I3_ATOMIC_CUTOVER.md
 docs/audits/USAGE_LINEARITY_CM_I2_P_I3_ATOMIC_CUTOVER_C2.md
+```
+
+The bounded C1 correction and current narrow review questions are recorded in:
+
+```text
+docs/audits/USAGE_LINEARITY_CM_I2_P_A_C1.md
 ```
 
 The semantic predecessor remains the frozen private I2B-D-R3 implementation:
@@ -207,9 +213,17 @@ struct PrivateCallableMaterializedV5CandidateV1 {
 }
 ```
 
-`SealedEligibleCallableTopologyV5AuthorityV1` owns the exact typed Eligible
-I2B-D core, eligibility profile, successful topology identity, and frozen I2B-D
-validation adjuncts. It is a sum-eliminating private wrapper, not a new semantic
+`SealedEligibleCallableTopologyV5AuthorityV1` owns only the exact typed
+successful semantic source:
+
+```text
+the I2B-D nineteen-family core;
+the eligibility profile;
+the successful topology identity.
+```
+
+It does not own I2B-D derived indexes, readiness, reconstruction, or V4
+correspondence. It is a sum-eliminating private wrapper, not a new semantic
 identity.
 
 There is no new semantic identity for the outer candidate. Its semantic
@@ -447,9 +461,13 @@ is represented by exactly one of:
 
 ```text
 one direct relation;
-one or more canonical closed-candidate relations with dense ordinals 0..n;
+one or more canonical closed-candidate relations with ordinals satisfying
+    0 <= ordinal < candidate_count;
 one open dependency.
 ```
+
+The upper bound is exclusive. Every ordinal in that interval occurs exactly
+once.
 
 There is no occurrence with zero relations, mixed direct/candidate/open
 relations, duplicate target arm, non-dense candidate ordinal, foreign target,
@@ -583,9 +601,31 @@ exact order:
 16. peak live authority records
 ```
 
-`PrivateI2paValidationAdjunctsV1` owns the frozen I2B-D adjuncts and V4 report,
-new derived indexes, readiness, and reconstruction witness. None enters the
-three new semantic identities.
+`PrivateI2paValidationAdjunctsV1` is the sole owner of:
+
+```text
+the frozen I2B-D derived indexes;
+the frozen I2B-D readiness record;
+the frozen I2B-D independent-reconstruction report and witness;
+the frozen I2B-D V4-correspondence report;
+the new I2-P-A derived indexes;
+the new I2-P-A readiness record;
+the new I2-P-A reconstruction witness.
+```
+
+The sealed semantic-source wrapper owns none of those records. An identity
+commitment to a frozen witness or report does not own a second copy of the
+underlying record. Every frozen adjunct therefore has exactly one owning field
+in the candidate ownership graph. None enters the three new semantic
+identities.
+
+After complete frozen-result validation, sum elimination destructures the one
+`PrivateProspectiveCallableTopologyV5Outcome`: core, eligibility profile, and
+successful identity move into the sealed semantic-source wrapper; native
+derived indexes/readiness, the independent-reconstruction report, and the V4
+report move into `PrivateI2paValidationAdjunctsV1`. The original native and
+outer outcome wrappers then cease to exist. This partition uses moves only; it
+must not use `Clone`, `Arc`, raw parts, or duplicate owning fields.
 
 ## 15. Exact resource limits
 
@@ -633,6 +673,103 @@ and peak-live exhaustion are mandatory tests.
 
 Counters, limits, and peaks are readiness authority only. They do not enter
 source, behavior, binding, graph, SCC, or EffectAudit semantic identities.
+
+### 15.1 Nonrecursive readiness finalization
+
+Readiness uses deterministic precharging. Its fixed V1 canonical payload is:
+
+```text
+u32 schema version + 16 * u64 counters = 132 bytes
+```
+
+The stable-identity domain is digest input, not part of these canonical payload
+bytes. Changing that payload framing or counter count requires a new readiness
+schema; an implementation may not silently adjust the fixed size.
+
+After all semantic construction and independent reconstruction except final
+readiness sealing have completed, an independently computed terminal plan
+precharges exactly:
+
+```text
+canonical output bytes:          +132
+independent reconstruction work: +133
+aggregate work:                  +266
+live-authority census:           +1 readiness record
+```
+
+The `266` aggregate units are exactly:
+
+```text
+1 readiness-record construction, including identity mint/collision action;
+132 canonical payload-byte writes;
+1 typed-domain comparison plus 132 complete payload-byte comparisons.
+```
+
+The last comparison units also constitute the `133` reconstruction units.
+After these checked additions and the live-authority census succeed, the meter
+snapshot is frozen. Encoding, minting, collision checking, and comparing the
+readiness record execute the already precharged plan and must not mutate the
+meter again. Any mismatch or stable-digest collision still fails before token
+sealing and returns the original source.
+
+Independent reconstruction computes the same terminal snapshot from provisional
+authority and the fixed precharge rule. It must not read stored readiness
+counters as expected authority. A reminted record whose counters omit, repeat,
+or otherwise alter the precharge rejects.
+
+### 15.2 Canonical peak-live authority census
+
+`peak live authority records` is a canonical stage-bound upper bound, not an
+observed allocator-dependent runtime peak. One logical authority record counts
+once. This includes:
+
+```text
+each source definition, executable node, signature, and table entry included by
+    the frozen source-record census;
+each logical owner, occurrence, direct/candidate/open relation, Iterate record,
+    graph record, SCC record, internal/external/open SCC-reference record,
+    condensation record, and SCC-authority record;
+each witness, binding, derived-index entry, readiness record, reconstruction
+    record, and V4-correspondence record;
+each owning session, sealed-source wrapper, validation wrapper, prepared token,
+    or committed candidate while live;
+each independently reconstructed logical record while retained for comparison.
+```
+
+An identity embedded in one counted record does not count separately. An
+identity-only collection element that is itself the retained projection of a
+logical owner or relation counts as that one logical record. Collection
+containers, byte buffers, keys and values inside one counted index entry,
+borrowed views, scalar counters, diagnostics, and temporary nonowning traversal
+frames do not count as authority records.
+
+The normative stage boundaries are:
+
+```text
+1. owning session with original source;
+2. completed frozen I2B-D derivation;
+3. sum-eliminated Eligible source plus sole-owned frozen adjuncts;
+4. proposed exact witness;
+5. completed behavior projection and proposed behavior witness;
+6. proposed source/behavior binding;
+7. completed I2-P-A derived indexes;
+8. maximum retained independent-reconstruction comparison set;
+9. terminal validation-adjunct assembly including readiness precharge;
+10. prepared token;
+11. committed private candidate.
+```
+
+At each boundary, compute the complete census from the logical records owned by
+the named states; `peak_live_authority_records` is the maximum of those eleven
+censuses. Partially built authoritative or reconstruction collections count at
+the next boundary using their complete retained size. If an implementation
+retains additional owning records simultaneously, those records must be added
+to that boundary rather than hidden as temporaries.
+
+Authoritative and opposite-order reconstruction therefore produce the same
+census. Ownership moves do not create records. Replacing the prepared-token
+wrapper with the candidate wrapper removes one and adds one in the same
+noninterruptible move, so the live count is unchanged.
 
 ## 16. Exact failure stages
 
@@ -695,8 +832,10 @@ At each stage `1..=16`, injected failure must return or preserve the original
 semantically typed source and publish no candidate, witness, binding, index,
 readiness, reconstruction, EffectAudit, UsageLinearity, or physical typestate.
 
-The structured failure may retain a Blocked I2B-D outcome for diagnostics. It
-must not expose an Eligible authority or a prepared token.
+The structured failure may retain one
+`SealedBlockedCallableTopologyV5AuthorityV1` for diagnostics. That wrapper owns
+the complete sum-eliminated frozen Blocked result and must not expose an
+Eligible authority or a prepared token.
 
 The final preparation stage validates that:
 
@@ -726,10 +865,23 @@ binding without both witnesses, or a candidate missing validation adjuncts.
 
 ## 18. Independent reconstruction
 
-Independent reconstruction consumes a shared immutable view of the retained
-program and candidate. It may share primitive byte writers and stable digest
-code, but it may not call the authoritative projection, ordering, index,
-witness, binding, or readiness constructors.
+Independent reconstruction borrows an immutable view of session-owned
+provisional authority before prepared-token sealing. Its input contains:
+
+```text
+the original semantically typed program;
+the sealed Eligible semantic source;
+the proposed exact witness;
+the proposed behavior witness;
+the proposed source/behavior binding;
+the proposed I2-P-A derived indexes;
+the sole-owned frozen I2B-D adjuncts and V4 report.
+```
+
+No `PrivateCallableMaterializedV5CandidateV1` exists during this work. The
+independent path may share primitive byte writers and stable digest code, but it
+may not call the authoritative projection, ordering, index, witness, binding,
+or readiness constructors.
 
 It must independently:
 
@@ -749,6 +901,23 @@ compare typed domains and complete canonical bytes before accepting digests.
 
 Stored indexes, stored canonical bytes, allocation order, hash-map iteration,
 or the V4 topology cannot seed expected V5 authority.
+
+The complete order is normative:
+
+```text
+one authoritative frozen derivation;
+proposed witness, binding, and index records;
+independent reconstruction and expected-terminal-readiness computation;
+deterministic readiness precharge, encoding, minting, and comparison;
+prepared-token sealing;
+operationally infallible commit.
+```
+
+No fallible semantic validation, reconstruction, hashing, collision check,
+resource check, readiness check, or canonical comparison remains after the
+prepared token is issued. A post-commit debug assertion may inspect an already
+validated invariant only when it cannot allocate, reject authority, or alter
+the ownership or meter state.
 
 ## 19. Privacy and production firewall
 
@@ -794,8 +963,9 @@ The later I2-P-A implementation must include at least:
 3. All seven call kinds retain distinct exact occurrence tags.
 4. Direct, closed-candidate, and open relations retain distinct domains/tags.
 5. Parallel call occurrences remain distinct while SCC adjacency deduplicates.
-6. Candidate arms are dense and stable-owner ordered; missing, duplicate, or
-   reordered ordinals reject.
+6. Candidate arms are stable-owner ordered and contain every ordinal satisfying
+   `0 <= ordinal < candidate_count` exactly once; missing, duplicate, terminal,
+   or reordered ordinals reject.
 7. Nested calls below Iterate and every Iterate record enter behavior authority.
 8. A source-only provenance/usage/capture mutation between two valid Eligible
    sources changes exact witness and binding but preserves behavior bytes.
@@ -836,6 +1006,23 @@ The later I2-P-A implementation must include at least:
 28. Controlled production regression proves byte-identical V4
     CallableMaterialization and EffectAudit authority with and without private
     I2-P-A validation.
+29. Source/type architecture guards prove that each frozen I2B-D adjunct occurs
+    in exactly one owning field; neither cloning, shared ownership, raw-parts
+    access, nor an aliasing workaround creates a second proof owner.
+30. Final independent-reconstruction mismatch after witnesses, binding, and
+    indexes exist returns the original program and publishes no token,
+    candidate, witness, or detached adjunct; cleanup succeeds on a 512 KiB
+    stack.
+31. Source architecture guards prove commit calls no allocating, validating,
+    reconstructing, encoding, hashing, sorting, collision-checking,
+    resource-charging, callback, or `Result`-returning helper.
+32. The 132-byte readiness precharge yields counters equal to the final meter;
+    encoding mutates no meter; one-under canonical-output or aggregate limits
+    fail before readiness publication; and an unprecharged remint rejects.
+33. Authoritative and opposite-order reconstruction yield the same canonical
+    peak census on a large fixture; prepared-to-candidate move leaves the live
+    count unchanged; one-under peak limit fails before token sealing; and late
+    failure drops all temporary authority on a 512 KiB stack.
 
 ## 21. Validation required after implementation
 
@@ -881,7 +1068,7 @@ for adversarial contract review before adding Rust.
 
 ```text
 UL-CM-I2-P / I3-CUTOVER umbrella:     APPROVED / FROZEN
-UL-CM-I2-P-A contract:                REVIEW
+UL-CM-I2-P-A contract:                C1 REVIEW
 UL-CM-I2-P-A Rust:                    NOT AUTHORIZED
 Production CallableTopology:          V4
 Production EffectAudit:               V4-bound
