@@ -1,7 +1,7 @@
 # UL-CM-I2-P / I3-CUTOVER C2 Contract Correction
 
-Status: bounded documentation-only correction complete and ready for final
-adversarial verification. No Rust implementation is authorized.
+Status: bounded documentation-only correction approved and frozen by owner
+direction after adversarial review. No Rust implementation is authorized.
 
 ## 1. Entry authority
 
@@ -181,10 +181,10 @@ Current authority remains:
 ```text
 UL-CM-I2B-D-R3:                  APPROVED / FROZEN
 I2-P / I3-CUTOVER architecture:  APPROVED
-I2-P / I3-CUTOVER C2 contract:   FINAL REVIEW
+I2-P / I3-CUTOVER C2 contract:   APPROVED / FROZEN
 Production CallableTopology:     V4
 Production EffectAudit:          V4-bound
-Next authorized work:            I2-P-A CONTRACT ONLY
+Next authorized work:            I2-P-A CONTRACT REVIEW
 I2-P-A Rust implementation:      NOT AUTHORIZED
 Production V5 publication:       NOT AUTHORIZED
 EffectAudit V5 migration:        NOT AUTHORIZED

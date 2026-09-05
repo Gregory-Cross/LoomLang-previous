@@ -1,9 +1,9 @@
 # UL-CM-I2-P / I3-CUTOVER: Atomic CallableTopology V5 and EffectAudit Migration
 
-Status: C2-corrected documentation-only umbrella contract proposed for final
-adversarial review. No I2-P-A Rust, production V5 publication, EffectAudit
-migration, UsageLinearity, target, or backend implementation is authorized by
-this document.
+Status: C2-corrected documentation-only umbrella contract approved and frozen
+by owner direction after adversarial review. No I2-P-A Rust, production V5
+publication, EffectAudit migration, UsageLinearity, target, or backend
+implementation is authorized by this document.
 
 ## 1. Frozen entry authority
 
@@ -1093,8 +1093,8 @@ for adversarial contract review before adding Rust.
 UL-CM-I2B-D-R3:                       APPROVED / FROZEN
 Private prospective V5 authority:     COMPLETE
 
-UL-CM-I2-P / I3-CUTOVER contract:     REVIEW
-Next authorized work:                 I2-P-A CONTRACT ONLY
+UL-CM-I2-P / I3-CUTOVER contract:     APPROVED / FROZEN
+Next authorized work:                 I2-P-A CONTRACT REVIEW
 I2-P-A Rust implementation:           NOT AUTHORIZED
 Production V5 implementation:         NOT AUTHORIZED
 EffectAudit V5 migration:             NOT AUTHORIZED

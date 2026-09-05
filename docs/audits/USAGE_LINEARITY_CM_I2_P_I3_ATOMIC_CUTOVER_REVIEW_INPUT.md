@@ -1,9 +1,9 @@
 # UL-CM-I2-P / I3-CUTOVER Contract Review Input
 
-Status: C2-corrected documentation-only atomic cutover umbrella ready for final
-adversarial verification. No Rust implementation is authorized by this record.
-A favorable review authorizes only the narrower `UL-CM-I2-P-A` contract
-checkpoint.
+Status: completed adversarial-review input for the approved and frozen
+C2-corrected atomic-cutover umbrella. No Rust implementation is authorized by
+this record. Owner direction authorized only the narrower `UL-CM-I2-P-A`
+contract checkpoint.
 
 ## 1. Review authority
 
@@ -396,8 +396,8 @@ Current disposition:
 ```text
 UL-CM-I2B-D-R3:                    APPROVED / FROZEN
 I2-P / I3-CUTOVER architecture:    APPROVED
-I2-P / I3-CUTOVER C2 contract:     FINAL REVIEW
-Next authorized work:              I2-P-A CONTRACT ONLY
+I2-P / I3-CUTOVER C2 contract:     APPROVED / FROZEN
+Next authorized work:              I2-P-A CONTRACT REVIEW
 I2-P-A Rust implementation:        NOT AUTHORIZED
 Production V5 implementation:      NOT AUTHORIZED
 EffectAudit migration:             NOT AUTHORIZED
