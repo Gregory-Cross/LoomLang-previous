@@ -1,9 +1,9 @@
 # UL-CM-I2-P / I3-CUTOVER Contract Review Input
 
-Status: C1-corrected documentation-only atomic cutover contract ready for
-renewed adversarial review. No Rust implementation is authorized by this
-record. A favorable review authorizes only the narrower `UL-CM-I2-P-A`
-contract checkpoint.
+Status: C2-corrected documentation-only atomic cutover umbrella ready for final
+adversarial verification. No Rust implementation is authorized by this record.
+A favorable review authorizes only the narrower `UL-CM-I2-P-A` contract
+checkpoint.
 
 ## 1. Review authority
 
@@ -131,7 +131,8 @@ The dependency graph is explicitly acyclic:
 ```text
 successful Eligible V5 semantic source
     -> exact source witness ------------------+
-    -> behavior projection/witness -----------+-> source/behavior binding
+                                                +-> source/behavior binding
+    -> behavior projection/witness -----------+
 
 successful Eligible V5 semantic source
     + both witnesses
@@ -152,12 +153,28 @@ EffectAuditV5SourceBindingIdentity
     exact source witness + source/behavior binding
 
 EffectAuditOperationalBehaviorAuthorityV3
-    behavior witness + frozen operational schemas/profiles
+    aggregate owning behavior envelope
 ```
 
 Each owning EA stage carries both. Its outer stage identity may bind exact
-source authority, while SCC, equation, control, endpoint, and completed
-operational records derive only from the behavior authority.
+source authority. The aggregate operational envelope owns the complete behavior
+witness, operational schemas/profiles, canonical local behavior slices,
+completed local records, and dependency/condensation authority. Its aggregate
+identity is not embedded as a canonical parent seed in local operational
+records.
+
+The umbrella now freezes local projections equivalent to definition, callable-
+SCC, control-occurrence, and endpoint-occurrence behavior slices. Every slice
+is complete, independently reconstructible from the behavior witness,
+transitively behavior-pure, schema/profile-bound, and ordered by complete stable
+semantic bytes. It excludes exact-source authority and both aggregate behavior
+identities as local parent seeds.
+
+Local records derive from their exact slice, frozen schema/profile authority,
+and existing local semantic inputs. Aggregate operational authority derives
+from the complete behavior witness, ordered slice identities, ordered completed
+local identities, and dependency/condensation authority. No aggregate identity
+feeds back into a local identity.
 
 ## 5. Identity consequences to challenge
 
@@ -175,9 +192,27 @@ A fingerprint match never substitutes for complete canonical-byte equality.
 Validation adjuncts remain checked but do not enter either semantic identity as
 duplicate content.
 
-Behavior mutation does not require unrelated disconnected component identities
-to churn. It changes the aggregate behavior/operational authority and every
-affected component; a disconnected unaffected component may remain stable.
+The affected behavior closure is every changed local slice plus every
+operational record whose frozen identity directly or transitively depends on a
+changed slice. Records outside that closure remain byte-stable. A component
+with a semantic dependency on a changed slice is affected even if its source
+body is unchanged.
+
+Concrete and open call relations are owned by the slice of their source SCC or
+component. A non-cycling `A -> B` change therefore changes A, condensation, and
+aggregate authority without churning B merely because an incoming lookup index
+changed. If the edge changes SCC membership or B's semantic dependency
+authority, B enters the affected closure.
+
+| Mutation | Exact-source envelope | Aggregate behavior authority | Local operational records |
+| --- | --- | --- | --- |
+| Usage/provenance only between valid `Eligible` sources | changes | unchanged | all unchanged |
+| Behavior inside SCC A | changes | changes | A and its semantic dependency closure change |
+| Source-owned outgoing `A -> B` without SCC/dependency impact on B | changes | changes | A changes; B remains stable |
+| Edge alters SCC partition | changes | changes | every changed SCC/member identity changes |
+| Operational schema/profile changes | may change | changes | every governed record changes |
+| Readiness/resource counter only | unchanged | unchanged | unchanged |
+| Validation index only | unchanged | unchanged | semantic records unchanged; tampering rejects |
 
 ## 6. Atomicity decision
 
@@ -219,7 +254,9 @@ authority directly.
 The V5 adapter consumes the sole owning source artifact through a private
 capability; it does not offer a borrow-or-consume choice. Internal validation
 may borrow while the consuming phase transition remains unique. EA-3B V3
-derives SCC authority only from the behavior witness.
+derives SCC and local operational authority only from canonical local slices
+independently reconstructed from the behavior witness. Its aggregate identity
+owns those records but cannot seed them.
 
 The migration uses one frozen EffectAudit semantic kernel with two adapters:
 
@@ -327,6 +364,18 @@ Reviewers should search specifically for:
 16. comparison by versioned final IDs rather than the version-neutral semantic
     projection;
 17. any wording that authorizes I2-P-A Rust before its narrow contract freezes.
+18. any local record seeded by the complete behavior-witness or aggregate
+    operational-authority identity;
+19. a local slice missing or duplicating a member, occurrence, internal/external
+    relation, open dependency, or control occurrence;
+20. target-side ownership of an incoming relation that needlessly churns a
+    target component;
+21. an affected-component definition that ignores transitive semantic
+    dependents;
+22. an aggregate mutation that churns a disconnected component outside the
+    affected closure;
+23. any reverse canonical dependency from a witness, binding, or outer artifact
+    into successful semantic-source bytes.
 
 ## 12. Review disposition requested
 
@@ -346,7 +395,8 @@ Current disposition:
 
 ```text
 UL-CM-I2B-D-R3:                    APPROVED / FROZEN
-I2-P / I3-CUTOVER contract:        REVIEW
+I2-P / I3-CUTOVER architecture:    APPROVED
+I2-P / I3-CUTOVER C2 contract:     FINAL REVIEW
 Next authorized work:              I2-P-A CONTRACT ONLY
 I2-P-A Rust implementation:        NOT AUTHORIZED
 Production V5 implementation:      NOT AUTHORIZED

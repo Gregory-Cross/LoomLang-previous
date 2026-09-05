@@ -1,6 +1,6 @@
 # UL-CM-I2-P / I3-CUTOVER: Atomic CallableTopology V5 and EffectAudit Migration
 
-Status: C1-corrected documentation-only umbrella contract proposed for renewed
+Status: C2-corrected documentation-only umbrella contract proposed for final
 adversarial review. No I2-P-A Rust, production V5 publication, EffectAudit
 migration, UsageLinearity, target, or backend implementation is authorized by
 this document.
@@ -266,9 +266,20 @@ CallableMaterializedMonoCatProgramV5
       and independently validated adjuncts
 ```
 
-No arrow may point from the semantic source back to a witness, binding, outer
-artifact, readiness record, reconstruction record, or V4 report. Witness and
-binding construction occur only after the successful semantic source seals.
+Construction dependencies run only:
+
+```text
+successful semantic source
+    -> exact-source and behavior witnesses
+    -> source/behavior binding
+    -> owning artifact
+```
+
+The semantic source's own canonical bytes contain no downstream witness,
+binding, outer-artifact, readiness, reconstruction, or V4-report identity. No
+reverse canonical dependency from downstream authority may enter the semantic-
+source identity. Witness and binding construction occur only after the
+successful semantic source seals.
 
 The binding record must contain complete identities and canonical bytes for both
 sides or domain-separated identities whose validation compares the complete
@@ -286,9 +297,8 @@ change the final V5-bound EffectAuditedProgramIdentity.
 
 Changing a runtime-call possibility, open semantic protocol, call kind, exact
 target, or occurrence identity must change the aggregate behavior witness and
-aggregate operational authority. Every affected SCC, equation, control, and
-completed-component identity changes. Unaffected disconnected components may
-remain byte-stable.
+aggregate operational authority. Every record in the affected behavior closure
+changes. Records outside that closure remain byte-stable.
 
 ### 6.1 Source-bound envelopes versus behavior-derived records
 
@@ -300,25 +310,116 @@ EffectAuditV5SourceBindingIdentity {
     source_behavior_binding,
 }
 
-EffectAuditOperationalBehaviorAuthorityV3 {
-    behavior_witness,
-    frozen_effect_audit_operational_schemas,
-    frozen_effect_audit_operational_profiles,
-}
+EffectAuditOperationalBehaviorAuthorityV3
+    = aggregate owning behavior envelope
 ```
 
 Every EA stage artifact owns or inherits both layers inseparably. Its stage
-envelope may bind the exact source identity. Operational SCC records,
-condensation, recursive equation sets, control equations, endpoint facts, and
-completed operational behavior identities derive only from
-`EffectAuditOperationalBehaviorAuthorityV3` plus their existing semantic
-inputs.
+envelope may bind the exact source identity. The operational behavior authority
+owns the complete behavior witness, frozen operational schema/profile
+authority, canonical local behavior slices, completed local operational
+records, and dependency/condensation authority applicable at that stage.
+
+The aggregate operational authority is an owning reconstruction envelope. Its
+identity must not be embedded directly as a canonical parent seed in every
+local SCC, equation, control, endpoint, or completed-component identity.
 
 A stage envelope or final program identity may change under a valid
 usage/provenance-only source mutation. The behavior-derived semantic records
 must remain byte-identical. Exact-source binding may not become an indirect
 parent seed for those records merely because both identities are fields of one
 owning stage object.
+
+### 6.2 Canonical local behavior slices
+
+Local operational identity is authorized through canonical behavior
+projections equivalent to:
+
+```text
+DefinitionBehaviorSliceV3
+CallableSccBehaviorSliceV3
+ControlOccurrenceBehaviorSliceV3
+EndpointOccurrenceBehaviorSliceV3
+```
+
+The exact type inventory and record grammar belong to the later I3-A/I3-B
+contracts. This umbrella freezes the following rules for every local slice:
+
+```text
+it is a canonical projection of the complete behavior witness;
+it is independently reconstructible from that witness;
+it is complete for the local operational record it authorizes;
+it is ordered by complete stable semantic bytes;
+it is transitively behavior-pure;
+it binds the exact frozen operational schema/profile authority;
+it excludes exact-source, provenance, usage, capture, eligibility, and evidence
+    authority;
+it excludes the aggregate behavior-witness identity, aggregate operational-
+    envelope identity, exact-source binding identity, and final stage/program
+    identity as canonical parent seeds.
+```
+
+A callable-SCC slice includes exact SCC members; source-owned internal and
+external concrete call relations; source-owned open dependencies; exact
+occurrence and call-kind authority; relevant control/iteration coordinates;
+and the applicable operational schema/profile identity.
+
+A concrete or open call relation belongs to the local slice of its source SCC
+or component. Incoming-edge lookup indexes are derived validation data and do
+not by themselves enter the target component's local identity.
+
+Local operational records derive from:
+
+```text
+their exact local behavior slice;
+frozen operational schema/profile authority;
+their existing local semantic inputs.
+```
+
+Aggregate operational authority derives from:
+
+```text
+the complete behavior witness;
+ordered local-slice identities;
+ordered completed local operational identities;
+dependency and condensation authority.
+```
+
+No dependency arrow runs from the aggregate operational identity back into a
+local slice or local operational identity.
+
+### 6.3 Affected behavior closure
+
+```text
+AffectedBehaviorClosure(change)
+    = every local behavior slice whose canonical content changes
+      + every operational record whose frozen identity directly or transitively
+        depends on one of those changed slices
+```
+
+A component is not unaffected merely because its source body did not change; a
+semantic dependency on a changed slice places it in the closure. Conversely, a
+disconnected component outside the dependency closure must not churn because
+the aggregate behavior-witness identity changed.
+
+For a non-cycling source-owned relation `A -> B` whose change does not alter
+SCC membership or B's semantic dependency authority, A's slice and the
+condensation/aggregate authority change while B's local slice and records may
+remain stable. If the change creates a cycle, changes SCC membership, or
+changes B's semantic dependency authority, every newly affected SCC/member
+record changes.
+
+The normative mutation consequences are:
+
+| Mutation | Exact-source envelope | Aggregate behavior authority | Local operational records |
+| --- | --- | --- | --- |
+| Usage/provenance-only change between valid `Eligible` sources | changes | unchanged | all unchanged |
+| Behavior change inside SCC A | changes | changes | A and its semantic dependency closure change |
+| Source-owned outgoing `A -> B` changes without SCC/dependency impact on B | changes | changes | A changes; B remains stable |
+| Edge change alters SCC partition | changes | changes | every changed SCC/member identity changes |
+| Frozen operational schema/profile changes | may change | changes | every governed record changes |
+| Readiness/resource counter only | unchanged | unchanged | unchanged |
+| Validation index only | unchanged | unchanged | semantic records unchanged; tampering rejects |
 
 ## 7. Production V5 materialization authority
 
@@ -457,9 +558,11 @@ production-selectable generic predecessor interface is forbidden.
 
 Each V5 EA stage is an owning source-bound envelope. The envelope advances the
 same typed V5 source and `EffectAuditV5SourceBindingIdentity`; the semantic
-kernel derives its operational records only from
-`EffectAuditOperationalBehaviorAuthorityV3` and the stage's existing semantic
-inputs.
+kernel independently projects canonical local behavior slices from the
+complete behavior witness. It derives local operational records only from the
+exact applicable slice, frozen operational schema/profile authority, and the
+stage's existing local semantic inputs. The aggregate operational authority
+then owns those results without becoming their canonical parent seed.
 
 ### EA-1 — local operational semantics
 
@@ -495,12 +598,14 @@ condensation dependencies
 deterministic sink-first resolution order
 ```
 
-The source-binding identity proves predecessor identity. Only the operational
-behavior authority defines vertices, edges, SCC membership, and condensation.
-The V3 outer envelope may change with exact-source-only authority without
-reminting its behavior-derived SCC records. V3 must not accept a V4
-`CallableTopologyFingerprint`, `ExactCallableTopologyWitness`, or V4 arena
-identifier as authority.
+The source-binding identity proves predecessor identity. Only the complete
+behavior witness and its independently reconstructed canonical local slices
+define vertices, edges, SCC membership, condensation, and local operational
+records. The V3 aggregate authority owns those results; its identity is not a
+local-record seed. The V3 outer envelope may change with exact-source-only
+authority without reminting its behavior-derived SCC records. V3 must not
+accept a V4 `CallableTopologyFingerprint`, `ExactCallableTopologyWitness`, or
+V4 arena identifier as authority.
 
 ### EA-3C — recursive equations
 
@@ -570,12 +675,13 @@ target or physical representation;
 LIR or backend artifacts.
 ```
 
-Operational SCC, equation, and completed-behavior identities depend on the
-behavior witness and their existing semantic inputs. They must not change when
-only excluded V5 usage/provenance fields change between two complete valid
-`Eligible` sources. Aggregate behavior mutation changes aggregate operational
-authority and every affected component; disconnected unaffected component
-identities may remain byte-stable.
+Operational SCC, equation, control, endpoint, and completed-behavior identities
+depend on their exact canonical local behavior slices, frozen operational
+schema/profile authority, and existing local semantic inputs. They must not
+change when only excluded V5 usage/provenance fields change between two
+complete valid `Eligible` sources. Aggregate behavior mutation changes
+aggregate operational authority and every record in the affected behavior
+closure; records outside that closure remain byte-stable.
 
 ## 12. V4/V5 operational equivalence gate
 
@@ -827,11 +933,13 @@ Implementation review must include at least:
 18. EA-3B V3 rejects V4 witness bytes, V4 fingerprints, and local V4 IDs.
 19. EA-3B V2 remains byte-stable for regression fixtures and cannot enter the V5
     production path.
-20. V5 operational SCCs are reconstructed only from the behavior witness.
+20. V5 operational SCCs are reconstructed only from canonical local behavior
+    slices independently projected from the complete behavior witness.
 21. A valid `Eligible` usage-only mutation cannot change operational SCC,
     equation, control, endpoint, or completed-component identity.
 22. A behavior mutation changes aggregate operational authority and every
-    affected component while preserving disconnected unaffected components.
+    record in the defined affected behavior closure while preserving records
+    outside that closure.
 23. Fresh EA-1 through EA-4 reconstruction matches frozen semantics on all
     controlled V4/V5-equivalent fixtures.
 24. The V4/V5 comparison covers definitions, occurrences, targets, candidates,
@@ -877,6 +985,25 @@ Implementation review must include at least:
     exclude the source-envelope identity from their canonical seeds.
 47. The V4 regression and V5 production adapters execute one shared semantic
     kernel and cannot select different rule implementations.
+48. With disconnected SCCs A and B, mutating one call relation wholly within A
+    changes the exact source, aggregate behavior authority, A's local slice, and
+    A's affected records while B's slice and local records remain byte-identical.
+49. Two complete valid `Eligible` sources differing only in candidate
+    provenance, a behavior-equivalent usage guarantee, or capture provenance
+    have different exact witnesses, source-bound EA envelopes, and final
+    program identities but identical behavior witnesses, local slices, and all
+    operational component identities.
+50. Changing a non-cycling source-owned `A -> B` relation changes A's slice,
+    condensation, and aggregate authority without churning B solely because an
+    incoming index changed. A separate edge mutation that changes the SCC
+    partition changes every genuinely affected SCC/member authority.
+51. A reminted local operational record whose canonical bytes contain the
+    complete behavior-witness identity or aggregate operational-authority
+    identity rejects independent validation.
+52. Removing, adding, duplicating, or substituting one member, occurrence,
+    internal relation, external relation, open dependency, or control
+    occurrence in a reminted local slice rejects reconstruction from the
+    complete behavior witness.
 
 ## 19. Development sequence and next authorization
 
