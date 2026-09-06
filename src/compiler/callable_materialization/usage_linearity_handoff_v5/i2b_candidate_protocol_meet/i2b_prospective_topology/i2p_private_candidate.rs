@@ -2504,6 +2504,360 @@ fn behavior_record_census(
     )
 }
 
+fn authoritative_frozen_predecessor_record_census(
+    core: &PrivateCallableTopologyV5AssemblyCore,
+) -> Result<usize, I2paErrorV1> {
+    let predecessor = &core.predecessor;
+    let shadow = &predecessor.shadow;
+    // Ownable aggregate records: core, predecessor, shadow, semantic table,
+    // protocol relations, two replay roots, subjects, meets, derivation profile,
+    // two registries, eligibility profile, graph, condensation, SCC authority.
+    let mut total = 16usize;
+    let mut add = |amount| -> Result<(), I2paErrorV1> {
+        total = total
+            .checked_add(amount)
+            .ok_or(I2paErrorV1::ResourceCounterOverflow(
+                "I2-P-A frozen predecessor records",
+            ))?;
+        Ok(())
+    };
+    for amount in [
+        shadow.semantic.objects.len(),
+        shadow.semantic.protocols.len(),
+        shadow.relations.references.len(),
+        shadow.capture_contracts.len(),
+        shadow.recursive_current.len(),
+        predecessor.subjects.origin_bindings.len(),
+        predecessor.subjects.projections.len(),
+        core.derivation_profile.direct.producers.len(),
+        core.derivation_profile.adapters.producers.len(),
+    ] {
+        add(amount)?;
+    }
+    for construction in shadow.relations.constructions.iter() {
+        // Construction relation and its owned protocol-reference record.
+        let _ = construction;
+        add(2)?;
+    }
+    for usage in shadow.definition_usage.iter() {
+        add(2)?; // definition usage and logical parameter profile
+        add(usage.parameter_profile.logical_parameters.len())?;
+    }
+    for contract in shadow.capture_contracts.iter() {
+        add(contract.ordered_logical_capture_paths.len())?;
+    }
+    for recursive in shadow.recursive_current.iter() {
+        add(recursive.origins.len())?;
+    }
+    for knowledge in predecessor
+        .traversal
+        .invocations
+        .iter()
+        .map(|v| &v.candidates)
+        .chain(
+            predecessor
+                .ordinary
+                .invocations
+                .iter()
+                .map(|v| &v.candidates),
+        )
+    {
+        add(1)?; // invocation; the knowledge enum is part of this record
+        match knowledge {
+            OriginAwareCandidateKnowledgeV1::Open => {}
+            OriginAwareCandidateKnowledgeV1::Closed { arms } => {
+                for arm in arms.iter() {
+                    add(1)?;
+                    add(arm.origins.len())?;
+                }
+            }
+        }
+    }
+    for requirement in predecessor.subjects.requirements.iter() {
+        add(3)?; // requirement, subject, logical parameter profile
+        add(requirement.parameter_profile.logical_parameters.len())?;
+    }
+    for outcome in predecessor
+        .meets
+        .ordinary
+        .iter()
+        .map(|v| &v.outcome)
+        .chain(predecessor.meets.traversal.iter().map(|v| &v.outcome))
+    {
+        add(2)?; // use record and use-site record
+        match outcome {
+            ProspectiveUseOutcomeV1::Open { .. } => add(2)?, // relation and outcome
+            ProspectiveUseOutcomeV1::Closed {
+                candidates,
+                outcome,
+                ..
+            } => {
+                add(3)?; // declaration, relation, closed-use outcome
+                for candidate in candidates.iter() {
+                    add(2)?; // arm and candidate outcome
+                    match &candidate.outcome {
+                        CandidateDefinitionMeetOutcomeV1::Requirement(value) => {
+                            add(3)?; // subject, meet fields, parameter profile
+                            add(value.fields.parameter_profile.logical_parameters.len())?;
+                        }
+                        CandidateDefinitionMeetOutcomeV1::NoCommonProtocol(value) => {
+                            add(1)?; // subject
+                            for fact in value.mismatch_facts.iter() {
+                                add(1)?;
+                                add(fact.observations.len())?;
+                            }
+                        }
+                    }
+                }
+                match outcome {
+                    ClosedProtocolUseMeetOutcomeV1::Requirement(value) => {
+                        add(2)?; // fields and parameter profile
+                        add(value.fields.parameter_profile.logical_parameters.len())?;
+                    }
+                    ClosedProtocolUseMeetOutcomeV1::NoCommonProtocol(value) => {
+                        for fact in value.mismatch_facts.iter() {
+                            add(1)?;
+                            add(fact.observations.len())?;
+                        }
+                        // This outcome separately owns its candidate-outcome records.
+                        for candidate in value.candidate_outcomes.iter() {
+                            add(2)?;
+                            match &candidate.outcome {
+                                CandidateDefinitionMeetOutcomeV1::Requirement(value) => {
+                                    add(3)?;
+                                    add(value.fields.parameter_profile.logical_parameters.len())?;
+                                }
+                                CandidateDefinitionMeetOutcomeV1::NoCommonProtocol(value) => {
+                                    add(1)?;
+                                    for fact in value.mismatch_facts.iter() {
+                                        add(1)?;
+                                        add(fact.observations.len())?;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for bundle in core.direct_authority.iter() {
+        // The bundle is counted by the caller. Enumerate owned nested records:
+        // application, code target, target protocol ref, invocation subject,
+        // parameter profile, argument relation, outcome, census, census request.
+        add(9)?;
+        add(bundle
+            .application
+            .expected_parameter_profile
+            .logical_parameters
+            .len())?;
+        add(bundle.application.arguments.values().len())?;
+        add(usize::from(bundle.relation.is_some()))?;
+        match &bundle.application.invocation_subject {
+            DirectCallInvocationSubjectV1::CurrentClosureValue { inherited, .. } => {
+                for _ in inherited.iter() {
+                    add(2)?;
+                } // inheritance and protocol ref
+            }
+            DirectCallInvocationSubjectV1::StaticDefinitionApplication { .. }
+            | DirectCallInvocationSubjectV1::TailDefinitionApplication { .. }
+            | DirectCallInvocationSubjectV1::TailSelfRecurrence { .. } => {}
+        }
+        match &bundle.application.application_match {
+            DirectCallApplicationMatchV1::ExactApplicationMatch => {}
+            DirectCallApplicationMatchV1::AdapterRequired(request) => {
+                add(1)?;
+                add(request.source_values.len())?;
+                add(request.target_values.len())?;
+            }
+        }
+        match &bundle.outcome {
+            DirectCallUsageOutcomeV1::Requirement { .. } => add(1)?, // direct rule request
+            DirectCallUsageOutcomeV1::RuleUnavailable { .. } => {}
+        }
+    }
+    Ok(total)
+}
+
+fn independently_count_frozen_predecessor_records(
+    core: &PrivateCallableTopologyV5AssemblyCore,
+) -> Result<usize, I2paErrorV1> {
+    let predecessor = &core.predecessor;
+    let shadow = &predecessor.shadow;
+    // Ownable aggregate records: core, predecessor, shadow, semantic table,
+    // protocol relations, two replay roots, subjects, meets, derivation profile,
+    // two registries, eligibility profile, graph, condensation, SCC authority.
+    // Separate traversal: no authoritative census or stored readiness is consulted.
+    let mut total = 16usize;
+    let mut add = |amount| -> Result<(), I2paErrorV1> {
+        total = total
+            .checked_add(amount)
+            .ok_or(I2paErrorV1::ResourceCounterOverflow(
+                "I2-P-A frozen predecessor records",
+            ))?;
+        Ok(())
+    };
+    for amount in [
+        shadow.semantic.objects.len(),
+        shadow.semantic.protocols.len(),
+        shadow.relations.references.len(),
+        shadow.capture_contracts.len(),
+        shadow.recursive_current.len(),
+        predecessor.subjects.origin_bindings.len(),
+        predecessor.subjects.projections.len(),
+        core.derivation_profile.direct.producers.len(),
+        core.derivation_profile.adapters.producers.len(),
+    ] {
+        add(amount)?;
+    }
+    for construction in shadow.relations.constructions.iter().rev() {
+        // Construction relation and its owned protocol-reference record.
+        let _ = construction;
+        add(2)?;
+    }
+    for usage in shadow.definition_usage.iter().rev() {
+        add(2)?; // definition usage and logical parameter profile
+        add(usage.parameter_profile.logical_parameters.len())?;
+    }
+    for contract in shadow.capture_contracts.iter().rev() {
+        add(contract.ordered_logical_capture_paths.len())?;
+    }
+    for recursive in shadow.recursive_current.iter().rev() {
+        add(recursive.origins.len())?;
+    }
+    for knowledge in predecessor
+        .traversal
+        .invocations
+        .iter()
+        .rev()
+        .map(|v| &v.candidates)
+        .chain(
+            predecessor
+                .ordinary
+                .invocations
+                .iter()
+                .rev()
+                .map(|v| &v.candidates),
+        )
+    {
+        add(1)?; // invocation; the knowledge enum is part of this record
+        match knowledge {
+            OriginAwareCandidateKnowledgeV1::Open => {}
+            OriginAwareCandidateKnowledgeV1::Closed { arms } => {
+                for arm in arms.iter().rev() {
+                    add(1)?;
+                    add(arm.origins.len())?;
+                }
+            }
+        }
+    }
+    for requirement in predecessor.subjects.requirements.iter().rev() {
+        add(3)?; // requirement, subject, logical parameter profile
+        add(requirement.parameter_profile.logical_parameters.len())?;
+    }
+    for outcome in predecessor
+        .meets
+        .ordinary
+        .iter()
+        .rev()
+        .map(|v| &v.outcome)
+        .chain(predecessor.meets.traversal.iter().rev().map(|v| &v.outcome))
+    {
+        add(2)?; // use record and use-site record
+        match outcome {
+            ProspectiveUseOutcomeV1::Open { .. } => add(2)?, // relation and outcome
+            ProspectiveUseOutcomeV1::Closed {
+                candidates,
+                outcome,
+                ..
+            } => {
+                add(3)?; // declaration, relation, closed-use outcome
+                for candidate in candidates.iter().rev() {
+                    add(2)?; // arm and candidate outcome
+                    match &candidate.outcome {
+                        CandidateDefinitionMeetOutcomeV1::Requirement(value) => {
+                            add(3)?; // subject, meet fields, parameter profile
+                            add(value.fields.parameter_profile.logical_parameters.len())?;
+                        }
+                        CandidateDefinitionMeetOutcomeV1::NoCommonProtocol(value) => {
+                            add(1)?; // subject
+                            for fact in value.mismatch_facts.iter().rev() {
+                                add(1)?;
+                                add(fact.observations.len())?;
+                            }
+                        }
+                    }
+                }
+                match outcome {
+                    ClosedProtocolUseMeetOutcomeV1::Requirement(value) => {
+                        add(2)?; // fields and parameter profile
+                        add(value.fields.parameter_profile.logical_parameters.len())?;
+                    }
+                    ClosedProtocolUseMeetOutcomeV1::NoCommonProtocol(value) => {
+                        for fact in value.mismatch_facts.iter().rev() {
+                            add(1)?;
+                            add(fact.observations.len())?;
+                        }
+                        // This outcome separately owns its candidate-outcome records.
+                        for candidate in value.candidate_outcomes.iter().rev() {
+                            add(2)?;
+                            match &candidate.outcome {
+                                CandidateDefinitionMeetOutcomeV1::Requirement(value) => {
+                                    add(3)?;
+                                    add(value.fields.parameter_profile.logical_parameters.len())?;
+                                }
+                                CandidateDefinitionMeetOutcomeV1::NoCommonProtocol(value) => {
+                                    add(1)?;
+                                    for fact in value.mismatch_facts.iter().rev() {
+                                        add(1)?;
+                                        add(fact.observations.len())?;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for bundle in core.direct_authority.iter().rev() {
+        // The bundle is counted by the caller. Enumerate owned nested records:
+        // application, code target, target protocol ref, invocation subject,
+        // parameter profile, argument relation, outcome, census, census request.
+        add(9)?;
+        add(bundle
+            .application
+            .expected_parameter_profile
+            .logical_parameters
+            .len())?;
+        add(bundle.application.arguments.values().len())?;
+        add(usize::from(bundle.relation.is_some()))?;
+        match &bundle.application.invocation_subject {
+            DirectCallInvocationSubjectV1::CurrentClosureValue { inherited, .. } => {
+                for _ in inherited.iter().rev() {
+                    add(2)?;
+                } // inheritance and protocol ref
+            }
+            DirectCallInvocationSubjectV1::StaticDefinitionApplication { .. }
+            | DirectCallInvocationSubjectV1::TailDefinitionApplication { .. }
+            | DirectCallInvocationSubjectV1::TailSelfRecurrence { .. } => {}
+        }
+        match &bundle.application.application_match {
+            DirectCallApplicationMatchV1::ExactApplicationMatch => {}
+            DirectCallApplicationMatchV1::AdapterRequired(request) => {
+                add(1)?;
+                add(request.source_values.len())?;
+                add(request.target_values.len())?;
+            }
+        }
+        match &bundle.outcome {
+            DirectCallUsageOutcomeV1::Requirement { .. } => add(1)?, // direct rule request
+            DirectCallUsageOutcomeV1::RuleUnavailable { .. } => {}
+        }
+    }
+    Ok(total)
+}
+
 fn frozen_d_semantic_record_census(
     eligible: &SealedEligibleCallableTopologyV5AuthorityV1,
 ) -> Result<usize, I2paErrorV1> {
@@ -2534,7 +2888,7 @@ fn frozen_d_semantic_record_census(
                         ],
                     )
                 })?,
-            7,
+            authoritative_frozen_predecessor_record_census(core)?,
         ],
     )
 }
@@ -2599,7 +2953,7 @@ fn independently_count_frozen_d_semantic_records(
     checked_sum(
         "I2-P-A frozen D semantic records",
         [
-            7,
+            independently_count_frozen_predecessor_records(core)?,
             references,
             core.scc_authority.records.len(),
             core.cross_relations.len(),
@@ -2617,15 +2971,104 @@ fn independently_count_frozen_d_semantic_records(
 fn authoritative_peak_boundaries(
     source_records: usize,
     eligible: &SealedEligibleCallableTopologyV5AuthorityV1,
+    frozen_adjuncts: &PrivateCallableTopologyV5ValidationAdjunctsV1,
     behavior: &CallableBehaviorTopologyWitnessV1,
     indexes: &PrivateI2paDerivedIndexesV1,
 ) -> Result<[usize; 11], I2paErrorV1> {
     let frozen_semantic = frozen_d_semantic_record_census(eligible)?;
     let behavior_records = behavior_record_census(behavior)?;
+    authoritative_peak_boundaries_from_counts(
+        source_records,
+        frozen_semantic,
+        frozen_adjuncts.derived_indexes.entries.len(),
+        behavior_records,
+        indexes.entries.len(),
+    )
+}
+
+fn reserve_peak_before_witness_construction(
+    source_records: usize,
+    eligible: &SealedEligibleCallableTopologyV5AuthorityV1,
+    frozen_adjuncts: &PrivateCallableTopologyV5ValidationAdjunctsV1,
+    meter: &mut I2paMeterV1,
+) -> Result<(), I2paErrorV1> {
+    let core = &eligible.core;
+    let owner_count = core.predecessor.shadow.owners.len();
+    let scc_reference_count =
+        core.scc_authority
+            .records
+            .iter()
+            .try_fold(0usize, |count, record| {
+                checked_sum(
+                    "I2-P-A planned SCC references",
+                    [
+                        count,
+                        record.internal_references.len(),
+                        record.external_references.len(),
+                        record.open_references.len(),
+                    ],
+                )
+            })?;
+    let projected_records = checked_sum(
+        "I2-P-A planned behavior records",
+        [
+            owner_count,
+            core.occurrences.len(),
+            core.direct_edges.len(),
+            core.candidate_edges.len(),
+            core.open_dependencies.len(),
+            core.iterations.len(),
+            core.scc_authority.records.len(),
+            scc_reference_count,
+            3,
+        ],
+    )?;
+    let index_entries = checked_sum(
+        "I2-P-A planned index records",
+        [
+            owner_count,
+            owner_count,
+            owner_count,
+            core.occurrences.len(),
+            core.direct_edges.len(),
+            core.candidate_edges.len(),
+            core.open_dependencies.len(),
+            core.iterations.len(),
+            core.scc_authority.records.len(),
+        ],
+    )?;
+    let boundaries = authoritative_peak_boundaries_from_counts(
+        source_records,
+        frozen_d_semantic_record_census(eligible)?,
+        frozen_adjuncts.derived_indexes.entries.len(),
+        projected_records,
+        index_entries,
+    )?;
+    // This is a canonical reservation, not an allocator observation. All
+    // subsequent projection sizes must reconstruct to these sealed-source
+    // counts before a token can be issued.
+    for census in boundaries {
+        meter.observe_peak(census)?;
+    }
+    Ok(())
+}
+
+fn authoritative_peak_boundaries_from_counts(
+    source_records: usize,
+    frozen_semantic: usize,
+    frozen_index_entries: usize,
+    behavior_records: usize,
+    index_entries: usize,
+) -> Result<[usize; 11], I2paErrorV1> {
     let base = I2paLiveAuthorityCensusV1 {
         source_program_records: source_records,
         frozen_d_semantic_records: frozen_semantic,
-        frozen_d_validation_records: 3,
+        // Frozen adjunct wrapper, index record, readiness record, and every
+        // retained index entry. Byte buffers are not extra logical records.
+        frozen_d_validation_records: checked_sum(
+            "I2-P-A frozen validation records",
+            [3, frozen_index_entries],
+        )?,
         sealed_source_wrappers: 1,
         reconstruction_records: 1,
         v4_correspondence_records: 1,
@@ -2674,7 +3117,7 @@ fn authoritative_peak_boundaries(
         behavior_projection_records: behavior_records,
         behavior_witness_records: 1,
         binding_records: 1,
-        derived_index_entries: indexes.entries.len(),
+        derived_index_entries: index_entries,
         derived_index_records: 1,
         ..base
     }
@@ -2685,10 +3128,10 @@ fn authoritative_peak_boundaries(
         behavior_projection_records: behavior_records,
         behavior_witness_records: 1,
         binding_records: 1,
-        derived_index_entries: indexes.entries.len(),
+        derived_index_entries: index_entries,
         derived_index_records: 1,
         independent_comparison_records: behavior_records
-            .checked_add(indexes.entries.len())
+            .checked_add(index_entries)
             .and_then(|value| value.checked_add(6))
             .ok_or(I2paErrorV1::ResourceCounterOverflow(
                 "I2-P-A peak live authority records",
@@ -2702,7 +3145,7 @@ fn authoritative_peak_boundaries(
         behavior_projection_records: behavior_records,
         behavior_witness_records: 1,
         binding_records: 1,
-        derived_index_entries: indexes.entries.len(),
+        derived_index_entries: index_entries,
         derived_index_records: 1,
         readiness_records: 1,
         ..base
@@ -2714,7 +3157,7 @@ fn authoritative_peak_boundaries(
         behavior_projection_records: behavior_records,
         behavior_witness_records: 1,
         binding_records: 1,
-        derived_index_entries: indexes.entries.len(),
+        derived_index_entries: index_entries,
         derived_index_records: 1,
         readiness_records: 1,
         prepared_token_records: 1,
@@ -2728,7 +3171,7 @@ fn authoritative_peak_boundaries(
         behavior_projection_records: behavior_records,
         behavior_witness_records: 1,
         binding_records: 1,
-        derived_index_entries: indexes.entries.len(),
+        derived_index_entries: index_entries,
         derived_index_records: 1,
         readiness_records: 1,
         committed_candidate_records: 1,
@@ -2742,10 +3185,19 @@ fn authoritative_peak_boundaries(
 fn independently_reconstruct_peak_boundaries(
     source_records: usize,
     eligible: &SealedEligibleCallableTopologyV5AuthorityV1,
+    frozen_adjuncts: &PrivateCallableTopologyV5ValidationAdjunctsV1,
     behavior: &CallableBehaviorTopologyWitnessV1,
     indexes: &PrivateI2paDerivedIndexesV1,
 ) -> Result<[usize; 11], I2paErrorV1> {
     let frozen = independently_count_frozen_d_semantic_records(eligible)?;
+    let frozen_validation = frozen_adjuncts
+        .derived_indexes
+        .entries
+        .len()
+        .checked_add(3)
+        .ok_or(I2paErrorV1::ResourceCounterOverflow(
+            "I2-P-A frozen validation records",
+        ))?;
     let behavior_records = independently_count_behavior_records(behavior)?;
     let index_records = indexes.entries.len();
     let independent = behavior_records
@@ -2772,16 +3224,34 @@ fn independently_reconstruct_peak_boundaries(
     )?;
     let totals = [
         [source_records, 1, 0, 0, 0, 0, 0, 0],
-        [source_records, 1, frozen, 3, 1, 1, 1, 0],
-        [source_records, 1, frozen, 3, 1, 1, 1, 1],
-        [source_records, 1, frozen, 3, 1, 1, 2, 1],
-        [source_records, 1, frozen, 3, 1, 1, behavior_plus_three, 1],
-        [source_records, 1, frozen, 3, 1, 1, behavior_plus_four, 1],
+        [source_records, 1, frozen, frozen_validation, 1, 1, 1, 0],
+        [source_records, 1, frozen, frozen_validation, 1, 1, 1, 1],
+        [source_records, 1, frozen, frozen_validation, 1, 1, 2, 1],
         [
             source_records,
             1,
             frozen,
-            3,
+            frozen_validation,
+            1,
+            1,
+            behavior_plus_three,
+            1,
+        ],
+        [
+            source_records,
+            1,
+            frozen,
+            frozen_validation,
+            1,
+            1,
+            behavior_plus_four,
+            1,
+        ],
+        [
+            source_records,
+            1,
+            frozen,
+            frozen_validation,
             1,
             1,
             behavior_indexes_plus_five,
@@ -2791,7 +3261,7 @@ fn independently_reconstruct_peak_boundaries(
             source_records,
             1,
             frozen,
-            3,
+            frozen_validation,
             1,
             1,
             behavior_indexes_independent_plus_five,
@@ -2801,7 +3271,7 @@ fn independently_reconstruct_peak_boundaries(
             source_records,
             1,
             frozen,
-            3,
+            frozen_validation,
             1,
             1,
             behavior_indexes_plus_six,
@@ -2811,7 +3281,7 @@ fn independently_reconstruct_peak_boundaries(
             source_records,
             0,
             frozen,
-            3,
+            frozen_validation,
             1,
             1,
             behavior_indexes_plus_six,
@@ -2821,7 +3291,7 @@ fn independently_reconstruct_peak_boundaries(
             source_records,
             0,
             frozen,
-            3,
+            frozen_validation,
             1,
             1,
             behavior_indexes_plus_six,
@@ -4210,6 +4680,14 @@ fn prepare_i2pa_witness_stage_v1(
         .and_then(|()| meter.charge(I2paMeteredResourceV1::SourceCanonicalBytes, source_bytes))
         .map_err(|error| reject(I2paFailureStageV1::SuccessfulSourceValidation, error))?;
 
+    reserve_peak_before_witness_construction(
+        source_records,
+        &eligible,
+        &frozen_adjuncts,
+        &mut meter,
+    )
+    .map_err(|error| reject(I2paFailureStageV1::SuccessfulSourceValidation, error))?;
+
     let mut identity_session = Box::new(i2pa_identity_session());
     let exact_witness = Box::new(
         derive_exact_source_witness(&eligible, &mut identity_session, &mut meter)
@@ -4314,6 +4792,7 @@ fn finalize_i2pa_authority_v1(
     let authoritative_boundaries = authoritative_peak_boundaries(
         source_records,
         &eligible,
+        &frozen_adjuncts,
         &behavior_witness,
         &derived_indexes,
     )
@@ -4321,6 +4800,7 @@ fn finalize_i2pa_authority_v1(
     let independent_boundaries = independently_reconstruct_peak_boundaries(
         source_records,
         &eligible,
+        &frozen_adjuncts,
         &behavior_witness,
         &derived_indexes,
     )
@@ -4331,6 +4811,7 @@ fn finalize_i2pa_authority_v1(
             I2paErrorV1::ReadinessMismatch,
         ));
     }
+    let reserved_peak = meter.counters.peak_live_authority_records;
     for census in authoritative_boundaries[..8].iter().copied() {
         meter
             .observe_peak(census)
@@ -4342,6 +4823,12 @@ fn finalize_i2pa_authority_v1(
             I2paErrorV1::ReadinessMismatch,
         )
     })?;
+    if reserved_peak != terminal_peak {
+        return Err(reject(
+            I2paFailureStageV1::IndependentReconstruction,
+            I2paErrorV1::ReadinessMismatch,
+        ));
+    }
     let expected_readiness = Box::new(
         prepare_independent_expected_readiness_v1(&mut meter, terminal_peak)
             .map_err(|error| reject(I2paFailureStageV1::IndependentReconstruction, error))?,
@@ -5587,6 +6074,7 @@ pub(super) fn peak_census_boundaries_for_test(
     ordinals: &[(DefId, u32)],
 ) -> Result<(), I2paErrorV1> {
     let source_records = source_record_census(&module)?;
+    let rejected_source = semantically_typed_fixture(module.clone());
     let source = semantically_typed_fixture(module);
     let prepared = match PrivateI2paConstructionSessionV1::fixture(
         source,
@@ -5602,12 +6090,14 @@ pub(super) fn peak_census_boundaries_for_test(
     let authoritative = authoritative_peak_boundaries(
         source_records,
         &prepared.eligible,
+        &prepared.adjuncts.frozen_adjuncts,
         &prepared.behavior_witness,
         &prepared.adjuncts.derived_indexes,
     )?;
     let independent = independently_reconstruct_peak_boundaries(
         source_records,
         &prepared.eligible,
+        &prepared.adjuncts.frozen_adjuncts,
         &prepared.behavior_witness,
         &prepared.adjuncts.derived_indexes,
     )?;
@@ -5625,6 +6115,78 @@ pub(super) fn peak_census_boundaries_for_test(
                 .peak_live_authority_records
     {
         return Err(I2paErrorV1::ReadinessMismatch);
+    }
+    // Independent sensitivity oracles for formerly omitted nested authority.
+    // These are census-only malformed copies, never candidate constructors.
+    let baseline = frozen_d_semantic_record_census(&prepared.eligible)?;
+    let mut changed = SealedEligibleCallableTopologyV5AuthorityV1 {
+        core: prepared.eligible.core.clone(),
+        eligibility_profile: prepared.eligible.eligibility_profile.clone(),
+        identity: prepared.eligible.identity.clone(),
+    };
+    let mut usage = changed.core.predecessor.shadow.definition_usage.to_vec();
+    if let Some(removed) = usage.pop() {
+        let removed_records = 2 + removed.parameter_profile.logical_parameters.len();
+        changed.core.predecessor.shadow.definition_usage = usage.into_boxed_slice();
+        assert_eq!(
+            frozen_d_semantic_record_census(&changed)?,
+            baseline - removed_records
+        );
+        assert_eq!(
+            independently_count_frozen_d_semantic_records(&changed)?,
+            baseline - removed_records
+        );
+    }
+    let mut extra_index = prepared.adjuncts.frozen_adjuncts.clone();
+    if let Some(entry) = extra_index.derived_indexes.entries.first().cloned() {
+        let mut entries = extra_index.derived_indexes.entries.to_vec();
+        entries.push(entry);
+        extra_index.derived_indexes.entries = entries.into_boxed_slice();
+        let changed_boundaries = authoritative_peak_boundaries(
+            source_records,
+            &prepared.eligible,
+            &extra_index,
+            &prepared.behavior_witness,
+            &prepared.adjuncts.derived_indexes,
+        )?;
+        let independently_changed = independently_reconstruct_peak_boundaries(
+            source_records,
+            &prepared.eligible,
+            &extra_index,
+            &prepared.behavior_witness,
+            &prepared.adjuncts.derived_indexes,
+        )?;
+        assert_eq!(changed_boundaries, independently_changed);
+        assert_eq!(changed_boundaries[0], authoritative[0]);
+        for index in 1..11 {
+            assert_eq!(changed_boundaries[index], authoritative[index] + 1);
+        }
+    }
+    let mut limits = I2paLimitsV1::default();
+    limits.peak_live_authority_records = maximum - 1;
+    match PrivateI2paConstructionSessionV1::fixture(
+        rejected_source,
+        ordinals.iter().copied().collect(),
+        limits,
+        Some(I2paFailureStageV1::ExactWitnessConstruction),
+    )
+    .prepare()
+    {
+        PrivateI2paPrepareResultV1::Rejected(failure) => {
+            assert_eq!(
+                failure.stage,
+                I2paFailureStageV1::SuccessfulSourceValidation
+            );
+            assert!(matches!(
+                failure.error,
+                I2paErrorV1::ResourceLimitExceeded {
+                    resource: "I2-P-A peak live authority records",
+                    ..
+                }
+            ));
+            assert!(failure.source.module().callable_topology.is_none());
+        }
+        PrivateI2paPrepareResultV1::Prepared(_) => return Err(I2paErrorV1::ReadinessMismatch),
     }
     Ok(())
 }
@@ -5938,6 +6500,62 @@ pub(super) fn architecture_guard_for_test() {
 
 #[cfg(test)]
 #[test]
+#[ignore = "manual admission-boundary measurement for the R1 source-review record"]
+fn i2pa_measure_full_transaction_admission_boundary() {
+    use super::tests::{acyclic_direct_chain_fixture, cyclic_direct_fixture};
+    fn accepts(count: usize, cyclic: bool) -> bool {
+        let (module, ordinals) = if cyclic {
+            cyclic_direct_fixture(count)
+        } else {
+            acyclic_direct_chain_fixture(count)
+        };
+        let source = semantically_typed_fixture(module);
+        match PrivateI2paConstructionSessionV1::fixture(
+            source,
+            ordinals.into_iter().collect(),
+            I2paLimitsV1::default(),
+            None,
+        )
+        .prepare()
+        {
+            PrivateI2paPrepareResultV1::Prepared(prepared) => {
+                let candidate = commit_private_candidate(prepared);
+                println!(
+                    "ADMISSION cyclic={cyclic} count={count} accepted counters={:?}",
+                    candidate.validation.readiness.counters
+                );
+                true
+            }
+            PrivateI2paPrepareResultV1::Rejected(failure) => {
+                println!(
+                    "ADMISSION cyclic={cyclic} count={count} rejected stage={:?} error={:?}",
+                    failure.stage, failure.error
+                );
+                assert!(matches!(
+                    failure.error,
+                    I2paErrorV1::ResourceLimitExceeded { .. }
+                ));
+                false
+            }
+        }
+    }
+    for cyclic in [false, true] {
+        let mut low = 64;
+        let mut high = 128;
+        while high - low > 1 {
+            let middle = low + (high - low) / 2;
+            if accepts(middle, cyclic) {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        println!("ADMISSION_BOUNDARY cyclic={cyclic} accepted={low} rejected={high}");
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
     use super::tests::{
         DirectFixtureKind, acyclic_direct_chain_fixture, cyclic_direct_fixture, direct_fixture,
@@ -6013,19 +6631,14 @@ fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
                 let empty = MonoCatModule::new(crate::pcg::arena::MonoCatGraph::new());
                 prepare_commit_and_drop(empty, &[], 0, 0, 0);
             }
-            // The frozen I2B-C predecessor's 64 MiB canonical-authority cap
-            // rejects the complete production-shaped transaction at both the
-            // Complete production-shaped transactions at 1,024 owners and
-            // above reject in the frozen candidate-authority layer at its 64
-            // MiB canonical-byte ceiling.  The 512- and 256-owner tiers reach
-            // the frozen I2B-D aggregate-work ceiling, and the 128-owner tier
-            // reaches I2-P-A's own reconstruction-work ceiling.  The next
-            // lower power of two is therefore the largest bracketed full-
-            // pipeline acceptance tier for both graph shapes.  The frozen
-            // predecessor's synthetic graph-primitive test separately covers
-            // 16,384 vertices without claiming full-pipeline admission.
-            const ADVERSARIAL_CHAIN_MEMBERS: usize = 64;
-            const ADVERSARIAL_SCC_MEMBERS: usize = 64;
+            // Measured complete-transaction admission boundaries, not merely
+            // the last passing power of two: 86/87 chain owners and 78/79 SCC
+            // owners straddle I2-P-A's 134,217,728 reconstruction-work limit.
+            // Larger tiers also hit frozen predecessor limits. The separate
+            // frozen 16,384-vertex SCC primitive test does not imply admission
+            // of a full source/requirements/witness transaction at that size.
+            const ADVERSARIAL_CHAIN_MEMBERS: usize = 86;
+            const ADVERSARIAL_SCC_MEMBERS: usize = 78;
             {
                 let (acyclic, ordinals) = acyclic_direct_chain_fixture(ADVERSARIAL_CHAIN_MEMBERS);
                 prepare_commit_and_drop(
@@ -6036,9 +6649,14 @@ fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
                     1,
                 );
                 prepare_late_failure(
-                    acyclic,
+                    acyclic.clone(),
                     &ordinals,
                     I2paFailureStageV1::IndependentReconstruction,
+                );
+                prepare_late_failure(
+                    acyclic,
+                    &ordinals,
+                    I2paFailureStageV1::PrivateCandidateCommitPreparation,
                 );
             }
             {
@@ -6051,9 +6669,14 @@ fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
                     ADVERSARIAL_SCC_MEMBERS,
                 );
                 prepare_late_failure(
-                    cyclic,
+                    cyclic.clone(),
                     &ordinals,
                     I2paFailureStageV1::PrivateCandidateCommitPreparation,
+                );
+                prepare_late_failure(
+                    cyclic,
+                    &ordinals,
+                    I2paFailureStageV1::IndependentReconstruction,
                 );
             }
 
