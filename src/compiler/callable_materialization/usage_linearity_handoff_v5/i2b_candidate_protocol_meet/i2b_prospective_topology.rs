@@ -7988,6 +7988,71 @@ mod tests {
         (module, vec![(callee, 1), (caller, 2)])
     }
 
+    pub(super) fn acyclic_direct_chain_fixture(
+        member_count: usize,
+    ) -> (MonoCatModule, Vec<(DefId, u32)>) {
+        assert!(member_count > 1);
+        let mut graph = MonoCatGraph::new();
+        let mut arguments = Vec::with_capacity(member_count - 1);
+        let mut roots = Vec::with_capacity(member_count);
+        for index in 0..member_count {
+            if index + 1 == member_count {
+                roots.push(graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic));
+            } else {
+                let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+                arguments.push(argument);
+                roots.push(graph.add_node(
+                    MonoCatNode::CatApplyStatic {
+                        callee: DefId::new(index + 1),
+                        args: argument,
+                    },
+                    SourceAnchor::Synthetic,
+                ));
+            }
+        }
+        let mut module = MonoCatModule::new(graph);
+        let mut definitions = Vec::with_capacity(member_count);
+        for (index, root) in roots.iter().enumerate() {
+            definitions.push(add_definition(
+                &mut module,
+                &format!("chain-stress.member-{index}"),
+                DefinitionKind::Function,
+                1,
+                *root,
+            ));
+        }
+        let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Borrowed,
+            result_ownership: OwnershipConvention::Borrowed,
+            effects: module.callable_signatures.pure_effects,
+        });
+        for definition in definitions.iter().copied() {
+            module.callable_signatures.by_definition[definition] = Some(protocol);
+            module.callable_signatures.outputs_by_definition[definition] = Some(i64_object);
+        }
+        for node in roots.iter().copied().chain(arguments) {
+            module.node_semantic_signatures[node] = Some(SemanticMorphismSignature {
+                source: i64_object,
+                target: i64_object,
+            });
+        }
+        publish_v4(&mut module);
+        let ordinals = definitions
+            .into_iter()
+            .enumerate()
+            .map(|(index, definition)| {
+                (
+                    definition,
+                    u32::try_from(index + 1).expect("bounded chain fixture ordinal"),
+                )
+            })
+            .collect();
+        (module, ordinals)
+    }
+
     pub(super) fn cyclic_direct_fixture(member_count: usize) -> (MonoCatModule, Vec<(DefId, u32)>) {
         assert!(member_count > 1);
         let mut graph = MonoCatGraph::new();
@@ -8381,7 +8446,7 @@ mod tests {
         (module, vec![(callee, 1), (caller, 2)])
     }
 
-    fn iterate_direct_fixture() -> (MonoCatModule, Vec<(DefId, u32)>) {
+    pub(super) fn iterate_direct_fixture() -> (MonoCatModule, Vec<(DefId, u32)>) {
         let (mut module, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
         let caller = DefId::new(1);
         let step = module.definitions[caller].root;
@@ -11214,6 +11279,12 @@ mod tests {
     fn i2pa_exact_limits_accept_and_each_used_category_rejects_one_under() {
         let (module, ordinals) = iterate_direct_fixture();
         i2p_private_candidate::readiness_limits_for_test(module, &ordinals).unwrap();
+    }
+
+    #[test]
+    fn i2pa_peak_authority_is_the_independent_maximum_of_eleven_boundaries() {
+        let (module, ordinals) = iterate_direct_fixture();
+        i2p_private_candidate::peak_census_boundaries_for_test(module, &ordinals).unwrap();
     }
 
     #[test]

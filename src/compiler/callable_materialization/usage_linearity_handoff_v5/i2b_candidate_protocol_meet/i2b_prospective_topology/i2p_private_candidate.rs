@@ -208,6 +208,255 @@ impl I2paReadinessCountersV1 {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+enum I2paMeteredResourceV1 {
+    SourceRecords,
+    SourceCanonicalBytes,
+    Owners,
+    Occurrences,
+    ConcreteRelations,
+    OpenDependencies,
+    Iterations,
+    PathComponents,
+    SccRecords,
+    SccReferences,
+    DerivedIndexEntries,
+    CanonicalOutputBytes,
+    CanonicalOrderingWork,
+    ReconstructionWork,
+}
+
+#[derive(Debug)]
+struct I2paMeterV1 {
+    limits: I2paLimitsV1,
+    counters: I2paReadinessCountersV1,
+}
+
+impl I2paMeterV1 {
+    fn new(limits: I2paLimitsV1) -> Self {
+        Self {
+            limits,
+            counters: I2paReadinessCountersV1::default(),
+        }
+    }
+
+    fn resource_state(&self, resource: I2paMeteredResourceV1) -> (usize, usize, &'static str) {
+        match resource {
+            I2paMeteredResourceV1::SourceRecords => (
+                self.counters.source_records,
+                self.limits.source_records,
+                "I2-P-A source records",
+            ),
+            I2paMeteredResourceV1::SourceCanonicalBytes => (
+                self.counters.source_canonical_bytes,
+                self.limits.source_canonical_bytes,
+                "I2-P-A source canonical bytes",
+            ),
+            I2paMeteredResourceV1::Owners => {
+                (self.counters.owners, self.limits.owners, "I2-P-A owners")
+            }
+            I2paMeteredResourceV1::Occurrences => (
+                self.counters.occurrences,
+                self.limits.occurrences,
+                "I2-P-A occurrences",
+            ),
+            I2paMeteredResourceV1::ConcreteRelations => (
+                self.counters.concrete_relations,
+                self.limits.concrete_relations,
+                "I2-P-A concrete relations",
+            ),
+            I2paMeteredResourceV1::OpenDependencies => (
+                self.counters.open_dependencies,
+                self.limits.open_dependencies,
+                "I2-P-A open dependencies",
+            ),
+            I2paMeteredResourceV1::Iterations => (
+                self.counters.iterations,
+                self.limits.iterations,
+                "I2-P-A Iterate records",
+            ),
+            I2paMeteredResourceV1::PathComponents => (
+                self.counters.path_components,
+                self.limits.path_components,
+                "I2-P-A path components",
+            ),
+            I2paMeteredResourceV1::SccRecords => (
+                self.counters.scc_records,
+                self.limits.scc_records,
+                "I2-P-A SCC records",
+            ),
+            I2paMeteredResourceV1::SccReferences => (
+                self.counters.scc_references,
+                self.limits.scc_references,
+                "I2-P-A SCC references",
+            ),
+            I2paMeteredResourceV1::DerivedIndexEntries => (
+                self.counters.derived_index_entries,
+                self.limits.derived_index_entries,
+                "I2-P-A derived-index entries",
+            ),
+            I2paMeteredResourceV1::CanonicalOutputBytes => (
+                self.counters.canonical_output_bytes,
+                self.limits.canonical_output_bytes,
+                "I2-P-A canonical output bytes",
+            ),
+            I2paMeteredResourceV1::CanonicalOrderingWork => (
+                self.counters.canonical_ordering_work,
+                self.limits.canonical_ordering_work,
+                "I2-P-A canonical ordering work",
+            ),
+            I2paMeteredResourceV1::ReconstructionWork => (
+                self.counters.reconstruction_work,
+                self.limits.reconstruction_work,
+                "I2-P-A reconstruction work",
+            ),
+        }
+    }
+
+    fn set_resource(&mut self, resource: I2paMeteredResourceV1, value: usize) {
+        match resource {
+            I2paMeteredResourceV1::SourceRecords => self.counters.source_records = value,
+            I2paMeteredResourceV1::SourceCanonicalBytes => {
+                self.counters.source_canonical_bytes = value
+            }
+            I2paMeteredResourceV1::Owners => self.counters.owners = value,
+            I2paMeteredResourceV1::Occurrences => self.counters.occurrences = value,
+            I2paMeteredResourceV1::ConcreteRelations => self.counters.concrete_relations = value,
+            I2paMeteredResourceV1::OpenDependencies => self.counters.open_dependencies = value,
+            I2paMeteredResourceV1::Iterations => self.counters.iterations = value,
+            I2paMeteredResourceV1::PathComponents => self.counters.path_components = value,
+            I2paMeteredResourceV1::SccRecords => self.counters.scc_records = value,
+            I2paMeteredResourceV1::SccReferences => self.counters.scc_references = value,
+            I2paMeteredResourceV1::DerivedIndexEntries => {
+                self.counters.derived_index_entries = value
+            }
+            I2paMeteredResourceV1::CanonicalOutputBytes => {
+                self.counters.canonical_output_bytes = value
+            }
+            I2paMeteredResourceV1::CanonicalOrderingWork => {
+                self.counters.canonical_ordering_work = value
+            }
+            I2paMeteredResourceV1::ReconstructionWork => self.counters.reconstruction_work = value,
+        }
+    }
+
+    fn charge(
+        &mut self,
+        resource: I2paMeteredResourceV1,
+        amount: usize,
+    ) -> Result<(), I2paErrorV1> {
+        let (current, limit, label) = self.resource_state(resource);
+        let next = current
+            .checked_add(amount)
+            .ok_or(I2paErrorV1::ResourceCounterOverflow(label))?;
+        if next > limit {
+            return Err(I2paErrorV1::ResourceLimitExceeded {
+                resource: label,
+                limit,
+            });
+        }
+        let aggregate = self.counters.aggregate_work.checked_add(amount).ok_or(
+            I2paErrorV1::ResourceCounterOverflow("I2-P-A aggregate work"),
+        )?;
+        if aggregate > self.limits.aggregate_work {
+            return Err(I2paErrorV1::ResourceLimitExceeded {
+                resource: "I2-P-A aggregate work",
+                limit: self.limits.aggregate_work,
+            });
+        }
+        self.set_resource(resource, next);
+        self.counters.aggregate_work = aggregate;
+        Ok(())
+    }
+
+    fn charge_aggregate_only(&mut self, amount: usize) -> Result<(), I2paErrorV1> {
+        let next = self.counters.aggregate_work.checked_add(amount).ok_or(
+            I2paErrorV1::ResourceCounterOverflow("I2-P-A aggregate work"),
+        )?;
+        if next > self.limits.aggregate_work {
+            return Err(I2paErrorV1::ResourceLimitExceeded {
+                resource: "I2-P-A aggregate work",
+                limit: self.limits.aggregate_work,
+            });
+        }
+        self.counters.aggregate_work = next;
+        Ok(())
+    }
+
+    fn precharge_sort(&mut self, len: usize) -> Result<(), I2paErrorV1> {
+        self.charge(
+            I2paMeteredResourceV1::CanonicalOrderingWork,
+            sort_work(len)?,
+        )
+    }
+
+    fn observe_peak(&mut self, census: usize) -> Result<(), I2paErrorV1> {
+        if census > self.limits.peak_live_authority_records {
+            return Err(I2paErrorV1::ResourceLimitExceeded {
+                resource: "I2-P-A peak live authority records",
+                limit: self.limits.peak_live_authority_records,
+            });
+        }
+        self.counters.peak_live_authority_records =
+            self.counters.peak_live_authority_records.max(census);
+        Ok(())
+    }
+
+    fn snapshot(&self) -> I2paReadinessCountersV1 {
+        self.counters
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct I2paLiveAuthorityCensusV1 {
+    source_program_records: usize,
+    frozen_d_semantic_records: usize,
+    frozen_d_validation_records: usize,
+    sealed_source_wrappers: usize,
+    exact_witness_records: usize,
+    behavior_projection_records: usize,
+    behavior_witness_records: usize,
+    binding_records: usize,
+    derived_index_entries: usize,
+    derived_index_records: usize,
+    independent_comparison_records: usize,
+    readiness_records: usize,
+    reconstruction_records: usize,
+    v4_correspondence_records: usize,
+    owning_session_records: usize,
+    validation_wrapper_records: usize,
+    prepared_token_records: usize,
+    committed_candidate_records: usize,
+}
+
+impl I2paLiveAuthorityCensusV1 {
+    fn total(self) -> Result<usize, I2paErrorV1> {
+        checked_sum(
+            "I2-P-A peak live authority records",
+            [
+                self.source_program_records,
+                self.frozen_d_semantic_records,
+                self.frozen_d_validation_records,
+                self.sealed_source_wrappers,
+                self.exact_witness_records,
+                self.behavior_projection_records,
+                self.behavior_witness_records,
+                self.binding_records,
+                self.derived_index_entries,
+                self.derived_index_records,
+                self.independent_comparison_records,
+                self.readiness_records,
+                self.reconstruction_records,
+                self.v4_correspondence_records,
+                self.owning_session_records,
+                self.validation_wrapper_records,
+                self.prepared_token_records,
+                self.committed_candidate_records,
+            ],
+        )
+    }
+}
+
 #[derive(Debug)]
 struct ExactCallableTopologyV5SourceWitnessV1 {
     source_identity: StableProspectiveCallableTopologyIdentityV5,
@@ -299,14 +548,12 @@ struct I2paDerivedIndexEntryV1 {
 #[derive(Debug)]
 struct PrivateI2paDerivedIndexesV1 {
     entries: Box<[I2paDerivedIndexEntryV1]>,
-    canonical_bytes: Box<[u8]>,
     identity: StablePrivateI2paDerivedIndexesIdentityV1,
 }
 
 #[derive(Debug)]
 struct PrivateI2paReadinessRecordV1 {
     counters: I2paReadinessCountersV1,
-    canonical_bytes: Box<[u8]>,
     identity: StablePrivateI2paReadinessIdentityV1,
 }
 
@@ -466,6 +713,76 @@ fn append_bytes(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), I2paErrorV1> {
     Ok(())
 }
 
+fn reconstruction_append(
+    bytes: &mut Vec<u8>,
+    value: &[u8],
+    meter: &mut I2paMeterV1,
+) -> Result<(), I2paErrorV1> {
+    meter.charge(I2paMeteredResourceV1::ReconstructionWork, value.len())?;
+    bytes.extend_from_slice(value);
+    Ok(())
+}
+
+fn reconstruction_push(
+    bytes: &mut Vec<u8>,
+    value: u8,
+    meter: &mut I2paMeterV1,
+) -> Result<(), I2paErrorV1> {
+    meter.charge(I2paMeteredResourceV1::ReconstructionWork, 1)?;
+    bytes.push(value);
+    Ok(())
+}
+
+fn reconstruction_len(
+    bytes: &mut Vec<u8>,
+    len: usize,
+    meter: &mut I2paMeterV1,
+) -> Result<(), I2paErrorV1> {
+    let encoded = u64::try_from(len)
+        .map_err(|_| I2paErrorV1::CanonicalLengthOverflow)?
+        .to_le_bytes();
+    reconstruction_append(bytes, &encoded, meter)
+}
+
+fn reconstruction_bytes(
+    bytes: &mut Vec<u8>,
+    value: &[u8],
+    meter: &mut I2paMeterV1,
+) -> Result<(), I2paErrorV1> {
+    reconstruction_len(bytes, value.len(), meter)?;
+    reconstruction_append(bytes, value, meter)
+}
+
+fn framed_size(value: &[u8]) -> Result<usize, I2paErrorV1> {
+    8usize
+        .checked_add(value.len())
+        .ok_or(I2paErrorV1::CanonicalLengthOverflow)
+}
+
+fn identity_set_size<T>(
+    values: &[T],
+    identity: impl Fn(&T) -> &[u8],
+) -> Result<usize, I2paErrorV1> {
+    checked_sum(
+        "I2-P-A canonical output bytes",
+        std::iter::once(8).chain(
+            values
+                .iter()
+                .map(|value| framed_size(identity(value)))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+    )
+}
+
+fn exact_source_payload_size(
+    source: &StableProspectiveCallableTopologyIdentityV5,
+) -> Result<usize, I2paErrorV1> {
+    checked_sum(
+        "I2-P-A canonical output bytes",
+        [4, 4, 1, framed_size(source.canonical_bytes())?],
+    )
+}
+
 fn checked_sum(
     resource: &'static str,
     values: impl IntoIterator<Item = usize>,
@@ -542,6 +859,7 @@ fn exact_source_payload(
 fn derive_exact_source_witness(
     source: &SealedEligibleCallableTopologyV5AuthorityV1,
     session: &mut I1Session,
+    meter: &mut I2paMeterV1,
 ) -> Result<ExactCallableTopologyV5SourceWitnessV1, I2paErrorV1> {
     source.identity.validate()?;
     let mut expected_source = Vec::new();
@@ -557,6 +875,11 @@ fn derive_exact_source_witness(
     {
         return Err(I2paErrorV1::ExactWitnessMismatch);
     }
+    meter.charge(
+        I2paMeteredResourceV1::CanonicalOutputBytes,
+        exact_source_payload_size(&source.identity)?,
+    )?;
+    meter.charge_aggregate_only(1)?;
     let identity = StableExactCallableTopologyV5SourceWitnessIdentityV1::mint(
         session,
         exact_source_payload(&source.identity)?,
@@ -569,7 +892,13 @@ fn derive_exact_source_witness(
 
 fn project_owners(
     core: &PrivateCallableTopologyV5AssemblyCore,
+    meter: &mut I2paMeterV1,
 ) -> Result<Box<[StableCallableOwnerDefinitionIdentityV5]>, I2paErrorV1> {
+    meter.charge(
+        I2paMeteredResourceV1::Owners,
+        core.predecessor.shadow.owners.len(),
+    )?;
+    meter.precharge_sort(core.predecessor.shadow.owners.len())?;
     let mut owners = core
         .predecessor
         .shadow
@@ -585,7 +914,34 @@ fn project_owners(
 fn project_occurrences(
     core: &PrivateCallableTopologyV5AssemblyCore,
     reverse: bool,
+    meter: &mut I2paMeterV1,
 ) -> Result<Box<[BehaviorCallOccurrenceV1]>, I2paErrorV1> {
+    meter.charge(I2paMeteredResourceV1::Occurrences, core.occurrences.len())?;
+    meter.charge(
+        I2paMeteredResourceV1::PathComponents,
+        core.occurrences
+            .iter()
+            .try_fold(0usize, |total, occurrence| {
+                let paths = occurrence
+                    .structural_path
+                    .len()
+                    .checked_add(
+                        occurrence
+                            .callback_component_path
+                            .as_deref()
+                            .map_or(0, <[u16]>::len),
+                    )
+                    .ok_or(I2paErrorV1::ResourceCounterOverflow(
+                        "I2-P-A path components",
+                    ))?;
+                total
+                    .checked_add(paths)
+                    .ok_or(I2paErrorV1::ResourceCounterOverflow(
+                        "I2-P-A path components",
+                    ))
+            })?,
+    )?;
+    meter.precharge_sort(core.occurrences.len())?;
     let iterator: Box<dyn Iterator<Item = &LanguageCallOccurrenceV5>> = if reverse {
         Box::new(core.occurrences.iter().rev())
     } else {
@@ -636,7 +992,28 @@ type BehaviorRelationsV1 = (
 fn project_relations(
     core: &PrivateCallableTopologyV5AssemblyCore,
     reverse: bool,
+    meter: &mut I2paMeterV1,
 ) -> Result<BehaviorRelationsV1, I2paErrorV1> {
+    meter.charge(
+        I2paMeteredResourceV1::ConcreteRelations,
+        core.direct_edges
+            .len()
+            .checked_add(core.candidate_edges.len())
+            .ok_or(I2paErrorV1::ResourceCounterOverflow(
+                "I2-P-A concrete relations",
+            ))?,
+    )?;
+    meter.charge(
+        I2paMeteredResourceV1::OpenDependencies,
+        core.open_dependencies.len(),
+    )?;
+    for len in [
+        core.direct_edges.len(),
+        core.candidate_edges.len(),
+        core.open_dependencies.len(),
+    ] {
+        meter.precharge_sort(len)?;
+    }
     let mut direct = core
         .direct_edges
         .iter()
@@ -702,7 +1079,20 @@ fn project_relations(
 fn project_iterations(
     core: &PrivateCallableTopologyV5AssemblyCore,
     reverse: bool,
+    meter: &mut I2paMeterV1,
 ) -> Result<Box<[BehaviorIterationV1]>, I2paErrorV1> {
+    meter.charge(I2paMeteredResourceV1::Iterations, core.iterations.len())?;
+    meter.charge(
+        I2paMeteredResourceV1::PathComponents,
+        core.iterations
+            .iter()
+            .try_fold(0usize, |total, iteration| {
+                total.checked_add(iteration.occurrence_path.len()).ok_or(
+                    I2paErrorV1::ResourceCounterOverflow("I2-P-A path components"),
+                )
+            })?,
+    )?;
+    meter.precharge_sort(core.iterations.len())?;
     let mut iterations = core
         .iterations
         .iter()
@@ -728,7 +1118,29 @@ fn project_iterations(
 fn project_scc_records(
     core: &PrivateCallableTopologyV5AssemblyCore,
     reverse: bool,
+    meter: &mut I2paMeterV1,
 ) -> Result<Box<[BehaviorSccRecordProjectionV1]>, I2paErrorV1> {
+    let reference_count = core
+        .scc_authority
+        .records
+        .iter()
+        .try_fold(0usize, |total, record| {
+            checked_sum(
+                "I2-P-A SCC references",
+                [
+                    total,
+                    record.internal_references.len(),
+                    record.external_references.len(),
+                    record.open_references.len(),
+                ],
+            )
+        })?;
+    meter.charge(
+        I2paMeteredResourceV1::SccRecords,
+        core.scc_authority.records.len(),
+    )?;
+    meter.charge(I2paMeteredResourceV1::SccReferences, reference_count)?;
+    meter.precharge_sort(core.scc_authority.records.len())?;
     let iterator: Box<dyn Iterator<Item = &CanonicalCallableSccRecordV5>> = if reverse {
         Box::new(core.scc_authority.records.iter().rev())
     } else {
@@ -804,13 +1216,176 @@ fn behavior_payload(
     Ok(payload)
 }
 
+fn independently_encode_exact_source(
+    source: &StableProspectiveCallableTopologyIdentityV5,
+    meter: &mut I2paMeterV1,
+) -> Result<Vec<u8>, I2paErrorV1> {
+    let mut bytes = Vec::new();
+    reconstruction_append(&mut bytes, &1u32.to_le_bytes(), meter)?;
+    reconstruction_append(&mut bytes, &5u32.to_le_bytes(), meter)?;
+    reconstruction_push(&mut bytes, 1, meter)?;
+    reconstruction_bytes(&mut bytes, source.canonical_bytes(), meter)?;
+    Ok(bytes)
+}
+
+fn independently_encode_identity_section<T>(
+    bytes: &mut Vec<u8>,
+    tag: u8,
+    values: &[T],
+    identity: impl Fn(&T) -> &[u8],
+    meter: &mut I2paMeterV1,
+) -> Result<(), I2paErrorV1> {
+    if values
+        .windows(2)
+        .any(|pair| identity(&pair[0]) >= identity(&pair[1]))
+    {
+        return Err(I2paErrorV1::NonCanonicalOrder);
+    }
+    reconstruction_push(bytes, tag, meter)?;
+    reconstruction_len(bytes, values.len(), meter)?;
+    for value in values.iter() {
+        reconstruction_bytes(bytes, identity(value), meter)?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn independently_encode_behavior(
+    owners: &[StableCallableOwnerDefinitionIdentityV5],
+    occurrences: &[BehaviorCallOccurrenceV1],
+    direct: &[BehaviorDirectRelationV1],
+    candidate: &[BehaviorCandidateRelationV1],
+    open: &[BehaviorOpenDependencyV1],
+    iterations: &[BehaviorIterationV1],
+    graph: &StableLanguageCallGraphIdentityV5,
+    scc_records: &[BehaviorSccRecordProjectionV1],
+    condensation: &StableCondensationAuthorityIdentityV5,
+    scc_authority: &StableCallableSccAuthorityIdentityV5,
+    meter: &mut I2paMeterV1,
+) -> Result<Vec<u8>, I2paErrorV1> {
+    let mut bytes = Vec::new();
+    reconstruction_append(&mut bytes, &1u32.to_le_bytes(), meter)?;
+    reconstruction_append(&mut bytes, &5u32.to_le_bytes(), meter)?;
+    reconstruction_push(&mut bytes, 1, meter)?;
+    independently_encode_identity_section(
+        &mut bytes,
+        0x01,
+        owners,
+        |value| value.canonical_bytes(),
+        meter,
+    )?;
+    independently_encode_identity_section(
+        &mut bytes,
+        0x02,
+        occurrences,
+        |value| value.source_identity.canonical_bytes(),
+        meter,
+    )?;
+    independently_encode_identity_section(
+        &mut bytes,
+        0x03,
+        direct,
+        |value| value.source_identity.canonical_bytes(),
+        meter,
+    )?;
+    independently_encode_identity_section(
+        &mut bytes,
+        0x04,
+        candidate,
+        |value| value.source_identity.canonical_bytes(),
+        meter,
+    )?;
+    independently_encode_identity_section(
+        &mut bytes,
+        0x05,
+        open,
+        |value| value.source_identity.canonical_bytes(),
+        meter,
+    )?;
+    independently_encode_identity_section(
+        &mut bytes,
+        0x06,
+        iterations,
+        |value| value.source_identity.canonical_bytes(),
+        meter,
+    )?;
+    reconstruction_push(&mut bytes, 0x07, meter)?;
+    reconstruction_bytes(&mut bytes, graph.canonical_bytes(), meter)?;
+    independently_encode_identity_section(
+        &mut bytes,
+        0x08,
+        scc_records,
+        |value| value.source_identity.canonical_bytes(),
+        meter,
+    )?;
+    reconstruction_push(&mut bytes, 0x09, meter)?;
+    reconstruction_bytes(&mut bytes, condensation.canonical_bytes(), meter)?;
+    reconstruction_push(&mut bytes, 0x0a, meter)?;
+    reconstruction_bytes(&mut bytes, scc_authority.canonical_bytes(), meter)?;
+    Ok(bytes)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn behavior_payload_size(
+    owners: &[StableCallableOwnerDefinitionIdentityV5],
+    occurrences: &[BehaviorCallOccurrenceV1],
+    direct: &[BehaviorDirectRelationV1],
+    candidate: &[BehaviorCandidateRelationV1],
+    open: &[BehaviorOpenDependencyV1],
+    iterations: &[BehaviorIterationV1],
+    graph: &StableLanguageCallGraphIdentityV5,
+    scc_records: &[BehaviorSccRecordProjectionV1],
+    condensation: &StableCondensationAuthorityIdentityV5,
+    scc_authority: &StableCallableSccAuthorityIdentityV5,
+) -> Result<usize, I2paErrorV1> {
+    checked_sum(
+        "I2-P-A canonical output bytes",
+        [
+            4,
+            4,
+            1,
+            1,
+            identity_set_size(owners, |value| value.canonical_bytes())?,
+            1,
+            identity_set_size(occurrences, |value| value.source_identity.canonical_bytes())?,
+            1,
+            identity_set_size(direct, |value| value.source_identity.canonical_bytes())?,
+            1,
+            identity_set_size(candidate, |value| value.source_identity.canonical_bytes())?,
+            1,
+            identity_set_size(open, |value| value.source_identity.canonical_bytes())?,
+            1,
+            identity_set_size(iterations, |value| value.source_identity.canonical_bytes())?,
+            1,
+            framed_size(graph.canonical_bytes())?,
+            1,
+            identity_set_size(scc_records, |value| value.source_identity.canonical_bytes())?,
+            1,
+            framed_size(condensation.canonical_bytes())?,
+            1,
+            framed_size(scc_authority.canonical_bytes())?,
+        ],
+    )
+}
+
 fn validate_relation_partition(
     owners: &[StableCallableOwnerDefinitionIdentityV5],
     occurrences: &[BehaviorCallOccurrenceV1],
     direct: &[BehaviorDirectRelationV1],
     candidate: &[BehaviorCandidateRelationV1],
     open: &[BehaviorOpenDependencyV1],
+    meter: &mut I2paMeterV1,
 ) -> Result<(), I2paErrorV1> {
+    meter.charge_aggregate_only(checked_sum(
+        "I2-P-A relation validation work",
+        [
+            owners.len(),
+            occurrences.len(),
+            direct.len(),
+            candidate.len(),
+            open.len(),
+        ],
+    )?)?;
     let owner_set = owners
         .iter()
         .map(|owner| owner.canonical_bytes().to_vec())
@@ -890,6 +1465,7 @@ fn validate_relation_partition(
             return Err(I2paErrorV1::CallKindOrRelationMismatch);
         }
         if !arms.is_empty() {
+            meter.precharge_sort(arms.len())?;
             arms.sort();
             let expected_len =
                 u32::try_from(arms.len()).map_err(|_| I2paErrorV1::CanonicalLengthOverflow)?;
@@ -925,7 +1501,21 @@ fn validate_graph_commitment(
     candidate: &[BehaviorCandidateRelationV1],
     open: &[BehaviorOpenDependencyV1],
     session: &mut I1Session,
+    meter: &mut I2paMeterV1,
 ) -> Result<(), I2paErrorV1> {
+    let validation_work = checked_sum(
+        "I2-P-A graph validation work",
+        [
+            identity_set_size(owners, |value| value.canonical_bytes())?,
+            identity_set_size(occurrences, |value| value.source_identity.canonical_bytes())?,
+            identity_set_size(direct, |value| value.source_identity.canonical_bytes())?,
+            identity_set_size(candidate, |value| value.source_identity.canonical_bytes())?,
+            identity_set_size(open, |value| value.source_identity.canonical_bytes())?,
+            core.graph_identity.canonical_bytes().len(),
+            1,
+        ],
+    )?;
+    meter.charge_aggregate_only(validation_work)?;
     let mut payload = Vec::new();
     encode_identity_set(&mut payload, owners, |value| value.canonical_bytes())?;
     encode_identity_set(&mut payload, occurrences, |value| {
@@ -953,7 +1543,17 @@ fn validate_scc_projection(
     owners: &[StableCallableOwnerDefinitionIdentityV5],
     projected: &[BehaviorSccRecordProjectionV1],
     core: &PrivateCallableTopologyV5AssemblyCore,
+    meter: &mut I2paMeterV1,
 ) -> Result<(), I2paErrorV1> {
+    meter.charge_aggregate_only(checked_sum(
+        "I2-P-A SCC validation work",
+        std::iter::once(owners.len()).chain(projected.iter().map(|record| {
+            record.members.len()
+                + record.internal_references.len()
+                + record.external_references.len()
+                + record.open_references.len()
+        })),
+    )?)?;
     if projected.len() != core.scc_authority.records.len() {
         return Err(I2paErrorV1::SccOrCondensationMismatch);
     }
@@ -992,48 +1592,123 @@ fn validate_scc_projection(
     Ok(())
 }
 
-fn derive_behavior_witness(
+#[derive(Debug)]
+struct BehaviorWitnessAssemblyV1 {
+    owners: Box<[StableCallableOwnerDefinitionIdentityV5]>,
+    occurrences: Box<[BehaviorCallOccurrenceV1]>,
+    direct_relations: Box<[BehaviorDirectRelationV1]>,
+    candidate_relations: Box<[BehaviorCandidateRelationV1]>,
+    open_dependencies: Box<[BehaviorOpenDependencyV1]>,
+    iterations: Box<[BehaviorIterationV1]>,
+    scc_records: Box<[BehaviorSccRecordProjectionV1]>,
+}
+
+impl BehaviorWitnessAssemblyV1 {
+    fn empty() -> Box<Self> {
+        Box::new(Self {
+            owners: Box::default(),
+            occurrences: Box::default(),
+            direct_relations: Box::default(),
+            candidate_relations: Box::default(),
+            open_dependencies: Box::default(),
+            iterations: Box::default(),
+            scc_records: Box::default(),
+        })
+    }
+}
+
+fn assemble_behavior_relations_v1(
     core: &PrivateCallableTopologyV5AssemblyCore,
-    session: &mut I1Session,
-    reverse: bool,
-) -> Result<CallableBehaviorTopologyWitnessV1, I2paErrorV1> {
-    let owners = project_owners(core)?;
-    let occurrences = project_occurrences(core, reverse)?;
-    let (direct_relations, candidate_relations, open_dependencies) =
-        project_relations(core, reverse)?;
-    let iterations = project_iterations(core, reverse)?;
+    state: &mut BehaviorWitnessAssemblyV1,
+    meter: &mut I2paMeterV1,
+) -> Result<(), I2paErrorV1> {
+    let (direct, candidate, open) = project_relations(core, false, meter)?;
     validate_relation_partition(
-        &owners,
-        &occurrences,
-        &direct_relations,
-        &candidate_relations,
-        &open_dependencies,
+        &state.owners,
+        &state.occurrences,
+        &direct,
+        &candidate,
+        &open,
+        meter,
     )?;
+    state.direct_relations = direct;
+    state.candidate_relations = candidate;
+    state.open_dependencies = open;
+    Ok(())
+}
+
+fn assemble_behavior_graph_v1(
+    core: &PrivateCallableTopologyV5AssemblyCore,
+    state: &BehaviorWitnessAssemblyV1,
+    session: &mut I1Session,
+    meter: &mut I2paMeterV1,
+) -> Result<(), I2paErrorV1> {
     validate_graph_commitment(
         core,
-        &owners,
-        &occurrences,
-        &direct_relations,
-        &candidate_relations,
-        &open_dependencies,
+        &state.owners,
+        &state.occurrences,
+        &state.direct_relations,
+        &state.candidate_relations,
+        &state.open_dependencies,
         session,
-    )?;
-    let scc_records = project_scc_records(core, reverse)?;
-    validate_scc_projection(&owners, &scc_records, core)?;
-    let payload = behavior_payload(
-        &owners,
-        &occurrences,
-        &direct_relations,
-        &candidate_relations,
-        &open_dependencies,
-        &iterations,
+        meter,
+    )
+}
+
+fn assemble_behavior_scc_v1(
+    core: &PrivateCallableTopologyV5AssemblyCore,
+    state: &mut BehaviorWitnessAssemblyV1,
+    meter: &mut I2paMeterV1,
+) -> Result<(), I2paErrorV1> {
+    let records = project_scc_records(core, false, meter)?;
+    validate_scc_projection(&state.owners, &records, core, meter)?;
+    state.scc_records = records;
+    Ok(())
+}
+
+fn finish_behavior_witness_v1(
+    core: &PrivateCallableTopologyV5AssemblyCore,
+    state: Box<BehaviorWitnessAssemblyV1>,
+    session: &mut I1Session,
+    meter: &mut I2paMeterV1,
+) -> Result<Box<CallableBehaviorTopologyWitnessV1>, I2paErrorV1> {
+    let payload_size = behavior_payload_size(
+        &state.owners,
+        &state.occurrences,
+        &state.direct_relations,
+        &state.candidate_relations,
+        &state.open_dependencies,
+        &state.iterations,
         &core.graph_identity,
-        &scc_records,
+        &state.scc_records,
+        &core.scc_authority.condensation.identity,
+        &core.scc_authority.identity,
+    )?;
+    meter.charge(I2paMeteredResourceV1::CanonicalOutputBytes, payload_size)?;
+    meter.charge_aggregate_only(1)?;
+    let payload = behavior_payload(
+        &state.owners,
+        &state.occurrences,
+        &state.direct_relations,
+        &state.candidate_relations,
+        &state.open_dependencies,
+        &state.iterations,
+        &core.graph_identity,
+        &state.scc_records,
         &core.scc_authority.condensation.identity,
         &core.scc_authority.identity,
     )?;
     let identity = StableCallableBehaviorTopologyWitnessIdentityV1::mint(session, payload)?;
-    Ok(CallableBehaviorTopologyWitnessV1 {
+    let BehaviorWitnessAssemblyV1 {
+        owners,
+        occurrences,
+        direct_relations,
+        candidate_relations,
+        open_dependencies,
+        iterations,
+        scc_records,
+    } = *state;
+    Ok(Box::new(CallableBehaviorTopologyWitnessV1 {
         owners,
         occurrences,
         direct_relations,
@@ -1045,14 +1720,80 @@ fn derive_behavior_witness(
         condensation: core.scc_authority.condensation.clone(),
         scc_authority: core.scc_authority.identity.clone(),
         identity,
-    })
+    }))
+}
+
+fn derive_behavior_witness_staged(
+    core: &PrivateCallableTopologyV5AssemblyCore,
+    session: &mut I1Session,
+    meter: &mut I2paMeterV1,
+    requested_failure: Option<I2paFailureStageV1>,
+) -> Result<Box<CallableBehaviorTopologyWitnessV1>, RejectedAuthorityWithoutSourceV1> {
+    let mut state = BehaviorWitnessAssemblyV1::empty();
+    state.owners = project_owners(core, meter)
+        .map_err(|error| reject(I2paFailureStageV1::BehaviorOwnerProjection, error))?;
+    injected(
+        requested_failure,
+        I2paFailureStageV1::BehaviorOwnerProjection,
+    )?;
+
+    state.occurrences = project_occurrences(core, false, meter)
+        .map_err(|error| reject(I2paFailureStageV1::BehaviorOccurrenceProjection, error))?;
+    injected(
+        requested_failure,
+        I2paFailureStageV1::BehaviorOccurrenceProjection,
+    )?;
+
+    assemble_behavior_relations_v1(core, &mut state, meter)
+        .map_err(|error| reject(I2paFailureStageV1::BehaviorRelationProjection, error))?;
+    injected(
+        requested_failure,
+        I2paFailureStageV1::BehaviorRelationProjection,
+    )?;
+
+    state.iterations = project_iterations(core, false, meter)
+        .map_err(|error| reject(I2paFailureStageV1::BehaviorIterationProjection, error))?;
+    injected(
+        requested_failure,
+        I2paFailureStageV1::BehaviorIterationProjection,
+    )?;
+
+    assemble_behavior_graph_v1(core, &state, session, meter)
+        .map_err(|error| reject(I2paFailureStageV1::BehaviorGraphValidation, error))?;
+    injected(
+        requested_failure,
+        I2paFailureStageV1::BehaviorGraphValidation,
+    )?;
+
+    assemble_behavior_scc_v1(core, &mut state, meter)
+        .map_err(|error| reject(I2paFailureStageV1::BehaviorSccValidation, error))?;
+    injected(requested_failure, I2paFailureStageV1::BehaviorSccValidation)?;
+
+    let witness = finish_behavior_witness_v1(core, state, session, meter)
+        .map_err(|error| reject(I2paFailureStageV1::BehaviorWitnessConstruction, error))?;
+    injected(
+        requested_failure,
+        I2paFailureStageV1::BehaviorWitnessConstruction,
+    )?;
+    Ok(witness)
 }
 
 fn derive_binding(
     exact: &ExactCallableTopologyV5SourceWitnessV1,
     behavior: &CallableBehaviorTopologyWitnessV1,
     session: &mut I1Session,
+    meter: &mut I2paMeterV1,
 ) -> Result<CallableSourceBehaviorBindingV1, I2paErrorV1> {
+    let payload_size = checked_sum(
+        "I2-P-A canonical output bytes",
+        [
+            4,
+            framed_size(exact.identity.canonical_bytes())?,
+            framed_size(behavior.identity.canonical_bytes())?,
+        ],
+    )?;
+    meter.charge(I2paMeteredResourceV1::CanonicalOutputBytes, payload_size)?;
+    meter.charge_aggregate_only(1)?;
     let mut payload = Vec::new();
     payload.extend_from_slice(&BINDING_SCHEMA.to_le_bytes());
     append_bytes(&mut payload, exact.identity.canonical_bytes())?;
@@ -1075,8 +1816,39 @@ fn ordinal_bytes(ordinal: usize) -> Result<Box<[u8]>, I2paErrorV1> {
 
 fn authoritative_index_entries(
     witness: &CallableBehaviorTopologyWitnessV1,
+    meter: &mut I2paMeterV1,
 ) -> Result<Box<[I2paDerivedIndexEntryV1]>, I2paErrorV1> {
-    let mut entries = Vec::new();
+    let scc_member_count = checked_sum(
+        "I2-P-A index lookup work",
+        witness
+            .scc_records
+            .iter()
+            .map(|record| record.members.len()),
+    )?;
+    let entry_count = checked_sum(
+        "I2-P-A derived-index entries",
+        [
+            witness.owners.len(),
+            witness.occurrences.len(),
+            witness.direct_relations.len(),
+            witness.candidate_relations.len(),
+            witness.open_dependencies.len(),
+            witness.iterations.len(),
+            witness.scc_records.len(),
+            witness.owners.len(),
+            witness.owners.len(),
+        ],
+    )?;
+    meter.charge(I2paMeteredResourceV1::DerivedIndexEntries, entry_count)?;
+    meter.charge_aggregate_only(checked_sum(
+        "I2-P-A index lookup work",
+        [
+            witness.owners.len(),
+            witness.occurrences.len(),
+            scc_member_count,
+        ],
+    )?)?;
+    let mut entries = Vec::with_capacity(entry_count);
     for (section, values) in [
         (
             1,
@@ -1143,28 +1915,55 @@ fn authoritative_index_entries(
             });
         }
     }
+    let mut scc_by_owner = BTreeMap::<Vec<u8>, Box<[u8]>>::new();
     for record in witness.scc_records.iter() {
         for owner in record.members.iter() {
-            entries.push(I2paDerivedIndexEntryV1 {
-                section: 8,
-                key: owner.canonical_bytes().into(),
-                values: Box::new([record.source_identity.canonical_bytes().into()]),
-            });
+            if scc_by_owner
+                .insert(
+                    owner.canonical_bytes().to_vec(),
+                    record.source_identity.canonical_bytes().into(),
+                )
+                .is_some()
+            {
+                return Err(I2paErrorV1::DuplicateRecord);
+            }
         }
     }
+    let mut occurrences_by_owner = witness
+        .owners
+        .iter()
+        .map(|owner| (owner.canonical_bytes().to_vec(), Vec::new()))
+        .collect::<BTreeMap<_, Vec<Box<[u8]>>>>();
+    if occurrences_by_owner.len() != witness.owners.len() {
+        return Err(I2paErrorV1::DuplicateRecord);
+    }
+    for occurrence in witness.occurrences.iter() {
+        occurrences_by_owner
+            .get_mut(occurrence.source_owner.canonical_bytes())
+            .ok_or(I2paErrorV1::ForeignRecord)?
+            .push(occurrence.source_identity.canonical_bytes().into());
+    }
     for owner in witness.owners.iter() {
-        let values = witness
-            .occurrences
-            .iter()
-            .filter(|occurrence| occurrence.source_owner == *owner)
-            .map(|occurrence| occurrence.source_identity.canonical_bytes().into())
-            .collect::<Vec<Box<[u8]>>>();
+        let key = owner.canonical_bytes().to_vec();
+        let scc = scc_by_owner.get(&key).ok_or(I2paErrorV1::MissingRecord)?;
+        entries.push(I2paDerivedIndexEntryV1 {
+            section: 8,
+            key: key.clone().into_boxed_slice(),
+            values: Box::new([scc.clone()]),
+        });
+        let values = occurrences_by_owner
+            .remove(&key)
+            .ok_or(I2paErrorV1::MissingRecord)?;
         entries.push(I2paDerivedIndexEntryV1 {
             section: 9,
-            key: owner.canonical_bytes().into(),
+            key: key.into_boxed_slice(),
             values: values.into_boxed_slice(),
         });
     }
+    if !occurrences_by_owner.is_empty() || scc_by_owner.len() != witness.owners.len() {
+        return Err(I2paErrorV1::ExtraRecord);
+    }
+    meter.precharge_sort(entries.len())?;
     entries.sort();
     if entries.windows(2).any(|pair| {
         pair[0].section == pair[1].section && pair[0].key.as_ref() == pair[1].key.as_ref()
@@ -1181,14 +1980,15 @@ fn authoritative_index_entries(
 
 fn encode_indexes(entries: &[I2paDerivedIndexEntryV1]) -> Result<Vec<u8>, I2paErrorV1> {
     let mut payload = INDEX_SCHEMA.to_le_bytes().to_vec();
+    let mut cursor = 0usize;
     for section in 1u8..=9 {
         payload.push(section);
-        let section_entries = entries
-            .iter()
-            .filter(|entry| entry.section == section)
-            .collect::<Vec<_>>();
-        append_len(&mut payload, section_entries.len())?;
-        for entry in section_entries {
+        let start = cursor;
+        while cursor < entries.len() && entries[cursor].section == section {
+            cursor += 1;
+        }
+        append_len(&mut payload, cursor - start)?;
+        for entry in &entries[start..cursor] {
             append_bytes(&mut payload, &entry.key)?;
             append_len(&mut payload, entry.values.len())?;
             for value in entry.values.iter() {
@@ -1196,28 +1996,120 @@ fn encode_indexes(entries: &[I2paDerivedIndexEntryV1]) -> Result<Vec<u8>, I2paEr
             }
         }
     }
+    if cursor != entries.len() {
+        return Err(I2paErrorV1::DerivedIndexMismatch);
+    }
     Ok(payload)
+}
+
+fn independently_encode_indexes(
+    entries: &[I2paDerivedIndexEntryV1],
+    meter: &mut I2paMeterV1,
+) -> Result<Vec<u8>, I2paErrorV1> {
+    let mut bytes = Vec::new();
+    reconstruction_append(&mut bytes, &1u32.to_le_bytes(), meter)?;
+    let mut cursor = 0usize;
+    for tag in 1u8..=9 {
+        reconstruction_push(&mut bytes, tag, meter)?;
+        let first = cursor;
+        while cursor < entries.len() && entries[cursor].section == tag {
+            cursor += 1;
+        }
+        reconstruction_len(&mut bytes, cursor - first, meter)?;
+        for entry in entries[first..cursor].iter() {
+            reconstruction_bytes(&mut bytes, &entry.key, meter)?;
+            reconstruction_len(&mut bytes, entry.values.len(), meter)?;
+            for value in entry.values.iter() {
+                reconstruction_bytes(&mut bytes, value, meter)?;
+            }
+        }
+    }
+    if cursor != entries.len() {
+        return Err(I2paErrorV1::DerivedIndexMismatch);
+    }
+    Ok(bytes)
+}
+
+fn index_payload_size(entries: &[I2paDerivedIndexEntryV1]) -> Result<usize, I2paErrorV1> {
+    checked_sum(
+        "I2-P-A canonical output bytes",
+        std::iter::once(4 + 9 * (1 + 8)).chain(
+            entries
+                .iter()
+                .map(|entry| {
+                    checked_sum(
+                        "I2-P-A canonical output bytes",
+                        std::iter::once(framed_size(&entry.key)? + 8).chain(
+                            entry
+                                .values
+                                .iter()
+                                .map(|value| framed_size(value))
+                                .collect::<Result<Vec<_>, _>>()?,
+                        ),
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+    )
 }
 
 fn derive_indexes(
     witness: &CallableBehaviorTopologyWitnessV1,
     session: &mut I1Session,
+    meter: &mut I2paMeterV1,
 ) -> Result<PrivateI2paDerivedIndexesV1, I2paErrorV1> {
-    let entries = authoritative_index_entries(witness)?;
+    let entries = authoritative_index_entries(witness, meter)?;
+    meter.charge(
+        I2paMeteredResourceV1::CanonicalOutputBytes,
+        index_payload_size(&entries)?,
+    )?;
+    meter.charge_aggregate_only(1)?;
     let payload = encode_indexes(&entries)?;
-    let canonical_bytes = payload.clone().into_boxed_slice();
     let identity = StablePrivateI2paDerivedIndexesIdentityV1::mint(session, payload)?;
-    Ok(PrivateI2paDerivedIndexesV1 {
-        entries,
-        canonical_bytes,
-        identity,
-    })
+    Ok(PrivateI2paDerivedIndexesV1 { entries, identity })
 }
 
 fn independently_expected_index_entries(
     witness: &CallableBehaviorTopologyWitnessV1,
+    meter: &mut I2paMeterV1,
 ) -> Result<Box<[I2paDerivedIndexEntryV1]>, I2paErrorV1> {
-    let mut entries = Vec::new();
+    let scc_member_count = checked_sum(
+        "I2-P-A reconstruction work",
+        witness
+            .scc_records
+            .iter()
+            .map(|record| record.members.len()),
+    )?;
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        checked_sum(
+            "I2-P-A reconstruction work",
+            [
+                witness.owners.len(),
+                witness.occurrences.len(),
+                witness.direct_relations.len(),
+                witness.candidate_relations.len(),
+                witness.open_dependencies.len(),
+                witness.iterations.len(),
+                witness.scc_records.len(),
+                scc_member_count,
+            ],
+        )?,
+    )?;
+    let entry_capacity = checked_sum(
+        "I2-P-A reconstructed index entries",
+        [
+            witness
+                .owners
+                .len()
+                .checked_mul(2)
+                .ok_or(I2paErrorV1::ResourceCounterOverflow(
+                    "I2-P-A reconstructed index entries",
+                ))?,
+            witness.occurrences.len(),
+        ],
+    )?;
+    let mut entries = Vec::with_capacity(entry_capacity);
     let indexed: [(u8, Vec<Vec<u8>>); 7] = [
         (
             1,
@@ -1293,31 +2185,59 @@ fn independently_expected_index_entries(
             });
         }
     }
+    let mut scc_by_owner = BTreeMap::new();
+    for record in witness.scc_records.iter().rev() {
+        for owner in record.members.iter().rev() {
+            if scc_by_owner
+                .insert(
+                    owner.canonical_bytes().to_vec(),
+                    record.source_identity.canonical_bytes().to_vec(),
+                )
+                .is_some()
+            {
+                return Err(I2paErrorV1::DuplicateRecord);
+            }
+        }
+    }
+    let mut occurrences_by_owner = BTreeMap::<Vec<u8>, Vec<Vec<u8>>>::new();
+    for occurrence in witness.occurrences.iter().rev() {
+        occurrences_by_owner
+            .entry(occurrence.source_owner.canonical_bytes().to_vec())
+            .or_default()
+            .push(occurrence.source_identity.canonical_bytes().to_vec());
+    }
     for owner in witness.owners.iter().rev() {
-        let record = witness
-            .scc_records
-            .iter()
-            .find(|record| record.members.iter().any(|member| member == owner))
-            .ok_or(I2paErrorV1::MissingRecord)?;
+        let key = owner.canonical_bytes().to_vec();
+        let record = scc_by_owner.get(&key).ok_or(I2paErrorV1::MissingRecord)?;
         entries.push(I2paDerivedIndexEntryV1 {
             section: 8,
-            key: owner.canonical_bytes().into(),
-            values: Box::new([record.source_identity.canonical_bytes().into()]),
+            key: key.clone().into_boxed_slice(),
+            values: Box::new([record.clone().into_boxed_slice()]),
         });
-        let mut occurrences = witness
-            .occurrences
-            .iter()
-            .rev()
-            .filter(|occurrence| occurrence.source_owner == *owner)
-            .map(|occurrence| occurrence.source_identity.canonical_bytes().into())
-            .collect::<Vec<Box<[u8]>>>();
+        let mut occurrences = occurrences_by_owner
+            .remove(&key)
+            .unwrap_or_default()
+            .into_iter()
+            .map(Vec::into_boxed_slice)
+            .collect::<Vec<_>>();
+        meter.charge(
+            I2paMeteredResourceV1::ReconstructionWork,
+            sort_work(occurrences.len())?,
+        )?;
         occurrences.sort();
         entries.push(I2paDerivedIndexEntryV1 {
             section: 9,
-            key: owner.canonical_bytes().into(),
+            key: key.into_boxed_slice(),
             values: occurrences.into_boxed_slice(),
         });
     }
+    if !occurrences_by_owner.is_empty() || scc_by_owner.len() != witness.owners.len() {
+        return Err(I2paErrorV1::ExtraRecord);
+    }
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        sort_work(entries.len())?,
+    )?;
     entries.sort();
     Ok(entries.into_boxed_slice())
 }
@@ -1331,7 +2251,27 @@ fn derive_reconstruction_witness(
     frozen_reconstruction: &IndependentReconstructionReportV1,
     frozen_v4: &V4CorrespondenceReportV1,
     session: &mut I1Session,
+    meter: &mut I2paMeterV1,
 ) -> Result<PrivateI2paReconstructionWitnessV1, I2paErrorV1> {
+    let payload_size = checked_sum(
+        "I2-P-A canonical output bytes",
+        std::iter::once(4).chain(
+            [
+                eligible.identity.canonical_bytes(),
+                exact.identity.canonical_bytes(),
+                behavior.identity.canonical_bytes(),
+                binding.identity.canonical_bytes(),
+                indexes.identity.canonical_bytes(),
+                frozen_reconstruction.witness.identity.canonical_bytes(),
+                frozen_v4.identity.canonical_bytes(),
+            ]
+            .into_iter()
+            .map(framed_size)
+            .collect::<Result<Vec<_>, _>>()?,
+        ),
+    )?;
+    meter.charge(I2paMeteredResourceV1::CanonicalOutputBytes, payload_size)?;
+    meter.charge_aggregate_only(1)?;
     let mut payload = RECONSTRUCTION_SCHEMA.to_le_bytes().to_vec();
     for value in [
         eligible.identity.canonical_bytes(),
@@ -1436,280 +2376,463 @@ fn source_canonical_census(
     )
 }
 
-fn measured_counters(
-    module: &MonoCatModule,
-    eligible: &SealedEligibleCallableTopologyV5AuthorityV1,
-    exact: &ExactCallableTopologyV5SourceWitnessV1,
-    behavior: &CallableBehaviorTopologyWitnessV1,
-    binding: &CallableSourceBehaviorBindingV1,
-    indexes: &PrivateI2paDerivedIndexesV1,
-    reconstruction: &PrivateI2paReconstructionWitnessV1,
-) -> Result<I2paReadinessCountersV1, I2paErrorV1> {
-    let path_components = checked_sum(
-        "I2-P-A path components",
-        behavior
-            .occurrences
+fn independently_count_source_records(module: &MonoCatModule) -> Result<usize, I2paErrorV1> {
+    let mut count = 0usize;
+    for amount in [
+        module
+            .callable_signatures
+            .outputs_by_definition
             .iter()
-            .map(|value| {
-                value.structural_path.len()
-                    + value
-                        .callback_component_path
-                        .as_deref()
-                        .map_or(0, <[u16]>::len)
-            })
-            .chain(
-                behavior
-                    .iterations
-                    .iter()
-                    .map(|value| value.occurrence_path.len()),
-            ),
-    )?;
-    let scc_references = checked_sum(
-        "I2-P-A SCC references",
-        behavior.scc_records.iter().map(|record| {
-            record.internal_references.len()
-                + record.external_references.len()
-                + record.open_references.len()
-        }),
-    )?;
-    let ordering = checked_sum(
-        "I2-P-A canonical ordering work",
-        [
-            behavior.owners.len(),
-            behavior.occurrences.len(),
-            behavior.direct_relations.len(),
-            behavior.candidate_relations.len(),
-            behavior.open_dependencies.len(),
-            behavior.iterations.len(),
-            behavior.scc_records.len(),
-            indexes.entries.len(),
-        ]
-        .into_iter()
-        .map(sort_work)
-        .collect::<Result<Vec<_>, _>>()?,
-    )?;
-    let canonical_output = checked_sum(
-        "I2-P-A canonical output bytes",
-        [
-            exact.identity.canonical_bytes().len(),
-            behavior.identity.canonical_bytes().len(),
-            binding.identity.canonical_bytes().len(),
-            indexes.canonical_bytes.len(),
-            indexes.identity.canonical_bytes().len(),
-            reconstruction.identity.canonical_bytes().len(),
-        ],
-    )?;
-    let reconstruction_work = checked_sum(
-        "I2-P-A reconstruction work",
-        [
-            behavior.owners.len(),
-            behavior.occurrences.len(),
-            behavior.direct_relations.len(),
-            behavior.candidate_relations.len(),
-            behavior.open_dependencies.len(),
-            behavior.iterations.len(),
-            behavior.scc_records.len(),
-            scc_references,
-            indexes.entries.len(),
-            canonical_output,
-        ],
-    )?;
-    let semantic_records = checked_sum(
-        "I2-P-A semantic records",
-        [
-            behavior.owners.len(),
-            behavior.occurrences.len(),
-            behavior.direct_relations.len(),
-            behavior.candidate_relations.len(),
-            behavior.open_dependencies.len(),
-            behavior.iterations.len(),
-            behavior.scc_records.len(),
-            scc_references,
-            indexes.entries.len(),
-            8,
-        ],
-    )?;
-    let source_records = source_record_census(module)?;
-    let peak_live = independent_peak_census(source_records, semantic_records)?;
-    let mut counters = I2paReadinessCountersV1 {
-        source_records,
-        source_canonical_bytes: source_canonical_census(eligible)?,
-        owners: behavior.owners.len(),
-        occurrences: behavior.occurrences.len(),
-        concrete_relations: checked_sum(
-            "I2-P-A concrete relations",
-            [
-                behavior.direct_relations.len(),
-                behavior.candidate_relations.len(),
-            ],
-        )?,
-        open_dependencies: behavior.open_dependencies.len(),
-        iterations: behavior.iterations.len(),
-        path_components,
-        scc_records: behavior.scc_records.len(),
-        scc_references,
-        derived_index_entries: indexes.entries.len(),
-        canonical_output_bytes: canonical_output,
-        canonical_ordering_work: ordering,
-        reconstruction_work,
-        aggregate_work: 0,
-        peak_live_authority_records: peak_live,
-    };
-    counters.aggregate_work = checked_sum(
-        "I2-P-A aggregate work",
-        counters.values()[0..14].iter().copied(),
-    )?;
-    Ok(counters)
-}
-
-fn independent_peak_census(
-    source_records: usize,
-    semantic_records: usize,
-) -> Result<usize, I2paErrorV1> {
-    // Independent stage enumeration.  Do not derive this from a stored peak.
-    let stages = [
-        checked_sum("I2-P-A peak", [source_records, 1])?,
-        checked_sum("I2-P-A peak", [source_records, semantic_records, 2])?,
-        checked_sum("I2-P-A peak", [source_records, semantic_records, 3])?,
-        checked_sum("I2-P-A peak", [source_records, semantic_records, 4])?,
-        checked_sum("I2-P-A peak", [source_records, semantic_records, 5])?,
-        checked_sum("I2-P-A peak", [source_records, semantic_records, 6])?,
-        checked_sum("I2-P-A peak", [source_records, semantic_records, 7])?,
-        checked_sum(
-            "I2-P-A peak",
-            [
-                source_records,
-                semantic_records
-                    .checked_mul(2)
-                    .ok_or(I2paErrorV1::ResourceCounterOverflow("I2-P-A peak"))?,
-                7,
-            ],
-        )?,
-        checked_sum("I2-P-A peak", [source_records, semantic_records, 9])?,
-        checked_sum("I2-P-A peak", [source_records, semantic_records, 10])?,
-        checked_sum("I2-P-A peak", [source_records, semantic_records, 10])?,
-    ];
-    stages
-        .into_iter()
-        .max()
-        .ok_or(I2paErrorV1::ResourceCounterOverflow("I2-P-A peak"))
-}
-
-fn enforce_limits(
-    counters: I2paReadinessCountersV1,
-    limits: I2paLimitsV1,
-) -> Result<(), I2paErrorV1> {
-    for (resource, used, limit) in [
-        (
-            "I2-P-A source records",
-            counters.source_records,
-            limits.source_records,
-        ),
-        (
-            "I2-P-A source canonical bytes",
-            counters.source_canonical_bytes,
-            limits.source_canonical_bytes,
-        ),
-        ("I2-P-A owners", counters.owners, limits.owners),
-        (
-            "I2-P-A occurrences",
-            counters.occurrences,
-            limits.occurrences,
-        ),
-        (
-            "I2-P-A concrete relations",
-            counters.concrete_relations,
-            limits.concrete_relations,
-        ),
-        (
-            "I2-P-A open dependencies",
-            counters.open_dependencies,
-            limits.open_dependencies,
-        ),
-        (
-            "I2-P-A Iterate records",
-            counters.iterations,
-            limits.iterations,
-        ),
-        (
-            "I2-P-A path components",
-            counters.path_components,
-            limits.path_components,
-        ),
-        (
-            "I2-P-A SCC records",
-            counters.scc_records,
-            limits.scc_records,
-        ),
-        (
-            "I2-P-A SCC references",
-            counters.scc_references,
-            limits.scc_references,
-        ),
-        (
-            "I2-P-A derived-index entries",
-            counters.derived_index_entries,
-            limits.derived_index_entries,
-        ),
-        (
-            "I2-P-A canonical output bytes",
-            counters.canonical_output_bytes,
-            limits.canonical_output_bytes,
-        ),
-        (
-            "I2-P-A canonical ordering work",
-            counters.canonical_ordering_work,
-            limits.canonical_ordering_work,
-        ),
-        (
-            "I2-P-A reconstruction work",
-            counters.reconstruction_work,
-            limits.reconstruction_work,
-        ),
-        (
-            "I2-P-A aggregate work",
-            counters.aggregate_work,
-            limits.aggregate_work,
-        ),
-        (
-            "I2-P-A peak live authority records",
-            counters.peak_live_authority_records,
-            limits.peak_live_authority_records,
-        ),
+            .rev()
+            .filter(|(_, value)| value.is_some())
+            .count(),
+        module
+            .callable_signatures
+            .by_definition
+            .iter()
+            .rev()
+            .filter(|(_, value)| value.is_some())
+            .count(),
+        module
+            .node_semantic_signatures
+            .iter()
+            .rev()
+            .filter(|(_, value)| value.is_some())
+            .count(),
+        module.callable_signatures.effects.len(),
+        module.callable_signatures.entries.len(),
+        module.callable_signatures.objects.len(),
+        module.graph.nodes.len(),
+        module.definitions.len(),
     ] {
-        if used > limit {
-            return Err(I2paErrorV1::ResourceLimitExceeded { resource, limit });
-        }
+        count = count
+            .checked_add(amount)
+            .ok_or(I2paErrorV1::ResourceCounterOverflow(
+                "I2-P-A source records",
+            ))?;
     }
-    Ok(())
+    Ok(count)
 }
 
-fn with_readiness_precharge(
-    mut counters: I2paReadinessCountersV1,
-) -> Result<I2paReadinessCountersV1, I2paErrorV1> {
-    counters.canonical_output_bytes = counters
-        .canonical_output_bytes
-        .checked_add(READINESS_PAYLOAD_BYTES)
+fn independently_count_source_bytes(
+    eligible: &SealedEligibleCallableTopologyV5AuthorityV1,
+) -> Result<usize, I2paErrorV1> {
+    let core = &eligible.core;
+    let mut count = 0usize;
+    for bytes in core
+        .scc_authority
+        .records
+        .iter()
+        .rev()
+        .map(|record| record.identity.canonical_bytes())
+        .chain(
+            core.iterations
+                .iter()
+                .rev()
+                .map(|record| record.identity.canonical_bytes()),
+        )
+        .chain(
+            core.open_dependencies
+                .iter()
+                .rev()
+                .map(|record| record.identity.canonical_bytes()),
+        )
+        .chain(
+            core.candidate_edges
+                .iter()
+                .rev()
+                .map(|record| record.identity.canonical_bytes()),
+        )
+        .chain(
+            core.direct_edges
+                .iter()
+                .rev()
+                .map(|record| record.identity.canonical_bytes()),
+        )
+        .chain(
+            core.occurrences
+                .iter()
+                .rev()
+                .map(|record| record.identity.canonical_bytes()),
+        )
+        .chain(std::iter::once(
+            eligible.eligibility_profile.identity.canonical_bytes(),
+        ))
+        .chain(std::iter::once(core.identity.canonical_bytes()))
+        .chain(std::iter::once(eligible.identity.canonical_bytes()))
+    {
+        count = count
+            .checked_add(bytes.len())
+            .ok_or(I2paErrorV1::ResourceCounterOverflow(
+                "I2-P-A source canonical bytes",
+            ))?;
+    }
+    Ok(count)
+}
+
+fn behavior_record_census(
+    behavior: &CallableBehaviorTopologyWitnessV1,
+) -> Result<usize, I2paErrorV1> {
+    checked_sum(
+        "I2-P-A behavior authority records",
+        [
+            behavior.owners.len(),
+            behavior.occurrences.len(),
+            behavior.direct_relations.len(),
+            behavior.candidate_relations.len(),
+            behavior.open_dependencies.len(),
+            behavior.iterations.len(),
+            1,
+            behavior.scc_records.len(),
+            behavior
+                .scc_records
+                .iter()
+                .try_fold(0usize, |total, record| {
+                    checked_sum(
+                        "I2-P-A behavior authority records",
+                        [
+                            total,
+                            record.internal_references.len(),
+                            record.external_references.len(),
+                            record.open_references.len(),
+                        ],
+                    )
+                })?,
+            1,
+            1,
+        ],
+    )
+}
+
+fn frozen_d_semantic_record_census(
+    eligible: &SealedEligibleCallableTopologyV5AuthorityV1,
+) -> Result<usize, I2paErrorV1> {
+    let core = &eligible.core;
+    checked_sum(
+        "I2-P-A frozen D semantic records",
+        [
+            core.predecessor.shadow.owners.len(),
+            core.occurrences.len(),
+            core.direct_edges.len(),
+            core.candidate_edges.len(),
+            core.open_dependencies.len(),
+            core.iterations.len(),
+            core.direct_authority.len(),
+            core.cross_relations.len(),
+            core.scc_authority.records.len(),
+            core.scc_authority
+                .records
+                .iter()
+                .try_fold(0usize, |total, record| {
+                    checked_sum(
+                        "I2-P-A frozen D semantic records",
+                        [
+                            total,
+                            record.internal_references.len(),
+                            record.external_references.len(),
+                            record.open_references.len(),
+                        ],
+                    )
+                })?,
+            7,
+        ],
+    )
+}
+
+fn independently_count_behavior_records(
+    behavior: &CallableBehaviorTopologyWitnessV1,
+) -> Result<usize, I2paErrorV1> {
+    let reference_records =
+        behavior
+            .scc_records
+            .iter()
+            .rev()
+            .try_fold(0usize, |running, record| {
+                checked_sum(
+                    "I2-P-A behavior authority records",
+                    [
+                        record.open_references.len(),
+                        record.external_references.len(),
+                        record.internal_references.len(),
+                        running,
+                    ],
+                )
+            })?;
+    checked_sum(
+        "I2-P-A behavior authority records",
+        [
+            1,
+            1,
+            reference_records,
+            behavior.scc_records.len(),
+            1,
+            behavior.iterations.len(),
+            behavior.open_dependencies.len(),
+            behavior.candidate_relations.len(),
+            behavior.direct_relations.len(),
+            behavior.occurrences.len(),
+            behavior.owners.len(),
+        ],
+    )
+}
+
+fn independently_count_frozen_d_semantic_records(
+    eligible: &SealedEligibleCallableTopologyV5AuthorityV1,
+) -> Result<usize, I2paErrorV1> {
+    let core = &eligible.core;
+    let references =
+        core.scc_authority
+            .records
+            .iter()
+            .rev()
+            .try_fold(0usize, |running, record| {
+                checked_sum(
+                    "I2-P-A frozen D semantic records",
+                    [
+                        record.open_references.len(),
+                        record.external_references.len(),
+                        record.internal_references.len(),
+                        running,
+                    ],
+                )
+            })?;
+    checked_sum(
+        "I2-P-A frozen D semantic records",
+        [
+            7,
+            references,
+            core.scc_authority.records.len(),
+            core.cross_relations.len(),
+            core.direct_authority.len(),
+            core.iterations.len(),
+            core.open_dependencies.len(),
+            core.candidate_edges.len(),
+            core.direct_edges.len(),
+            core.occurrences.len(),
+            core.predecessor.shadow.owners.len(),
+        ],
+    )
+}
+
+fn authoritative_peak_boundaries(
+    source_records: usize,
+    eligible: &SealedEligibleCallableTopologyV5AuthorityV1,
+    behavior: &CallableBehaviorTopologyWitnessV1,
+    indexes: &PrivateI2paDerivedIndexesV1,
+) -> Result<[usize; 11], I2paErrorV1> {
+    let frozen_semantic = frozen_d_semantic_record_census(eligible)?;
+    let behavior_records = behavior_record_census(behavior)?;
+    let base = I2paLiveAuthorityCensusV1 {
+        source_program_records: source_records,
+        frozen_d_semantic_records: frozen_semantic,
+        frozen_d_validation_records: 3,
+        sealed_source_wrappers: 1,
+        reconstruction_records: 1,
+        v4_correspondence_records: 1,
+        owning_session_records: 1,
+        ..I2paLiveAuthorityCensusV1::default()
+    };
+    let mut boundaries = [0usize; 11];
+    boundaries[0] = I2paLiveAuthorityCensusV1 {
+        source_program_records: source_records,
+        owning_session_records: 1,
+        ..I2paLiveAuthorityCensusV1::default()
+    }
+    .total()?;
+    boundaries[1] = base.total()?;
+    boundaries[2] = I2paLiveAuthorityCensusV1 {
+        validation_wrapper_records: 1,
+        ..base
+    }
+    .total()?;
+    boundaries[3] = I2paLiveAuthorityCensusV1 {
+        validation_wrapper_records: 1,
+        exact_witness_records: 1,
+        ..base
+    }
+    .total()?;
+    boundaries[4] = I2paLiveAuthorityCensusV1 {
+        validation_wrapper_records: 1,
+        exact_witness_records: 1,
+        behavior_projection_records: behavior_records,
+        behavior_witness_records: 1,
+        ..base
+    }
+    .total()?;
+    boundaries[5] = I2paLiveAuthorityCensusV1 {
+        validation_wrapper_records: 1,
+        exact_witness_records: 1,
+        behavior_projection_records: behavior_records,
+        behavior_witness_records: 1,
+        binding_records: 1,
+        ..base
+    }
+    .total()?;
+    boundaries[6] = I2paLiveAuthorityCensusV1 {
+        validation_wrapper_records: 1,
+        exact_witness_records: 1,
+        behavior_projection_records: behavior_records,
+        behavior_witness_records: 1,
+        binding_records: 1,
+        derived_index_entries: indexes.entries.len(),
+        derived_index_records: 1,
+        ..base
+    }
+    .total()?;
+    boundaries[7] = I2paLiveAuthorityCensusV1 {
+        validation_wrapper_records: 1,
+        exact_witness_records: 1,
+        behavior_projection_records: behavior_records,
+        behavior_witness_records: 1,
+        binding_records: 1,
+        derived_index_entries: indexes.entries.len(),
+        derived_index_records: 1,
+        independent_comparison_records: behavior_records
+            .checked_add(indexes.entries.len())
+            .and_then(|value| value.checked_add(6))
+            .ok_or(I2paErrorV1::ResourceCounterOverflow(
+                "I2-P-A peak live authority records",
+            ))?,
+        ..base
+    }
+    .total()?;
+    boundaries[8] = I2paLiveAuthorityCensusV1 {
+        validation_wrapper_records: 1,
+        exact_witness_records: 1,
+        behavior_projection_records: behavior_records,
+        behavior_witness_records: 1,
+        binding_records: 1,
+        derived_index_entries: indexes.entries.len(),
+        derived_index_records: 1,
+        readiness_records: 1,
+        ..base
+    }
+    .total()?;
+    boundaries[9] = I2paLiveAuthorityCensusV1 {
+        validation_wrapper_records: 1,
+        exact_witness_records: 1,
+        behavior_projection_records: behavior_records,
+        behavior_witness_records: 1,
+        binding_records: 1,
+        derived_index_entries: indexes.entries.len(),
+        derived_index_records: 1,
+        readiness_records: 1,
+        prepared_token_records: 1,
+        owning_session_records: 0,
+        ..base
+    }
+    .total()?;
+    boundaries[10] = I2paLiveAuthorityCensusV1 {
+        validation_wrapper_records: 1,
+        exact_witness_records: 1,
+        behavior_projection_records: behavior_records,
+        behavior_witness_records: 1,
+        binding_records: 1,
+        derived_index_entries: indexes.entries.len(),
+        derived_index_records: 1,
+        readiness_records: 1,
+        committed_candidate_records: 1,
+        owning_session_records: 0,
+        ..base
+    }
+    .total()?;
+    Ok(boundaries)
+}
+
+fn independently_reconstruct_peak_boundaries(
+    source_records: usize,
+    eligible: &SealedEligibleCallableTopologyV5AuthorityV1,
+    behavior: &CallableBehaviorTopologyWitnessV1,
+    indexes: &PrivateI2paDerivedIndexesV1,
+) -> Result<[usize; 11], I2paErrorV1> {
+    let frozen = independently_count_frozen_d_semantic_records(eligible)?;
+    let behavior_records = independently_count_behavior_records(behavior)?;
+    let index_records = indexes.entries.len();
+    let independent = behavior_records
+        .checked_add(index_records)
+        .and_then(|value| value.checked_add(6))
         .ok_or(I2paErrorV1::ResourceCounterOverflow(
-            "I2-P-A canonical output bytes",
+            "I2-P-A peak live authority records",
         ))?;
-    counters.reconstruction_work = counters
-        .reconstruction_work
-        .checked_add(READINESS_RECONSTRUCTION_PRECHARGE)
-        .ok_or(I2paErrorV1::ResourceCounterOverflow(
-            "I2-P-A reconstruction work",
-        ))?;
-    counters.aggregate_work = counters
-        .aggregate_work
-        .checked_add(READINESS_AGGREGATE_PRECHARGE)
-        .ok_or(I2paErrorV1::ResourceCounterOverflow(
-            "I2-P-A aggregate work",
-        ))?;
-    counters.peak_live_authority_records =
-        counters.peak_live_authority_records.checked_add(1).ok_or(
-            I2paErrorV1::ResourceCounterOverflow("I2-P-A peak live authority records"),
-        )?;
-    Ok(counters)
+    let behavior_plus_three =
+        checked_sum("I2-P-A peak live authority records", [behavior_records, 3])?;
+    let behavior_plus_four =
+        checked_sum("I2-P-A peak live authority records", [behavior_records, 4])?;
+    let behavior_indexes_plus_five = checked_sum(
+        "I2-P-A peak live authority records",
+        [behavior_records, index_records, 5],
+    )?;
+    let behavior_indexes_independent_plus_five = checked_sum(
+        "I2-P-A peak live authority records",
+        [behavior_records, index_records, independent, 5],
+    )?;
+    let behavior_indexes_plus_six = checked_sum(
+        "I2-P-A peak live authority records",
+        [behavior_records, index_records, 6],
+    )?;
+    let totals = [
+        [source_records, 1, 0, 0, 0, 0, 0, 0],
+        [source_records, 1, frozen, 3, 1, 1, 1, 0],
+        [source_records, 1, frozen, 3, 1, 1, 1, 1],
+        [source_records, 1, frozen, 3, 1, 1, 2, 1],
+        [source_records, 1, frozen, 3, 1, 1, behavior_plus_three, 1],
+        [source_records, 1, frozen, 3, 1, 1, behavior_plus_four, 1],
+        [
+            source_records,
+            1,
+            frozen,
+            3,
+            1,
+            1,
+            behavior_indexes_plus_five,
+            1,
+        ],
+        [
+            source_records,
+            1,
+            frozen,
+            3,
+            1,
+            1,
+            behavior_indexes_independent_plus_five,
+            1,
+        ],
+        [
+            source_records,
+            1,
+            frozen,
+            3,
+            1,
+            1,
+            behavior_indexes_plus_six,
+            1,
+        ],
+        [
+            source_records,
+            0,
+            frozen,
+            3,
+            1,
+            1,
+            behavior_indexes_plus_six,
+            2,
+        ],
+        [
+            source_records,
+            0,
+            frozen,
+            3,
+            1,
+            1,
+            behavior_indexes_plus_six,
+            2,
+        ],
+    ];
+    let mut result = [0usize; 11];
+    for (slot, parts) in result.iter_mut().zip(totals) {
+        *slot = checked_sum("I2-P-A peak live authority records", parts)?;
+    }
+    Ok(result)
 }
 
 fn readiness_payload(counters: I2paReadinessCountersV1) -> Result<Vec<u8>, I2paErrorV1> {
@@ -1728,53 +2851,819 @@ fn readiness_payload(counters: I2paReadinessCountersV1) -> Result<Vec<u8>, I2paE
     Ok(payload)
 }
 
-fn seal_readiness(
+#[derive(Debug)]
+struct IndependentlyExpectedReadinessV1 {
+    terminal: I2paReadinessCountersV1,
+    canonical_bytes: Box<[u8]>,
+}
+
+fn independently_apply_terminal_plan_v1(
     provisional: I2paReadinessCountersV1,
-    limits: I2paLimitsV1,
-    session: &mut I1Session,
-) -> Result<PrivateI2paReadinessRecordV1, I2paErrorV1> {
-    let counters = with_readiness_precharge(provisional)?;
-    enforce_limits(counters, limits)?;
-    let payload = readiness_payload(counters)?;
-    let canonical_bytes = payload.clone().into_boxed_slice();
-    let identity = StablePrivateI2paReadinessIdentityV1::mint(session, payload)?;
-    // Encoding and minting execute the already-precharged terminal plan.  The
-    // I2-P-A meter above is immutable from this point onward.
-    if canonical_bytes.len() != READINESS_PAYLOAD_BYTES {
+    terminal_peak: usize,
+) -> Result<I2paReadinessCountersV1, I2paErrorV1> {
+    let mut terminal = provisional;
+    terminal.canonical_output_bytes = provisional.canonical_output_bytes.checked_add(132).ok_or(
+        I2paErrorV1::ResourceCounterOverflow("I2-P-A canonical output bytes"),
+    )?;
+    terminal.reconstruction_work = provisional.reconstruction_work.checked_add(133).ok_or(
+        I2paErrorV1::ResourceCounterOverflow("I2-P-A reconstruction work"),
+    )?;
+    terminal.aggregate_work =
+        provisional
+            .aggregate_work
+            .checked_add(266)
+            .ok_or(I2paErrorV1::ResourceCounterOverflow(
+                "I2-P-A aggregate work",
+            ))?;
+    terminal.peak_live_authority_records = terminal_peak;
+    Ok(terminal)
+}
+
+fn independently_encode_readiness_v1(
+    counters: I2paReadinessCountersV1,
+) -> Result<Box<[u8]>, I2paErrorV1> {
+    let mut bytes = Vec::with_capacity(132);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    for value in [
+        counters.source_records,
+        counters.source_canonical_bytes,
+        counters.owners,
+        counters.occurrences,
+        counters.concrete_relations,
+        counters.open_dependencies,
+        counters.iterations,
+        counters.path_components,
+        counters.scc_records,
+        counters.scc_references,
+        counters.derived_index_entries,
+        counters.canonical_output_bytes,
+        counters.canonical_ordering_work,
+        counters.reconstruction_work,
+        counters.aggregate_work,
+        counters.peak_live_authority_records,
+    ] {
+        bytes.extend_from_slice(
+            &u64::try_from(value)
+                .map_err(|_| I2paErrorV1::CanonicalLengthOverflow)?
+                .to_le_bytes(),
+        );
+    }
+    if bytes.len() != 132 {
         return Err(I2paErrorV1::ReadinessMismatch);
     }
-    Ok(PrivateI2paReadinessRecordV1 {
-        counters,
+    Ok(bytes.into_boxed_slice())
+}
+
+fn prepare_independent_expected_readiness_v1(
+    meter: &mut I2paMeterV1,
+    terminal_peak: usize,
+) -> Result<IndependentlyExpectedReadinessV1, I2paErrorV1> {
+    // The independent expected encoding is reconstruction work.  Charge its
+    // fixed 132 writes before creating it so the bytes describe a meter state
+    // that already includes their own construction.
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        READINESS_PAYLOAD_BYTES,
+    )?;
+    let provisional = meter.snapshot();
+    let terminal = independently_apply_terminal_plan_v1(provisional, terminal_peak)?;
+    let canonical_bytes = independently_encode_readiness_v1(terminal)?;
+    Ok(IndependentlyExpectedReadinessV1 {
+        terminal,
         canonical_bytes,
-        identity,
     })
 }
 
-fn independently_validate_readiness(
-    readiness: &PrivateI2paReadinessRecordV1,
-    provisional: I2paReadinessCountersV1,
+fn seal_readiness_r1(
+    meter: &mut I2paMeterV1,
+    expected: &IndependentlyExpectedReadinessV1,
+    session: &mut I1Session,
+) -> Result<PrivateI2paReadinessRecordV1, I2paErrorV1> {
+    meter.charge(
+        I2paMeteredResourceV1::CanonicalOutputBytes,
+        READINESS_PAYLOAD_BYTES,
+    )?;
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        READINESS_RECONSTRUCTION_PRECHARGE,
+    )?;
+    // The remaining unit is the readiness-record construction/collision action.
+    meter.charge_aggregate_only(
+        READINESS_AGGREGATE_PRECHARGE
+            .checked_sub(READINESS_PAYLOAD_BYTES + READINESS_RECONSTRUCTION_PRECHARGE)
+            .ok_or(I2paErrorV1::ResourceCounterOverflow(
+                "I2-P-A aggregate work",
+            ))?,
+    )?;
+    meter.observe_peak(expected.terminal.peak_live_authority_records)?;
+    let counters = meter.snapshot();
+    if counters != expected.terminal {
+        return Err(I2paErrorV1::ReadinessMismatch);
+    }
+
+    // The meter is frozen here.  These operations execute the exact precharge.
+    let payload = readiness_payload(counters)?;
+    let identity = StablePrivateI2paReadinessIdentityV1::mint(session, payload)?;
+    let record = PrivateI2paReadinessRecordV1 { counters, identity };
+    independently_validate_readiness_record_v1(&record, expected)?;
+    Ok(record)
+}
+
+fn independently_validate_readiness_record_v1(
+    record: &PrivateI2paReadinessRecordV1,
+    expected: &IndependentlyExpectedReadinessV1,
 ) -> Result<(), I2paErrorV1> {
-    let expected_terminal = with_readiness_precharge(provisional)?;
-    let expected_payload = readiness_payload(expected_terminal)?;
-    let mut session = i2pa_identity_session();
-    let expected_identity =
-        StablePrivateI2paReadinessIdentityV1::mint(&mut session, expected_payload.clone())?;
-    if readiness.counters != expected_terminal
-        || readiness.canonical_bytes.as_ref() != expected_payload.as_slice()
-        || readiness.identity != expected_identity
-        || readiness.identity.canonical_bytes() != expected_identity.canonical_bytes()
+    record.identity.validate()?;
+    if record.counters != expected.terminal
+        || record
+            .identity
+            .canonical_bytes()
+            .strip_prefix(StablePrivateI2paReadinessIdentityV1::DOMAIN)
+            != Some(expected.canonical_bytes.as_ref())
     {
         return Err(I2paErrorV1::ReadinessMismatch);
     }
     Ok(())
 }
 
+fn independently_validate_relation_partition_v1(
+    owners: &[StableCallableOwnerDefinitionIdentityV5],
+    occurrences: &[BehaviorCallOccurrenceV1],
+    direct: &[BehaviorDirectRelationV1],
+    candidate: &[BehaviorCandidateRelationV1],
+    open: &[BehaviorOpenDependencyV1],
+    meter: &mut I2paMeterV1,
+) -> Result<(), I2paErrorV1> {
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        checked_sum(
+            "I2-P-A reconstruction work",
+            [
+                owners.len(),
+                occurrences.len(),
+                direct.len(),
+                candidate.len(),
+                open.len(),
+            ],
+        )?,
+    )?;
+    let owner_set = owners
+        .iter()
+        .rev()
+        .map(|owner| owner.canonical_bytes().to_vec())
+        .collect::<BTreeSet<_>>();
+    let occurrence_by_id = occurrences
+        .iter()
+        .rev()
+        .map(|occurrence| {
+            (
+                occurrence.source_identity.canonical_bytes().to_vec(),
+                occurrence,
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    if owner_set.len() != owners.len() || occurrence_by_id.len() != occurrences.len() {
+        return Err(I2paErrorV1::DuplicateRecord);
+    }
+    let mut direct_count = BTreeMap::<Vec<u8>, usize>::new();
+    let mut open_count = BTreeMap::<Vec<u8>, usize>::new();
+    let mut arms = BTreeMap::<Vec<u8>, Vec<(u32, Vec<u8>)>>::new();
+    for relation in direct.iter().rev() {
+        if !owner_set.contains(relation.source_owner.canonical_bytes())
+            || !owner_set.contains(relation.target_owner.canonical_bytes())
+        {
+            return Err(I2paErrorV1::ForeignRecord);
+        }
+        let occurrence = occurrence_by_id
+            .get(relation.occurrence.canonical_bytes())
+            .ok_or(I2paErrorV1::MissingRecord)?;
+        if !occurrence.kind.direct() || occurrence.source_owner != relation.source_owner {
+            return Err(I2paErrorV1::CallKindOrRelationMismatch);
+        }
+        *direct_count
+            .entry(relation.occurrence.canonical_bytes().to_vec())
+            .or_default() += 1;
+    }
+    for relation in candidate.iter().rev() {
+        if !owner_set.contains(relation.source_owner.canonical_bytes())
+            || !owner_set.contains(relation.target_owner.canonical_bytes())
+        {
+            return Err(I2paErrorV1::ForeignRecord);
+        }
+        let occurrence = occurrence_by_id
+            .get(relation.occurrence.canonical_bytes())
+            .ok_or(I2paErrorV1::MissingRecord)?;
+        if occurrence.kind.direct() || occurrence.source_owner != relation.source_owner {
+            return Err(I2paErrorV1::CallKindOrRelationMismatch);
+        }
+        arms.entry(relation.occurrence.canonical_bytes().to_vec())
+            .or_default()
+            .push((
+                relation.ordinal,
+                relation.target_owner.canonical_bytes().to_vec(),
+            ));
+    }
+    for dependency in open.iter().rev() {
+        if !owner_set.contains(dependency.source_owner.canonical_bytes()) {
+            return Err(I2paErrorV1::ForeignRecord);
+        }
+        let occurrence = occurrence_by_id
+            .get(dependency.occurrence.canonical_bytes())
+            .ok_or(I2paErrorV1::MissingRecord)?;
+        if occurrence.kind != dependency.kind
+            || occurrence.kind.direct()
+            || occurrence.source_owner != dependency.source_owner
+        {
+            return Err(I2paErrorV1::CallKindOrRelationMismatch);
+        }
+        *open_count
+            .entry(dependency.occurrence.canonical_bytes().to_vec())
+            .or_default() += 1;
+    }
+    for (identity, occurrence) in occurrence_by_id.iter().rev() {
+        let direct_count = direct_count.get(identity).copied().unwrap_or(0);
+        let open_count = open_count.get(identity).copied().unwrap_or(0);
+        let mut candidates = arms.remove(identity).unwrap_or_default();
+        let classes = usize::from(direct_count != 0)
+            + usize::from(open_count != 0)
+            + usize::from(!candidates.is_empty());
+        if classes != 1 || direct_count > 1 || open_count > 1 {
+            return Err(I2paErrorV1::CallKindOrRelationMismatch);
+        }
+        if !candidates.is_empty() {
+            meter.charge(
+                I2paMeteredResourceV1::ReconstructionWork,
+                sort_work(candidates.len())?,
+            )?;
+            candidates.sort();
+            let mut targets = BTreeSet::new();
+            for (expected, (ordinal, target)) in candidates.into_iter().enumerate() {
+                if ordinal
+                    != u32::try_from(expected).map_err(|_| I2paErrorV1::CanonicalLengthOverflow)?
+                    || !targets.insert(target)
+                {
+                    return Err(I2paErrorV1::InvalidDenseCandidateOrdinals);
+                }
+            }
+        }
+        let callback_is_valid = match occurrence.kind {
+            CallableLanguageCallSiteKindV5::OptionTraversalCallback
+            | CallableLanguageCallSiteKindV5::VectorTraversalCallback => {
+                occurrence.callback_component_path.is_some()
+            }
+            _ => occurrence.callback_component_path.is_none(),
+        };
+        if !callback_is_valid {
+            return Err(I2paErrorV1::CallKindOrRelationMismatch);
+        }
+    }
+    if !arms.is_empty() {
+        return Err(I2paErrorV1::ExtraRecord);
+    }
+    Ok(())
+}
+
+fn independent_postorder_v1(adjacency: &[Vec<usize>]) -> Vec<usize> {
+    let mut visited = vec![false; adjacency.len()];
+    let mut result = Vec::with_capacity(adjacency.len());
+    for root in (0..adjacency.len()).rev() {
+        if visited[root] {
+            continue;
+        }
+        visited[root] = true;
+        let mut pending = vec![(root, adjacency[root].len())];
+        while let Some((vertex, remaining)) = pending.pop() {
+            if remaining == 0 {
+                result.push(vertex);
+                continue;
+            }
+            pending.push((vertex, remaining - 1));
+            let successor = adjacency[vertex][remaining - 1];
+            if !visited[successor] {
+                visited[successor] = true;
+                pending.push((successor, adjacency[successor].len()));
+            }
+        }
+    }
+    result
+}
+
+fn independent_components_v1(adjacency: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let finish = independent_postorder_v1(adjacency);
+    let mut reverse = vec![Vec::new(); adjacency.len()];
+    for (source, successors) in adjacency.iter().enumerate().rev() {
+        for target in successors.iter().rev() {
+            reverse[*target].push(source);
+        }
+    }
+    for predecessors in reverse.iter_mut() {
+        predecessors.sort_unstable();
+        predecessors.dedup();
+    }
+    let mut assigned = vec![false; adjacency.len()];
+    let mut components = Vec::new();
+    for root in finish.into_iter().rev() {
+        if assigned[root] {
+            continue;
+        }
+        assigned[root] = true;
+        let mut component = Vec::new();
+        let mut pending = vec![root];
+        while let Some(vertex) = pending.pop() {
+            component.push(vertex);
+            for predecessor in reverse[vertex].iter().rev() {
+                if !assigned[*predecessor] {
+                    assigned[*predecessor] = true;
+                    pending.push(*predecessor);
+                }
+            }
+        }
+        component.sort_unstable();
+        components.push(component);
+    }
+    components
+}
+
+fn independently_encode_identity_set_raw<T>(
+    bytes: &mut Vec<u8>,
+    values: &[T],
+    identity: impl Fn(&T) -> &[u8],
+    meter: &mut I2paMeterV1,
+) -> Result<(), I2paErrorV1> {
+    if values
+        .windows(2)
+        .any(|pair| identity(&pair[0]) >= identity(&pair[1]))
+    {
+        return Err(I2paErrorV1::NonCanonicalOrder);
+    }
+    reconstruction_len(bytes, values.len(), meter)?;
+    for value in values.iter() {
+        reconstruction_bytes(bytes, identity(value), meter)?;
+    }
+    Ok(())
+}
+
+fn independently_encode_candidate_ordinal_v1(
+    bytes: &mut Vec<u8>,
+    candidate: Option<u32>,
+    meter: &mut I2paMeterV1,
+) -> Result<(), I2paErrorV1> {
+    match candidate {
+        Some(ordinal) => {
+            reconstruction_push(bytes, 1, meter)?;
+            reconstruction_append(bytes, &ordinal.to_le_bytes(), meter)
+        }
+        None => reconstruction_push(bytes, 0, meter),
+    }
+}
+
+fn independently_encode_internal_reference_v1(
+    bytes: &mut Vec<u8>,
+    reference: &InternalCallableSccReferenceV5,
+    meter: &mut I2paMeterV1,
+) -> Result<(), I2paErrorV1> {
+    reconstruction_push(bytes, 1, meter)?;
+    reconstruction_append(bytes, &reference.source_member.to_le_bytes(), meter)?;
+    reconstruction_bytes(bytes, reference.occurrence.canonical_bytes(), meter)?;
+    reconstruction_push(bytes, reference.kind.tag(), meter)?;
+    independently_encode_candidate_ordinal_v1(bytes, reference.candidate_ordinal, meter)?;
+    reconstruction_append(bytes, &reference.target_member.to_le_bytes(), meter)
+}
+
+fn independently_encode_external_reference_v1(
+    bytes: &mut Vec<u8>,
+    reference: &ExternalCallableSccReferenceV5,
+    meter: &mut I2paMeterV1,
+) -> Result<(), I2paErrorV1> {
+    reconstruction_push(bytes, 2, meter)?;
+    reconstruction_append(bytes, &reference.source_member.to_le_bytes(), meter)?;
+    reconstruction_bytes(bytes, reference.occurrence.canonical_bytes(), meter)?;
+    reconstruction_push(bytes, reference.kind.tag(), meter)?;
+    independently_encode_candidate_ordinal_v1(bytes, reference.candidate_ordinal, meter)?;
+    reconstruction_bytes(bytes, reference.target_owner.canonical_bytes(), meter)?;
+    reconstruction_append(bytes, &reference.target_entry_ordinal.to_le_bytes(), meter)
+}
+
+fn independently_encode_open_reference_v1(
+    bytes: &mut Vec<u8>,
+    reference: &OpenCallableSccReferenceV5,
+    meter: &mut I2paMeterV1,
+) -> Result<(), I2paErrorV1> {
+    reconstruction_push(bytes, 3, meter)?;
+    reconstruction_append(bytes, &reference.source_member.to_le_bytes(), meter)?;
+    reconstruction_bytes(bytes, reference.dependency.canonical_bytes(), meter)
+}
+
+#[derive(Debug)]
+struct IndependentlyRebuiltSccV1 {
+    records: Box<[BehaviorSccRecordProjectionV1]>,
+    condensation: CondensationAuthorityV5,
+    authority: StableCallableSccAuthorityIdentityV5,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn independently_rebuild_graph_and_scc_v1(
+    owners: &[StableCallableOwnerDefinitionIdentityV5],
+    occurrences: &[BehaviorCallOccurrenceV1],
+    direct: &[BehaviorDirectRelationV1],
+    candidate: &[BehaviorCandidateRelationV1],
+    open: &[BehaviorOpenDependencyV1],
+    session: &mut I1Session,
+    meter: &mut I2paMeterV1,
+) -> Result<(StableLanguageCallGraphIdentityV5, IndependentlyRebuiltSccV1), I2paErrorV1> {
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        checked_sum(
+            "I2-P-A reconstruction work",
+            [
+                owners.len(),
+                occurrences.len(),
+                direct.len(),
+                candidate.len(),
+                open.len(),
+            ],
+        )?,
+    )?;
+    let owner_index = owners
+        .iter()
+        .enumerate()
+        .map(|(ordinal, owner)| (owner.canonical_bytes().to_vec(), ordinal))
+        .collect::<BTreeMap<_, _>>();
+    let occurrence_by_id = occurrences
+        .iter()
+        .map(|occurrence| {
+            (
+                occurrence.source_identity.canonical_bytes().to_vec(),
+                occurrence,
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    if owner_index.len() != owners.len() || occurrence_by_id.len() != occurrences.len() {
+        return Err(I2paErrorV1::DuplicateRecord);
+    }
+
+    let mut graph_payload = Vec::new();
+    independently_encode_identity_set_raw(
+        &mut graph_payload,
+        owners,
+        |value| value.canonical_bytes(),
+        meter,
+    )?;
+    independently_encode_identity_set_raw(
+        &mut graph_payload,
+        occurrences,
+        |value| value.source_identity.canonical_bytes(),
+        meter,
+    )?;
+    independently_encode_identity_set_raw(
+        &mut graph_payload,
+        direct,
+        |value| value.source_identity.canonical_bytes(),
+        meter,
+    )?;
+    independently_encode_identity_set_raw(
+        &mut graph_payload,
+        candidate,
+        |value| value.source_identity.canonical_bytes(),
+        meter,
+    )?;
+    independently_encode_identity_set_raw(
+        &mut graph_payload,
+        open,
+        |value| value.source_identity.canonical_bytes(),
+        meter,
+    )?;
+    meter.charge(I2paMeteredResourceV1::ReconstructionWork, 1)?;
+    let graph = StableLanguageCallGraphIdentityV5::mint(session, graph_payload)?;
+
+    let mut adjacency_sets = vec![BTreeSet::new(); owners.len()];
+    let mut direct_by_source = vec![Vec::<usize>::new(); owners.len()];
+    let mut candidate_by_source = vec![Vec::<usize>::new(); owners.len()];
+    let mut open_by_source = vec![Vec::<usize>::new(); owners.len()];
+    for (edge_index, edge) in direct.iter().enumerate() {
+        let source = *owner_index
+            .get(edge.source_owner.canonical_bytes())
+            .ok_or(I2paErrorV1::ForeignRecord)?;
+        let target = *owner_index
+            .get(edge.target_owner.canonical_bytes())
+            .ok_or(I2paErrorV1::ForeignRecord)?;
+        adjacency_sets[source].insert(target);
+        direct_by_source[source].push(edge_index);
+    }
+    for (edge_index, edge) in candidate.iter().enumerate() {
+        let source = *owner_index
+            .get(edge.source_owner.canonical_bytes())
+            .ok_or(I2paErrorV1::ForeignRecord)?;
+        let target = *owner_index
+            .get(edge.target_owner.canonical_bytes())
+            .ok_or(I2paErrorV1::ForeignRecord)?;
+        adjacency_sets[source].insert(target);
+        candidate_by_source[source].push(edge_index);
+    }
+    for (dependency_index, dependency) in open.iter().enumerate() {
+        let source = *owner_index
+            .get(dependency.source_owner.canonical_bytes())
+            .ok_or(I2paErrorV1::ForeignRecord)?;
+        open_by_source[source].push(dependency_index);
+    }
+    let adjacency = adjacency_sets
+        .into_iter()
+        .map(|successors| successors.into_iter().collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        checked_sum(
+            "I2-P-A reconstruction work",
+            std::iter::once(owners.len()).chain(adjacency.iter().map(Vec::len)),
+        )?,
+    )?;
+    let components = independent_components_v1(&adjacency);
+    let mut raw_records = Vec::with_capacity(components.len());
+    for component in components {
+        let member_set = component.iter().copied().collect::<BTreeSet<_>>();
+        let members = component
+            .iter()
+            .map(|index| owners[*index].clone())
+            .collect::<Vec<_>>();
+        let member_ordinal = component
+            .iter()
+            .enumerate()
+            .map(|(ordinal, index)| {
+                Ok((
+                    *index,
+                    u32::try_from(ordinal).map_err(|_| I2paErrorV1::CanonicalLengthOverflow)?,
+                ))
+            })
+            .collect::<Result<BTreeMap<_, _>, I2paErrorV1>>()?;
+        let mut internal = Vec::new();
+        let mut external = Vec::new();
+        let mut open_references = Vec::new();
+        for source in component.iter().copied() {
+            for edge_index in direct_by_source[source].iter().copied() {
+                let edge = &direct[edge_index];
+                let target = owner_index[edge.target_owner.canonical_bytes()];
+                let occurrence = occurrence_by_id
+                    .get(edge.occurrence.canonical_bytes())
+                    .ok_or(I2paErrorV1::MissingRecord)?;
+                if member_set.contains(&target) {
+                    internal.push(InternalCallableSccReferenceV5 {
+                        source_member: member_ordinal[&source],
+                        occurrence: edge.occurrence.clone(),
+                        kind: occurrence.kind,
+                        candidate_ordinal: None,
+                        target_member: member_ordinal[&target],
+                    });
+                } else {
+                    external.push(ExternalCallableSccReferenceV5 {
+                        source_member: member_ordinal[&source],
+                        occurrence: edge.occurrence.clone(),
+                        kind: occurrence.kind,
+                        candidate_ordinal: None,
+                        target_owner: edge.target_owner.clone(),
+                        target_entry_ordinal: 0,
+                    });
+                }
+            }
+            for edge_index in candidate_by_source[source].iter().copied() {
+                let edge = &candidate[edge_index];
+                let target = owner_index[edge.target_owner.canonical_bytes()];
+                let occurrence = occurrence_by_id
+                    .get(edge.occurrence.canonical_bytes())
+                    .ok_or(I2paErrorV1::MissingRecord)?;
+                if member_set.contains(&target) {
+                    internal.push(InternalCallableSccReferenceV5 {
+                        source_member: member_ordinal[&source],
+                        occurrence: edge.occurrence.clone(),
+                        kind: occurrence.kind,
+                        candidate_ordinal: Some(edge.ordinal),
+                        target_member: member_ordinal[&target],
+                    });
+                } else {
+                    external.push(ExternalCallableSccReferenceV5 {
+                        source_member: member_ordinal[&source],
+                        occurrence: edge.occurrence.clone(),
+                        kind: occurrence.kind,
+                        candidate_ordinal: Some(edge.ordinal),
+                        target_owner: edge.target_owner.clone(),
+                        target_entry_ordinal: 0,
+                    });
+                }
+            }
+            for dependency_index in open_by_source[source].iter().copied() {
+                open_references.push(OpenCallableSccReferenceV5 {
+                    source_member: member_ordinal[&source],
+                    dependency: open[dependency_index].source_identity.clone(),
+                });
+            }
+        }
+        meter.charge(
+            I2paMeteredResourceV1::ReconstructionWork,
+            checked_sum(
+                "I2-P-A reconstruction work",
+                [
+                    members.len(),
+                    internal.len(),
+                    external.len(),
+                    open_references.len(),
+                    sort_work(internal.len())?,
+                    sort_work(external.len())?,
+                    sort_work(open_references.len())?,
+                ],
+            )?,
+        )?;
+        internal.sort();
+        external.sort();
+        open_references.sort();
+        let completeness = if open_references.is_empty() {
+            CallTopologyCompletenessV5::Closed
+        } else {
+            CallTopologyCompletenessV5::ContainsOpenIndirect
+        };
+        let mut payload = Vec::new();
+        reconstruction_push(&mut payload, completeness.tag(), meter)?;
+        independently_encode_identity_set_raw(
+            &mut payload,
+            &members,
+            |member| member.canonical_bytes(),
+            meter,
+        )?;
+        reconstruction_push(&mut payload, 1, meter)?;
+        reconstruction_len(&mut payload, internal.len(), meter)?;
+        for reference in internal.iter() {
+            independently_encode_internal_reference_v1(&mut payload, reference, meter)?;
+        }
+        reconstruction_push(&mut payload, 2, meter)?;
+        reconstruction_len(&mut payload, external.len(), meter)?;
+        for reference in external.iter() {
+            independently_encode_external_reference_v1(&mut payload, reference, meter)?;
+        }
+        reconstruction_push(&mut payload, 3, meter)?;
+        reconstruction_len(&mut payload, open_references.len(), meter)?;
+        for reference in open_references.iter() {
+            independently_encode_open_reference_v1(&mut payload, reference, meter)?;
+        }
+        meter.charge(I2paMeteredResourceV1::ReconstructionWork, 1)?;
+        let source_identity = StableCanonicalCallableSccRecordIdentityV5::mint(session, payload)?;
+        raw_records.push(BehaviorSccRecordProjectionV1 {
+            completeness,
+            members: members.into_boxed_slice(),
+            internal_references: internal.into_boxed_slice(),
+            external_references: external.into_boxed_slice(),
+            open_references: open_references.into_boxed_slice(),
+            source_identity,
+        });
+    }
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        sort_work(raw_records.len())?,
+    )?;
+    raw_records.sort_by(|left, right| left.source_identity.cmp(&right.source_identity));
+
+    let mut owner_to_scc = BTreeMap::new();
+    for (scc, record) in raw_records.iter().enumerate() {
+        for owner in record.members.iter() {
+            if owner_to_scc
+                .insert(owner.canonical_bytes().to_vec(), scc)
+                .is_some()
+            {
+                return Err(I2paErrorV1::SccOrCondensationMismatch);
+            }
+        }
+    }
+    if owner_to_scc.len() != owners.len() {
+        return Err(I2paErrorV1::SccOrCondensationMismatch);
+    }
+    let mut dependency_pairs = BTreeSet::new();
+    for (source, targets) in adjacency.iter().enumerate() {
+        for target in targets.iter().copied() {
+            let caller = owner_to_scc[owners[source].canonical_bytes()];
+            let callee = owner_to_scc[owners[target].canonical_bytes()];
+            if caller != callee {
+                dependency_pairs.insert((caller, callee));
+            }
+        }
+    }
+    let mut remaining = vec![0usize; raw_records.len()];
+    let mut callers = vec![Vec::<usize>::new(); raw_records.len()];
+    for (caller, callee) in dependency_pairs.iter().copied() {
+        remaining[caller] =
+            remaining[caller]
+                .checked_add(1)
+                .ok_or(I2paErrorV1::ResourceCounterOverflow(
+                    "I2-P-A reconstruction work",
+                ))?;
+        callers[callee].push(caller);
+    }
+    let mut ready = BTreeSet::new();
+    for (scc, remaining) in remaining.iter().enumerate() {
+        if *remaining == 0 {
+            ready.insert((
+                raw_records[scc].source_identity.canonical_bytes().to_vec(),
+                scc,
+            ));
+        }
+    }
+    let mut callee_first = Vec::with_capacity(raw_records.len());
+    while let Some((key, scc)) = ready.iter().next().cloned() {
+        ready.remove(&(key, scc));
+        callee_first.push(u32::try_from(scc).map_err(|_| I2paErrorV1::CanonicalLengthOverflow)?);
+        for caller in callers[scc].iter().copied() {
+            remaining[caller] -= 1;
+            if remaining[caller] == 0 {
+                ready.insert((
+                    raw_records[caller]
+                        .source_identity
+                        .canonical_bytes()
+                        .to_vec(),
+                    caller,
+                ));
+            }
+        }
+    }
+    if callee_first.len() != raw_records.len() {
+        return Err(I2paErrorV1::SccOrCondensationMismatch);
+    }
+    let pairs = dependency_pairs
+        .into_iter()
+        .map(|(caller, callee)| {
+            Ok((
+                u32::try_from(caller).map_err(|_| I2paErrorV1::CanonicalLengthOverflow)?,
+                u32::try_from(callee).map_err(|_| I2paErrorV1::CanonicalLengthOverflow)?,
+            ))
+        })
+        .collect::<Result<Vec<_>, I2paErrorV1>>()?;
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        checked_sum(
+            "I2-P-A reconstruction work",
+            [pairs.len(), callee_first.len()],
+        )?,
+    )?;
+    let mut condensation_payload = Vec::new();
+    reconstruction_len(&mut condensation_payload, pairs.len(), meter)?;
+    for (caller, callee) in pairs.iter() {
+        reconstruction_append(&mut condensation_payload, &caller.to_le_bytes(), meter)?;
+        reconstruction_append(&mut condensation_payload, &callee.to_le_bytes(), meter)?;
+    }
+    reconstruction_len(&mut condensation_payload, callee_first.len(), meter)?;
+    for scc in callee_first.iter() {
+        reconstruction_append(&mut condensation_payload, &scc.to_le_bytes(), meter)?;
+    }
+    meter.charge(I2paMeteredResourceV1::ReconstructionWork, 1)?;
+    let condensation_identity =
+        StableCondensationAuthorityIdentityV5::mint(session, condensation_payload)?;
+    let condensation = CondensationAuthorityV5 {
+        dependency_pairs: pairs.into_boxed_slice(),
+        callee_first_order: callee_first.into_boxed_slice(),
+        identity: condensation_identity,
+    };
+    let mut authority_payload = Vec::new();
+    reconstruction_bytes(&mut authority_payload, graph.canonical_bytes(), meter)?;
+    independently_encode_identity_set_raw(
+        &mut authority_payload,
+        &raw_records,
+        |record| record.source_identity.canonical_bytes(),
+        meter,
+    )?;
+    reconstruction_bytes(
+        &mut authority_payload,
+        condensation.identity.canonical_bytes(),
+        meter,
+    )?;
+    meter.charge(I2paMeteredResourceV1::ReconstructionWork, 1)?;
+    let authority = StableCallableSccAuthorityIdentityV5::mint(session, authority_payload)?;
+    Ok((
+        graph,
+        IndependentlyRebuiltSccV1 {
+            records: raw_records.into_boxed_slice(),
+            condensation,
+            authority,
+        },
+    ))
+}
+
 fn independently_reconstruct_behavior(
     core: &PrivateCallableTopologyV5AssemblyCore,
     session: &mut I1Session,
+    meter: &mut I2paMeterV1,
 ) -> Result<CallableBehaviorTopologyWitnessV1, I2paErrorV1> {
-    // This path deliberately enumerates every family from the opposite end and
-    // never invokes the authoritative witness constructor.
+    // This path owns separate projection, graph/SCC reconstruction, and
+    // canonical encoding logic.  Only primitive byte writers and stable mint
+    // machinery are shared with the authoritative path.
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        checked_sum(
+            "I2-P-A reconstruction work",
+            [
+                core.predecessor.shadow.owners.len(),
+                core.occurrences.len(),
+                core.direct_edges.len(),
+                core.candidate_edges.len(),
+                core.open_dependencies.len(),
+                core.iterations.len(),
+            ],
+        )?,
+    )?;
     let mut owners = core
         .predecessor
         .shadow
@@ -1783,8 +3672,17 @@ fn independently_reconstruct_behavior(
         .rev()
         .map(|(_, owner)| owner.clone())
         .collect::<Vec<_>>();
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        sort_work(owners.len())?,
+    )?;
     owners.sort_by(|left, right| left.canonical_bytes().cmp(right.canonical_bytes()));
-    ensure_strict_identity_order(&owners, |value| value.canonical_bytes())?;
+    if owners
+        .windows(2)
+        .any(|pair| pair[0].canonical_bytes() >= pair[1].canonical_bytes())
+    {
+        return Err(I2paErrorV1::NonCanonicalOrder);
+    }
 
     let mut occurrences = core
         .occurrences
@@ -1798,6 +3696,10 @@ fn independently_reconstruct_behavior(
             source_identity: occurrence.identity.clone(),
         })
         .collect::<Vec<_>>();
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        sort_work(occurrences.len())?,
+    )?;
     occurrences.sort_by(|left, right| left.source_identity.cmp(&right.source_identity));
 
     let mut direct = core
@@ -1811,6 +3713,10 @@ fn independently_reconstruct_behavior(
             source_identity: edge.identity.clone(),
         })
         .collect::<Vec<_>>();
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        sort_work(direct.len())?,
+    )?;
     direct.sort_by(|left, right| left.source_identity.cmp(&right.source_identity));
     let mut candidate = core
         .candidate_edges
@@ -1824,6 +3730,10 @@ fn independently_reconstruct_behavior(
             source_identity: edge.identity.clone(),
         })
         .collect::<Vec<_>>();
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        sort_work(candidate.len())?,
+    )?;
     candidate.sort_by(|left, right| left.source_identity.cmp(&right.source_identity));
     let mut open = core
         .open_dependencies
@@ -1837,6 +3747,10 @@ fn independently_reconstruct_behavior(
             source_identity: dependency.identity.clone(),
         })
         .collect::<Vec<_>>();
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        sort_work(open.len())?,
+    )?;
     open.sort_by(|left, right| left.source_identity.cmp(&right.source_identity));
     let mut iterations = core
         .iterations
@@ -1849,46 +3763,43 @@ fn independently_reconstruct_behavior(
             source_identity: iteration.identity.clone(),
         })
         .collect::<Vec<_>>();
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        sort_work(iterations.len())?,
+    )?;
     iterations.sort_by(|left, right| left.source_identity.cmp(&right.source_identity));
-    let mut records = core
-        .scc_authority
-        .records
-        .iter()
-        .rev()
-        .map(|record| BehaviorSccRecordProjectionV1 {
-            completeness: record.completeness,
-            members: record.members.clone(),
-            internal_references: record.internal_references.clone(),
-            external_references: record.external_references.clone(),
-            open_references: record.open_references.clone(),
-            source_identity: record.identity.clone(),
-        })
-        .collect::<Vec<_>>();
-    records.sort_by(|left, right| left.source_identity.cmp(&right.source_identity));
 
-    validate_relation_partition(&owners, &occurrences, &direct, &candidate, &open)?;
-    validate_graph_commitment(
-        core,
+    independently_validate_relation_partition_v1(
+        &owners,
+        &occurrences,
+        &direct,
+        &candidate,
+        &open,
+        meter,
+    )?;
+    let (graph, rebuilt_scc) = independently_rebuild_graph_and_scc_v1(
         &owners,
         &occurrences,
         &direct,
         &candidate,
         &open,
         session,
+        meter,
     )?;
-    validate_scc_projection(&owners, &records, core)?;
-    let payload = behavior_payload(
+    let payload = independently_encode_behavior(
         &owners,
         &occurrences,
         &direct,
         &candidate,
         &open,
         &iterations,
-        &core.graph_identity,
-        &records,
-        &core.scc_authority.condensation.identity,
-        &core.scc_authority.identity,
+        &graph,
+        &rebuilt_scc.records,
+        &rebuilt_scc.condensation.identity,
+        &rebuilt_scc.authority,
+        meter,
     )?;
+    meter.charge(I2paMeteredResourceV1::ReconstructionWork, 1)?;
     let identity = StableCallableBehaviorTopologyWitnessIdentityV1::mint(session, payload)?;
     Ok(CallableBehaviorTopologyWitnessV1 {
         owners: owners.into_boxed_slice(),
@@ -1897,10 +3808,10 @@ fn independently_reconstruct_behavior(
         candidate_relations: candidate.into_boxed_slice(),
         open_dependencies: open.into_boxed_slice(),
         iterations: iterations.into_boxed_slice(),
-        graph: core.graph_identity.clone(),
-        scc_records: records.into_boxed_slice(),
-        condensation: core.scc_authority.condensation.clone(),
-        scc_authority: core.scc_authority.identity.clone(),
+        graph,
+        scc_records: rebuilt_scc.records,
+        condensation: rebuilt_scc.condensation,
+        scc_authority: rebuilt_scc.authority,
         identity,
     })
 }
@@ -1923,167 +3834,20 @@ fn behavior_witness_equal(
         && left.identity.canonical_bytes() == right.identity.canonical_bytes()
 }
 
-fn independently_measure_counters(
-    module: &MonoCatModule,
-    eligible: &SealedEligibleCallableTopologyV5AuthorityV1,
-    exact: &ExactCallableTopologyV5SourceWitnessV1,
-    behavior: &CallableBehaviorTopologyWitnessV1,
-    binding: &CallableSourceBehaviorBindingV1,
-    indexes: &PrivateI2paDerivedIndexesV1,
-    reconstruction: &PrivateI2paReconstructionWitnessV1,
-) -> Result<I2paReadinessCountersV1, I2paErrorV1> {
-    let source_records = source_record_census(module)?;
-    let source_canonical_bytes = source_canonical_census(eligible)?;
-    let path_components =
-        behavior
-            .occurrences
-            .iter()
-            .rev()
-            .try_fold(0usize, |total, occurrence| {
-                let current = occurrence
-                    .structural_path
-                    .len()
-                    .checked_add(
-                        occurrence
-                            .callback_component_path
-                            .as_deref()
-                            .map_or(0, <[u16]>::len),
-                    )
-                    .ok_or(I2paErrorV1::ResourceCounterOverflow(
-                        "I2-P-A path components",
-                    ))?;
-                total
-                    .checked_add(current)
-                    .ok_or(I2paErrorV1::ResourceCounterOverflow(
-                        "I2-P-A path components",
-                    ))
-            })?;
-    let path_components =
-        behavior
-            .iterations
-            .iter()
-            .rev()
-            .try_fold(path_components, |total, iteration| {
-                total.checked_add(iteration.occurrence_path.len()).ok_or(
-                    I2paErrorV1::ResourceCounterOverflow("I2-P-A path components"),
-                )
-            })?;
-    let scc_references = behavior
-        .scc_records
-        .iter()
-        .rev()
-        .try_fold(0usize, |total, record| {
-            checked_sum(
-                "I2-P-A SCC references",
-                [
-                    total,
-                    record.internal_references.len(),
-                    record.external_references.len(),
-                    record.open_references.len(),
-                ],
-            )
-        })?;
-    let lengths = [
-        behavior.owners.len(),
-        behavior.occurrences.len(),
-        behavior.direct_relations.len(),
-        behavior.candidate_relations.len(),
-        behavior.open_dependencies.len(),
-        behavior.iterations.len(),
-        behavior.scc_records.len(),
-        indexes.entries.len(),
-    ];
-    let canonical_ordering_work = lengths.into_iter().rev().try_fold(0usize, |total, len| {
-        total
-            .checked_add(sort_work(len)?)
-            .ok_or(I2paErrorV1::ResourceCounterOverflow(
-                "I2-P-A canonical ordering work",
-            ))
-    })?;
-    let canonical_output_bytes = [
-        reconstruction.identity.canonical_bytes().len(),
-        indexes.identity.canonical_bytes().len(),
-        indexes.canonical_bytes.len(),
-        binding.identity.canonical_bytes().len(),
-        behavior.identity.canonical_bytes().len(),
-        exact.identity.canonical_bytes().len(),
-    ]
-    .into_iter()
-    .try_fold(0usize, |total, value| {
-        total
-            .checked_add(value)
-            .ok_or(I2paErrorV1::ResourceCounterOverflow(
-                "I2-P-A canonical output bytes",
-            ))
-    })?;
-    let reconstruction_work = checked_sum(
-        "I2-P-A reconstruction work",
-        [
-            canonical_output_bytes,
-            indexes.entries.len(),
-            scc_references,
-            behavior.scc_records.len(),
-            behavior.iterations.len(),
-            behavior.open_dependencies.len(),
-            behavior.candidate_relations.len(),
-            behavior.direct_relations.len(),
-            behavior.occurrences.len(),
-            behavior.owners.len(),
-        ],
+fn independently_compare_bytes(
+    left: &[u8],
+    right: &[u8],
+    meter: &mut I2paMeterV1,
+    mismatch: I2paErrorV1,
+) -> Result<(), I2paErrorV1> {
+    let work = 1usize.checked_add(left.len().max(right.len())).ok_or(
+        I2paErrorV1::ResourceCounterOverflow("I2-P-A reconstruction work"),
     )?;
-    let semantic_records = checked_sum(
-        "I2-P-A semantic records",
-        [
-            behavior.owners.len(),
-            behavior.occurrences.len(),
-            behavior.direct_relations.len(),
-            behavior.candidate_relations.len(),
-            behavior.open_dependencies.len(),
-            behavior.iterations.len(),
-            behavior.scc_records.len(),
-            scc_references,
-            indexes.entries.len(),
-            8,
-        ],
-    )?;
-    let peak_live_authority_records = independent_peak_census(source_records, semantic_records)?;
-    let concrete_relations = behavior
-        .candidate_relations
-        .len()
-        .checked_add(behavior.direct_relations.len())
-        .ok_or(I2paErrorV1::ResourceCounterOverflow(
-            "I2-P-A concrete relations",
-        ))?;
-    let mut counters = I2paReadinessCountersV1 {
-        source_records,
-        source_canonical_bytes,
-        owners: behavior.owners.len(),
-        occurrences: behavior.occurrences.len(),
-        concrete_relations,
-        open_dependencies: behavior.open_dependencies.len(),
-        iterations: behavior.iterations.len(),
-        path_components,
-        scc_records: behavior.scc_records.len(),
-        scc_references,
-        derived_index_entries: indexes.entries.len(),
-        canonical_output_bytes,
-        canonical_ordering_work,
-        reconstruction_work,
-        aggregate_work: 0,
-        peak_live_authority_records,
-    };
-    counters.aggregate_work =
-        counters.values()[0..14]
-            .iter()
-            .rev()
-            .try_fold(0usize, |total, value| {
-                total
-                    .checked_add(*value)
-                    .ok_or(I2paErrorV1::ResourceCounterOverflow(
-                        "I2-P-A aggregate work",
-                    ))
-            })?;
-    Ok(counters)
+    meter.charge(I2paMeteredResourceV1::ReconstructionWork, work)?;
+    if left != right {
+        return Err(mismatch);
+    }
+    Ok(())
 }
 
 fn independently_validate_provisional(
@@ -2096,7 +3860,8 @@ fn independently_validate_provisional(
     frozen_reconstruction: &IndependentReconstructionReportV1,
     frozen_v4: &V4CorrespondenceReportV1,
     reconstruction: &PrivateI2paReconstructionWitnessV1,
-) -> Result<I2paReadinessCountersV1, I2paErrorV1> {
+    meter: &mut I2paMeterV1,
+) -> Result<(), I2paErrorV1> {
     eligible.identity.validate()?;
     exact.identity.validate()?;
     behavior.identity.validate()?;
@@ -2106,59 +3871,106 @@ fn independently_validate_provisional(
     frozen_reconstruction.witness.identity.validate()?;
     frozen_v4.identity.validate()?;
 
+    let independently_counted_source_records = independently_count_source_records(module)?;
+    let independently_counted_source_bytes = independently_count_source_bytes(eligible)?;
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        independently_counted_source_records
+            .checked_add(independently_counted_source_bytes)
+            .ok_or(I2paErrorV1::ResourceCounterOverflow(
+                "I2-P-A reconstruction work",
+            ))?,
+    )?;
+    if independently_counted_source_records != meter.counters.source_records
+        || independently_counted_source_bytes != meter.counters.source_canonical_bytes
+    {
+        return Err(I2paErrorV1::ReadinessMismatch);
+    }
+
     let mut session = i2pa_identity_session();
+    let expected_exact_payload = independently_encode_exact_source(&eligible.identity, meter)?;
+    meter.charge(I2paMeteredResourceV1::ReconstructionWork, 1)?;
     let expected_exact = StableExactCallableTopologyV5SourceWitnessIdentityV1::mint(
         &mut session,
-        exact_source_payload(&eligible.identity)?,
+        expected_exact_payload,
     )?;
-    if exact.source_identity != eligible.identity
-        || exact.identity != expected_exact
-        || exact.identity.canonical_bytes() != expected_exact.canonical_bytes()
-    {
+    independently_compare_bytes(
+        exact.identity.canonical_bytes(),
+        expected_exact.canonical_bytes(),
+        meter,
+        I2paErrorV1::ExactWitnessMismatch,
+    )?;
+    if exact.source_identity != eligible.identity || exact.identity != expected_exact {
         return Err(I2paErrorV1::ExactWitnessMismatch);
     }
 
-    let expected_behavior = independently_reconstruct_behavior(&eligible.core, &mut session)?;
+    let expected_behavior =
+        independently_reconstruct_behavior(&eligible.core, &mut session, meter)?;
+    independently_compare_bytes(
+        behavior.identity.canonical_bytes(),
+        expected_behavior.identity.canonical_bytes(),
+        meter,
+        I2paErrorV1::BehaviorWitnessMismatch,
+    )?;
+    meter.charge(
+        I2paMeteredResourceV1::ReconstructionWork,
+        independently_count_behavior_records(&expected_behavior)?,
+    )?;
     if !behavior_witness_equal(behavior, &expected_behavior) {
         return Err(I2paErrorV1::BehaviorWitnessMismatch);
     }
 
-    let mut expected_binding_payload = BINDING_SCHEMA.to_le_bytes().to_vec();
-    append_bytes(
+    let mut expected_binding_payload = Vec::new();
+    reconstruction_append(&mut expected_binding_payload, &1u32.to_le_bytes(), meter)?;
+    reconstruction_bytes(
         &mut expected_binding_payload,
         exact.identity.canonical_bytes(),
+        meter,
     )?;
-    append_bytes(
+    reconstruction_bytes(
         &mut expected_binding_payload,
         expected_behavior.identity.canonical_bytes(),
+        meter,
     )?;
+    meter.charge(I2paMeteredResourceV1::ReconstructionWork, 1)?;
     let expected_binding = StableCallableSourceBehaviorBindingIdentityV1::mint(
         &mut session,
         expected_binding_payload,
     )?;
+    independently_compare_bytes(
+        binding.identity.canonical_bytes(),
+        expected_binding.canonical_bytes(),
+        meter,
+        I2paErrorV1::SourceBehaviorBindingMismatch,
+    )?;
     if binding.exact_source != exact.identity
         || binding.behavior != behavior.identity
         || binding.identity != expected_binding
-        || binding.identity.canonical_bytes() != expected_binding.canonical_bytes()
     {
         return Err(I2paErrorV1::SourceBehaviorBindingMismatch);
     }
 
-    let expected_entries = independently_expected_index_entries(behavior)?;
-    let expected_index_payload = encode_indexes(&expected_entries)?;
-    let expected_index_identity = StablePrivateI2paDerivedIndexesIdentityV1::mint(
-        &mut session,
-        expected_index_payload.clone(),
+    let expected_entries = independently_expected_index_entries(behavior, meter)?;
+    let expected_index_payload = independently_encode_indexes(&expected_entries, meter)?;
+    meter.charge(I2paMeteredResourceV1::ReconstructionWork, 1)?;
+    let expected_index_identity =
+        StablePrivateI2paDerivedIndexesIdentityV1::mint(&mut session, expected_index_payload)?;
+    independently_compare_bytes(
+        indexes.identity.canonical_bytes(),
+        expected_index_identity.canonical_bytes(),
+        meter,
+        I2paErrorV1::DerivedIndexMismatch,
     )?;
-    if indexes.entries != expected_entries
-        || indexes.canonical_bytes.as_ref() != expected_index_payload.as_slice()
-        || indexes.identity != expected_index_identity
-        || indexes.identity.canonical_bytes() != expected_index_identity.canonical_bytes()
-    {
+    if indexes.entries != expected_entries || indexes.identity != expected_index_identity {
         return Err(I2paErrorV1::DerivedIndexMismatch);
     }
 
-    let mut expected_reconstruction_payload = RECONSTRUCTION_SCHEMA.to_le_bytes().to_vec();
+    let mut expected_reconstruction_payload = Vec::new();
+    reconstruction_append(
+        &mut expected_reconstruction_payload,
+        &1u32.to_le_bytes(),
+        meter,
+    )?;
     for value in [
         eligible.identity.canonical_bytes(),
         exact.identity.canonical_bytes(),
@@ -2168,11 +3980,18 @@ fn independently_validate_provisional(
         frozen_reconstruction.witness.identity.canonical_bytes(),
         frozen_v4.identity.canonical_bytes(),
     ] {
-        append_bytes(&mut expected_reconstruction_payload, value)?;
+        reconstruction_bytes(&mut expected_reconstruction_payload, value, meter)?;
     }
+    meter.charge(I2paMeteredResourceV1::ReconstructionWork, 1)?;
     let expected_reconstruction = StablePrivateI2paReconstructionWitnessIdentityV1::mint(
         &mut session,
         expected_reconstruction_payload,
+    )?;
+    independently_compare_bytes(
+        reconstruction.identity.canonical_bytes(),
+        expected_reconstruction.canonical_bytes(),
+        meter,
+        I2paErrorV1::ReconstructionMismatch,
     )?;
     if reconstruction.source != eligible.identity
         || reconstruction.exact != exact.identity
@@ -2182,20 +4001,10 @@ fn independently_validate_provisional(
         || reconstruction.frozen_reconstruction != frozen_reconstruction.witness.identity
         || reconstruction.frozen_v4 != frozen_v4.identity
         || reconstruction.identity != expected_reconstruction
-        || reconstruction.identity.canonical_bytes() != expected_reconstruction.canonical_bytes()
     {
         return Err(I2paErrorV1::ReconstructionMismatch);
     }
-
-    independently_measure_counters(
-        module,
-        eligible,
-        exact,
-        behavior,
-        binding,
-        indexes,
-        reconstruction,
-    )
+    Ok(())
 }
 
 fn source_authorities(
@@ -2369,12 +4178,215 @@ fn validate_frozen_candidate_source(
     )
 }
 
+#[derive(Debug)]
+struct PreparedI2paWitnessStageV1 {
+    eligible: Box<SealedEligibleCallableTopologyV5AuthorityV1>,
+    frozen_adjuncts: PrivateCallableTopologyV5ValidationAdjunctsV1,
+    frozen_reconstruction: IndependentReconstructionReportV1,
+    frozen_v4_correspondence: V4CorrespondenceReportV1,
+    meter: Box<I2paMeterV1>,
+    identity_session: Box<I1Session>,
+    source_records: usize,
+    exact_witness: Box<ExactCallableTopologyV5SourceWitnessV1>,
+    behavior_witness: Box<CallableBehaviorTopologyWitnessV1>,
+}
+
+fn prepare_i2pa_witness_stage_v1(
+    module: &MonoCatModule,
+    eligible: Box<SealedEligibleCallableTopologyV5AuthorityV1>,
+    frozen_adjuncts: PrivateCallableTopologyV5ValidationAdjunctsV1,
+    frozen_reconstruction: IndependentReconstructionReportV1,
+    frozen_v4_correspondence: V4CorrespondenceReportV1,
+    limits: I2paLimitsV1,
+    requested_failure: Option<I2paFailureStageV1>,
+) -> Result<Box<PreparedI2paWitnessStageV1>, RejectedAuthorityWithoutSourceV1> {
+    let mut meter = Box::new(I2paMeterV1::new(limits));
+    let source_records = source_record_census(module)
+        .map_err(|error| reject(I2paFailureStageV1::SuccessfulSourceValidation, error))?;
+    let source_bytes = source_canonical_census(&eligible)
+        .map_err(|error| reject(I2paFailureStageV1::SuccessfulSourceValidation, error))?;
+    meter
+        .charge(I2paMeteredResourceV1::SourceRecords, source_records)
+        .and_then(|()| meter.charge(I2paMeteredResourceV1::SourceCanonicalBytes, source_bytes))
+        .map_err(|error| reject(I2paFailureStageV1::SuccessfulSourceValidation, error))?;
+
+    let mut identity_session = Box::new(i2pa_identity_session());
+    let exact_witness = Box::new(
+        derive_exact_source_witness(&eligible, &mut identity_session, &mut meter)
+            .map_err(|error| reject(I2paFailureStageV1::ExactWitnessConstruction, error))?,
+    );
+    injected(
+        requested_failure,
+        I2paFailureStageV1::ExactWitnessConstruction,
+    )?;
+    let behavior_witness = derive_behavior_witness_staged(
+        &eligible.core,
+        &mut identity_session,
+        &mut meter,
+        requested_failure,
+    )?;
+    Ok(Box::new(PreparedI2paWitnessStageV1 {
+        eligible,
+        frozen_adjuncts,
+        frozen_reconstruction,
+        frozen_v4_correspondence,
+        meter,
+        identity_session,
+        source_records,
+        exact_witness,
+        behavior_witness,
+    }))
+}
+
+fn finalize_i2pa_authority_v1(
+    module: &MonoCatModule,
+    stage: Box<PreparedI2paWitnessStageV1>,
+    requested_failure: Option<I2paFailureStageV1>,
+) -> Result<Box<PreparedAuthorityWithoutSourceV1>, RejectedAuthorityWithoutSourceV1> {
+    let PreparedI2paWitnessStageV1 {
+        eligible,
+        frozen_adjuncts,
+        frozen_reconstruction,
+        frozen_v4_correspondence,
+        mut meter,
+        mut identity_session,
+        source_records,
+        exact_witness,
+        behavior_witness,
+    } = *stage;
+
+    let binding = Box::new(
+        derive_binding(
+            &exact_witness,
+            &behavior_witness,
+            &mut identity_session,
+            &mut meter,
+        )
+        .map_err(|error| reject(I2paFailureStageV1::SourceBehaviorBinding, error))?,
+    );
+    injected(requested_failure, I2paFailureStageV1::SourceBehaviorBinding)?;
+
+    let derived_indexes = Box::new(
+        derive_indexes(&behavior_witness, &mut identity_session, &mut meter)
+            .map_err(|error| reject(I2paFailureStageV1::DerivedIndexConstruction, error))?,
+    );
+    injected(
+        requested_failure,
+        I2paFailureStageV1::DerivedIndexConstruction,
+    )?;
+
+    let mut reconstruction = Box::new(
+        derive_reconstruction_witness(
+            &eligible,
+            &exact_witness,
+            &behavior_witness,
+            &binding,
+            &derived_indexes,
+            &frozen_reconstruction,
+            &frozen_v4_correspondence,
+            &mut identity_session,
+            &mut meter,
+        )
+        .map_err(|error| reject(I2paFailureStageV1::IndependentReconstruction, error))?,
+    );
+    if requested_failure == Some(I2paFailureStageV1::IndependentReconstruction) {
+        let mut corruption_session = i2pa_identity_session();
+        reconstruction.source = StableProspectiveCallableTopologyIdentityV5::mint(
+            &mut corruption_session,
+            b"I2-P-A deliberate valid-identity reconstruction mismatch".to_vec(),
+        )
+        .map_err(|error| reject(I2paFailureStageV1::IndependentReconstruction, error.into()))?;
+    }
+    independently_validate_provisional(
+        module,
+        &eligible,
+        &exact_witness,
+        &behavior_witness,
+        &binding,
+        &derived_indexes,
+        &frozen_reconstruction,
+        &frozen_v4_correspondence,
+        &reconstruction,
+        &mut meter,
+    )
+    .map_err(|error| reject(I2paFailureStageV1::IndependentReconstruction, error))?;
+
+    let authoritative_boundaries = authoritative_peak_boundaries(
+        source_records,
+        &eligible,
+        &behavior_witness,
+        &derived_indexes,
+    )
+    .map_err(|error| reject(I2paFailureStageV1::IndependentReconstruction, error))?;
+    let independent_boundaries = independently_reconstruct_peak_boundaries(
+        source_records,
+        &eligible,
+        &behavior_witness,
+        &derived_indexes,
+    )
+    .map_err(|error| reject(I2paFailureStageV1::IndependentReconstruction, error))?;
+    if authoritative_boundaries != independent_boundaries {
+        return Err(reject(
+            I2paFailureStageV1::IndependentReconstruction,
+            I2paErrorV1::ReadinessMismatch,
+        ));
+    }
+    for census in authoritative_boundaries[..8].iter().copied() {
+        meter
+            .observe_peak(census)
+            .map_err(|error| reject(I2paFailureStageV1::IndependentReconstruction, error))?;
+    }
+    let terminal_peak = authoritative_boundaries.into_iter().max().ok_or_else(|| {
+        reject(
+            I2paFailureStageV1::IndependentReconstruction,
+            I2paErrorV1::ReadinessMismatch,
+        )
+    })?;
+    let expected_readiness = Box::new(
+        prepare_independent_expected_readiness_v1(&mut meter, terminal_peak)
+            .map_err(|error| reject(I2paFailureStageV1::IndependentReconstruction, error))?,
+    );
+
+    injected(requested_failure, I2paFailureStageV1::ReadinessSealing)?;
+    let readiness = Box::new(
+        seal_readiness_r1(&mut meter, &expected_readiness, &mut identity_session)
+            .map_err(|error| reject(I2paFailureStageV1::ReadinessSealing, error))?,
+    );
+    if exact_witness.source_identity != eligible.identity
+        || binding.exact_source != exact_witness.identity
+        || binding.behavior != behavior_witness.identity
+    {
+        return Err(reject(
+            I2paFailureStageV1::PrivateCandidateCommitPreparation,
+            I2paErrorV1::PreparedCommitMismatch,
+        ));
+    }
+    injected(
+        requested_failure,
+        I2paFailureStageV1::PrivateCandidateCommitPreparation,
+    )?;
+    Ok(Box::new(PreparedAuthorityWithoutSourceV1 {
+        eligible: *eligible,
+        exact_witness: *exact_witness,
+        behavior_witness: *behavior_witness,
+        binding: *binding,
+        adjuncts: PrivateI2paValidationAdjunctsV1 {
+            frozen_adjuncts,
+            frozen_reconstruction,
+            frozen_v4_correspondence,
+            derived_indexes: *derived_indexes,
+            readiness: *readiness,
+            reconstruction: *reconstruction,
+        },
+    }))
+}
+
 fn prepare_authority_without_source(
     module: &MonoCatModule,
     frozen: PrivateProspectiveCallableTopologyV5Outcome,
     limits: I2paLimitsV1,
     requested_failure: Option<I2paFailureStageV1>,
-) -> Result<PreparedAuthorityWithoutSourceV1, RejectedAuthorityWithoutSourceV1> {
+) -> Result<Box<PreparedAuthorityWithoutSourceV1>, RejectedAuthorityWithoutSourceV1> {
     let PrivateProspectiveCallableTopologyV5Outcome {
         native,
         reconstruction: frozen_reconstruction,
@@ -2387,11 +4399,11 @@ fn prepare_authority_without_source(
             identity,
             adjuncts,
         } => (
-            SealedEligibleCallableTopologyV5AuthorityV1 {
+            Box::new(SealedEligibleCallableTopologyV5AuthorityV1 {
                 core,
                 eligibility_profile,
                 identity,
-            },
+            }),
             adjuncts,
         ),
         NativeProspectiveCallableTopologyV5Outcome::Blocked {
@@ -2417,121 +4429,16 @@ fn prepare_authority_without_source(
         }
     };
 
-    let mut identity_session = i2pa_identity_session();
-    injected(
-        requested_failure,
-        I2paFailureStageV1::ExactWitnessConstruction,
-    )?;
-    let exact_witness = derive_exact_source_witness(&eligible, &mut identity_session)
-        .map_err(|error| reject(I2paFailureStageV1::ExactWitnessConstruction, error))?;
-
-    for stage in [
-        I2paFailureStageV1::BehaviorOwnerProjection,
-        I2paFailureStageV1::BehaviorOccurrenceProjection,
-        I2paFailureStageV1::BehaviorRelationProjection,
-        I2paFailureStageV1::BehaviorIterationProjection,
-        I2paFailureStageV1::BehaviorGraphValidation,
-        I2paFailureStageV1::BehaviorSccValidation,
-        I2paFailureStageV1::BehaviorWitnessConstruction,
-    ] {
-        injected(requested_failure, stage)?;
-    }
-    let behavior_witness = derive_behavior_witness(&eligible.core, &mut identity_session, false)
-        .map_err(|error| reject(I2paFailureStageV1::BehaviorWitnessConstruction, error))?;
-
-    injected(requested_failure, I2paFailureStageV1::SourceBehaviorBinding)?;
-    let binding = derive_binding(&exact_witness, &behavior_witness, &mut identity_session)
-        .map_err(|error| reject(I2paFailureStageV1::SourceBehaviorBinding, error))?;
-
-    injected(
-        requested_failure,
-        I2paFailureStageV1::DerivedIndexConstruction,
-    )?;
-    let derived_indexes = derive_indexes(&behavior_witness, &mut identity_session)
-        .map_err(|error| reject(I2paFailureStageV1::DerivedIndexConstruction, error))?;
-
-    let mut reconstruction = derive_reconstruction_witness(
-        &eligible,
-        &exact_witness,
-        &behavior_witness,
-        &binding,
-        &derived_indexes,
-        &frozen_reconstruction,
-        &frozen_v4_correspondence,
-        &mut identity_session,
-    )
-    .map_err(|error| reject(I2paFailureStageV1::IndependentReconstruction, error))?;
-
-    if requested_failure == Some(I2paFailureStageV1::IndependentReconstruction) {
-        let mut corruption_session = i2pa_identity_session();
-        reconstruction.source = StableProspectiveCallableTopologyIdentityV5::mint(
-            &mut corruption_session,
-            b"I2-P-A deliberate valid-identity reconstruction mismatch".to_vec(),
-        )
-        .map_err(|error| reject(I2paFailureStageV1::IndependentReconstruction, error.into()))?;
-    }
-    let authoritative_counters = measured_counters(
+    let witness_stage = prepare_i2pa_witness_stage_v1(
         module,
-        &eligible,
-        &exact_witness,
-        &behavior_witness,
-        &binding,
-        &derived_indexes,
-        &reconstruction,
-    )
-    .map_err(|error| reject(I2paFailureStageV1::IndependentReconstruction, error))?;
-    let independent_counters = independently_validate_provisional(
-        module,
-        &eligible,
-        &exact_witness,
-        &behavior_witness,
-        &binding,
-        &derived_indexes,
-        &frozen_reconstruction,
-        &frozen_v4_correspondence,
-        &reconstruction,
-    )
-    .map_err(|error| reject(I2paFailureStageV1::IndependentReconstruction, error))?;
-    if authoritative_counters != independent_counters {
-        return Err(reject(
-            I2paFailureStageV1::IndependentReconstruction,
-            I2paErrorV1::ReadinessMismatch,
-        ));
-    }
-
-    injected(requested_failure, I2paFailureStageV1::ReadinessSealing)?;
-    let readiness = seal_readiness(authoritative_counters, limits, &mut identity_session)
-        .map_err(|error| reject(I2paFailureStageV1::ReadinessSealing, error))?;
-    independently_validate_readiness(&readiness, independent_counters)
-        .map_err(|error| reject(I2paFailureStageV1::ReadinessSealing, error))?;
-
-    injected(
-        requested_failure,
-        I2paFailureStageV1::PrivateCandidateCommitPreparation,
-    )?;
-    if exact_witness.source_identity != eligible.identity
-        || binding.exact_source != exact_witness.identity
-        || binding.behavior != behavior_witness.identity
-    {
-        return Err(reject(
-            I2paFailureStageV1::PrivateCandidateCommitPreparation,
-            I2paErrorV1::PreparedCommitMismatch,
-        ));
-    }
-    Ok(PreparedAuthorityWithoutSourceV1 {
         eligible,
-        exact_witness,
-        behavior_witness,
-        binding,
-        adjuncts: PrivateI2paValidationAdjunctsV1 {
-            frozen_adjuncts,
-            frozen_reconstruction,
-            frozen_v4_correspondence,
-            derived_indexes,
-            readiness,
-            reconstruction,
-        },
-    })
+        frozen_adjuncts,
+        frozen_reconstruction,
+        frozen_v4_correspondence,
+        limits,
+        requested_failure,
+    )?;
+    finalize_i2pa_authority_v1(module, witness_stage, requested_failure)
 }
 
 impl PrivateI2paConstructionSessionV1 {
@@ -2609,16 +4516,25 @@ impl PrivateI2paConstructionSessionV1 {
             crate::compiler::callable_materialization::PrivateI2paSourceReturnCertificate::new(),
         );
         match prepared {
-            Ok(prepared) => PrivateI2paPrepareResultV1::Prepared(
-                PreparedPrivateCallableMaterializedV5CommitV1 {
-                    source,
-                    eligible: prepared.eligible,
-                    exact_witness: prepared.exact_witness,
-                    behavior_witness: prepared.behavior_witness,
-                    binding: prepared.binding,
-                    adjuncts: prepared.adjuncts,
-                },
-            ),
+            Ok(prepared) => {
+                let PreparedAuthorityWithoutSourceV1 {
+                    eligible,
+                    exact_witness,
+                    behavior_witness,
+                    binding,
+                    adjuncts,
+                } = *prepared;
+                PrivateI2paPrepareResultV1::Prepared(
+                    PreparedPrivateCallableMaterializedV5CommitV1 {
+                        source,
+                        eligible,
+                        exact_witness,
+                        behavior_witness,
+                        binding,
+                        adjuncts,
+                    },
+                )
+            }
             Err(rejected) => PrivateI2paPrepareResultV1::Rejected(PrivateI2paFailureV1 {
                 source,
                 stage: rejected.stage,
@@ -2824,7 +4740,14 @@ pub(super) fn prepare_and_commit_fixture_for_test(
             .canonical_bytes()
             .to_vec(),
         readiness: candidate.validation.readiness.counters,
-        readiness_bytes: candidate.validation.readiness.canonical_bytes.len(),
+        readiness_bytes: candidate
+            .validation
+            .readiness
+            .identity
+            .canonical_bytes()
+            .strip_prefix(StablePrivateI2paReadinessIdentityV1::DOMAIN)
+            .expect("validated readiness identity retains its exact domain framing")
+            .len(),
         owners: candidate.behavior_witness.owners.len(),
         occurrences: candidate.behavior_witness.occurrences.len(),
         direct: candidate.behavior_witness.direct_relations.len(),
@@ -2931,10 +4854,253 @@ pub(super) fn frozen_source_tags_for_test(
 }
 
 #[cfg(test)]
+fn validate_provisional_record_for_test(
+    module: &MonoCatModule,
+    eligible: &SealedEligibleCallableTopologyV5AuthorityV1,
+    exact: &ExactCallableTopologyV5SourceWitnessV1,
+    behavior: &CallableBehaviorTopologyWitnessV1,
+    binding: &CallableSourceBehaviorBindingV1,
+    indexes: &PrivateI2paDerivedIndexesV1,
+    frozen_reconstruction: &IndependentReconstructionReportV1,
+    frozen_v4: &V4CorrespondenceReportV1,
+    reconstruction: &PrivateI2paReconstructionWitnessV1,
+) -> Result<(), I2paErrorV1> {
+    let mut meter = I2paMeterV1::new(I2paLimitsV1::default());
+    meter.charge(
+        I2paMeteredResourceV1::SourceRecords,
+        source_record_census(module)?,
+    )?;
+    meter.charge(
+        I2paMeteredResourceV1::SourceCanonicalBytes,
+        source_canonical_census(eligible)?,
+    )?;
+    independently_validate_provisional(
+        module,
+        eligible,
+        exact,
+        behavior,
+        binding,
+        indexes,
+        frozen_reconstruction,
+        frozen_v4,
+        reconstruction,
+        &mut meter,
+    )
+}
+
+#[cfg(test)]
+fn clone_behavior_witness_for_test(
+    source: &CallableBehaviorTopologyWitnessV1,
+) -> CallableBehaviorTopologyWitnessV1 {
+    CallableBehaviorTopologyWitnessV1 {
+        owners: source.owners.clone(),
+        occurrences: source.occurrences.clone(),
+        direct_relations: source.direct_relations.clone(),
+        candidate_relations: source.candidate_relations.clone(),
+        open_dependencies: source.open_dependencies.clone(),
+        iterations: source.iterations.clone(),
+        graph: source.graph.clone(),
+        scc_records: source.scc_records.clone(),
+        condensation: source.condensation.clone(),
+        scc_authority: source.scc_authority.clone(),
+        identity: source.identity.clone(),
+    }
+}
+
+#[cfg(test)]
+fn encode_identity_section_unchecked_for_test<T>(
+    payload: &mut Vec<u8>,
+    tag: u8,
+    values: &[T],
+    identity: impl Fn(&T) -> &[u8],
+) -> Result<(), I2paErrorV1> {
+    payload.push(tag);
+    append_len(payload, values.len())?;
+    for value in values {
+        append_bytes(payload, identity(value))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn behavior_payload_with_sections_for_test(
+    behavior: &CallableBehaviorTopologyWitnessV1,
+    sections: &[u8],
+) -> Result<Vec<u8>, I2paErrorV1> {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&BEHAVIOR_WITNESS_SCHEMA.to_le_bytes());
+    payload.extend_from_slice(&SOURCE_TOPOLOGY_SCHEMA.to_le_bytes());
+    payload.push(BEHAVIOR_PROJECTION_RULE);
+    for section in sections.iter().copied() {
+        match section {
+            0x01 => encode_identity_section_unchecked_for_test(
+                &mut payload,
+                section,
+                &behavior.owners,
+                |value| value.canonical_bytes(),
+            )?,
+            0x02 => encode_identity_section_unchecked_for_test(
+                &mut payload,
+                section,
+                &behavior.occurrences,
+                |value| value.source_identity.canonical_bytes(),
+            )?,
+            0x03 => encode_identity_section_unchecked_for_test(
+                &mut payload,
+                section,
+                &behavior.direct_relations,
+                |value| value.source_identity.canonical_bytes(),
+            )?,
+            0x04 => encode_identity_section_unchecked_for_test(
+                &mut payload,
+                section,
+                &behavior.candidate_relations,
+                |value| value.source_identity.canonical_bytes(),
+            )?,
+            0x05 => encode_identity_section_unchecked_for_test(
+                &mut payload,
+                section,
+                &behavior.open_dependencies,
+                |value| value.source_identity.canonical_bytes(),
+            )?,
+            0x06 => encode_identity_section_unchecked_for_test(
+                &mut payload,
+                section,
+                &behavior.iterations,
+                |value| value.source_identity.canonical_bytes(),
+            )?,
+            0x07 => {
+                payload.push(section);
+                append_bytes(&mut payload, behavior.graph.canonical_bytes())?;
+            }
+            0x08 => encode_identity_section_unchecked_for_test(
+                &mut payload,
+                section,
+                &behavior.scc_records,
+                |value| value.source_identity.canonical_bytes(),
+            )?,
+            0x09 => {
+                payload.push(section);
+                append_bytes(
+                    &mut payload,
+                    behavior.condensation.identity.canonical_bytes(),
+                )?;
+            }
+            0x0a => {
+                payload.push(section);
+                append_bytes(&mut payload, behavior.scc_authority.canonical_bytes())?;
+            }
+            _ => return Err(I2paErrorV1::BehaviorWitnessMismatch),
+        }
+    }
+    Ok(payload)
+}
+
+#[cfg(test)]
+fn remint_behavior_for_test(
+    behavior: &mut CallableBehaviorTopologyWitnessV1,
+    sections: &[u8],
+) -> Result<(), I2paErrorV1> {
+    let payload = behavior_payload_with_sections_for_test(behavior, sections)?;
+    behavior.identity = StableCallableBehaviorTopologyWitnessIdentityV1::mint(
+        &mut i2pa_identity_session(),
+        payload,
+    )?;
+    behavior.identity.validate()?;
+    Ok(())
+}
+
+#[cfg(test)]
+fn assert_reminted_behavior_rejected_for_test(
+    prepared: &PreparedPrivateCallableMaterializedV5CommitV1,
+    mut tampered: CallableBehaviorTopologyWitnessV1,
+    sections: &[u8],
+) -> Result<(), I2paErrorV1> {
+    remint_behavior_for_test(&mut tampered, sections)?;
+    if tampered.identity == prepared.behavior_witness.identity
+        || !matches!(
+            validate_provisional_record_for_test(
+                prepared.source.module(),
+                &prepared.eligible,
+                &prepared.exact_witness,
+                &tampered,
+                &prepared.binding,
+                &prepared.adjuncts.derived_indexes,
+                &prepared.adjuncts.frozen_reconstruction,
+                &prepared.adjuncts.frozen_v4_correspondence,
+                &prepared.adjuncts.reconstruction,
+            ),
+            Err(I2paErrorV1::BehaviorWitnessMismatch)
+        )
+    {
+        return Err(I2paErrorV1::BehaviorWitnessMismatch);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn encode_indexes_with_sections_for_test(
+    entries: &[I2paDerivedIndexEntryV1],
+    sections: &[u8],
+) -> Result<Vec<u8>, I2paErrorV1> {
+    let mut payload = INDEX_SCHEMA.to_le_bytes().to_vec();
+    for section in sections.iter().copied() {
+        payload.push(section);
+        let matching = entries
+            .iter()
+            .filter(|entry| entry.section == section)
+            .collect::<Vec<_>>();
+        append_len(&mut payload, matching.len())?;
+        for entry in matching {
+            append_bytes(&mut payload, &entry.key)?;
+            append_len(&mut payload, entry.values.len())?;
+            for value in entry.values.iter() {
+                append_bytes(&mut payload, value)?;
+            }
+        }
+    }
+    Ok(payload)
+}
+
+#[cfg(test)]
 pub(super) fn tamper_and_collision_rejection_for_test(
     module: MonoCatModule,
     ordinals: &[(DefId, u32)],
 ) -> Result<(), I2paErrorV1> {
+    fn validate_provisional(
+        module: &MonoCatModule,
+        eligible: &SealedEligibleCallableTopologyV5AuthorityV1,
+        exact: &ExactCallableTopologyV5SourceWitnessV1,
+        behavior: &CallableBehaviorTopologyWitnessV1,
+        binding: &CallableSourceBehaviorBindingV1,
+        indexes: &PrivateI2paDerivedIndexesV1,
+        frozen_reconstruction: &IndependentReconstructionReportV1,
+        frozen_v4: &V4CorrespondenceReportV1,
+        reconstruction: &PrivateI2paReconstructionWitnessV1,
+    ) -> Result<(), I2paErrorV1> {
+        let mut meter = I2paMeterV1::new(I2paLimitsV1::default());
+        meter.charge(
+            I2paMeteredResourceV1::SourceRecords,
+            source_record_census(module)?,
+        )?;
+        meter.charge(
+            I2paMeteredResourceV1::SourceCanonicalBytes,
+            source_canonical_census(eligible)?,
+        )?;
+        independently_validate_provisional(
+            module,
+            eligible,
+            exact,
+            behavior,
+            binding,
+            indexes,
+            frozen_reconstruction,
+            frozen_v4,
+            reconstruction,
+            &mut meter,
+        )
+    }
+
     fn prepare_fixture(
         module: MonoCatModule,
         ordinals: &[(DefId, u32)],
@@ -2954,6 +5120,46 @@ pub(super) fn tamper_and_collision_rejection_for_test(
     }
 
     let prepared = prepare_fixture(module, ordinals)?;
+    let all_behavior_sections = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+
+    let mut missing_owner = clone_behavior_witness_for_test(&prepared.behavior_witness);
+    missing_owner.owners = missing_owner.owners[1..].into();
+    assert_reminted_behavior_rejected_for_test(&prepared, missing_owner, &all_behavior_sections)?;
+
+    let mut extra_occurrence = clone_behavior_witness_for_test(&prepared.behavior_witness);
+    let duplicate_occurrence = extra_occurrence
+        .occurrences
+        .first()
+        .cloned()
+        .ok_or(I2paErrorV1::MissingRecord)?;
+    let mut occurrences = extra_occurrence.occurrences.into_vec();
+    occurrences.push(duplicate_occurrence);
+    extra_occurrence.occurrences = occurrences.into_boxed_slice();
+    assert_reminted_behavior_rejected_for_test(
+        &prepared,
+        extra_occurrence,
+        &all_behavior_sections,
+    )?;
+
+    let mut wrong_scc_projection = clone_behavior_witness_for_test(&prepared.behavior_witness);
+    wrong_scc_projection.scc_records = Box::new([]);
+    assert_reminted_behavior_rejected_for_test(
+        &prepared,
+        wrong_scc_projection,
+        &all_behavior_sections,
+    )?;
+
+    assert_reminted_behavior_rejected_for_test(
+        &prepared,
+        clone_behavior_witness_for_test(&prepared.behavior_witness),
+        &[1, 2, 3, 4, 5, 6, 7, 8, 10],
+    )?;
+    assert_reminted_behavior_rejected_for_test(
+        &prepared,
+        clone_behavior_witness_for_test(&prepared.behavior_witness),
+        &[1, 2, 4, 3, 5, 6, 7, 8, 9, 10],
+    )?;
+
     let alternative = prepare_fixture(
         MonoCatModule::new(crate::pcg::arena::MonoCatGraph::new()),
         &[],
@@ -2969,6 +5175,151 @@ pub(super) fn tamper_and_collision_rejection_for_test(
         frozen_v4_correspondence: alternative_frozen_v4,
         ..
     } = alternative_adjuncts;
+
+    let mut wrong_condensation = clone_behavior_witness_for_test(&prepared.behavior_witness);
+    wrong_condensation.condensation = alternative_behavior.condensation.clone();
+    wrong_condensation.scc_authority = alternative_behavior.scc_authority.clone();
+    assert_reminted_behavior_rejected_for_test(
+        &prepared,
+        wrong_condensation,
+        &all_behavior_sections,
+    )?;
+
+    let (candidate_module, candidate_owner, [candidate_a, candidate_z]) =
+        super::super::super::tests::opposite_candidate_order_fixture();
+    let candidate_mode = PrivateI2paSourceModeV1::Fixture(BTreeMap::from([
+        (candidate_a, 2),
+        (candidate_z, 1),
+        (candidate_owner, 3),
+    ]));
+    let candidate_inputs = derive_frozen_source_inputs(&candidate_module, &candidate_mode)?;
+    let candidate_outcome = derive_private_prospective_topology(
+        &candidate_module,
+        &candidate_inputs.shadow,
+        &candidate_inputs.traversal,
+        &candidate_inputs.ordinary,
+        &candidate_inputs.subjects,
+        &candidate_inputs.meets,
+    )?;
+    let candidate_core = match candidate_outcome.native {
+        NativeProspectiveCallableTopologyV5Outcome::Eligible { core, .. }
+        | NativeProspectiveCallableTopologyV5Outcome::Blocked { core, .. } => core,
+    };
+    let repeated_candidate = candidate_core
+        .candidate_edges
+        .first()
+        .map(|edge| BehaviorCandidateRelationV1 {
+            occurrence: edge.occurrence.clone(),
+            source_owner: edge.source_owner.clone(),
+            ordinal: edge.ordinal,
+            target_owner: edge.target_owner.clone(),
+            source_identity: edge.identity.clone(),
+        })
+        .ok_or(I2paErrorV1::MissingRecord)?;
+    let mut duplicate_candidate = clone_behavior_witness_for_test(&prepared.behavior_witness);
+    duplicate_candidate.candidate_relations =
+        vec![repeated_candidate.clone(), repeated_candidate].into_boxed_slice();
+    assert_reminted_behavior_rejected_for_test(
+        &prepared,
+        duplicate_candidate,
+        &all_behavior_sections,
+    )?;
+
+    let (iterate_module, iterate_ordinals) = super::tests::iterate_direct_fixture();
+    let iterate_prepared = prepare_fixture(iterate_module, &iterate_ordinals)?;
+    let mut wrong_iteration = clone_behavior_witness_for_test(&iterate_prepared.behavior_witness);
+    wrong_iteration.iterations = Box::new([]);
+    assert_reminted_behavior_rejected_for_test(
+        &iterate_prepared,
+        wrong_iteration,
+        &all_behavior_sections,
+    )?;
+
+    let (open_module, open_owner) =
+        super::super::super::tests::open_ordinary_indirect_origin_fixture();
+    let open_mode = PrivateI2paSourceModeV1::Fixture(BTreeMap::from([(open_owner, 1)]));
+    let open_inputs = derive_frozen_source_inputs(&open_module, &open_mode)?;
+    let open_outcome = derive_private_prospective_topology(
+        &open_module,
+        &open_inputs.shadow,
+        &open_inputs.traversal,
+        &open_inputs.ordinary,
+        &open_inputs.subjects,
+        &open_inputs.meets,
+    )?;
+    let open_core = match open_outcome.native {
+        NativeProspectiveCallableTopologyV5Outcome::Eligible { core, .. }
+        | NativeProspectiveCallableTopologyV5Outcome::Blocked { core, .. } => core,
+    };
+    let foreign_open = open_core
+        .open_dependencies
+        .first()
+        .map(|dependency| BehaviorOpenDependencyV1 {
+            occurrence: dependency.occurrence.clone(),
+            source_owner: dependency.source_owner.clone(),
+            semantic_protocol: dependency.semantic_protocol.clone(),
+            kind: dependency.kind,
+            source_identity: dependency.identity.clone(),
+        })
+        .ok_or(I2paErrorV1::MissingRecord)?;
+    let mut substituted_open = clone_behavior_witness_for_test(&prepared.behavior_witness);
+    substituted_open.open_dependencies = vec![foreign_open].into_boxed_slice();
+    assert_reminted_behavior_rejected_for_test(
+        &prepared,
+        substituted_open,
+        &all_behavior_sections,
+    )?;
+
+    let index_payload = encode_indexes_with_sections_for_test(
+        &prepared.adjuncts.derived_indexes.entries,
+        &[1, 2, 3, 4, 5, 6, 7, 8],
+    )?;
+    let omitted_index_section = PrivateI2paDerivedIndexesV1 {
+        entries: prepared.adjuncts.derived_indexes.entries.clone(),
+        identity: StablePrivateI2paDerivedIndexesIdentityV1::mint(
+            &mut i2pa_identity_session(),
+            index_payload,
+        )?,
+    };
+    if !matches!(
+        validate_provisional_record_for_test(
+            prepared.source.module(),
+            &prepared.eligible,
+            &prepared.exact_witness,
+            &prepared.behavior_witness,
+            &prepared.binding,
+            &omitted_index_section,
+            &prepared.adjuncts.frozen_reconstruction,
+            &prepared.adjuncts.frozen_v4_correspondence,
+            &prepared.adjuncts.reconstruction,
+        ),
+        Err(I2paErrorV1::DerivedIndexMismatch)
+    ) {
+        return Err(I2paErrorV1::DerivedIndexMismatch);
+    }
+
+    let expected_readiness = IndependentlyExpectedReadinessV1 {
+        terminal: prepared.adjuncts.readiness.counters,
+        canonical_bytes: independently_encode_readiness_v1(prepared.adjuncts.readiness.counters)?,
+    };
+    let mut wrong_readiness_order = readiness_payload(prepared.adjuncts.readiness.counters)?;
+    let first_counter = wrong_readiness_order[4..12].to_vec();
+    let second_counter = wrong_readiness_order[12..20].to_vec();
+    wrong_readiness_order[4..12].copy_from_slice(&second_counter);
+    wrong_readiness_order[12..20].copy_from_slice(&first_counter);
+    let reminted_wrong_readiness = PrivateI2paReadinessRecordV1 {
+        counters: prepared.adjuncts.readiness.counters,
+        identity: StablePrivateI2paReadinessIdentityV1::mint(
+            &mut i2pa_identity_session(),
+            wrong_readiness_order,
+        )?,
+    };
+    if !matches!(
+        independently_validate_readiness_record_v1(&reminted_wrong_readiness, &expected_readiness,),
+        Err(I2paErrorV1::ReadinessMismatch)
+    ) {
+        return Err(I2paErrorV1::ReadinessMismatch);
+    }
     let PreparedPrivateCallableMaterializedV5CommitV1 {
         source,
         eligible,
@@ -2983,7 +5334,7 @@ pub(super) fn tamper_and_collision_rejection_for_test(
     let original_source_identity = exact_witness.source_identity.clone();
     exact_witness.source_identity = alternative_exact.source_identity.clone();
     if !matches!(
-        independently_validate_provisional(
+        validate_provisional(
             source.module(),
             &eligible,
             &exact_witness,
@@ -3001,7 +5352,7 @@ pub(super) fn tamper_and_collision_rejection_for_test(
     exact_witness.source_identity = original_source_identity;
 
     if !matches!(
-        independently_validate_provisional(
+        validate_provisional(
             source.module(),
             &eligible,
             &exact_witness,
@@ -3020,7 +5371,7 @@ pub(super) fn tamper_and_collision_rejection_for_test(
     let original_binding_exact = binding.exact_source.clone();
     binding.exact_source = alternative_exact.identity.clone();
     if !matches!(
-        independently_validate_provisional(
+        validate_provisional(
             source.module(),
             &eligible,
             &exact_witness,
@@ -3045,7 +5396,7 @@ pub(super) fn tamper_and_collision_rejection_for_test(
         (&adjuncts.frozen_reconstruction, &alternative_frozen_v4),
     ] {
         if !matches!(
-            independently_validate_provisional(
+            validate_provisional(
                 source.module(),
                 &eligible,
                 &exact_witness,
@@ -3062,24 +5413,11 @@ pub(super) fn tamper_and_collision_rejection_for_test(
         }
     }
 
-    let independent_counters = independently_validate_provisional(
-        source.module(),
-        &eligible,
-        &exact_witness,
-        &behavior_witness,
-        &binding,
-        &adjuncts.derived_indexes,
-        &adjuncts.frozen_reconstruction,
-        &adjuncts.frozen_v4_correspondence,
-        &adjuncts.reconstruction,
-    )?;
     adjuncts.readiness.counters.owners = adjuncts.readiness.counters.owners.checked_add(1).ok_or(
         I2paErrorV1::ResourceCounterOverflow("I2-P-A synthetic readiness owner tamper"),
     )?;
-    if !matches!(
-        independently_validate_readiness(&adjuncts.readiness, independent_counters),
-        Err(I2paErrorV1::ReadinessMismatch)
-    ) {
+    let expected_readiness_bytes = independently_encode_readiness_v1(adjuncts.readiness.counters)?;
+    if adjuncts.readiness.identity.canonical_bytes() == expected_readiness_bytes.as_ref() {
         return Err(I2paErrorV1::ReadinessMismatch);
     }
 
@@ -3089,7 +5427,7 @@ pub(super) fn tamper_and_collision_rejection_for_test(
         *first ^= 0xff;
     }
     if !matches!(
-        independently_validate_provisional(
+        validate_provisional(
             source.module(),
             &eligible,
             &exact_witness,
@@ -3108,7 +5446,7 @@ pub(super) fn tamper_and_collision_rejection_for_test(
     let mut overflow = I2paReadinessCountersV1::default();
     overflow.aggregate_work = usize::MAX;
     if !matches!(
-        with_readiness_precharge(overflow),
+        independently_apply_terminal_plan_v1(overflow, 0),
         Err(I2paErrorV1::ResourceCounterOverflow(
             "I2-P-A aggregate work"
         ))
@@ -3207,17 +5545,16 @@ pub(super) fn readiness_limits_for_test(
         peak_live_authority_records: exact.peak_live_authority_records,
     };
     let source = semantically_typed_fixture(module.clone());
-    if !matches!(
-        PrivateI2paConstructionSessionV1::fixture(
-            source,
-            ordinals.iter().copied().collect(),
-            exact_limits,
-            None,
-        )
-        .prepare(),
-        PrivateI2paPrepareResultV1::Prepared(_)
-    ) {
-        return Err(I2paErrorV1::ReadinessMismatch);
+    match PrivateI2paConstructionSessionV1::fixture(
+        source,
+        ordinals.iter().copied().collect(),
+        exact_limits,
+        None,
+    )
+    .prepare()
+    {
+        PrivateI2paPrepareResultV1::Prepared(_) => {}
+        PrivateI2paPrepareResultV1::Rejected(failure) => return Err(failure.error),
     }
     for (resource, limits) in one_under_limits(exact, exact_limits) {
         let source = semantically_typed_fixture(module.clone());
@@ -3230,15 +5567,64 @@ pub(super) fn readiness_limits_for_test(
         .prepare()
         {
             PrivateI2paPrepareResultV1::Rejected(PrivateI2paFailureV1 {
-                stage: I2paFailureStageV1::ReadinessSealing,
                 error:
                     I2paErrorV1::ResourceLimitExceeded {
                         resource: actual, ..
                     },
+                source,
+                blocked: None,
                 ..
-            }) if actual == resource => {}
+            }) if actual == resource && source.module().callable_topology.is_none() => {}
             _ => return Err(I2paErrorV1::ReadinessMismatch),
         }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn peak_census_boundaries_for_test(
+    module: MonoCatModule,
+    ordinals: &[(DefId, u32)],
+) -> Result<(), I2paErrorV1> {
+    let source_records = source_record_census(&module)?;
+    let source = semantically_typed_fixture(module);
+    let prepared = match PrivateI2paConstructionSessionV1::fixture(
+        source,
+        ordinals.iter().copied().collect(),
+        I2paLimitsV1::default(),
+        None,
+    )
+    .prepare()
+    {
+        PrivateI2paPrepareResultV1::Prepared(prepared) => prepared,
+        PrivateI2paPrepareResultV1::Rejected(failure) => return Err(failure.error),
+    };
+    let authoritative = authoritative_peak_boundaries(
+        source_records,
+        &prepared.eligible,
+        &prepared.behavior_witness,
+        &prepared.adjuncts.derived_indexes,
+    )?;
+    let independent = independently_reconstruct_peak_boundaries(
+        source_records,
+        &prepared.eligible,
+        &prepared.behavior_witness,
+        &prepared.adjuncts.derived_indexes,
+    )?;
+    let maximum = authoritative
+        .iter()
+        .copied()
+        .max()
+        .ok_or(I2paErrorV1::ReadinessMismatch)?;
+    if authoritative != independent
+        || maximum
+            != prepared
+                .adjuncts
+                .readiness
+                .counters
+                .peak_live_authority_records
+    {
+        return Err(I2paErrorV1::ReadinessMismatch);
     }
     Ok(())
 }
@@ -3414,7 +5800,7 @@ pub(super) fn architecture_guard_for_test() {
     let behavior_payload = function_slice(
         production,
         "fn behavior_payload(",
-        "fn validate_relation_partition(",
+        "fn independently_encode_exact_source(",
     );
     for required in [
         "BEHAVIOR_WITNESS_SCHEMA",
@@ -3438,8 +5824,65 @@ pub(super) fn architecture_guard_for_test() {
         "readiness",
         "reconstruction",
     ] {
-        assert!(!behavior_payload.contains(forbidden));
+        assert!(
+            !behavior_payload.contains(forbidden),
+            "authoritative behavior payload contains forbidden term {forbidden}"
+        );
     }
+
+    let independent_exact = function_slice(
+        production,
+        "fn independently_encode_exact_source(",
+        "fn independently_encode_identity_section<T>(",
+    );
+    assert!(!independent_exact.contains("exact_source_payload("));
+    let independent_behavior = function_slice(
+        production,
+        "fn independently_reconstruct_behavior(",
+        "fn behavior_witness_equal(",
+    );
+    for forbidden in [
+        "project_owners(",
+        "project_occurrences(",
+        "project_relations(",
+        "project_iterations(",
+        "project_scc_records(",
+        "behavior_payload(",
+        "validate_graph_commitment(",
+        "validate_scc_projection(",
+        "core.scc_authority.records",
+    ] {
+        assert!(
+            !independent_behavior.contains(forbidden),
+            "independent behavior reconstruction reuses authoritative domain logic {forbidden}"
+        );
+    }
+    let independent_indexes = function_slice(
+        production,
+        "fn independently_encode_indexes(",
+        "fn index_payload_size(",
+    );
+    assert!(!independent_indexes.contains("encode_indexes("));
+    let independent_readiness = function_slice(
+        production,
+        "fn independently_encode_readiness_v1(",
+        "fn prepare_independent_expected_readiness_v1(",
+    );
+    assert!(!independent_readiness.contains("readiness_payload("));
+    for removed_post_hoc_path in [
+        "fn measured_counters(",
+        "fn enforce_limits(",
+        "fn with_readiness_precharge(",
+        "fn independent_peak_census(",
+    ] {
+        assert!(!production.contains(removed_post_hoc_path));
+    }
+
+    let readiness_record = struct_body(production, "PrivateI2paReadinessRecordV1");
+    assert_eq!(readiness_record.matches(':').count(), 2);
+    assert!(readiness_record.contains("counters: I2paReadinessCountersV1"));
+    assert!(readiness_record.contains("identity: StablePrivateI2paReadinessIdentityV1"));
+    assert!(!readiness_record.contains("canonical_bytes"));
 
     let binding = struct_body(production, "CallableSourceBehaviorBindingV1");
     assert_eq!(binding.matches(':').count(), 3);
@@ -3497,69 +5940,125 @@ pub(super) fn architecture_guard_for_test() {
 #[test]
 fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
     use super::tests::{
-        DirectFixtureKind, cyclic_direct_fixture, direct_fixture, many_parallel_direct_fixture,
+        DirectFixtureKind, acyclic_direct_chain_fixture, cyclic_direct_fixture, direct_fixture,
     };
+
+    fn prepare_commit_and_drop(
+        module: MonoCatModule,
+        ordinals: &[(DefId, u32)],
+        expected_direct: usize,
+        expected_sccs: usize,
+        expected_largest_scc: usize,
+    ) {
+        let source = semantically_typed_fixture(module);
+        let prepared = match PrivateI2paConstructionSessionV1::fixture(
+            source,
+            ordinals.iter().copied().collect(),
+            I2paLimitsV1::default(),
+            None,
+        )
+        .prepare()
+        {
+            PrivateI2paPrepareResultV1::Prepared(prepared) => prepared,
+            PrivateI2paPrepareResultV1::Rejected(failure) => {
+                panic!("stack-safe preparation failed: {:?}", failure.error)
+            }
+        };
+        let candidate = commit_private_candidate(prepared);
+        assert_eq!(
+            candidate.behavior_witness.direct_relations.len(),
+            expected_direct
+        );
+        assert_eq!(candidate.behavior_witness.scc_records.len(), expected_sccs);
+        assert_eq!(
+            candidate
+                .behavior_witness
+                .scc_records
+                .iter()
+                .map(|record| record.members.len())
+                .max()
+                .unwrap_or(0),
+            expected_largest_scc
+        );
+        drop(candidate);
+    }
+
+    fn prepare_late_failure(
+        module: MonoCatModule,
+        ordinals: &[(DefId, u32)],
+        stage: I2paFailureStageV1,
+    ) {
+        let source = semantically_typed_fixture(module);
+        match PrivateI2paConstructionSessionV1::fixture(
+            source,
+            ordinals.iter().copied().collect(),
+            I2paLimitsV1::default(),
+            Some(stage),
+        )
+        .prepare()
+        {
+            PrivateI2paPrepareResultV1::Rejected(failure)
+                if failure.stage == stage
+                    && failure.source.module().callable_topology.is_none()
+                    && failure.blocked.is_none() => {}
+            _ => panic!("late failure did not return the exact unpublished source"),
+        }
+    }
 
     std::thread::Builder::new()
         .name("i2-p-a-stack-safety".into())
         .stack_size(512 * 1024)
         .spawn(|| {
-            macro_rules! prepare_commit {
-                ($module:expr, $ordinals:expr) => {{
-                    let source = semantically_typed_fixture($module);
-                    let prepared = match PrivateI2paConstructionSessionV1::fixture(
-                        source,
-                        $ordinals.iter().copied().collect(),
-                        I2paLimitsV1::default(),
-                        None,
-                    )
-                    .prepare()
-                    {
-                        PrivateI2paPrepareResultV1::Prepared(prepared) => prepared,
-                        PrivateI2paPrepareResultV1::Rejected(failure) => {
-                            panic!("stack-safe preparation failed: {:?}", failure.error)
-                        }
-                    };
-                    commit_private_candidate(prepared)
-                }};
-            }
-
             {
                 let empty = MonoCatModule::new(crate::pcg::arena::MonoCatGraph::new());
-                let candidate = prepare_commit!(empty, &[] as &[(DefId, u32)]);
-                assert!(candidate.behavior_witness.owners.is_empty());
+                prepare_commit_and_drop(empty, &[], 0, 0, 0);
+            }
+            // The frozen I2B-C predecessor's 64 MiB canonical-authority cap
+            // rejects the complete production-shaped transaction at both the
+            // Complete production-shaped transactions at 1,024 owners and
+            // above reject in the frozen candidate-authority layer at its 64
+            // MiB canonical-byte ceiling.  The 512- and 256-owner tiers reach
+            // the frozen I2B-D aggregate-work ceiling, and the 128-owner tier
+            // reaches I2-P-A's own reconstruction-work ceiling.  The next
+            // lower power of two is therefore the largest bracketed full-
+            // pipeline acceptance tier for both graph shapes.  The frozen
+            // predecessor's synthetic graph-primitive test separately covers
+            // 16,384 vertices without claiming full-pipeline admission.
+            const ADVERSARIAL_CHAIN_MEMBERS: usize = 64;
+            const ADVERSARIAL_SCC_MEMBERS: usize = 64;
+            {
+                let (acyclic, ordinals) = acyclic_direct_chain_fixture(ADVERSARIAL_CHAIN_MEMBERS);
+                prepare_commit_and_drop(
+                    acyclic.clone(),
+                    &ordinals,
+                    ADVERSARIAL_CHAIN_MEMBERS - 1,
+                    ADVERSARIAL_CHAIN_MEMBERS,
+                    1,
+                );
+                prepare_late_failure(
+                    acyclic,
+                    &ordinals,
+                    I2paFailureStageV1::IndependentReconstruction,
+                );
             }
             {
-                let (acyclic, ordinals) = many_parallel_direct_fixture(64);
-                let candidate = prepare_commit!(acyclic, &ordinals);
-                assert_eq!(candidate.behavior_witness.direct_relations.len(), 64);
+                let (cyclic, ordinals) = cyclic_direct_fixture(ADVERSARIAL_SCC_MEMBERS);
+                prepare_commit_and_drop(
+                    cyclic.clone(),
+                    &ordinals,
+                    ADVERSARIAL_SCC_MEMBERS,
+                    1,
+                    ADVERSARIAL_SCC_MEMBERS,
+                );
+                prepare_late_failure(
+                    cyclic,
+                    &ordinals,
+                    I2paFailureStageV1::PrivateCandidateCommitPreparation,
+                );
             }
-            {
-                let (cyclic, ordinals) = cyclic_direct_fixture(32);
-                let candidate = prepare_commit!(cyclic, &ordinals);
-                assert_eq!(candidate.behavior_witness.scc_records.len(), 1);
-            }
-            for stage in [
-                I2paFailureStageV1::IndependentReconstruction,
-                I2paFailureStageV1::PrivateCandidateCommitPreparation,
-            ] {
-                let (late, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
-                let source = semantically_typed_fixture(late);
-                match PrivateI2paConstructionSessionV1::fixture(
-                    source,
-                    ordinals.iter().copied().collect(),
-                    I2paLimitsV1::default(),
-                    Some(stage),
-                )
-                .prepare()
-                {
-                    PrivateI2paPrepareResultV1::Rejected(failure)
-                        if failure.stage == stage
-                            && failure.source.module().callable_topology.is_none()
-                            && failure.blocked.is_none() => {}
-                    _ => panic!("late failure did not return the exact unpublished source"),
-                }
-            }
+
+            let (late, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+            prepare_commit_and_drop(late, &ordinals, 1, 2, 1);
         })
         .unwrap()
         .join()
